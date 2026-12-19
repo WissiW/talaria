@@ -1,0 +1,194 @@
+import Foundation
+
+/// The app's own words, in the language of the Hermes page when it told us, else the Mac's. French is the key;
+/// a language we do not have yet reads English.
+enum Language {
+    static let known = ["fr", "en", "es", "de"]
+    private static let key = "language"
+    private(set) static var code = pick()
+
+    private static func pick() -> String {
+        for wanted in [UserDefaults.standard.string(forKey: key)].compactMap({ $0 }) + Locale.preferredLanguages {
+            return known.first { wanted.lowercased().hasPrefix($0) } ?? "en"
+        }
+        return "en"
+    }
+
+    /// The Hermes page gives its full language ("pt-BR"): the voice speaks it even when our own words are in English.
+    static func use(_ wanted: String) {
+        guard wanted.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil else { return }
+        UserDefaults.standard.set(wanted, forKey: key)
+        code = pick()
+        export()
+    }
+
+    /// For the Hermes commands the app starts: the language the voice falls back to.
+    static func export() {
+        setenv("TALARIA_LANG", UserDefaults.standard.string(forKey: key) ?? Locale.preferredLanguages.first ?? "en", 1)
+    }
+}
+
+func L(_ french: String, _ values: String...) -> String {
+    var text = french
+    if let row = words[french] {
+        switch Language.code {
+        case "en": text = row.en
+        case "es": text = row.es
+        case "de": text = row.de
+        default: break
+        }
+    }
+    for value in values {
+        if let range = text.range(of: "%@") { text.replaceSubrange(range, with: value) }
+    }
+    return text
+}
+
+private let words: [String: (en: String, es: String, de: String)] = [
+    "Hermes n'a pas gardé ce choix. Réessaie.":
+        ("Hermes did not keep this choice. Try again.", "Hermes no guardó esta elección. Inténtalo de nuevo.", "Hermes hat diese Auswahl nicht gespeichert. Versuch es noch einmal."),
+    "Arrêté.":
+        ("Stopped.", "Detenido.", "Beendet."),
+    "Arrêté (Échap).":
+        ("Stopped (Esc).", "Detenido (Esc).", "Beendet (Esc)."),
+    "Connexion…":
+        ("Connecting…", "Conectando…", "Verbinden…"),
+    "Reconnexion…":
+        ("Reconnecting…", "Reconectando…", "Verbindung wird erneuert…"),
+    "À l'écoute":
+        ("Listening", "Escuchando", "Hört zu"),
+    "Micro coupé":
+        ("Mic off", "Micrófono apagado", "Mikrofon aus"),
+    "Je m'en occupe…":
+        ("On it…", "Me encargo…", "Wird erledigt…"),
+    "Je reprends…":
+        ("Resuming…", "Continúo…", "Es geht weiter…"),
+    "Tu as la main. Je reprends quand tu t'arrêtes.":
+        ("You have the controls. I'll go on when you stop.", "Tienes el control. Sigo cuando pares.", "Du hast die Kontrolle. Ich mache weiter, wenn du aufhörst."),
+    "Annulé":
+        ("Cancelled", "Cancelado", "Abgebrochen"),
+    "Annuler":
+        ("Cancel", "Cancelar", "Abbrechen"),
+    "Échap pour annuler":
+        ("Esc to cancel", "Esc para cancelar", "Esc zum Abbrechen"),
+    "Écrire une demande":
+        ("Type a request", "Escribir una petición", "Anfrage eingeben"),
+    "Écris ta demande":
+        ("Type your request", "Escribe tu petición", "Schreib deine Anfrage"),
+    "Couper le micro":
+        ("Turn the mic off", "Apagar el micrófono", "Mikrofon ausschalten"),
+    "Rouvrir le micro":
+        ("Turn the mic on", "Encender el micrófono", "Mikrofon einschalten"),
+    "Arrêter Talaria (⌃Espace)":
+        ("Stop Talaria (⌃Space)", "Detener Talaria (⌃Espacio)", "Talaria beenden (⌃Leertaste)"),
+    "Micro indisponible : %@":
+        ("Mic unavailable: %@", "Micrófono no disponible: %@", "Mikrofon nicht verfügbar: %@"),
+    "aucun micro trouvé":
+        ("no microphone found", "no se encontró ningún micrófono", "kein Mikrofon gefunden"),
+    "Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran.":
+        ("Screen access refused. Allow Talaria Live in System Settings → Privacy & Security → Screen Recording.", "Acceso a la pantalla denegado. Autoriza Talaria Live en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla.", "Bildschirmzugriff verweigert. Erlaube Talaria Live in Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme."),
+    "Connexion perdue":
+        ("Connection lost", "Conexión perdida", "Verbindung verloren"),
+    "Talaria ne regarde pas cette fenêtre (protégée).":
+        ("Talaria is not looking at this window (protected).", "Talaria no mira esta ventana (protegida).", "Talaria sieht dieses Fenster nicht an (geschützt)."),
+    "Le cerveau de Talaria n'a pas démarré : %@":
+        ("Talaria's brain did not start: %@", "El cerebro de Talaria no arrancó: %@", "Talarias Gehirn ist nicht gestartet: %@"),
+    "GPT-Live ne répond pas. Réessaie dans un instant.":
+        ("GPT-Live is not answering. Try again in a moment.", "GPT-Live no responde. Inténtalo de nuevo en un momento.", "GPT-Live antwortet nicht. Versuche es gleich noch einmal."),
+    "La session GPT-Live s'est terminée.":
+        ("The GPT-Live session ended.", "La sesión de GPT-Live ha terminado.", "Die GPT-Live-Sitzung wurde beendet."),
+    "GPT-Live a refusé la session.":
+        ("GPT-Live refused the session.", "GPT-Live rechazó la sesión.", "GPT-Live hat die Sitzung abgelehnt."),
+    "Hermes introuvable. Indique son chemin dans les réglages de Talaria (hermesPath).":
+        ("Hermes not found. Set its path in Talaria's settings (hermesPath).", "No se encuentra Hermes. Indica su ruta en los ajustes de Talaria (hermesPath).", "Hermes nicht gefunden. Gib den Pfad in Talarias Einstellungen an (hermesPath)."),
+    "Hermes introuvable.":
+        ("Hermes not found.", "No se encuentra Hermes.", "Hermes nicht gefunden."),
+    "Hermes n'a pas répondu à « hermes talaria token ». Le plugin Talaria est-il activé ?":
+        ("Hermes did not answer “hermes talaria token”. Is the Talaria plugin on?", "Hermes no respondió a «hermes talaria token». ¿Está activado el plugin Talaria?", "Hermes hat auf „hermes talaria token“ nicht geantwortet. Ist das Talaria-Plugin aktiviert?"),
+    "Hermes a refusé de démarrer Talaria Live.":
+        ("Hermes refused to start Talaria Live.", "Hermes se negó a iniciar Talaria Live.", "Hermes hat den Start von Talaria Live abgelehnt."),
+    "Arrêter Talaria":
+        ("Stop Talaria", "Detener Talaria", "Talaria beenden"),
+    "Démarrer Talaria":
+        ("Start Talaria", "Iniciar Talaria", "Talaria starten"),
+    " (raccourci indisponible)":
+        (" (shortcut unavailable)", " (atajo no disponible)", " (Kurzbefehl nicht verfügbar)"),
+    " (⌃Espace)":
+        (" (⌃Space)", " (⌃Espacio)", " (⌃Leertaste)"),
+    "Mode guidé (curseur lent)":
+        ("Guided mode (slow cursor)", "Modo guiado (cursor lento)", "Geführter Modus (langsamer Zeiger)"),
+    "Autorisations…":
+        ("Permissions…", "Permisos…", "Berechtigungen…"),
+    "Ouvrir les réglages":
+        ("Open settings", "Abrir los ajustes", "Einstellungen öffnen"),
+    "Quitter Talaria Live":
+        ("Quit Talaria Live", "Salir de Talaria Live", "Talaria Live beenden"),
+    "Je clique":
+        ("I'm clicking", "Hago clic", "Ich klicke"),
+    "Je clique sur « %@ »":
+        ("I'm clicking “%@”", "Hago clic en «%@»", "Ich klicke auf „%@“"),
+    "Je double-clique":
+        ("I'm double-clicking", "Hago doble clic", "Ich doppelklicke"),
+    "Je double-clique sur « %@ »":
+        ("I'm double-clicking “%@”", "Hago doble clic en «%@»", "Ich doppelklicke auf „%@“"),
+    "Je fais un clic droit":
+        ("I'm right-clicking", "Hago clic derecho", "Ich klicke rechts"),
+    "Je fais un clic droit sur « %@ »":
+        ("I'm right-clicking “%@”", "Hago clic derecho en «%@»", "Ich klicke rechts auf „%@“"),
+    "J'ouvre %@":
+        ("I'm opening %@", "Abro %@", "Ich öffne %@"),
+    "l'app":
+        ("the app", "la app", "die App"),
+    "la page":
+        ("the page", "la página", "die Seite"),
+    "J'écris":
+        ("I'm typing", "Escribo", "Ich schreibe"),
+    "J'appuie sur %@":
+        ("I'm pressing %@", "Pulso %@", "Ich drücke %@"),
+    "une touche":
+        ("a key", "una tecla", "eine Taste"),
+    "Je remonte":
+        ("I'm scrolling up", "Subo", "Ich scrolle nach oben"),
+    "Je descends":
+        ("I'm scrolling down", "Bajo", "Ich scrolle nach unten"),
+    "Je fais défiler":
+        ("I'm scrolling", "Me desplazo", "Ich scrolle"),
+    "Je fais glisser":
+        ("I'm dragging", "Arrastro", "Ich ziehe"),
+    "Je fais glisser « %@ »":
+        ("I'm dragging “%@”", "Arrastro «%@»", "Ich ziehe „%@“"),
+    "Je te montre « %@ »":
+        ("Here is “%@”", "Aquí está «%@»", "Hier ist „%@“"),
+    "Je te montre à l'écran":
+        ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
+    "J'affiche un message":
+        ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
+    "J'envoie : « %@ »":
+        ("I'm sending: “%@”", "Envío: «%@»", "Ich sende: „%@“"),
+    "Je supprime : « %@ »":
+        ("I'm deleting: “%@”", "Elimino: «%@»", "Ich lösche: „%@“"),
+    "Je paie : « %@ »":
+        ("I'm paying: “%@”", "Pago: «%@»", "Ich bezahle: „%@“"),
+    "Je publie : « %@ »":
+        ("I'm publishing: “%@”", "Publico: «%@»", "Ich veröffentliche: „%@“"),
+    "le texte saisi":
+        ("the typed text", "el texto escrito", "der eingegebene Text"),
+    "J'envoie le message":
+        ("I'm sending the message", "Envío el mensaje", "Ich sende die Nachricht"),
+    "J'appuie sur %@ (envoi ou suppression)":
+        ("I'm pressing %@ (sends or deletes)", "Pulso %@ (envía o elimina)", "Ich drücke %@ (sendet oder löscht)"),
+    "« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.":
+        ("“%@” is protected: Talaria does not touch it. The user does it themselves.", "«%@» está protegido: Talaria no lo toca. Lo hace el usuario.", "„%@“ ist geschützt: Talaria fasst es nicht an. Das macht der Nutzer selbst."),
+    "« %@ » est protégé : Talaria ne l'ouvre pas.":
+        ("“%@” is protected: Talaria does not open it.", "«%@» está protegido: Talaria no lo abre.", "„%@“ ist geschützt: Talaria öffnet es nicht."),
+    "Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.":
+        ("Talaria never types %@. The user enters it themselves.", "Talaria nunca escribe %@. Lo introduce el usuario.", "Talaria tippt niemals %@. Das gibt der Nutzer selbst ein."),
+    "un numéro de carte":
+        ("a card number", "un número de tarjeta", "eine Kartennummer"),
+    "un IBAN":
+        ("an IBAN", "un IBAN", "eine IBAN"),
+    "%@ est un site protégé (banque, paiement ou impôts).":
+        ("%@ is a protected site (bank, payment or taxes).", "%@ es un sitio protegido (banco, pagos o impuestos).", "%@ ist eine geschützte Website (Bank, Zahlung oder Steuern)."),
+    "Le quota de ta clé Gemini est atteint. Attends qu'il se renouvelle, ou vérifie la facturation sur aistudio.google.com.":
+        ("Your Gemini key has reached its quota. Wait for it to renew, or check billing at aistudio.google.com.", "Tu clave de Gemini ha alcanzado su cuota. Espera a que se renueve o revisa la facturación en aistudio.google.com.", "Das Kontingent deines Gemini-Schlüssels ist erreicht. Warte, bis es sich erneuert, oder prüfe die Abrechnung auf aistudio.google.com."),
+]

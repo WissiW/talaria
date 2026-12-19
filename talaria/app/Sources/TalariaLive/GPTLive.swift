@@ -1,0 +1,259 @@
+import AppKit
+import WebKit
+
+/// GPT-Live, the voice of a Talaria session, over WebRTC. macOS has WebRTC only inside WebKit, so the
+/// call runs in a tiny page hosted in the pill (the same way Hermes's desktop app runs GPT-Live):
+/// microphone in and speech out with WebKit's echo cancellation, and the `oai-events` data channel for
+/// the session's events. Hermes opens the session on the user's account (`hermes talaria rtc`, the
+/// Hermes subscription by default); the app only ever holds the WebRTC answer.
+///
+/// GPT-Live runs in client delegation: it decides when the user asked for something and announces a
+/// delegation; Talaria's brain does the work and hands back the sentence the voice says.
+final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
+    var onOffer: ((String) -> Void)?
+    var onReady: (() -> Void)?
+    var onUserText: ((String) -> Void)?
+    var onVoiceText: ((String) -> Void)?
+    var onDelegation: ((String) -> Void)?
+    var onClosed: ((String?) -> Void)?
+    var onError: ((String) -> Void)?
+    var onState: ((String) -> Void)?   // WebRTC connection states, for diagnostics
+
+    /// Without the microphone (self-test): the call still connects, with a receive-only audio line.
+    var withMicrophone = true
+    /// Off only for the self-test that speaks to the mic through the Mac's own speakers.
+    var echoCancellation = true
+    private(set) var view: WKWebView?
+    private var eventCount = 0
+    private var closing = false
+    private var ready = false
+
+    // MARK: Lifecycle (main thread)
+
+    func load() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        closing = false
+        ready = false
+        let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        configuration.userContentController.add(WeakScriptHandler(self), name: "talaria")
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 2, height: 2), configuration: configuration)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        view = web
+        // An https origin makes the page a secure context, which the microphone requires. Nothing is fetched.
+        web.loadHTMLString(GPTLive.page, baseURL: URL(string: "https://talaria.invalid/"))
+    }
+
+    /// Our WebRTC answer from Hermes.
+    func answer(_ sdp: String) {
+        call("answerCall(\(GPTLive.literal(sdp)))")
+    }
+
+    func close() {
+        DispatchQueue.main.async {
+            guard self.view != nil, !self.closing else { return }
+            self.closing = true
+            self.send(["type": "session.close"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.tearDown() }
+        }
+    }
+
+    private func tearDown() {
+        call("endCall()")
+        view?.configuration.userContentController.removeScriptMessageHandler(forName: "talaria")
+        view?.removeFromSuperview()
+        view = nil
+    }
+
+    func setMuted(_ muted: Bool) { call("setMuted(\(muted))") }
+
+    // MARK: Talking to GPT-Live
+
+    /// Words the voice says next, for a delegation (or for the conversation when `delegation` is nil).
+    func speak(_ text: String, delegation: String?) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        for chunk in GPTLive.chunks(clean, limit: 900) {
+            send(["type": "session.commentary.append", "content": chunk,
+                  "delegation_id": delegation ?? NSNull(), "event_id": nextEventID("say")])
+        }
+    }
+
+    /// Quiet context for the voice (not said aloud): what Talaria is doing.
+    func note(_ text: String, delegation: String?) {
+        send(["type": "session.thinking.append", "content": String(text.prefix(900)),
+              "delegation_id": delegation ?? NSNull(), "event_id": nextEventID("think")])
+    }
+
+    private func nextEventID(_ kind: String) -> String {
+        eventCount += 1
+        return "talaria_\(kind)_\(eventCount)"
+    }
+
+    private func send(_ event: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: event),
+              let json = String(data: data, encoding: .utf8) else { return }
+        call("sendEvent(\(GPTLive.literal(json)))")
+    }
+
+    private func call(_ script: String) {
+        DispatchQueue.main.async {
+            self.view?.evaluateJavaScript(script + "; true", completionHandler: nil)
+        }
+    }
+
+    // MARK: WebKit
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        call("startCall(\(withMicrophone), \(echoCancellation))")
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(type == .microphone ? .grant : .deny)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if !closing { onClosed?("Le moteur audio s'est arrêté.") }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let kind = body["type"] as? String else { return }
+        switch kind {
+        case "offer":
+            guard let sdp = body["sdp"] as? String else { return }
+            // No route at all: macOS kept the page off the network. Say which permission, instead of hanging.
+            if !sdp.contains("a=candidate:") {
+                onError?("Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local "
+                         + "(Réglages Système → Confidentialité et sécurité), puis relance.")
+                return
+            }
+            onOffer?(sdp)
+        case "event":
+            if let raw = body["data"] as? String { handle(raw) }
+        case "state":
+            let state = body["state"] as? String ?? ""
+            onState?(state)
+            if (state == "failed" || state == "disconnected"), !closing { onClosed?("Connexion GPT-Live perdue.") }
+        case "closed":
+            if !closing { onClosed?("Connexion GPT-Live fermée.") }
+        case "error":
+            let text = body["message"] as? String ?? "erreur"
+            if !closing { onError?(text) }
+        default:
+            break
+        }
+    }
+
+    private func handle(_ raw: String) {
+        guard let event = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let type = event["type"] as? String else { return }
+        switch type {
+        case "session.started":
+            if !ready {
+                ready = true
+                onReady?()
+            }
+        case "session.input_transcript.delta":
+            if let delta = event["delta"] as? String, !delta.isEmpty { onUserText?(delta) }
+        case "session.output_transcript.delta":
+            if let delta = event["delta"] as? String, !delta.isEmpty { onVoiceText?(delta) }
+        case "session.delegation.created":
+            if let delegation = event["delegation"] as? [String: Any], let id = delegation["id"] as? String {
+                onDelegation?(id)
+            }
+        case "session.closed":
+            let reason = event["reason"] as? String
+            if !closing { onClosed?(reason.map { "Session GPT-Live terminée (\($0))." }) }
+            DispatchQueue.main.async { self.tearDown() }
+        case "error":
+            let error = event["error"] as? [String: Any]
+            let code = error?["code"] as? String ?? ""
+            if code == "context_injection_incomplete" { return }
+            onError?((error?["message"] as? String) ?? "Erreur GPT-Live")
+        default:
+            break
+        }
+    }
+
+    // MARK: Helpers
+
+    /// A JavaScript string literal (JSON-escaped).
+    static func literal(_ text: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [text]),
+              let array = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return String(array.dropFirst().dropLast())
+    }
+
+    static func chunks(_ text: String, limit: Int) -> [String] {
+        guard text.count > limit else { return [text] }
+        var pieces: [String] = []
+        var current = ""
+        for sentence in text.split(separator: " ", omittingEmptySubsequences: false) {
+            if current.count + sentence.count + 1 > limit, !current.isEmpty {
+                pieces.append(current)
+                current = ""
+            }
+            current += (current.isEmpty ? "" : " ") + sentence
+        }
+        if !current.isEmpty { pieces.append(current) }
+        return pieces
+    }
+
+    static let page = """
+    <!doctype html><html><head><meta charset="utf-8"></head><body><audio id="a" autoplay></audio><script>
+    const post = m => window.webkit.messageHandlers.talaria.postMessage(m);
+    let pc = null, dc = null, mic = null;
+    window.onerror = (msg) => post({type: 'error', message: String(msg)});
+    async function startCall(withMic, aec) {
+      try {
+        pc = new RTCPeerConnection();
+        const audio = document.getElementById('a');
+        pc.ontrack = e => { audio.srcObject = new MediaStream([e.track]); audio.play().catch(() => {}); };
+        pc.onconnectionstatechange = () => post({type: 'state', state: pc.connectionState});
+        if (withMic) {
+          mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: aec !== false, noiseSuppression: aec !== false, autoGainControl: true}});
+          mic.getAudioTracks().forEach(t => pc.addTrack(t, mic));
+        } else {
+          pc.addTransceiver('audio', {direction: 'sendrecv'});
+        }
+        dc = pc.createDataChannel('oai-events');
+        dc.onmessage = e => post({type: 'event', data: String(e.data)});
+        dc.onopen = () => post({type: 'open'});
+        dc.onclose = () => post({type: 'closed'});
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await new Promise(resolve => {
+          if (pc.iceGatheringState === 'complete') return resolve();
+          const t = setTimeout(resolve, 3000);
+          pc.addEventListener('icegatheringstatechange', () => {
+            if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+          });
+        });
+        post({type: 'offer', sdp: pc.localDescription.sdp});
+      } catch (e) { post({type: 'error', message: String((e && e.message) || e)}); }
+    }
+    async function answerCall(sdp) {
+      try { await pc.setRemoteDescription({type: 'answer', sdp: sdp}); }
+      catch (e) { post({type: 'error', message: String((e && e.message) || e)}); }
+    }
+    function sendEvent(json) { if (dc && dc.readyState === 'open') { dc.send(json); return true; } return false; }
+    function setMuted(m) { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !m; }); }
+    function endCall() {
+      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); } catch (e) {}
+      pc = null; dc = null; mic = null;
+    }
+    </script></body></html>
+    """
+}
+
+/// WKUserContentController keeps its handlers strongly: this breaks the cycle.
+private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}

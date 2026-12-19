@@ -1,0 +1,121 @@
+name: talaria
+version: 0.10.0
+manifest_version: 2
+api_version: 1
+description: >-
+  Live, voice-driven control of your Mac in the spirit of OpenAI Skydive. Talaria Live (a separate Mac
+  app built by `hermes talaria app`) sees the screen and hears you continuously through Gemini Live,
+  using the Gemini key Hermes already has. Inside Hermes, for any model, Talaria adds a fast multi-step action tool on top of
+  Hermes computer_use, a live-control mode, a guided "show me" mode and safety rails (banking and
+  password apps blocked, sends/payments/deletions confirmed). Adds only: it changes none of Hermes's
+  own settings or behaviour.
+author: TBS Distribution
+license: MIT
+tags: [computer-use, voice, desktop, macos, automation]
+provides_tools:
+  - talaria_batch
+provides_hooks:
+  - pre_tool_call
+  - post_tool_call
+  - pre_llm_call
+  - on_session_finalize
+config_schema:
+  live_engine:
+    type: str
+    choices: ["", gpt-live, gemini]
+    default: ""
+    label: "Talaria Live engine"
+    description: "Empty: gemini when Talaria has its own key, else gpt-live. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
+  rtc_auth:
+    type: str
+    choices: [nous, api_key, auto]
+    default: nous
+    label: "GPT-Live account"
+    description: "nous: your Hermes subscription (Nous credits); api_key: your OpenAI key; auto: Nous first, then the key."
+  brain_model:
+    type: str
+    default: google/gemini-3.1-flash-lite
+    label: "Talaria brain (vision model)"
+    description: "The model that sees the screen and drives the clicks, through Hermes. Fastest and most precise in Talaria's benchmark: google/gemini-3.1-flash-lite; also good: openai/gpt-6-luna, openai/gpt-6.1-terra."
+  brain_provider:
+    type: str
+    default: nous
+    label: "Talaria brain provider"
+    description: "The Hermes provider that serves the brain model: nous is your Hermes subscription."
+  rtc_model:
+    type: str
+    default: gpt-live-1.2
+    label: "GPT-Live voice model"
+    description: "The voice model (gpt-live-1.2 sees live video; falls back to gpt-live-1.1)."
+  rtc_voice:
+    type: str
+    default: cedar
+    label: "GPT-Live voice"
+    description: "marin, cedar, quartz, ripple, vesper, willow…"
+  live_model:
+    type: str
+    default: gemini-live-1
+    label: "Talaria Live model (Gemini Live)"
+    description: "The Gemini Live model the Talaria Live app talks to. Uses the Gemini key Hermes already has."
+  live_voice:
+    type: str
+    default: Kore
+    label: "Talaria Live voice"
+    description: "A Gemini prebuilt voice name (Kore, Puck, Aoede, Charon…)."
+  turn_detection:
+    type: str
+    choices: [natural, snappy, balanced, patient]
+    default: natural
+    label: "Talaria Live reaction speed"
+    description: "How soon Talaria answers once you stop talking: natural (lets you pause), snappy (Skydive-like), balanced, or patient if it cuts you off."
+  live_instructions:
+    type: str
+    default: ""
+    label: "Talaria Live instructions"
+    description: "Your own rules for the live co-pilot, like Skydive's custom instructions."
+  always_on:
+    type: bool
+    default: false
+    label: "Live mode in every conversation"
+    description: "Give the agent the live-control instructions on every turn, without typing /talaria on."
+  guard_scope:
+    type: str
+    choices: [talaria, everywhere]
+    default: talaria
+    label: "Where the safety rails apply"
+    description: "talaria = only Talaria's own work (batches and live conversations); everywhere = every Hermes conversation."
+  batch_max_steps:
+    type: int
+    default: 12
+    label: "Max steps per batch"
+    description: "Upper bound on the actions talaria_batch runs in one call."
+  follow_along_delay:
+    type: float
+    default: 1.2
+    label: "Guided mode pause (seconds)"
+    description: "Pause between actions in guided mode, so you can follow what happens."
+  stop_on_unverified:
+    type: bool
+    default: false
+    label: "Stop a batch on unconfirmed input"
+    description: "Stop as soon as an action is delivered but not confirmed (safer, slower)."
+  blocked_apps:
+    type: list
+    label: "Blocked apps"
+    description: "Apps the agent may never look at or drive (names or bundle IDs). Empty = built-in list."
+    default: []
+  blocked_domains:
+    type: list
+    label: "Blocked websites"
+    description: "Domains the agent may never open or type (subdomains included). Empty = built-in list."
+    default: []
+  extra_blocked_domains:
+    type: list
+    label: "Extra blocked websites"
+    description: "Domains added on top of the built-in list."
+    default: []
+  confirm_words:
+    type: list
+    label: "Words that need your OK"
+    description: "A click on a button whose label contains one of these always asks you first. Empty = built-in list."
+    default: []

@@ -1,0 +1,228 @@
+import AppKit
+import ScreenCaptureKit
+
+/// The live view of the screen: a frame every `frameInterval` seconds (skipped when nothing changed),
+/// and a fresh one right after each action. Talaria's own windows (pill, drawings) are left out.
+final class ScreenStreamer {
+    var onFrame: ((Data) -> Void)?
+    /// Asked before every frame: false hides the screen (a protected app or site is in front).
+    var mayShow: (() -> Bool)?
+    var onHidden: (() -> Void)?
+
+    private(set) var displayBounds = CGDisplayBounds(CGMainDisplayID())
+    private var filter: SCContentFilter?
+    private let configuration = SCStreamConfiguration()
+    private var timer: DispatchSourceTimer?
+    private let queue = DispatchQueue(label: "talaria.screen")
+    private var busy = false
+    private var lastSignature = 0
+    private var lastSent = Date.distantPast
+    private var hiddenAnnounced = false
+
+    func start(interval: Double, maxWidth: Int) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // The screen the user is working on: the one under the mouse (the main one otherwise).
+        let mouse = CGEvent(source: nil)?.location ?? .zero
+        let wanted = content.displays.first(where: { CGDisplayBounds($0.displayID).contains(mouse) })?.displayID
+            ?? CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else {
+            if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+                throw TalariaError("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.")
+            }
+            throw TalariaError("Aucun écran à partager.")
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let own = content.applications.filter { $0.processID == ownPID }
+        filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+        displayBounds = CGDisplayBounds(display.displayID)
+        let size = ScreenStreamer.frameSize(display: CGSize(width: display.width, height: display.height), maxWidth: maxWidth)
+        configuration.width = Int(size.width)
+        configuration.height = Int(size.height)
+        configuration.showsCursor = true
+        configuration.capturesAudio = false
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.2, repeating: interval)
+        timer.setEventHandler { [weak self] in self?.capture(force: false, completion: nil) }
+        timer.resume()
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+        filter = nil
+        lastSignature = 0
+        hiddenAnnounced = false
+    }
+
+    /// A frame now, sent even if unchanged; waits for it (up to a second) so the model's next decision
+    /// sees the result of the action it just took.
+    func captureNowAndWait() {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [weak self] in
+            guard let self else { done.signal(); return }
+            self.capture(force: true) { done.signal() }
+        }
+        _ = done.wait(timeout: .now() + 1.0)
+    }
+
+    /// After an action: watch the screen until it stops changing (a page loading, a menu opening), up to
+    /// `maxWait`, then send that frame. Returns how long it took. Blocks: call it off the main thread.
+    @discardableResult
+    func captureSettled(maxWait: Double) -> Double {
+        let started = Date()
+        guard let filter, mayShow?() ?? true else {
+            captureNowAndWait()
+            return Date().timeIntervalSince(started)
+        }
+        usleep(60_000)  // let the app react to the event first
+        // An app can take a few hundred milliseconds to start reacting (a link, a slow menu): the screen
+        // counts as settled once it changed and then held still, or after `quietAfter` without change.
+        let quietAfter = min(0.35, maxWait)
+        var first: [UInt8]?
+        var previous: [UInt8]?
+        var changed = false
+        var still: CGImage?
+        while Date().timeIntervalSince(started) < maxWait {
+            guard let image = grab(filter) else { break }
+            let thumb = Self.thumbnail(image)
+            still = image
+            if let first {
+                if !changed && Self.difference(first, thumb) >= 0.6 { changed = true }
+            } else {
+                first = thumb
+            }
+            if let previous, Self.difference(previous, thumb) < 0.6,
+               changed || Date().timeIntervalSince(started) >= quietAfter {
+                break
+            }
+            previous = thumb
+            usleep(70_000)
+        }
+        if let still, let jpeg = Self.jpeg(still) {
+            queue.sync {
+                self.lastSignature = Self.signature(jpeg)
+                self.lastSent = Date()
+            }
+            onFrame?(jpeg)
+        } else {
+            captureNowAndWait()
+        }
+        return Date().timeIntervalSince(started)
+    }
+
+    /// One screenshot, waited for (up to a second).
+    private func grab(_ filter: SCContentFilter) -> CGImage? {
+        let done = DispatchSemaphore(value: 0)
+        var result: CGImage?
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
+            result = image
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1.0)
+        return result
+    }
+
+    /// 96×60 grey pixels: enough to see a page change, blind to a blinking caret.
+    private static func thumbnail(_ image: CGImage) -> [UInt8] {
+        let width = 96, height = 60
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return pixels
+    }
+
+    /// Mean absolute difference, 0…255.
+    private static func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 255 }
+        var total = 0
+        for index in 0..<a.count { total += abs(Int(a[index]) - Int(b[index])) }
+        return Double(total) / Double(a.count)
+    }
+
+    /// Runs on `queue`.
+    private func capture(force: Bool, completion: (() -> Void)?) {
+        guard let filter, !busy else { completion?(); return }
+        if let mayShow, !mayShow() {
+            if !hiddenAnnounced {
+                hiddenAnnounced = true
+                onHidden?()
+            }
+            completion?()
+            return
+        }
+        hiddenAnnounced = false
+        busy = true
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [weak self] image, _ in
+            guard let self else { completion?(); return }
+            self.queue.async {
+                defer {
+                    self.busy = false
+                    completion?()
+                }
+                guard let image, let jpeg = Self.jpeg(image) else { return }
+                let signature = Self.signature(jpeg)
+                let stale = Date().timeIntervalSince(self.lastSent) > 6
+                if force || stale || signature != self.lastSignature {
+                    self.lastSignature = signature
+                    self.lastSent = Date()
+                    self.onFrame?(jpeg)
+                }
+            }
+        }
+    }
+
+    private static func jpeg(_ image: CGImage) -> Data? {
+        let rep = NSBitmapImageRep(cgImage: image)
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62])
+    }
+
+    /// Cheap change detector: size plus a sparse sample of the bytes.
+    private static func signature(_ data: Data) -> Int {
+        var hasher = Hasher()
+        hasher.combine(data.count)
+        let step = max(1, data.count / 512)
+        var index = 0
+        while index < data.count {
+            hasher.combine(data[data.startIndex + index])
+            index += step
+        }
+        return hasher.finalize()
+    }
+
+    /// Frame size for a display: at least `maxWidth` wide, and on wide screens (ultra-wide monitors) wide
+    /// enough to stay ~900 px tall, so 13-pt text stays readable for the model. Never upscaled.
+    static func frameSize(display: CGSize, maxWidth: Int) -> CGSize {
+        guard display.width > 0, display.height > 0 else { return CGSize(width: 1280, height: 800) }
+        let readable = min(2400, display.width * 900 / display.height)
+        let width = min(display.width, max(Double(maxWidth), readable))
+        let scale = width / display.width
+        return CGSize(width: max(320, (display.width * scale).rounded()), height: max(200, (display.height * scale).rounded()))
+    }
+
+    /// Screen points per frame pixel: 1.6 on a 3440-point ultra-wide sent 2150 pixels wide. The model's
+    /// aiming error grows by the same factor, and so does the snapping radius.
+    var pointsPerFramePixel: Double {
+        configuration.width > 0 ? max(1, Double(displayBounds.width) / Double(configuration.width)) : 1
+    }
+
+    /// Screen points to model coordinates (0…1000 across the frame), for the list of controls.
+    func normalized(_ point: CGPoint) -> (Double, Double) {
+        let width = max(1, Double(displayBounds.width)), height = max(1, Double(displayBounds.height))
+        return ((Double(point.x) - Double(displayBounds.minX)) / width * 1000,
+                (Double(point.y) - Double(displayBounds.minY)) / height * 1000)
+    }
+
+    /// Model coordinates (0…1000 across the frame) to screen points for the mouse.
+    func point(x: Double, y: Double) -> CGPoint {
+        let cx = min(1000, max(0, x)) / 1000
+        let cy = min(1000, max(0, y)) / 1000
+        return CGPoint(x: displayBounds.minX + cx * displayBounds.width, y: displayBounds.minY + cy * displayBounds.height)
+    }
+}

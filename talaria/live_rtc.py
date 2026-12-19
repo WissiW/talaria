@@ -1,0 +1,233 @@
+"""Talaria Live's voice: GPT-Live (OpenAI), paid by the user's Hermes subscription (Nous credits).
+
+GPT-Live owns the voice (mic in, speech out) over WebRTC in client delegation: it decides when the user
+asked for something and hands it over; Talaria's brain (`brain.py`, a vision model on the user's Hermes
+access) looks at the screen and drives the Mac, and its answer goes back to GPT-Live to be said aloud.
+The Nous gateway accepts only this shape (it refuses `session.delegation.responses`), the same one
+Hermes's own GPT-Live voice uses.
+
+Hermes's part, as for Gemini: the credential never leaves Hermes. The app sends its WebRTC offer to
+`hermes talaria rtc`; this module opens the session on the account Hermes already has (the Nous tool
+gateway's `openai-live` route, the same one Hermes's own GPT-Live voice uses, or an OpenAI API key) and
+returns only the answer. `hermes talaria rtc-close` ends a session opened on Nous credits, which are
+billed per second until closed. Hermes's own voice settings are read, never changed.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+import urllib.error
+import urllib.request
+from typing import Any, Callable, Optional
+
+from . import live
+
+DEFAULT_LIVE_MODEL = "gpt-live-1.2"   # supports live video (OpenAI's Live guide)
+FALLBACK_LIVE_MODEL = "gpt-live-1.1"  # Hermes's own default
+DEFAULT_VOICE = "cedar"
+AUTH_CHOICES = {"nous": ("nous",), "api_key": ("api_key",), "auto": ("nous", "api_key")}
+REQUEST_TIMEOUT_S = 30.0
+_SDP_LIMIT = 256 * 1024
+_ID_RE = re.compile(r"^[A-Za-z0-9_\-.:]{4,200}$")
+_SECRET_RE = re.compile(r"(sk-[A-Za-z0-9_\-]{12,}|eyJ[A-Za-z0-9_\-.]{20,}|Bearer\s+\S+)")
+
+VOICE_INSTRUCTIONS = """You are the voice of Talaria, a co-pilot that operates the user's Mac in real time, like a \
+fast colleague sitting next to them. A backend does the work on the Mac: it sees the screen and clicks, types and \
+scrolls.
+
+Delegate at once every request about the screen, an app, a website, a file or the Mac. Do not describe the screen \
+yourself and never claim you did something the backend has not reported. When the backend's result arrives, say \
+it as given, briefly.
+
+Speak little, in the language the user speaks, and with « tu » to someone who says « tu »: a couple of words when you start (« Je m'en occupe »), \
+a few words when something needs the user, one short sentence when the backend reports it is done. No filler while \
+the backend works. If the user corrects you or says stop (« stop », « arrête »), pass it to the backend \
+immediately. The backend often starts on the user's words before you delegate and may already be done: delegate \
+anyway, and just say its result."""
+
+def _schema(node: Any) -> Any:
+    """Gemini's OpenAPI-style declaration (types in capitals) → JSON Schema for Responses tools."""
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            out[key] = value.lower() if key == "type" and isinstance(value, str) else _schema(value)
+        return out
+    if isinstance(node, list):
+        return [_schema(item) for item in node]
+    return node
+
+
+def function_tools() -> list[dict[str, Any]]:
+    """Talaria's tools (the same twelve the Gemini engine has) as Responses function tools."""
+    tools = []
+    for decl in live.function_declarations():
+        params = _schema(decl.get("parameters") or {"type": "OBJECT", "properties": {}, "required": []})
+        tools.append({"type": "function", "name": decl["name"], "description": decl["description"],
+                      "parameters": params, "strict": False})
+    return tools
+
+
+def build_session(*, model: str = DEFAULT_LIVE_MODEL, voice: str = DEFAULT_VOICE) -> dict[str, Any]:
+    """The `session` for `POST /live/sessions`: the voice only; the work is delegated to the client."""
+    session: dict[str, Any] = {
+        "model": model or DEFAULT_LIVE_MODEL,
+        "instructions": VOICE_INSTRUCTIONS,
+        "delegation": {"type": "client"},
+    }
+    if voice:
+        session["audio"] = {"output": {"voice": voice}}
+    return session
+
+
+# ── Credentials: Hermes's own readers, never stored or printed ─────────────────
+
+def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
+    """LiveCredentials in the order asked, from Hermes's GPT-Live module; and why none, if none."""
+    try:
+        from speech.voice import live as hermes_live  # noqa: PLC0415 - Hermes's own credential owner
+    except Exception as exc:  # pragma: no cover - outside Hermes
+        return [], f"Hermes GPT-Live indisponible ({exc.__class__.__name__})"
+    found: list[Any] = []
+    reasons: list[str] = []
+    for kind in order:
+        try:
+            if kind == "nous":
+                login = hermes_live._nous_login(False)
+                if login.credential is not None:
+                    found.append(login.credential)
+                else:
+                    reasons.append(login.refusal or "pas de compte Nous payant connecté (hermes auth add nous)")
+            elif kind == "api_key":
+                cred = hermes_live._api_key(hermes_live._live_section())
+                if cred is not None:
+                    found.append(cred)
+                else:
+                    reasons.append("pas de clé OpenAI")
+        except Exception as exc:
+            reasons.append(f"{kind} : {exc.__class__.__name__}")
+    return found, " ; ".join(reasons)
+
+
+def _when(reset_ms: int, now: Optional[_dt.datetime] = None) -> str:
+    """"demain à 10 h 50", "aujourd'hui à 18 h", "le 26/12 à 10 h 50", in the Mac's time zone."""
+    at = _dt.datetime.fromtimestamp(reset_ms / 1000).astimezone()
+    today = (now or _dt.datetime.now().astimezone()).date()
+    hour = f"{at.hour} h {at.minute:02d}" if at.minute else f"{at.hour} h"
+    if at.date() == today:
+        return f"aujourd'hui à {hour}"
+    if at.date() == today + _dt.timedelta(days=1):
+        return f"demain à {hour}"
+    return f"le {at:%d/%m} à {hour}"
+
+
+_PERIODS = {"day": "du jour", "week": "de la semaine", "month": "du mois"}
+
+
+def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None) -> str:
+    """One short line for the pill when the Hermes subscription's included usage is used up."""
+    try:
+        if usage_window is None:
+            from agent import account_usage_nous  # noqa: PLC0415 - Hermes's own /usage reader
+            info = account_usage_nous._fetch_portal_account(10)
+            info = info[0] if isinstance(info, tuple) else info
+            usage_window = getattr(info, "usage_window", None)
+        spent = [g for g in (getattr(usage_window, "gauges", None) or ())
+                 if (getattr(g, "used_bp", 0) or 0) >= 10000 and isinstance(getattr(g, "resets_at_ms", None), int)]
+        if spent:
+            last = max(spent, key=lambda g: g.resets_at_ms)
+            period = _PERIODS.get(str(getattr(last, "id", "")), "")
+            return f"Quota Hermes {period} épuisé : reprise {_when(last.resets_at_ms, now)}.".replace("  ", " ")
+    except Exception:
+        pass
+    return "Quota Hermes épuisé : attends la remise à zéro ou active « Keep going on credits »."
+
+
+def is_quota_refusal(status: Any, detail: str = "") -> bool:
+    text = (detail or "").lower()
+    return status == 402 or "usage_window" in text or "credits_exhausted" in text
+
+
+def _scrub(text: Any) -> str:
+    return _SECRET_RE.sub("[redacted]", str(text))[:600]
+
+
+def _post_session(cred: Any, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+    try:
+        from hermes_cli.urllib_security import open_credentialed_url as opener  # noqa: PLC0415
+    except Exception:  # pragma: no cover - outside Hermes
+        opener = urllib.request.urlopen
+    req = urllib.request.Request(f"{cred.base_url}/live/sessions", data=json.dumps(body).encode("utf-8"),
+                                 method="POST", headers={"Authorization": f"Bearer {cred.bearer}",
+                                                         "Content-Type": "application/json"})
+    with opener(req, timeout=timeout) as resp:
+        return json.loads(resp.read(_SDP_LIMIT + 65536).decode("utf-8"))
+
+
+def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
+             post: Optional[Callable[[Any, dict[str, Any], float], dict[str, Any]]] = None,
+             credentials: Optional[Callable[[tuple[str, ...]], tuple[list[Any], str]]] = None) -> dict[str, Any]:
+    """The app's WebRTC offer in, the Live session's answer out (never a credential)."""
+    # SDP lines end with CRLF, the last one included: the parser reads a stripped offer as truncated.
+    offer = (offer_sdp or "").lstrip()
+    if not offer.startswith("v=0") or len(offer) > _SDP_LIMIT:
+        return {"ok": False, "error": "Offre WebRTC invalide."}
+    offer = offer.replace("\r\n", "\n").rstrip("\n").replace("\n", "\r\n") + "\r\n"
+    auth = str(setting("rtc_auth", "nous") or "nous").strip().lower()
+    order = AUTH_CHOICES.get(auth, AUTH_CHOICES["nous"])
+    creds, why = (credentials or _hermes_credentials)(order)
+    if not creds:
+        return {"ok": False, "error": "Aucun accès GPT-Live dans Hermes : " + (why or "aucun identifiant") + "."}
+    post = post or _post_session
+    model = str(setting("rtc_model", DEFAULT_LIVE_MODEL) or DEFAULT_LIVE_MODEL)
+    models = [model] + ([FALLBACK_LIVE_MODEL] if model == DEFAULT_LIVE_MODEL else [])
+    errors: list[str] = []
+    for cred in creds:
+        for live_model in models:
+            session = build_session(model=live_model, voice=str(setting("rtc_voice", DEFAULT_VOICE) or ""))
+            try:
+                answer = post(cred, {"session": session, "transport": {"type": "webrtc", "sdp": offer}},
+                              REQUEST_TIMEOUT_S)
+            except urllib.error.HTTPError as exc:
+                try:
+                    detail = exc.read(8192).decode("utf-8", "replace")
+                except OSError:
+                    detail = ""
+                if is_quota_refusal(exc.code, detail):
+                    return {"ok": False, "quota": True, "error": quota_message()}
+                errors.append(f"{cred.source} {live_model} : {exc.code} {_scrub(detail)}")
+                # An unknown model: try the fallback; anything else: next credential.
+                if exc.code in (400, 404) and "model" in detail.lower() and live_model != models[-1]:
+                    continue
+                break
+            except Exception as exc:  # network
+                errors.append(f"{cred.source} : injoignable ({_scrub(exc)})")
+                break
+            sdp = str(((answer or {}).get("transport") or {}).get("sdp") or "")
+            session_id = str(((answer or {}).get("session") or {}).get("id") or "")
+            if not sdp.startswith("v=0"):
+                errors.append(f"{cred.source} : pas de réponse WebRTC")
+                break
+            result = {"ok": True, "engine": "gpt-live", "sdp": sdp, "session_id": session_id, "model": live_model,
+                      "via": cred.source, "protocol": "live"}
+            if getattr(cred, "kind", "") == "nous" and session_id:
+                result["release_id"] = session_id
+            return result
+    return {"ok": False, "error": "GPT-Live a refusé la session : " + " | ".join(errors)}
+
+
+def close(release_id: str) -> dict[str, Any]:
+    """End a session opened on Nous credits (billed per second until then)."""
+    release_id = (release_id or "").strip()
+    if not _ID_RE.match(release_id):
+        return {"ok": False, "error": "Identifiant de session invalide."}
+    creds, why = _hermes_credentials(("nous",))
+    if not creds:
+        return {"ok": False, "error": why or "pas de compte Nous"}
+    try:
+        from speech.voice import live as hermes_live  # noqa: PLC0415
+        outcome = hermes_live._close_on_gateway(creds[0], release_id)
+    except Exception as exc:
+        return {"ok": False, "error": _scrub(exc)}
+    return {"ok": True, "outcome": str(outcome.get("outcome")), "usage": outcome.get("usage")}

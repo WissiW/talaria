@@ -1,0 +1,241 @@
+"""/talaria slash command and the `hermes talaria setup` CLI command.
+
+Talaria never rewrites Hermes's own settings (models, voice, wake word, cursor): setup only turns on
+the two toolsets it drives, and lists the rest as suggestions you apply yourself if you want them."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from . import brain, live, live_rtc
+from .safety import Policy
+from .tracker import SessionState
+
+HELP = (
+    "/talaria            état du mode live\n"
+    "/talaria on | off   active ou coupe le mode live pour cette conversation\n"
+    "/talaria guide on | off   mode guidé : une action à la fois, avec une pause, pour suivre\n"
+    "/talaria setup      ce qu'il faut activer dans Hermes\n"
+    "Pour arrêter : le bouton Stop de Hermes, /stop, ou « stop » à voix haute."
+)
+
+REQUIRED = [["tools", "enable", "computer_use", "browser"]]
+
+SUGGESTIONS = (
+    "Suggestions, à appliquer seulement si tu le veux (Talaria ne touche à aucun de ces réglages) :\n"
+    "  • Un modèle rapide pour la conversation où tu pilotes : /model dans cette conversation (ex. DeepSeek)\n"
+    "  • Ta clé DeepSeek : hermes config set DEEPSEEK_API_KEY <ta clé>\n"
+    "  • Voir le curseur de l'agent : hermes config set computer_use.no_overlay false\n"
+    "  • Lancer à la voix : « Hey Hermes » (réglage wake_word de Hermes)\n"
+    "  • Autorisations macOS : hermes computer-use doctor, puis Accessibilité et Enregistrement de l'écran\n"
+    "  • Tes applis web avec tes connexions : /browser connect dans la conversation"
+)
+
+
+def handle_slash(raw_args: str, state: SessionState, *, always_on: bool, blocked_apps: int,
+                 blocked_domains: int, guard_scope: str = "talaria") -> str:
+    words = raw_args.strip().lower().split()
+    if not words or words[0] in {"status", "etat", "état"}:
+        live = state.live if state.live is not None else always_on
+        source = "réglage always_on" if state.live is None else "cette conversation"
+        scope = "partout" if guard_scope == "everywhere" else "le travail de Talaria seulement"
+        lines = [
+            f"Mode live : {'activé' if live else 'coupé'} ({source})",
+            f"Mode guidé : {'activé' if state.guided else 'coupé'}",
+            f"Dernière appli vue : {state.screen.app or '—'}"
+            + (f" (sur {'ton Mac' if state.screen.device == 'user' else state.screen.device})" if state.screen.device else ""),
+            f"Garde-fous : {blocked_apps} applis et {blocked_domains} sites bloqués, pour {scope}",
+        ]
+        return "\n".join(lines)
+    command = words[0]
+    if command in {"on", "start"}:
+        state.live = True
+        return "Mode live activé pour cette conversation."
+    if command == "off":
+        state.live = False
+        return "Mode live coupé."
+    if command in {"guide", "guided", "guidé"}:
+        value = words[1] if len(words) > 1 else "on"
+        state.guided = value not in {"off", "non", "0"}
+        return f"Mode guidé {'activé' if state.guided else 'coupé'}."
+    if command in {"setup", "installer", "config"}:
+        return ("À lancer une fois dans un terminal :\n"
+                + "\n".join("  hermes " + " ".join(c) for c in REQUIRED) + "\n\n" + SUGGESTIONS)
+    if command in {"stop", "arret", "arrêt"}:
+        return "Pour arrêter, utilise le Stop de Hermes : le bouton Stop, /stop, ou « stop » à voix haute."
+    if command in {"help", "aide", "?"}:
+        return HELP
+    return "Commande inconnue.\n" + HELP
+
+
+# ── hermes talaria … ───────────────────────────────────────────────────────
+APP_DIR = Path(__file__).resolve().parent / "app"
+
+
+def setup_cli(subparser: Any) -> None:
+    sub = subparser.add_subparsers(dest="talaria_command")
+    setup = sub.add_parser("setup", help="Active les outils dont Talaria a besoin (computer_use, browser)")
+    setup.add_argument("--apply", action="store_true", help="Appliquer (sinon, affiche seulement la commande)")
+    token = sub.add_parser("token", help="Jeton Gemini Live à usage unique pour l'app Talaria Live (JSON)")
+    token.add_argument("--resume", default="", help="Reprendre une session Gemini Live (poignée de reprise)")
+    rtc = sub.add_parser("rtc", help="Ouvre une session GPT-Live pour l'app (offre WebRTC sur l'entrée standard, JSON)")
+    rtc.add_argument("--offer-file", default="", help="Lire l'offre WebRTC dans ce fichier plutôt que sur l'entrée")
+    pick = sub.add_parser("choose", help="Garde la voix ou le modèle de Talaria (demandé par sa page dans Hermes, JSON)")
+    pick.add_argument("--voice", default="", help="gpt-live ou gemini")
+    pick.add_argument("--provider", default="", help="Fournisseur Hermes du modèle qui regarde l'écran")
+    pick.add_argument("--model", default="", help="Ce modèle")
+    sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
+    close = sub.add_parser("rtc-close", help="Termine une session GPT-Live ouverte sur les crédits Nous")
+    close.add_argument("release_id")
+    app = sub.add_parser("app", help="Compile et installe l'app Mac Talaria Live")
+    app.add_argument("--dest", default=str(Path.home() / "Applications"), help="Dossier d'installation")
+    app.add_argument("--open", action="store_true", help="Lancer l'app après l'installation")
+
+
+def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
+    policy = Policy.from_settings(setting)
+    return {"blocked_apps": list(policy.blocked_apps), "blocked_domains": list(policy.blocked_domains),
+            "confirm_words": list(policy.confirm_words)}
+
+
+ENGINES = ("gpt-live", "gemini")
+
+
+def engine(setting: Callable[[str, Any], Any]) -> str:
+    # Not chosen: Gemini Live (one model that hears, sees and acts) when Talaria has its own key, else GPT-Live.
+    default = "gemini" if live.own_api_key() else "gpt-live"
+    value = str(setting("live_engine", "") or default).strip().lower()
+    return value if value in ENGINES else default
+
+
+def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
+    """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start."""
+    return {"engine": engine(setting), "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
+            "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
+            "gemini_key": bool(live.resolve_api_key()[0])}
+
+
+def sees(provider: str, model: str) -> Optional[bool]:
+    """Whether the model can look at a screenshot, from Hermes's own model catalogue; None when it does not say."""
+    try:
+        from agent.models_dev import get_model_capabilities  # noqa: PLC0415
+        # Nous serves models under their public names, which the OpenRouter catalogue describes.
+        for catalogue in [provider] + (["openrouter"] if "/" in model else []):
+            found = get_model_capabilities(catalogue, model)
+            if found is not None and found.supports_vision is not None:
+                return found.supports_vision
+        return None
+    except Exception:  # the catalogue only advises: without it, every model stays available
+        return None
+
+
+def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any], None]], *, voice: str = "",
+           provider: str = "", model: str = "") -> dict[str, Any]:
+    """`hermes talaria choose`: keeps the voice, or the model that looks at the screen, in Talaria's own settings."""
+    if save is None:
+        return {"ok": False, "error": "Cette version de Hermes ne garde pas les réglages des plugins."}
+    if voice:
+        if voice not in ENGINES:
+            return {"ok": False, "error": f"Voix inconnue : {voice}"}
+        save("live_engine", voice)
+        return {"ok": True, **choices(lambda key, default: voice if key == "live_engine" else setting(key, default))}
+    if not provider or not model:
+        return {"ok": False, "error": "Il faut un fournisseur et un modèle."}
+    if sees(provider, model) is False:
+        return {"ok": False, "error": f"{model} ne voit pas les images : Talaria ne pourrait pas lire l'écran."}
+    save("brain_provider", provider)
+    save("brain_model", model)
+    chosen = {"brain_provider": provider, "brain_model": model}
+    return {"ok": True, **choices(lambda key, default: chosen.get(key) or setting(key, default))}
+
+
+def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "",
+                  mint: Optional[Callable[..., dict[str, Any]]] = None) -> dict[str, Any]:
+    """What the Mac app asks first. On GPT-Live (the default, paid by the Hermes subscription): which engine,
+    and the rails' lists; the session itself opens through `hermes talaria rtc`. On Gemini: the single-use
+    token too. The rails' lists come from the plugin so the app and the plugin share one source of truth."""
+    if engine(setting) == "gpt-live":
+        return {"ok": True, "engine": "gpt-live", "guard": _guard(setting)}
+    mint = mint or live.mint_token
+    result = mint(model=str(setting("live_model", live.DEFAULT_MODEL) or live.DEFAULT_MODEL),
+                  voice=str(setting("live_voice", live.DEFAULT_VOICE) or live.DEFAULT_VOICE),
+                  extra_instructions=str(setting("live_instructions", "") or ""), resume_handle=resume,
+                  turn_detection=str(setting("turn_detection", live.DEFAULT_TURN) or live.DEFAULT_TURN))
+    if result.get("ok"):
+        result["engine"] = "gemini"
+        result["guard"] = _guard(setting)
+    return result
+
+
+def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[str]], int]] = None,
+              out: Callable[[str], None] = print) -> int:
+    script = APP_DIR / "build.sh"
+    if not script.exists():
+        out("Sources de l'app introuvables dans le plugin.")
+        return 2
+    if sys.platform != "darwin" and runner is None:
+        out("Talaria Live est une app Mac : lance cette commande sur ton Mac.")
+        return 2
+    run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
+    hermes = shutil.which("hermes") or sys.argv[0] or ""
+    code = run(["/bin/bash", str(script), dest, hermes])
+    if code != 0:
+        out("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : "
+            "xcode-select --install")
+        return code
+    if open_after:
+        run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")])
+    return 0
+
+
+def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out: Callable[[str], None] = print,
+            setting: Optional[Callable[[str, Any], Any]] = None, stdin: Any = None,
+            save: Optional[Callable[[str, Any], None]] = None) -> int:
+    command = getattr(args, "talaria_command", None)
+    setting = setting or (lambda key, default: default)
+    if command == "token":
+        out(json.dumps(token_payload(setting, resume=getattr(args, "resume", "") or "")))
+        return 0
+    if command == "choose":
+        out(json.dumps(choose(setting, save, voice=args.voice, provider=args.provider, model=args.model)))
+        return 0
+    if command == "rtc":
+        path = getattr(args, "offer_file", "") or ""
+        source = stdin or sys.stdin
+        if path:
+            offer = Path(path).read_bytes().decode("utf-8")
+        else:  # bytes, so the SDP's CRLF line endings survive
+            offer = source.buffer.read().decode("utf-8") if hasattr(source, "buffer") else source.read()
+        out(json.dumps(live_rtc.exchange(offer, setting)))
+        return 0
+    if command == "brain":
+        return brain.serve(setting, stdin=stdin)
+    if command == "rtc-close":
+        out(json.dumps(live_rtc.close(getattr(args, "release_id", ""))))
+        return 0
+    if command == "app":
+        return build_app(args.dest, open_after=bool(args.open), runner=runner, out=out)
+    if command != "setup":
+        out("Usage : hermes talaria setup [--apply] | app [--open] | token | rtc | rtc-close <id>")
+        return 2
+    hermes = shutil.which("hermes") or sys.argv[0] or "hermes"
+    failures = 0
+    if not args.apply:
+        out("Commande prévue (relance avec --apply pour l'exécuter) :")
+        for command in REQUIRED:
+            out("  hermes " + " ".join(command))
+    else:
+        run = runner or (lambda argv: subprocess.run([hermes, *argv], check=False).returncode)
+        for command in REQUIRED:
+            out("→ hermes " + " ".join(command))
+            if run(command) != 0:
+                failures += 1
+                out("  ⚠ cette commande a échoué, à refaire à la main")
+    out("")
+    out(SUGGESTIONS)
+    return 1 if failures else 0

@@ -1,0 +1,374 @@
+import AppKit
+import Combine
+
+/// What Talaria is doing right now, in one place: the capsule on screen and the Talaria page in Hermes both
+/// draw from it. Changed and read on the main thread. Kept in memory only, never written to disk.
+final class Activity: ObservableObject {
+    static let shared = Activity()
+
+    enum Mode: String { case idle, connecting, listening, speaking, acting, paused, muted, confirm, error }
+
+    struct Item: Identifiable {
+        let id: Int
+        let kind: String      // "you", "talaria", "action", "error"
+        var text: String
+        var ok = true
+        let at = Date()
+        var open = true       // words still being added to it
+        var turn = 0          // the request it belongs to
+    }
+
+    @Published var phase = SessionController.Phase.idle
+    @Published var status = ""
+    @Published var you = ""
+    @Published var said = ""
+    @Published var note = ""
+    @Published var action = ""
+    @Published var micOn = true
+    @Published var guided = false
+    @Published var paused = false
+    @Published var failed = false
+    @Published var countdown: (text: String, left: Int, total: Int)?
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var speaking = false
+    private(set) var startedAt: Date?
+    private var sessionID = 0
+    /// The exchange the capsule shows; 0 when it has been read and the capsule is small again.
+    @Published private(set) var shownTurn = 0
+    private var currentTurn = 0
+    private var lastHeard = Date.distantPast
+    private var lastSaid = Date.distantPast
+    private var silence = 0
+    /// The request being worked on (its steps and its answer are its own, whatever is said meanwhile); 0 when none.
+    @Published private(set) var workTurn = 0
+    private var workID = ""
+    private var workAt = Date.distantPast
+    /// A result was just handed to the voice: the next words it says answer that request.
+    private var answerTurn = 0
+    private var answerUntil = Date.distantPast
+    private var sayingTurn = 0
+    /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
+    var brain: [String: Any] = [:] { willSet { objectWillChange.send() } }
+    @Published var choosing = false
+    @Published var choiceError = ""
+    /// The voice model of the latest session, for the Hermes page.
+    var model = UserDefaults.standard.string(forKey: "model") ?? "" { didSet { UserDefaults.standard.set(model, forKey: "model") } }
+
+    // Read at each animation frame by the orb; not published, to avoid redrawing everything ten times a second.
+    private(set) var micLevel = 0.0
+    private(set) var voiceLevel = 0.0
+    private var speakingUntil = Date.distantPast
+    private var counter = 0
+    private var turn = 0
+    private var noteTurn = 0
+
+    /// Told after every change (at most once per turn of the main loop): the link to Hermes.
+    var onChange: (() -> Void)?
+    private var notifying = false
+    private var watch: AnyCancellable?
+
+    private init() {
+        watch = objectWillChange.sink { [weak self] in
+            guard let self, !self.notifying else { return }
+            self.notifying = true
+            DispatchQueue.main.async { self.notifying = false; self.onChange?() }
+        }
+    }
+
+    var mode: Mode {
+        if failed { return .error }
+        switch phase {
+        case .idle: return .idle
+        case .connecting: return .connecting
+        case .live: break
+        }
+        if countdown != nil { return .confirm }
+        if paused { return .paused }
+        if !action.isEmpty { return .acting }
+        if speaking { return .speaking }
+        if workTurn != 0 { return .acting }
+        return micOn ? .listening : .muted
+    }
+
+    static func main(_ work: @escaping (Activity) -> Void) {
+        if Thread.isMainThread { work(shared) } else { DispatchQueue.main.async { work(shared) } }
+    }
+
+    // MARK: Session
+
+    func begin() {
+        turn += 1
+        you = ""; said = ""; note = ""; action = ""
+        countdown = nil; failed = false; paused = false; speaking = false
+        items = []
+        workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
+        currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
+        let now = Date()
+        startedAt = now
+        sessionID = Int(now.timeIntervalSince1970 * 1000)
+    }
+
+    func ended() {
+        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""
+        micLevel = 0; voiceLevel = 0
+        if startedAt != nil { closeTurn() }
+        startedAt = nil
+    }
+
+    private func keep() {
+        guard startedAt != nil else { return }
+        let brainName = (brain["engine"] as? String) == "gemini" ? "" : brain["model"] as? String ?? ""
+        History.save(id: sessionID, ended: Date(), voice: model, brain: brainName, items: items.map(Self.plain))
+    }
+
+    private static func plain(_ item: Item) -> [String: Any] {
+        ["id": item.id, "turn": item.turn, "kind": item.kind, "ok": item.ok, "at": Int(item.at.timeIntervalSince1970 * 1000),
+         "text": item.kind == "you" ? tidy(item.text) : item.text.trimmingCharacters(in: .whitespacesAndNewlines)]
+    }
+
+    /// What was heard, as one would write it: no "euh", no missing space, a capital.
+    static func tidy(_ heard: String) -> String {
+        var text = heard.replacingOccurrences(of: "(?i)(?<![\\p{L}’'-])(euh+|heu+|hum+)(?![\\p{L}’'-])[ ,…]*", with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "»(?=\\p{L})", with: "» ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "[ \\t\\n]{2,}", with: " ", options: .regularExpression)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    // MARK: The request being worked on
+
+    func working(_ id: String) {
+        if id != workID || workTurn == 0 { workTurn = currentTurn }
+        workID = id
+        workAt = Date()
+        if workTurn != 0 { shownTurn = workTurn }
+        whenQuiet()
+    }
+
+    /// It ended; `answering` when the voice is about to say its result.
+    func worked(_ id: String, answering: Bool = true) {
+        guard id == workID else { return }
+        if answering, workTurn != 0 { answerTurn = workTurn; answerUntil = Date().addingTimeInterval(8) }
+        workTurn = 0; workID = ""
+    }
+
+    // MARK: Words and actions
+
+    /// The voice gives words with no sign of where a request ends. A new one starts when the previous was answered
+    /// or acted on and the user speaks again after a pause: trailing words of the same sentence still join it.
+    func heard(_ text: String) {
+        let now = Date()
+        let answered = items.last.map { $0.kind != "you" } ?? false  // answered or acted since, whichever request it was for
+        let pause = now.timeIntervalSince(lastHeard)
+        if currentTurn == 0 || (answered && pause > 1.8) || pause > 8 { newRequest() }
+        lastHeard = now
+        if you.isEmpty { said = ""; note = "" }
+        you = String((you + text).suffix(400))
+        append("you", text, currentTurn)
+        // A word dropped while Talaria works does not take the place of what it is doing.
+        if workTurn == 0 && answerUntil < now { shownTurn = currentTurn }
+        whenQuiet()
+    }
+
+    /// A request typed by the user: always one of its own.
+    func asked(_ text: String) {
+        newRequest()
+        heard(text)
+        lastHeard = .distantPast
+    }
+
+    private func newRequest() {
+        for index in items.indices { items[index].open = false }
+        counter += 1
+        currentTurn = counter
+        turn += 1
+        pendingClear = false
+        you = ""; said = ""
+    }
+
+    func says(_ text: String) {
+        let now = Date()
+        if currentTurn == 0 { newRequest() }
+        // Two answers (before and after the action, or after a silence) are two paragraphs, not one run-on line.
+        let due = answerUntil > now
+        if due || sayingTurn == 0 || now.timeIntervalSince(lastSaid) > 2.5 || items.last?.kind == "action" {
+            for index in items.indices where items[index].kind == "talaria" { items[index].open = false }
+            said = ""
+            sayingTurn = due ? answerTurn : currentTurn
+            answerUntil = .distantPast
+        }
+        lastSaid = now
+        said = String((said + text).suffix(600))
+        append("talaria", text, sayingTurn)
+        if workTurn == 0 || sayingTurn == workTurn { shownTurn = sayingTurn }
+        whenQuiet()
+    }
+
+    /// GPT-Live never says that a turn is over: it is, once nothing has been said or done for a moment.
+    private func whenQuiet() {
+        silence += 1
+        let mine = silence
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.silence == mine, self.startedAt != nil else { return }
+            if self.workTurn != 0, Date().timeIntervalSince(self.workAt) > 45 { self.workTurn = 0; self.workID = "" }
+            if self.workTurn != 0 || self.speaking || !self.action.isEmpty || self.countdown != nil { self.whenQuiet() } else { self.closeTurn() }
+        }
+    }
+
+    /// The turn is over: its words stay readable for a while, then the capsule goes back to its small size.
+    func closeTurn() {
+        for index in items.indices { items[index].open = false }
+        turn += 1
+        let closed = turn, shown = (you, said)
+        let reading = min(12, max(4, Double(said.count) / 14))
+        pendingClear = true
+        keep()
+        DispatchQueue.main.asyncAfter(deadline: .now() + reading) { [weak self] in
+            guard let self, self.turn == closed, self.you == shown.0, self.said == shown.1 else { return }
+            self.you = ""; self.said = ""; self.pendingClear = false; self.shownTurn = 0
+        }
+    }
+    private var pendingClear = false
+
+    /// First words of a new turn replace the previous turn's.
+    func openTurnIfNeeded() {
+        guard pendingClear else { return }
+        pendingClear = false
+        turn += 1
+        you = ""; said = ""
+    }
+
+    /// What the capsule shows: the request, the latest steps, then the answer. "I'm on it" gives way to the first
+    /// step, and a step that had to be done again to the one that worked.
+    var shown: (you: String, steps: [Item], hidden: Int, reply: String) {
+        guard shownTurn != 0 else { return ("", [], 0, "") }
+        let mine = items.filter { $0.turn == shownTurn }
+        let worked = mine.lastIndex { $0.kind == "action" && $0.ok } ?? -1
+        let steps = mine.enumerated().filter { $1.kind == "action" && ($1.ok || $0 > worked) }.map(\.element)
+        let acted = mine.lastIndex { $0.kind == "action" } ?? -1
+        let reply = !action.isEmpty ? "" : mine.enumerated().filter { $1.kind == "talaria" && $0 > acted }
+            .map { $1.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
+        let waiting = workTurn == shownTurn && reply.count < 60  // "I'm on it": the title says it already
+        return (Self.tidy(mine.last { $0.kind == "you" }?.text ?? ""), Array(steps.suffix(3)), max(0, steps.count - 3), waiting ? "" : reply)
+    }
+
+    /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the
+    /// answer, then your own words while you speak. Nothing while it listens.
+    var words: (text: String, yours: Bool, reply: Bool) {
+        if let countdown { return (countdown.text, false, false) }
+        if failed || paused || phase != .live { return (status, false, false) }
+        if !note.isEmpty { return (note, false, false) }
+        if !action.isEmpty { return (action, false, false) }
+        let now = shown
+        if !now.reply.isEmpty { return (now.reply, false, true) }
+        // Between two steps the last one stays: one steady line.
+        if workTurn != 0 { return (now.steps.last.flatMap { $0.ok ? $0.text : nil } ?? L("Je m'en occupe…"), false, false) }
+        if !now.you.isEmpty { return (now.you, true, false) }
+        return (micOn ? "" : L("Micro coupé"), false, false)
+    }
+
+    func show(note text: String, seconds: Double) {
+        noteTurn += 1
+        let mine = noteTurn
+        note = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            if self?.noteTurn == mine { self?.note = "" }
+        }
+    }
+
+    func add(_ kind: String, _ text: String, ok: Bool = true) {
+        counter += 1
+        var item = Item(id: counter, kind: kind, text: text)
+        item.ok = ok
+        item.open = false
+        item.turn = workTurn != 0 ? workTurn : currentTurn
+        items.append(item)
+        trim()
+        if kind == "action" { workAt = Date(); shownTurn = item.turn; whenQuiet() }
+        if kind == "error" { keep() }
+    }
+
+    private func trim() { if items.count > 600 { items.removeFirst(items.count - 600) } }
+
+    private func append(_ kind: String, _ text: String, _ turn: Int) {
+        let joins: (Item) -> Bool = { $0.kind == kind && $0.turn == turn && ($0.open || kind == "you") }
+        if let index = items.lastIndex(where: joins) {
+            items[index].text = String((items[index].text + text).suffix(1_200))
+        } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            counter += 1
+            var item = Item(id: counter, kind: kind, text: text)
+            item.turn = turn
+            items.append(item)
+            trim()
+        }
+    }
+
+    // MARK: Sound
+
+    func mic(_ level: Double) { micLevel = max(level, micLevel * 0.82) }
+
+    func voice(_ level: Double, seconds: Double) {
+        voiceLevel = level
+        speakingUntil = Date().addingTimeInterval(seconds + 0.25)
+        if !speaking { speaking = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.3) { [weak self] in
+            guard let self, self.speaking, Date() >= self.speakingUntil else { return }
+            self.speaking = false; self.voiceLevel = 0
+        }
+    }
+
+    func voiceCut() { speaking = false; voiceLevel = 0; speakingUntil = .distantPast }
+
+    // MARK: For Hermes
+
+    func snapshot() -> [String: Any] {
+        var out: [String: Any] = [
+            "running": true, "mode": mode.rawValue, "phase": "\(phase)", "status": status, "mic": micOn, "guided": guided,
+            "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
+            "note": note, "action": action, "model": model, "turn": shownTurn,
+            "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+            "permissions": Permissions.state(),
+            "items": items.suffix(120).map(Self.plain),
+            "brain": brain, "choosing": choosing, "choice_error": choiceError,
+        ]
+        if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }
+        if let countdown { out["countdown"] = ["text": countdown.text, "left": countdown.left, "total": countdown.total] as [String: Any] }
+        return out
+    }
+
+    /// "cmd+shift+t" as on the keyboard: ⌘⇧T.
+    static func keys(_ combo: String) -> String {
+        let signs = ["cmd": "⌘", "command": "⌘", "meta": "⌘", "shift": "⇧", "alt": "⌥", "option": "⌥", "opt": "⌥", "ctrl": "⌃", "control": "⌃",
+                     "return": "↩", "enter": "↩", "tab": "⇥", "escape": "⎋", "esc": "⎋", "delete": "⌫", "backspace": "⌫",
+                     "up": "↑", "down": "↓", "left": "←", "right": "→"]
+        return combo.lowercased().split(separator: "+").map { key in
+            let key = key.trimmingCharacters(in: .whitespaces)
+            return signs[key] ?? (key.count == 1 ? key.uppercased() : key)
+        }.joined()
+    }
+
+    /// An action as Talaria would say it. What is typed is never repeated.
+    static func describe(_ name: String, _ args: [String: Any], _ result: [String: Any] = [:]) -> String {
+        func text(_ key: String) -> String? {
+            let value = (args[key] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+            return value.isEmpty ? nil : String(value.prefix(60))
+        }
+        let target = (result["clicked"] as? String) ?? text("label")
+        func on(_ known: String, _ unknown: String) -> String { target.map { L(known, $0) } ?? L(unknown) }
+        switch name {
+        case "click": return on("Je clique sur « %@ »", "Je clique")
+        case "double_click": return on("Je double-clique sur « %@ »", "Je double-clique")
+        case "right_click": return on("Je fais un clic droit sur « %@ »", "Je fais un clic droit")
+        case "open_app": return L("J'ouvre %@", text("name") ?? L("l'app"))
+        case "open_url": return L("J'ouvre %@", URL(string: text("url") ?? "")?.host ?? L("la page"))
+        case "type_text": return L("J'écris")
+        case "press_keys": return L("J'appuie sur %@", text("keys").map(Self.keys) ?? L("une touche"))
+        case "scroll": return L(["up": "Je remonte", "down": "Je descends"][text("direction") ?? ""] ?? "Je fais défiler")
+        case "drag": return on("Je fais glisser « %@ »", "Je fais glisser")
+        case "point", "draw": return on("Je te montre « %@ »", "Je te montre à l'écran")
+        case "show_text": return L("J'affiche un message")
+        default: return name.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+}

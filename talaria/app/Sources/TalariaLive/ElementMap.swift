@@ -1,0 +1,225 @@
+import AppKit
+import ApplicationServices
+
+/// The controls of the window in front, read from macOS accessibility and numbered for the brain, the way
+/// a screen reader sees them. The brain then says "click 12" and Talaria clicks that control's exact
+/// centre: no pixel guessing, whatever the screen size. A control that is not on screen yet can be found
+/// by name, waiting for it to appear, so a whole sequence runs in one turn.
+struct ScreenControl {
+    let id: Int
+    let role: String
+    let label: String
+    let frame: CGRect   // global screen points
+    var value = ""      // what it holds, when that is not its name
+    var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+}
+
+final class ElementMap {
+    private let lock = NSLock()
+    private var latest: [ScreenControl] = []
+    private var sent: [ScreenControl] = []   // the list the brain is looking at: its numbers mean these
+    private var webEnabled = Set<pid_t>()
+
+    /// Up to this many controls go to the brain (the list costs prompt tokens).
+    var limit = 120
+
+    var controls: [ScreenControl] {
+        lock.lock(); defer { lock.unlock() }
+        return latest
+    }
+
+    func clear() {
+        lock.lock(); latest = []; sent = []; lock.unlock()
+    }
+
+    /// The control behind a number the brain gave. Numbers are those of the list it was last sent: the list
+    /// read again meanwhile (while the user speaks, for instance) must not change what "click 12" means.
+    func control(_ id: Int) -> ScreenControl? {
+        lock.lock(); defer { lock.unlock() }
+        return sent.first { $0.id == id }
+    }
+
+    /// The control of the list the brain was sent that carries this name, if any.
+    func sentNamed(_ label: String) -> ScreenControl? {
+        lock.lock(); let list = sent; lock.unlock()
+        return ElementMap.best(label, in: list)
+    }
+
+    /// The same control where it is now, after earlier actions of the turn may have moved it; nil when no
+    /// control of that name and kind is there any more.
+    func relocate(_ control: ScreenControl) -> ScreenControl? {
+        ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled)
+            .filter { $0.role == control.role && $0.label == control.label }
+            .min { hypot($0.center.x - control.center.x, $0.center.y - control.center.y)
+                 < hypot($1.center.x - control.center.x, $1.center.y - control.center.y) }
+    }
+
+    /// Reads the front window (and the app's menu bar) now and numbers its controls. Talaria's own windows
+    /// are never the front app (the pill does not activate). Returns [] without accessibility permission.
+    @discardableResult
+    func capture(budget: TimeInterval = 0.3) -> [ScreenControl] {
+        let found = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled)
+        lock.lock()
+        latest = found
+        lock.unlock()
+        return found
+    }
+
+    /// A control by name, read fresh, waiting up to `timeout` for it to appear (an app opening, a menu).
+    func wait(for label: String, timeout: TimeInterval, cancelled: () -> Bool) -> ScreenControl? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            let found = ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled)
+            if let best = ElementMap.best(label, in: found) { return best }
+            if cancelled() { return nil }
+            usleep(120_000)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// The list as the brain reads it: `12 button «Transactions» 312,45` (position 0-1000 across the frame).
+    func describe(frame: (CGPoint) -> (Double, Double)) -> String {
+        lock.lock(); sent = latest; let list = sent; lock.unlock()
+        return ElementMap.describe(list, frame: frame)
+    }
+
+    static func describe(_ list: [ScreenControl], frame: (CGPoint) -> (Double, Double)) -> String {
+        guard !list.isEmpty else { return "" }
+        var lines = ["[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"]
+        for control in list {
+            let (x, y) = frame(control.center)
+            lines.append("\(control.id) \(ElementMap.kind(control.role)) «\(control.label)»\(control.value.isEmpty ? "" : " = «\(control.value)»") \(Int(x.rounded())),\(Int(y.rounded()))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Matching names
+
+    /// What symbols are called by the apps (Calculator: "×" is "multiply" / "multiplier"…).
+    private static let aliases: [String: [String]] = [
+        "×": ["multiply", "multiplier", "fois", "times"], "x": ["multiply", "multiplier", "fois"], "*": ["multiply", "multiplier"],
+        "÷": ["divide", "diviser", "divise"], "/": ["divide", "diviser"], "+": ["add", "plus", "ajouter"],
+        "-": ["subtract", "minus", "moins", "soustraire"], "−": ["subtract", "minus", "moins", "soustraire"],
+        "=": ["equals", "egal", "egale", "equal"], "%": ["percent", "pourcentage", "pour cent"],
+        ",": ["decimal", "virgule", "point decimal"], ".": ["decimal", "point", "virgule"],
+        "ac": ["all clear", "clear", "effacer", "tout effacer", "c"], "c": ["clear", "effacer"],
+        "±": ["negate", "plus moins", "changer de signe"], "+/-": ["negate", "changer de signe"],
+    ]
+
+    static func best(_ wanted: String, in controls: [ScreenControl]) -> ScreenControl? {
+        let raw = wanted.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let names = [Snapper.normalize(wanted)] + (aliases[raw] ?? []).map(Snapper.normalize)
+        var best: (Double, ScreenControl)?
+        for control in controls {
+            let label = Snapper.normalize(control.label)
+            let rawLabel = control.label.trimmingCharacters(in: .whitespaces).lowercased()
+            var score = names.map { Snapper.similarity(label, $0) }.max() ?? 0
+            if !raw.isEmpty, rawLabel == raw { score = 1 }   // symbols the normaliser would drop ("=", "×")
+            // A button beats a text with the same name; among equals, the first (top-left) wins.
+            if control.role == "AXStaticText" { score -= 0.05 }
+            if score >= 0.75, best == nil || score > best!.0 { best = (score, control) }
+        }
+        return best?.1
+    }
+
+    // MARK: Reading the accessibility tree
+
+    private static let clickable: Set<String> = [
+        "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox",
+        "AXRadioButton", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXDisclosureTriangle",
+        "AXSegment", "AXToolbarButton", "AXSlider", "AXIncrementor", "AXCell", "AXRow", "AXOutlineRow", "AXListItem",
+        "AXImage", "AXHeading", "AXStaticText",
+    ]
+
+    static func kind(_ role: String) -> String {
+        switch role {
+        case "AXButton", "AXToolbarButton", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXSegment": return "bouton"
+        case "AXLink": return "lien"
+        case "AXMenuItem", "AXMenuBarItem": return "menu"
+        case "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox": return "champ"
+        case "AXCheckBox": return "case"
+        case "AXRadioButton", "AXTab": return "onglet"
+        case "AXCell", "AXRow", "AXOutlineRow", "AXListItem": return "ligne"
+        case "AXStaticText", "AXHeading": return "texte"
+        case "AXImage": return "image"
+        default: return "contrôle"
+        }
+    }
+
+    /// Talaria's own switch in Hermes: "sors d'ici" must never make it stop itself.
+    private static func isOwn(_ label: String) -> Bool {
+        let name = label.lowercased()
+        return name == "talaria:button" || ["arrêter talaria", "stop talaria", "detener talaria", "talaria beenden"].contains(name)
+    }
+
+    private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>) -> [ScreenControl] {
+        guard AXIsProcessTrusted(), let app = Inspector.frontApp(),
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
+        let pid = app.processIdentifier
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        if Settings.shared.data.webAccessibility, !webEnabled.contains(pid) {
+            webEnabled.insert(pid)  // Chrome-family and Electron apps build their page tree on request
+            AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+        var starts: [AXUIElement] = []
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &value) == .success, let value,
+           CFGetTypeID(value) == AXUIElementGetTypeID() {
+            starts.append(unsafeBitCast(value, to: AXUIElement.self))
+        }
+        var menuBar: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXMenuBarAttribute as CFString, &menuBar) == .success, let menuBar,
+           CFGetTypeID(menuBar) == AXUIElementGetTypeID() {
+            starts.append(unsafeBitCast(menuBar, to: AXUIElement.self))
+        }
+        let screen = NSScreen.screens.reduce(CGRect.null) { box, s in
+            // NSScreen is bottom-left; accessibility is top-left from the primary screen's top.
+            let primary = NSScreen.screens.first?.frame.height ?? s.frame.height
+            return box.union(CGRect(x: s.frame.minX, y: primary - s.frame.maxY, width: s.frame.width, height: s.frame.height))
+        }
+        let deadline = Date().addingTimeInterval(budget)
+        var found: [(Snapper.Values, CGRect, String)] = []
+        var texts: [(Snapper.Values, CGRect, String)] = []
+        var queue: [(AXUIElement, Int, CGRect?)] = starts.map { ($0, 0, nil) }
+        var visited = 0
+        while !queue.isEmpty, visited < 2500, Date() < deadline, found.count < limit * 2 {
+            let (node, depth, clip) = queue.removeFirst()
+            visited += 1
+            let values = Snapper.attributes(of: node)
+            var visible = clip ?? screen
+            if let frame = values.frame, frame.width > 0, frame.height > 0 {
+                guard frame.intersects(visible) else { continue }   // scrolled out or off screen
+                if ["AXScrollArea", "AXWindow", "AXWebArea"].contains(values.role) { visible = visible.intersection(frame) }
+            }
+            if let frame = values.frame, clickable.contains(values.role), frame.width > 2, frame.height > 2 {
+                let name = values.name.isEmpty && values.role != "AXStaticText" ? Snapper.childText(of: node) : values.name
+                let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(48))
+                if isOwn(label) { continue }
+                if !label.isEmpty || ["AXTextField", "AXTextArea", "AXSearchField"].contains(values.role) {
+                    let entry = (values, frame, label.isEmpty ? "(champ)" : label)
+                    if values.role == "AXStaticText" { texts.append(entry) } else { found.append(entry) }
+                }
+            }
+            // A menu's items are listed only while it is open (closed menus stay in the tree).
+            var descend = depth < 18
+            if values.role == "AXMenuBarItem" {
+                var selected: CFTypeRef?
+                AXUIElementCopyAttributeValue(node, kAXSelectedAttribute as CFString, &selected)
+                descend = (selected as? Bool) == true
+            }
+            if descend {
+                for child in values.children { queue.append((child, depth + 1, visible)) }
+            }
+        }
+        // Buttons and fields first; texts only where no control already carries that name.
+        let names = Set(found.map { Snapper.normalize($0.2) })
+        let extra = texts.filter { !names.contains(Snapper.normalize($0.2)) }
+        let chosen = (found + extra).prefix(limit).sorted {
+            abs($0.1.minY - $1.1.minY) > 6 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX
+        }
+        return chosen.enumerated().map { ScreenControl(id: $0.offset + 1, role: $0.element.0.role, label: $0.element.2,
+                                                       frame: $0.element.1,
+                                                       value: $0.element.0.value.replacingOccurrences(of: "\n", with: " ")) }
+    }
+}

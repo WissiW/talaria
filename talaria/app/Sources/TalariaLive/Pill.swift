@@ -1,0 +1,418 @@
+import AppKit
+import SwiftUI
+
+/// The small glass capsule at the bottom of the screen: the sphere, the one thing to read right now, the mic and the
+/// stop button; a field to type a request when the mouse is over it. It can be dragged anywhere and comes back where it was left.
+final class Pill: NSObject, NSWindowDelegate {
+    var onSubmit: ((String) -> Void)?
+    var onStop: (() -> Void)?
+    var onToggleMic: (() -> Void)?
+    var onCancel: (() -> Void)?
+
+    static let size = NSSize(width: 540, height: 480)
+    private var panel: NSPanel?
+    private var contentHost: NSView?
+    private var hosted: NSView?
+    private var showing = 0
+    private let activity = Activity.shared
+
+    private func build() -> NSPanel {
+        let panel = KeyablePanel(contentRect: NSRect(origin: .zero, size: Pill.size),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .floating
+        panel.hasShadow = false  // the glass casts its own
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.title = "Talaria"
+        let view = PillView(activity: activity,
+                            submit: { [weak self] text in
+                                Activity.main { $0.asked(text) }
+                                self?.onSubmit?(text)
+                            },
+                            stop: { [weak self] in self?.onStop?() },
+                            toggleMic: { [weak self] in self?.onToggleMic?() },
+                            cancel: { [weak self] in self?.onCancel?() },
+                            focus: { [weak panel] in panel?.makeKey() })
+        let content = NSHostingView(rootView: view)
+        content.sizingOptions = []
+        content.frame = NSRect(origin: .zero, size: Pill.size)
+        panel.contentView = content
+        contentHost = content
+        panel.delegate = self
+        return panel
+    }
+
+    // The transparent panel is taller than the capsule, which sits at its bottom: positions are the capsule's
+    // bottom centre.
+    private static let positionKey = "capsulePosition"
+
+    private func place(_ panel: NSPanel) {
+        let size = Pill.size
+        if let saved = UserDefaults.standard.string(forKey: Pill.positionKey) {
+            let point = NSPointFromString(saved)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 40, dy: 0).contains(NSPoint(x: point.x, y: point.y + 30)) }) {
+                panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
+                return
+            }
+        }
+        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY))
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard let panel, NSEvent.pressedMouseButtons & 1 == 1 else { return }  // moved by the user, not by us
+        keepOnScreen()
+        UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: panel.frame.midX, y: panel.frame.minY)), forKey: Pill.positionKey)
+    }
+
+    /// The exchange opens above the capsule: near the top of the screen it would be cut off. Once released, the
+    /// capsule comes down just enough.
+    private func keepOnScreen() {
+        settling += 1
+        let mine = settling
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.settling == mine, let panel = self.panel else { return }
+            if NSEvent.pressedMouseButtons & 1 == 1 { return self.keepOnScreen() }
+            guard let area = (panel.screen ?? NSScreen.main)?.visibleFrame, panel.frame.maxY > area.maxY else { return }
+            var frame = panel.frame
+            frame.origin.y = area.maxY - frame.height
+            panel.setFrame(frame, display: true, animate: true)
+            UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.midX, y: frame.minY)), forKey: Pill.positionKey)
+        }
+    }
+    private var settling = 0
+
+    /// Self-test: away from the screen, to be photographed without being in the way.
+    func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
+
+    /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
+    @MainActor func testPhoto() -> Data? {
+        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, focus: {})
+            .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        return renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+    }
+
+    func show() {
+        DispatchQueue.main.async {
+            self.showing += 1
+            let panel = self.panel ?? self.build()
+            self.panel = panel
+            self.activity.begin()
+            self.place(panel)
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 }
+        }
+    }
+
+    func hide(after seconds: Double = 0) {
+        DispatchQueue.main.async {
+            let mine = self.showing
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                guard self.showing == mine, let panel = self.panel else { return }  // started again meanwhile
+                NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
+                    if self.showing == mine { panel.orderOut(nil) }
+                })
+            }
+        }
+    }
+
+    func setState(_ text: String, paused: Bool = false) { Activity.main { $0.status = text; $0.paused = paused } }
+    func setMic(on: Bool) { Activity.main { $0.micOn = on } }
+    func appendYou(_ text: String) { Activity.main { $0.openTurnIfNeeded(); $0.heard(text) } }
+    func typed(_ text: String) { Activity.main { $0.asked(text) } }
+    func appendTalaria(_ text: String) { Activity.main { $0.openTurnIfNeeded(); $0.says(text) } }
+    func newTurn() { Activity.main { $0.closeTurn() } }
+    func note(_ text: String, seconds: Double) { Activity.main { $0.show(note: text, seconds: seconds) } }
+    /// While Talaria clicks, the capsule lets the mouse through: what it aims at may be right under it. Never
+    /// during a countdown, whose Cancel button must answer.
+    func letThrough(_ on: Bool) {
+        DispatchQueue.main.async { self.panel?.ignoresMouseEvents = on && self.activity.countdown == nil }
+    }
+    func countdown(_ text: String?, left: Int = 0, total: Int = 0) {
+        if text != nil { letThrough(false) }
+        Activity.main { $0.countdown = text.map { ($0, left, total) } }
+    }
+
+    /// A view that has to live in a visible window (the GPT-Live web view, which macOS would otherwise
+    /// silence as hidden): kept 2×2 points and invisible in the capsule's corner.
+    func host(_ view: NSView) {
+        DispatchQueue.main.async {
+            let panel = self.panel ?? self.build()
+            self.panel = panel
+            guard let root = self.contentHost else { return }
+            self.hosted?.removeFromSuperview()
+            view.frame = NSRect(x: Pill.size.width / 2, y: 30, width: 2, height: 2)
+            view.alphaValue = 0.01
+            root.addSubview(view)
+            self.hosted = view
+        }
+    }
+
+    func unhost() {
+        DispatchQueue.main.async {
+            self.hosted?.removeFromSuperview()
+            self.hosted = nil
+        }
+    }
+}
+
+/// A non-activating panel that can still take keyboard focus for the request field.
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Views
+
+/// For the self-test's images only: nothing that needs the system to draw it.
+private struct FlatKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var flat: Bool { get { self[FlatKey.self] } set { self[FlatKey.self] = newValue } }
+}
+
+struct PillView: View {
+    @ObservedObject var activity: Activity
+    let submit: (String) -> Void
+    let stop: () -> Void
+    let toggleMic: () -> Void
+    let cancel: () -> Void
+    let focus: () -> Void
+
+    @State private var typing = false
+    @State private var hover = false
+    @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
+
+    private var live: Bool { activity.phase == .live }
+    private var alert: Bool { activity.countdown != nil || activity.failed }
+
+    var body: some View {
+        let words = activity.words
+        let long = words.reply && Words.height(words.text) > Words.limit
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Hug(width: 470) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: long ? .top : .center, spacing: 10) {
+                        Orb(activity: activity).frame(width: 46, height: 46)
+                        if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
+                        controls
+                    }
+                    if typing && live {
+                        TextField(L("Écris ta demande"), text: $draft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14))
+                            .focused($fieldFocused)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .frame(minWidth: 320)
+                            .background(.white.opacity(0.1), in: Capsule())
+                            .padding(.horizontal, 3)
+                            .padding(.bottom, 3)
+                            .onSubmit(send)
+                            .onExitCommand { typing = false }
+                    }
+                }
+                .padding(6)
+            }
+            .modifier(Glass(alert: alert))
+            .onHover { hover = $0 }
+            .padding(.bottom, 24)  // room for the shadow of the glass, cut off otherwise
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: typing)
+        .animation(.easeOut(duration: 0.15), value: hover)
+    }
+
+    @ViewBuilder private var controls: some View {
+        if activity.countdown != nil {
+            Button(action: cancel) {
+                Text(L("Annuler")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 0.24, green: 0.09, blue: 0.05))
+                    .padding(.horizontal, 15).frame(height: 34)
+                    .background(Color(red: 1, green: 0.86, blue: 0.79), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(L("Échap pour annuler"))
+            .padding(.trailing, 6)
+        } else if activity.phase != .idle {
+            HStack(spacing: 2) {
+                // Typing is one hover away; always there when the mic is off.
+                if live && (hover || typing || !activity.micOn) {
+                    RoundButton(symbol: "keyboard", help: L("Écrire une demande"), on: typing) {
+                        typing.toggle()
+                        if typing { focus(); DispatchQueue.main.async { fieldFocused = true } }
+                    }
+                    .transition(.opacity)
+                }
+                if live && (hover || !activity.micOn || activity.words.text.isEmpty) {
+                    RoundButton(symbol: activity.micOn ? "mic.fill" : "mic.slash.fill",
+                                help: activity.micOn ? L("Couper le micro") : L("Rouvrir le micro"), on: !activity.micOn, action: toggleMic)
+                        .transition(.opacity)
+                }
+                RoundButton(symbol: "stop.fill", help: L("Arrêter Talaria (⌃Espace)"), on: true, action: stop)
+            }
+            .padding(.trailing, 6)
+        }
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        submit(text)
+    }
+}
+
+/// As wide as what it holds, up to a limit.
+private struct Hug: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(.init(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
+    }
+}
+
+/// The one thing to read right now. A long answer scrolls, its latest words in view.
+private struct Words: View {
+    let text: String
+    let soft: Bool
+    let long: Bool
+
+    @Environment(\.flat) private var flat
+
+    static let limit: CGFloat = 190
+    private static let width: CGFloat = 340
+
+    static func height(_ text: String) -> CGFloat {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        return (text as NSString).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                               attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: style]).height
+    }
+
+    var body: some View {
+        if long && flat {
+            label.frame(width: Words.width, height: Words.limit, alignment: .bottom).clipped().padding(.vertical, 8)
+        } else if long {
+            ScrollView { label.frame(maxWidth: .infinity, alignment: .leading) }
+                .defaultScrollAnchor(.bottom)
+                .scrollIndicators(.never)
+                .frame(width: Words.width, height: Words.limit)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+                .padding(.vertical, 8)
+        } else {
+            label.padding(.vertical, 7).padding(.trailing, 4)
+        }
+    }
+
+    private var label: some View {
+        Text(text)
+            .font(.system(size: 14))
+            .lineSpacing(3)
+            .foregroundStyle(.white.opacity(soft ? 0.66 : 0.96))
+            .lineLimit(soft ? 2 : nil)
+            .truncationMode(.head)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentTransition(.opacity)
+    }
+}
+
+private struct RoundButton: View {
+    let symbol: String
+    let help: String
+    let on: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: symbol == "stop.fill" ? 11 : 14, weight: .medium))
+                .frame(width: 34, height: 34)
+                .background(.white.opacity((on ? 0.13 : 0) + (hover ? 0.12 : 0)), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Liquid Glass on macOS 26 and later; the classic translucent material before. Darkened a little so that white
+/// text stays readable over a white page as well as over a dark one.
+private struct Glass: ViewModifier {
+    let alert: Bool
+    @Environment(\.flat) private var flat
+    private let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if flat { content.background(alert ? Color(red: 0.27, green: 0.11, blue: 0.07) : Color(red: 0.09, green: 0.09, blue: 0.18), in: shape) } else { glass(content) }
+    }
+
+    @ViewBuilder private func glass(_ content: Content) -> some View {
+        let tint = alert ? Color(red: 0.27, green: 0.11, blue: 0.07).opacity(0.86) : Color(red: 0.05, green: 0.05, blue: 0.12).opacity(0.72)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.tint(tint), in: shape)
+        } else {
+            fallback(content, tint)
+        }
+        #else
+        fallback(content, tint)
+        #endif
+    }
+
+    private func fallback(_ content: Content, _ tint: Color) -> some View {
+        content.background(tint, in: shape).background(.ultraThinMaterial, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.16)))
+    }
+}
+
+/// Talaria's wing (the same drawing as in Hermes): in the sphere, and in the menu bar.
+enum Wing {
+    /// Three feathers, in a 24-point square.
+    static let feathers: [Path] = [
+        feather((3.5, 18.5), (3.5, 9.5), (10.5, 3.5), (21.5, 2.5), (20.8, 9.5), (14, 14.2)),
+        feather((6.8, 19), (11.5, 17.2), (16.5, 14.8), (20.3, 10.8), (20, 15.8), (14.5, 19.4)),
+        feather((9.8, 21), (13.5, 20.9), (16.8, 19.8), (19, 17.2), (17.9, 21.4), (13.6, 22.8)),
+    ]
+
+    private typealias XY = (Double, Double)
+    private static func feather(_ a: XY, _ b: XY, _ c: XY, _ d: XY, _ e: XY, _ f: XY) -> Path {
+        func p(_ xy: XY) -> CGPoint { CGPoint(x: xy.0, y: xy.1) }
+        var path = Path()
+        path.move(to: p(a))
+        path.addCurve(to: p(d), control1: p(b), control2: p(c))
+        path.addCurve(to: p(a), control1: p(e), control2: p(f))
+        path.closeSubpath()
+        return path
+    }
+
+    static func image(active: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 19, height: 18), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setFillColor(.black)
+            if active { context.fillEllipse(in: CGRect(x: 0.5, y: 1, width: 5, height: 5)) }
+            context.scaleBy(x: 0.75, y: 0.75)
+            for feather in feathers { context.addPath(feather.cgPath); context.fillPath() }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = active ? "Talaria, en marche" : "Talaria"
+        return image
+    }
+}

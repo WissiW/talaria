@@ -1,0 +1,348 @@
+import AppKit
+import ApplicationServices
+
+/// What is in front, what is under a point, and whether Talaria may look or act there.
+enum Inspector {
+    /// The app whose window is under a screen point, Talaria's own windows (pill, drawings) skipped.
+    static func pidUnder(_ point: CGPoint) -> pid_t? {
+        let own = ProcessInfo.processInfo.processIdentifier
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        for window in windows {  // front to back
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != own,
+                  ((window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.01,
+                  (window[kCGWindowOwnerName as String] as? String) != "Window Server",
+                  // The Dock, the menu bar and notch apps keep see-through windows over the whole screen.
+                  !(20...30).contains((window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0),
+                  let boundsInfo = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsInfo), bounds.contains(point) else { continue }
+            return pid
+        }
+        return nil
+    }
+
+    /// The app whose menu bar is at this point of the main screen, if there is one.
+    private static func menuBarPid(at point: CGPoint) -> pid_t? {
+        guard let app = frontApp() else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute as CFString,
+                                            &value) == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
+              let frame = Snapper.attributes(of: unsafeBitCast(value, to: AXUIElement.self)).frame,
+              frame.contains(point) else { return nil }
+        return app.processIdentifier
+    }
+
+    /// The accessibility element under a screen point, looking through Talaria's own overlay.
+    static func element(at point: CGPoint) -> AXUIElement? {
+        var element: AXUIElement?
+        // The menu bar is drawn by the system: the window list gives whatever lies behind it, so ask its app.
+        if let pid = menuBarPid(at: point) ?? pidUnder(point) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            if AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element {
+                return element
+            }
+        }
+        let system = AXUIElementCreateSystemWide()
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
+              let element else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid == ProcessInfo.processInfo.processIdentifier ? nil : element
+    }
+
+    /// Label of the control at a screen point (accessibility title, description or value).
+    static func label(at point: CGPoint) -> String {
+        guard let element = element(at: point) else { return "" }
+        var parts = texts(of: element)
+        let role = string(element, kAXRoleAttribute) ?? ""
+        // A text or image inside a button: the button holds the meaningful name.
+        if parts.isEmpty || role == kAXStaticTextRole || role == kAXImageRole {
+            var parent: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success, let parent {
+                parts += texts(of: unsafeBitCast(parent, to: AXUIElement.self))
+            }
+        }
+        return String(parts.joined(separator: " ").prefix(200))
+    }
+
+    private static func texts(of element: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute]
+            .compactMap { string(element, $0) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    /// The app in front, asked afresh. NSWorkspace.frontmostApplication can keep naming the previous app for
+    /// seconds here: Talaria then read, checked and clicked the wrong one. Accessibility knows the app that has
+    /// the keyboard; failing that (or if it is Talaria's own pill), the topmost ordinary window tells.
+    static func frontApp() -> NSRunningApplication? {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success, let value,
+           CFGetTypeID(value) == AXUIElementGetTypeID() {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(unsafeBitCast(value, to: AXUIElement.self), &pid) == .success, pid != own,
+               let app = NSRunningApplication(processIdentifier: pid) { return app }
+        }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        for window in windows where (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 {
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != own,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { continue }
+            return app
+        }
+        return NSWorkspace.shared.frontmostApplication
+    }
+
+    /// Title of the focused window of the front app.
+    static func frontWindowTitle() -> String {
+        guard let app = frontApp() else { return "" }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window else { return "" }
+        return string(unsafeBitCast(window, to: AXUIElement.self), kAXTitleAttribute) ?? ""
+    }
+
+    /// Frame of the focused window of the front app, in global screen points (top-left origin).
+    static func frontWindowFrame() -> CGRect? {
+        guard let app = frontApp() else { return nil }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let window else { return nil }
+        let ax = unsafeBitCast(window, to: AXUIElement.self)
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &value) == .success, let value {
+            AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgPoint, &position)
+        } else { return nil }
+        value = nil
+        if AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &value) == .success, let value {
+            AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgSize, &size)
+        } else { return nil }
+        return size.width > 20 && size.height > 20 ? CGRect(origin: position, size: size) : nil
+    }
+
+    /// Browsers, where "retour" means the previous page.
+    static func frontIsBrowser() -> Bool {
+        guard let id = frontApp()?.bundleIdentifier else { return false }
+        return id == "com.apple.Safari" || chromeFamily[id] != nil || id == "org.mozilla.firefox"
+    }
+
+    private static let chromeFamily: [String: String] = [
+        "com.google.Chrome": "Google Chrome", "com.brave.Browser": "Brave Browser", "com.microsoft.edgemac": "Microsoft Edge",
+        "company.thebrowser.Browser": "Arc", "com.vivaldi.Vivaldi": "Vivaldi", "org.chromium.Chromium": "Chromium",
+    ]
+
+    /// Address of the page in front, for browsers that answer AppleScript (Safari and the Chrome family).
+    static func frontURL() -> String? {
+        guard let bundle = frontApp()?.bundleIdentifier else { return nil }
+        let script: String
+        if bundle == "com.apple.Safari" {
+            script = "tell application \"Safari\" to return URL of front document"
+        } else if let name = chromeFamily[bundle] {
+            script = "tell application \"\(name)\" to return URL of active tab of front window"
+        } else {
+            return nil
+        }
+        var result: String?
+        let work = {
+            var error: NSDictionary?
+            result = NSAppleScript(source: script)?.executeAndReturnError(&error).stringValue
+        }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+        return result
+    }
+}
+
+enum Verdict {
+    case allow
+    case block(String)
+    case confirm(String)  // what is about to happen, for the countdown banner
+}
+
+/// Talaria Live's rails. Skydive-style: protected apps and sites stay hidden and untouched; a send,
+/// payment or deletion waits a few seconds so the user can cancel with Esc.
+final class SafetyGuard {
+    private var cachedURL: (Date, String?, Int32)?
+
+    private var settings: SettingsData { Settings.shared.data }
+
+    /// The front window is a password manager, a bank or a tax portal: hide it from the model.
+    func frontIsProtected() -> String? {
+        guard let app = Inspector.frontApp() else { return nil }
+        let names = [app.localizedName ?? "", app.bundleIdentifier ?? ""].map(fold).filter { !$0.isEmpty }
+        let blocked = settings.blockedApps.map(fold).filter { !$0.isEmpty }
+        // Exact name or bundle ID, or a versioned name such as "1Password 8".
+        if names.contains(where: { name in blocked.contains(where: { name == $0 || name.hasPrefix($0 + " ") }) }) {
+            return app.localizedName ?? app.bundleIdentifier ?? "app"
+        }
+        if let url = currentURL(for: app.processIdentifier), let domain = blockedDomain(in: url) { return domain }
+        let title = fold(Inspector.frontWindowTitle())
+        if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && title.contains($0) }) { return word }
+        return nil
+    }
+
+    private func currentURL(for pid: Int32) -> String? {
+        if let cached = cachedURL, cached.2 == pid, Date().timeIntervalSince(cached.0) < 2 { return cached.1 }
+        let url = Inspector.frontURL()
+        cachedURL = (Date(), url, pid)
+        return url
+    }
+
+    func blockedDomain(in text: String) -> String? {
+        let lowered = text.lowercased()
+        let pattern = "(?<![a-z0-9@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})(?![a-z0-9-])"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(lowered.startIndex..., in: lowered)
+        for match in regex.matches(in: lowered, range: range) {
+            guard let hostRange = Range(match.range(at: 1), in: lowered) else { continue }
+            let host = String(lowered[hostRange])
+            for domain in settings.blockedDomains.map({ $0.lowercased() }) where host == domain || host.hasSuffix("." + domain) {
+                return domain
+            }
+        }
+        return nil
+    }
+
+    func confirmWord(in label: String) -> String? {
+        let text = fold(label)
+        for word in settings.confirmWords.map(fold) where !word.isEmpty {
+            let escaped = NSRegularExpression.escapedPattern(for: word)
+            if text.range(of: "(?<![a-z0-9])\(escaped)(?![a-z0-9])", options: .regularExpression) != nil { return word }
+        }
+        return nil
+    }
+
+    /// Card numbers (Luhn) and IBANs (mod 97) are never typed by Talaria.
+    static func paymentSecret(in text: String) -> String? {
+        let digitsPattern = "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)"
+        if let regex = try? NSRegularExpression(pattern: digitsPattern) {
+            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(match.range, in: text) else { continue }
+                let digits = text[range].filter(\.isNumber)
+                if (13...19).contains(digits.count), luhn(String(digits)) { return L("un numéro de carte") }
+            }
+        }
+        let ibanPattern = "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]){11,30}\\b"
+        let upper = text.uppercased()
+        if let regex = try? NSRegularExpression(pattern: ibanPattern) {
+            for match in regex.matches(in: upper, range: NSRange(upper.startIndex..., in: upper)) {
+                guard let range = Range(match.range, in: upper) else { continue }
+                if ibanValid(String(upper[range])) { return L("un IBAN") }
+            }
+        }
+        return nil
+    }
+
+    private static func luhn(_ digits: String) -> Bool {
+        var sum = 0
+        for (index, character) in digits.reversed().enumerated() {
+            guard var value = character.wholeNumberValue else { return false }
+            if index % 2 == 1 {
+                value *= 2
+                if value > 9 { value -= 9 }
+            }
+            sum += value
+        }
+        return sum % 10 == 0
+    }
+
+    private static func ibanValid(_ candidate: String) -> Bool {
+        let raw = candidate.replacingOccurrences(of: " ", with: "")
+        guard (15...34).contains(raw.count) else { return false }
+        let rearranged = raw.dropFirst(4) + raw.prefix(4)
+        var remainder = 0
+        for character in rearranged {
+            guard let value = Int(String(character), radix: 36) else { return false }
+            for digit in String(value) {
+                remainder = (remainder * 10 + (digit.wholeNumberValue ?? 0)) % 97
+            }
+        }
+        return remainder == 1
+    }
+
+    // MARK: Decisions
+
+    private let confirmKeys: Set<String> = [
+        "cmd+return", "cmd+enter", "cmd+shift+d", "ctrl+return", "ctrl+enter",
+        "cmd+delete", "cmd+backspace", "cmd+option+delete", "cmd+alt+backspace",
+    ]
+
+    private func normalizedCombo(_ keys: String) -> String {
+        let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let key = parts.last else { return "" }
+        let modifiers = parts.dropLast().map { m -> String in
+            switch m {
+            case "command", "meta", "super": return "cmd"
+            case "option", "opt": return "alt"
+            case "control": return "ctrl"
+            default: return m
+            }
+        }.sorted()
+        return (modifiers + [key]).joined(separator: "+")
+    }
+
+    private var frontIsMessaging: Bool {
+        guard let bundle = Inspector.frontApp()?.bundleIdentifier else { return false }
+        return settings.messagingApps.contains(bundle)
+    }
+
+    func check(tool: String, args: [String: Any], at point: CGPoint?) -> Verdict {
+        if let protected = frontIsProtected() {
+            return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
+        }
+        let intent = (args["intent"] as? String) ?? "none"
+        // Nothing in Calculator is worth a countdown: its "Tout effacer" only clears the display.
+        if tool == "click", Inspector.frontApp()?.bundleIdentifier == "com.apple.calculator" { return .allow }
+        let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
+        switch tool {
+        case "click":
+            let label = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
+            if let declared { return .confirm(L(declared, shortLabel(args))) }
+            if let word = confirmWord(in: label) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
+        case "type_text":
+            let text = (args["text"] as? String) ?? ""
+            if let secret = SafetyGuard.paymentSecret(in: text) {
+                return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
+            }
+            if let domain = blockedDomain(in: text) {
+                return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
+            }
+            if let declared { return .confirm(L(declared, L("le texte saisi"))) }
+            if (args["submit"] as? Bool) == true && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+        case "press_keys":
+            let combo = normalizedCombo((args["keys"] as? String) ?? "")
+            if let declared { return .confirm(L(declared, Activity.keys(combo))) }
+            if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
+            if (combo == "return" || combo == "enter") && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+        case "open_url":
+            if let domain = blockedDomain(in: (args["url"] as? String) ?? "") {
+                return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
+            }
+        case "open_app":
+            let name = fold((args["name"] as? String) ?? "")
+            if settings.blockedApps.map(fold).contains(name) {
+                return .block(L("« %@ » est protégé : Talaria ne l'ouvre pas.", args["name"] as? String ?? ""))
+            }
+        default:
+            break
+        }
+        return .allow
+    }
+
+    private func shortLabel(_ args: [String: Any], fallback: String = "") -> String {
+        let label = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((label.isEmpty ? fallback : label).prefix(40))
+    }
+}

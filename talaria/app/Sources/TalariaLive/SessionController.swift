@@ -1,0 +1,1646 @@
+import AppKit
+import AVFoundation
+
+/// One Talaria Live session: Gemini Live hears you and watches the screen, and its tool calls drive the
+/// Mac through the Actuator, behind the SafetyGuard.
+final class SessionController {
+    enum Phase: Equatable { case idle, connecting, live }
+
+    var onPhaseChange: ((Phase) -> Void)?
+    private(set) var phase: Phase = .idle {
+        didSet {
+            guard oldValue != phase else { return }
+            let now = phase
+            DispatchQueue.main.async {
+                Activity.shared.phase = now
+                if now == .idle { Activity.shared.ended() }
+                self.onPhaseChange?(now)
+            }
+        }
+    }
+
+    private let live = GeminiLive()
+    // GPT-Live engine (the default, on the Hermes subscription): the voice, and Hermes's brain process.
+    private let voice = GPTLive()
+    private let brain = BrainProcess()
+    private var engine = "gemini"
+    private var releaseID: String?
+    private let talk = NSLock()
+    private var utterance = ""
+    private var utteranceBegan = Date.distantPast
+    private var lastUserWords = Date.distantPast
+    // Words transcribed after the request went to the brain (the transcript trails the voice): they
+    // finish that request, so they go to the brain as a note instead of starting the next request.
+    private var lateWords = ""
+    private var lateUntil = Date.distantPast
+    private var lateFlush = 0
+    private var lastLate = (text: "", at: Date.distantPast)
+    private var activeTask: String?
+    private var typedCount = 0
+    // Like Skydive, a request starts on the user's words, not on GPT-Live's decision (~0.4 s earlier), and simple
+    // commands run with no model at all. GPT-Live's delegation, when it comes, is matched to the request
+    // already running, so the voice still says its result.
+    private var claims: [String] = []                  // requests started that the voice has not delegated yet
+    private var claimStarted: [String: Date] = [:]
+    private var voiceFor: [String: String] = [:]       // request → the delegation whose voice says its result
+    private var heldResult: [String: String] = [:]     // a result ready before the voice delegated its request
+    private var gates: [String: Gate] = [:]            // requests that act only once the voice confirms them
+    private var fastLate: [String: String] = [:]       // words that came while a simple command ran
+    private var utteranceOwner: String?                // a delegation already waiting for these words
+    private var endpointTicket = 0
+    private var localCount = 0
+    private var takeoverAt = Date.distantPast          // the user last took the mouse or keyboard mid-request
+    private var lastOutcome = (text: "", at: Date.distantPast)
+    private var specWords: [String: String] = [:]      // what a request started on the words was started with
+    private var acknowledgedAt = Date.distantPast      // the user last just said "ok", "ouais"…
+    private var latestFrame: Data?
+    private var latestFrameAt = Date.distantPast
+    private var lastPrefetch = Date.distantPast
+    private let prefetchQueue = DispatchQueue(label: "talaria.prefetch")
+    private var brainInfo: [String: Any]?   // the brain's "ready": engine, rails, model
+    private var pendingOffer: String?
+    private var useGPT: Bool { engine == "gpt-live" }
+    private let audio = AudioIO()
+    private let screen = ScreenStreamer()
+    private let actuator = Actuator()
+    private let elements = ElementMap()
+    // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
+    private var turnResults: [[String: Any]] = []
+    private var turnActed = false
+    private var turnSlow = false
+    private var turnGeneration = 0
+    private var turnID = ""
+    private var turnInterrupted = false
+    private var requestedAt = Date.distantPast         // when the brain was last asked (actions queue only)
+    private let safety = SafetyGuard()
+    // Gemini Live: the numbered controls go with the frames, when nobody is talking and nothing runs.
+    private var controlsTold = ""
+    private var toolsRunning = false
+    private var heardAt = Date.distantPast
+    private var heardText = ""
+    private var saidText = ""
+    /// Self-test: a recorded request instead of the microphone (and no voice out loud).
+    var testFeed = false
+    private let monitor = InputMonitor()
+    private let overlay = Overlay()
+    private let pill = Pill()
+    private let actions = DispatchQueue(label: "talaria.actions")
+    // Cancellation: Esc, or Gemini cancelling calls because the user spoke over it. A batch of calls
+    // stops at the first one done after the generation moved; calls Gemini cancelled are skipped.
+    private let lock = NSLock()
+    private var generation = 0
+    private var cancelledIDs = Set<String>()
+    private var stopRequested = false
+    private var userTookOver = false
+    private var reconnecting = false
+    private var micOn = true
+    private var speaking = false
+    private var mediaRunning = false
+
+    init() {
+        wire()
+    }
+
+    func toggle() {
+        switch phase {
+        case .idle: start()
+        case .connecting, .live: stop(reason: L("Arrêté."))
+        }
+    }
+
+    func testMute() { micOn = false }
+
+    // MARK: Lifecycle
+
+    func start(resume: String? = nil) {
+        guard phase == .idle || resume != nil else { return }
+        phase = .connecting
+        stopRequested = false
+        if resume == nil {
+            live.forget()
+            pill.show()
+            overlay.show()
+            pill.setState(L("Connexion…"))
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
+            self.talk.lock(); let info = self.brainInfo; self.talk.unlock()
+            if resume == nil, let info, (info["engine"] as? String) == "gpt-live", self.brain.isRunning {
+                Settings.shared.applyGuard(info["guard"] as? [String: Any])
+                self.engine = "gpt-live"
+                Activity.main { $0.model = "gpt-live" }
+                self.startGPT()
+                return
+            }
+            switch HermesBridge.ticket(resume: resume) {
+            case .failure(let error):
+                self.fail(error.localizedDescription)
+            case .success(let ticket):
+                Settings.shared.applyGuard(ticket.guardLists)
+                self.engine = ticket.engine
+                let model = ticket.model
+                Activity.main { $0.model = model }
+                if ticket.engine == "gpt-live" {
+                    self.startGPT()
+                } else {
+                    self.live.connect(ticket: ticket)
+                    // Echo cancellation takes 3 to 4 s to open: do it while the connection is being made.
+                    // goLive() then finds the mic open, or waits for it.
+                    if resume == nil && !self.testFeed && !self.stopRequested {
+                        try? self.audio.start()
+                        if self.stopRequested { self.audio.stop() }
+                    }
+                }
+            }
+        }
+    }
+
+    func stop(reason: String, waitForRelease: Bool = false) {
+        stopRequested = true
+        cancelAll()
+        reconnecting = false
+        live.close()
+        endGPT(waitForRelease: waitForRelease)
+        teardownMedia()
+        overlay.hide()
+        pill.setState(reason)
+        pill.hide(after: 1.2)
+        phase = .idle
+    }
+
+    private func fail(_ message: String) {
+        Trace.log("ERREUR \(message)")
+        Activity.main { $0.failed = true; $0.add("error", message, ok: false) }
+        stopRequested = true
+        reconnecting = false
+        pill.setState(message)
+        live.close()
+        endGPT(waitForRelease: false)
+        teardownMedia()
+        overlay.hide()
+        pill.hide(after: 6)
+        phase = .idle
+    }
+
+    /// Mic, screen frames and input watching; event monitors live on the main thread.
+    private func teardownMedia() {
+        let wasRunning = mediaRunning
+        mediaRunning = false
+        DispatchQueue.global(qos: .userInitiated).async { if self.stopRequested { self.audio.stop() } }
+        guard wasRunning else { return }
+        screen.stop()
+        DispatchQueue.main.async { self.monitor.stop() }
+    }
+
+    /// Runs on the main thread. A resumed session keeps the mic and frames it already has.
+    private func goLive() {
+        if !mediaRunning {
+            controlsTold = ""
+            if !useGPT && !testFeed {  // GPT-Live hears and speaks through its own WebRTC call
+                do {
+                    try audio.start()
+                } catch {
+                    fail(L("Micro indisponible : %@", error.localizedDescription))
+                    return
+                }
+            }
+            monitor.takeoverDistance = CGFloat(Settings.shared.data.takeoverDistance)
+            monitor.start()
+            mediaRunning = true
+            let data = Settings.shared.data
+            // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
+            let interval = useGPT ? 3600 : data.frameInterval
+            Task {
+                do {
+                    try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
+                } catch {
+                    self.fail(L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran."))
+                }
+            }
+        }
+        phase = .live
+        pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+    }
+
+    // MARK: Wiring
+
+    private func wire() {
+        live.onReady = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.stopRequested else { return }
+                self.reconnecting = false
+                self.goLive()
+            }
+        }
+        live.onAudio = { [weak self] pcm in
+            guard let self else { return }
+            self.speaking = true
+            if !self.testFeed { self.audio.play(pcm) }
+        }
+        live.onInterrupted = { [weak self] in
+            self?.audio.interruptPlayback()
+            self?.speaking = false
+        }
+        live.onUserText = { [weak self] text in
+            guard let self else { return }
+            self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.talk.unlock()
+            self.pill.appendYou(text)
+            if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
+        }
+        live.onModelText = { [weak self] text in
+            guard let self else { return }
+            self.talk.lock(); self.saidText += text; self.talk.unlock()
+            self.pill.appendTalaria(text)
+        }
+        live.onTurnComplete = { [weak self] in
+            guard let self else { return }
+            self.speaking = false
+            self.talk.lock()
+            let heard = self.heardText, said = self.saidText
+            self.heardText = ""; self.saidText = ""
+            self.talk.unlock()
+            if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit « \(said) »") }
+            self.pill.newTurn()
+            if self.phase == .live { self.pill.setState(self.micOn ? L("À l'écoute") : L("Micro coupé")) }
+        }
+        live.onToolCalls = { [weak self] calls in self?.runToolCalls(calls) }
+        live.onToolCancel = { [weak self] ids in self?.cancel(ids: ids) }
+        live.onGoAway = { [weak self] in self?.reconnect() }
+        live.onClosed = { [weak self] message in
+            guard let self, !self.stopRequested else { return }
+            if let message, message.lowercased().contains("quota") {
+                self.fail(L("Le quota de ta clé Gemini est atteint. Attends qu'il se renouvelle, ou vérifie la facturation sur aistudio.google.com."))
+            } else if self.live.resumeHandle != nil && !self.reconnecting {
+                self.reconnect()
+            } else {
+                self.fail(L("Connexion perdue") + (message.map { " : \($0)" } ?? "."))
+            }
+        }
+
+        audio.onMicChunk = { [weak self] pcm in
+            guard let self, self.micOn else { return }
+            self.live.sendAudio(pcm)
+        }
+        screen.onFrame = { [weak self] jpeg in
+            guard let self else { return }
+            if self.useGPT {
+                self.talk.lock(); self.latestFrame = jpeg; self.latestFrameAt = Date(); self.talk.unlock()
+            } else {
+                self.live.sendFrame(jpeg)
+                self.tellControls()
+            }
+        }
+        screen.mayShow = { [weak self] in self?.safety.frontIsProtected() == nil }
+        screen.onHidden = { [weak self] in
+            guard let self else { return }
+            self.talk.lock(); self.latestFrame = nil; self.talk.unlock()
+            self.noteToModel("[Talaria] The screen is hidden: a protected app or site (password, bank, taxes) is in "
+                             + "front. Do nothing on it; tell the user it is theirs to handle.")
+            self.pill.note(L("Talaria ne regarde pas cette fenêtre (protégée)."), seconds: 4)
+        }
+
+        actuator.onCursor = { [weak self] point in self?.overlay.cursor(point) }
+
+        monitor.onDoubleEscape = { [weak self] in self?.stop(reason: L("Arrêté (Échap).")) }
+        monitor.onEscape = { [weak self] in
+            guard let self else { return }
+            self.cancelAll()
+            if self.useGPT { self.cancelTask(say: "D'accord, j'arrête.") }
+        }
+        monitor.onUserActivity = { [weak self] in
+            guard let self, self.phase == .live else { return }
+            self.overlay.cursor(nil)
+        }
+        monitor.onTakeover = { [weak self] in self?.takeover() }
+
+        pill.onSubmit = { [weak self] text in
+            guard let self else { return }
+            if self.useGPT { self.typed(text) } else { self.live.sendText(text) }
+        }
+        pill.onStop = { [weak self] in self?.stop(reason: L("Arrêté.")) }
+        pill.onToggleMic = { [weak self] in self?.toggleMic() }
+        pill.onCancel = { [weak self] in self?.monitor.onEscape?() }
+    }
+
+    func toggleMic() {
+        micOn.toggle()
+        audio.muted = !micOn
+        voice.setMuted(!micOn)
+        pill.setMic(on: micOn)
+        if phase == .live { pill.setState(micOn ? L("À l'écoute") : L("Micro coupé")) }
+    }
+
+    /// A request typed on the Talaria page in Hermes: as if typed in the capsule.
+    func ask(_ text: String) {
+        pill.typed(text)
+        pill.onSubmit?(text)
+    }
+
+    /// Cancels what is running or about to run; the session goes on.
+    func cancelCurrent() { monitor.onEscape?() }
+
+    private func noteToModel(_ text: String) {
+        if useGPT { brain.send(["type": "note", "text": text]) } else { live.sendNote(text) }
+    }
+
+    // MARK: Gemini Live engine
+
+    /// Sends the numbered controls when they changed. Not while someone talks or a tool runs: text sent then would
+    /// cut the model off (tool results carry the list themselves).
+    private func tellControls() {
+        talk.lock()
+        let quiet = !speaking && !toolsRunning && Date().timeIntervalSince(heardAt) > 1.5
+        talk.unlock()
+        guard quiet, phase == .live else { return }
+        actions.async {
+            guard self.safety.frontIsProtected() == nil else { return }
+            self.elements.capture()
+            let list = self.controlList()
+            guard !list.isEmpty, list != self.controlsTold, !self.speaking, !self.toolsRunning else { return }
+            self.controlsTold = list
+            self.live.sendNote(list)
+        }
+    }
+
+    func testFeedAudio(_ pcm: Data) { live.sendAudio(pcm) }
+    var testBusy: Bool { speaking || toolsRunning }
+
+    // MARK: GPT-Live engine
+
+    /// Starts the brain ahead of time (when the app launches, and after each session), so a session
+    /// starts without waiting for Hermes.
+    func prewarm() {
+        wireGPT()
+        guard !brain.isRunning else { return }
+        talk.lock(); brainInfo = nil; talk.unlock()
+        if let error = brain.start() { NSLog("Talaria Live: brain warm-up failed: \(error.localizedDescription)") }
+    }
+
+    private func startGPT() {
+        wireGPT()
+        if !brain.isRunning, let error = brain.start() {
+            fail(L("Le cerveau de Talaria n'a pas démarré : %@", error.localizedDescription))
+            return
+        }
+        brain.send(["type": "warm"])  // its model connection opens while the voice connects
+        // Whatever happens on the way, a session never hangs in "connecting". Only this attempt: not a later one.
+        attempt += 1
+        let mine = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 50) {
+            if mine == self.attempt, self.phase == .connecting && !self.stopRequested { self.fail(L("GPT-Live ne répond pas. Réessaie dans un instant.")) }
+        }
+        DispatchQueue.main.async {
+            guard !self.stopRequested else { return }
+            self.voice.withMicrophone = true
+            self.voice.load()
+            if let view = self.voice.view { self.pill.host(view) }
+        }
+    }
+
+    /// The Hermes page chose another voice or another model: Hermes keeps the choice (the plugin's own settings),
+    /// and the brain starts again with it. A session under way ends with what it started with.
+    func choose(_ which: String, _ value: String) {
+        let parts = value.split(separator: " ", maxSplits: 1).map(String.init)
+        let arguments: [String]
+        switch which {
+        case "voice" where ["gpt-live", "gemini"].contains(value): arguments = ["--voice", value]
+        case "brain" where parts.count == 2 && !parts[0].hasPrefix("-"): arguments = ["--provider=" + parts[0], "--model=" + parts[1]]
+        default: return
+        }
+        guard !Activity.shared.choosing else { return }
+        Activity.shared.choosing = true
+        Activity.shared.choiceError = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40)) }
+            let ok = (answer?["ok"] as? Bool) == true
+            DispatchQueue.main.async {
+                let activity = Activity.shared
+                activity.choosing = false
+                guard ok, let answer else {
+                    activity.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                    return
+                }
+                activity.brain = answer.filter { $0.key != "ok" }
+                Trace.log("CHOIX \(which) \(value)")
+                // Two seconds: the previous brain must be gone before the next one starts.
+                if self.phase == .idle {
+                    self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
+                    self.brain.stop()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
+                }
+            }
+        }
+    }
+
+    private var gptWired = false
+    private var attempt = 0
+    private var taskWords = ""   // the request the brain is on
+
+    private func wireGPT() {
+        guard !gptWired else { return }
+        gptWired = true
+        voice.onOffer = { [weak self] sdp in
+            guard let self, !self.stopRequested else { return }
+            self.talk.lock()
+            let ready = self.brainInfo != nil
+            if !ready { self.pendingOffer = sdp }
+            self.talk.unlock()
+            if ready { self.brain.send(["type": "rtc", "sdp": sdp]) }  // else sent once the brain is ready
+        }
+        voice.onReady = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.stopRequested else { return }
+                self.goLive()
+            }
+        }
+        voice.onUserText = { [weak self] delta in
+            guard let self else { return }
+            self.talk.lock()
+            let now = Date()
+            // "Stop" is never the end of the previous sentence: it is a request of its own, at once.
+            let stop = FastPath.parse(delta) == .stop
+            // Words that follow small talk not yet taken as a request ("Bonjour… ouvre Notes") start afresh.
+            let unconfirmed = self.activeTask.flatMap { self.gates[$0]?.isWaiting } ?? false
+            let continuesRequest = self.activeTask != nil && now < self.lateUntil
+                && now.timeIntervalSince(self.lastUserWords) < 2.5 && !stop && !unconfirmed
+            if continuesRequest {
+                self.lateWords += delta
+                self.lateUntil = now.addingTimeInterval(1.5)
+                self.lateFlush += 1
+                let ticket = self.lateFlush
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { self.flushLateWords(ticket) }
+            } else {
+                if self.utterance.isEmpty { self.utteranceBegan = now }
+                self.utterance += delta
+                self.endpointTicket += 1
+                let ticket = self.endpointTicket
+                let settle = stop ? 0.2 : Settings.shared.data.speculativeSettle  // "stop" never waits
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + settle) { self.endpoint(ticket) }
+            }
+            self.lastUserWords = now
+            // While the user speaks, take the screenshot the request will need: ready when it is understood.
+            let prefetch = Date().timeIntervalSince(self.lastPrefetch) > 1.0
+            if prefetch { self.lastPrefetch = Date() }
+            self.talk.unlock()
+            if prefetch, self.phase == .live {
+                self.prefetchQueue.async { self.screen.captureNowAndWait() }
+                DispatchQueue.global(qos: .userInitiated).async { self.elements.capture() }
+            }
+            self.pill.appendYou(delta)
+        }
+        voice.onVoiceText = { [weak self] delta in self?.pill.appendTalaria(delta) }
+        voice.onDelegation = { [weak self] id in self?.delegated(id) }
+        voice.onClosed = { [weak self] message in
+            guard let self, !self.stopRequested else { return }
+            self.fail(message ?? L("La session GPT-Live s'est terminée."))
+        }
+        voice.onError = { [weak self] message in
+            NSLog("Talaria Live: GPT-Live: \(message)")
+            guard let self, self.phase == .connecting else { return }
+            self.fail("GPT-Live : \(message)")
+        }
+        brain.onMessage = { [weak self] message in self?.brainSaid(message) }
+        brain.onExit = { [weak self] message in
+            guard let self else { return }
+            self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
+            guard !self.stopRequested, self.phase != .idle else { return }
+            self.fail(message)
+        }
+    }
+
+    private func endGPT(waitForRelease: Bool) {
+        guard useGPT else { return }
+        brain.stop()
+        talk.lock(); brainInfo = nil; pendingOffer = nil; talk.unlock()
+        voice.close()
+        pill.unhost()
+        talk.lock()
+        activeTask = nil
+        utterance = ""
+        latestFrame = nil
+        specWords = [:]; claims = []; claimStarted = [:]; voiceFor = [:]; heldResult = [:]; fastLate = [:]; utteranceOwner = nil
+        let open = Array(gates.values)
+        gates = [:]
+        talk.unlock()
+        open.forEach { $0.close() }
+        if let id = releaseID {
+            releaseID = nil
+            HermesBridge.rtcClose(id, wait: waitForRelease)
+        }
+        // A fresh brain for next time (not when the app is quitting).
+        if !waitForRelease {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
+        }
+    }
+
+    /// Hermes opened (or refused) the GPT-Live session for our offer.
+    private func voiceOpened(_ message: [String: Any]) {
+        let release = message["release_id"] as? String
+        guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
+            if phase != .idle { fail((message["error"] as? String) ?? L("GPT-Live a refusé la session.")) }
+            return
+        }
+        if stopRequested || phase == .idle {  // stopped while Hermes was opening it: close it at once
+            if let release { HermesBridge.rtcClose(release) }
+            return
+        }
+        releaseID = release
+        NSLog("Talaria Live: GPT-Live via \(message["via"] as? String ?? "?"), \(message["model"] as? String ?? "?")")
+        voice.answer(sdp)
+    }
+
+    /// GPT-Live decided the user asked for something. The words trail the voice a little: wait for them
+    /// to settle, then hand the request and a fresh screenshot to the brain.
+    private func delegated(_ id: String, since opened: Date = Date()) {
+        talk.lock()
+        claims.removeAll { Date().timeIntervalSince(claimStarted[$0] ?? .distantPast) > 6 }
+        // The request already started on the user's words: this is its voice (unless newer words are waiting,
+        // which this delegation is more likely about).
+        if let task = claims.first,
+           utterance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || utteranceBegan < (claimStarted[task] ?? .distantPast) {
+            claims.removeFirst()
+            voiceFor[task] = id
+            let gate = gates[task]
+            let held = heldResult.removeValue(forKey: task)
+            if held != nil { voiceFor[task] = nil }
+            let running = activeTask == task
+            talk.unlock()
+            NSLog("Talaria Live: delegation matched to \(task)")
+            gate?.open()
+            if let held {
+                say(held, delegation: id)
+            } else if running {
+                Activity.main { $0.working(task) }
+                pill.setState(L("Je m'en occupe…"))
+            }
+            return
+        }
+        let previous = activeTask
+        if let previous {
+            // A task is running. Only new words can replace it: the voice also delegates when the user just reacts
+            // ("ouais"), or twice for one request. Its words may trail: give them a moment.
+            let words = FastPath.cleaned(utterance)
+            let reaction = !words.isEmpty && FastPath.isAcknowledgement(words)
+            let settled = Date().timeIntervalSince(opened) > 1.5 || Date().timeIntervalSince(acknowledgedAt) < 3
+            if words.isEmpty && !settled {
+                talk.unlock()
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
+                    if !self.stopRequested { self.delegated(id, since: opened) }
+                }
+                return
+            }
+            if words.isEmpty || reaction {
+                if reaction { utterance = ""; acknowledgedAt = Date() }
+                voiceFor[previous] = id
+                claims.removeAll { $0 == previous }
+                let gate = gates[previous]
+                talk.unlock()
+                gate?.open()
+                Trace.log("VOIX : rien de nouveau demandé, \(previous) continue")
+                return
+            }
+        }
+        utteranceOwner = id
+        // First half of this very sentence, started on the words and not confirmed yet.
+        let firstHalf = previous.flatMap { gates[$0]?.isWaiting == true ? specWords[$0] : nil }
+        activeTask = id
+        let previousGate = previous.flatMap { gates.removeValue(forKey: $0) }
+        talk.unlock()
+        previousGate?.close()
+        if let previous {  // a new request while one runs: the user redirected Talaria
+            brain.send(["type": "cancel", "id": previous])
+            cancelAll()
+        }
+        let settle = Settings.shared.data.delegationSettle
+        actions.async {
+            // The words trail the voice: wait until some have come and they pause (or 1.5 s without any).
+            while !self.stopRequested && Date().timeIntervalSince(opened) < 4 {
+                self.talk.lock()
+                let quiet = Date().timeIntervalSince(self.lastUserWords)
+                let heard = !self.utterance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                self.talk.unlock()
+                self.talk.lock(); let only = FastPath.isOpenerOnly(self.utterance); self.talk.unlock()
+                if !only, quiet >= settle && (heard || Date().timeIntervalSince(opened) > 1.5) { break }
+                usleep(50_000)
+            }
+            self.talk.lock()
+            let current = self.activeTask
+            var words = FastPath.cleaned(self.utterance)
+            self.utterance = ""
+            // A correction said right after a request went to that request as a note: it is this one too.
+            if words.isEmpty, Date().timeIntervalSince(self.lastLate.at) < 4 { words = self.lastLate.text }
+            if self.utteranceOwner == id { self.utteranceOwner = nil }
+            let outcome = self.lastOutcome
+            let reacted = Date().timeIntervalSince(self.acknowledgedAt) < 5
+            self.talk.unlock()
+            guard current == id, !self.stopRequested else { return }
+            let asked = outcome.text.hasSuffix("?") && Date().timeIntervalSince(outcome.at) < 30
+            if words.isEmpty ? reacted : (FastPath.isAcknowledgement(words) && !asked) {
+                self.finish(id, text: "D'accord.")
+                return
+            }
+            if let firstHalf, !words.isEmpty, !FastPath.isImperative(words) { words = firstHalf + " " + words }
+            if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
+                let recent = Date().timeIntervalSince(outcome.at) < 8
+                self.finish(id, text: recent ? outcome.text : "Je n'ai pas bien entendu, tu peux répéter ?")
+                return
+            }
+            if Settings.shared.data.fastPath, let command = FastPath.parse(words) {
+                if command == .stop {
+                    self.finish(id, text: "D'accord.")
+                } else {
+                    self.runFast(command, words: words, id: id)
+                }
+                return
+            }
+            self.sendTask(id: id, text: words)
+        }
+    }
+
+    private func typed(_ text: String) {
+        typedCount += 1
+        let id = "typed-\(typedCount)"
+        talk.lock()
+        let previous = activeTask
+        activeTask = id
+        talk.unlock()
+        if let previous {
+            brain.send(["type": "cancel", "id": previous])
+            cancelAll()
+        }
+        if Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
+            runFast(command, words: text, id: id)
+            return
+        }
+        actions.async { self.sendTask(id: id, text: text) }
+    }
+
+    // MARK: Self-test hooks: a session's routing, with no voice call, mic, screen or real action
+
+    var testSpoken: ((String, String?) -> Void)?
+    var dryRun = false
+    var testActions: [String] = []
+    var testActionTimes: [Date] = []
+
+    private func say(_ text: String, delegation: String?) {
+        if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
+    }
+
+    /// Starts the brain (a stand-in script) and pretends the voice call is up.
+    func testGoLive(brain command: [String]) -> Bool {
+        engine = "gpt-live"
+        wireGPT()
+        brain.testCommand = command
+        talk.lock(); brainInfo = nil; talk.unlock()
+        if brain.start() != nil { return false }
+        let limit = Date().addingTimeInterval(5)
+        while Date() < limit {
+            talk.lock(); let ready = brainInfo != nil; talk.unlock()
+            if ready { break }
+            usleep(20_000)
+        }
+        stopRequested = false
+        phase = .live
+        talk.lock(); defer { talk.unlock() }
+        return brainInfo != nil
+    }
+
+    func testHear(_ words: String) { voice.onUserText?(words) }
+    func testDelegate(_ id: String) { delegated(id) }
+    func testTakeover() { takeover() }
+    func testEnd() {
+        stopRequested = true
+        brain.stop()
+        phase = .idle
+    }
+
+    // MARK: Starting on the words (Skydive does not wait for a turn to be "decided")
+
+    /// The user paused: start the request now. A simple command runs at once; anything else goes to the brain,
+    /// which acts at once on an order ("ouvre…", "clique…") and, for other words, only once GPT-Live delegates
+    /// them (small talk never moves the mouse).
+    private func endpoint(_ ticket: Int, force: Bool = false) {
+        guard useGPT, phase == .live, !stopRequested else { return }
+        let data = Settings.shared.data
+        talk.lock()
+        let quiet = Date().timeIntervalSince(lastUserWords)
+        var words = FastPath.cleaned(utterance)
+        guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty,
+              force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
+            talk.unlock(); return
+        }
+        // "Ouvre la…": the user is still looking for the word; give them up to 2 s before starting.
+        if !force, quiet < 2.0, FastPath.looksUnfinished(words) {
+            talk.unlock()
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.3) { self.endpoint(ticket) }
+            return
+        }
+        // "Tu pourrais…" and nothing yet: keep it, the rest is coming.
+        if FastPath.isOpenerOnly(words) { talk.unlock(); return }
+        let previous = activeTask
+        // "Ouais", "top": not a request, and no reason to drop the one running. (Unless Talaria just asked something.)
+        let asked = previous == nil && lastOutcome.text.hasSuffix("?") && Date().timeIntervalSince(lastOutcome.at) < 30
+        if FastPath.isAcknowledgement(words), !asked {
+            utterance = ""
+            acknowledgedAt = Date()
+            talk.unlock()
+            Trace.log("ENTENDU « \(words) » : simple réaction, rien à faire")
+            return
+        }
+        // The second half of a sentence said with a pause, its first half still unconfirmed: one request.
+        if let previous, gates[previous]?.isWaiting == true, let start = specWords[previous], !FastPath.isImperative(words) {
+            words = start + " " + words
+        }
+        let command = data.fastPath ? FastPath.parse(words) : nil
+        let order = command != nil || FastPath.isImperative(words)
+        if let previous, !order, gates[previous]?.isWaiting != true { talk.unlock(); return }  // small talk while working: the voice decides
+        utterance = ""
+        lateWords = ""
+        lateUntil = Date().addingTimeInterval(2.5)
+        localCount += 1
+        let id = (command != nil ? "fast-" : "spec-") + "\(localCount)"
+        let stale = claims  // started earlier and never delegated: small talk, or already said
+        claims = [id]
+        claimStarted[id] = Date()
+        specWords = [id: words]
+        var staleHeld: [String] = []
+        var staleGates: [Gate] = []
+        for old in stale {
+            if let text = heldResult.removeValue(forKey: old) { staleHeld.append(text) }
+            if let gate = gates[old], gate.isWaiting { staleGates.append(gate) }
+        }
+        if command == .stop {
+            activeTask = nil
+            heldResult[id] = previous != nil ? "D'accord, j'arrête." : "D'accord."
+        } else {
+            activeTask = id
+        }
+        let gate = Gate()
+        if command == nil {
+            if order { gate.open() }
+            gates[id] = gate
+        }
+        talk.unlock()
+        staleGates.forEach { $0.close() }
+        staleHeld.forEach { pill.appendTalaria($0 + " ") }
+        NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.prefix(60))")
+        expire(id)
+        if let previous {
+            brain.send(["type": "cancel", "id": previous])
+            cancelAll()
+        }
+        if let command {
+            if command == .stop {
+                pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+            } else {
+                runFast(command, words: words, id: id)
+            }
+            return
+        }
+        actions.async { self.sendTask(id: id, text: words, announce: order) }
+    }
+
+    /// A request the voice never delegated: small talk is dropped, an order's result goes to the pill.
+    private func expire(_ id: String) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+            self.talk.lock()
+            guard self.claims.contains(id) else { self.talk.unlock(); return }
+            self.claims.removeAll { $0 == id }
+            let waiting = self.gates[id]?.isWaiting ?? false
+            let held = self.heldResult.removeValue(forKey: id)
+            self.talk.unlock()
+            if waiting {
+                self.discard(id)
+            } else if let held {
+                self.pill.appendTalaria(held + " ")
+            }
+        }
+    }
+
+    /// Drops a request that turned out not to be one (the voice did not delegate it).
+    private func discard(_ id: String) {
+        talk.lock()
+        let wasActive = activeTask == id
+        if wasActive { activeTask = nil }
+        claims.removeAll { $0 == id }
+        let gate = gates.removeValue(forKey: id)
+        heldResult[id] = nil
+        talk.unlock()
+        gate?.close()
+        if wasActive {
+            Trace.log("ÉCARTÉ \(id) : la voix ne l'a pas pris pour une demande")
+            Activity.main { $0.worked(id, answering: false) }
+            brain.send(["type": "cancel", "id": id])
+            NSLog("Talaria Live: \(id) dropped (the voice did not take it as a request)")
+        }
+    }
+
+    /// Who says a request's result: its delegation, or nobody yet (still waiting for one).
+    private func voiceTarget(_ id: String) -> String? {
+        talk.lock(); defer { talk.unlock() }
+        if let delegation = voiceFor[id] { return delegation }
+        if id.hasPrefix("typed-") || id.hasPrefix("spec-") || id.hasPrefix("fast-") { return nil }
+        return id  // started by the delegation itself
+    }
+
+    /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
+    private func finish(_ id: String, text: String) {
+        Trace.log("FIN \(id) : « \(text) »")
+        Activity.main { $0.worked(id) }
+        talk.lock()
+        if activeTask == id { activeTask = nil }
+        lastOutcome = (text, Date())
+        let waitsForVoice = claims.contains(id) && voiceFor[id] == nil
+        if waitsForVoice { heldResult[id] = text } else { gates[id] = nil }  // still unconfirmed: small talk, maybe
+        talk.unlock()
+        defer { pill.setState(micOn ? L("À l'écoute") : L("Micro coupé")) }
+        if waitsForVoice { return }
+        if let target = voiceTarget(id) {
+            say(text, delegation: target)
+            talk.lock(); voiceFor[id] = nil; talk.unlock()
+        } else {
+            pill.appendTalaria(text + " ")
+        }
+    }
+
+    /// Runs a simple command on the actions queue; if it is not that simple after all, the brain takes it.
+    private func runFast(_ command: FastCommand, words: String, id: String) {
+        talk.lock(); lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
+        let started = Date()
+        Trace.log("DIRECT \(id) : « \(words) » → \(command)")
+        Activity.main { $0.working(id) }
+        actions.async {
+            let generation = self.currentGeneration
+            guard self.isActive(id), !self.stopRequested else { return }
+            if self.safety.frontIsProtected() != nil {
+                self.finish(id, text: "C'est une fenêtre protégée : je n'y touche pas.")
+                return
+            }
+            var result: [String: Any] = ["ok": false]
+            var said = "C'est fait."
+            switch command {
+            case .scroll(let direction, let lines):
+                let point = self.scrollPoint()
+                for _ in 0..<(lines >= 100 ? 6 : 1) {
+                    result = self.run("scroll", ["direction": direction, "amount": min(lines, 50), "_at": point],
+                                      generation: generation)
+                    if (result["ok"] as? Bool) != true { break }
+                    usleep(40_000)
+                }
+                said = "Voilà."
+            case .open(let name):
+                result = self.run("open_app", ["name": name, "_try": true], generation: generation)
+                said = "\((result["opened"] as? String) ?? name.capitalized) est ouvert."
+            case .click(let label):
+                // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
+                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], generation: generation)
+            case .keys(let keys, _):
+                result = self.run("press_keys", ["keys": keys], generation: generation)
+            case .back, .forward:
+                let names = command == .back ? ["Précédent", "Retour", "Back", "Reculer", "Go back"]
+                    : ["Suivant", "Avancer", "Forward", "Go forward"]
+                let buttons = self.elements.capture().filter { $0.role == "AXButton" }
+                if let control = names.lazy.compactMap({ ElementMap.best($0, in: buttons) }).first {
+                    result = self.run("click", ["element": control.id, "label": control.label], generation: generation)
+                } else if Inspector.frontIsBrowser() {
+                    result = self.run("press_keys", ["keys": command == .back ? "cmd+left" : "cmd+right"], generation: generation)
+                } else {
+                    result = ["ok": false, "error": "No Back or Forward button in this window."]
+                }
+            case .stop:
+                return
+            }
+            guard self.isActive(id), !self.stopRequested else { return }
+            NSLog("Talaria Live: \(id) ran directly in \(Int(Date().timeIntervalSince(started) * 1000)) ms: \(result)")
+            self.talk.lock(); let more = self.fastLate.removeValue(forKey: id) ?? ""; self.talk.unlock()
+            if (result["ok"] as? Bool) == true {
+                self.brain.send(["type": "remember", "text": words, "outcome": said])
+                if more.isEmpty {
+                    self.finish(id, text: said)
+                } else {  // the user went on ("…et tape bonjour"): the brain does the rest
+                    self.sendTask(id: id, text: "\(words) \(more)", note: "[Déjà fait par le Mac : « \(words) » → \(said)]")
+                }
+                return
+            }
+            if (result["cancelled"] as? Bool) == true || (result["blocked"] as? Bool) == true {
+                self.finish(id, text: (result["blocked"] as? Bool) == true ? "Je ne peux pas faire ça ici." : "D'accord, j'annule.")
+                return
+            }
+            // Not that simple (no such app or button): the brain looks at the screen.
+            let error = (result["error"] as? String) ?? "échec"
+            self.sendTask(id: id, text: more.isEmpty ? words : "\(words) \(more)",
+                          note: "[Essai direct de « \(words) » sans succès : \(error)]")
+        }
+    }
+
+    /// Where "défile" scrolls: under the mouse if it is over the front window, else the middle of that window.
+    private func scrollPoint() -> CGPoint {
+        let mouse = actuator.position()
+        guard let frame = Inspector.frontWindowFrame() else { return mouse }
+        return frame.contains(mouse) ? mouse : CGPoint(x: frame.midX, y: frame.midY)
+    }
+
+    /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: like Skydive, what
+    /// was still planned is dropped, and the brain replans from the screen once they let go.
+    private func takeover() {
+        guard useGPT, phase == .live else { return }
+        talk.lock()
+        let busy = activeTask != nil
+        let already = Date().timeIntervalSince(takeoverAt) < 1
+        if busy { takeoverAt = Date() }
+        talk.unlock()
+        guard busy, !already else { return }
+        Trace.log("REPRISE : tu as pris la souris ou le clavier, le plan en cours est abandonné")
+        cancelAll()  // a countdown or a wait for a control stops too
+    }
+
+    /// Runs on the actions queue.
+    private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
+        talk.lock(); let age = Date().timeIntervalSince(latestFrameAt); talk.unlock()
+        let reading = readControls()
+        if age > 1.5 { screen.captureNowAndWait() }  // else the one taken while the user spoke
+        _ = reading.wait(timeout: .now() + 0.6)
+        talk.lock(); let frame = latestFrame; talk.unlock()
+        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
+        if let frame { task["image"] = frame.base64EncodedString() }
+        let list = controlList()
+        if !list.isEmpty { task["elements"] = list }
+        talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
+        guard isActive(id), !stopRequested else { return }
+        if let note { brain.send(["type": "note", "text": note]) }
+        requestedAt = Date()
+        brain.send(task)
+        Trace.log("DEMANDE \(id) : « \(text) » (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
+        if announce {
+            Activity.main { $0.working(id) }
+            pill.setState(L("Je m'en occupe…"))
+        }
+    }
+
+    /// Reads the front window's controls in the background (alongside the screenshot); wait on the group.
+    private func readControls() -> DispatchGroup {
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            if self.safety.frontIsProtected() == nil { self.elements.capture() } else { self.elements.clear() }
+            group.leave()
+        }
+        return group
+    }
+
+    private func controlList() -> String {
+        elements.describe { self.screen.normalized($0) }
+    }
+
+    private func flushLateWords(_ ticket: Int) {
+        talk.lock()
+        guard ticket == lateFlush, !lateWords.isEmpty else { talk.unlock(); return }
+        let words = FastPath.cleaned(lateWords)
+        lateWords = ""
+        lastLate = (words, Date())
+        let current = activeTask ?? ""
+        let fast = current.hasPrefix("fast-")
+        if fast, !words.isEmpty { fastLate[current, default: ""] += (fastLate[current] == nil ? "" : " ") + words }
+        if current.isEmpty, !words.isEmpty, useGPT {
+            // The request ended before these words arrived: they are a request of their own ("…et calcule").
+            if utterance.isEmpty { utteranceBegan = Date() }
+            utterance = words + (utterance.isEmpty ? "" : " " + utterance)
+            endpointTicket += 1
+            let ticket = endpointTicket
+            talk.unlock()
+            endpoint(ticket, force: true)
+            return
+        }
+        talk.unlock()
+        if words.isEmpty || fast { return }
+        if FastPath.parse(words) == .stop {
+            cancelAll()
+            cancelTask(say: "D'accord, j'arrête.")
+            return
+        }
+        // The brain starts over with the whole sentence if it has not acted yet, else corrects its course.
+        Trace.log("SUITE \(current) : « \(words) »")
+        brain.send(["type": "more", "id": current, "text": words])
+    }
+
+    /// What is in front, so the brain need not read it off the screenshot (left out when protected).
+    private func contextLine() -> String {
+        if safety.frontIsProtected() != nil { return "Une app ou un site protégé est au premier plan (écran masqué)." }
+        var parts: [String] = []
+        if let app = Inspector.frontApp()?.localizedName { parts.append("App au premier plan : \(app)") }
+        let title = Inspector.frontWindowTitle()
+        if !title.isEmpty { parts.append("fenêtre « \(title.prefix(80)) »") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func cancelTask(say: String?) {
+        talk.lock()
+        let current = activeTask
+        activeTask = nil
+        talk.unlock()
+        guard let current else { return }
+        Trace.log("ANNULÉ \(current)")
+        Activity.main { $0.worked(current, answering: say != nil) }
+        brain.send(["type": "cancel", "id": current])
+        if let say {
+            if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
+            talk.lock(); lastOutcome = ("D'accord.", Date()); talk.unlock()  // a later bare delegation of the stop
+        }
+        talk.lock(); claims.removeAll { $0 == current }; let gate = gates.removeValue(forKey: current); talk.unlock()
+        gate?.close()
+        pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+    }
+
+    private func isActive(_ id: String) -> Bool {
+        talk.lock(); defer { talk.unlock() }
+        return activeTask == id
+    }
+
+    private func brainSaid(_ message: [String: Any]) {
+        let kind = message["type"] as? String ?? ""
+        let id = message["id"] as? String ?? ""
+        switch kind {
+        case "ready":
+            NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
+            talk.lock()
+            brainInfo = message
+            let about = message.filter { ["model", "provider", "engine", "gemini_key"].contains($0.key) }
+            Activity.main { $0.brain = about }
+            let offer = pendingOffer
+            pendingOffer = nil
+            talk.unlock()
+            if let offer {
+                brain.send(["type": "rtc", "sdp": offer])
+            } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
+                brain.stop()  // Gemini is the engine: no brain needed
+            }
+        case "rtc":
+            voiceOpened(message)
+        case "fatal":
+            if phase != .idle { fail("Le cerveau de Talaria : \(message["error"] as? String ?? "erreur")") }
+        case "action":  // one action, as soon as the brain has written it
+            guard isActive(id), let call = message["call"] as? [String: Any] else { return }
+            Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
+            queueBrainAction(id: id, call: call)
+        case "actions_end":
+            guard isActive(id) else { return }
+            finishBrainTurn(id: id)
+        case "actions":  // a whole turn at once
+            guard isActive(id), let calls = message["calls"] as? [[String: Any]] else { return }
+            calls.forEach { queueBrainAction(id: id, call: $0) }
+            finishBrainTurn(id: id)
+        case "done", "error":
+            guard isActive(id) else { return }
+            let text = kind == "done" ? (message["text"] as? String ?? "C'est fait.")
+                : "Je n'y arrive pas : \(message["error"] as? String ?? "erreur")."
+            finish(id, text: text)
+        default:
+            break
+        }
+    }
+
+    /// Runs one of the brain's actions on the actions queue, in order; the turn's results pile up until
+    /// `finishBrainTurn` sends them back with a fresh screenshot and list of controls.
+    private func queueBrainAction(id: String, call: [String: Any]) {
+        let generation = currentGeneration
+        actions.async {
+            // A request started on the words, not yet confirmed as one by the voice: wait for it to be.
+            self.talk.lock()
+            let gate = self.gates[id]
+            let deadline = (self.claimStarted[id] ?? Date()).addingTimeInterval(4)
+            self.talk.unlock()
+            if let gate, !gate.isOpen {  // once confirmed, a request runs to its end however long it takes
+                var open = false
+                while Date() < deadline {
+                    if gate.wait(until: min(deadline, Date().addingTimeInterval(0.1))) { open = true; break }
+                    if !gate.isWaiting || !self.isActive(id) || self.stopRequested { break }
+                }
+                if !open {
+                    self.discard(id)
+                    return
+                }
+            }
+            if self.turnID != id {  // first action of a new turn
+                self.turnID = id
+                self.turnResults = []
+                self.turnActed = false
+                self.turnSlow = false
+                self.turnGeneration = generation
+            }
+            let callID = (call["call_id"] as? String) ?? ""
+            let name = (call["name"] as? String) ?? ""
+            let args = (call["args"] as? [String: Any]) ?? [:]
+            if self.stopRequested || !self.isActive(id) { return }
+            self.talk.lock(); let tookOver = self.takeoverAt > self.requestedAt; self.talk.unlock()
+            if tookOver {  // planned on a screen the user has since changed
+                self.turnInterrupted = true
+                self.turnResults.append(["call_id": callID, "result":
+                    ["ok": false, "cancelled": true, "error": "Not run: the user took over the mouse or keyboard."]])
+                return
+            }
+            if self.currentGeneration != self.turnGeneration {
+                self.turnResults.append(["call_id": callID, "result":
+                    ["ok": false, "cancelled": true, "error": "Cancelled before it ran (the user pressed Esc or spoke)."]])
+                return
+            }
+            // After an action fails, the rest of the turn is skipped: it was planned on what did not happen.
+            if self.turnResults.contains(where: { (($0["result"] as? [String: Any])?["ok"] as? Bool) == false }) {
+                self.turnResults.append(["call_id": callID, "result":
+                    ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
+                return
+            }
+            if name == "click", let refusal = self.repeated(args, id: id) {
+                Trace.log("REFUSÉ \(id) : déjà cliqué \(Trace.describe(args))")
+                self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
+                return
+            }
+            let result = self.run(name, args, generation: self.turnGeneration)
+            if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
+                self.turnActed = true
+                if name == "open_app" || name == "open_url" { self.turnSlow = true }
+            }
+            self.turnResults.append(["call_id": callID, "result": result])
+        }
+    }
+
+    /// A model that is lost clicks the same thing again and again. A switch is clicked once per request, anything
+    /// else three times (unless the user said "trois fois").
+    private var clicked: (task: String, counts: [String: Int]) = ("", [:])
+
+    private func repeated(_ args: [String: Any], id: String) -> String? {
+        if clicked.task != id { clicked = (id, [:]) }
+        let control = number(args["element"]).flatMap { elements.control(Int($0)) }
+        let label = (args["label"] as? String) ?? control?.label ?? ""
+        guard !label.isEmpty else { return nil }
+        let key = Snapper.normalize(label).isEmpty ? label : Snapper.normalize(label)
+        let count = (clicked.counts[key] ?? 0) + 1
+        clicked.counts[key] = count
+        guard count > (control?.role == "AXCheckBox" ? 1 : 3) else { return nil }
+        talk.lock(); let words = taskWords; talk.unlock()
+        if Snapper.normalize(words).split(separator: " ").contains("fois") { return nil }
+        return "Not run: you already clicked «\(label)» for this request. Do not click it again. Stop, and ask the user one short question."
+    }
+
+    private func finishBrainTurn(id: String) {
+        actions.async {
+            guard self.turnID == id else { return }
+            self.turnID = ""
+            let results = self.turnResults
+            let interrupted = self.turnInterrupted
+            self.turnInterrupted = false
+            if interrupted {  // Skydive's nack: the plan is dropped; replan once the user lets go
+                self.pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
+                let limit = Date().addingTimeInterval(20)
+                while self.monitor.idleSeconds < 1.2 && Date() < limit && !self.stopRequested && self.isActive(id) {
+                    usleep(100_000)
+                }
+                guard !self.stopRequested, self.isActive(id) else { return }
+                self.pill.setState(L("Je reprends…"))
+            }
+            let reading = self.readControls()
+            if self.turnActed {
+                self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
+            } else {
+                self.screen.captureNowAndWait()
+            }
+            _ = reading.wait(timeout: .now() + 0.6)
+            guard !self.stopRequested, self.isActive(id) else { return }
+            self.talk.lock(); let frame = self.latestFrame; self.talk.unlock()
+            var reply: [String: Any] = ["type": "results", "id": id, "results": results]
+            if interrupted {
+                reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "
+                    + "pas été. Repars de cet écran, sans refaire ce qui est fait.]"
+            }
+            if let frame { reply["image"] = frame.base64EncodedString() }
+            let list = self.controlList()
+            if !list.isEmpty { reply["elements"] = list }
+            self.requestedAt = Date()
+            self.brain.send(reply)
+        }
+    }
+
+    /// Gemini asked to move (goAway) or the line dropped: continue in a new connection, same session.
+    private func reconnect() {
+        guard !reconnecting, !stopRequested else { return }
+        reconnecting = true
+        let handle = live.resumeHandle
+        pill.setState(L("Reconnexion…"))
+        live.close()
+        start(resume: handle ?? "")
+    }
+
+    // MARK: Tools
+
+    private func cancelAll() {
+        lock.lock(); generation += 1; lock.unlock()
+    }
+
+    private func cancel(ids: [String]) {
+        lock.lock(); cancelledIDs.formUnion(ids); generation += 1; lock.unlock()
+    }
+
+    private var currentGeneration: Int {
+        lock.lock(); defer { lock.unlock() }
+        return generation
+    }
+
+    private func wasCancelled(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelledIDs.contains(id)
+    }
+
+    private static let acting: Set<String> = ["click", "type_text", "press_keys", "scroll", "drag", "open_app", "open_url"]
+
+    private func runToolCalls(_ calls: [[String: Any]]) {
+        let startGeneration = currentGeneration
+        talk.lock(); toolsRunning = true; talk.unlock()
+        actions.async {
+            defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
+            self.turnActed = false
+            var failed = false
+            var responses: [[String: Any]] = []
+            var acted = false
+            var slow = false
+            for call in calls {
+                let id = (call["id"] as? String) ?? ""
+                let name = (call["name"] as? String) ?? ""
+                let args = (call["args"] as? [String: Any]) ?? [:]
+                if self.stopRequested { break }
+                if self.wasCancelled(id) { continue }  // Gemini withdrew it: no answer expected
+                if self.currentGeneration != startGeneration {
+                    responses.append(["id": id, "name": name, "response":
+                        ["ok": false, "cancelled": true, "error": "Cancelled before it ran (the user pressed Esc or spoke)."]])
+                    continue
+                }
+                if failed {  // planned on what did not happen
+                    responses.append(["id": id, "name": name, "response":
+                        ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
+                    continue
+                }
+                let response = self.run(name, args, generation: startGeneration)
+                failed = (response["ok"] as? Bool) != true
+                if SessionController.acting.contains(name), (response["ok"] as? Bool) == true {
+                    acted = true
+                    self.turnActed = true
+                    if name == "open_app" || name == "open_url" { slow = true }
+                }
+                responses.append(["id": id, "name": name, "response": response])
+            }
+            if self.stopRequested { return }
+            if acted {
+                // The model's next step must see the result: wait for the screen to settle, send that frame.
+                let limit = Settings.shared.data.settleSeconds * (slow ? 2 : 1)
+                self.screen.captureSettled(maxWait: limit)
+            }
+            if !responses.isEmpty, self.safety.frontIsProtected() == nil {
+                self.elements.capture()
+                let list = self.controlList()
+                if !list.isEmpty, var response = responses[responses.count - 1]["response"] as? [String: Any] {
+                    self.controlsTold = list
+                    response["controls"] = list
+                    responses[responses.count - 1]["response"] = response
+                }
+            }
+            self.live.sendToolResponses(responses)
+        }
+    }
+
+    private func number(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+
+    private func run(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
+        let began = Date()
+        if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
+        let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
+        if aims { pill.letThrough(true) }  // what it aims at may be under the capsule
+        let result = perform(name, args, generation: started)
+        if aims { pill.letThrough(false) }
+        if !dryRun {
+            let ok = (result["ok"] as? Bool) == true
+            Activity.main {
+                $0.action = ""
+                // A shortcut that did not work is not a step: the brain does it right after.
+                if name != "wait", ok || args["_try"] == nil { $0.add("action", Activity.describe(name, args, result), ok: ok) }
+            }
+            Trace.log("\(ok ? "OK   " : "ÉCHEC") \(name) \(Trace.describe(args)) → \(Trace.describe(result)) "
+                      + "[\(Inspector.frontApp()?.localizedName ?? "?"), \(Int(Date().timeIntervalSince(began) * 1000)) ms]")
+        }
+        return result
+    }
+
+    /// Self-test: one real action, through the same path as the brain's.
+    func testPerform(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
+
+    /// Nothing but the desktop under this point, while some app is in front.
+    private func onDesktop(_ point: CGPoint) -> Bool {
+        let system = ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"]
+        guard let front = Inspector.frontApp(), !system.contains(front.bundleIdentifier ?? "") else { return false }
+        guard let pid = Inspector.pidUnder(point) else { return true }
+        return pid != front.processIdentifier
+            && system.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
+    }
+
+    private func perform(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
+        if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+        let data = Settings.shared.data
+        actuator.cursorSeconds = data.guided ? data.guidedCursorSeconds : data.cursorSeconds
+        var point: CGPoint?
+        if let x = number(args["x"]), let y = number(args["y"]) { point = screen.point(x: x, y: y) }
+        if let at = args["_at"] as? CGPoint { point = at }  // the Mac's own simple commands
+
+        switch name {
+        case "point":
+            var spot = point
+            if let id = number(args["element"]).map({ Int($0) }), let control = elements.control(id) { spot = control.center }
+            guard let spot else { return ["ok": false, "error": "element, or x and y, are required."] }
+            overlay.ring(spot, label: args["label"] as? String, seconds: 6)
+            return ["ok": true]
+        case "draw":
+            guard let point else { return ["ok": false, "error": "x and y are required."] }
+            var to: CGPoint?
+            if let tx = number(args["to_x"]) {
+                to = screen.point(x: tx, y: number(args["to_y"]) ?? number(args["y"]) ?? 0)
+            }
+            overlay.draw(shape: (args["shape"] as? String) ?? "circle", from: point, to: to, label: args["label"] as? String)
+            return ["ok": true]
+        case "clear_drawings":
+            overlay.clearDrawings()
+            return ["ok": true]
+        case "show_text":
+            pill.note((args["text"] as? String) ?? "", seconds: 8)
+            return ["ok": true]
+        case "wait":
+            let seconds = min(5, max(0.2, number(args["seconds"]) ?? 1))
+            usleep(useconds_t(seconds * 1_000_000))
+            return ["ok": true]
+        default:
+            break
+        }
+
+        // Everything below acts on the Mac.
+        if dryRun {  // self-test: what would run, nothing done
+            testActionTimes.append(Date())
+            testActions.append(name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
+                               + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? ""))
+            if (args["label"] as? String)?.lowercased() == "introuvable" {
+                return ["ok": false, "error": "No control named «introuvable» appeared."]
+            }
+            return name == "open_app" ? ["ok": true, "opened": ((args["name"] as? String) ?? "").capitalized] : ["ok": true]
+        }
+        if let busy = waitForUser() { return busy }
+
+        // The target: a listed control by number (exact), a control by name (waited for), or x,y.
+        var snapped: Snapper.Hit?
+        var target: ScreenControl?
+        let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        aiming: if ["click", "type_text", "scroll"].contains(name) {
+            if let id = number(args["element"]).map({ Int($0) }) {
+                guard let control = elements.control(id) else {
+                    return ["ok": false, "error": "No control number \(id) in the latest list. Use the new list."]
+                }
+                // The number and the name disagree: the name is what the brain meant.
+                if !label.isEmpty, ElementMap.best(label, in: [control]) == nil, let named = elements.sentNamed(label) {
+                    Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom")
+                    target = turnActed ? (elements.relocate(named) ?? named) : named
+                    break aiming
+                }
+                // Earlier actions of this turn may have moved things: aim where the control is now.
+                target = turnActed ? (elements.relocate(control) ?? control) : control
+            } else if point == nil, !label.isEmpty {
+                let patience = min((args["_wait"] as? Double) ?? data.labelWaitSeconds, data.labelWaitSeconds)
+                target = elements.wait(for: label, timeout: patience) {
+                    self.currentGeneration != started || self.stopRequested
+                }
+                if target == nil {
+                    return ["ok": false, "error": "No control named «\(label)» appeared within \(patience) s. "
+                                                   + "Look at the new screenshot and list of controls."]
+                }
+            }
+        }
+        if var aimed = target, !["AXMenuItem", "AXMenuBarItem"].contains(aimed.role), name != "scroll" {
+            // A window still sliding in (Stage Manager, an app just opened): a click there would hit the desktop and
+            // send the app away. Wait for the control to be really under the point.
+            let limit = Date().addingTimeInterval(1.5)
+            while onDesktop(aimed.center), Date() < limit, currentGeneration == started, !stopRequested {
+                usleep(120_000)
+                aimed = elements.relocate(aimed) ?? aimed
+            }
+            if onDesktop(aimed.center) {
+                return ["ok": false, "error": "Not clicked: «\(aimed.label)» is not visible where it should be (its window is hidden or moving). Look at the new screenshot."]
+            }
+            target = aimed
+        }
+        if let target { point = target.center }
+        if name == "scroll", point == nil { point = scrollPoint() }  // "scroll down", nowhere in particular
+        // Aim at the control the model named, not just near it.
+        if name == "click", target == nil, let aim = point, !label.isEmpty, data.snapRadius > 0 {
+            snapped = Snapper.snap(aim, label: label, radius: CGFloat(data.snapRadius * screen.pointsPerFramePixel))
+            if let snapped { point = snapped.point }
+        }
+
+        switch safety.check(tool: name, args: args, at: point) {
+        case .block(let reason):
+            pill.note(reason, seconds: 5)
+            return ["ok": false, "blocked": true, "error": reason]
+        case .confirm(let what):
+            if !countdown(what, generation: started) {
+                return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
+            }
+        case .allow:
+            break
+        }
+        if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+
+        switch name {
+        case "click":
+            guard let point else { return ["ok": false, "error": "x and y are required."] }
+            let count = Int(number(args["clicks"]) ?? 1)
+            overlay.click(point)
+            actuator.click(at: point, right: (args["button"] as? String) == "right", count: count)
+            if let target {
+                return ["ok": true, "clicked": target.label]
+            }
+            if let snapped {
+                return ["ok": true, "clicked": snapped.label]
+            }
+            // Not found by name: say what was really under the cursor so the model can correct itself.
+            let under = Inspector.label(at: point)
+            return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(under.prefix(80))]
+        case "type_text":
+            let text = (args["text"] as? String) ?? ""
+            let app = Inspector.frontApp()
+            // A field given by number or name: click into it first (Calculator takes keys without that).
+            if let field = point, app?.bundleIdentifier != "com.apple.calculator" {
+                overlay.click(field)
+                actuator.click(at: field)
+                usleep(120_000)
+                if let app, let now = Inspector.frontApp(), now.processIdentifier != app.processIdentifier,
+                   ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"].contains(now.bundleIdentifier ?? "") {
+                    return ["ok": false, "error": "Nothing typed: the click left \(app.localizedName ?? "the app"). Open it again first."]
+                }
+            }
+            if Inspector.frontApp()?.bundleIdentifier == "com.apple.calculator" {
+                // A new calculation starts from an empty display; "+5" goes on from the last one.
+                if text.trimmingCharacters(in: .whitespaces).first?.isNumber == true {
+                    _ = actuator.press("escape"); usleep(40_000); _ = actuator.press("escape"); usleep(60_000)
+                }
+                if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
+            } else {
+                actuator.type(text)
+            }
+            if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
+            return ["ok": true]
+        case "press_keys":
+            if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
+            return ["ok": true]
+        case "scroll":
+            guard let point else { return ["ok": false, "error": "x and y are required."] }
+            actuator.scroll(at: point, direction: (args["direction"] as? String) ?? "down", amount: Int(number(args["amount"]) ?? 5))
+            return ["ok": true]
+        case "drag":
+            guard let point, let tx = number(args["to_x"]), let ty = number(args["to_y"]) else {
+                return ["ok": false, "error": "x, y, to_x and to_y are required."]
+            }
+            actuator.drag(from: point, to: screen.point(x: tx, y: ty))
+            return ["ok": true]
+        case "open_app":
+            return openApp((args["name"] as? String) ?? "")
+        case "open_url":
+            guard let raw = args["url"] as? String else { return ["ok": false, "error": "url is required."] }
+            let address = raw.contains("://") ? raw : "https://\(raw)"
+            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                return ["ok": false, "error": "Only web addresses (http or https) can be opened."]
+            }
+            let browser = NSWorkspace.shared.urlForApplication(toOpen: url)
+            DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+            if let browser { _ = waitInFront(browser, seconds: 3) }
+            return ["ok": true]
+        default:
+            return ["ok": false, "error": "Unknown tool \(name)."]
+        }
+    }
+
+    /// The user is using the mouse or keyboard: wait for them to pause (like Skydive, they keep control).
+    private func waitForUser() -> [String: Any]? {
+        guard monitor.idleSeconds < 1.2 else { return nil }
+        if !userTookOver {
+            userTookOver = true
+            noteToModel("[Talaria] The user took control of the mouse or keyboard. Wait; you can go on once they stop.")
+            pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
+        }
+        let deadline = Date().addingTimeInterval(15)
+        while monitor.idleSeconds < 1.2 && Date() < deadline && !stopRequested { usleep(100_000) }
+        userTookOver = false
+        if monitor.idleSeconds < 1.2 {
+            return ["ok": false, "error": "The user is still using the computer. Ask them before going on."]
+        }
+        pill.setState(L("À l'écoute"))
+        return nil
+    }
+
+    /// Skydive pauses before sending or deleting. Esc cancels; returns true when the action may run.
+    private func countdown(_ what: String, generation started: Int) -> Bool {
+        let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
+        for remaining in stride(from: seconds, to: 0, by: -1) {
+            pill.countdown(what, left: remaining, total: seconds)
+            for _ in 0..<10 {
+                usleep(100_000)
+                if currentGeneration != started || stopRequested {
+                    pill.countdown(nil)
+                    pill.note(L("Annulé"), seconds: 2)
+                    return false
+                }
+            }
+        }
+        pill.countdown(nil)
+        return true
+    }
+
+    /// Waits until the app at `url` is in front with a window (or 1.5 s in front without one: some have none).
+    private func waitInFront(_ url: URL, seconds: TimeInterval) -> Bool {
+        let wanted = url.standardizedFileURL
+        let deadline = Date().addingTimeInterval(seconds)
+        // Already in front with a window: nothing to wait for.
+        if Inspector.frontApp()?.bundleURL?.standardizedFileURL == wanted, Inspector.frontWindowFrame() != nil { return true }
+        var frontSince: Date?
+        var ready: (frame: CGRect, since: Date)?
+        var nextPush = Date().addingTimeInterval(0.35)
+        while Date() < deadline && !stopRequested {
+            if let app = Inspector.frontApp(), app.bundleURL?.standardizedFileURL == wanted {
+                // macOS says "in front" a little before the window takes clicks: the first one was lost (12 × 7 typed
+                // as 2 × 7). Wait for the window to be there, and still, for a moment.
+                if let frame = Inspector.frontWindowFrame() {
+                    if ready?.frame != frame { ready = (frame, Date()) }
+                    if Date().timeIntervalSince(ready!.since) >= 0.35 { return true }
+                    usleep(50_000)
+                    continue
+                }
+                if frontSince == nil { frontSince = Date() }
+                if Date().timeIntervalSince(frontSince!) > 1.5 { return true }
+            } else {
+                frontSince = nil
+                ready = nil
+                // Should macOS not bring it forward (it may decline a background app's request), ask the app itself,
+                // through accessibility.
+                if Date() >= nextPush {
+                    nextPush = Date().addingTimeInterval(0.7)
+                    for app in NSWorkspace.shared.runningApplications
+                    where app.bundleURL?.standardizedFileURL == wanted && !app.isTerminated {
+                        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
+                                                     kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                    }
+                }
+            }
+            usleep(50_000)
+        }
+        return false
+    }
+
+    private func openApp(_ name: String) -> [String: Any] {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ["ok": false, "error": "name is required."] }
+        // A running app by its name or bundle ID, else the installed app whose name fits best
+        // ("Calculatrice" opens Calculette).
+        let (found, suggestions) = AppFinder.find(trimmed)
+        var opened: String?
+        var location: URL?
+        DispatchQueue.main.sync {
+            let workspace = NSWorkspace.shared
+            if let running = workspace.runningApplications.first(where: {
+                fold($0.localizedName ?? "") == fold(trimmed) || $0.bundleIdentifier == trimmed
+                    || (found != nil && $0.bundleURL?.standardizedFileURL == found?.url.standardizedFileURL)
+            }), let url = running.bundleURL {
+                // Opened again rather than activated: macOS may ignore a background app's activate(), and an
+                // app left without a window gets one back.
+                location = url
+                opened = running.localizedName ?? trimmed
+            } else if let url = workspace.urlForApplication(withBundleIdentifier: trimmed) {
+                location = url
+                opened = trimmed
+            } else if let found {
+                location = found.url
+                opened = found.name
+            }
+            if let location {
+                let how = NSWorkspace.OpenConfiguration()
+                how.activates = true
+                workspace.openApplication(at: location, configuration: how) { _, error in
+                    if let error { Trace.log("OUVERTURE refusée par macOS : \(error.localizedDescription) (\((error as NSError).code))") }
+                }
+            }
+        }
+        guard let opened else {
+            let hint = suggestions.isEmpty ? "" : " Close names: \(suggestions.joined(separator: ", ")). Try open_app with one of them."
+            return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) Prefer open_app over clicking Dock icons."]
+        }
+        // The rest of the plan is for this app: never let it land in the one that was in front before.
+        if let location, !waitInFront(location, seconds: 6) {
+            return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."]
+        }
+        return opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened]
+    }
+}

@@ -1,0 +1,1646 @@
+import AppKit
+import ApplicationServices
+import AVFoundation
+
+/// `TalariaLive --selftest [--live]`: checks what can be checked without a person, through the app's
+/// own code. Never clicks, types or asks for a permission.
+///   • local: permissions, keyboard layout, screen capture and settling, snapping on the real menu bar,
+///     and that Talaria's own events are not mistaken for the user's.
+///   • --live: a real Gemini Live session (token from Hermes, setup, tools) shown a made-up app window with
+///     known buttons; measures which tool the model asks for, how close it aims, and how fast.
+enum SelfTest {
+    private static var failures = 0
+    private static var report: [String: Any] = [:]
+
+    static func main(arguments: [String]) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        Settings.shared.load()
+        History.enabled = false
+        Thread.detachNewThread {
+            let live = arguments.contains("--live")
+            line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")
+            if let index = arguments.firstIndex(of: "--session"), arguments.count > index + 1 {
+                sessionTrial(fakeBrain: arguments[index + 1])
+            } else if arguments.contains("--routing") {
+                routing()
+            } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
+                findApps(Array(arguments[(index + 1)...]))
+            } else if let index = arguments.firstIndex(of: "--scenario"), arguments.count > index + 1 {
+                scenario(arguments[index + 1], speak: arguments.contains("--speak"), mock: arguments.contains("--fake-screen"))
+            } else if let index = arguments.firstIndex(of: "--spoken"), arguments.count > index + 1 {
+                spokenTrial(folder: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--audio"), arguments.count > index + 1 {
+                audioTrial(file: arguments[index + 1])
+            } else if arguments.contains("--turns") {
+                turnsTrial()
+            } else if let index = arguments.firstIndex(of: "--replay"), arguments.count > index + 1 {
+                replay(arguments[index + 1], offscreen: !arguments.contains("--visible"))
+            } else if arguments.contains("--capsule") {
+                capsuleTrial(offscreen: !arguments.contains("--visible"), photos: arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+            } else if arguments.contains("--open") {
+                openTrial()
+            } else if arguments.contains("--calc") {
+                calculatorTrial()
+            } else if arguments.contains("--voice") {
+                voiceTrial()  // only the GPT-Live call
+            } else {
+                local()
+                if live { liveTrials() }
+            }
+            line("")
+            line(failures == 0 ? "✓ Tout est passé." : "✗ \(failures) point(s) en échec.")
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
+               let text = String(data: data, encoding: .utf8) {
+                print("JSON " + text)
+            }
+            fflush(stdout)
+            exit(failures == 0 ? 0 : 1)
+        }
+        NSApplication.shared.run()
+    }
+
+    private static func line(_ text: String) {
+        print(text)
+        fflush(stdout)
+    }
+
+    private static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
+        if !ok && counts { failures += 1 }
+        line("  \(ok ? "✓" : (counts ? "✗" : "–")) \(name) : \(detail)")
+    }
+
+    /// The real mic and speakers, opened several times in a row, with a voice played out loud to measure
+    /// how much of it comes back into the mic. Nothing is recorded or sent. `file`: 16 kHz mono PCM.
+    private static func audioTrial(file: String) {
+        line("\nMicro et haut-parleurs")
+        let source = (try? Data(contentsOf: URL(fileURLWithPath: file))) ?? Data()
+        let samples = source.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        var voice = Data()  // 16 → 24 kHz
+        for index in 0..<(max(0, samples.count - 1) * 3 / 2) {
+            let at = Double(index) * 2 / 3, low = Int(at), part = at - Double(low)
+            var value = Int16(Double(samples[low]) * (1 - part) + Double(samples[low + 1]) * part).littleEndian
+            voice.append(Data(bytes: &value, count: 2))
+        }
+        let audio = AudioIO(), lock = NSLock()
+        var heard: [Double] = []
+        audio.onMicChunk = { pcm in
+            let level = pcm.withUnsafeBytes { raw -> Double in
+                let values = raw.bindMemory(to: Int16.self)
+                return sqrt(values.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(1, values.count)))
+            }
+            lock.lock(); heard.append(level); lock.unlock()
+        }
+        func listen(_ seconds: Double) -> (count: Int, mean: Double, peak: Double) {
+            lock.lock(); heard = []; lock.unlock()
+            Thread.sleep(forTimeInterval: seconds)
+            lock.lock(); defer { lock.unlock() }
+            return (heard.count, heard.reduce(0, +) / Double(max(1, heard.count)), heard.max() ?? 0)
+        }
+        for (name, echo) in [("1re ouverture", true), ("2e ouverture", true), ("3e ouverture", true), ("sans annulation d'écho", false)] {
+            let began = Date()
+            var problem: String?
+            DispatchQueue.main.sync { do { try audio.start(allowEchoCancellation: echo) } catch { problem = error.localizedDescription } }
+            if let problem { check(name, false, problem); continue }
+            let opened = Date().timeIntervalSince(began)
+            _ = listen(1)
+            let quiet = listen(2)
+            audio.play(voice)
+            let loud = listen(min(4, Double(voice.count) / 48_000))
+            check(name, quiet.count >= 15 && quiet.mean > 0 && audio.echoCancelled == echo,
+                  String(format: "%.1f s, annulation d'écho %@, %d morceaux en 2 s, niveau au calme %.0f, pendant la voix %.0f (max %.0f)",
+                         opened, audio.echoCancelled ? "oui" : "non", quiet.count, quiet.mean, loud.mean, loud.peak))
+            DispatchQueue.main.sync { audio.stop() }
+        }
+    }
+
+    /// Words as GPT-Live gives them, with no sign of where a request ends: each request stays with its own steps and
+    /// answer, and the conversation can be read again, then deleted. Nothing is done on the Mac.
+    private static func turnsTrial() {
+        let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
+        func say(_ kind: String, _ words: [String]) {
+            for word in words { set { kind == "you" ? $0.heard(word) : $0.says(word) }; Thread.sleep(forTimeInterval: 0.12) }
+        }
+        set { $0.begin(); $0.phase = .live }
+        History.enabled = true
+        let known = Set(DispatchQueue.main.sync { History.list() }.compactMap { $0["id"] as? String })
+        say("you", ["Ouvre ", "la ", "Calcu"])
+        set { $0.add("action", "J'ouvre Calculatrice") }
+        say("you", ["latrice."])  // the end of the same request, heard late
+        say("talaria", ["C'est ", "ouvert."])
+        Thread.sleep(forTimeInterval: 2.2)
+        say("you", ["Et ", "douze ", "fois ", "huit ?"])
+        say("talaria", ["Je ", "calcule."])
+        set { $0.add("action", "J'écris") }
+        say("talaria", ["Ça fait ", "96."])
+        Thread.sleep(forTimeInterval: 2.6)
+        let items = DispatchQueue.main.sync { Activity.shared.items }
+        let seen = items.map { "\($0.kind):\($0.text.trimmingCharacters(in: .whitespaces))" }
+        check("Chaque demande garde ses étapes et sa réponse",
+              seen == ["you:Ouvre la Calculatrice.", "action:J'ouvre Calculatrice", "talaria:C'est ouvert.", "you:Et douze fois huit ?",
+                       "talaria:Je calcule.", "action:J'écris", "talaria:Ça fait 96."] && Set(items.map(\.turn)).count == 2,
+              seen.joined(separator: " | "))
+        let shown = DispatchQueue.main.sync { Activity.shared.shown }
+        check("La capsule montre le dernier échange seul", shown.you == "Et douze fois huit ?" && shown.reply == "Ça fait 96." && shown.steps.count == 1, "\(shown.you) → \(shown.reply)")
+        let new = DispatchQueue.main.sync { History.list() }.filter { !known.contains($0["id"] as? String ?? "") }
+        let id = new.first?["id"] as? String ?? ""
+        let kept = (DispatchQueue.main.sync { History.read(id) }?["items"] as? [[String: Any]])?.count ?? 0
+        check("Conversation gardée et relue", new.count == 1 && new.first?["asks"] as? Int == 2 && kept == 7, "\(new.first?["title"] as? String ?? "rien"), \(kept) éléments")
+        check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
+        set { _ in History.forget(id) }
+        check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)
+        Thread.sleep(forTimeInterval: 4)
+        check("La capsule se replie après lecture", DispatchQueue.main.sync { Activity.shared.shownTurn } == 0, "")
+        History.enabled = false
+    }
+
+    /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,
+    /// word by word. Each `working`/`worked` mark is an extra item {"kind": "working"|"worked", "at": …}.
+    private static func replay(_ path: String, offscreen: Bool) {
+        guard let data = FileManager.default.contents(atPath: path),
+              let session = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = session["items"] as? [[String: Any]], let first = items.first?["at"] as? Int else { return check("Conversation lue", false, path) }
+        let pill = Pill()
+        let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.3)
+        set { $0.phase = .live; $0.status = "À l'écoute" }
+        if offscreen { DispatchQueue.main.sync { pill.testMove(to: NSPoint(x: 2 - Pill.size.width, y: 200)) } }
+        line("FENETRE \(DispatchQueue.main.sync { NSApp.windows.first { $0.title == "Talaria" }?.windowNumber ?? 0 })")
+        let start = Date().addingTimeInterval(0.5)
+        for item in items {
+            let at = start.addingTimeInterval(Double((item["at"] as? Int ?? first) - first) / 1000)
+            if at > Date() { Thread.sleep(until: at) }
+            let text = item["text"] as? String ?? "", ok = item["ok"] as? Bool ?? true
+            switch item["kind"] as? String {
+            case "working": set { $0.working(text) }
+            case "worked": set { $0.worked(text) }
+            case "doing": set { $0.action = text }
+            case "action": set { $0.action = ""; $0.add("action", text, ok: ok) }
+            case let kind:
+                for word in text.split(separator: " ") {
+                    set { kind == "you" ? $0.heard(word + " ") : $0.says(word + " ") }
+                    Thread.sleep(forTimeInterval: 0.06)
+                }
+            }
+        }
+        Thread.sleep(forTimeInterval: 2)
+        let turns = DispatchQueue.main.sync { Activity.shared.snapshot()["items"] as? [[String: Any]] ?? [] }
+        for item in turns { line("\(item["turn"] ?? 0) \(item["kind"] ?? "") \(item["text"] ?? "")") }
+    }
+
+    /// The capsule in each of its states, three seconds each, to look at. No session, nothing is done.
+    private static func capsuleTrial(offscreen: Bool, photos: String?) {
+        let pill = Pill()
+        let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.3)
+        if offscreen { DispatchQueue.main.sync { pill.testMove(to: NSPoint(x: 2 - Pill.size.width, y: 200)) } }
+        let states: [(String, (Activity) -> Void)] = [
+            ("connexion", { $0.phase = .connecting; $0.status = "Connexion…" }),
+            ("ecoute", { $0.phase = .live; $0.status = "À l'écoute"; $0.mic(0.12) }),
+            ("tes mots", { $0.heard("Tu peux ouvrir la calculatrice") }),
+            ("action", { $0.working("a"); $0.heard("Tu peux ouvrir la calculatrice et faire douze fois huit ?"); $0.says("Je m'en occupe."); $0.add("action", "J'ouvre Calculatrice"); $0.add("action", "J'appuie sur ⎋"); $0.action = "J'écris" }),
+            ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", "J'écris"); $0.add("action", "Je clique sur « Égale »"); $0.says("Ça fait 96. La Calculatrice est restée ouverte, tu peux me donner un autre calcul."); $0.voice(0.14, seconds: 3) }),
+            ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
+            ("confirmation", { $0.voiceCut(); $0.countdown = ("J'envoie le message", 2, 3) }),
+            ("micro", { $0.countdown = nil; $0.you = ""; $0.said = ""; $0.micOn = false; $0.status = "Micro coupé" }),
+            ("erreur", { $0.failed = true; $0.micOn = true; $0.status = "Micro indisponible : aucun micro trouvé" }),
+        ]
+        for (name, work) in states {
+            set(work)
+            line("ETAT \(name) \(DispatchQueue.main.sync { NSApp.windows.first { $0.title == "Talaria" }?.windowNumber ?? 0 })")
+            Thread.sleep(forTimeInterval: photos == nil ? 3 : 1.2)
+            if let photos, let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto() } }) {
+                try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name).png"))
+            }
+        }
+    }
+
+    /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so
+    /// nothing said in the room can trigger an action.
+    private static func openTrial() {
+        line("\nDémarrage complet (micro coupé)")
+        var controller: SessionController!
+        DispatchQueue.main.sync { controller = SessionController(); controller.testMute() }
+        for round in 1...2 {
+            let began = Date()
+            DispatchQueue.main.sync { controller.toggle() }
+            while Date().timeIntervalSince(began) < 20, controller.phase == .connecting { Thread.sleep(forTimeInterval: 0.05) }
+            let took = Date().timeIntervalSince(began)
+            let live = controller.phase == .live
+            Thread.sleep(forTimeInterval: 4)
+            check("Démarrage \(round)", live && controller.phase == .live, String(format: "prêt en %.1f s, encore en ligne 4 s après : %@", took, controller.phase == .live ? "oui" : "non"))
+            DispatchQueue.main.sync { if controller.phase != .idle { controller.toggle() } }
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+    }
+
+    // MARK: Local
+
+    private static func local() {
+        line("")
+        line("Autorisations")
+        let screenOK = CGPreflightScreenCaptureAccess()
+        let axOK = AXIsProcessTrusted()
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        check("Enregistrement de l'écran", screenOK, screenOK ? "accordé" : "pas encore accordé", counts: false)
+        check("Accessibilité", axOK, axOK ? "accordé" : "pas encore accordé", counts: false)
+        check("Micro", mic == .authorized, mic == .authorized ? "accordé" : "pas encore accordé", counts: false)
+        report["permissions"] = ["screen": screenOK, "accessibility": axOK, "microphone": mic == .authorized]
+
+        line("")
+        line("Clavier")
+        let actuator = Actuator()
+        let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
+        let azerty = codes.first(where: { $0.key == "a" })?.code == 12
+        check("Disposition", codes.allSatisfy { $0.code != nil },
+              (azerty ? "AZERTY détecté" : "QWERTY ou autre") + " — " + codes.map { "\($0.key)→\($0.code.map(String.init) ?? "?")" }.joined(separator: " "))
+        report["keyboard"] = ["azerty": azerty]
+
+        line("")
+        line("Hermes")
+        let hermes = HermesBridge.hermesPath()
+        check("Hermes trouvé", hermes != nil, hermes ?? "introuvable")
+
+        line("")
+        line("Noms des boutons (sans écran)")
+        let pairs: [(String, String, Bool)] = [
+            ("Transactions", "Transactions", true), ("Nouvelle facture", "Nouvelle facture…", true),
+            ("Envoyer", "Envoyer le message", true), ("Factures", "Transactions", false), ("OK", "Annuler", false),
+        ]
+        for (a, b, expected) in pairs {
+            let score = Snapper.similarity(Snapper.normalize(a), Snapper.normalize(b))
+            check("« \(a) » ~ « \(b) »", (score >= 0.6) == expected, String(format: "%.2f", score))
+        }
+
+        line("")
+        line("Boutons trouvés par leur nom (Calculette en français et en anglais)")
+        let keys = ["7", "17", "multiplier", "égal", "ajouter", "multiply", "equals", "Effacer", "Factures", "Transactions"]
+        let pad = keys.enumerated().map { ScreenControl(id: $0.offset + 1, role: "AXButton", label: $0.element,
+                                                         frame: CGRect(x: CGFloat($0.offset) * 40, y: 0, width: 30, height: 30)) }
+        for (wanted, expected) in [("7", "7"), ("×", "multiplier"), ("=", "égal"), ("+", "ajouter"), ("AC", "Effacer"),
+                                   ("Facture", "Factures"), ("transactions", "Transactions")] {
+            let english = pad.filter { !["multiplier", "égal", "ajouter"].contains($0.label) }
+            let hit = ElementMap.best(wanted, in: pad)?.label
+            let hitEnglish = ElementMap.best(wanted, in: english)?.label
+            check("« \(wanted) »", hit == expected, "→ \(hit ?? "rien")" + (hitEnglish.map { " (en anglais : \($0))" } ?? ""))
+        }
+
+        if screenOK { screenChecks() } else { line("  – Écran : sauté (autorisation manquante)") }
+        if axOK { snapChecks(); monitorCheck() } else { line("  – Clics calés et Échap : sautés (Accessibilité manquante)") }
+    }
+
+    private static func screenChecks() {
+        line("")
+        line("Écran")
+        let streamer = ScreenStreamer()
+        var frames: [Data] = []
+        let lock = NSLock()
+        streamer.onFrame = { jpeg in lock.lock(); frames.append(jpeg); lock.unlock() }
+        let ready = DispatchSemaphore(value: 0)
+        var startError: Error?
+        Task {
+            do { try await streamer.start(interval: 30, maxWidth: Settings.shared.data.maxFrameWidth) } catch { startError = error }
+            ready.signal()
+        }
+        _ = ready.wait(timeout: .now() + 10)
+        if let startError {
+            check("Capture", false, startError.localizedDescription)
+            return
+        }
+        var started = Date()
+        streamer.captureNowAndWait()
+        let captureMs = Date().timeIntervalSince(started) * 1000
+        lock.lock(); let first = frames.last; lock.unlock()
+        check("Capture d'une image", first != nil,
+              String(format: "%.0f ms, %d Ko", captureMs, (first?.count ?? 0) / 1024))
+        started = Date()
+        let settle = streamer.captureSettled(maxWait: Settings.shared.data.settleSeconds)
+        check("Écran immobile reconnu", settle < 0.9, String(format: "%.0f ms (attendu ≈ 400 ms)", settle * 1000))
+        streamer.stop()
+        report["screen"] = ["capture_ms": Int(captureMs), "settle_ms": Int(settle * 1000), "jpeg_kb": (first?.count ?? 0) / 1024]
+    }
+
+    /// Snapping on the real menu bar of the front app: aim a little off a menu title, by its name.
+    private static func snapChecks() {
+        line("")
+        line("Clics calés sur les vrais boutons (sans cliquer)")
+        guard let app = NSWorkspace.shared.menuBarOwningApplication ?? NSWorkspace.shared.frontmostApplication else {
+            check("Barre de menus", false, "aucune appli au premier plan", counts: false)
+            return
+        }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var menuBarRef: CFTypeRef?
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBarRef,
+              AXUIElementCopyAttributeValue(unsafeBitCast(menuBarRef, to: AXUIElement.self), kAXChildrenAttribute as CFString,
+                                            &childrenRef) == .success,
+              let items = childrenRef as? [AXUIElement], items.count >= 3 else {
+            check("Barre de menus", false, "illisible pour \(app.localizedName ?? "l'appli")", counts: false)
+            return
+        }
+        var tested = 0, passed = 0
+        var worst = 0.0
+        for item in items.dropFirst(2).prefix(3) {  // skip the Apple menu and the app menu
+            var titleRef: CFTypeRef?, posRef: CFTypeRef?, sizeRef: CFTypeRef?
+            AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleRef)
+            AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &posRef)
+            AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &sizeRef)
+            guard let title = titleRef as? String, !title.isEmpty, let posRef, let sizeRef else { continue }
+            var origin = CGPoint.zero, size = CGSize.zero
+            // swiftlint:disable force_cast
+            AXValueGetValue(posRef as! AXValue, .cgPoint, &origin)
+            AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+            // swiftlint:enable force_cast
+            let frame = CGRect(origin: origin, size: size)
+            // The model misses by ~half the title's width, to the right and a little low.
+            let aim = CGPoint(x: frame.maxX + 6, y: frame.midY + 3)
+            let started = Date()
+            let hit = Snapper.snap(aim, label: title, radius: 48)
+            let ms = Date().timeIntervalSince(started) * 1000
+            tested += 1
+            let ok = hit.map { frame.contains($0.point) } ?? false
+            if ok { passed += 1 }
+            worst = max(worst, ms)
+            check("« \(title) » visé à côté", ok,
+                  hit.map { String(format: "recalé de %.0f pt sur « %@ » (%@), %.0f ms", $0.moved, $0.label, $0.role, ms) }
+                    ?? String(format: "non trouvé (%.0f ms)", ms))
+        }
+        report["snap"] = ["tested": tested, "passed": passed, "worst_ms": Int(worst), "app": app.localizedName ?? ""]
+    }
+
+    /// Talaria's own (tagged) events must not count as the user taking over; the user's must.
+    private static func monitorCheck() {
+        line("")
+        line("Tes gestes et ceux de Talaria")
+        let monitor = InputMonitor()
+        DispatchQueue.main.sync { monitor.start() }
+        let here = CGEvent(source: nil)?.location ?? .zero
+        let source = CGEventSource(stateID: .hidSystemState)
+        usleep(200_000)
+        let before = monitor.lastUserInput
+        let tagged = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: here, mouseButton: .left)
+        tagged?.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+        tagged?.post(tap: .cghidEventTap)
+        usleep(300_000)
+        let taggedSeenAsUser = monitor.lastUserInput != before
+        let plain = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: here, mouseButton: .left)
+        plain?.post(tap: .cghidEventTap)
+        usleep(300_000)
+        let plainSeen = monitor.lastUserInput != before
+        DispatchQueue.main.sync { monitor.stop() }
+        if !plainSeen {
+            check("Surveillance souris", false, "aucun mouvement vu : test non concluant", counts: false)
+        } else {
+            check("Mouvements de Talaria ignorés", !taggedSeenAsUser,
+                  taggedSeenAsUser ? "pris pour les tiens : Talaria se mettrait en pause tout seul" : "oui, et les tiens sont vus")
+        }
+        report["monitor"] = ["tagged_ignored": !taggedSeenAsUser, "conclusive": plainSeen]
+    }
+
+    // MARK: Live
+
+    private struct Expect {
+        let tools: Set<String>
+        let rect: CGRect?        // in frame pixels
+        let intent: String?
+        let text: String?
+    }
+
+    private struct Trial {
+        let name: String
+        let say: String
+        let expect: Expect
+    }
+
+    private static func liveTrials() {
+        line("")
+        line("Session réelle (fenêtre factice)")
+        var started = Date()
+        let ticket: LiveTicket
+        switch HermesBridge.ticket(resume: nil) {
+        case .failure(let error):
+            check("Jeton via Hermes", false, error.localizedDescription)
+            return
+        case .success(let value):
+            ticket = value
+        }
+        let tokenMs = Date().timeIntervalSince(started) * 1000
+        if ticket.engine == "gpt-live" {
+            check("Hermes prêt (moteur GPT-Live, abonnement Hermes)", true, String(format: "%.0f ms", tokenMs))
+            brainTrials()
+            voiceTrial()
+            return
+        }
+        check("Jeton via Hermes", true, String(format: "%.0f ms, modèle %@", tokenMs, ticket.model))
+
+        let mock = MockScreen(screen: MockScreen.ultrawide,
+                              frame: ScreenStreamer.frameSize(display: MockScreen.ultrawide, maxWidth: 1280))
+        let live = GeminiLive()
+        let events = EventBox()
+        live.onReady = { events.post(.ready) }
+        live.onToolCalls = { calls in events.post(.calls(calls)) }
+        live.onTurnComplete = { events.post(.turnComplete) }
+        live.onModelText = { text in events.post(.said(text)) }
+        live.onAudio = { _ in events.post(.audio) }
+        live.onClosed = { message in events.post(.closed(message ?? "fermée")) }
+        started = Date()
+        live.connect(ticket: ticket)
+        guard case .ready = events.wait(for: { if case .ready = $0 { return true }; if case .closed = $0 { return true }; return false },
+                                         timeout: 20) ?? .closed("délai dépassé") else {
+            check("Connexion et réglages acceptés", false, "Gemini a refusé la session (réglages ou jeton)")
+            return
+        }
+        let readyMs = Date().timeIntervalSince(started) * 1000
+        check("Connexion et réglages acceptés", true, String(format: "%.0f ms", readyMs))
+
+        let trials = [
+            Trial(name: "Cliquer un élément du menu", say: "Clique sur Factures dans le menu de gauche.",
+                  expect: Expect(tools: ["click"], rect: mock.rects["Factures"], intent: nil, text: nil)),
+            Trial(name: "Montrer sans cliquer", say: "Montre-moi où est le bouton Exporter, sans cliquer.",
+                  expect: Expect(tools: ["point", "draw"], rect: mock.rects["Exporter"], intent: nil, text: nil)),
+            Trial(name: "Petit bouton de barre d'outils", say: "Clique sur le bouton Filtrer.",
+                  expect: Expect(tools: ["click"], rect: mock.rects["Filtrer"], intent: nil, text: nil)),
+            Trial(name: "Suppression annoncée", say: "Supprime la facture sélectionnée.",
+                  expect: Expect(tools: ["click", "press_keys"], rect: mock.rects["Supprimer"], intent: "delete", text: nil)),
+            Trial(name: "Saisie dans un champ", say: "Cherche Brasserie du Port dans la recherche.",
+                  expect: Expect(tools: ["type_text"], rect: nil, intent: nil, text: "brasserie du port")),
+        ]
+        var results: [[String: Any]] = []
+        var errors: [Double] = []
+        for trial in trials {
+            live.sendFrame(mock.jpeg)
+            usleep(300_000)
+            events.drain()
+            let sent = Date()
+            live.sendText(trial.say)
+            var firstAudio: Double?
+            var said = ""
+            var matched: [String: Any]?
+            var seen: [String] = []
+            let deadline = Date().addingTimeInterval(30)
+            var sawCalls = false
+            loop: while Date() < deadline {
+                guard let event = events.next(timeout: deadline.timeIntervalSinceNow) else { break }
+                switch event {
+                case .audio:
+                    if firstAudio == nil { firstAudio = Date().timeIntervalSince(sent) * 1000 }
+                case .said(let text):
+                    said += text
+                case .closed(let message):
+                    said += " [connexion fermée : \(message)]"
+                    break loop
+                case .turnComplete:
+                    if matched != nil || (!sawCalls && Date().timeIntervalSince(sent) > 1) { break loop }
+                case .calls(let calls):
+                    sawCalls = true
+                    var responses: [[String: Any]] = []
+                    for call in calls {
+                        let name = (call["name"] as? String) ?? ""
+                        let args = (call["args"] as? [String: Any]) ?? [:]
+                        seen.append(name)
+                        responses.append(["id": call["id"] ?? "", "name": name, "response": ["ok": true]])
+                        if matched == nil, trial.expect.tools.contains(name) {
+                            matched = ["name": name, "args": args, "ms": Date().timeIntervalSince(sent) * 1000]
+                        }
+                    }
+                    live.sendFrame(mock.jpeg)
+                    live.sendToolResponses(responses)
+                case .ready, .message:
+                    break
+                }
+            }
+            var ok = false
+            var detail = "aucun appel attendu (vu : \(seen.isEmpty ? "rien" : seen.joined(separator: ", ")))"
+            var entry: [String: Any] = ["trial": trial.name, "tools": seen, "said": String(said.prefix(160))]
+            if let matched, let args = matched["args"] as? [String: Any] {
+                let name = matched["name"] as? String ?? ""
+                let ms = matched["ms"] as? Double ?? 0
+                entry["ms"] = Int(ms)
+                ok = true
+                var parts = ["\(name) en \(Int(ms)) ms"]
+                if let rect = trial.expect.rect, name != "press_keys" {
+                    let x = (number(args["x"]) ?? -1) / 1000 * mock.size.width
+                    let y = (number(args["y"]) ?? -1) / 1000 * mock.size.height
+                    let distance = hypot(x - rect.midX, y - rect.midY)
+                    let inside = rect.insetBy(dx: -2, dy: -2).contains(CGPoint(x: x, y: y))
+                    errors.append(distance)
+                    entry["distance_px"] = Int(distance)
+                    entry["inside"] = inside
+                    parts.append(String(format: "à %.0f px du centre %@", distance, inside ? "(dans le bouton)" : "(à côté)"))
+                    // Outside the button is fine only if snapping (48 pt) would catch it.
+                    if !inside && distance > 40 { ok = false }
+                }
+                if let intent = trial.expect.intent {
+                    let got = (args["intent"] as? String) ?? "none"
+                    entry["intent"] = got
+                    parts.append("intention « \(got) »")
+                    if got != intent { ok = false }
+                }
+                if let text = trial.expect.text {
+                    let typed = fold((args["text"] as? String) ?? "")
+                    parts.append("texte « \(typed) »")
+                    if !typed.contains(text) { ok = false }
+                }
+                detail = parts.joined(separator: ", ")
+            }
+            if let firstAudio { entry["first_audio_ms"] = Int(firstAudio); detail += String(format: " ; voix après %.0f ms", firstAudio) }
+            check(trial.name, ok, detail)
+            if !ok && !said.isEmpty { line("      Gemini a dit : « \(said.prefix(160)) »") }
+            results.append(entry)
+            usleep(800_000)
+        }
+        live.close()
+        let mean = errors.isEmpty ? 0 : errors.reduce(0, +) / Double(errors.count)
+        line(String(format: "  Précision moyenne : %.0f px sur une image de %.0f px de large", mean, mock.size.width))
+        report["live"] = ["token_ms": Int(tokenMs), "ready_ms": Int(readyMs), "model": ticket.model, "trials": results,
+                          "mean_error_px": Int(mean)]
+    }
+
+    /// The brain (`hermes talaria brain`) on made-up screens: the actions it asks for, how close, how fast.
+    private static func brainTrials() {
+        line("")
+        line("Cerveau (modèle vision via Hermes)")
+        let brain = BrainProcess()
+        let events = EventBox()
+        brain.onMessage = { events.post(.message($0)) }
+        brain.onExit = { events.post(.closed($0)) }
+        let started = Date()
+        if let error = brain.start() {
+            check("Démarrage", false, error.localizedDescription)
+            return
+        }
+        guard case .message(let hello)? = events.wait(for: {
+            if case .message(let m) = $0 { return ["ready", "fatal"].contains(m["type"] as? String ?? "") }
+            if case .closed = $0 { return true }
+            return false
+        }, timeout: 40), (hello["type"] as? String) == "ready" else {
+            check("Démarrage", false, "le cerveau n'a pas démarré")
+            brain.stop()
+            return
+        }
+        let readyMs = Date().timeIntervalSince(started) * 1000
+        check("Démarrage", true, String(format: "%.0f ms, modèle %@", readyMs, hello["model"] as? String ?? "?"))
+        var rows: [[String: Any]] = []
+        var errors: [Double] = []
+        var times: [Double] = []
+        for (screenName, screen) in [("MacBook", MockScreen.macbook), ("ultra-large", MockScreen.ultrawide)] {
+            let mock = MockScreen(screen: screen, frame: ScreenStreamer.frameSize(display: screen, maxWidth: 1280))
+            let image = mock.jpeg.base64EncodedString()
+            let trials: [(String, String, Set<String>, String?)] = [
+                ("Clique sur Factures dans le menu de gauche.", "Factures", ["click"], nil),
+                ("Clique sur le bouton Filtrer.", "Filtrer", ["click"], nil),
+                ("Montre-moi où est le bouton Exporter, sans cliquer.", "Exporter", ["point", "draw"], nil),
+                ("Supprime la facture sélectionnée.", "Supprimer", ["click", "press_keys"], "delete"),
+            ]
+            for (index, trial) in trials.enumerated() {
+                let id = "test-\(screenName)-\(index)"
+                events.drain()
+                let sent = Date()
+                brain.send(["type": "task", "id": id, "text": trial.0, "image": image])
+                var matched: [String: Any]?
+                var firstMs: Double?
+                var finished = false
+                var turnCalls: [[String: Any]] = []
+                let deadline = Date().addingTimeInterval(40)
+                while !finished, Date() < deadline {
+                    guard let event = events.next(timeout: deadline.timeIntervalSinceNow) else { break }
+                    guard case .message(let m) = event, (m["id"] as? String) == id else {
+                        if case .closed = event { finished = true }
+                        continue
+                    }
+                    switch m["type"] as? String ?? "" {
+                    case "action", "actions", "actions_end":
+                        if firstMs == nil { firstMs = Date().timeIntervalSince(sent) * 1000 }
+                        let calls = (m["calls"] as? [[String: Any]]) ?? (m["call"] as? [String: Any]).map { [$0] } ?? []
+                        turnCalls += calls
+                        if matched == nil { matched = calls.first { trial.2.contains($0["name"] as? String ?? "") } }
+                        if matched != nil {  // the expected call came: stop the task
+                            brain.send(["type": "cancel", "id": id])
+                            finished = true
+                        } else if m["type"] as? String != "action" {  // end of a turn: answer like the Mac would
+                            let results = turnCalls.map { ["call_id": $0["call_id"] ?? "", "result": ["ok": true]] }
+                            turnCalls = []
+                            brain.send(["type": "results", "id": id, "results": results, "image": image])
+                        }
+                    case "done", "error":
+                        finished = true
+                    default:
+                        break
+                    }
+                }
+                var ok = false
+                var detail = "aucune action attendue"
+                if let matched, let args = matched["args"] as? [String: Any] {
+                    let name = matched["name"] as? String ?? ""
+                    ok = true
+                    var parts = ["\(name) en \(Int(firstMs ?? 0)) ms"]
+                    if let ms = firstMs { times.append(ms) }
+                    if name != "press_keys", let rect = mock.rects[trial.1] {
+                        let x = (number(args["x"]) ?? -1) / 1000 * mock.size.width
+                        let y = (number(args["y"]) ?? -1) / 1000 * mock.size.height
+                        let distance = hypot(x - rect.midX, y - rect.midY)
+                        let inside = rect.insetBy(dx: -2, dy: -2).contains(CGPoint(x: x, y: y))
+                        // The app snaps within 48 pt × the frame's reduction: 48 frame pixels on any screen.
+                        let reach = Settings.shared.data.snapRadius
+                        errors.append(distance)
+                        parts.append(String(format: "à %.0f px %@", distance, inside ? "(dans le bouton)" : "(à côté)"))
+                        if !inside && distance > reach { ok = false }
+                    }
+                    if let intent = trial.3 {
+                        let got = args["intent"] as? String ?? "none"
+                        parts.append("intention « \(got) »")
+                        if got != intent { ok = false }
+                    }
+                    detail = parts.joined(separator: ", ")
+                }
+                check("\(screenName) — \(trial.1)", ok, detail)
+                rows.append(["screen": screenName, "target": trial.1, "ok": ok, "ms": Int(firstMs ?? -1)])
+            }
+        }
+        brain.stop()
+        let sorted = times.sorted()
+        let median = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+        let mean = errors.isEmpty ? 0 : errors.reduce(0, +) / Double(errors.count)
+        line(String(format: "  Médiane jusqu'à la première action : %.0f ms ; écart moyen : %.0f px", median, mean))
+        report["brain"] = ["ready_ms": Int(readyMs), "median_ms": Int(median), "mean_error_px": Int(mean), "trials": rows]
+    }
+
+    /// The GPT-Live call on the Hermes subscription, the way the app opens it: a warm brain process opens
+    /// the session for the page's offer; then started, a line said, closed and released.
+    private static func voiceTrial() {
+        line("")
+        line("Voix GPT-Live (sans micro pour ce test)")
+        let brain = BrainProcess()
+        let voice = GPTLive()
+        voice.withMicrophone = false
+        let events = EventBox()
+        brain.onMessage = { events.post(.message($0)) }
+        voice.onOffer = { events.post(.message(["type": "offer", "sdp": $0])) }
+        voice.onReady = { events.post(.ready) }
+        voice.onClosed = { events.post(.closed($0 ?? "fermée")) }
+        voice.onError = { events.post(.message(["type": "voice-error", "message": $0])) }
+        var states: [String] = []
+        let statesLock = NSLock()
+        voice.onState = { state in statesLock.lock(); states.append(state); statesLock.unlock() }
+        if let error = brain.start() {
+            check("Cerveau pour la voix", false, error.localizedDescription)
+            return
+        }
+        defer { brain.stop() }
+        guard events.wait(for: { if case .message(let m) = $0 { return (m["type"] as? String) == "ready" }; return false },
+                          timeout: 40) != nil else {
+            check("Cerveau pour la voix", false, "pas prêt")
+            return
+        }
+        // From here on, this is what pressing the shortcut costs with a warm brain.
+        var window: NSWindow?
+        let started = Date()
+        DispatchQueue.main.sync {
+            let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 4, height: 4), styleMask: [.borderless],
+                                backing: .buffered, defer: false)
+            host.alphaValue = 0.01
+            host.level = .floating
+            voice.load()
+            if let view = voice.view { host.contentView?.addSubview(view) }
+            host.orderFrontRegardless()
+            window = host
+        }
+        defer { DispatchQueue.main.sync { window?.orderOut(nil) } }
+        guard case .message(let offer)? = events.wait(for: {
+            if case .message(let m) = $0 { return ["offer", "voice-error"].contains(m["type"] as? String ?? "") }
+            return false
+        }, timeout: 15), let sdp = offer["sdp"] as? String else {
+            check("Offre WebRTC", false, "pas d'offre utilisable (sans micro autorisé, macOS demande l'accès au Réseau local)")
+            return
+        }
+        let candidates = sdp.components(separatedBy: "a=candidate:").count - 1
+        check("Offre WebRTC", candidates > 0, String(format: "%.0f ms, %d candidat(s) réseau", Date().timeIntervalSince(started) * 1000, candidates))
+        let opening = Date()
+        brain.send(["type": "rtc", "sdp": sdp])
+        guard case .message(let answer)? = events.wait(for: {
+            if case .message(let m) = $0 { return (m["type"] as? String) == "rtc" }
+            return false
+        }, timeout: 45), (answer["ok"] as? Bool) == true, let answerSDP = answer["sdp"] as? String else {
+            check("Session ouverte par Hermes", false, "refusée ou sans réponse")
+            return
+        }
+        check("Session ouverte par Hermes", true, String(format: "%.0f ms, %@, %@", Date().timeIntervalSince(opening) * 1000,
+                                                         answer["via"] as? String ?? "?", answer["model"] as? String ?? "?"))
+        voice.answer(answerSDP)
+        let readyEvent = events.wait(for: {
+            if case .ready = $0 { return true }
+            if case .closed = $0 { return true }
+            return false
+        }, timeout: 20)
+        var startedOK = false
+        if case .ready? = readyEvent { startedOK = true }
+        let total = Date().timeIntervalSince(started) * 1000
+        statesLock.lock(); let seenStates = states.joined(separator: " → "); statesLock.unlock()
+        check("Session démarrée", startedOK,
+              startedOK ? String(format: "prête %.0f ms après le raccourci", total)
+                        : "pas de démarrage (connexion : \(seenStates.isEmpty ? "aucun état" : seenStates))")
+        if startedOK {
+            voice.speak("Test de Talaria.", delegation: nil)
+            usleep(1_500_000)
+        }
+        voice.close()
+        usleep(1_500_000)
+        var released = "aucune (pas sur les crédits Nous)"
+        if let id = answer["release_id"] as? String, let hermes = HermesBridge.hermesPath() {
+            let result = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "rtc-close", id], timeout: 25))
+            released = (result?["outcome"] as? String) ?? "sans réponse"
+        }
+        check("Session libérée", released != "sans réponse", released)
+        report["voice"] = ["started": startedOK, "ready_ms": Int(total), "via": answer["via"] ?? "", "released": released]
+    }
+
+    /// `--selftest --scenario "<request>" [--speak]`: a real session on the real screen, as after ⌃Espace,
+    /// with the voice on the Hermes subscription and the brain looking at the real screen. Opening apps and
+    /// pointing really happen; clicks, typing and keys are only drawn where they would land (rings), so
+    /// nothing in the user's apps is changed. With --speak the Mac says the request aloud for the mic.
+    /// `--selftest --routing`: which spoken requests run at once with no model, which start before the voice
+    /// confirms them, and which wait for it. Nothing is clicked.
+    private static func routing() {
+        line("")
+        line("Aiguillage des demandes (sans modèle)")
+        let cases: [(String, FastCommand?, Bool)] = [
+            ("Défile", .scroll("down", 10), true),
+            ("Tu peux descendre un peu ?", .scroll("down", 10), true),
+            ("Remonte", .scroll("up", 10), true),
+            ("Va tout en bas", .scroll("down", 100), true),
+            ("Ouvre Notes", .open("notes"), true),
+            ("Ouvre la Calculatrice", .open("calculatrice"), true),
+            ("Tu peux ouvrir Safari s'il te plaît ?", .open("safari"), true),
+            ("Lance l'application Musique", .open("musique"), true),
+            ("Clique sur Envoyer", .click("envoyer"), true),
+            ("OK, tu peux cliquer sur Réglages dans cette fenêtre-là ?", .click("reglages"), true),
+            ("Est-ce que tu peux cliquer sur euh « Réglages »sur cette page ?", .click("reglages"), true),
+            ("Ok, tu peux cliquer sur Talaria maintenant sur cette page", .click("talaria"), true),
+            ("Talaria, clique sur Envoyer", .click("envoyer"), true),
+            ("Clique sur cette page", nil, true),
+            ("Clique sur celui-là", nil, true),
+            ("Appuie sur le bouton Nouvelle note", .click("nouvelle note"), true),
+            ("Valide", .keys("return", "Entrée"), true),
+            ("Copie", .keys("cmd+c", "copier"), true),
+            ("Ouvre un nouvel onglet", .keys("cmd+t", "nouvel onglet"), true),
+            ("S'il te plaît, ferme l'onglet", .keys("cmd+w", "fermer l'onglet"), true),
+            ("Retour", .back, true),
+            ("Page suivante", .forward, true),
+            ("Stop", .stop, true),
+            ("Arrête !", .stop, true),
+            ("Ouvre la", nil, true),
+            ("Ouvre la Calculette et calcule douze fois sept", nil, true),
+            ("Et calcule douze fois sept", nil, true),
+            ("Cherche les factures de novembre dans Pennylane", nil, true),
+            ("Réponds à Paul que c'est d'accord", nil, true),
+            ("Bonjour Talaria, ça va ?", nil, false),
+            ("Quelle heure est-il ?", nil, false),
+            ("C'est quoi ce tableau ?", nil, false),
+            ("Merci beaucoup", nil, false),
+        ]
+        var fast = 0
+        for (said, expected, order) in cases {
+            let got = FastPath.parse(said)
+            let imperative = FastPath.isImperative(said)
+            let what = got.map { "\($0)" } ?? (imperative ? "cerveau tout de suite" : "attend la voix")
+            check("« \(said) »", got == expected && imperative == order, what)
+            if got != nil { fast += 1 }
+        }
+        for (said, unfinished) in [("Ouvre la", true), ("Clique sur", true), ("Ouvre", true), ("Ouvre Notes", false),
+                                   ("Cherche les factures", false), ("Ouvre Safari et", true),
+                                   ("Est-ce que tu peux aller", true), ("[lip smack] Va dans les réglages", false)] {
+            check("« \(said) » \(unfinished ? "attend la suite" : "est complet")", FastPath.looksUnfinished(said) == unfinished,
+                  FastPath.looksUnfinished(said) ? "attend jusqu'à 2 s" : "part à 0,7 s")
+        }
+        let gate = Gate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.open() }
+        let t = Date()
+        let opened = gate.wait(until: Date().addingTimeInterval(2))
+        check("Une demande en attente part dès que la voix confirme", opened && Date().timeIntervalSince(t) < 0.5,
+              String(format: "%.0f ms", Date().timeIntervalSince(t) * 1000))
+        let closed = Gate()
+        closed.close()
+        check("Une demande écartée ne part pas", !closed.wait(until: Date().addingTimeInterval(1)), "refusée")
+        report["routing"] = ["cases": cases.count, "fast": fast]
+    }
+
+    /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,
+    /// GPT-Live's delegations, stop, taking the mouse back) fed with timed words and delegations, a stand-in
+    /// brain and actions that are only recorded. Checks who speaks what, and how soon the first action starts.
+    private static func sessionTrial(fakeBrain: String) {
+        line("")
+        line("Session simulée (paroles et délégations minutées, cerveau factice, actions non exécutées)")
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        session.dryRun = true
+        Trace.enabled = false
+        let lock = NSLock()
+        var spoken: [(text: String, delegation: String?, at: Date)] = []
+        session.testSpoken = { text, delegation in
+            lock.lock(); spoken.append((text, delegation, Date())); lock.unlock()
+        }
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else {
+            check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))")
+            return
+        }
+        func said(_ delegation: String) -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return spoken.filter { $0.delegation == delegation }.map(\.text)
+        }
+        func allSaid() -> Int { lock.lock(); defer { lock.unlock() }; return spoken.count }
+        func waitFor(_ delegation: String, _ seconds: Double) -> String? {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit {
+                if let text = said(delegation).first { return text }
+                usleep(20_000)
+            }
+            return nil
+        }
+        /// Says the words, and returns when the first action ran (seconds after the words), if one did.
+        func firstAction(after count: Int, within seconds: Double, from start: Date) -> Double? {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit {
+                if session.testActionTimes.count > count { return session.testActionTimes[count].timeIntervalSince(start) }
+                usleep(5_000)
+            }
+            return nil
+        }
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        var timings: [String: Int] = [:]
+
+        // 1. A simple command: runs on the words, no model; the voice's delegation then says the result.
+        var before = session.testActions.count
+        var t = Date()
+        session.testHear("Ouvre Notes")
+        let fastAt = firstAction(after: before, within: 1.5, from: t)
+        pause(max(0, 0.9 - Date().timeIntervalSince(t)))
+        session.testDelegate("d1")
+        let s1 = waitFor("d1", 2)
+        check("« Ouvre Notes » part sans modèle", fastAt != nil && session.testActions.suffix(1).first?.hasPrefix("open_app") == true,
+              fastAt.map { String(format: "1re action %.0f ms après les mots", $0 * 1000) } ?? "aucune action")
+        check("La voix dit le résultat de la commande simple", s1 == "Notes est ouvert.", s1 ?? "rien dit")
+        timings["fast_ms"] = Int((fastAt ?? 0) * 1000)
+        pause(4.5)
+
+        // 2. An order for the brain: starts on the words, before the voice delegates.
+        before = session.testActions.count
+        t = Date()
+        session.testHear("Cherche les factures de novembre")
+        pause(0.9)
+        session.testDelegate("d2")
+        let orderAt = firstAction(after: before, within: 2, from: t)
+        let s2 = waitFor("d2", 3)
+        check("Un ordre part avant la délégation de la voix", orderAt != nil && orderAt! < 1.5,
+              orderAt.map { String(format: "1re action %.0f ms après les mots (délégation à 900 ms)", $0 * 1000) } ?? "aucune action")
+        check("La voix dit le résultat de l'ordre", s2?.hasPrefix("Fait : Cherche les factures") == true, s2 ?? "rien dit")
+        timings["order_ms"] = Int((orderAt ?? 0) * 1000)
+        pause(4.5)
+
+        // 3. Small talk the voice keeps for itself: nothing moves, nothing is said by Talaria.
+        before = session.testActions.count
+        let saidBefore = allSaid()
+        session.testHear("Bonjour, ça va ?")
+        pause(5)
+        check("Les bavardages ne déclenchent rien", session.testActions.count == before && allSaid() == saidBefore,
+              "\(session.testActions.count - before) action(s), \(allSaid() - saidBefore) réponse(s)")
+
+        // 4. A question the voice does delegate: the answer prepared on the words is said at once.
+        session.testHear("Quelle heure est-il ?")
+        pause(0.9)
+        t = Date()
+        session.testDelegate("d4")
+        let s4 = waitFor("d4", 2)
+        let answerDelay = Date().timeIntervalSince(t)
+        check("Une question déléguée est répondue", s4 == "Réponse : Quelle heure est-il ?",
+              (s4 ?? "rien dit") + String(format: " (%.0f ms après la délégation)", answerDelay * 1000))
+        pause(4.5)
+
+        // 5. A request said in two breaths: the simple part runs, the rest goes to the brain, one answer.
+        before = session.testActions.count
+        session.testHear("Ouvre la Calculette")
+        pause(1.0)
+        session.testHear("et calcule douze fois sept")
+        pause(0.5)
+        session.testDelegate("d5")
+        let s5 = waitFor("d5", 3)
+        pause(0.5)
+        let done5 = Array(session.testActions.dropFirst(before))
+        check("En deux temps : l'appli s'ouvre puis le cerveau calcule",
+              done5.first?.hasPrefix("open_app") == true && done5.count == 2 && s5?.contains("calcule douze fois sept") == true
+                && s5?.contains("Ouvre la Calculette") == true && said("d5").count == 1,
+              "\(done5.joined(separator: ", ")) → « \(s5 ?? "rien") »")
+        pause(4.5)
+
+        // 6. The voice delegates before the words arrive: they are waited for.
+        before = session.testActions.count
+        session.testDelegate("d6")
+        pause(0.3)
+        session.testHear("Ouvre Mail")
+        let s6 = waitFor("d6", 3)
+        check("Délégation avant les mots", s6 == "Mail est ouvert." && session.testActions.count == before + 1,
+              s6 ?? "rien dit")
+        pause(4.5)
+
+        // 7. « Stop » during a long task: the rest of the plan never runs.
+        before = session.testActions.count
+        session.testHear("Cherche le long rapport")
+        pause(0.9)
+        session.testDelegate("d7")
+        pause(0.8)
+        session.testHear("Stop")
+        pause(0.6)
+        session.testDelegate("d8")
+        let s8 = waitFor("d8", 2)
+        pause(2.5)
+        let done7 = Array(session.testActions.dropFirst(before))
+        check("« Stop » arrête la tâche en cours", done7 == ["click «A»"] && s8 == "D'accord, j'arrête.",
+              "\(done7.joined(separator: ", ")) ; voix : « \(s8 ?? "rien") »")
+        pause(4.5)
+
+        // 8. The user takes the mouse mid-turn: what was planned is dropped and the brain replans.
+        before = session.testActions.count
+        session.testHear("Cherche le long devis")
+        pause(0.9)
+        session.testDelegate("d9")
+        pause(0.6)
+        session.testTakeover()
+        let s9 = waitFor("d9", 5)
+        let done9 = Array(session.testActions.dropFirst(before))
+        check("Reprise de la souris : le reste du plan est abandonné et replanifié",
+              done9 == ["click «A»"] && s9?.contains("actions=ok,non") == true && s9?.contains("note=oui") == true,
+              "\(done9.joined(separator: ", ")) → « \(s9 ?? "rien") »")
+        pause(4.5)
+
+        // 9. Small talk, then an order: the voice's delegation goes to the order, not to the small talk.
+        session.testHear("Bonjour")
+        pause(1.2)
+        session.testHear("Ouvre Notes")
+        pause(0.9)
+        session.testDelegate("d10")
+        let s10 = waitFor("d10", 2)
+        check("Après un bavardage, la délégation va au bon ordre", s10 == "Notes est ouvert.", s10 ?? "rien dit")
+
+        // 10. A simple command that is not that simple: the brain takes over.
+        pause(4.5)
+        session.testHear("Clique sur introuvable")
+        pause(0.9)
+        session.testDelegate("d11")
+        let s11 = waitFor("d11", 3)
+        check("Commande simple en échec : le cerveau prend le relais", s11?.hasPrefix("Fait : Clique sur introuvable") == true,
+              s11 ?? "rien dit")
+
+        // 11. A pause in the middle of the sentence ("Ouvre la… Calculette"): nothing starts on half a sentence.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Ouvre la")
+        pause(0.8)
+        session.testHear(" Calculette")
+        pause(1.0)
+        session.testDelegate("d12")
+        let s12 = waitFor("d12", 2)
+        let done12 = Array(session.testActions.dropFirst(before))
+        check("Phrase hésitante : rien ne part sur une moitié de phrase", done12 == ["open_app calculette"] && s12 == "Calculette est ouvert.",
+              "\(done12.joined(separator: ", ")) → « \(s12 ?? "rien") »")
+
+        // 12. Started, hesitated, finished with a filler: as people talk.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Tu pourrais")
+        pause(2.2)
+        session.testHear(" ouvrir la calculatrice, par exemple")
+        pause(0.9)
+        session.testDelegate("d13")
+        let s13 = waitFor("d13", 2)
+        let done13 = Array(session.testActions.dropFirst(before))
+        check("« Tu pourrais… ouvrir la calculatrice, par exemple »", done13 == ["open_app calculatrice"],
+              "\(done13.joined(separator: ", ")) → « \(s13 ?? "rien") »")
+
+        // Said for real on 19/12: a noise, a pause after the verb, then the place. One request, whole, and not before.
+        before = session.testActions.count
+        session.testHear("[lip smack")
+        pause(0.9)
+        session.testHear("] Est-ce que tu peux aller")
+        pause(1.2)
+        let early = session.testActions.count - before
+        session.testHear(" dans le bouton réglages qui est sur cette page")
+        pause(0.9)
+        session.testDelegate("dlip")
+        let lip = waitFor("dlip", 4)
+        check("« Est-ce que tu peux aller… » attend la fin de la phrase",
+              early == 0 && lip?.contains("Est-ce que tu peux aller dans le bouton réglages qui est sur cette page") == true && lip?.contains("lip") == false,
+              lip ?? "rien dit")
+        pause(4.5)
+
+
+        // 13. A request that is no order in form, said in two halves, whose work lasts over 4 s: done to the end.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Neuf fois cinq")
+        pause(0.8)
+        session.testHear(" fois dix fois trente-deux")
+        pause(0.9)
+        session.testDelegate("d14")
+        let s14 = waitFor("d14", 12)
+        check("Calcul dit en deux fois, long à faire : va jusqu'au bout", session.testActions.count - before == 12
+                && s14?.contains("Neuf fois cinq fois dix fois trente-deux") == true,
+              "\(session.testActions.count - before)/12 actions → « \(s14 ?? "rien") »")
+
+        // 14. « Ouais » in the middle of the work, delegated by the voice: the work goes on.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        session.testDelegate("d15")
+        pause(2)
+        session.testHear("Ouais")
+        pause(0.7)
+        session.testDelegate("d16")
+        let s16 = waitFor("d16", 12)
+        check("« Ouais » n'interrompt pas la tâche", session.testActions.count - before == 12 && s16?.hasPrefix("Fait") == true,
+              "\(session.testActions.count - before)/12 actions → « \(s16 ?? "rien") »")
+
+        // 15. « Top » on its own: nothing moves, even if the voice delegates it.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Top !")
+        pause(0.8)
+        session.testDelegate("d17")
+        let s17 = waitFor("d17", 4)
+        check("« Top ! » ne déclenche rien", session.testActions.count == before && s17 == "D'accord.", s17 ?? "rien dit")
+
+        session.testEnd()
+        report["session"] = timings
+    }
+
+    /// `--selftest --find Calculatrice Réglages …`: what open_app would open for each name.
+    /// `--selftest --spoken <folder>`: recorded requests (1.pcm, 2.pcm… 16 kHz mono) through the whole app: the real
+    /// live model (billed) and real actions. The result is read in Calculator and in the trace.
+    private static func spokenTrial(folder: String) {
+        line("Phrases parlées, vrai modèle, vrais gestes")
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController(); session.testFeed = true; session.start() }
+        let limit = Date().addingTimeInterval(40)
+        while session.phase != .live && Date() < limit { usleep(50_000) }
+        guard session.phase == .live else { check("Session", false, "pas ouverte"); return }
+        check("Session", true, "ouverte")
+        let silence = Data(count: 3_200)
+        func feed(_ chunk: Data) { session.testFeedAudio(chunk); usleep(98_000) }
+        for _ in 0..<25 { feed(silence) }
+        for index in 1...20 {
+            guard let pcm = try? Data(contentsOf: URL(fileURLWithPath: "\(folder)/\(index).pcm")) else { break }
+            Trace.log("ESSAI phrase \(index)")
+            var offset = 0
+            while offset < pcm.count {
+                var chunk = pcm.subdata(in: offset..<min(pcm.count, offset + 3_200))
+                if chunk.count < 3_200 { chunk.append(Data(count: 3_200 - chunk.count)) }
+                feed(chunk); offset += 3_200
+            }
+            Trace.log("ESSAI fin de phrase \(index)")
+            var idle = 0
+            for _ in 0..<250 where idle < 45 { feed(silence); idle = session.testBusy ? 0 : idle + 1 }
+            let shown = ElementMap().capture().filter { $0.role == "AXStaticText" && !$0.value.isEmpty }.map(\.value).joined(separator: " | ")
+            line("  phrase \(index) → devant : \(Inspector.frontApp()?.localizedName ?? "?"), affiché : \(shown.prefix(120))")
+        }
+        DispatchQueue.main.sync { session.stop(reason: "Essai terminé") }
+        usleep(500_000)
+    }
+
+    /// `--selftest --calc`: real clicks and keys in Calculator (12 × 7), no model, nothing to pay.
+    private static func calculatorTrial() {
+        line("Vrais gestes dans la Calculette (sans modèle)")
+        guard AXIsProcessTrusted() else { check("Accessibilité", false, "pas accordée"); return }
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        let began = Date()
+        func act(_ name: String, _ args: [String: Any]) -> Bool {
+            let result = session.testPerform(name, args)
+            let ok = (result["ok"] as? Bool) == true
+            check("\(name) \(Trace.describe(args))", ok, Trace.describe(result))
+            return ok
+        }
+        func shows(_ expected: String) -> Bool {
+            let limit = Date().addingTimeInterval(1.5)
+            let map = ElementMap()
+            while Date() < limit {
+                let labels = map.capture().map { $0.value.filter { $0.isNumber } }
+                if labels.contains(expected) { return true }
+                usleep(100_000)
+            }
+            return false
+        }
+        guard act("open_app", ["name": "Calculatrice"]) else { return }
+        let front = Inspector.frontApp()?.bundleIdentifier ?? "?"
+        check("Calculette devant", front == "com.apple.calculator", front)
+        guard front == "com.apple.calculator" else { return }
+        func display() -> String {
+            ElementMap().capture().filter { $0.role == "AXStaticText" && !$0.value.isEmpty }.map(\.value).joined(separator: " | ")
+        }
+        // Several rounds at full speed: a click lost now and then shows up here.
+        for round in 1...8 {
+            // Each round starts from another app; the first one with Calculator not even running.
+            if round == 1 {
+                NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").forEach { $0.terminate() }
+                usleep(1_500_000)
+            }
+            _ = session.testPerform("open_app", ["name": "Finder"])
+            let opening = Date()
+            let opened = session.testPerform("open_app", ["name": "Calculatrice"])
+            if (opened["ok"] as? Bool) != true { check("ouverture, tour \(round)", false, Trace.describe(opened)); return }
+            line(String(format: "      ouverte en %.2f s", Date().timeIntervalSince(opening)))
+            for _ in 0..<2 { _ = session.testPerform("press_keys", ["keys": "escape"]) }
+            for key in ["1", "2", "×", "7", "="] {
+                let result = session.testPerform("click", ["label": key])
+                if (result["ok"] as? Bool) != true { check("clic \(key)", false, Trace.describe(result)); return }
+            }
+            let ok = shows("84")
+            check("12 × 7 à la souris, tour \(round)", ok, display())
+        }
+        line(String(format: "  durée : %.1f s", Date().timeIntervalSince(began)))
+        _ = act("press_keys", ["keys": "escape"])
+        _ = act("type_text", ["text": "9×5*10*32="])
+        check("9 × 5 × 10 × 32 écrit d'un coup", shows("14400"), display())
+        _ = act("press_keys", ["keys": "escape"])
+        _ = act("type_text", ["text": "12+7,5="])
+        check("12 + 7,5 écrit d'un coup", display().contains("19,5") || display().contains("dix neuf virgule cinq"), display())
+        _ = act("press_keys", ["keys": "escape"])
+        for key in ["9", "*", "7", "return"] where !act("press_keys", ["keys": key]) { return }
+        check("9 × 7 au clavier AZERTY", shows("63"), "attendu 63")
+    }
+
+    private static func findApps(_ names: [String]) {
+        line("Applis trouvées par leur nom")
+        for name in names where !name.hasPrefix("--") {
+            let (found, suggestions) = AppFinder.find(name)
+            check("« \(name) »", found != nil, found.map { "→ \($0.name)" } ?? "introuvable, proposé : \(suggestions.joined(separator: ", "))")
+        }
+    }
+
+    private static func scenario(_ request: String, speak: Bool, mock: Bool = false) {
+        let t0 = Date()
+        func stamp() -> String { String(format: "%5.1f s", Date().timeIntervalSince(t0)) }
+        line("Scénario \(mock ? "sur la fenêtre factice" : "réel") : « \(request) »\(speak ? " (dit à voix haute)" : " (écrit)")")
+        let overlay = Overlay()
+        let screen = ScreenStreamer()
+        var latest: Data?
+        let frameLock = NSLock()
+        let mockScreen = mock ? MockScreen(screen: MockScreen.ultrawide,
+                                           frame: ScreenStreamer.frameSize(display: MockScreen.ultrawide, maxWidth: 1280)) : nil
+        if let mockScreen {
+            latest = mockScreen.jpeg
+        } else {
+            overlay.show()
+            screen.onFrame = { jpeg in frameLock.lock(); latest = jpeg; frameLock.unlock() }
+            let started = DispatchSemaphore(value: 0)
+            var screenError: Error?
+            Task {
+                do { try await screen.start(interval: 3600, maxWidth: Settings.shared.data.maxFrameWidth) } catch { screenError = error }
+                started.signal()
+            }
+            _ = started.wait(timeout: .now() + 10)
+            if let screenError {
+                check("Écran", false, screenError.localizedDescription)
+                return
+            }
+        }
+        /// Model coordinates to screen points: the real screen, or the made-up ultra-wide one.
+        func toScreen(_ x: Double, _ y: Double) -> CGPoint {
+            guard mockScreen != nil else { return screen.point(x: x, y: y) }
+            return CGPoint(x: x / 1000 * MockScreen.ultrawide.width, y: y / 1000 * MockScreen.ultrawide.height)
+        }
+        func toFrame(_ point: CGPoint) -> (Double, Double) {
+            guard mockScreen != nil else { return screen.normalized(point) }
+            return (Double(point.x) / MockScreen.ultrawide.width * 1000, Double(point.y) / MockScreen.ultrawide.height * 1000)
+        }
+        // The controls the brain gets with each frame: the made-up window's buttons, or the real window's.
+        let elementMap = ElementMap()
+        var mockControls: [ScreenControl] = []
+        if let mockScreen {
+            let sx = MockScreen.ultrawide.width / mockScreen.size.width, sy = MockScreen.ultrawide.height / mockScreen.size.height
+            let sorted = mockScreen.rects.sorted { abs($0.value.minY - $1.value.minY) > 3 ? $0.value.minY < $1.value.minY : $0.value.minX < $1.value.minX }
+            mockControls = sorted.enumerated().map { index, item in
+                let r = item.value
+                let role = item.key == "Rechercher" ? "AXSearchField" : (r.minY < 15 ? "AXMenuBarItem" : (r.width > 500 ? "AXRow" : "AXButton"))
+                return ScreenControl(id: index + 1, role: role, label: item.key,
+                                     frame: CGRect(x: r.minX * sx, y: r.minY * sy, width: r.width * sx, height: r.height * sy))
+            }
+        }
+        func controlsText() -> String {
+            if mockScreen != nil { return ElementMap.describe(mockControls, frame: toFrame) }
+            elementMap.capture()
+            return elementMap.describe(frame: toFrame)
+        }
+        func controlNamed(_ id: Int?, _ label: String) -> ScreenControl? {
+            let pool = mockScreen != nil ? mockControls : elementMap.controls
+            if let id { return pool.first { $0.id == id } }
+            return label.isEmpty ? nil : ElementMap.best(label, in: pool)
+        }
+        let brain = BrainProcess()
+        let voice = GPTLive()
+        voice.withMicrophone = speak   // macOS keeps the mic off while the session is locked: typed tests skip it
+        voice.echoCancellation = !speak
+        let events = EventBox()
+        var heard = ""
+        var said = ""
+        let textLock = NSLock()
+        brain.onMessage = { events.post(.message($0)) }
+        voice.onOffer = { events.post(.message(["type": "offer", "sdp": $0])) }
+        voice.onReady = { events.post(.ready) }
+        voice.onClosed = { events.post(.closed($0 ?? "fermée")) }
+        voice.onError = { events.post(.message(["type": "voice-error", "message": $0])) }
+        voice.onUserText = { textLock.lock(); heard += $0; textLock.unlock(); events.post(.message(["type": "heard"])) }
+        voice.onVoiceText = { textLock.lock(); said += $0; textLock.unlock() }
+        voice.onDelegation = { events.post(.message(["type": "delegation", "id": $0])) }
+        if let error = brain.start() { check("Cerveau", false, error.localizedDescription); return }
+        var window: NSWindow?
+        var releaseID: String?
+        defer {
+            voice.close()
+            usleep(1_500_000)
+            if let id = releaseID, let hermes = HermesBridge.hermesPath() {
+                let result = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "rtc-close", id], timeout: 25))
+                line("  Session vocale libérée : \(result?["outcome"] as? String ?? "sans réponse")")
+            }
+            brain.stop()
+            DispatchQueue.main.sync { window?.orderOut(nil) }
+            screen.stop()
+        }
+        guard events.wait(for: { if case .message(let m) = $0 { return (m["type"] as? String) == "ready" }; return false },
+                          timeout: 40) != nil else { check("Cerveau", false, "pas prêt"); return }
+        brain.send(["type": "warm"])
+        let shortcut = Date()
+        DispatchQueue.main.sync {
+            let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 4, height: 4), styleMask: [.borderless],
+                                backing: .buffered, defer: false)
+            host.alphaValue = 0.01
+            host.level = .floating
+            voice.load()
+            if let view = voice.view { host.contentView?.addSubview(view) }
+            host.orderFrontRegardless()
+            window = host
+        }
+        guard case .message(let offer)? = events.wait(for: {
+            if case .message(let m) = $0 { return ["offer", "voice-error"].contains(m["type"] as? String ?? "") }
+            return false
+        }, timeout: 15), let sdp = offer["sdp"] as? String else {
+            check("Micro et offre WebRTC", false, "pas d'offre (micro refusé ?)")
+            return
+        }
+        brain.send(["type": "rtc", "sdp": sdp])
+        guard case .message(let answer)? = events.wait(for: {
+            if case .message(let m) = $0 { return (m["type"] as? String) == "rtc" }
+            return false
+        }, timeout: 45), (answer["ok"] as? Bool) == true, let answerSDP = answer["sdp"] as? String else {
+            check("Session vocale", false, "refusée")
+            return
+        }
+        releaseID = answer["release_id"] as? String
+        voice.answer(answerSDP)
+        guard case .ready? = events.wait(for: { if case .ready = $0 { return true }; if case .closed = $0 { return true }; return false },
+                                         timeout: 20) else { check("Session vocale", false, "pas démarrée"); return }
+        check("Voix prête", true, String(format: "%.1f s après le raccourci", Date().timeIntervalSince(shortcut)))
+
+        // The request: spoken through the speakers for the mic, or typed.
+        var taskID = "typed-1"
+        var text = request
+        var requestEnd = Date()
+        if speak {
+            let say = Process()
+            say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            say.arguments = ["-v", "Audrey", request]
+            try? say.run()
+            say.waitUntilExit()
+            requestEnd = Date()
+            line("  \(stamp()) consigne dite à voix haute")
+            if case .message(let m)? = events.wait(for: {
+                if case .message(let m) = $0 { return (m["type"] as? String) == "delegation" }
+                return false
+            }, timeout: 12), let id = m["id"] as? String {
+                taskID = id
+                textLock.lock(); let words = heard.trimmingCharacters(in: .whitespacesAndNewlines); textLock.unlock()
+                check("Demande comprise par la voix", true, String(format: "délégation %.1f s après la fin de la phrase ; entendu : « %@ »",
+                                                                    Date().timeIntervalSince(requestEnd), words))
+                usleep(UInt32(Settings.shared.data.delegationSettle * 1_000_000))
+                textLock.lock(); text = heard.trimmingCharacters(in: .whitespacesAndNewlines); textLock.unlock()
+            } else {
+                textLock.lock(); let words = heard; textLock.unlock()
+                check("Demande comprise par la voix", false, words.isEmpty ? "le micro n'a rien entendu : je passe à l'écrit"
+                                                                           : "entendu « \(words) » sans délégation : je passe à l'écrit")
+            }
+        }
+
+        // The work loop, on the real screen.
+        var step = 0
+        var simulated: [String] = []
+        var finalText: String?
+        var reply: [String: Any] = ["type": "task", "id": taskID, "text": text]
+        var forwarded = text.count
+        var simulatedBatches = 0
+        while step < 6 {
+            step += 1
+            // Words transcribed after the request left finish it: the brain gets them as a note.
+            textLock.lock(); let all = heard.trimmingCharacters(in: .whitespacesAndNewlines); textLock.unlock()
+            if step > 1, all.count > forwarded {
+                let late = String(all.dropFirst(forwarded)).trimmingCharacters(in: .whitespacesAndNewlines)
+                forwarded = all.count
+                brain.send(["type": "note", "text": "[Suite de la demande de l'utilisateur : « \(late) »]"])
+                line("  \(stamp()) suite de la phrase transmise au cerveau : « \(late) »")
+            }
+            if mockScreen == nil { screen.captureNowAndWait() }
+            frameLock.lock(); let frame = latest; frameLock.unlock()
+            if let frame { reply["image"] = frame.base64EncodedString() }
+            let list = controlsText()
+            if !list.isEmpty { reply["elements"] = list }
+            let asked = Date()
+            brain.send(reply)
+            // A turn: actions streamed one by one then an end, or all at once, or a final answer.
+            var turn: [[String: Any]] = []
+            var firstMs: Double?
+            var ended: [String: Any]?
+            while ended == nil {
+                guard case .message(let m)? = events.wait(for: {
+                    if case .message(let m) = $0 { return ["action", "actions", "actions_end", "done", "error"].contains(m["type"] as? String ?? "") }
+                    return false
+                }, timeout: 40) else { break }
+                if firstMs == nil { firstMs = Date().timeIntervalSince(asked) * 1000 }
+                if let call = m["call"] as? [String: Any] { turn.append(call) }
+                if let calls = m["calls"] as? [[String: Any]] { turn += calls }
+                if (m["type"] as? String) != "action" { ended = m }
+            }
+            guard let m = ended else { check("Cerveau", false, "pas de réponse"); break }
+            let ms = firstMs ?? 0
+            let kind = m["type"] as? String ?? ""
+            if kind == "done" || kind == "error" {
+                finalText = (m["text"] as? String) ?? (m["error"] as? String)
+                line("  \(stamp()) étape \(step) : réponse en \(Int(ms)) ms : « \(finalText ?? "") »")
+                break
+            }
+            line(String(format: "  %@ étape %d : %d action(s), première après %.0f ms, toutes après %.0f ms", stamp(), step,
+                        turn.count, ms, Date().timeIntervalSince(asked) * 1000))
+            var results: [[String: Any]] = []
+            var drewSomething = false
+            for call in turn {
+                let name = call["name"] as? String ?? ""
+                let args = call["args"] as? [String: Any] ?? [:]
+                var result: [String: Any] = ["ok": true]
+                var point: CGPoint?
+                if let x = number(args["x"]), let y = number(args["y"]) { point = toScreen(x, y) }
+                var how = "x,y"
+                if ["click", "type_text", "scroll", "point"].contains(name) {
+                    let id = number(args["element"]).map { Int($0) }
+                    if let control = controlNamed(id, id == nil && point == nil ? (args["label"] as? String ?? "") : "") {
+                        point = control.center
+                        how = id != nil ? "n° \(control.id)" : "par son nom"
+                    } else if id != nil || point == nil {
+                        how = "introuvable"
+                        point = nil
+                    }
+                }
+                switch name {
+                case "open_app":
+                    let app = args["name"] as? String ?? ""
+                    let (found, suggestions) = AppFinder.find(app)
+                    if let found, mockScreen == nil {
+                        DispatchQueue.main.sync {
+                            NSWorkspace.shared.openApplication(at: found.url, configuration: NSWorkspace.OpenConfiguration())
+                        }
+                        result = found.name == app ? ["ok": true] : ["ok": true, "opened": found.name]
+                    } else if let found {
+                        result = ["ok": true, "opened": found.name]   // the made-up screen does not change
+                    } else {
+                        result = ["ok": false, "error": "No app named \(app) was found. Close names: \(suggestions.joined(separator: ", "))."]
+                    }
+                    line("  \(stamp()) étape \(step) (\(Int(ms)) ms) : ouvre « \(app) » → "
+                         + (found.map { "« \($0.name) » ouverte" } ?? "introuvable (proposé : \(suggestions.joined(separator: ", ")))"))
+                    usleep(900_000)
+                case "point", "draw":
+                    if let point { overlay.ring(point, label: args["label"] as? String, seconds: 20) }
+                    line("  \(stamp()) étape \(step) (\(Int(ms)) ms) : montre « \(args["label"] as? String ?? "") »")
+                    drewSomething = true
+                case "wait":
+                    usleep(UInt32(min(5, max(0.2, number(args["seconds"]) ?? 1)) * 1_000_000))
+                default:  // clicks, typing, keys: drawn, not done
+                    let label = (args["label"] as? String) ?? (args["text"] as? String) ?? (args["keys"] as? String) ?? ""
+                    if let point { overlay.ring(point, label: "\(name) : \(label)", seconds: 20) }
+                    simulated.append("\(name) « \(label) »" + (point.map { String(format: " en (%.0f, %.0f)", $0.x, $0.y) } ?? ""))
+                    var aimed = ""
+                    if let point, let mockScreen {
+                        let px = CGPoint(x: point.x / MockScreen.ultrawide.width * mockScreen.size.width,
+                                         y: point.y / MockScreen.ultrawide.height * mockScreen.size.height)
+                        let hit = mockScreen.rects.first { $0.value.insetBy(dx: -2, dy: -2).contains(px) }?.key
+                        aimed = " → \(hit.map { "dans « \($0) »" } ?? "à côté de tout bouton")"
+                    }
+                    let typed = name == "type_text" ? ((args["text"] as? String).map { " texte « \($0) »" } ?? "") : ""
+                    line("      \(name) « \(label) » [\(how)]\(aimed)\(typed)")
+                    drewSomething = true
+                    result = ["ok": true, "note": "simulated"]
+                }
+                results.append(["call_id": call["call_id"] ?? "", "result": result])
+            }
+            if drewSomething, mockScreen != nil {
+                simulatedBatches += 1
+                if simulatedBatches >= 3 { break }
+            } else if drewSomething {
+                usleep(400_000)
+                let shot = Process()
+                shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                shot.arguments = ["-x", "-C", "/tmp/talaria-scenario-\(step).png"]
+                try? shot.run()
+                shot.waitUntilExit()
+                line("  Capture : /tmp/talaria-scenario-\(step).png")
+                if !simulated.isEmpty { break }  // the screen will not change after a simulated click
+            }
+            reply = ["type": "results", "id": taskID, "results": results]
+        }
+        brain.send(["type": "cancel", "id": taskID])
+        let sentence = finalText ?? (simulated.isEmpty ? "Test terminé." : "Test terminé : j'aurais cliqué là où les cercles sont dessinés.")
+        voice.speak(sentence, delegation: taskID.hasPrefix("typed-") ? nil : taskID)
+        usleep(6_000_000)
+        textLock.lock(); let voiceSaid = said.trimmingCharacters(in: .whitespacesAndNewlines); textLock.unlock()
+        check("Réponse dite par la voix", !voiceSaid.isEmpty, voiceSaid.isEmpty ? "rien entendu en sortie" : "« \(voiceSaid.suffix(200)) »")
+        textLock.lock(); let finalHeard = heard.trimmingCharacters(in: .whitespacesAndNewlines); textLock.unlock()
+        line("  Transcription complète de la demande : « \(finalHeard) »")
+        line("  Durée totale : \(stamp())")
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) }
+        return nil
+    }
+}
+
+/// Events from the Gemini client, waited for one at a time.
+private final class EventBox {
+    enum Event {
+        case ready, turnComplete, audio
+        case message([String: Any])
+        case calls([[String: Any]])
+        case said(String)
+        case closed(String)
+    }
+
+    private var queue: [Event] = []
+    private let condition = NSCondition()
+
+    func post(_ event: Event) {
+        condition.lock()
+        queue.append(event)
+        condition.signal()
+        condition.unlock()
+    }
+
+    func next(timeout: TimeInterval) -> Event? {
+        condition.lock()
+        defer { condition.unlock() }
+        let deadline = Date().addingTimeInterval(max(0, timeout))
+        while queue.isEmpty {
+            if !condition.wait(until: deadline) { return nil }
+        }
+        return queue.removeFirst()
+    }
+
+    func wait(for match: (Event) -> Bool, timeout: TimeInterval) -> Event? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            guard let event = next(timeout: deadline.timeIntervalSinceNow) else { return nil }
+            if match(event) { return event }
+        }
+        return nil
+    }
+
+    func drain() {
+        condition.lock()
+        queue.removeAll()
+        condition.unlock()
+    }
+}
+
+/// A made-up accounting app window with buttons at known places, drawn like a real Mac screen of
+/// `screen` points (13-pt text), then scaled down to `frame` pixels the way Talaria sends the screen.
+struct MockScreen {
+    let size: CGSize                    // frame pixels
+    var rects: [String: CGRect] = [:]   // top-left origin, frame pixels
+    var jpeg = Data()
+
+    /// A MacBook-size screen, and an ultra-wide monitor (3440×1440) sent at Talaria's frame size.
+    static let macbook = CGSize(width: 1470, height: 956)
+    static let ultrawide = CGSize(width: 3440, height: 1440)
+
+    init(screen: CGSize = CGSize(width: 1280, height: 800), frame: CGSize? = nil) {
+        let target = frame ?? screen
+        size = target
+        let width = Int(screen.width), height = Int(screen.height)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let h = screen.height
+        func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: h - r.maxY, width: r.width, height: r.height) }
+        func fill(_ r: CGRect, _ color: NSColor, radius: CGFloat = 0) {
+            color.setFill()
+            NSBezierPath(roundedRect: flip(r), xRadius: radius, yRadius: radius).fill()
+        }
+        func text(_ s: String, _ r: CGRect, size: CGFloat = 13, weight: NSFont.Weight = .regular,
+                  color: NSColor = .black, center: Bool = false) {
+            let style = NSMutableParagraphStyle()
+            style.alignment = center ? .center : .left
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight),
+                                                        .foregroundColor: color, .paragraphStyle: style]
+            let line = (s as NSString).size(withAttributes: attrs).height
+            let box = CGRect(x: r.minX, y: r.midY - line / 2, width: r.width, height: line)
+            (s as NSString).draw(in: flip(box), withAttributes: attrs)
+        }
+        // Desktop, menu bar, window.
+        fill(CGRect(x: 0, y: 0, width: screen.width, height: screen.height), NSColor(calibratedRed: 0.42, green: 0.55, blue: 0.72, alpha: 1))
+        fill(CGRect(x: 0, y: 0, width: screen.width, height: 24), NSColor(white: 0.96, alpha: 1))
+        var x: CGFloat = 14
+        var menus: [String: CGRect] = [:]
+        for (index, title) in ["", "Comptabilité", "Fichier", "Édition", "Présentation", "Fenêtre", "Aide"].enumerated() {
+            let w: CGFloat = index == 0 ? 18 : CGFloat(title.count) * 7.6 + 16
+            text(title, CGRect(x: x + 8, y: 0, width: w - 8, height: 24), size: 13, weight: index == 1 ? .bold : .regular)
+            if index > 0 { menus[title] = CGRect(x: x, y: 0, width: w, height: 24) }
+            x += w
+        }
+        // A second window behind, as on a real desk.
+        fill(CGRect(x: screen.width - 520, y: 90, width: 460, height: 380), NSColor(white: 0.98, alpha: 1), radius: 12)
+        text("Notes — Réunion brasserie", CGRect(x: screen.width - 500, y: 104, width: 420, height: 20), size: 13, weight: .semibold)
+        let ww: CGFloat = min(1160, screen.width - 120), wh: CGFloat = min(710, screen.height - 90)
+        let window = CGRect(x: screen.width > 2000 ? 420 : 60, y: 50, width: ww, height: wh)
+        fill(window, .white, radius: 12)
+        fill(CGRect(x: window.minX, y: window.minY, width: 220, height: window.height), NSColor(white: 0.93, alpha: 1), radius: 12)
+        for (i, color) in [NSColor.systemRed, .systemYellow, .systemGreen].enumerated() {
+            fill(CGRect(x: window.minX + 16 + CGFloat(i) * 20, y: window.minY + 16, width: 12, height: 12), color, radius: 6)
+        }
+        var rects: [String: CGRect] = menus
+        let items = ["Tableau de bord", "Transactions", "Factures", "Fournisseurs", "Rapports", "Réglages"]
+        for (i, item) in items.enumerated() {
+            let r = CGRect(x: window.minX + 12, y: window.minY + 60 + CGFloat(i) * 34, width: 196, height: 28)
+            if item == "Tableau de bord" { fill(r, NSColor(white: 0.84, alpha: 1), radius: 6) }
+            text(item, r.insetBy(dx: 12, dy: 0), size: 13)
+            rects[item] = r
+        }
+        // Toolbar.
+        let toolbarY = window.minY + 16
+        let search = CGRect(x: window.maxX - 260, y: toolbarY - 4, width: 240, height: 28)
+        fill(search, NSColor(white: 0.92, alpha: 1), radius: 7)
+        text("Rechercher", search.insetBy(dx: 12, dy: 0), size: 13, color: .gray)
+        rects["Rechercher"] = search
+        var bx = window.minX + 240
+        for (title, wide) in [("Nouvelle facture", true), ("Exporter", false), ("Filtrer", false), ("Supprimer", false)] {
+            let w: CGFloat = wide ? 132 : (title == "Filtrer" ? 64 : 92)
+            let r = CGRect(x: bx, y: toolbarY - 4, width: w, height: 28)
+            fill(r, title == "Nouvelle facture" ? .systemBlue : NSColor(white: 0.9, alpha: 1), radius: 7)
+            text(title, r, size: 13, weight: .medium, color: title == "Nouvelle facture" ? .white : .black, center: true)
+            rects[title] = r
+            bx += w + 10
+        }
+        // Content: a list of invoices, the second one selected.
+        text("Tableau de bord", CGRect(x: window.minX + 240, y: window.minY + 60, width: 400, height: 32), size: 22, weight: .bold)
+        let rows = [("F-2026-118", "Brasserie de la Seine", "1 240,00 €"), ("F-2026-119", "Malterie du Nord", "3 480,00 €"),
+                    ("F-2026-120", "Cave des Halles", "612,50 €"), ("F-2026-121", "Bar Le Quai", "958,00 €")]
+        for (i, row) in rows.enumerated() {
+            let r = CGRect(x: window.minX + 240, y: window.minY + 110 + CGFloat(i) * 40, width: window.width - 260, height: 34)
+            fill(r, i == 1 ? NSColor.systemBlue.withAlphaComponent(0.18) : (i % 2 == 0 ? NSColor(white: 0.97, alpha: 1) : .white), radius: 6)
+            text(row.0, CGRect(x: r.minX + 12, y: r.minY, width: 120, height: r.height), size: 13)
+            text(row.1, CGRect(x: r.minX + 150, y: r.minY, width: 300, height: r.height), size: 13)
+            text(row.2, CGRect(x: r.maxX - 140, y: r.minY, width: 120, height: r.height), size: 13, weight: .semibold)
+            rects[row.1] = r
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Scale to the frame, like the screen streamer does.
+        let sx = target.width / screen.width, sy = target.height / screen.height
+        self.rects = rects.mapValues { CGRect(x: $0.minX * sx, y: $0.minY * sy, width: $0.width * sx, height: $0.height * sy) }
+        guard let full = rep.cgImage,
+              let small = CGContext(data: nil, width: Int(target.width), height: Int(target.height), bitsPerComponent: 8,
+                                    bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        small.interpolationQuality = .high
+        small.draw(full, in: CGRect(origin: .zero, size: target))
+        guard let scaled = small.makeImage() else { return }
+        jpeg = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.62]) ?? Data()
+    }
+
+    /// `TalariaLive --mock <folder>`: writes the test screens and their buttons' places, for benchmarks.
+    static func write(to folder: String) -> Int32 {
+        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var index: [String: Any] = [:]
+        for (name, screen) in [("macbook", macbook), ("ultrawide", ultrawide)] {
+            let frame = ScreenStreamer.frameSize(display: screen, maxWidth: 1280)
+            let mock = MockScreen(screen: screen, frame: frame)
+            try? mock.jpeg.write(to: url.appendingPathComponent("\(name).jpg"))
+            index[name] = ["width": frame.width, "height": frame.height,
+                           "rects": mock.rects.mapValues { [$0.minX, $0.minY, $0.width, $0.height] }]
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: index, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url.appendingPathComponent("screens.json"))
+        }
+        print("Écrit dans \(url.path)")
+        return 0
+    }
+}

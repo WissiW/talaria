@@ -1,0 +1,208 @@
+import Foundation
+
+/// Simple spoken commands run at once, with no model and no screenshot: the routing the fastest Skydive
+/// clones use (a scroll starts ~0.3 s after the words). "défile", "ouvre Notes", "clique sur Envoyer",
+/// "valide", "retour", "copie"… Anything else, or anything compound ("ouvre la Calculette et calcule…"),
+/// goes to the brain.
+enum FastCommand: Equatable {
+    case scroll(String, Int)        // direction, lines
+    case open(String)               // app name as said
+    case click(String)              // control name as said
+    case keys(String, String)       // shortcut, what it does (for the log)
+    case back                       // the page or view before (a Back button, else ⌘← in a browser)
+    case forward
+    case stop
+}
+
+enum FastPath {
+    /// Polite or filler words around a command.
+    private static let fillers = [
+        "est ce que tu peux", "est ce que tu pourrais", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
+        "s il te plait", "s il vous plait", "stp", "svp", "vas y", "allez", "alors", "bon", "ok", "okay", "d accord",
+        "talaria", "merci", "please", "can you", "maintenant", "juste",
+        "par exemple", "euh", "heu", "hein", "du coup", "je veux que tu", "je voudrais que tu", "j aimerais que tu",
+    ]
+
+    /// How a request begins before saying what it is: "tu pourrais…" alone is never one.
+    private static let openers: Set<String> = [
+        "est ce que tu peux", "est ce que tu pourrais", "est ce que", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
+        "je veux que tu", "je voudrais que tu", "j aimerais que tu", "je voudrais", "j aimerais", "je veux", "can you",
+    ]
+
+    /// Only the start of a request ("tu pourrais…", "alors, est-ce que tu peux…").
+    static func isOpenerOnly(_ utterance: String) -> Bool {
+        let text = Snapper.normalize(utterance)
+        guard let opener = openers.filter({ text == $0 || text.hasSuffix(" " + $0) }).max(by: { $0.count < $1.count }) else { return false }
+        let before = " " + text.dropLast(opener.count).trimmingCharacters(in: .whitespaces) + " "
+        return strip(before).isEmpty
+    }
+
+    private static let acknowledgements: Set<String> = [
+        "ouais", "oui", "ok", "okay", "top", "super", "cool", "parfait", "genial", "nickel", "merci", "beaucoup", "bien", "tres",
+        "voila", "hmm", "mmh", "ah", "oh", "c", "est", "bon", "bravo", "excellent", "yes", "d", "accord", "impeccable",
+    ]
+
+    /// "Ouais", "top", "ok merci": the user reacting, not asking. Never starts a task nor interrupts one.
+    static func isAcknowledgement(_ utterance: String) -> Bool {
+        let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)
+        return !words.isEmpty && words.count <= 5 && words.allSatisfy(acknowledgements.contains)
+    }
+
+    private static func strip(_ padded: String) -> String {
+        var text = padded
+        for filler in fillers { text = text.replacingOccurrences(of: " \(filler) ", with: " ") }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static let keyPhrases: [(phrases: [String], keys: String, what: String)] = [
+        (["valide", "valider", "entree", "appuie sur entree", "appuyer sur entree", "touche entree", "confirme", "enter"],
+         "return", "Entrée"),
+        (["annule la derniere action", "defais", "annule ca", "undo"], "cmd+z", "annuler"),
+        (["refais", "retablis", "redo"], "cmd+shift+z", "rétablir"),
+        (["copie", "copier", "copy"], "cmd+c", "copier"),
+        (["colle", "coller", "paste"], "cmd+v", "coller"),
+        (["coupe", "couper", "cut"], "cmd+x", "couper"),
+        (["selectionne tout", "tout selectionner", "select all"], "cmd+a", "tout sélectionner"),
+        (["enregistre", "enregistrer", "sauvegarde", "sauvegarder", "save"], "cmd+s", "enregistrer"),
+        (["nouvel onglet", "ouvre un nouvel onglet", "ouvre un onglet", "new tab"], "cmd+t", "nouvel onglet"),
+        (["ferme la fenetre", "ferme cette fenetre", "close window"], "cmd+w", "fermer la fenêtre"),
+        (["ferme l onglet", "ferme cet onglet", "close tab"], "cmd+w", "fermer l'onglet"),
+        (["onglet suivant", "next tab"], "ctrl+tab", "onglet suivant"),
+        (["onglet precedent", "previous tab"], "ctrl+shift+tab", "onglet précédent"),
+        (["actualise", "actualiser", "rafraichis", "rafraichir", "recharge la page", "recharger la page", "recharge",
+          "refresh", "reload"], "cmd+r", "actualiser"),
+        (["zoom avant", "agrandis", "zoome"], "cmd+=", "zoom avant"),
+        (["zoom arriere", "dezoome", "reduis"], "cmd+-", "zoom arrière"),
+        (["cherche dans la page", "recherche dans la page", "find"], "cmd+f", "rechercher"),
+    ]
+
+    private static let scrollDown = ["defile", "defile vers le bas", "descends", "descend", "fais defiler", "va plus bas",
+                                     "plus bas", "scrolle", "scroll", "scroll down", "en bas", "continue a defiler",
+                                     "descendre", "defiler", "faire defiler", "descends un peu", "descendre un peu",
+                                     "fais defiler vers le bas", "faire defiler vers le bas"]
+    private static let scrollUp = ["remonte", "monte", "defile vers le haut", "va plus haut", "plus haut", "scroll up", "en haut",
+                                   "remonter", "monter", "remonte un peu", "remonter un peu", "fais defiler vers le haut",
+                                   "faire defiler vers le haut"]
+    private static let scrollEnd = ["tout en bas", "va tout en bas", "jusqu en bas"]
+    private static let scrollTop = ["tout en haut", "va tout en haut", "jusqu en haut", "retourne en haut"]
+    private static let stops = ["stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause"]
+
+    /// The command in an utterance, or nil when the brain is needed.
+    static func parse(_ utterance: String) -> FastCommand? {
+        var text = " " + Snapper.normalize(utterance) + " "
+        // "Clique sur Talaria": here the name is the target, not the one being spoken to.
+        text = text.replacingOccurrences(of: " sur talaria ", with: " sur \(ownName) ")
+        for filler in fillers { text = text.replacingOccurrences(of: " \(filler) ", with: " ") }
+        text = text.replacingOccurrences(of: ownName, with: "talaria").trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        // Two requests in one breath are for the brain.
+        for joiner in [" et ", " puis ", " ensuite ", " apres ", " and then ", " then "] where text.contains(joiner) {
+            return nil
+        }
+        if stops.contains(text) { return .stop }
+        if ["retour", "reviens en arriere", "retourne en arriere", "page precedente", "precedent", "go back", "back"]
+            .contains(text) { return .back }
+        if ["page suivante", "avance", "go forward"].contains(text) { return .forward }
+        if scrollEnd.contains(text) { return .scroll("down", 100) }
+        if scrollTop.contains(text) { return .scroll("up", 100) }
+        if scrollDown.contains(text) { return .scroll("down", 10) }
+        if scrollUp.contains(text) { return .scroll("up", 10) }
+        for entry in keyPhrases where entry.phrases.contains(text) { return .keys(entry.keys, entry.what) }
+        if let name = rest(of: text, after: ["ouvre l application", "ouvre l appli", "ouvre l app", "ouvre", "lance",
+                                             "demarre", "ouvrir l application", "ouvrir l appli", "ouvrir", "lancer",
+                                             "open", "launch"]), name.split(separator: " ").count <= 5 {
+            return .open(name)
+        }
+        if let name = rest(of: text, after: ["clique sur", "clique", "appuie sur", "cliquer sur", "cliquer", "appuyer sur",
+                                             "click on", "click", "press"]) {
+            return control(name).map { .click($0) }
+        }
+        return nil
+    }
+
+    private static let ownName = "\u{1}"
+
+    /// The control's name without where it is ("reglages dans cette fenetre la" → "reglages"); nil when only a
+    /// place or a "that one" is left: the brain has to look.
+    private static func control(_ said: String) -> String? {
+        let place = "(^| )(((dans|sur) (cette|cet|ce|la|le|l|ma|mon) ?(page|fenetre|ecran|application|appli|app)( (la|ci))?)"
+            + "|(on|in) (this|the) (page|window|screen|app)|ici|la bas|here)$"
+        var name = said
+        while let found = name.range(of: place, options: .regularExpression) {
+            name = String(name[..<found.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+        if said.range(of: "^(cette|cet|ce|la|le|l|ma|mon) ?(page|fenetre|ecran|application|appli|app)( (la|ci))?$", options: .regularExpression) != nil { return nil }
+        let vague: Set<String> = ["", "la", "ca", "cela", "celui", "celle", "celui la", "celle la", "celui ci", "celle ci",
+                                  "dessus", "this", "that", "it"]
+        return vague.contains(name) || name.split(separator: " ").count > 5 ? nil : name
+    }
+
+    private static let imperatives: Set<String> = [
+        "ouvre", "ferme", "quitte", "clique", "double", "appuie", "tape", "ecris", "saisis", "entre", "va", "vas",
+        "cherche", "recherche", "trouve", "mets", "met", "selectionne", "coche", "decoche", "lance", "demarre",
+        "affiche", "montre", "cree", "ajoute", "supprime", "efface", "envoie", "reponds", "transfere", "copie",
+        "colle", "defile", "descends", "remonte", "monte", "calcule", "remplis", "change", "passe", "active",
+        "desactive", "joue", "agrandis", "reduis", "deplace", "glisse", "renomme", "telecharge", "enregistre",
+        "imprime", "lis", "traduis", "resume", "programme", "planifie", "valide", "zoome", "retourne",
+        "ouvrir", "fermer", "quitter", "cliquer", "appuyer", "taper", "ecrire", "saisir", "aller", "chercher",
+        "rechercher", "trouver", "mettre", "selectionner", "cocher", "lancer", "afficher", "montrer", "creer",
+        "ajouter", "supprimer", "effacer", "envoyer", "repondre", "copier", "coller", "defiler", "descendre",
+        "remonter", "calculer", "remplir", "changer", "activer", "desactiver", "jouer", "enregistrer", "imprimer",
+        "valider", "zoomer", "renommer", "telecharger", "deplacer", "agrandir", "reduire",
+        "reviens", "redemarre", "eteins", "allume", "baisse", "augmente", "coupe", "remets", "partage",
+        "open", "close", "click", "type", "write", "go", "search", "find", "show", "create", "add", "delete", "send",
+        "scroll", "select", "press", "play", "save", "print",
+    ]
+
+    /// True when the utterance reads as an order to act on the Mac ("ouvre…", "clique…", "et calcule…"):
+    /// such a request may start before the voice confirms it; anything else waits for the voice.
+    static func isImperative(_ utterance: String) -> Bool {
+        var text = " " + Snapper.normalize(utterance) + " "
+        for filler in fillers { text = text.replacingOccurrences(of: " \(filler) ", with: " ") }
+        var words = text.split(separator: " ").map(String.init)
+        while let first = words.first, ["et", "puis", "ensuite", "alors", "maintenant", "and", "then"].contains(first) {
+            words.removeFirst()
+        }
+        guard let first = words.first else { return false }
+        return imperatives.contains(first) || parse(utterance) != nil
+    }
+
+    /// A sentence the user has not finished ("ouvre la…", "clique sur…", "et puis"): worth waiting a bit more.
+    static func looksUnfinished(_ utterance: String) -> Bool {
+        let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)
+        guard let last = words.last else { return false }
+        if isOpenerOnly(utterance) { return true }
+        let hanging: Set<String> = ["la", "le", "les", "l", "un", "une", "de", "du", "des", "sur", "a", "au", "aux", "mon",
+                                    "ma", "mes", "ce", "cet", "cette", "et", "puis", "dans", "avec", "pour", "que", "qui",
+                                    "en", "vers", "the", "and", "to", "on", "in"]
+        if hanging.contains(last) { return true }
+        // "Est-ce que tu peux aller…": a verb and nothing after it, polite words aside.
+        let asked = strip(" " + words.joined(separator: " ") + " ").split(separator: " ").map(String.init)
+        return asked.count == 1 && imperatives.contains(asked[0]) && parse(utterance) == nil
+    }
+
+    /// The words without what the transcription says of noises ("[lip smack] Ouvre Notes"), even cut in the middle.
+    static func cleaned(_ utterance: String) -> String {
+        utterance.replacingOccurrences(of: "\\[[^\\]]*(\\]|$)", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What follows one of the verbs, without articles; nil when no verb starts the text.
+    private static func rest(of text: String, after verbs: [String]) -> String? {
+        for verb in verbs where text.hasPrefix(verb + " ") {
+            var name = String(text.dropFirst(verb.count + 1))
+            for article in ["le bouton ", "le lien ", "l onglet ", "le menu ", "l application ", "l appli ", "l app ",
+                            "la ", "le ", "les ", "l ", "un ", "une ", "the "] where name.hasPrefix(article) {
+                name = String(name.dropFirst(article.count))
+                break
+            }
+            name = name.trimmingCharacters(in: .whitespaces)
+            // A sentence cut short ("ouvre la…") is not a name.
+            let unfinished: Set<String> = ["la", "le", "les", "l", "un", "une", "de", "du", "des", "sur", "a", "au", "aux",
+                                           "mon", "ma", "mes", "ton", "ta", "tes", "ce", "cet", "cette", "the"]
+            if unfinished.contains(name) || name.count < 2 { return nil }
+            return name.split(separator: " ").count > 8 ? nil : name
+        }
+        return nil
+    }
+}

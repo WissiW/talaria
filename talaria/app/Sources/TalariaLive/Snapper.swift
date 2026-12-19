@@ -1,0 +1,196 @@
+import AppKit
+import ApplicationServices
+
+/// Precise clicks. The model aims from a scaled-down picture, so its point can land a few pixels off a
+/// small button. Before clicking, Talaria looks in the accessibility tree around that point for the
+/// control the model named (`label`) and aims at that control instead: same idea as a screen reader
+/// finding a button by its name.
+enum Snapper {
+    struct Hit {
+        let point: CGPoint       // where to click
+        let label: String        // the control's own name
+        let role: String
+        let moved: Double        // points between the model's point and the click
+        let score: Double        // 1 = same name
+    }
+
+    /// Roles worth clicking. Text and images count too: in web pages the name often sits on them.
+    static let roles: Set<String> = [
+        "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox",
+        "AXRadioButton", "AXTab", "AXCell", "AXRow", "AXStaticText", "AXTextField", "AXTextArea", "AXComboBox",
+        "AXSearchField", "AXDisclosureTriangle", "AXImage", "AXSegment", "AXToolbarButton", "AXIncrementor",
+        "AXSlider", "AXOutlineRow", "AXHeading", "AXListItem", "AXDockItem",
+    ]
+
+    private static var webEnabled = Set<pid_t>()
+
+    /// The best control named like `wanted` within `radius` points of `target`, or nil (click where the
+    /// model said). Gives up after `budget` seconds so a click is never held back long.
+    static func snap(_ target: CGPoint, label wanted: String, radius: CGFloat, budget: TimeInterval = 0.25) -> Hit? {
+        let wantedFolded = normalize(wanted)
+        guard !wantedFolded.isEmpty, AXIsProcessTrusted() else { return nil }
+        guard let under = Inspector.element(at: target) else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(under, &pid)
+        enableWebAccessibility(pid)
+
+        // Climb to a container that covers the whole search area, then search below it.
+        let area = CGRect(x: target.x - radius, y: target.y - radius, width: radius * 2, height: radius * 2)
+        var root = under
+        for _ in 0..<8 {
+            if let frame = frame(of: root), frame.contains(area) { break }
+            guard let parent = element(root, kAXParentAttribute), role(of: parent) != "AXApplication" else { break }
+            root = parent
+            if role(of: root) == "AXWindow" { break }
+        }
+
+        let deadline = Date().addingTimeInterval(budget)
+        var best: Hit?
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var visited = 0
+        while !queue.isEmpty, visited < 900, Date() < deadline {
+            let (node, depth) = queue.removeFirst()
+            visited += 1
+            let values = attributes(of: node)
+            let nodeFrame = values.frame
+            // Prune branches that are fully outside the search area (containers with no frame are kept).
+            if let nodeFrame, nodeFrame.width > 0, nodeFrame.height > 0, !nodeFrame.intersects(area) { continue }
+            if let nodeFrame, roles.contains(values.role), nodeFrame.width > 1, nodeFrame.height > 1 {
+                let name = values.name.isEmpty ? childText(of: node) : values.name
+                let score = similarity(normalize(name), wantedFolded)
+                if score >= 0.6 {
+                    let aim = aimPoint(in: nodeFrame, toward: target)
+                    let moved = hypot(aim.x - target.x, aim.y - target.y)
+                    if moved <= radius * 1.5 {
+                        let hit = Hit(point: aim, label: name, role: values.role, moved: moved, score: score)
+                        if best == nil || better(hit, than: best!) { best = hit }
+                    }
+                }
+            }
+            if depth < 14 {
+                for child in values.children { queue.append((child, depth + 1)) }
+            }
+        }
+        return best
+    }
+
+    // MARK: Scoring
+
+    private static func better(_ a: Hit, than b: Hit) -> Bool {
+        if abs(a.score - b.score) > 0.05 { return a.score > b.score }
+        // Same name: prefer a real control over the text inside it, then the closest.
+        let aText = a.role == "AXStaticText", bText = b.role == "AXStaticText"
+        if aText != bText, abs(a.moved - b.moved) < 30 { return !aText }
+        return a.moved < b.moved
+    }
+
+    /// 1 for the same name, 0.8 when one contains the other, else shared words.
+    static func similarity(_ a: String, _ b: String) -> Double {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        if a == b { return 1 }
+        if a.count >= 3, b.count >= 3, a.contains(b) || b.contains(a) {
+            let ratio = Double(min(a.count, b.count)) / Double(max(a.count, b.count))
+            return ratio >= 0.4 ? 0.8 : 0.6
+        }
+        let wordsA = Set(a.split(separator: " ")), wordsB = Set(b.split(separator: " "))
+        let shared = wordsA.intersection(wordsB).count
+        guard shared > 0 else { return 0 }
+        return 0.7 * Double(shared) / Double(max(wordsA.count, wordsB.count))
+    }
+
+    static func normalize(_ text: String) -> String {
+        let folded = fold(text)
+        let cleaned = folded.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(cleaned).split(separator: " ").joined(separator: " ")
+    }
+
+    /// Centre of a small control; for a large one (a text area, a row), the model's own point if it is
+    /// inside, else the closest point a little inside the edge.
+    private static func aimPoint(in frame: CGRect, toward target: CGPoint) -> CGPoint {
+        let small = frame.width <= 420 && frame.height <= 90
+        if small { return CGPoint(x: frame.midX, y: frame.midY) }
+        let inset = frame.insetBy(dx: min(10, frame.width / 4), dy: min(6, frame.height / 4))
+        return CGPoint(x: min(max(target.x, inset.minX), inset.maxX), y: min(max(target.y, inset.minY), inset.maxY))
+    }
+
+    // MARK: Accessibility reads
+
+    struct Values {
+        var role = ""
+        var name = ""
+        var value = ""   // what a field or text holds, when its name is something else ("Résultat" → "84")
+        var frame: CGRect?
+        var children: [AXUIElement] = []
+    }
+
+    private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
+
+    static func attributes(of element: AXUIElement) -> Values {
+        var raw: CFArray?
+        var values = Values()
+        guard AXUIElementCopyMultipleAttributeValues(element, fetched, AXCopyMultipleAttributeOptions(), &raw) == .success,
+              let list = raw as? [AnyObject], list.count == 7 else { return values }
+        values.role = (list[0] as? String) ?? ""
+        let texts = [list[1], list[2], list[3]].compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        values.name = texts.first(where: { !$0.isEmpty && $0.count <= 120 }) ?? ""
+        if let held = list[3] as? String {
+            let text = held.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text != values.name { values.value = String(text.prefix(80)) }
+        }
+        var origin = CGPoint.zero, size = CGSize.zero
+        if CFGetTypeID(list[4]) == AXValueGetTypeID(), CFGetTypeID(list[5]) == AXValueGetTypeID() {
+            // swiftlint:disable:next force_cast
+            let position = list[4] as! AXValue, extent = list[5] as! AXValue
+            if AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(extent, .cgSize, &size) {
+                values.frame = CGRect(origin: origin, size: size)
+            }
+        }
+        if let children = list[6] as? [AXUIElement] { values.children = children }
+        return values
+    }
+
+    /// A button in a web page often has no name of its own: the text is in its children.
+    static func childText(of element: AXUIElement) -> String {
+        var collected: [String] = []
+        var queue: [(AXUIElement, Int)] = [(element, 0)]
+        while !queue.isEmpty, collected.count < 4 {
+            let (node, depth) = queue.removeFirst()
+            let values = attributes(of: node)
+            if depth > 0, !values.name.isEmpty { collected.append(values.name) }
+            if depth < 3 { queue += values.children.prefix(8).map { ($0, depth + 1) } }
+        }
+        return collected.joined(separator: " ")
+    }
+
+    private static func frame(of element: AXUIElement) -> CGRect? { attributes(of: element).frame }
+
+    private static func role(of element: AXUIElement) -> String {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value)
+        return (value as? String) ?? ""
+    }
+
+    private static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(value, to: AXUIElement.self)
+    }
+
+    /// Chrome-family browsers and Electron apps only build their page's accessibility tree when an
+    /// assistive app asks for it (AXManualAccessibility), as VoiceOver does. Asked once per app.
+    private static func enableWebAccessibility(_ pid: pid_t) {
+        guard pid > 0, !webEnabled.contains(pid), Settings.shared.data.webAccessibility,
+              let app = NSRunningApplication(processIdentifier: pid) else { return }
+        webEnabled.insert(pid)
+        let bundle = app.bundleIdentifier ?? ""
+        let chromium = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser",
+                        "com.vivaldi.Vivaldi", "org.chromium.Chromium"].contains(bundle)
+        let electron = app.bundleURL.map {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+        } ?? false
+        guard chromium || electron else { return }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+}

@@ -1,0 +1,99 @@
+"""Stand-in for `hermes talaria brain` in the app's self-test (`--selftest --session`): same JSON lines, no model.
+
+Its answers say what it was told, so the test can check what reached the brain:
+- "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
+- "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
+- anything else: one action, then "Fait".
+"""
+import json
+import sys
+import threading
+import time
+
+lock = threading.Lock()
+remembered = []
+notes = []
+cancelled = set()
+plans = {}
+
+
+def send(message):
+    with lock:
+        sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def later(seconds, task_id, message):
+    def go():
+        time.sleep(seconds)
+        if task_id not in cancelled:
+            send(message)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def act(task_id, label, n):
+    return {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "click", "args": {"label": label}}}
+
+
+def start(task):
+    task_id, text = task["id"], task.get("text", "")
+    plans[task_id] = text
+    if "ça va" in text or "heure" in text.lower():
+        later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
+    elif "fois cinq fois" in text:   # many actions, over 5 s
+        def many():
+            for n in range(12):
+                time.sleep(0.45)
+                if task_id in cancelled:
+                    return
+                send(act(task_id, str(n), n))
+            send({"type": "actions_end", "id": task_id})
+        threading.Thread(target=many, daemon=True).start()
+    elif "long" in text:
+        later(0.4, task_id, act(task_id, "A", 1))
+        def rest():
+            time.sleep(2.0)
+            if task_id not in cancelled:
+                send(act(task_id, "B", 2))
+                send({"type": "actions_end", "id": task_id})
+        threading.Thread(target=rest, daemon=True).start()
+    else:
+        def plan():
+            time.sleep(0.4)
+            if task_id in cancelled:
+                return
+            send(act(task_id, "X", 1))
+            send({"type": "actions_end", "id": task_id})
+        threading.Thread(target=plan, daemon=True).start()
+
+
+def finish(results):
+    task_id = results["id"]
+    states = ",".join("ok" if (r.get("result") or {}).get("ok") else "non" for r in results.get("results") or [])
+    note = "oui" if results.get("note") else "non"
+    text = plans.get(task_id, "")
+    later(0.2, task_id, {"type": "done", "id": task_id,
+                         "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
+
+
+send({"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "guard": {}})
+for raw in sys.stdin:
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        continue
+    kind = message.get("type")
+    if kind == "task":
+        start(message)
+    elif kind == "results":
+        finish(message)
+    elif kind == "cancel":
+        cancelled.add(str(message.get("id")))
+    elif kind == "remember":
+        remembered.append(str(message.get("text")))
+    elif kind == "more":
+        plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
+    elif kind == "note":
+        notes.append(str(message.get("text")))
+    elif kind == "quit":
+        break

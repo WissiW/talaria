@@ -1,0 +1,232 @@
+"""Talaria: live, voice-driven control of the Mac for Hermes, in the spirit of OpenAI Skydive.
+
+Talaria only adds; it never replaces or reconfigures what Hermes already does (voice, wake word,
+computer_use, browser, the Stop button, approvals, models). What it adds:
+  * talaria_batch   several desktop actions per model round-trip, run through Hermes's own tool
+                    pipeline, then one verification capture of the same app
+  * live mode       short per-turn instructions, only in conversations where you turn it on
+  * guided mode     one action at a time with a pause, to follow along ("show me how")
+  * safety rails    password/banking apps and sites blocked, card numbers and IBANs never typed,
+                    sends/payments/deletions confirmed; they apply to Talaria's own work only,
+                    so your other Hermes agents keep working exactly as before
+"""
+
+from __future__ import annotations
+
+import contextvars
+import json
+import logging
+import re
+import unicodedata
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from . import commands
+from .batch import run_batch
+from .context import build_context
+from .safety import Policy
+from .schemas import TALARIA_BATCH
+from .tracker import Tracker, session_key
+
+logger = logging.getLogger(__name__)
+
+_BROWSER_TOOLS = frozenset({"browser_exec", "browser_cdp"})
+_IN_BATCH: contextvars.ContextVar[bool] = contextvars.ContextVar("talaria_in_batch", default=False)
+
+
+def _hermes_pipeline() -> Optional[Callable[..., Any]]:
+    """Hermes's full tool-call path (hooks, device routing, approvals, stop): the one the model's own calls
+    take. Falls back to ctx.dispatch_tool when this Hermes does not expose it, and inside the isolated plugin
+    host (plugins.isolation: host), where only ctx.dispatch_tool reaches the gateway's own driver sessions."""
+    import sys  # noqa: PLC0415
+    if "hermes_cli.plugin_host_child" in sys.modules:
+        return None
+    try:
+        from tools.calls import handle_function_call  # noqa: PLC0415 - optional, resolved at call time
+        return handle_function_call
+    except Exception:  # pragma: no cover - depends on the Hermes build
+        try:
+            from model_tools import handle_function_call  # noqa: PLC0415 - older alias
+            return handle_function_call
+        except Exception:
+            return None
+
+
+def _hermes_interrupted() -> bool:
+    """True once the user pressed Stop (or said stop) in Hermes for the running turn."""
+    try:
+        from tools.context import is_interrupted  # noqa: PLC0415
+        return bool(is_interrupted())
+    except Exception:  # pragma: no cover
+        return False
+
+
+class Talaria:
+    """All runtime state lives here so tests can build one against a fake context."""
+
+    def __init__(self, ctx: Any, *, pipeline: Optional[Callable[..., Any]] = None,
+                 interrupted: Optional[Callable[[], bool]] = None, use_hermes_pipeline: bool = True) -> None:
+        self.ctx = ctx
+        self.tracker = Tracker()
+        self._pipeline = pipeline
+        self._use_hermes_pipeline = use_hermes_pipeline
+        self._interrupted = interrupted or _hermes_interrupted
+
+    # ── settings ────────────────────────────────────────────────────────────
+    def setting(self, key: str, default: Any) -> Any:
+        try:
+            value = self.ctx.get_config(key, default)
+        except Exception:  # settings must never break a tool call
+            logger.debug("talaria: could not read setting %s", key, exc_info=True)
+            return default
+        return default if value is None else value
+
+    def policy(self) -> Policy:
+        return Policy.from_settings(self.setting)
+
+    def live_for(self, key: str) -> bool:
+        state = self.tracker.get(key)
+        return state.live if state.live is not None else bool(self.setting("always_on", False))
+
+    def guards_apply(self, key: str) -> bool:
+        """Talaria's rails cover its own work: its batches and conversations in live mode. Elsewhere Hermes's own
+        rules alone decide, unless the user widened the scope to every conversation."""
+        return _IN_BATCH.get() or self.live_for(key) or str(self.setting("guard_scope", "talaria")) == "everywhere"
+
+    # ── tool ────────────────────────────────────────────────────────────────
+    def batch_handler(self, args: dict[str, Any], **kwargs: Any) -> Any:
+        key = session_key(kwargs)
+        state = self.tracker.get(key)
+        pipeline = self._pipeline or (_hermes_pipeline() if self._use_hermes_pipeline else None)
+        ids = {k: kwargs[k] for k in ("task_id", "session_id", "conversation_id") if kwargs.get(k)}
+        call_prefix = f"talaria-{uuid.uuid4().hex[:8]}"
+        counter = iter(range(1, 1000))
+
+        def dispatch(tool: str, tool_args: dict[str, Any]) -> Any:
+            if pipeline is not None:
+                return pipeline(tool, dict(tool_args), tool_call_id=f"{call_prefix}-{next(counter)}",
+                                user_task=kwargs.get("user_task"), **ids)
+            forward = dict(ids)
+            if kwargs.get("parent_agent") is not None:
+                forward["parent_agent"] = kwargs["parent_agent"]
+            return self.ctx.dispatch_tool(tool, tool_args, **forward)
+
+        token = _IN_BATCH.set(True)
+        try:
+            return run_batch(
+                args or {}, dispatch=dispatch, policy=self.policy(), screen=lambda: self.tracker.get(key).screen,
+                record_capture=lambda result: self.tracker.record_capture(key, result),
+                interrupted=self._interrupted, hooks_active=pipeline is not None,
+                max_steps=max(1, int(self.setting("batch_max_steps", 12))), guided=state.guided,
+                guided_delay=float(self.setting("follow_along_delay", 1.2)),
+                stop_on_unverified=bool(self.setting("stop_on_unverified", False)),
+            )
+        except Exception as exc:  # handlers never raise
+            logger.exception("talaria_batch failed")
+            return json.dumps({"ok": False, "error": f"talaria_batch failed: {exc}"})
+        finally:
+            _IN_BATCH.reset(token)
+
+    # ── hooks ───────────────────────────────────────────────────────────────
+    def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
+        if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
+            return None
+        key = session_key({"task_id": task_id, **kwargs})
+        if not self.guards_apply(key):
+            return None
+        args = args if isinstance(args, dict) else {}
+        state = self.tracker.get(key)
+        if tool_name == "computer_use":
+            verdict = self.policy().check_computer_use(
+                args, target_app=state.screen.app or None, label_for=state.screen.labels.get)
+        else:
+            verdict = self.policy().check_browser(tool_name, args)
+        if verdict is None:
+            return None
+        kind, message = verdict
+        if kind == "approve":
+            return {"action": "approve", "message": message, "rule_key": self._confirm_key(args, state)}
+        return {"action": "block", "message": message}
+
+    @staticmethod
+    def _confirm_key(args: dict[str, Any], state: Any) -> str:
+        """One approval grain per button (app + label) or per shortcut, so a "Session" or "Always" answer
+        to one confirmation never covers a different send, payment or deletion."""
+        what = args.get("keys") if args.get("action") == "key" else None
+        if what is None:
+            try:
+                what = state.screen.labels.get(int(args.get("element")))
+            except (TypeError, ValueError):
+                what = None
+        raw = f"{state.screen.app or 'app'}:{what or args.get('action') or 'action'}"
+        slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower())
+        return "talaria:" + slug.strip("-")[:60]
+
+    def post_tool_call(self, tool_name: str = "", args: Any = None, result: Any = None, task_id: str = "",
+                       **kwargs: Any) -> None:
+        if tool_name != "computer_use":
+            return
+        args = args if isinstance(args, dict) else {}
+        if args.get("action") == "capture" or args.get("capture_after"):
+            self.tracker.record_capture(session_key({"task_id": task_id, **kwargs}), result,
+                                        device=str(args.get("device") or ""))
+
+    def pre_llm_call(self, session_id: str = "", task_id: str = "", **kwargs: Any) -> Any:
+        key = session_key({"session_id": session_id, "task_id": task_id})
+        if not self.live_for(key):
+            return None
+        return {"context": build_context(guided=self.tracker.get(key).guided)}
+
+    def on_session_finalize(self, session_id: str = "", **kwargs: Any) -> None:
+        if session_id:
+            self.tracker.drop(session_id)
+
+    # ── slash command ───────────────────────────────────────────────────────
+    def slash(self, raw_args: str = "", *, session_id: str = "", **kwargs: Any) -> str:
+        state = self.tracker.get(session_key({"session_id": session_id, **kwargs}))
+        policy = self.policy()
+        return commands.handle_slash(raw_args or "", state, always_on=bool(self.setting("always_on", False)),
+                                     blocked_apps=len(policy.blocked_apps), blocked_domains=len(policy.blocked_domains),
+                                     guard_scope=str(self.setting("guard_scope", "talaria")))
+
+
+async def link_state(params: dict, **kwargs: Any) -> dict:
+    """``plugin.talaria.state``: the page's way to this computer while another machine's agent is on screen."""
+    from .dashboard import plugin_api
+    return await plugin_api.state()
+
+
+async def link_command(params: dict, **kwargs: Any) -> dict:
+    """``plugin.talaria.command``: the page's buttons, by the same way."""
+    from .dashboard import plugin_api
+    return await plugin_api.command(plugin_api.Command(**{k: params[k] for k in ("cmd", "text", "which") if k in params}))
+
+
+async def link_blind(params: dict, **kwargs: Any) -> dict:
+    """``plugin.talaria.blind``: among these models, those Hermes's catalogue says cannot look at an image."""
+    asked = params.get("models") if isinstance(params.get("models"), dict) else {}
+    return {"models": {str(provider): [m for m in names[:1000] if commands.sees(str(provider), str(m)) is False]
+                       for provider, names in list(asked.items())[:100] if isinstance(names, list)}}
+
+
+def register(ctx: Any) -> None:
+    plugin = Talaria(ctx)
+    if callable(getattr(ctx, "register_rpc", None)):  # older Hermes: the page keeps its first way only
+        ctx.register_rpc("state", link_state)
+        ctx.register_rpc("command", link_command)
+        ctx.register_rpc("blind", link_blind)
+    ctx.register_tool(name="talaria_batch", toolset="talaria", schema=TALARIA_BATCH, handler=plugin.batch_handler,
+                      description="Several desktop actions in one call, verified once", emoji="🪽")
+    ctx.register_hook("pre_tool_call", plugin.pre_tool_call)
+    ctx.register_hook("post_tool_call", plugin.post_tool_call)
+    ctx.register_hook("pre_llm_call", plugin.pre_llm_call)
+    ctx.register_hook("on_session_finalize", plugin.on_session_finalize)
+    ctx.register_command("talaria", plugin.slash, description="Mode live Talaria : on, off, guide",
+                         args_hint="[on|off|guide on|guide off|setup]", busy_policy="dispatch")
+    ctx.register_cli_command("talaria", "Talaria : pilotage live du Mac", commands.setup_cli,
+                             lambda args: commands.run_cli(args, setting=plugin.setting, save=getattr(ctx, "set_config", None)),
+                             description="hermes talaria setup [--apply] | app [--open] | token")
+    skill = Path(__file__).parent / "skills" / "live-control" / "SKILL.md"
+    if skill.exists():
+        ctx.register_skill("live-control", skill, description="How to drive the screen fast and safely with Talaria")

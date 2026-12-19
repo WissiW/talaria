@@ -1,0 +1,80 @@
+import AppKit
+
+/// Watches the user's own keyboard and mouse (never Talaria's synthetic events):
+/// Esc twice within a second stops Talaria; a single Esc cancels a pending send/delete;
+/// any other user input means "I'm taking over" and pauses Talaria until the user stops.
+final class InputMonitor {
+    var onDoubleEscape: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onUserActivity: (() -> Void)?
+    /// The user clearly took the mouse or keyboard (a click, a key, a scroll, or a real move): like Skydive,
+    /// whatever Talaria still planned to do is dropped and replanned from the new screen.
+    var onTakeover: (() -> Void)?
+    var takeoverDistance: CGFloat = 40
+
+    private var monitors: [Any] = []
+    private var lastEscape = Date.distantPast
+    private var moveStart: (point: CGPoint, at: Date)?
+    private(set) var lastUserInput = Date.distantPast
+
+    func start() {
+        stop()
+        let mask: NSEvent.EventTypeMask = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel,
+                                           .leftMouseDragged, .otherMouseDown]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            self?.handle(event)
+        }) {
+            monitors.append(global)
+        }
+        // Esc also works while the Talaria pill has focus.
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] event in
+            if event.keyCode == 53 {
+                self?.handle(event)
+                return nil
+            }
+            return event
+        }) {
+            monitors.append(local)
+        }
+    }
+
+    func stop() {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+    }
+
+    /// Seconds since the user last touched the mouse or keyboard.
+    var idleSeconds: TimeInterval { Date().timeIntervalSince(lastUserInput) }
+
+    private func handle(_ event: NSEvent) {
+        if let tagged = event.cgEvent?.getIntegerValueField(.eventSourceUserData), tagged == talariaEventTag { return }
+        if event.type == .keyDown && event.keyCode == 53 {
+            let now = Date()
+            if now.timeIntervalSince(lastEscape) < 1.0 {
+                lastEscape = .distantPast
+                onDoubleEscape?()
+            } else {
+                lastEscape = now
+                onEscape?()
+            }
+            return
+        }
+        lastUserInput = Date()
+        onUserActivity?()
+        if event.type == .mouseMoved {
+            let here = NSEvent.mouseLocation
+            let now = Date()
+            if let start = moveStart, now.timeIntervalSince(start.at) < 0.6 {
+                if hypot(here.x - start.point.x, here.y - start.point.y) >= takeoverDistance {
+                    moveStart = nil
+                    onTakeover?()
+                }
+            } else {
+                moveStart = (here, now)
+            }
+        } else {
+            moveStart = nil
+            onTakeover?()
+        }
+    }
+}

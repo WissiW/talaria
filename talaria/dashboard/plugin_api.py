@@ -1,0 +1,134 @@
+"""The link between the Talaria page in Hermes Desktop and the Talaria Live app on this Mac.
+
+The app listens on a local socket that only this Mac user can open. These routes (behind Hermes's own sign-in)
+pass it the page's buttons, and pass its state back. Nothing is stored and nothing leaves the Mac.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+router = APIRouter()
+
+SOCKET = Path.home() / "Library" / "Application Support" / "Talaria" / "link" / "control.sock"
+APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
+COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
+                      "history", "conversation", "forget"})
+LIMIT = 1 << 20  # one state line, with its recent items, stays far below
+
+
+def installed() -> Optional[Path]:
+    return next((path for path in APPS if path.exists()), None)
+
+
+def closed_state() -> dict[str, Any]:
+    """What the page shows while the app is not running."""
+    return {"running": False, "supported": sys.platform == "darwin", "installed": installed() is not None,
+            "mode": "idle", "phase": "idle", "items": []}
+
+
+async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[str, Any]]:
+    """One command, one answer; None when the app is not running."""
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(SOCKET), limit=LIMIT), timeout)
+        writer.write(json.dumps(request).encode() + b"\n")
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), timeout)
+        return json.loads(line) if line else None
+    except (OSError, asyncio.TimeoutError, ValueError):
+        return None
+    finally:
+        if writer is not None:
+            writer.close()
+
+
+async def launch() -> bool:
+    """Opens the app in the background and waits until it answers."""
+    app = installed()
+    if app is None:
+        return False
+    process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app))
+    await process.wait()
+    for _ in range(40):
+        if await ask({"cmd": "state"}, timeout=1.0):
+            return True
+        await asyncio.sleep(0.25)
+    return False
+
+
+class Command(BaseModel):
+    cmd: str
+    text: str = Field(default="", max_length=4000)
+    which: str = Field(default="", max_length=40)
+
+
+@router.get("/state")
+async def state() -> dict[str, Any]:
+    answer = await ask({"cmd": "state"})
+    return answer["state"] if answer and answer.get("ok") else closed_state()
+
+
+@router.post("/command")
+async def command(body: Command) -> dict[str, Any]:
+    if body.cmd not in COMMANDS:
+        raise HTTPException(400, "unknown command")
+    request = {"cmd": body.cmd, "text": body.text, "which": body.which}
+    answer = await ask(request)
+    if answer is None:
+        if body.cmd in {"stop", "cancel", "mic", "say"}:
+            return {"ok": False, "error": "not_running", "state": closed_state()}
+        if installed() is None:
+            return {"ok": False, "error": "not_installed", "state": closed_state()}
+        answer = await ask(request) if await launch() else None
+    return answer or {"ok": False, "error": "not_running", "state": closed_state()}
+
+
+@router.websocket("/events")
+async def events(socket: WebSocket) -> None:
+    """The app's state at each change, for as long as a page listens."""
+    await socket.accept()
+    gone = asyncio.create_task(_until_gone(socket))
+    feed = asyncio.create_task(_feed(socket))
+    try:
+        await asyncio.wait({gone, feed}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (gone, feed):
+            task.cancel()
+        await asyncio.gather(gone, feed, return_exceptions=True)
+
+
+async def _until_gone(socket: WebSocket) -> None:
+    try:
+        while True:
+            await socket.receive()
+    except (WebSocketDisconnect, RuntimeError):
+        return
+
+
+async def _feed(socket: WebSocket) -> None:
+    closed_sent = False
+    while True:
+        writer = None
+        try:
+            reader, writer = await asyncio.open_unix_connection(str(SOCKET), limit=LIMIT)
+            writer.write(b'{"cmd":"watch"}\n')
+            await writer.drain()
+            while line := await reader.readline():
+                closed_sent = False
+                await socket.send_text(line.decode().strip())
+        except (OSError, ValueError):
+            pass  # the app is closed, or just quit
+        finally:
+            if writer is not None:
+                writer.close()
+        if not closed_sent:
+            await socket.send_text(json.dumps(closed_state()))
+            closed_sent = True
+        await asyncio.sleep(1.5)

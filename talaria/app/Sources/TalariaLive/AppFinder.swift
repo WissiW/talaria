@@ -1,0 +1,78 @@
+import AppKit
+
+/// Finds a Mac app from the name the model says, which is often not the app's real name: "Calculatrice"
+/// for Calculette, "System Settings" on a French Mac, "Chrome" for Google Chrome. Opening by name beats
+/// hunting a small icon in the Dock, which the model can misread on a large screen.
+enum AppFinder {
+    struct Found {
+        let url: URL
+        let name: String
+    }
+
+    /// Common names → the names apps actually have (French and English macOS).
+    private static let synonyms: [String: [String]] = [
+        "calculatrice": ["calculette", "calculator"], "calculator": ["calculette"], "calculette": ["calculator"],
+        "reglages": ["reglages systeme", "system settings"], "reglages systeme": ["system settings"],
+        "preferences systeme": ["reglages systeme", "system settings"], "parametres": ["reglages systeme", "system settings"],
+        "system settings": ["reglages systeme"], "system preferences": ["reglages systeme", "system settings"],
+        "calendrier": ["calendar", "agenda"], "agenda": ["calendar", "calendrier"], "calendar": ["calendrier"],
+        "plans": ["maps"], "cartes": ["plans", "maps"], "maps": ["plans"], "musique": ["music"], "music": ["musique"],
+        "contacts": ["contacts"], "rappels": ["reminders"], "reminders": ["rappels"], "notes": ["notes"],
+        "apercu": ["preview"], "preview": ["apercu"], "textedit": ["textedit"], "editeur de texte": ["textedit"],
+        "chrome": ["google chrome"], "word": ["microsoft word"], "excel": ["microsoft excel"],
+        "powerpoint": ["microsoft powerpoint"], "outlook": ["microsoft outlook"], "teams": ["microsoft teams"],
+        "terminal": ["terminal"], "moniteur d activite": ["activity monitor"], "activity monitor": ["moniteur d activite"],
+        "app store": ["app store"], "photos": ["photos"], "messages": ["messages"], "facetime": ["facetime"],
+        "navigateur": ["safari", "google chrome"], "mail": ["mail"], "courrier": ["mail"],
+    ]
+
+    private static var cache: (Date, [(String, URL)])?
+
+    /// Every app in the usual folders, by display (localized) name and file name.
+    static func installed() -> [(String, URL)] {
+        if let cache, Date().timeIntervalSince(cache.0) < 60 { return cache.1 }
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                       NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
+        var apps: [(String, URL)] = []
+        let manager = FileManager.default
+        for folder in folders {
+            guard let items = try? manager.contentsOfDirectory(atPath: folder) else { continue }
+            for item in items where item.hasSuffix(".app") {
+                let path = folder + "/" + item
+                let url = URL(fileURLWithPath: path)
+                apps.append((String(item.dropLast(4)), url))
+                let display = manager.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")
+                if display != String(item.dropLast(4)) { apps.append((display, url)) }
+            }
+        }
+        cache = (Date(), apps)
+        return apps
+    }
+
+    /// The best app for a spoken name, or nil with up to three close names to suggest.
+    static func find(_ query: String) -> (Found?, [String]) {
+        let wanted = Snapper.normalize(query)
+        guard !wanted.isEmpty else { return (nil, []) }
+        let apps = installed()
+        let candidates = [wanted] + (synonyms[wanted] ?? [])
+        for candidate in candidates {
+            if let hit = apps.first(where: { Snapper.normalize($0.0) == candidate }) {
+                return (Found(url: hit.1, name: hit.0), [])
+            }
+        }
+        var scored: [(Double, String, URL)] = []
+        for (name, url) in apps {
+            let folded = Snapper.normalize(name)
+            var score = candidates.map { Snapper.similarity(folded, $0) }.max() ?? 0
+            if folded.hasPrefix(wanted) || wanted.hasPrefix(folded) { score = max(score, 0.85) }
+            // Same beginning ("calcul…"): a likely suggestion, not a sure match.
+            if score < 0.5, folded.prefix(5) == wanted.prefix(5), wanted.count >= 5 { score = 0.5 }
+            if score > 0 { scored.append((score, name, url)) }
+        }
+        scored.sort { $0.0 > $1.0 }
+        if let best = scored.first, best.0 >= 0.8 { return (Found(url: best.2, name: best.1), []) }
+        var seen = Set<String>()
+        let suggestions = scored.map(\.1).filter { seen.insert($0).inserted }.prefix(3)
+        return (nil, Array(suggestions))
+    }
+}

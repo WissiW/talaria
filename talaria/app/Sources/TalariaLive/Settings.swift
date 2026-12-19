@@ -1,0 +1,131 @@
+import Foundation
+
+/// User settings, kept in ~/Library/Application Support/Talaria/settings.json.
+/// Every field is optional in the file: anything missing takes the default below.
+struct SettingsData {
+    var hermesPath = ""                 // empty: found automatically
+    var hotKeyCode: UInt32 = 49         // Space
+    var hotKeyModifiers: UInt32 = 4096  // Control (Carbon controlKey)
+    var cursorSeconds = 0.18            // time the cursor takes to glide to a target
+    var guidedCursorSeconds = 0.8       // the same, in guided ("slow cursor") mode
+    var guided = false
+    var confirmSeconds = 3.0            // pause before a send, payment or deletion
+    var frameInterval = 1.0             // seconds between idle screen frames
+    var maxFrameWidth = 1280            // frames are scaled down to this width
+    var snapRadius = 48.0               // points around the model's aim searched for the named control
+    var settleSeconds = 1.5             // after an action, longest wait for the screen to stop changing
+    var webAccessibility = true         // ask Chrome-family and Electron apps for their accessibility tree
+    var delegationSettle = 0.35         // GPT-Live: silence after the user's last words before acting
+    var labelWaitSeconds = 2.5          // how long a control targeted by name may take to appear
+    var fastPath = true                 // simple commands ("défile", "ouvre Notes", "valide") run at once, no model
+    var speculativeSettle = 0.7         // silence after which a request starts without waiting for the voice
+    var takeoverDistance = 40.0         // points the user's mouse must travel to take over a running turn
+    var blockedApps: [String] = [
+        "Keychain Access", "Trousseaux d'accès", "Trousseau d'accès", "com.apple.keychainaccess",
+        "Passwords", "Mots de passe", "com.apple.Passwords", "1Password", "com.1password.1password",
+        "com.agilebits.onepassword7", "Bitwarden", "com.bitwarden.desktop", "Dashlane", "LastPass",
+        "Proton Pass", "Enpass", "KeePassXC", "org.keepassxc.keepassxc",
+    ]
+    var blockedDomains: [String] = [
+        "caisse-epargne.fr", "credit-agricole.fr", "bnpparibas", "bnpparibas.fr", "societegenerale.fr", "sg.fr",
+        "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
+        "boursorama.com", "fortuneo.fr", "hellobank.fr", "monabanq.com", "qonto.com", "shine.fr", "paypal.com",
+        "revolut.com", "n26.com", "wise.com", "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
+    ]
+    var blockedTitleWords: [String] = [
+        "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
+        "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
+    ]
+    var confirmWords: [String] = [
+        "envoyer", "envoi", "send", "payer", "paiement", "pay", "payment", "régler", "virement", "transfer",
+        "transférer", "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
+        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "publier", "publish", "post",
+    ]
+    var messagingApps: [String] = [
+        "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
+        "com.microsoft.teams2", "ru.keepcoder.Telegram", "com.hnc.Discord", "com.microsoft.Outlook",
+    ]
+}
+
+final class Settings {
+    static let shared = Settings()
+    private(set) var data = SettingsData()
+
+    var folder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("Talaria", isDirectory: true)
+    }
+
+    var file: URL { folder.appendingPathComponent("settings.json") }
+
+    func load() {
+        var result = SettingsData()
+        if let raw = try? Data(contentsOf: file),
+           let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+            if let v = json["hermesPath"] as? String { result.hermesPath = v }
+            if let v = json["hotKeyCode"] as? NSNumber { result.hotKeyCode = v.uint32Value }
+            if let v = json["hotKeyModifiers"] as? NSNumber { result.hotKeyModifiers = v.uint32Value }
+            if let v = json["cursorSeconds"] as? NSNumber { result.cursorSeconds = v.doubleValue }
+            if let v = json["guidedCursorSeconds"] as? NSNumber { result.guidedCursorSeconds = v.doubleValue }
+            if let v = json["guided"] as? Bool { result.guided = v }
+            if let v = json["confirmSeconds"] as? NSNumber { result.confirmSeconds = max(1, v.doubleValue) }
+            if let v = json["frameInterval"] as? NSNumber { result.frameInterval = min(5, max(0.25, v.doubleValue)) }
+            if let v = json["maxFrameWidth"] as? NSNumber { result.maxFrameWidth = min(2560, max(640, v.intValue)) }
+            if let v = json["snapRadius"] as? NSNumber { result.snapRadius = min(200, max(0, v.doubleValue)) }
+            if let v = json["settleSeconds"] as? NSNumber { result.settleSeconds = min(5, max(0.2, v.doubleValue)) }
+            if let v = json["webAccessibility"] as? Bool { result.webAccessibility = v }
+            if let v = json["delegationSettle"] as? NSNumber { result.delegationSettle = min(3, max(0.1, v.doubleValue)) }
+            if let v = json["labelWaitSeconds"] as? NSNumber { result.labelWaitSeconds = min(10, max(0.3, v.doubleValue)) }
+            if let v = json["fastPath"] as? Bool { result.fastPath = v }
+            if let v = json["speculativeSettle"] as? NSNumber { result.speculativeSettle = v.doubleValue == 0.5 ? 0.7 : min(3, max(0.2, v.doubleValue)) }
+            if let v = json["takeoverDistance"] as? NSNumber { result.takeoverDistance = min(400, max(5, v.doubleValue)) }
+            if let v = json["blockedApps"] as? [String], !v.isEmpty { result.blockedApps = v }
+            if let v = json["blockedDomains"] as? [String], !v.isEmpty { result.blockedDomains = v }
+            if let v = json["blockedTitleWords"] as? [String] { result.blockedTitleWords = v }
+            if let v = json["confirmWords"] as? [String], !v.isEmpty { result.confirmWords = v }
+            if let v = json["messagingApps"] as? [String] { result.messagingApps = v }
+        }
+        data = result
+        if !FileManager.default.fileExists(atPath: file.path) { save() }
+    }
+
+    /// Lists coming from the Talaria plugin in Hermes win over the built-in ones (one source of truth).
+    func applyGuard(_ guardLists: [String: Any]?) {
+        guard let lists = guardLists else { return }
+        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v }
+        if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
+        if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
+    }
+
+    func setGuided(_ on: Bool) {
+        data.guided = on
+        save()
+    }
+
+    func save() {
+        let d = data
+        let json: [String: Any] = [
+            "hermesPath": d.hermesPath, "hotKeyCode": d.hotKeyCode, "hotKeyModifiers": d.hotKeyModifiers,
+            "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided,
+            "confirmSeconds": d.confirmSeconds, "frameInterval": d.frameInterval, "maxFrameWidth": d.maxFrameWidth,
+            "snapRadius": d.snapRadius, "settleSeconds": d.settleSeconds, "webAccessibility": d.webAccessibility,
+            "delegationSettle": d.delegationSettle, "labelWaitSeconds": d.labelWaitSeconds,
+            "fastPath": d.fastPath, "speculativeSettle": d.speculativeSettle, "takeoverDistance": d.takeoverDistance,
+            "blockedApps": d.blockedApps, "blockedDomains": d.blockedDomains, "blockedTitleWords": d.blockedTitleWords,
+            "confirmWords": d.confirmWords, "messagingApps": d.messagingApps,
+        ]
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            try? raw.write(to: file, options: .atomic)
+        }
+    }
+}
+
+/// Lowercase, accents removed, curly apostrophes made straight: "Trousseaux d’accès" == "trousseaux d'acces".
+func fold(_ text: String) -> String {
+    text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+        .replacingOccurrences(of: "\u{2019}", with: "'")
+        .replacingOccurrences(of: "\u{2018}", with: "'")
+        .lowercased()
+}

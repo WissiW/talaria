@@ -1,0 +1,210 @@
+import AppKit
+import Carbon
+import CoreGraphics
+
+/// Marks Talaria's own synthetic events so the input monitor can tell them from the user's.
+let talariaEventTag: Int64 = 0x5441_4C41
+
+/// The hands: real cursor, real clicks and keystrokes, like Skydive. Keyboard shortcuts follow the
+/// current keyboard layout (AZERTY included), so cmd+a really is Select All.
+final class Actuator {
+    var cursorSeconds = 0.18
+    var onCursor: ((CGPoint) -> Void)?
+    private let source = CGEventSource(stateID: .hidSystemState)
+    private var layoutMap: [Character: CGKeyCode] = [:]
+    private var shifted: Set<Character> = []   // characters this layout only gives with Shift (digits on AZERTY)
+    private var layoutID = ""
+
+    func position() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
+
+    private func post(_ event: CGEvent?) {
+        guard let event else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+        event.post(tap: .cghidEventTap)
+    }
+
+    func move(to target: CGPoint) {
+        let start = position()
+        let steps = max(1, Int(cursorSeconds * 90))
+        for step in 1...steps {
+            let t = Double(step) / Double(steps)
+            let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+            let point = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
+            post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
+            onCursor?(point)
+            usleep(useconds_t(max(1_000, cursorSeconds / Double(steps) * 1_000_000)))
+        }
+    }
+
+    func click(at point: CGPoint, right: Bool = false, count: Int = 1) {
+        move(to: point)
+        let button: CGMouseButton = right ? .right : .left
+        let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
+        let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
+        for n in 1...max(1, min(3, count)) {
+            let press = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: button)
+            press?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            post(press)
+            usleep(25_000)
+            let release = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: button)
+            release?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            post(release)
+            usleep(60_000)
+        }
+    }
+
+    func drag(from start: CGPoint, to end: CGPoint) {
+        move(to: start)
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left))
+        usleep(80_000)
+        let steps = 24
+        for step in 1...steps {
+            let t = Double(step) / Double(steps)
+            let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left))
+            onCursor?(point)
+            usleep(12_000)
+        }
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left))
+    }
+
+    func scroll(at point: CGPoint, direction: String, amount: Int) {
+        move(to: point)
+        let lines = Int32(max(1, min(50, amount)))
+        var vertical: Int32 = 0
+        var horizontal: Int32 = 0
+        switch direction {
+        case "up": vertical = lines
+        case "down": vertical = -lines
+        case "left": horizontal = lines
+        default: horizontal = -lines
+        }
+        post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0))
+    }
+
+    /// Types a calculation key by key: Calculator reads real keys, not pasted characters.
+    func typeKeys(_ text: String) -> String? {
+        let same: [Character: String] = ["×": "*", "x": "*", "X": "*", "÷": "/", ":": "/", "−": "-", "–": "-"]
+        for character in text where !character.isWhitespace {
+            if let error = press(character.isNewline ? "return" : character == "+" ? "plus" : (same[character] ?? String(character))) { return error }
+            usleep(25_000)
+        }
+        return nil
+    }
+
+    /// Types any text (accents, emoji) as Unicode; a newline is a Return key press.
+    func type(_ text: String) {
+        let lines = text.components(separatedBy: "\n")
+        for (index, line) in lines.enumerated() {
+            let units = Array(line.utf16)
+            var offset = 0
+            while offset < units.count {
+                let chunk = Array(units[offset..<min(units.count, offset + 16)])
+                for keyDown in [true, false] {
+                    let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                    event?.flags = []
+                    chunk.withUnsafeBufferPointer { buffer in
+                        event?.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
+                    }
+                    post(event)
+                }
+                offset += 16
+                usleep(12_000)
+            }
+            if index < lines.count - 1 { _ = press("return") }
+        }
+    }
+
+    /// "cmd+shift+4", "return", "tab", "escape"… Returns an error message, or nil when pressed.
+    func press(_ combo: String) -> String? {
+        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let keyName = parts.last, !keyName.isEmpty else { return "Raccourci vide." }
+        var flags: CGEventFlags = []
+        for modifier in parts.dropLast() {
+            switch modifier {
+            case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "alt", "option", "opt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "fn": flags.insert(.maskSecondaryFn)
+            default: return "Touche de modification inconnue : \(modifier)"
+            }
+        }
+        guard let code = keyCode(for: keyName) else { return "Touche inconnue : \(keyName)" }
+        // "7" on an AZERTY keyboard is Shift + the è key. Shortcuts (cmd+…) keep the bare key, as people press them.
+        if needsShift(keyName), flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) { flags.insert(.maskShift) }
+        let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+        down?.flags = flags
+        post(down)
+        usleep(20_000)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+        up?.flags = flags
+        post(up)
+        return nil
+    }
+
+    private static let named: [String: CGKeyCode] = [
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
+        "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101,
+        "f10": 109, "f11": 103, "f12": 111,
+    ]
+
+    /// For the self-test: the key code a key name maps to on this Mac's keyboard layout.
+    func debugKeyCode(_ name: String) -> CGKeyCode? { keyCode(for: name) }
+
+    func needsShift(_ name: String) -> Bool {
+        guard Actuator.named[name] == nil, name.count == 1 || name == "plus", let character = name == "plus" ? "+" : name.first else { return false }
+        refreshLayoutIfNeeded()
+        return shifted.contains(character)
+    }
+
+    private func keyCode(for name: String) -> CGKeyCode? {
+        if let code = Actuator.named[name] { return code }
+        if name == "plus" { refreshLayoutIfNeeded(); return layoutMap["+"] }  // "+" separates the keys of a shortcut
+        guard name.count == 1, let character = name.first else { return nil }
+        refreshLayoutIfNeeded()
+        return layoutMap[character]
+    }
+
+    /// Character → key code for the keyboard layout in use, from the layout itself.
+    private func refreshLayoutIfNeeded() {
+        // macOS stops the app outright when the keyboard layout is read off the main thread.
+        if Thread.isMainThread { readLayout() } else { DispatchQueue.main.sync { readLayout() } }
+    }
+
+    private func readLayout() {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else { return }
+        var identifier = ""
+        if let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) {
+            identifier = Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+        }
+        if identifier == layoutID, !layoutMap.isEmpty { return }
+        layoutID = identifier
+        layoutMap = [:]
+        shifted = []
+        guard let rawLayout = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return }
+        let layoutData = Unmanaged<CFData>.fromOpaque(rawLayout).takeUnretainedValue() as Data
+        layoutData.withUnsafeBytes { raw in
+            guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return }
+            let shiftState = UInt32((shiftKey >> 8) & 0xFF)
+            for modifierState in [UInt32(0), shiftState] {
+                for code in 0..<128 {
+                    var deadKeys: UInt32 = 0
+                    var length = 0
+                    var characters = [UniChar](repeating: 0, count: 4)
+                    let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), modifierState,
+                                                UInt32(LMGetKbdType()), OptionBits(1 << kUCKeyTranslateNoDeadKeysBit),
+                                                &deadKeys, characters.count, &length, &characters)
+                    guard status == noErr, length > 0 else { continue }
+                    let text = String(utf16CodeUnits: characters, count: length).lowercased()
+                    if let character = text.first, layoutMap[character] == nil {
+                        layoutMap[character] = CGKeyCode(code)
+                        if modifierState != 0 { shifted.insert(character) }
+                    }
+                }
+            }
+        }
+    }
+}

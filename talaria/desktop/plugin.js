@@ -98,7 +98,7 @@ const LOCALES = {
     k4t: "of warning before it sends, pays or deletes",
     ready: "Ready",
     voice: "Voice: {m}",
-    open: 'Open Talaria', start: 'Start Talaria', stop: 'Stop Talaria', toggle: 'Talaria: start or stop listening', stopShort: 'Stop', starting: 'Starting…', cancel: 'Cancel',
+    open: 'Open Talaria', start: 'Start Talaria', stop: 'Stop Talaria', toggle: 'Talaria: start or stop listening', stopShort: 'Stop', starting: 'Starting…', cancel: 'Cancel', settings: 'Settings',
     idle: "Talaria",
     connecting: 'Connecting…', connectingSub: 'A few seconds to open the mic and the screen.',
     listening: 'Listening', listeningSub: 'Speak normally, in any app.',
@@ -198,7 +198,7 @@ const LOCALES = {
     k4t: "pour annuler avant un envoi, un paiement ou une suppression",
     ready: "Prête",
     voice: "Voix : {m}",
-    open: 'Ouvrir Talaria', start: 'Démarrer Talaria', stop: 'Arrêter Talaria', toggle: "Talaria : démarrer ou arrêter l'écoute", stopShort: 'Arrêter', starting: 'Démarrage…', cancel: 'Annuler',
+    open: 'Ouvrir Talaria', start: 'Démarrer Talaria', stop: 'Arrêter Talaria', toggle: "Talaria : démarrer ou arrêter l'écoute", stopShort: 'Arrêter', starting: 'Démarrage…', cancel: 'Annuler', settings: 'Réglages',
     idle: "Talaria",
     connecting: 'Connexion…', connectingSub: "Quelques secondes pour ouvrir le micro et l'écran.",
     listening: "À l'écoute", listeningSub: "Parle normalement, dans n'importe quelle app.",
@@ -294,6 +294,7 @@ const LOCALES = {
     stopShort: "Detener",
     starting: "Iniciando…",
     cancel: "Cancelar",
+    settings: "Ajustes",
     idle: "Talaria",
     connecting: "Conectando…",
     connectingSub: "Unos segundos para abrir el micrófono y la pantalla.",
@@ -421,6 +422,7 @@ const LOCALES = {
     stopShort: "Beenden",
     starting: "Startet…",
     cancel: "Abbrechen",
+    settings: "Einstellungen",
     idle: "Talaria",
     connecting: "Verbinden…",
     connectingSub: "Ein paar Sekunden, um Mikrofon und Bildschirm zu öffnen.",
@@ -1100,6 +1102,16 @@ const GITHUB = 'https://github.com/otsoa-dubief/talaria'
 function About({ state, t }) {
   const permissions = state.permissions || {}
   const hermesSettings = path => host.navigate(path)
+  // Hermes's own routes (apps/desktop agent-page-route.ts): the agent's Approvals sheet, on the profile this page
+  // belongs to; without one, the classic Settings ▸ Safety tab. The lists are Talaria's plugin form
+  // (blocked apps and sites), reached as an agent plugin entry (contrib/settings-pages.ts, `agent` route).
+  const approvalsHref = () => {
+    const profile = host.state?.profile?.get?.()
+    const query = new URLSearchParams(profile ? { agentProfile: profile } : {})
+    query.set('panel', 'settings')
+    query.set('tab', 'config:safety')
+    return `/settings?${query}`
+  }
   const mode = state.brain?.approvals || ''
   return jsxs('div', {
     className: 'tal-about',
@@ -1122,8 +1134,8 @@ function About({ state, t }) {
       jsxs('section', { children: [
         jsx('h2', { children: t('safetyTitle') }),
         jsxs('div', { className: 'tal-rows', children: [
-          jsx(Row, { title: t('safetyFollows'), sub: mode ? t('approvalsNow').replace('{m}', t('mode_' + mode) || mode) : null, children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings('/settings?tab=agent'), children: t('changeInHermes') }) }),
-          jsx(Row, { title: t('neverTitle'), sub: jsx('ul', { className: 'tal-never', children: ['n1', 'n2', 'n3'].map(key => jsx('li', { children: t(key) }, key)) }), children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(pluginSettingsHref ? pluginSettingsHref(ID) : '/settings?tab=plugins'), children: t('editLists') }) })
+          jsx(Row, { title: t('safetyFollows'), sub: mode ? t('approvalsNow').replace('{m}', t('mode_' + mode) || mode) : null, children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(approvalsHref()), children: t('changeInHermes') }) }),
+          jsx(Row, { title: t('neverTitle'), sub: jsx('ul', { className: 'tal-never', children: ['n1', 'n2', 'n3'].map(key => jsx('li', { children: t(key) }, key)) }), children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(`/settings?tab=plugins&agent=${ID}`), children: t('editLists') }) })
         ] })
       ] }),
       jsxs('footer', { className: 'tal-end', children: [

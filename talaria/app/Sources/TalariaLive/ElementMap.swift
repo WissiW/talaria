@@ -161,8 +161,21 @@ final class ElementMap {
         return name == "talaria:button" || ["arrêter talaria", "stop talaria", "detener talaria", "talaria beenden"].contains(name)
     }
 
-    private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>) -> [ScreenControl] {
-        guard AXIsProcessTrusted(), let app = Inspector.frontApp(),
+    /// The names of the controls in the window of an app that is open but not in front, read before it is brought
+    /// forward: the brain can then plan its clicks by name in the same reply as open_app, instead of opening the app,
+    /// looking, and only then clicking (one trip to the model instead of two). No menu bar: only the window.
+    static func names(of app: NSRunningApplication, budget: TimeInterval = 0.25, limit: Int = 90) -> [String] {
+        var none = Set<pid_t>()
+        var seen = Set<String>()
+        return read(budget: budget, limit: limit, webEnabled: &none, app: app, menus: false)
+            .filter { $0.role != "AXStaticText" && $0.label != "(champ)" }
+            .map(\.label)
+            .filter { seen.insert(Snapper.normalize($0)).inserted }
+    }
+
+    private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
+                             app chosen: NSRunningApplication? = nil, menus: Bool = true) -> [ScreenControl] {
+        guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
@@ -178,7 +191,7 @@ final class ElementMap {
             starts.append(unsafeBitCast(value, to: AXUIElement.self))
         }
         var menuBar: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXMenuBarAttribute as CFString, &menuBar) == .success, let menuBar,
+        if menus, AXUIElementCopyAttributeValue(root, kAXMenuBarAttribute as CFString, &menuBar) == .success, let menuBar,
            CFGetTypeID(menuBar) == AXUIElementGetTypeID() {
             starts.append(unsafeBitCast(menuBar, to: AXUIElement.self))
         }

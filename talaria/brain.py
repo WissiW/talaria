@@ -349,6 +349,8 @@ class Brain:
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
         if task.get("elements"):
             first.append({"type": "text", "text": str(task["elements"])})
+        if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply
+            first.append({"type": "text", "text": str(task["background"])[:4000]})
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]

@@ -1107,14 +1107,37 @@ final class SessionController {
         cancelAll()  // a countdown or a wait for a control stops too
     }
 
+    /// The request names an app that is open behind the one in front: the names of its window's controls, so the
+    /// brain can plan open_app and the clicks after it in one reply, with names that exist (one trip to the model
+    /// instead of two). Nil when no open app is named, or it is already in front.
+    private func backgroundControls(named text: String) -> String? {
+        let words = " " + fold(text).components(separatedBy: CharacterSet.alphanumerics.inverted).joined(separator: " ") + " "
+        let front = Inspector.frontApp()?.processIdentifier
+        let named = NSWorkspace.shared.runningApplications.filter { app in
+            guard app.activationPolicy == .regular, app.processIdentifier != front,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier, let name = app.localizedName else { return false }
+            let folded = fold(name).components(separatedBy: CharacterSet.alphanumerics.inverted).joined(separator: " ")
+            return folded.count >= 3 && words.contains(" \(folded) ")
+        }
+        guard let app = named.max(by: { ($0.localizedName ?? "").count < ($1.localizedName ?? "").count }),
+              let name = app.localizedName else { return nil }
+        let names = ElementMap.names(of: app)
+        guard !names.isEmpty else { return nil }
+        Trace.log("ARRIÈRE-PLAN : \(names.count) contrôles de \(name) lus d'avance")
+        return "[\(name) est déjà ouvert derrière : les contrôles de sa fenêtre, à cibler par label juste après "
+            + "open_app, dans la même réponse : " + names.map { "«\($0)»" }.joined(separator: " ") + "]"
+    }
+
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
         talk.lock(); let age = Date().timeIntervalSince(latestFrameAt); talk.unlock()
         let reading = readControls()
         if age > 1.5 { screen.captureNowAndWait() }  // else the one taken while the user spoke
+        let behind = backgroundControls(named: text)
         _ = reading.wait(timeout: .now() + 0.6)
         talk.lock(); let frame = latestFrame; talk.unlock()
         var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
+        if let behind { task["background"] = behind }
         if let frame { task["image"] = frame.base64EncodedString() }
         let list = controlList()
         if !list.isEmpty { task["elements"] = list }

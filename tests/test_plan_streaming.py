@@ -75,3 +75,15 @@ def test_the_transcript_names_the_whole_act_once():
     assert json.loads(assistant["tool_calls"][0]["function"]["arguments"])["steps"] == PLAN["steps"]
     tools = [m for m in seen[1] if m.get("role") == "tool"]
     assert [m["tool_call_id"] for m in tools] == ["a1"]
+
+
+def test_the_controls_of_the_named_app_open_behind_reach_the_model():
+    seen = []
+
+    def complete(messages, tools):
+        seen.append(messages)
+        return NS(content="", tool_calls=[NS(id="f", function=NS(name="finish", arguments='{"text": "Fait."}'))])
+    Brain(complete, stream=None).run({"id": "t1", "text": "Ouvre Calendrier", "background": "[Calendrier est déjà ouvert "
+                                      "derrière : «semaine prochaine»]"}, lambda m: None, lambda i: None)
+    first = seen[0][-1]["content"]
+    assert any("«semaine prochaine»" in p.get("text", "") for p in first)

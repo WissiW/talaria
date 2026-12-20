@@ -15,28 +15,41 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import brain, live, live_rtc
+from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
 
-HELP = (
-    "/talaria            état du mode live\n"
-    "/talaria on | off   active ou coupe le mode live pour cette conversation\n"
-    "/talaria guide on | off   mode guidé : une action à la fois, avec une pause, pour suivre\n"
-    "/talaria setup      ce qu'il faut activer dans Hermes\n"
-    "Pour arrêter : le bouton Stop de Hermes, /stop, ou « stop » à voix haute."
-)
+def help_text() -> str:
+    return tr(
+        "/talaria            état du mode live\n"
+        "/talaria on | off   active ou coupe le mode live pour cette conversation\n"
+        "/talaria guide on | off   mode guidé : une action à la fois, avec une pause, pour suivre\n"
+        "/talaria setup      ce qu'il faut activer dans Hermes\n"
+        "Pour arrêter : le bouton Stop de Hermes, /stop, ou « stop » à voix haute.",
+        "/talaria            live mode status\n"
+        "/talaria on | off   turn live mode on or off for this conversation\n"
+        "/talaria guide on | off   guided mode: one action at a time, with a pause, to follow along\n"
+        "/talaria setup      what to turn on in Hermes\n"
+        "To stop: Hermes's Stop button, /stop, or say « stop ».")
 
 REQUIRED = [["tools", "enable", "computer_use", "browser"]]
 
-SUGGESTIONS = (
-    "Suggestions, à appliquer seulement si tu le veux (Talaria ne touche à aucun de ces réglages) :\n"
-    "  • Un modèle rapide pour la conversation où tu pilotes : /model dans cette conversation (ex. DeepSeek)\n"
-    "  • Ta clé DeepSeek : hermes config set DEEPSEEK_API_KEY <ta clé>\n"
-    "  • Voir le curseur de l'agent : hermes config set computer_use.no_overlay false\n"
-    "  • Lancer à la voix : « Hey Hermes » (réglage wake_word de Hermes)\n"
-    "  • Autorisations macOS : hermes computer-use doctor, puis Accessibilité et Enregistrement de l'écran\n"
-    "  • Tes applis web avec tes connexions : /browser connect dans la conversation"
-)
+def suggestions() -> str:
+    return tr(
+        "Suggestions, à appliquer seulement si tu le veux (Talaria ne touche à aucun de ces réglages) :\n"
+        "  • Un modèle rapide pour la conversation où tu pilotes : /model dans cette conversation (ex. DeepSeek)\n"
+        "  • Ta clé DeepSeek : hermes config set DEEPSEEK_API_KEY <ta clé>\n"
+        "  • Voir le curseur de l'agent : hermes config set computer_use.no_overlay false\n"
+        "  • Lancer à la voix : « Hey Hermes » (réglage wake_word de Hermes)\n"
+        "  • Autorisations macOS : hermes computer-use doctor, puis Accessibilité et Enregistrement de l'écran\n"
+        "  • Tes applis web avec tes connexions : /browser connect dans la conversation",
+        "Suggestions, to apply only if you want them (Talaria changes none of these settings):\n"
+        "  • A fast model for the conversation you drive from: /model in that conversation (e.g. DeepSeek)\n"
+        "  • Your DeepSeek key: hermes config set DEEPSEEK_API_KEY <your key>\n"
+        "  • See the agent's cursor: hermes config set computer_use.no_overlay false\n"
+        "  • Start by voice: « Hey Hermes » (Hermes's wake_word setting)\n"
+        "  • macOS permissions: hermes computer-use doctor, then Accessibility and Screen Recording\n"
+        "  • Your web apps with your sign-ins: /browser connect in the conversation")
 
 
 def handle_slash(raw_args: str, state: SessionState, *, always_on: bool, blocked_apps: int,
@@ -44,35 +57,39 @@ def handle_slash(raw_args: str, state: SessionState, *, always_on: bool, blocked
     words = raw_args.strip().lower().split()
     if not words or words[0] in {"status", "etat", "état"}:
         live = state.live if state.live is not None else always_on
-        source = "réglage always_on" if state.live is None else "cette conversation"
-        scope = "partout" if guard_scope == "everywhere" else "le travail de Talaria seulement"
+        on_off = (lambda on: tr("activé", "on") if on else tr("coupé", "off"))
+        source = tr("réglage always_on", "always_on setting") if state.live is None else tr("cette conversation", "this conversation")
+        scope = tr("partout", "everywhere") if guard_scope == "everywhere" else tr("le travail de Talaria seulement", "Talaria's own work only")
+        device = tr("ton Mac", "your Mac") if state.screen.device == "user" else state.screen.device
         lines = [
-            f"Mode live : {'activé' if live else 'coupé'} ({source})",
-            f"Mode guidé : {'activé' if state.guided else 'coupé'}",
-            f"Dernière appli vue : {state.screen.app or '—'}"
-            + (f" (sur {'ton Mac' if state.screen.device == 'user' else state.screen.device})" if state.screen.device else ""),
-            f"Garde-fous : {blocked_apps} applis et {blocked_domains} sites bloqués, pour {scope}",
+            tr("Mode live", "Live mode") + f" : {on_off(live)} ({source})",
+            tr("Mode guidé", "Guided mode") + f" : {on_off(state.guided)}",
+            tr("Dernière appli vue", "Last app seen") + f" : {state.screen.app or '—'}"
+            + (f" ({tr('sur', 'on')} {device})" if state.screen.device else ""),
+            tr(f"Garde-fous : {blocked_apps} applis et {blocked_domains} sites bloqués, pour {scope}",
+               f"Rails: {blocked_apps} apps and {blocked_domains} sites blocked, for {scope}"),
         ]
         return "\n".join(lines)
     command = words[0]
     if command in {"on", "start"}:
         state.live = True
-        return "Mode live activé pour cette conversation."
+        return tr("Mode live activé pour cette conversation.", "Live mode on for this conversation.")
     if command == "off":
         state.live = False
-        return "Mode live coupé."
+        return tr("Mode live coupé.", "Live mode off.")
     if command in {"guide", "guided", "guidé"}:
         value = words[1] if len(words) > 1 else "on"
         state.guided = value not in {"off", "non", "0"}
-        return f"Mode guidé {'activé' if state.guided else 'coupé'}."
+        return tr(f"Mode guidé {'activé' if state.guided else 'coupé'}.", f"Guided mode {'on' if state.guided else 'off'}.")
     if command in {"setup", "installer", "config"}:
-        return ("À lancer une fois dans un terminal :\n"
-                + "\n".join("  hermes " + " ".join(c) for c in REQUIRED) + "\n\n" + SUGGESTIONS)
+        return (tr("À lancer une fois dans un terminal :", "Run once in a terminal:") + "\n"
+                + "\n".join("  hermes " + " ".join(c) for c in REQUIRED) + "\n\n" + suggestions())
     if command in {"stop", "arret", "arrêt"}:
-        return "Pour arrêter, utilise le Stop de Hermes : le bouton Stop, /stop, ou « stop » à voix haute."
+        return tr("Pour arrêter, utilise le Stop de Hermes : le bouton Stop, /stop, ou « stop » à voix haute.",
+                  "To stop, use Hermes's Stop: the Stop button, /stop, or say « stop ».")
     if command in {"help", "aide", "?"}:
-        return HELP
-    return "Commande inconnue.\n" + HELP
+        return help_text()
+    return tr("Commande inconnue.", "Unknown command.") + "\n" + help_text()
 
 
 # ── hermes talaria … ───────────────────────────────────────────────────────
@@ -83,29 +100,29 @@ def setup_cli(subparser: Any) -> None:
     sub = subparser.add_subparsers(dest="talaria_command")
     setup = sub.add_parser("setup", help="Active les outils dont Talaria a besoin (computer_use, browser)")
     setup.add_argument("--apply", action="store_true", help="Appliquer (sinon, affiche seulement la commande)")
-    token = sub.add_parser("token", help="Jeton Gemini Live à usage unique pour l'app Talaria Live (JSON)")
-    token.add_argument("--resume", default="", help="Reprendre une session Gemini Live (poignée de reprise)")
-    rtc = sub.add_parser("rtc", help="Ouvre une session GPT-Live pour l'app (offre WebRTC sur l'entrée standard, JSON)")
-    rtc.add_argument("--offer-file", default="", help="Lire l'offre WebRTC dans ce fichier plutôt que sur l'entrée")
-    pick = sub.add_parser("choose", help="Garde la voix ou le modèle de Talaria (demandé par sa page dans Hermes, JSON)")
+    token = sub.add_parser("token", help="One-time Gemini Live token for the Talaria Live app (JSON)")
+    token.add_argument("--resume", default="", help="Resume a Gemini Live session (resumption handle)")
+    rtc = sub.add_parser("rtc", help="Open a GPT-Live session for the app (WebRTC offer on stdin, JSON)")
+    rtc.add_argument("--offer-file", default="", help="Read the WebRTC offer from this file instead of stdin")
+    pick = sub.add_parser("choose", help="Keep Talaria's voice or model (asked by its page in Hermes, JSON)")
     pick.add_argument("--voice", default="", help="gpt-live ou gemini")
-    pick.add_argument("--provider", default="", help="Fournisseur Hermes du modèle qui regarde l'écran")
-    pick.add_argument("--model", default="", help="Ce modèle")
-    pick.add_argument("--effort", default="", help="L'effort de réflexion, avec les mots de Hermes : minimal, low, medium, high, ou default")
+    pick.add_argument("--provider", default="", help="Hermes provider of the model that looks at the screen")
+    pick.add_argument("--model", default="", help="That model")
+    pick.add_argument("--effort", default="", help="Reasoning effort, in Hermes's words: minimal, low, medium, high, or default")
     pick.add_argument("--journal", default="", choices=["", "on", "one", "off"],
                       help="Écrire les sessions dans Hermes : une discussion par session (on), toutes dans une seule (one)")
-    pick.add_argument("--color", default="", help="#rrggbb, ou theme pour la couleur du thème")
-    think = sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
-    think.add_argument("--drive", action="store_true", help="Le cerveau agit lui-même à l'écran (Windows, Linux)")
-    look = sub.add_parser("screen", help="Ce que Talaria voit à l'écran sous Windows et Linux, et un essai de gestes (JSON)")
-    look.add_argument("--do", default="", help='Gestes à faire avant de regarder, ex. \'[{"name":"open_app","args":{"name":"Notes"}}]\'')
+    pick.add_argument("--color", default="", help="#rrggbb, or theme for the theme's color")
+    think = sub.add_parser("brain", help="Talaria Live's brain for the app (JSON lines on stdin and stdout)")
+    think.add_argument("--drive", action="store_true", help="The brain acts on screen itself (Windows, Linux)")
+    look = sub.add_parser("screen", help="What Talaria sees on screen on Windows and Linux, and a trial of gestures (JSON)")
+    look.add_argument("--do", default="", help='Gestures to do before looking, e.g. \'[{"name":"open_app","args":{"name":"Notes"}}]\'')
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
     journal.add_argument("session", help="Identifiant de la session dans l'app")
-    close = sub.add_parser("rtc-close", help="Termine une session GPT-Live ouverte sur les crédits Nous")
+    close = sub.add_parser("rtc-close", help="End a GPT-Live session opened on Nous credits")
     close.add_argument("release_id")
     app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : la compile ; Windows, Linux : l'app compagnon)")
     app.add_argument("--dest", default=str(Path.home() / "Applications"), help="Dossier d'installation")
-    app.add_argument("--open", action="store_true", help="Lancer l'app après l'installation")
+    app.add_argument("--open", action="store_true", help="Open the app after installing it")
 
 
 def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
@@ -165,22 +182,22 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
            provider: str = "", model: str = "", effort: str = "", journal: str = "", color: str = "") -> dict[str, Any]:
     """`hermes talaria choose`: keeps the voice, or the model that looks at the screen, in Talaria's own settings."""
     if save is None:
-        return {"ok": False, "error": "Cette version de Hermes ne garde pas les réglages des plugins."}
+        return {"ok": False, "error": tr("Cette version de Hermes ne garde pas les réglages des plugins.", "This Hermes version does not keep plugin settings.")}
     if voice:
         if voice not in ENGINES:
-            return {"ok": False, "error": f"Voix inconnue : {voice}"}
+            return {"ok": False, "error": tr("Voix inconnue", "Unknown voice") + f" : {voice}"}
         save("live_engine", voice)
         return {"ok": True, **choices(lambda key, default: voice if key == "live_engine" else setting(key, default))}
     if effort:
         effort = "" if effort == "default" else effort
         if effort not in brain.EFFORTS:
-            return {"ok": False, "error": f"Effort inconnu : {effort}"}
+            return {"ok": False, "error": tr("Effort inconnu", "Unknown effort") + f" : {effort}"}
         save("brain_effort", effort)
         return {"ok": True, **choices(lambda key, default: effort if key == "brain_effort" else setting(key, default))}
     if color:
         value = "" if color == "theme" else color.lower()
         if value and not re.fullmatch(r"#[0-9a-f]{6}", value):
-            return {"ok": False, "error": f"Couleur inconnue : {color}"}
+            return {"ok": False, "error": tr("Couleur inconnue", "Unknown color") + f" : {color}"}
         save("color", value)
         return {"ok": True, **choices(lambda key, default: value if key == "color" else setting(key, default))}
     if journal:
@@ -191,9 +208,9 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
         chosen = {"journal": on, **({"journal_one": one} if on else {})}
         return {"ok": True, **choices(lambda key, default: chosen[key] if key in chosen else setting(key, default))}
     if not provider or not model:
-        return {"ok": False, "error": "Il faut un fournisseur et un modèle."}
+        return {"ok": False, "error": tr("Il faut un fournisseur et un modèle.", "A provider and a model are needed.")}
     if sees(provider, model) is False:
-        return {"ok": False, "error": f"{model} ne voit pas les images : Talaria ne pourrait pas lire l'écran."}
+        return {"ok": False, "error": tr(f"{model} ne voit pas les images : Talaria ne pourrait pas lire l'écran.", f"{model} does not see images: Talaria could not read the screen.")}
     save("brain_provider", provider)
     save("brain_model", model)
     chosen = {"brain_provider": provider, "brain_model": model}
@@ -222,7 +239,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
               out: Callable[[str], None] = print) -> int:
     script = APP_DIR / "build.sh"
     if not script.exists():
-        out("Sources de l'app introuvables dans le plugin.")
+        out(tr("Sources de l'app introuvables dans le plugin.", "The app's sources are missing from the plugin."))
         return 2
     if sys.platform != "darwin" and runner is None:
         return install_companion(open_after=open_after, out=out)
@@ -230,8 +247,8 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     hermes = shutil.which("hermes") or sys.argv[0] or ""
     code = run(["/bin/bash", str(script), dest, hermes])
     if code != 0:
-        out("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : "
-            "xcode-select --install")
+        out(tr("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : ",
+               "The build failed. Details are just above; without Apple's developer tools: ") + "xcode-select --install")
         return code
     if open_after:
         run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")])
@@ -243,17 +260,23 @@ def install_companion(*, open_after: bool = True, out: Callable[[str], None] = p
     """Windows, Linux: the companion app (Electron, pinned and checked), in Talaria's own folder."""
     from . import companion_setup  # noqa: PLC0415
 
-    out("Installation de Talaria Live (téléchargement d'Electron " + companion_setup.ELECTRON + ", une fois)…")
+    out(tr("Installation de Talaria Live (téléchargement d'Electron ", "Installing Talaria Live (downloading Electron ")
+        + companion_setup.ELECTRON + tr(", une fois)…", ", once)…"))
     done = (install or companion_setup.install)(shutil.which("hermes") or sys.argv[0] or "", start=open_after)
     if not done.get("ok"):
-        why = {"unsupported": "ce système ou ce processeur n'est pas pris en charge",
-               "bad_checksum": "le fichier téléchargé ne correspond pas à la version attendue, il a été supprimé",
-               "download": "le téléchargement a échoué (" + str(done.get("detail") or "") + ")",
-               "missing_sources": "les fichiers de l'app manquent dans le plugin"}.get(str(done.get("error")), str(done.get("error")))
-        out("Échec : " + why + ".")
+        detail = str(done.get("detail") or "")
+        why = {"unsupported": tr("ce système ou ce processeur n'est pas pris en charge", "this system or processor is not supported"),
+               "bad_checksum": tr("le fichier téléchargé ne correspond pas à la version attendue, il a été supprimé",
+                                  "the downloaded file does not match the expected version; it was deleted"),
+               "download": tr("le téléchargement a échoué", "the download failed") + " (" + detail + ")",
+               "missing_sources": tr("les fichiers de l'app manquent dans le plugin", "the app's files are missing from the plugin"),
+               }.get(str(done.get("error")), str(done.get("error")))
+        out(tr("Échec : ", "Failed: ") + why + ".")
         return 1
-    out("Talaria Live est installée dans " + str(done.get("home")) + ". Raccourci : Ctrl+Espace.")
-    out("Pour agir à l'écran, Talaria utilise l'outil computer_use de Hermes : hermes computer-use install")
+    out(tr("Talaria Live est installée dans ", "Talaria Live is installed in ") + str(done.get("home"))
+        + tr(". Raccourci : Ctrl+Espace.", ". Shortcut: Ctrl+Space."))
+    out(tr("Pour agir à l'écran, Talaria utilise l'outil computer_use de Hermes : ",
+           "To act on screen, Talaria uses Hermes's computer_use tool: ") + "hermes computer-use install")
     return 0
 
 
@@ -264,7 +287,7 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
     from .safety import Policy  # noqa: PLC0415
 
     if dispatch is None:
-        out(json.dumps({"ok": False, "error": "Hermes ne donne pas accès à ses outils ici."}))
+        out(json.dumps({"ok": False, "error": tr("Hermes ne donne pas accès à ses outils ici.", "Hermes gives no access to its tools here.")}))
         return 1
     from .driver import load_computer_use  # noqa: PLC0415
 
@@ -332,12 +355,12 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
     if command == "app":
         return build_app(args.dest, open_after=bool(args.open), runner=runner, out=out)
     if command != "setup":
-        out("Usage : hermes talaria setup [--apply] | app [--open] | token | rtc | rtc-close <id>")
+        out("Usage: hermes talaria setup [--apply] | app [--open] | token | rtc | rtc-close <id>")
         return 2
     hermes = shutil.which("hermes") or sys.argv[0] or "hermes"
     failures = 0
     if not args.apply:
-        out("Commande prévue (relance avec --apply pour l'exécuter) :")
+        out(tr("Commande prévue (relance avec --apply pour l'exécuter) :", "Planned command (run again with --apply to run it):"))
         for command in REQUIRED:
             out("  hermes " + " ".join(command))
     else:
@@ -346,7 +369,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
             out("→ hermes " + " ".join(command))
             if run(command) != 0:
                 failures += 1
-                out("  ⚠ cette commande a échoué, à refaire à la main")
+                out(tr("  ⚠ cette commande a échoué, à refaire à la main", "  ⚠ this command failed, run it by hand"))
     out("")
-    out(SUGGESTIONS)
+    out(suggestions())
     return 1 if failures else 0

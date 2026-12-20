@@ -506,7 +506,11 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         if fresh or state["client"] is None or time.monotonic() - state["at"] > CLIENT_MAX_AGE_S:
             resolver = resolve
             if resolver is None:
-                from agent.auxiliary_client import resolve_provider_client as resolver  # noqa: PLC0415
+                try:  # no public seam yet: ctx.llm has no tool calls nor streaming (#3)
+                    from agent.auxiliary_client import resolve_provider_client as resolver  # noqa: PLC0415
+                except ImportError as exc:
+                    raise RuntimeError("this Hermes no longer offers the model client Talaria uses "
+                                       "(agent.auxiliary_client): update Talaria") from exc
             made, resolved = resolver(provider, model=model, is_vision=True)
             if made is None:
                 raise RuntimeError(f"aucun accès au modèle {model} via {provider} dans Hermes")

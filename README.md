@@ -20,7 +20,7 @@ and Linux) in any app and say what you need. Your agent looks at the screen, cli
 The thinking stays with Hermes: its models, its memory, its approvals.
 
 > **Status: version 0.14.0, early development.** Not in the Hermes catalogue yet; the repository is private until
-> issue [#3](https://github.com/otsoa-dubief/talaria/issues/3) (private Hermes imports) is settled.
+> issue [#3](https://github.com/otsoa-dubief/talaria/issues/3) is settled.
 > macOS is the reference platform. Windows and Linux are checked in CI (real install, app self-test), not yet on a real desk.
 
 ## Two ways to call Talaria
@@ -132,6 +132,23 @@ hermes plugins validate talaria   # Hermes's own checks
 ```
 
 CI runs the Python tests on Ubuntu and Windows (Python 3.11 and 3.13), and the companion install and self-test on both.
+
+## Hermes internals it relies on
+
+Hermes's plugin API does not cover everything Talaria needs yet. Where it falls short, Talaria imports a Hermes module
+directly. Each import is loaded only when used and has a fallback, so a Hermes update can turn a feature off but never
+stop the plugin from loading. `hermes plugins validate` lists them as private imports.
+
+| Hermes module | What for | If it disappears |
+|---|---|---|
+| `agent.auxiliary_client.resolve_provider_client` | The brain's model client, with tool calls and streaming (`ctx.llm` has neither) | The brain stops with a clear message |
+| `model_tools.get_tool_definitions` | Schemas of web search and memory, so the brain can call them (`ctx.inventory()` gives names only) | The brain works without those tools |
+| `tools.calls.handle_function_call` | Batches go through Hermes's full tool path (hooks, approvals) | Falls back to the public `ctx.dispatch_tool` |
+| `tools.context.is_interrupted` | Stop pressed in Hermes stops a batch | Stop from the capsule still works |
+| `hermes_cli.config.load_config` | Reads Hermes's approval mode, which Talaria follows | Talaria asks before sensitive gestures |
+| `agent.models_dev.get_model_capabilities` | Offers only models that see images | Every model is offered |
+| `speech.voice.live`, `speech.voice.gemini_live`, `agent.account_usage_nous`, `hermes_cli.urllib_security` | Live voice on the user's own Hermes accounts and quota | Live voice is unavailable; typing still works |
+| `persistence_assembly`, `persistence.conversation.*` | Writes the session into a Hermes conversation | The session is not journaled |
 
 ## License
 

@@ -26,7 +26,8 @@ SCHEMA = {"type": "function", "function": {
                    "Imports allowed: bpy, bmesh, mathutils, math, random, colorsys; no files, no system access. "
                    "Ready to use: clear() empties the scene but keeps the camera; material(name, (r,g,b), roughness, metallic, "
                    "emission) makes a material; frame() moves the camera so the subject fills the picture; stars(count, "
-                   "brightness) makes a starry sky as one object; spin(object, turns, seconds) turns an object on "
+                   "brightness) makes a starry sky as one object; planet(name, radius, (r,g,b), rings=True, ring_color, tilt, bands) "
+                   "makes a lit, banded planet whose rings are parented to it (it adds a sun when the scene has no light); spin(object, turns, seconds) turns an object on "
                    "itself in place and plays; play() plays the animation in the window, stop() stops it. "
                    "Each answer ends with what the scene now holds. "
                    "What the code prints comes back; an error comes back with its line.",
@@ -83,7 +84,7 @@ def _link() -> dict[str, Any]:
 def _stage_file(program: str) -> Path:
     """An empty scene to open Blender on: no splash, nothing of the user's last session."""
     path = FOLDER / "stage.blend"
-    if not path.exists():
+    if not path.exists() or path.stat().st_mtime < STAGE.stat().st_mtime:  # a newer stage.py: build it again
         FOLDER.mkdir(parents=True, exist_ok=True)
         subprocess.run([program, "-b", "--factory-startup", "--python", str(STAGE), "--", str(path)],
                        capture_output=True, timeout=120)

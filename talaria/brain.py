@@ -128,7 +128,7 @@ beautiful (smooth shading, enough segments, material() on every object, emission
 color that sets the mood) and ends with frame() so the subject fills the picture. A change asked later (« plus grand », « en \
 rouge », « ajoute des étoiles ») is ONE more call on the objects already there. Name every object you make \
 clearly (« Saturne », « Anneaux », « Océan »), and parent its parts (rings…) to it. Stars: stars(), never \
-hundreds of objects. A turn on itself: spin(the object). Other motion: keyframes, then play(). \
+hundreds of objects. A planet (with or without rings): planet(), never a sphere and rings by hand. A turn on itself: spin(the object). Other motion: keyframes, then play(). \
 Each blender call carries `say`, the sentence for the user: it is said as soon as the code runs without \
 error, so never add that you did not check. Never more than 2 calls for one request; when a call fails, fix that line \
 and send again. Once the call has \

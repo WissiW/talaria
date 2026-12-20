@@ -27,9 +27,9 @@ try:  # Blender 5: the compositor is a node group of the scene
     tree = bpy.data.node_groups.new("Talaria glow", "CompositorNodeTree")
     scene.compositing_node_group = tree
     nodes, links = tree.nodes, tree.links
-    tree.interface.new_socket("Image", in_out="INPUT", socket_type="NodeSocketColor")
     tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-    inp, out = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+    # The picture comes from a Render Layers node: a group input is fed nothing, and every render came out empty.
+    inp, out = nodes.new("CompositorNodeRLayers"), nodes.new("NodeGroupOutput")
     glare = nodes.new("CompositorNodeGlare")
     for key, val in (("glare_type", "BLOOM"), ("quality", "HIGH")):
         if hasattr(glare, key):
@@ -40,7 +40,7 @@ try:  # Blender 5: the compositor is a node group of the scene
                 glare.inputs[sock].default_value = val
             except (TypeError, AttributeError):
                 pass
-    links.new(inp.outputs[0], glare.inputs["Image"])
+    links.new(inp.outputs["Image"], glare.inputs["Image"])
     links.new(glare.outputs["Image"], out.inputs[0])
 except Exception as exc:  # an older Blender keeps the plain look
     print("stage: no glow", exc)

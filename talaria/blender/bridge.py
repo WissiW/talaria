@@ -245,7 +245,93 @@ def summary():
     return f"Scene now: {'; '.join(parts)}. Frames 1-{scene.frame_end}{', playing' if playing else ''}."
 
 
-scope.update(play=play, stop=stop, clear=clear, material=material, frame=frame, stars=stars, spin=spin)
+def _ring_material(name, color, inner, outer):
+    """Rings as they look: bands and gaps across their width, some see-through."""
+    m = material(name, color, roughness=0.7)
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    bsdf = nodes["Principled BSDF"]
+    coords = nodes.new("ShaderNodeTexCoord")
+    length = nodes.new("ShaderNodeVectorMath")
+    length.operation = "LENGTH"
+    span = nodes.new("ShaderNodeMapRange")
+    span.inputs["From Min"].default_value, span.inputs["From Max"].default_value = inner, outer
+    ramp = nodes.new("ShaderNodeValToRGB")
+    stops = ((0.0, 0.35, 0.25), (0.12, 0.75, 0.7), (0.4, 1.0, 0.95), (0.46, 0.3, 0.08), (0.5, 0.9, 0.9),
+             (0.78, 0.8, 0.85), (0.86, 0.45, 0.35), (1.0, 0.3, 0.1))  # (where, light, opacity)
+    elements = ramp.color_ramp.elements
+    while len(elements) < len(stops):
+        elements.new(0.5)
+    for element, (where, light, opacity) in zip(elements, stops):
+        element.position = where
+        element.color = (*[c * light for c in color[:3]], opacity)
+    links.new(coords.outputs["Object"], length.inputs[0])
+    links.new(length.outputs["Value"], span.inputs["Value"])
+    links.new(span.outputs["Result"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    links.new(ramp.outputs["Alpha"], bsdf.inputs["Alpha"])
+    return m
+
+
+def planet(name="Planète", radius=1.5, color=(0.85, 0.7, 0.45), rings=False, ring_color=(0.8, 0.75, 0.65),
+           tilt=26.7, bands=True, location=(0, 0, 0)):
+    """A planet as one clean object: smooth sphere, banded surface (a gas giant) or plain (bands=False), tilted on
+    its axis. rings=True adds flat rings parented to it, named « Anneaux de <name> »: they move, tilt and turn with it,
+    so spin(planet) never parts them. Calling it again with the same name replaces it. Returns the planet."""
+    import math
+    import bmesh
+    ring_name = f"Anneaux de {name}"
+    for old in (name, ring_name):
+        if bpy.data.objects.get(old):
+            bpy.data.objects.remove(bpy.data.objects[old])
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=96, v_segments=48, radius=radius)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    body = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(body)
+    body.location = location
+    body.rotation_mode = "ZXY"  # spin about its own tilted axis
+    body.rotation_euler = (math.radians(tilt), 0, 0)
+    skin = material(name, color, roughness=0.55)
+    if bands:
+        nodes, links = skin.node_tree.nodes, skin.node_tree.links
+        wave = nodes.new("ShaderNodeTexWave")
+        wave.bands_direction = "Z"
+        wave.inputs["Scale"].default_value = 2.2
+        wave.inputs["Distortion"].default_value = 0.8
+        wave.inputs["Detail"].default_value = 2.0
+        ramp = nodes.new("ShaderNodeValToRGB")
+        ramp.color_ramp.elements[0].color = (*[c * 0.55 for c in color[:3]], 1)
+        ramp.color_ramp.elements[1].color = (*[min(1, c * 1.15) for c in color[:3]], 1)
+        links.new(wave.outputs["Fac"], ramp.inputs["Fac"])
+        links.new(ramp.outputs["Color"], nodes["Principled BSDF"].inputs["Base Color"])
+    mesh.materials.append(skin)
+    if rings:
+        inner, outer, steps = radius * 1.3, radius * 2.3, 192
+        verts = [(r * math.cos(2 * math.pi * i / steps), r * math.sin(2 * math.pi * i / steps), 0)
+                 for r in (inner, outer) for i in range(steps)]
+        faces = [(i, (i + 1) % steps, steps + (i + 1) % steps, steps + i) for i in range(steps)]
+        ring_mesh = bpy.data.meshes.new(ring_name)
+        ring_mesh.from_pydata(verts, [], faces)
+        ring_mesh.update()
+        ring = bpy.data.objects.new(ring_name, ring_mesh)
+        bpy.context.scene.collection.objects.link(ring)
+        ring.parent = body  # centred on it, tilted with it, turned with it
+        ring.data.materials.append(_ring_material(ring_name, ring_color, inner, outer))
+        solid = ring.modifiers.new("Épaisseur", "SOLIDIFY")
+        solid.thickness = radius * 0.01
+    if not any(o.type == "LIGHT" for o in bpy.context.scene.objects):  # a planet needs its sun
+        sun = bpy.data.objects.new("Soleil", bpy.data.lights.new("Soleil", "SUN"))
+        sun.data.energy = 4.0
+        sun.rotation_euler = (math.radians(55), math.radians(10), math.radians(-40))
+        bpy.context.scene.collection.objects.link(sun)
+    return body
+
+
+scope.update(play=play, stop=stop, clear=clear, material=material, frame=frame, stars=stars, spin=spin, planet=planet)
 
 
 def serve(server, token):

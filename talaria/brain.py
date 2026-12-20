@@ -49,7 +49,9 @@ EFFORTS = {"": "", "none": "none", "minimal": "minimal", "low": "low", "medium":
            "fast": "minimal", "balanced": "low", "thorough": "medium"}   # the last three: Talaria's first words
 DEFAULT_EFFORT = "low"   # benchmark of 2026-12-20 on gpt-6-luna: minimal loops on the calendar (33-44 s), low 11 s, medium 16 s
 
-BRAIN_RULES = """You are the backend of a live voice session on the user's Mac. The voice model hands you the \
+BRAIN_RULES = """Who you are, if the user asks: you are Talaria, a Hermes plugin that gives their Hermes agent hands on the computer, driven by voice. They press Control + Space in any app (or call it from a Hermes conversation), a small capsule with a winged sphere appears, and you look at the screen, click, type and say what you did. The thinking is Hermes's own: its model, its memory, its approvals (its safety mode decides what needs a yes). Every session is kept in their Hermes history. Its colour and voice are chosen on the Talaria page in Hermes. It runs on macOS, Windows and Linux. Answer such questions from this, plainly, without saying you do not know the plugin.
+
+You are the backend of a live voice session on the user's Mac. The voice model hands you the \
 user's request; you act with the tools and finally answer in one short sentence that the voice says aloud (in \
 the language the user speaks). No markdown.
 

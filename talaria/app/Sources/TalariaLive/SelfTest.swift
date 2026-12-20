@@ -845,9 +845,15 @@ enum SelfTest {
         }
         for (said, unfinished) in [("Ouvre la", true), ("Clique sur", true), ("Ouvre", true), ("Ouvre Notes", false),
                                    ("Cherche les factures", false), ("Ouvre Safari et", true),
-                                   ("Est-ce que tu peux aller", true), ("[lip smack] Va dans les réglages", false)] {
+                                   ("Est-ce que tu peux aller", true), ("[lip smack] Va dans les réglages", false),
+                                   ("Super, merci. Est-ce que tu", true), ("Ouvre ce que tu veux", true)] {
             check("« \(said) » \(unfinished ? "attend la suite" : "est complet")", FastPath.looksUnfinished(said) == unfinished,
                   FastPath.looksUnfinished(said) ? "attend jusqu'à 2 s" : "part à 0,7 s")
+        }
+        check("« Super, merci. Est-ce que tu » n'est qu'un début", FastPath.isOpenerOnly("Super, merci. Est-ce que tu"), "garde la phrase")
+        for (said, reaction) in [("Ah, ok, ça marche", true), ("Ok, pas de souci, ça marche", true), ("Ça marche pas", false),
+                                 ("Ouvre Notes", false), ("Top merci", true)] {
+            check("« \(said) » \(reaction ? "simple réaction" : "pas une réaction")", FastPath.isAcknowledgement(said) == reaction, "")
         }
         let gate = Gate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.open() }

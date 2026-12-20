@@ -25,7 +25,7 @@ enum FastPath {
 
     /// How a request begins before saying what it is: "tu pourrais…" alone is never one.
     private static let openers: Set<String> = [
-        "est ce que tu peux", "est ce que tu pourrais", "est ce que", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
+        "est ce que tu peux", "est ce que tu pourrais", "est ce que tu", "est ce que", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
         "je veux que tu", "je voudrais que tu", "j aimerais que tu", "je voudrais", "j aimerais", "je veux", "can you",
     ]
 
@@ -34,18 +34,22 @@ enum FastPath {
         let text = Snapper.normalize(utterance)
         guard let opener = openers.filter({ text == $0 || text.hasSuffix(" " + $0) }).max(by: { $0.count < $1.count }) else { return false }
         let before = " " + text.dropLast(opener.count).trimmingCharacters(in: .whitespaces) + " "
-        return strip(before).isEmpty
+        // "Super, merci. Est-ce que tu…": a reaction before the opener changes nothing.
+        let left = strip(before)
+        return left.isEmpty || isAcknowledgement(left)
     }
 
     private static let acknowledgements: Set<String> = [
         "ouais", "oui", "ok", "okay", "top", "super", "cool", "parfait", "genial", "nickel", "merci", "beaucoup", "bien", "tres",
         "voila", "hmm", "mmh", "ah", "oh", "c", "est", "bon", "bravo", "excellent", "yes", "d", "accord", "impeccable",
+        "ca", "marche", "pas", "de", "souci", "probleme", "entendu", "compris", "daccord", "ouf", "trop",
     ]
 
     /// "Ouais", "top", "ok merci": the user reacting, not asking. Never starts a task nor interrupts one.
     static func isAcknowledgement(_ utterance: String) -> Bool {
         let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)
-        return !words.isEmpty && words.count <= 5 && words.allSatisfy(acknowledgements.contains)
+        // "ça marche pas" is a complaint, not a reaction
+        return !words.isEmpty && words.count <= 6 && words.last != "pas" && words.allSatisfy(acknowledgements.contains)
     }
 
     private static func strip(_ padded: String) -> String {
@@ -195,7 +199,8 @@ enum FastPath {
         if isOpenerOnly(utterance) { return true }
         let hanging: Set<String> = ["la", "le", "les", "l", "un", "une", "de", "du", "des", "sur", "a", "au", "aux", "mon",
                                     "ma", "mes", "ce", "cet", "cette", "et", "puis", "dans", "avec", "pour", "que", "qui",
-                                    "en", "vers", "the", "and", "to", "on", "in"]
+                                    "en", "vers", "the", "and", "to", "on", "in",
+                                    "tu", "je", "vous", "peux", "pourrais", "veux", "voudrais"]  // "Est-ce que tu…"
         if hanging.contains(last) { return true }
         // "Est-ce que tu peux aller…": a verb and nothing after it, polite words aside.
         let asked = strip(" " + words.joined(separator: " ") + " ").split(separator: " ").map(String.init)

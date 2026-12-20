@@ -222,6 +222,55 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     return out or [{"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": ""}, "_origin": wire}]
 
 
+def _step_wire(call_id: str, i: int, step: Any, screen_tools: set[str]) -> Optional[dict[str, Any]]:
+    """One step of a plan as the call _expand makes of it (same id), or None when it names no screen tool."""
+    if not isinstance(step, dict) or str(step.get("tool") or "") not in screen_tools:
+        return None
+    args = step.get("args")
+    return {"call_id": f"{call_id}.{i}", "name": str(step["tool"]), "args": args if isinstance(args, dict) else {}}
+
+
+def _finished_steps(raw: str) -> list[Any]:
+    """The steps of an `act` call whose JSON is still being written: every step whose object is closed, in order.
+    Reads `"steps": [ {...}, {...}, {...` at the top level of the arguments, strings and escapes respected."""
+    steps: list[Any] = []
+    depth, in_string, escaped, key, last_string = 0, False, False, False, ""
+    in_steps, item_start, string_start = False, -1, -1
+    for pos, ch in enumerate(raw):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+                last_string = raw[string_start + 1:pos]
+            continue
+        if ch == '"':
+            in_string, string_start = True, pos
+        elif ch in "{[":
+            if in_steps and depth == 2 and ch == "{":
+                item_start = pos
+            if depth == 1 and ch == "[" and key:
+                in_steps = True
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if in_steps and depth == 2 and ch == "}" and item_start >= 0:
+                try:
+                    steps.append(json.loads(raw[item_start:pos + 1], strict=False))
+                except ValueError:
+                    return steps
+                item_start = -1
+            elif in_steps and depth == 1 and ch == "]":
+                return steps
+        elif ch == ":" and depth == 1:
+            key = last_string == "steps"
+        elif ch == "," and depth == 1:
+            key = False
+    return steps
+
+
 def _bare(call: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in call.items() if k != "_origin"}
 
@@ -440,6 +489,7 @@ class Brain:
                   "total_ms": int((end - started) * 1000)})
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
+            partial: dict[str, dict[str, Any]] = {}
             said = ""
             try:
                 for kind, item in self.stream(messages, self.tools):
@@ -453,8 +503,25 @@ class Brain:
                         raise _Amended()
                     if kind == "text":
                         said += item
+                    elif kind == "partial":  # the plan's first steps act while the model writes the rest
+                        sent = {c["call_id"] for c in calls}
+                        steps = _finished_steps(item.function.arguments)
+                        # the act as far as it is written: the transcript needs it if the reply stops here
+                        origin = partial.setdefault(item.id, {"call_id": item.id, "name": "act", "args": {}})
+                        origin["args"] = {"steps": steps}
+                        for i, step in enumerate(steps):
+                            wire = _step_wire(item.id, i, step, self.screen_tools)
+                            if wire is None or wire["call_id"] in sent:
+                                continue
+                            wire["_origin"] = origin
+                            calls.append(wire)
+                            send({"type": "action", "id": task_id, "call": _bare(wire)})
                     else:
+                        early = {c["call_id"]: c for c in calls}
                         for wire in _expand(_wire(item, len(calls)), self.screen_tools):
+                            if wire["call_id"] in early:  # already sent while it was written: now the whole act
+                                early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
+                                continue
                             calls.append(wire)
                             if wire["name"] not in self.local and wire["name"] not in self.inner:
                                 send({"type": "action", "id": task_id, "call": _bare(wire)})
@@ -626,7 +693,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
 
 
 def _stream_calls(chunks: Any):
-    """OpenAI-style stream chunks → ("text", str) and ("call", call-like) items, each call once complete."""
+    """OpenAI-style stream chunks → ("text", str) and ("call", call-like) items, each call once complete; an `act`
+    call being written also comes as ("partial", call-like with the arguments so far)."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     pending: dict[int, dict[str, str]] = {}
@@ -662,6 +730,9 @@ def _stream_calls(chunks: Any):
                     entry["name"] = function.name
                 if getattr(function, "arguments", None):
                     entry["arguments"] += function.arguments
+                    if entry["name"] == "act":  # a plan being written: its finished steps can start now
+                        yield ("partial", SimpleNamespace(id=entry["id"] or f"call_{index}", function=SimpleNamespace(
+                            name="act", arguments=entry["arguments"])))
     for index in sorted(pending):
         yield ("call", done(index))
 

@@ -1,0 +1,77 @@
+"""A plan's first steps start while the model is still writing the rest; nothing is sent twice; the transcript holds."""
+import json
+from types import SimpleNamespace as NS
+
+from talaria import brain as b
+from talaria.brain import Brain
+
+PLAN = {"steps": [{"tool": "open_app", "args": {"name": "Notes"}},
+                  {"tool": "click", "args": {"label": "Nouvelle note {x}"}},
+                  {"tool": "type_text", "args": {"text": 'acheter du "pain" ]'}}],
+        "say": "C'est noté."}
+
+
+def chunks(arguments, size=7):
+    """The act call as a provider streams it: its arguments in small pieces."""
+    yield NS(choices=[NS(delta=NS(content=None, tool_calls=[NS(index=0, id="a1", function=NS(name="act", arguments=""))]))])
+    for i in range(0, len(arguments), size):
+        yield NS(choices=[NS(delta=NS(content=None, tool_calls=[NS(index=0, id=None, function=NS(name=None, arguments=arguments[i:i + size]))]))])
+
+
+def test_finished_steps_are_read_from_half_written_json():
+    raw = json.dumps(PLAN, ensure_ascii=False)
+    cut = raw.index('{"tool": "type_text"') + 10
+    steps = b._finished_steps(raw[:cut])
+    assert [s["tool"] for s in steps] == ["open_app", "click"] and steps[1]["args"]["label"] == "Nouvelle note {x}"
+    assert b._finished_steps(raw) == PLAN["steps"]
+    assert b._finished_steps('{"say": "steps: [{", "steps": [{"tool": "wait", "args": {}}') == [{"tool": "wait", "args": {}}]
+
+
+def test_the_first_step_goes_out_before_the_plan_is_written():
+    raw = json.dumps(PLAN, ensure_ascii=False)
+    sent, events = [], []
+    feed = list(b._stream_calls(chunks(raw)))
+    progress = {"n": 0}
+
+    calls = []
+
+    def stream(messages, tools):
+        calls.append(1)
+        if len(calls) > 1:  # after the plan: the model says it is done
+            yield ("call", NS(id="f", function=NS(name="finish", arguments='{"text": "Fait."}')))
+            return
+        for item in feed:
+            progress["n"] += 1
+            yield item
+    brain = Brain(lambda m, t: None, stream=stream)
+
+    def send(message):
+        if message["type"] == "action":
+            events.append((message["call"]["name"], progress["n"], len(feed)))
+        sent.append(message)
+    brain.run({"id": "t1", "text": "Note acheter du pain"}, send,
+              lambda i: {"results": [{"call_id": f"a1.{k}", "result": {"ok": True}} for k in range(3)]})
+    assert [e[0] for e in events] == ["open_app", "click", "type_text"]        # each once, in order
+    assert events[0][1] < len(feed) / 2                                          # open_app left early
+    assert not [m for m in sent if m["type"] == "error"]
+
+
+def test_the_transcript_names_the_whole_act_once():
+    raw = json.dumps({**PLAN, "say": ""}, ensure_ascii=False)
+    feed = list(b._stream_calls(chunks(raw)))
+    seen = []
+
+    def stream(messages, tools):
+        seen.append(messages)
+        if len(seen) == 1:
+            yield from feed
+        else:
+            yield ("call", NS(id="f", function=NS(name="finish", arguments='{"text": "Fait."}')))
+    brain = Brain(lambda m, t: None, stream=stream)
+    brain.run({"id": "t1", "text": "x"}, lambda m: None,
+              lambda i: {"results": [{"call_id": f"a1.{k}", "result": {"ok": True}} for k in range(3)], "elements": ""})
+    assistant = [m for m in seen[1] if m.get("role") == "assistant"][-1]
+    assert [c["id"] for c in assistant["tool_calls"]] == ["a1"]
+    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"])["steps"] == PLAN["steps"]
+    tools = [m for m in seen[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in tools] == ["a1"]

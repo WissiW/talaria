@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI  // Wing.feathers, the sphere's own wing
 
 /// What Talaria draws over the screen: rings, boxes, arrows, and a halo around the cursor while Talaria drives
 /// it. Clicks pass through. Words and the countdown before a send are in the capsule (Pill).
@@ -39,15 +40,20 @@ final class Overlay {
             let mine = self.cursorMoves
             self.view.cursor = point.map(self.view.local)
             guard point != nil else { return }
-            // Once the action is done the halo leaves: it used to stay on the page.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if self.cursorMoves == mine { self.view.cursor = nil } }
+            // Talaria's mark stays with the arrow while it works, then fades out.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if self.cursorMoves == mine { self.view.cursor = nil } }
         }
     }
     private var cursorMoves = 0
     func ring(_ point: CGPoint, label: String?, seconds: Double = 4) {
         DispatchQueue.main.async { self.view.add(.ring(self.view.local(point), label), seconds: seconds) }
     }
-    func click(_ point: CGPoint) { DispatchQueue.main.async { self.view.add(.pulse(self.view.local(point)), seconds: 0.5) } }
+    /// The ripple of a click, once the arrow has glided there (`after`: the glide's length).
+    func click(_ point: CGPoint, after: Double = 0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+            self.view.add(.pulse(self.view.local(point), Date()), seconds: 0.6)
+        }
+    }
     func draw(shape: String, from: CGPoint, to: CGPoint?, label: String?) {
         DispatchQueue.main.async {
             let a = self.view.local(from)
@@ -65,7 +71,7 @@ final class Overlay {
 
 enum OverlayShape {
     case ring(CGPoint, String?)
-    case pulse(CGPoint)
+    case pulse(CGPoint, Date)
     case box(CGPoint, CGPoint, String?)
     case arrow(CGPoint, CGPoint, String?)
     case underline(CGPoint, CGPoint, String?)
@@ -73,9 +79,26 @@ enum OverlayShape {
 
 final class OverlayView: NSView {
     private var shapes: [(OverlayShape, Date?)] = []
-    var cursor: CGPoint? { didSet { needsDisplay = true } }
+    /// Where Talaria holds the arrow; each move leaves a short trail. nil: Talaria's mark fades away.
+    var cursor: CGPoint? {
+        didSet {
+            if let cursor { trail.append((cursor, Date())); shown = Date() }
+            startTimer()
+            needsDisplay = true
+        }
+    }
+    private var trail: [(CGPoint, Date)] = []
+    private var shown = Date.distantPast       // last time the mark was set; it fades out after
+    private var fadeFrom: CGPoint?             // where it fades out
     private var timer: Timer?
-    private let accent = NSColor(calibratedRed: 0.45, green: 0.52, blue: 1.0, alpha: 1)
+    /// Talaria's colour, as the sphere has it (glass, sky, ice); the blue it always had when none is chosen.
+    private var tones: (glass: NSColor, sky: NSColor, ice: NSColor, deep: NSColor) {
+        func ns(_ c: Orb.RGB) -> NSColor { NSColor(calibratedRed: c.r, green: c.g, blue: c.b, alpha: 1) }
+        if let own = Orb.palette(Activity.shared.brain["color"] as? String ?? "") { return (ns(own[1]), ns(own[2]), ns(own[3]), ns(own[0])) }
+        return (NSColor(calibratedRed: 0.13, green: 0.33, blue: 0.86, alpha: 1), NSColor(calibratedRed: 0.42, green: 0.69, blue: 1, alpha: 1),
+                NSColor(calibratedRed: 0.90, green: 0.95, blue: 1, alpha: 1), NSColor(calibratedRed: 0.03, green: 0.07, blue: 0.30, alpha: 1))
+    }
+    private var accent: NSColor { tones.sky }
 
     override var isFlipped: Bool { false }
 
@@ -97,22 +120,105 @@ final class OverlayView: NSView {
 
     func clearAll() {
         shapes.removeAll()
+        trail.removeAll()
+        fadeFrom = nil
         cursor = nil
         needsDisplay = true
     }
 
     private func startTimer() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             let now = Date()
             self.shapes.removeAll { $0.1.map { $0 < now } ?? false }
-            if self.shapes.isEmpty {
+            self.trail.removeAll { now.timeIntervalSince($0.1) > Self.trailSeconds }
+            let fading = self.cursor == nil && now.timeIntervalSince(self.shown) < Self.fadeSeconds + 1.8
+            if self.shapes.isEmpty && self.trail.isEmpty && self.cursor == nil && !fading {
                 self.timer?.invalidate()
                 self.timer = nil
             }
             self.needsDisplay = true
         }
+    }
+
+    private static let trailSeconds = 0.38
+    private static let fadeSeconds = 0.35
+
+    /// Talaria's mark on the arrow it drives: a comet trail in its colour, a soft glow, and its small winged sphere
+    /// riding beside the arrow's tip. Recognisable at a glance, in a video as on the desk.
+    private func drawMark(at point: CGPoint, alpha: CGFloat) {
+        let (glass, sky, ice, deep) = tones
+        let now = Date()
+        // trail: one continuous comet, thicker and brighter near the tip
+        let points = trail.map { (p: $0.0, left: CGFloat(1 - now.timeIntervalSince($0.1) / Self.trailSeconds)) }
+        if points.count > 1 {
+            for i in 1..<points.count {
+                let (a, b) = (points[i - 1], points[i])
+                guard b.left > 0 else { continue }
+                let segment = NSBezierPath()
+                segment.move(to: a.p)
+                segment.line(to: b.p)
+                segment.lineCapStyle = .butt  // round caps overlap and show as beads
+                segment.lineWidth = 2 + 10 * b.left * b.left
+                sky.withAlphaComponent(0.6 * b.left * alpha).setStroke()
+                segment.stroke()
+            }
+            if let head = points.last, head.left > 0 {  // a round head for the comet
+                let r = (2 + 10 * head.left * head.left) / 2
+                sky.withAlphaComponent(0.6 * head.left * alpha).setFill()
+                NSBezierPath(ovalIn: NSRect(x: head.p.x - r, y: head.p.y - r, width: r * 2, height: r * 2)).fill()
+            }
+        }
+        // glow around the tip
+        if let glow = NSGradient(colors: [sky.withAlphaComponent(0.42 * alpha), sky.withAlphaComponent(0.14 * alpha), sky.withAlphaComponent(0)],
+                                 atLocations: [0, 0.45, 1], colorSpace: .deviceRGB) {
+            glow.draw(in: NSBezierPath(ovalIn: NSRect(x: point.x - 30, y: point.y - 30, width: 60, height: 60)), relativeCenterPosition: .zero)
+        }
+        // Talaria's sphere itself, small, below right of the tip (the arrow points up left): the capsule's glass ball
+        // with its wing (Wing.feathers, the same three feathers), its shine and its rim.
+        let c = CGPoint(x: point.x + 24, y: point.y - 26)
+        let radius: CGFloat = 14
+        let ball = NSBezierPath(ovalIn: NSRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = glass.withAlphaComponent(0.8 * alpha)
+        shadow.shadowBlurRadius = 12
+        shadow.set()
+        deep.withAlphaComponent(alpha).setFill()
+        ball.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        ball.addClip()
+        // the glass: lighter at the top left, deep at the bottom (as in Orb)
+        NSGradient(colors: [glass.blended(withFraction: 0.25, of: sky) ?? glass, glass.blended(withFraction: 0.45, of: deep) ?? glass, deep]
+            .map { $0.withAlphaComponent(alpha) })?.draw(in: ball, angle: -70)
+        if let cg = NSGraphicsContext.current?.cgContext {
+            // the feathers, in the capsule's coordinates (y down, 24-unit wing centred on 12.4, 12.6)
+            let scale = radius / 15.6
+            for feather in Wing.feathers {
+                var place = CGAffineTransform(translationX: c.x, y: c.y).scaledBy(x: scale, y: -scale).translatedBy(x: -12.4, y: -12.6)
+                guard let shape = feather.cgPath.copy(using: &place) else { continue }
+                cg.saveGState()
+                cg.addPath(shape)
+                cg.clip()
+                let light = [sky.blended(withFraction: 0.25, of: ice) ?? sky, ice].map { $0.withAlphaComponent(alpha).cgColor } as CFArray
+                if let wash = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: light, locations: [0, 1]) {
+                    cg.drawLinearGradient(wash, start: CGPoint(x: c.x - radius * 0.6, y: c.y - radius * 0.5),
+                                          end: CGPoint(x: c.x + radius * 0.35, y: c.y + radius * 0.5), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+                cg.restoreGState()
+            }
+        }
+        // the shine at the top left
+        let shine = CGPoint(x: c.x - radius * 0.42, y: c.y + radius * 0.62)
+        NSGradient(colors: [NSColor.white.withAlphaComponent(0.42 * alpha), NSColor.white.withAlphaComponent(0)])?
+            .draw(in: NSBezierPath(ovalIn: NSRect(x: shine.x - radius * 0.34, y: shine.y - radius * 0.34, width: radius * 0.68, height: radius * 0.68)),
+                  relativeCenterPosition: .zero)
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.white.withAlphaComponent(0.45 * alpha).setStroke()
+        ball.lineWidth = 1
+        ball.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -124,9 +230,17 @@ final class OverlayView: NSView {
             case .ring(let p, let label):
                 ringPath(p, radius: 26 + 6 * sin(phase * .pi * 2)).stroke()
                 if let label { text(label, at: CGPoint(x: p.x + 34, y: p.y - 10)) }
-            case .pulse(let p):
-                accent.withAlphaComponent(0.35).setFill()
-                NSBezierPath(ovalIn: NSRect(x: p.x - 18, y: p.y - 18, width: 36, height: 36)).fill()
+            case .pulse(let p, let at):  // two ripples in Talaria's colour, the second a beat behind
+                let age = Date().timeIntervalSince(at)
+                for delay in [0.0, 0.12] {
+                    let t = CGFloat(max(0, min(1, (age - delay) / 0.45)))
+                    guard t > 0, t < 1 else { continue }
+                    let r = 8 + 30 * (1 - (1 - t) * (1 - t))
+                    accent.withAlphaComponent(0.9 * (1 - t)).setStroke()
+                    let ripple = NSBezierPath(ovalIn: NSRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+                    ripple.lineWidth = 3 * (1 - t) + 1
+                    ripple.stroke()
+                }
             case .box(let a, let b, let label):
                 accent.setStroke()
                 let rect = NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
@@ -149,12 +263,12 @@ final class OverlayView: NSView {
             }
         }
         if let cursor {
-            accent.withAlphaComponent(0.28).setFill()
-            NSBezierPath(ovalIn: NSRect(x: cursor.x - 22, y: cursor.y - 22, width: 44, height: 44)).fill()
-            accent.setStroke()
-            let halo = NSBezierPath(ovalIn: NSRect(x: cursor.x - 22, y: cursor.y - 22, width: 44, height: 44))
-            halo.lineWidth = 2
-            halo.stroke()
+            fadeFrom = cursor
+            drawMark(at: cursor, alpha: 1)
+        } else if let from = fadeFrom {
+            let gone = Date().timeIntervalSince(shown) - 1.8
+            let alpha = CGFloat(1 - gone / Self.fadeSeconds)
+            if gone >= 0, alpha > 0 { drawMark(at: from, alpha: alpha) } else if gone >= 0 { fadeFrom = nil }
         }
     }
 

@@ -10,3 +10,4 @@ APP="$OUT/Talaria Live.app/Contents/MacOS/TalariaLive"
 "$APP" --selftest --turns
 "$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py"
 "$APP" --selftest --capsule
+"$APP" --selftest --mark "$(mktemp -d)"

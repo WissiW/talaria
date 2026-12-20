@@ -22,7 +22,7 @@ struct Orb: View {
         }
     }
 
-    private struct RGB {
+    struct RGB {
         var r, g, b: Double
         init(_ r: Double, _ g: Double, _ b: Double) { self.r = r; self.g = g; self.b = b }
         func mix(_ other: RGB, _ part: Double) -> RGB { RGB(r + (other.r - r) * part, g + (other.g - g) * part, b + (other.b - b) * part) }
@@ -31,7 +31,7 @@ struct Orb: View {
 
     /// The colour chosen on the Hermes page (#rrggbb), as the page builds its own sphere from it: deep, glass, sky
     /// and ice, the same hue at four lightnesses. Nothing chosen: the blue it always had.
-    private static func palette(_ hex: String) -> [RGB]? {
+    static func palette(_ hex: String) -> [RGB]? {
         guard hex.count == 7, hex.hasPrefix("#"), let value = Int(hex.dropFirst(), radix: 16) else { return nil }
         let r = Double((value >> 16) & 255) / 255, g = Double((value >> 8) & 255) / 255, b = Double(value & 255) / 255
         let top = max(r, g, b), span = top - min(r, g, b), light = top - span / 2

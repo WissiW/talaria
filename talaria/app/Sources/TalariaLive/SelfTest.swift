@@ -38,6 +38,8 @@ enum SelfTest {
                 replay(arguments[index + 1], offscreen: !arguments.contains("--visible"))
             } else if arguments.contains("--capsule") {
                 capsuleTrial(offscreen: !arguments.contains("--visible"), photos: arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+            } else if let index = arguments.firstIndex(of: "--mark"), arguments.count > index + 1 {
+                markTrial(folder: arguments[index + 1])
             } else if arguments.contains("--open") {
                 openTrial()
             } else if arguments.contains("--calc") {
@@ -190,6 +192,31 @@ enum SelfTest {
     }
 
     /// The capsule in each of its states, three seconds each, to look at. No session, nothing is done.
+    /// Talaria's mark on the arrow, drawn off screen at a few moments of a glide and a click: PNG files to look at.
+    private static func markTrial(folder: String) {
+        let pictures: [(String, Data)] = DispatchQueue.main.sync {
+            let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 360, height: 220))
+            var out: [(String, Data)] = []
+            func shoot(_ name: String) {
+                guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) { out.append((name, png)) }
+            }
+            for step in 0...30 {  // a glide from the left, as the real one: 90 moves a second, eased
+                let t = CGFloat(step) / 30
+                let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+                view.cursor = CGPoint(x: 40 + 220 * eased, y: 60 + 90 * eased)
+                Thread.sleep(forTimeInterval: 0.011)
+            }
+            shoot("glisse")
+            view.add(.pulse(CGPoint(x: 260, y: 150), Date().addingTimeInterval(-0.18)), seconds: 1)
+            shoot("clic")
+            return out
+        }
+        for (name, data) in pictures { try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png")) }
+        check("marque de Talaria dessinée", pictures.count == 2 && pictures.allSatisfy { $0.1.count > 2000 }, "\(pictures.map { $0.1.count })")
+    }
+
     private static func capsuleTrial(offscreen: Bool, photos: String?) {
         let pill = Pill()
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }

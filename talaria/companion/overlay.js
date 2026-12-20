@@ -40,25 +40,117 @@ function arrowHead (x1, y1, x2, y2) {
   shape('polyline', { points: [points[1], points[0], points[2]].map(p => p.join(',')).join(' ') })
 }
 
-// Talaria's own cursor: on Windows and Linux the real mouse does not move while Talaria acts, so this one glides
-// to each place it clicks, types or drags, and leaves when the task ends.
+// Talaria's own cursor: on Windows and Linux the real mouse does not move while Talaria acts, so an arrow carrying
+// Talaria's mark glides to each place it clicks, types or drags, with a comet trail in its colour and a double ripple
+// on each click — the same mark as on the Mac. It fades out a moment after the last action.
 const pointer = document.getElementById('cursor')
-const at = { x: window.innerWidth / 2, y: window.innerHeight * 0.8, shown: false }
+const canvas = document.getElementById('trail')
+const pen = canvas.getContext('2d')
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const TRAIL_MS = 380
+const mark = { x: window.innerWidth / 2, y: window.innerHeight * 0.8, from: null, to: null, start: 0, ms: 350,
+  trail: [], ripples: [], shown: false, running: false, sky: [107, 176, 255] }
 let leave = null
+
+function rgb (hex) {
+  const v = /^#?([0-9a-f]{6})$/i.exec(hex || '')
+  if (!v) return null
+  const n = parseInt(v[1], 16)
+  return [n >> 16 & 255, n >> 8 & 255, n & 255]
+}
+
+/** Talaria's colour → the sphere's tones (glass: the colour, sky: lighter, ice: almost white). */
+function setTones (hex) {
+  const base = rgb(hex) || [59, 130, 246]
+  const mix = (c, w) => c.map(x => Math.round(x + (255 - x) * w))
+  const css = c => `rgb(${c.join(',')})`
+  mark.sky = mix(base, 0.35)
+  document.documentElement.style.setProperty('--talaria', css(base))
+  document.documentElement.style.setProperty('--talaria-glass', css(base))
+  document.documentElement.style.setProperty('--talaria-sky', css(mark.sky))
+  document.documentElement.style.setProperty('--talaria-ice', css(mix(base, 0.9)))
+  document.documentElement.style.setProperty('--talaria-deep', css(base.map(x => Math.round(x * 0.22))))
+}
+setTones('')
+
+function size () {
+  const ratio = window.devicePixelRatio || 1
+  canvas.width = window.innerWidth * ratio
+  canvas.height = window.innerHeight * ratio
+  pen.setTransform(ratio, 0, 0, ratio, 0, 0)
+}
+size()
+window.addEventListener('resize', size)
+
+const ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+
+function frame (now) {
+  if (mark.to) {
+    const t = still() ? 1 : Math.min(1, (now - mark.start) / mark.ms)
+    const e = ease(t)
+    mark.x = mark.from.x + (mark.to.x - mark.from.x) * e
+    mark.y = mark.from.y + (mark.to.y - mark.from.y) * e
+    mark.trail.push({ x: mark.x, y: mark.y, at: now })
+    if (t >= 1) mark.to = null
+  }
+  pointer.style.transform = `translate(${mark.x}px, ${mark.y}px)`
+  mark.trail = mark.trail.filter(p => now - p.at < TRAIL_MS)
+  mark.ripples = mark.ripples.filter(r => now - r.at < 600)
+  const [r, g, b] = mark.sky
+  pen.clearRect(0, 0, window.innerWidth, window.innerHeight)
+  for (let i = 1; i < mark.trail.length; i++) {  // the comet, thicker and brighter near the tip
+    const left = 1 - (now - mark.trail[i].at) / TRAIL_MS
+    pen.strokeStyle = `rgba(${r},${g},${b},${0.6 * left})`
+    pen.lineWidth = 2 + 10 * left * left
+    pen.beginPath()
+    pen.moveTo(mark.trail[i - 1].x, mark.trail[i - 1].y)
+    pen.lineTo(mark.trail[i].x, mark.trail[i].y)
+    pen.stroke()
+  }
+  if (mark.shown) {  // a soft glow around the tip
+    const glow = pen.createRadialGradient(mark.x, mark.y, 0, mark.x, mark.y, 30)
+    glow.addColorStop(0, `rgba(${r},${g},${b},.42)`)
+    glow.addColorStop(0.45, `rgba(${r},${g},${b},.14)`)
+    glow.addColorStop(1, `rgba(${r},${g},${b},0)`)
+    pen.fillStyle = glow
+    pen.fillRect(mark.x - 30, mark.y - 30, 60, 60)
+  }
+  for (const ripple of mark.ripples) {  // two ripples, the second a beat behind
+    for (const delay of [0, 120]) {
+      const t = Math.max(0, Math.min(1, (now - ripple.at - delay) / 450))
+      if (t <= 0 || t >= 1) continue
+      pen.strokeStyle = `rgba(${r},${g},${b},${0.9 * (1 - t)})`
+      pen.lineWidth = 3 * (1 - t) + 1
+      pen.beginPath()
+      pen.arc(ripple.x, ripple.y, 8 + 30 * (1 - (1 - t) * (1 - t)), 0, Math.PI * 2)
+      pen.stroke()
+    }
+  }
+  if (mark.to || mark.trail.length || mark.ripples.length || mark.shown) requestAnimationFrame(frame)
+  else mark.running = false
+}
+
+function run () {
+  if (!mark.running) { mark.running = true; requestAnimationFrame(frame) }
+}
+
 function glide (x, y, ms) {
   clearTimeout(leave)
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (!at.shown) { pointer.hidden = false; pointer.style.transition = 'none'; pointer.style.transform = `translate(${at.x}px, ${at.y}px)`; pointer.getBoundingClientRect(); at.shown = true }
-  pointer.style.transition = still ? 'none' : `transform ${Math.max(80, Math.min(Number(ms) || 350, 1500))}ms cubic-bezier(.45, 0, .2, 1)`
-  pointer.style.transform = `translate(${x}px, ${y}px)`
-  at.x = x
-  at.y = y
-  leave = setTimeout(() => { pointer.hidden = true; at.shown = false }, 6000)
+  if (!mark.shown) { pointer.hidden = false; pointer.classList.remove('leaving'); mark.shown = true }
+  mark.from = { x: mark.x, y: mark.y }
+  mark.to = { x, y }
+  mark.start = performance.now()
+  mark.ms = Math.max(80, Math.min(Number(ms) || 350, 1500))
+  run()
+  leave = setTimeout(() => {
+    pointer.classList.add('leaving')
+    setTimeout(() => { pointer.hidden = true; mark.shown = false }, 360)
+  }, 1800)
 }
+
 function press () {
-  pointer.classList.remove('press')
-  pointer.getBoundingClientRect()
-  pointer.classList.add('press')
+  mark.ripples.push({ x: mark.x, y: mark.y, at: performance.now() })
+  run()
 }
 
 window.talaria.on('overlay', ({ name, args = {} }) => {
@@ -94,7 +186,7 @@ window.talaria.on('overlay', ({ name, args = {} }) => {
       press()
       break
     case 'color':
-      document.documentElement.style.setProperty('--talaria', /^#[0-9a-f]{6}$/i.test(args.value) ? args.value : '#3b82f6')
+      setTones(args.value)
       break
     case 'clear_drawings':
       clear()

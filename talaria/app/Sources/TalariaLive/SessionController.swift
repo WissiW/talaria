@@ -1641,7 +1641,7 @@ final class SessionController {
         case "click":
             guard let point else { return ["ok": false, "error": "x and y are required."] }
             let count = Int(number(args["clicks"]) ?? 1)
-            overlay.click(point)
+            overlay.click(point, after: actuator.cursorSeconds)
             actuator.click(at: point, right: (args["button"] as? String) == "right", count: count)
             if let target {
                 return ["ok": true, "clicked": target.label]
@@ -1657,7 +1657,7 @@ final class SessionController {
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first (Calculator takes keys without that).
             if let field = point, app?.bundleIdentifier != "com.apple.calculator" {
-                overlay.click(field)
+                overlay.click(field, after: actuator.cursorSeconds)
                 actuator.click(at: field)
                 usleep(120_000)
                 if let app, let now = Inspector.frontApp(), now.processIdentifier != app.processIdentifier,

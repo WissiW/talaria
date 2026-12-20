@@ -201,6 +201,12 @@ def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
     return True
 
 
+def _wrote(calls: list[dict[str, Any]]) -> bool:
+    """Text was typed: every key can report ok while the words went nowhere (a field not in edit mode), so the
+    screen is looked at before saying it is done."""
+    return any(c.get("name") == "type_text" for c in calls)
+
+
 class _Amended(Exception):
     """The user went on with the sentence before anything was done: think again with all of it."""
 
@@ -317,7 +323,7 @@ class Brain:
             if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
                 continue
             # quick: the app may skip its screenshot when all goes well, the model will not look at it
-            quick = {"quick": True} if finish is not None else {}
+            quick = {"quick": True} if finish is not None and not _wrote(wire_calls) else {}
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
@@ -328,12 +334,15 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
-            if finish is not None and closing and _all_ok(results, wire_calls) and not answer.get("note") \
-                    and not self.more.get(task_id) and not self.notes:
+            if finish is not None and closing and _all_ok(results, wire_calls) and not _wrote(wire_calls) \
+                    and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 self._remember(text, closing)
                 send({"type": "done", "id": task_id, "text": closing})
                 return
             not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
+            if _all_ok(results, wire_calls) and _wrote(wire_calls):
+                not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
+                                   "in edit mode, often a double click) before saying it is done")
             if finish is not None and "_origin" not in finish:
                 turn.append({"role": "tool", "tool_call_id": finish["call_id"], "content": json.dumps(not_said)})
             acts: dict[str, list[dict[str, Any]]] = {}

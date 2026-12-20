@@ -143,6 +143,22 @@ def test_finish_after_a_failure_looks_again():
     assert told and '"said": false' in told[0]["content"]
 
 
+def test_typed_text_is_checked_on_screen_before_saying_it_is_done():
+    complete = model(NS(content="", tool_calls=[call(1, "click", {"label": "Titre"}), call(2, "type_text", {"text": "Talaria"}),
+                                                call(3, "finish", {"text": "Le titre est Talaria."})]),
+                     NS(content="Le titre est maintenant Talaria.", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Titre Talaria"}, sent.append,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}},
+                                                            {"call_id": "c2", "result": {"ok": True}}], "elements": ""})
+    actions = next(m for m in sent if m["type"] == "actions")
+    assert "quick" not in actions                      # the app takes its screenshot
+    assert len(complete.seen) == 2                     # and the model looks before saying it
+    told = [m for m in complete.seen[1] if m.get("role") == "tool" and m.get("tool_call_id") == "c3"]
+    assert told and "text was typed" in told[0]["content"]
+    assert sent[-1]["text"] == "Le titre est maintenant Talaria."
+
+
 def test_finish_alone_is_the_answer():
     complete = model(NS(content="", tool_calls=[call(1, "finish", {"text": "Salut !"})]))
     sent = []

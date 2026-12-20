@@ -654,14 +654,14 @@ function glass(canvas) {
   gl.enableVertexAttribArray(corner)
   gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0)
   // One colour channel per feather, so that each one can move by itself.
-  const art = Object.assign(document.createElement('canvas'), { width: 512, height: 512 })
+  const art = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 })
   const ink = art.getContext('2d')
-  ink.fillRect(0, 0, 512, 512)
+  ink.fillRect(0, 0, 1024, 1024)
   ink.globalCompositeOperation = 'lighter'
-  ink.setTransform(15.2, 0, 0, 15.2, 256 - 12.4 * 15.2, 256 - 12.6 * 15.2)
+  ink.setTransform(30.4, 0, 0, 30.4, 512 - 12.4 * 30.4, 512 - 12.6 * 30.4)
   WING.forEach((feather, index) => {
     ink.fillStyle = ['#f00', '#0f0', '#00f'][index]
-    for (const [alpha, blur] of [[0.85, 2.5], [0.18, 20]]) {
+    for (const [alpha, blur] of [[0.85, 0.9], [0.18, 40]]) {
       ink.globalAlpha = alpha
       ink.filter = `blur(${blur}px)`
       ink.fill(new Path2D(feather))

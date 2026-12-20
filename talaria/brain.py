@@ -67,7 +67,8 @@ e.g. "9*5*10*32=". Never click its keys one by one. Convert spoken numbers caref
 - Every turn costs the user seconds: send ALL the steps you can foresee in ONE turn, in order. After open_app, go on \
 in the same turn with the controls that app always has, targeted by `label` alone (the Mac waits for each to appear and \
 finds it by name; symbols and their names both work): open_app Notes, click label "Nouvelle note", type_text; \
-open_app Calendrier, click label "Semaine", click label "Suivant"; open_app Réglages Système, click label "Wi-Fi". \
+open_app Réglages Système, click label "Wi-Fi". Only a name you are sure that app shows, in the user's language: \
+when unsure, end the plan at open_app and look. \
 Look again only when the next step depends on what appears (a search result, a list you cannot know). \
 Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
 - To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say, \

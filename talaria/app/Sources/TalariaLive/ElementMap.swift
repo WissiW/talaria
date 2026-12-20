@@ -67,11 +67,20 @@ final class ElementMap {
 
     /// A control by name, read fresh, waiting up to `timeout` for it to appear (an app opening, a menu).
     func wait(for label: String, timeout: TimeInterval, cancelled: () -> Bool) -> ScreenControl? {
-        let deadline = Date().addingTimeInterval(timeout)
+        let started = Date()
+        let deadline = started.addingTimeInterval(timeout)
+        var previous: [String] = []
+        var unchanged = 0
         repeat {
             let found = ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled)
             if let best = ElementMap.best(label, in: found) { return best }
             if cancelled() { return nil }
+            // The window has stopped changing and the name is not in it: it will not come (a name the app does not
+            // use). The model looks at the screen now instead of waiting out the whole timeout.
+            let names = found.map { "\($0.role) \($0.label)" }
+            unchanged = !found.isEmpty && names == previous ? unchanged + 1 : 0
+            previous = names
+            if unchanged >= 3, Date().timeIntervalSince(started) >= 1.2 { return nil }
             usleep(120_000)
         } while Date() < deadline
         return nil

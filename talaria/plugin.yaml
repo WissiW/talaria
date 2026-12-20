@@ -48,6 +48,11 @@ config_schema:
     default: ""
     label: "Talaria colour"
     description: "The sphere's colour, on its page and in the capsule, as #rrggbb; empty: the theme's accent."
+  journal_one:
+    type: bool
+    default: false
+    label: "One long Talaria conversation"
+    description: "Every session goes on in the same Hermes conversation, \"Talaria\", instead of a new one each time."
   journal:
     type: bool
     default: true

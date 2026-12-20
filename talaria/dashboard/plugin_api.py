@@ -19,7 +19,7 @@ router = APIRouter()
 SOCKET = Path.home() / "Library" / "Application Support" / "Talaria" / "link" / "control.sock"
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
-                      "history", "conversation", "forget"})
+                      "history", "conversation", "forget", "install"})
 LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 
 
@@ -27,10 +27,49 @@ def installed() -> Optional[Path]:
     return next((path for path in APPS if path.exists()), None)
 
 
+INSTALL: dict[str, Any] = {"task": None, "error": ""}   # the app being built from the page, one build at a time
+
+
 def closed_state() -> dict[str, Any]:
     """What the page shows while the app is not running."""
+    task = INSTALL["task"]
     return {"running": False, "supported": sys.platform == "darwin", "installed": installed() is not None,
+            "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "mode": "idle", "phase": "idle", "items": []}
+
+
+async def install() -> dict[str, Any]:
+    """The page's "Install" button: builds the app from the plugin's sources (as `hermes talaria app --open`), in
+    the background; the page follows it through its state."""
+    if installed() is not None:
+        return {"ok": True, "state": closed_state()}
+    task = INSTALL["task"]
+    if task is None or task.done():
+        INSTALL["error"] = ""
+        INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, _build)
+    return {"ok": True, "state": closed_state()}
+
+
+def _build() -> None:
+    """Same as `hermes talaria app --open`: this file is loaded on its own by Hermes, so it runs the build script
+    itself rather than importing the plugin's commands."""
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    script = Path(__file__).resolve().parent.parent / "app" / "build.sh"
+    if sys.platform != "darwin" or not script.exists():
+        INSTALL["error"] = "unsupported"
+        return
+    try:
+        done = subprocess.run(["/bin/bash", str(script), str(APPS[0].parent), shutil.which("hermes") or ""],
+                              check=False, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        INSTALL["error"] = str(exc)[:300]
+        return
+    if done.returncode != 0:
+        tools = "xcrun" in done.stderr or "xcode-select" in done.stderr or "swiftc" in done.stderr
+        INSTALL["error"] = "no_tools" if tools else (done.stderr.strip()[-300:] or "build failed")
+        return
+    subprocess.run(["/usr/bin/open", "-g", str(APPS[0])], check=False)
 
 
 async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[str, Any]]:
@@ -79,6 +118,8 @@ async def state() -> dict[str, Any]:
 async def command(body: Command) -> dict[str, Any]:
     if body.cmd not in COMMANDS:
         raise HTTPException(400, "unknown command")
+    if body.cmd == "install":
+        return await install()
     request = {"cmd": body.cmd, "text": body.text, "which": body.which}
     answer = await ask(request)
     if answer is None:

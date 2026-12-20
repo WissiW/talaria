@@ -91,7 +91,8 @@ def setup_cli(subparser: Any) -> None:
     pick.add_argument("--provider", default="", help="Fournisseur Hermes du modèle qui regarde l'écran")
     pick.add_argument("--model", default="", help="Ce modèle")
     pick.add_argument("--effort", default="", help="L'effort de réflexion, avec les mots de Hermes : minimal, low, medium, high, ou default")
-    pick.add_argument("--journal", default="", choices=["", "on", "off"], help="Écrire les sessions dans Hermes")
+    pick.add_argument("--journal", default="", choices=["", "on", "one", "off"],
+                      help="Écrire les sessions dans Hermes : une discussion par session (on), toutes dans une seule (one)")
     pick.add_argument("--color", default="", help="#rrggbb, ou theme pour la couleur du thème")
     sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
@@ -125,6 +126,7 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
             "effort": str(setting("brain_effort", brain.DEFAULT_EFFORT) or brain.DEFAULT_EFFORT),
             "journal": bool(setting("journal", True)),
+            "journal_one": bool(setting("journal_one", False)),
             "color": str(setting("color", "") or ""),
             "approvals": approvals_mode(),
             "gemini_key": bool(live.resolve_api_key()[0])}
@@ -178,9 +180,12 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
         save("color", value)
         return {"ok": True, **choices(lambda key, default: value if key == "color" else setting(key, default))}
     if journal:
-        on = journal == "on"
+        on, one = journal != "off", journal == "one"
         save("journal", on)
-        return {"ok": True, **choices(lambda key, default: on if key == "journal" else setting(key, default))}
+        if on:
+            save("journal_one", one)
+        chosen = {"journal": on, **({"journal_one": one} if on else {})}
+        return {"ok": True, **choices(lambda key, default: chosen[key] if key in chosen else setting(key, default))}
     if not provider or not model:
         return {"ok": False, "error": "Il faut un fournisseur et un modèle."}
     if sees(provider, model) is False:
@@ -257,7 +262,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
     if command == "journal":
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
         try:
-            result = journal.sync(str(args.session)) if setting("journal", True) else {"ok": True, "written": 0, "off": True}
+            result = journal.sync(str(args.session), one=bool(setting("journal_one", False))) if setting("journal", True) else {"ok": True, "written": 0, "off": True}
         except Exception as exc:  # the app reads one JSON line, whatever happens
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         out(json.dumps(result, ensure_ascii=False))

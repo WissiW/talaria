@@ -8,13 +8,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let session = SessionController()
     private var link: ControlServer?
 
+    /// Opened again from the Finder or Spotlight: the same as ⌃ Space.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        session.toggle()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.shared.load()
         Language.export()
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = Wing.image(active: false)
-        item.button?.toolTip = "Talaria Live"
-        statusItem = item
+        // No icon anywhere (no Dock, no menu bar): the app is only there for macOS's access and the ⌃ Space shortcut;
+        // its page in Hermes does the rest. TALARIA_MENU_ICON=1 brings the old menu back, for debugging.
+        if ProcessInfo.processInfo.environment["TALARIA_MENU_ICON"] == "1" {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item.button?.image = Wing.image(active: false)
+            item.button?.toolTip = "Talaria Live"
+            statusItem = item
+        }
         session.onPhaseChange = { [weak self] phase in
             self?.statusItem?.button?.image = Wing.image(active: phase != .idle)
             self?.rebuildMenu()

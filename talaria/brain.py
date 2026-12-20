@@ -484,6 +484,15 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
     return start
 
 
+def thread(setting: Callable[[str, Any], Any]) -> str:
+    """With every session in one long conversation, its end: what was asked and answered just before."""
+    if not (setting("journal", True) and setting("journal_one", False)):
+        return ""
+    from . import journal  # noqa: PLC0415
+    end = journal.recent()
+    return f"\n\nPlus tôt, dans la discussion Talaria de Hermes :\n{end}" if end else ""
+
+
 def profile_memory() -> str:
     """What the Hermes agent of this profile knows about the user (its USER.md and MEMORY.md), read once per session."""
     try:
@@ -528,7 +537,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
                       extra_instructions=str(setting("live_instructions", "") or ""),
                       hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], run_tool=run_tool,
-                      memory=profile_memory() if dispatch else "")
+                      memory=(profile_memory() + thread(setting)) if dispatch else "")
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1

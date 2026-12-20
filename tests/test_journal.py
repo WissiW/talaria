@@ -11,6 +11,8 @@ class Fake:
     def create(self, sid, model):
         if sid not in self.sessions:
             self.sessions.append(sid)
+            return True
+        return False
 
     def set_title(self, sid, text):
         self.titles[sid] = text
@@ -74,3 +76,22 @@ def test_a_title_already_used_gets_a_number():
             raise TitleConflict(f"Title '{t}' is already in use")
         taken.add(t)
     assert set_unique_title(set_title, "Talaria : Ouvre Notes") == "Talaria : Ouvre Notes (3)"
+
+
+def test_one_long_conversation_gathers_every_session(tmp_path):
+    fake = Fake()
+    first = save(tmp_path, ITEMS, sid="1700000000001")
+    second = save(tmp_path, ITEMS, sid="1700000000002")
+    assert sync(first, one=True, folder=tmp_path, writer_factory=lambda: fake)["session_id"] == "talaria_main"
+    assert sync(second, one=True, folder=tmp_path, writer_factory=lambda: fake)["session_id"] == "talaria_main"
+    assert fake.sessions == ["talaria_main"] and fake.titles == {"talaria_main": "Talaria"}
+    assert [m[1] for m in fake.messages] == ["user", "assistant", "user", "assistant"]
+
+
+def test_choosing_one_conversation_keeps_the_journal_on():
+    from talaria import commands
+    saved = {}
+    out = commands.choose(lambda k, d: saved.get(k, d), saved.__setitem__, journal="one")
+    assert out["journal"] is True and out["journal_one"] is True
+    out = commands.choose(lambda k, d: saved.get(k, d), saved.__setitem__, journal="off")
+    assert out["journal"] is False and saved["journal_one"] is True   # kept for when it comes back on

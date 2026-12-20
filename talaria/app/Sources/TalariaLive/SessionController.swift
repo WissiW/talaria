@@ -481,7 +481,7 @@ final class SessionController {
         case "voice" where ["gpt-live", "gemini"].contains(value): arguments = ["--voice", value]
         case "brain" where parts.count == 2 && !parts[0].hasPrefix("-"): arguments = ["--provider=" + parts[0], "--model=" + parts[1]]
         case "effort" where ["default", "none", "minimal", "low", "medium", "high", "xhigh"].contains(value): arguments = ["--effort", value]
-        case "journal" where ["on", "off"].contains(value): arguments = ["--journal", value]
+        case "journal" where ["on", "one", "off"].contains(value): arguments = ["--journal", value]
         case "color" where value == "theme" || value.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil:
             arguments = ["--color", value]
         default: return
@@ -1159,7 +1159,7 @@ final class SessionController {
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
             talk.lock()
             brainInfo = message
-            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "color", "approvals"].contains($0.key) }
+            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals"].contains($0.key) }
             Activity.main { $0.brain = about }
             let offer = pendingOffer
             pendingOffer = nil

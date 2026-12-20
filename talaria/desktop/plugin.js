@@ -40,7 +40,7 @@ const LOCALES = {
     effort_none: "none",
     effort_xhigh: "very high",
     granted: "Granted",
-    journalRow: "Write each session into Hermes",
+    journalRow: "Write sessions into Hermes",
     journalSub: "One conversation per session, to read again or continue",
     microphoneWhy: "To hear you",
     mode_manual: "ask every time",
@@ -65,6 +65,19 @@ const LOCALES = {
     wayKeyTitle: "From any app",
     waysNote: "Talaria uses your Hermes agent's memory and tools, and hands it what takes longer.",
     waysTitle: "Two ways to call it",
+    journalOff: "No",
+    journalEach: "One per session",
+    journalOne: "Just one",
+    journalSubOne: "All in a row in the “Talaria” conversation, where you can also talk to your agent",
+    journalSubOff: "Nothing is kept in Hermes",
+    appMissing: "The Mac app still needs installing",
+    appMissingSub: "It gives Talaria macOS access and the ⌃ Space shortcut. It shows up nowhere.",
+    install: "Install",
+    installing: "Installing…",
+    installingSub: "One or two minutes: the app is built on your Mac.",
+    noTools: "Apple's developer tools are missing. Run this in a terminal, then try again:",
+    installFailed: "The installation did not finish.",
+    tagline: "Your Hermes agent acts while you talk to it, from any app.",
     voiceLabel: "Voice",
     brainLabel: "Model that sees and acts",
     noKey: "Gemini needs a Gemini key in Hermes.",
@@ -90,7 +103,6 @@ const LOCALES = {
     muted: 'Mic off', mutedSub: 'Talaria hears nothing. You can still type.', confirm: 'About to act', error: 'Something went wrong', micOn: 'Mic on', micOff: 'Mic off', guided: 'Slow cursor',
     ask: 'Type a request', send: 'Send',
     permissions: 'macOS permissions', permissionsSub: 'Talaria cannot work without all three.', screen: 'Screen Recording', accessibility: 'Accessibility', microphone: 'Microphone', allow: 'Allow',
-    notInstalled: 'The Mac app is not installed yet', notInstalledSub: 'Run this once in a terminal, then come back:',
     notMac: 'Not on this system yet', notMacSub: 'Talaria runs on macOS today. Windows and Linux are planned.',
     unreachable: 'Hermes cannot reach Talaria', unreachableSub: 'Check that the Talaria plugin is on in Capabilities → Plugins, then try again.', retry: 'Try again', failed: 'Talaria did not answer. Try again.'
   },
@@ -125,7 +137,7 @@ const LOCALES = {
     effort_none: "aucun",
     effort_xhigh: "très élevé",
     granted: "Accordé",
-    journalRow: "Écrire chaque session dans Hermes",
+    journalRow: "Écrire les sessions dans Hermes",
     journalSub: "Une discussion par session, à relire ou à continuer",
     microphoneWhy: "Pour t'entendre",
     mode_manual: "demander à chaque fois",
@@ -150,6 +162,19 @@ const LOCALES = {
     wayKeyTitle: "Depuis n'importe quelle app",
     waysNote: "Talaria utilise la mémoire et les outils de ton agent Hermes, et lui confie ce qui demande plus de temps.",
     waysTitle: "Deux façons de l'appeler",
+    journalOff: "Non",
+    journalEach: "Une par session",
+    journalOne: "Une seule",
+    journalSubOne: "Toutes à la suite dans la discussion « Talaria », où tu peux aussi parler à ton agent",
+    journalSubOff: "Rien n'est gardé dans Hermes",
+    appMissing: "Il reste à installer l'app Mac",
+    appMissingSub: "Elle donne à Talaria les accès de macOS et le raccourci ⌃ Espace. Elle ne s'affiche nulle part.",
+    install: "Installer",
+    installing: "Installation…",
+    installingSub: "Une à deux minutes : l'app est construite sur ton Mac.",
+    noTools: "Il manque les outils de développement d'Apple. Lance ceci dans un terminal, puis réessaie :",
+    installFailed: "L'installation n'a pas abouti.",
+    tagline: "Ton agent Hermes agit pendant que tu lui parles, depuis n'importe quelle app.",
     voiceLabel: "Voix",
     brainLabel: "Modèle qui voit et agit",
     noKey: "Gemini demande une clé Gemini dans Hermes.",
@@ -175,7 +200,6 @@ const LOCALES = {
     muted: 'Micro coupé', mutedSub: "Talaria n'entend rien. Tu peux encore écrire.", confirm: "Sur le point d'agir", error: "Quelque chose n'a pas marché", micOn: 'Micro ouvert', micOff: 'Micro coupé', guided: 'Curseur lent',
     ask: 'Écris une demande', send: 'Envoyer',
     permissions: 'Autorisations macOS', permissionsSub: 'Talaria a besoin des trois pour fonctionner.', screen: "Enregistrement de l'écran", accessibility: 'Accessibilité', microphone: 'Micro', allow: 'Autoriser',
-    notInstalled: "L'app Mac n'est pas encore installée", notInstalledSub: 'Lance ceci une fois dans un terminal, puis reviens :',
     notMac: 'Pas encore sur ce système', notMacSub: "Talaria marche aujourd'hui sur macOS. Windows et Linux sont prévus.",
     unreachable: 'Hermes ne joint pas Talaria', unreachableSub: 'Vérifie que le plugin Talaria est activé dans Capacités → Plugins, puis réessaie.', retry: 'Réessayer', failed: "Talaria n'a pas répondu. Réessaie."
   },
@@ -210,7 +234,7 @@ const LOCALES = {
     effort_none: "ninguno",
     effort_xhigh: "muy alto",
     granted: "Concedido",
-    journalRow: "Escribir cada sesión en Hermes",
+    journalRow: "Escribir las sesiones en Hermes",
     journalSub: "Una conversación por sesión, para releer o continuar",
     microphoneWhy: "Para oírte",
     mode_manual: "preguntar siempre",
@@ -235,6 +259,19 @@ const LOCALES = {
     wayKeyTitle: "Desde cualquier app",
     waysNote: "Talaria usa la memoria y las herramientas de tu agente Hermes, y le confía lo que lleva más tiempo.",
     waysTitle: "Dos formas de llamarla",
+    journalOff: "No",
+    journalEach: "Una por sesión",
+    journalOne: "Solo una",
+    journalSubOne: "Todas seguidas en la conversación «Talaria», donde también puedes hablar con tu agente",
+    journalSubOff: "No se guarda nada en Hermes",
+    appMissing: "Falta instalar la app para Mac",
+    appMissingSub: "Da a Talaria los accesos de macOS y el atajo ⌃ Espacio. No aparece en ningún sitio.",
+    install: "Instalar",
+    installing: "Instalando…",
+    installingSub: "Uno o dos minutos: la app se construye en tu Mac.",
+    noTools: "Faltan las herramientas de desarrollo de Apple. Ejecuta esto en un terminal y vuelve a intentarlo:",
+    installFailed: "La instalación no ha terminado.",
+    tagline: "Tu agente Hermes actúa mientras le hablas, desde cualquier app.",
     voiceLabel: "Voz",
     brainLabel: "Modelo que ve y actúa",
     noKey: "Gemini necesita una clave de Gemini en Hermes.",
@@ -272,8 +309,6 @@ const LOCALES = {
     accessibility: "Accesibilidad",
     microphone: "Micrófono",
     allow: "Permitir",
-    notInstalled: "La app para Mac aún no está instalada",
-    notInstalledSub: "Ejecuta esto una vez en un terminal y vuelve:",
     notMac: "Aún no en este sistema",
     notMacSub: "Talaria funciona hoy en macOS. Windows y Linux están previstos.",
     unreachable: "Hermes no puede contactar con Talaria",
@@ -323,7 +358,7 @@ const LOCALES = {
     effort_none: "keiner",
     effort_xhigh: "sehr hoch",
     granted: "Erteilt",
-    journalRow: "Jede Sitzung in Hermes schreiben",
+    journalRow: "Sitzungen in Hermes schreiben",
     journalSub: "Ein Gespräch pro Sitzung, zum Nachlesen oder Weiterführen",
     microphoneWhy: "Um dich zu hören",
     mode_manual: "jedes Mal fragen",
@@ -348,6 +383,19 @@ const LOCALES = {
     wayKeyTitle: "Aus jeder App",
     waysNote: "Talaria nutzt das Gedächtnis und die Werkzeuge deines Hermes-Agenten und gibt ihm ab, was länger dauert.",
     waysTitle: "Zwei Wege, sie zu rufen",
+    journalOff: "Nein",
+    journalEach: "Eine pro Sitzung",
+    journalOne: "Nur eine",
+    journalSubOne: "Alle nacheinander im Gespräch „Talaria“, wo du auch mit deinem Agenten sprechen kannst",
+    journalSubOff: "In Hermes wird nichts gespeichert",
+    appMissing: "Die Mac-App muss noch installiert werden",
+    appMissingSub: "Sie gibt Talaria die macOS-Zugriffe und das Kürzel ⌃ Leertaste. Sie erscheint nirgends.",
+    install: "Installieren",
+    installing: "Installation…",
+    installingSub: "Ein bis zwei Minuten: Die App wird auf deinem Mac gebaut.",
+    noTools: "Die Entwicklerwerkzeuge von Apple fehlen. Führe dies im Terminal aus und versuche es erneut:",
+    installFailed: "Die Installation wurde nicht abgeschlossen.",
+    tagline: "Dein Hermes-Agent handelt, während du mit ihm sprichst, aus jeder App.",
     voiceLabel: "Stimme",
     brainLabel: "Modell, das sieht und handelt",
     noKey: "Gemini braucht einen Gemini-Schlüssel in Hermes.",
@@ -385,8 +433,6 @@ const LOCALES = {
     accessibility: "Bedienungshilfen",
     microphone: "Mikrofon",
     allow: "Erlauben",
-    notInstalled: "Die Mac-App ist noch nicht installiert",
-    notInstalledSub: "Führe dies einmal im Terminal aus und komm dann zurück:",
     notMac: "Noch nicht auf diesem System",
     notMacSub: "Talaria läuft heute auf macOS. Windows und Linux sind geplant.",
     unreachable: "Hermes erreicht Talaria nicht",
@@ -486,6 +532,7 @@ const CSS = `
 .tal-end{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-top:.8rem;border-top:1px solid var(--tal-line);font-size:.84rem;color:var(--tal-faint)}.tal-end a{display:inline-flex;align-items:center;gap:.4rem;color:var(--tal-mute);text-decoration:none}.tal-end a:hover{color:var(--tal-ink)}
 @container (max-width:34rem){.tal-ways{grid-template-columns:minmax(0,1fr)}.tal-row{flex-wrap:wrap}}
 @media (prefers-reduced-motion:reduce){.tal .tal-sw,.tal .tal-sw::after{transition:none}}
+.tal-seg{display:inline-flex;flex:none;padding:.15rem;border-radius:.6rem;background:var(--tal-wash)}.tal .tal-seg button{height:1.85rem;padding:0 .7rem;border-radius:.45rem;font-size:.82rem;color:var(--tal-mute);white-space:nowrap}.tal .tal-seg button[aria-checked=true]{background:var(--ui-bg-elevated,var(--ui-bg-chrome));color:var(--tal-ink);box-shadow:0 1px 2px rgb(0 0 0/.18)}.tal .tal-seg button:hover:not([aria-checked=true]){color:var(--tal-ink)}
 `
 
 const $state = atom(null) // the app's last state; null until the first answer
@@ -931,7 +978,7 @@ function Home({ state, t, open }) {
       jsx('h1', { children: 'Talaria' }),
       state.mode === 'error' && state.status
         ? jsx('p', { className: 'tal-soft tal-bad', role: 'alert', children: state.status })
-        : jsx('p', { className: 'tal-soft', children: missing.length ? t('permissionsSub') : t('c1a') }),
+        : jsx('p', { className: 'tal-soft', children: missing.length ? t('permissionsSub') : t('tagline') }),
       missing.length
         ? jsx('div', {
             className: 'tal-perms',
@@ -1012,7 +1059,10 @@ function Foot({ state, t, open }) {
         style: { '--sw': value || 'var(--ui-accent)' }, 'data-theme': value ? undefined : '',
         onClick: () => void choose('color', value || 'theme', { color: value })
       }, id)) }) }),
-      jsx(Switch, { title: t('journalRow'), sub: t('journalSub'), on: now.journal !== false, disabled: busy, onClick: () => void choose('journal', now.journal === false ? 'on' : 'off', { journal: now.journal === false }) }),
+      jsx(Row, { title: t('journalRow'), sub: t(now.journal === false ? 'journalSubOff' : now.journal_one ? 'journalSubOne' : 'journalSub'), children: jsx('div', { className: 'tal-seg', role: 'radiogroup', 'aria-label': t('journalRow'), children: [['off', t('journalOff')], ['on', t('journalEach')], ['one', t('journalOne')]].map(([id, label]) => {
+        const current = now.journal === false ? 'off' : now.journal_one ? 'one' : 'on'
+        return jsx('button', { type: 'button', role: 'radio', 'aria-checked': current === id, disabled: busy, onClick: () => current !== id && void choose('journal', id, { journal: id !== 'off', ...(id !== 'off' ? { journal_one: id === 'one' } : {}) }), children: label }, id)
+      }) }) }),
       jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })
@@ -1089,7 +1139,14 @@ function Page() {
   let notice = null
   if (down) notice = jsx(Notice, { title: t('unreachable'), text: t('unreachableSub'), children: jsxs(Fragment, { children: [jsx('button', { type: 'button', className: 'tal-go', onClick: refresh, children: t('retry') }), jsx('p', { className: 'tal-hint', children: [host.state?.profile?.get?.(), down].filter(Boolean).join(' : ') })] }) })
   else if (state && !state.running && state.supported === false) notice = jsx(Notice, { title: t('notMac'), text: t('notMacSub') })
-  else if (state && !state.running && state.installed === false) notice = jsx(Notice, { title: t('notInstalled'), text: t('notInstalledSub'), children: jsx('code', { children: 'hermes talaria app --open' }) })
+  else if (state && !state.running && (state.installed === false || state.installing)) notice = jsx(Notice, {
+    title: state.installing ? t('installing') : t('appMissing'),
+    text: state.installing ? t('installingSub') : state.install_error ? (state.install_error === 'no_tools' ? t('noTools') : t('installFailed')) : t('appMissingSub'),
+    children: state.installing ? null : jsxs(Fragment, { children: [
+      jsx('button', { className: 'tal-go', type: 'button', onClick: () => void command('install'), children: state.install_error ? t('retry') : t('install') }),
+      state.install_error === 'no_tools' ? jsx('code', { className: 'tal-hint', children: 'xcode-select --install' }) : state.install_error ? jsx('p', { className: 'tal-hint', children: state.install_error }) : null
+    ] })
+  })
   let body = null
   if (state || notice)
     body = jsxs(Fragment, {

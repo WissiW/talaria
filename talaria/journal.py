@@ -80,10 +80,12 @@ class HermesWriter(Writer):
         from persistence_assembly import open_persistence, profile_scope  # noqa: PLC0415 - documented storage entry
         self._store = open_persistence(profile_scope())
 
-    def create(self, session_id: str, model: str) -> None:
+    def create(self, session_id: str, model: str) -> bool:
         from persistence.conversation.sessions import NewSession  # noqa: PLC0415
-        if self._store.sessions.get(session_id) is None:
-            self._store.sessions.create(NewSession(session_id=session_id, source="talaria", model=model or None))
+        if self._store.sessions.get(session_id) is not None:
+            return False
+        self._store.sessions.create(NewSession(session_id=session_id, source="talaria", model=model or None))
+        return True
 
     def set_title(self, session_id: str, text: str) -> None:
         set_unique_title(lambda t: self._store.sessions.set_title(session_id, t), text)
@@ -96,7 +98,28 @@ class HermesWriter(Writer):
         self._store.close()
 
 
-def sync(which: str, *, folder: Path = HISTORY, writer_factory: Callable[[], Writer] = HermesWriter) -> dict[str, Any]:
+MAIN = "talaria_main"   # "one long conversation": every session goes on in it, and the agent can be talked to there
+
+
+def recent(limit: int = 8, chars: int = 4000) -> str:
+    """The end of the long Talaria conversation, for the brain to pick up the thread (the agent's own replies there
+    included). Empty if there is none."""
+    try:
+        from persistence_assembly import open_persistence, profile_scope  # noqa: PLC0415
+        from persistence.conversation.messages import TranscriptRead  # noqa: PLC0415
+        with open_persistence(profile_scope()) as store:
+            if store.sessions.get(MAIN) is None:
+                return ""
+            rows = store.messages.read_transcript(MAIN, TranscriptRead(limit=limit, latest=True))
+    except Exception:
+        return ""
+    lines = [f"- {'Toi' if r.role == 'user' else 'Talaria'} : {r.content}" for r in rows
+             if r.role in ("user", "assistant") and isinstance(r.content, str) and r.content.strip()]
+    return "\n".join(lines)[-chars:]
+
+
+def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
+         writer_factory: Callable[[], Writer] = HermesWriter) -> dict[str, Any]:
     """Copies the requests of session `which` not written yet. The app runs it when Talaria falls quiet (nothing
     being done or said), so every request in the file is finished."""
     if not re.fullmatch(r"\d{1,20}", which or ""):
@@ -115,11 +138,14 @@ def sync(which: str, *, folder: Path = HISTORY, writer_factory: Callable[[], Wri
     fresh = [t for t in turns(session.get("items") or []) if t["you"] and t["turn"] > written]
     if not fresh:
         return {"ok": True, "written": 0, "session_id": done.get("session_id")}
-    session_id = done.get("session_id") or f"talaria_{which}"
+    session_id = done.get("session_id") or (MAIN if one else f"talaria_{which}")
     writer = writer_factory()
     try:
-        writer.create(session_id, str(session.get("brain") or ""))
-        if not written:
+        created = writer.create(session_id, str(session.get("brain") or ""))
+        if session_id == MAIN:
+            if created:
+                writer.set_title(session_id, "Talaria")
+        elif not written:
             writer.set_title(session_id, title(" ".join(fresh[0]["you"])))
         for turn in fresh:
             at = (turn["at"] or 0) / 1000 or None

@@ -11,7 +11,7 @@
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2B-111">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-111?logo=linux">
   <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-5f8df0">
-  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-lightgrey">
+  <img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-lightgrey">
 </p>
 
 Talaria gives your [Hermes](https://github.com/NousResearch/hermes-agent) agent hands on your computer, driven by
@@ -155,4 +155,8 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 
 ## License
 
-MIT, © 2026 Otsoa Dubief.
+Copyright © 2026 Otsoa Dubief.
+
+Talaria is free software under the [GNU Affero General Public License v3.0](LICENSE): use it, study it, change it and
+share it. If you ship a modified Talaria, or run one for others over a network, you must offer its source code under
+the same license.

@@ -10,7 +10,7 @@ description: >-
   app, a live-control mode, a guided "show me" mode and safety rails (banking and password apps blocked,
   sends/payments/deletions confirmed). Adds only: it changes none of Hermes's own settings or behaviour.
 author: Otsoa Dubief
-license: MIT
+license: AGPL-3.0-only
 tags: [computer-use, voice, desktop, macos, windows, linux, automation]
 provides_tools:
   - talaria_batch

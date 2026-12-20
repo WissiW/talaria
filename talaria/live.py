@@ -105,7 +105,7 @@ def function_declarations() -> list[dict[str, Any]]:
         _decl("clear_drawings", "Remove everything drawn on the screen.", {}, []),
         _decl("show_text", "Show a short caption on the screen (steps, a number, a reminder).",
               {"text": {"type": "STRING"}}, ["text"]),
-        _decl("open_app", "Open or bring to front a Mac app by name, e.g. \"Notes\" (approximate names work).",
+        _decl("open_app", "Open or bring to front a Mac app by name (approximate names work).",
               {"name": {"type": "STRING"}}, ["name"]),
         _decl("open_url", "Open a web address in the default browser (a web app, a site).",
               {"url": {"type": "STRING"}}, ["url"]),
@@ -132,8 +132,8 @@ How to work:
 app, then click its buttons by label, then type): the Mac runs them in order, waiting for each control to appear. \
 Look at the next frame only when what to do next depends on what appears. Never guess what a screen looks like.
 - Give both `element` and `label` every time: the Mac checks one against the other.
-- Calculations: open_app Calculette, then ONE type_text with the whole expression in digits, e.g. "9*5*10*32=". \
-Never press its keys one by one. Read the result in the list of controls; never work it out yourself.
+- Text, numbers or an expression to enter: ONE type_text with all of it, never key by key nor button by button. \
+A result shown on screen is read from the list of controls, never worked out yourself.
 - Tool results carry `controls`, the fresh numbered list: it replaces the earlier one. Never say something is done \
 before its result says so.
 - A short reaction (« ouais », « top », « ok ») is not a request: do nothing and stay silent.

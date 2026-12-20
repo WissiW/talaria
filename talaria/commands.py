@@ -239,7 +239,7 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
 
 
 def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[str]], int]] = None,
-              out: Callable[[str], None] = print) -> int:
+              out: Callable[[str], None] = print, pause: Callable[[float], None] = time.sleep) -> int:
     script = APP_DIR / "build.sh"
     if not script.exists():
         out(tr("Sources de l'app introuvables dans le plugin.", "The app's sources are missing from the plugin."))
@@ -253,7 +253,18 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         out(tr("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : ",
                "The build failed. Details are just above; without Apple's developer tools: ") + "xcode-select --install")
         return code
-    if open_after:
+    # An app left open keeps running the old version (and its brain) until it quits: an update would not show.
+    # Quit it cleanly and open the new one.
+    running = ["/usr/bin/pgrep", "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+    was_open = run(running) == 0
+    if was_open:
+        run(["/usr/bin/osascript", "-e", 'tell application id "app.talaria.live" to quit'])
+        for _ in range(20):
+            if run(running) != 0:
+                break
+            pause(0.5)
+        out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version."))
+    if open_after or was_open:
         run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")])
     return 0
 

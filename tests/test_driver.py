@@ -302,3 +302,29 @@ def test_a_wait_on_a_window_that_never_changes_lasts_its_time():
     d = driver(Hands())
     out = d.run([{"call_id": "w", "name": "wait", "args": {"seconds": 2}}], lambda: False)
     assert out[0]["result"]["waited"] >= 2
+
+
+def test_an_update_restarts_the_open_app(tmp_path, monkeypatch):
+    from talaria import commands
+    calls = []
+    state = {"open": True}
+
+    def run(argv):
+        calls.append(argv[0])
+        if argv[0] == "/usr/bin/pgrep":
+            return 0 if state["open"] else 1
+        if argv[0] == "/usr/bin/osascript":
+            state["open"] = False
+        return 0
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    assert commands.build_app(str(tmp_path), open_after=False, runner=run, out=lambda s: None, pause=lambda s: None) == 0
+    assert "/usr/bin/osascript" in calls and calls[-1] == "/usr/bin/open"
+
+
+def test_an_install_leaves_a_closed_app_closed(tmp_path, monkeypatch):
+    from talaria import commands
+    calls = []
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    commands.build_app(str(tmp_path), open_after=False, runner=lambda a: calls.append(a[0]) or (1 if a[0] == "/usr/bin/pgrep" else 0),
+                       out=lambda s: None, pause=lambda s: None)
+    assert "/usr/bin/open" not in calls and "/usr/bin/osascript" not in calls

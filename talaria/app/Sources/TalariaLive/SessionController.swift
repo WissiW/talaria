@@ -1551,7 +1551,12 @@ final class SessionController {
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let what):
-            if !countdown(what, generation: started) {
+            // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
+            // (password apps, bank and tax sites, card numbers) hold whatever the mode.
+            talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
+            if approvals == "off" {
+                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
+            } else if !countdown(what, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             }
         case .allow:

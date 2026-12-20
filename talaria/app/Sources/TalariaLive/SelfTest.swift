@@ -286,6 +286,10 @@ enum SelfTest {
         check("Les façons d'écrire une touche mènent à la même", Set(spelled) == ["down"]
               && Actuator.keyName("PgDn") == "pagedown" && Actuator.clickFlags("cmd+shift").1 == nil
               && Actuator.clickFlags("souris").1 != nil, spelled.joined(separator: ", "))
+        let glides = [0, 40, 150, 450, 2000].map { Actuator.glideSeconds(distance: CGFloat($0), full: 0.35) }
+        check("Le curseur va vite de près, prend son temps de loin", glides[0] == 0 && glides[1] < 0.2
+              && zip(glides, glides.dropFirst()).allSatisfy { $0 <= $1 } && abs(glides[4] - 0.35) < 0.001,
+              glides.map { String(format: "%.2f", $0) }.joined(separator: " / ") + " s")
         let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
         let azerty = codes.first(where: { $0.key == "a" })?.code == 12
         check("Disposition", codes.allSatisfy { $0.code != nil },

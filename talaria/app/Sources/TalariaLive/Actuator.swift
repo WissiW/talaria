@@ -23,16 +23,30 @@ final class Actuator {
         event.post(tap: .cghidEventTap)
     }
 
+    /// How long the glide takes: like a hand (Fitts), a short way is quick, a long one takes the whole
+    /// `cursorSeconds` (35 % of it next door, 75 % across a toolbar, all of it beyond ~450 points).
+    static func glideSeconds(distance: CGFloat, full: Double) -> Double {
+        guard distance > 2 else { return 0 }
+        return full * min(1, 0.35 + 0.2 * log2(1 + Double(distance) / 50))
+    }
+
+    /// Seconds until a click at `point` lands: the glide there, and the hand's rest when it travels.
+    func glide(to point: CGPoint) -> Double {
+        let distance = hypot(point.x - position().x, point.y - position().y)
+        return Actuator.glideSeconds(distance: distance, full: cursorSeconds) + (distance > 2 ? 0.08 : 0)
+    }
+
     func move(to target: CGPoint) {
         let start = position()
-        let steps = max(1, Int(cursorSeconds * 90))
+        let seconds = Actuator.glideSeconds(distance: hypot(target.x - start.x, target.y - start.y), full: cursorSeconds)
+        let steps = max(1, Int(seconds * 90))
         for step in 1...steps {
             let t = Double(step) / Double(steps)
             let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
             let point = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
             post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
             onCursor?(point)
-            usleep(useconds_t(max(1_000, cursorSeconds / Double(steps) * 1_000_000)))
+            usleep(useconds_t(max(1_000, seconds / Double(steps) * 1_000_000)))
         }
     }
 

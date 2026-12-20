@@ -40,6 +40,10 @@ HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots a
 MAX_TOKENS = 600
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
+# Hermes's own reasoning-effort words (its model picker sets them); "" leaves the model's default.
+EFFORTS = {"": "", "none": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh",
+           "fast": "minimal", "balanced": "low", "thorough": "medium"}   # the last three: Talaria's first words
+DEFAULT_EFFORT = "low"   # benchmark of 2026-12-20 on gpt-6-luna: minimal loops on the calendar (33-44 s), low 11 s, medium 16 s
 
 BRAIN_RULES = """You are the backend of a live voice session on the user's Mac. The voice model hands you the \
 user's request; you act with the tools and finally answer in one short sentence that the voice says aloud (in \
@@ -85,6 +89,9 @@ Hermes tools, for what is not on the screen:
 - Anything current or that you do not know for sure (weather, news, prices, opening hours, a fact to check): call \
 web_search first, never answer it from memory; web_extract reads a page it found.
 - « Retiens que… », « souviens-toi… »: save it with memory. What you already know about the user is below.
+- Anything that needs the user's own skills, files, mail, documents or connectors, or minutes of work (write a \
+report, sort an inbox, prepare a file): call ask_agent once with the whole request and every detail. Their Hermes \
+agent does it in the background and Talaria tells the user when it is done; say in a few words that it is on it.
 
 """
 
@@ -298,10 +305,26 @@ CLIENT_MAX_AGE_S = 600.0   # re-resolve Hermes's client (and its credential) aft
 
 
 def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float = 45.0,
-                    resolve: Optional[Callable[..., Any]] = None) -> Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any]:
+                    resolve: Optional[Callable[..., Any]] = None,
+                    effort: str = "") -> Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any]:
     """A completion function on Hermes's own provider client (credentials resolved and kept by Hermes).
-    Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal."""
-    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0}
+    Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal.
+    `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
+    without."""
+    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, "")}
+
+    def extra() -> dict[str, Any]:
+        return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
+
+    def create(made: Any, name: str, **kwargs: Any) -> Any:
+        try:
+            return made.chat.completions.create(model=name, **kwargs, **extra())
+        except Exception as exc:
+            status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+            if status == 400 and state["effort"] and "reason" in str(exc).lower():
+                state["effort"] = ""  # this model takes no reasoning effort: never send it again
+                return made.chat.completions.create(model=name, **kwargs)
+            raise
 
     def client(fresh: bool = False) -> tuple[Any, str]:
         if fresh or state["client"] is None or time.monotonic() - state["at"] > CLIENT_MAX_AGE_S:
@@ -327,8 +350,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         for attempt in (0, 1):
             made, name = client(fresh=attempt == 1)
             try:
-                response = made.chat.completions.create(model=name, messages=messages, tools=tools,
-                                                        tool_choice="auto", max_tokens=MAX_TOKENS, timeout=timeout)
+                response = create(made, name, messages=messages, tools=tools,
+                                  tool_choice="auto", max_tokens=MAX_TOKENS, timeout=timeout)
                 return response.choices[0].message
             except Exception as exc:
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
@@ -341,15 +364,15 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete."""
         made, name = client()
         try:
-            chunks = made.chat.completions.create(model=name, messages=messages, tools=tools, tool_choice="auto",
-                                                  max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+            chunks = create(made, name, messages=messages, tools=tools, tool_choice="auto",
+                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             if status not in (401, 403):
                 raise
             made, name = client(fresh=True)
-            chunks = made.chat.completions.create(model=name, messages=messages, tools=tools, tool_choice="auto",
-                                                  max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+            chunks = create(made, name, messages=messages, tools=tools, tool_choice="auto",
+                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
         yield from _stream_calls(chunks)
 
     complete.warm = warm  # type: ignore[attr-defined]
@@ -410,6 +433,57 @@ def hermes_tool_schemas(names: tuple[str, ...] = HERMES_TOOLS) -> list[dict[str,
     return [t for t in found if t.get("function", {}).get("name") in names]
 
 
+ASK_AGENT = {"type": "function", "function": {
+    "name": "ask_agent",
+    "description": "Hand a request to the user's full Hermes agent (their skills, files, mail, connectors, long jobs). "
+                   "It runs in the background; its answer is told to the user when it is ready.",
+    "parameters": {"type": "object", "properties": {
+        "task": {"type": "string", "description": "The whole request, with every detail the agent needs."}},
+        "required": ["task"]}}}
+AGENT_TIMEOUT_S = 900
+
+
+def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callable[..., Any]] = None,
+                 hermes: str = "hermes") -> Callable[[str], dict[str, Any]]:
+    """`ask_agent`: starts `hermes chat -q` (the profile's own agent, its model and settings) in the background and
+    returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it."""
+    import subprocess  # noqa: PLC0415
+
+    # stdin closed: the brain's own stdin is the app's channel, a child must never read from it.
+    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=AGENT_TIMEOUT_S,
+                                              stdin=subprocess.DEVNULL))
+
+    busy: list[str] = []   # the task under way: one at a time, so a word misheard never starts it twice
+
+    def work(task: str) -> None:
+        try:
+            # Default source: the conversation shows in Hermes like any other (the gateway refuses unknown sources).
+            done = run([hermes, "chat", "-q", task, "-Q"])
+            lines = [l for l in (done.stdout or "").strip().splitlines() if not l.startswith("session_id:")]
+            answer = "\n".join(lines).strip()
+            if done.returncode != 0 or not answer:
+                raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "pas de réponse")
+            send({"type": "announce", "text": answer[:1200], "task": task[:300]})
+        except Exception as exc:
+            send({"type": "announce", "failed": True, "task": task[:300],
+                  "text": f"Ton agent n'a pas pu finir : {live_rtc._scrub(exc)}"})
+        finally:
+            busy.clear()
+
+    def start(task: str) -> dict[str, Any]:
+        task = (task or "").strip()
+        if not task:
+            return {"ok": False, "error": "task is empty"}
+        if busy:
+            return {"ok": False, "error": "already_running", "running": busy[0][:300],
+                    "note": "The agent is still on this task; its answer will be told. Do not ask it again."}
+        busy.append(task)
+        threading.Thread(target=work, args=(task,), daemon=True).start()
+        return {"ok": True, "started": True, "note": "The agent works in the background; its answer will be told."}
+
+    return start
+
+
 def profile_memory() -> str:
     """What the Hermes agent of this profile knows about the user (its USER.md and MEMORY.md), read once per session."""
     try:
@@ -444,9 +518,16 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     model = str(setting("brain_model", DEFAULT_MODEL) or DEFAULT_MODEL)
     provider = str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
     try:
-        brain = Brain(complete or hermes_complete(model, provider),
+        effort = str(setting("brain_effort", DEFAULT_EFFORT) or DEFAULT_EFFORT)
+        run_tool = None
+        if dispatch:
+            to_agent = agent_runner(send)
+
+            def run_tool(name: str, args: dict[str, Any]) -> Any:
+                return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
+        brain = Brain(complete or hermes_complete(model, provider, effort=effort),
                       extra_instructions=str(setting("live_instructions", "") or ""),
-                      hermes_tools=hermes_tool_schemas() if dispatch else [], run_tool=dispatch,
+                      hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], run_tool=run_tool,
                       memory=profile_memory() if dispatch else "")
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})

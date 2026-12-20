@@ -10,7 +10,6 @@ const PATH = '/talaria'
 
 const LOCALES = {
   en: {
-    help: "Settings and help",
     waiting: "I'm listening",
     onIt: "I'm on it",
     steps: "See my {n} steps",
@@ -19,55 +18,71 @@ const LOCALES = {
     stepFailed: "did not work",
     inSeconds: "in {n} s, or Esc",
     orType: "Or type",
-    orKey: "or ⌃ Space, from any app",
-    again: "See the last conversation again",
-    never: "What it never sees",
-    moreSettings: "More settings",
     guidedSub: "To follow its moves by eye. It works more slowly.",
-    return: "Back",
-    tabHistory: "History",
+    accessTitle: "macOS access",
+    accessibilityWhy: "To click and type",
+    approvalsNow: "Now: {m}",
+    brainSub: "Thinking effort: {e}",
+    changeInHermes: "Change in Hermes",
+    colorRow: "Colour",
+    colorSub: "The sphere, here and in the capsule",
+    color_blue: "Blue",
+    color_green: "Green",
+    color_pink: "Pink",
+    color_theme: "The theme's",
+    color_violet: "Violet",
+    editLists: "Edit the lists",
+    effort_default: "the model's own",
+    effort_high: "high",
+    effort_low: "low",
+    effort_medium: "medium",
+    effort_minimal: "minimal",
+    effort_none: "none",
+    effort_xhigh: "very high",
+    granted: "Granted",
+    journalRow: "Write each session into Hermes",
+    journalSub: "One conversation per session, to read again or continue",
+    microphoneWhy: "To hear you",
+    mode_manual: "ask every time",
+    mode_off: "off",
+    mode_smart: "smart",
+    n1: "Open a password manager",
+    n2: "Go to your bank or tax website",
+    n3: "Type a card number or an IBAN",
+    neverTitle: "Never, even in yolo",
+    safetyFollows: "Follows Hermes's approvals",
+    safetyTitle: "Safety",
+    screenWhy: "To see what's on screen",
+    settingsTitle: "Settings",
+    source: "Source code on GitHub",
+    spaceKey: "Space",
+    toCall: "to call it",
+    tryNow: "Try it now",
+    voiceSub: "The one that listens and answers",
+    wayChatText: "Ask your agent to act on the screen: Talaria does the moves, the answer stays in the conversation.",
+    wayChatTitle: "In a Hermes conversation",
+    wayKeyText: "⌃ Space, then talk. The capsule stays on screen until you say “stop” or press again.",
+    wayKeyTitle: "From any app",
+    waysNote: "Talaria uses your Hermes agent's memory and tools, and hands it what takes longer.",
+    waysTitle: "Two ways to call it",
     voiceLabel: "Voice",
     brainLabel: "Model that sees and acts",
     noKey: "Gemini needs a Gemini key in Hermes.",
     pick: "Choose a model",
     choosing: "Saving…",
-    historyEmpty: "Your conversations with Talaria will be kept here.",
-    historyPick: "Choose a conversation to read it again.",
-    historyOff: "Update the Talaria app to keep a history.",
-    forget: "Delete",
-    forgetAll: "Delete all",
-    forgetAllTitle: "Delete the whole history?",
-    forgetAllText: "The conversations kept on this computer are deleted for good.",
-    today: "Today",
-    yesterday: "Yesterday",
-    p3: "Your conversations and a log stay on this computer. You can delete the conversations in History. The text Talaria types is in neither.",
     _lang: "en",
-    askTitle: "What you can ask",
-    c1: "Do it for you",
     c1a: "“Open Notes and write a shopping list.”",
     c1b: "“Scroll down and click the second link.”",
-    c2: "Show you how",
     c2b: "“How do I share this file?”",
-    c3: "Explain the screen",
     c3b: "“Sum up this page for me.”",
-    c4: "Write with you",
     c4b: "“Make this paragraph shorter.”",
-    control: "You stay in control",
-    k1: "Esc",
     k1t: "cancels what it is doing",
-    k2: "Esc twice",
     k2t: "stops Talaria",
-    k3: "Your mouse",
     k3t: "move it and Talaria pauses",
-    k4n: "{n} s",
     k4t: "of warning before it sends, pays or deletes",
-    privacy: "What leaves your computer",
-    p1: "During a session, your voice and images of your screen go to the AI models Talaria uses: the voice, and the model it gets through Hermes. Nothing is sent once you stop.",
-    p2: "Password managers and the banking and tax sites on its list are hidden from it, and it never touches them.",
+    ready: "Ready",
     voice: "Voice: {m}",
-    version: "Version {v}",
-    open: 'Open Talaria', start: 'Start Talaria', stop: 'Stop Talaria', toggle: 'Talaria: start or stop listening',
-    startShort: 'Start', stopShort: 'Stop', starting: 'Starting…', cancel: 'Cancel',
+    open: 'Open Talaria', start: 'Start Talaria', stop: 'Stop Talaria', toggle: 'Talaria: start or stop listening', stopShort: 'Stop', starting: 'Starting…', cancel: 'Cancel',
     idle: "Talaria",
     connecting: 'Connecting…', connectingSub: 'A few seconds to open the mic and the screen.',
     listening: 'Listening', listeningSub: 'Speak normally, in any app.',
@@ -80,7 +95,6 @@ const LOCALES = {
     unreachable: 'Hermes cannot reach Talaria', unreachableSub: 'Check that the Talaria plugin is on in Capabilities → Plugins, then try again.', retry: 'Try again', failed: 'Talaria did not answer. Try again.'
   },
   fr: {
-    help: "Réglages et aide",
     waiting: "Je t'écoute",
     onIt: "Je m'en occupe",
     steps: "Voir mes {n} gestes",
@@ -89,55 +103,71 @@ const LOCALES = {
     stepFailed: "n'a pas marché",
     inSeconds: "dans {n} s, ou Échap",
     orType: "Ou écris-lui",
-    orKey: "ou ⌃ Espace, depuis n'importe quelle app",
-    again: "Revoir la dernière conversation",
-    never: "Ce qu'elle ne voit jamais",
-    moreSettings: "Plus de réglages",
     guidedSub: "Pour suivre ses gestes des yeux. Elle va moins vite.",
-    return: "Retour",
-    tabHistory: "Historique",
+    accessTitle: "Accès macOS",
+    accessibilityWhy: "Pour cliquer et écrire",
+    approvalsNow: "Actuellement : {m}",
+    brainSub: "Effort de réflexion : {e}",
+    changeInHermes: "Changer dans Hermes",
+    colorRow: "Couleur",
+    colorSub: "La sphère, ici et dans la capsule",
+    color_blue: "Bleu",
+    color_green: "Vert",
+    color_pink: "Rose",
+    color_theme: "Celle du thème",
+    color_violet: "Violet",
+    editLists: "Modifier les listes",
+    effort_default: "celui du modèle",
+    effort_high: "élevé",
+    effort_low: "faible",
+    effort_medium: "moyen",
+    effort_minimal: "minimal",
+    effort_none: "aucun",
+    effort_xhigh: "très élevé",
+    granted: "Accordé",
+    journalRow: "Écrire chaque session dans Hermes",
+    journalSub: "Une discussion par session, à relire ou à continuer",
+    microphoneWhy: "Pour t'entendre",
+    mode_manual: "demander à chaque fois",
+    mode_off: "désactivées",
+    mode_smart: "intelligentes",
+    n1: "Ouvrir un gestionnaire de mots de passe",
+    n2: "Aller sur ta banque ou sur le site des impôts",
+    n3: "Taper un numéro de carte ou un IBAN",
+    neverTitle: "Jamais, même en yolo",
+    safetyFollows: "Suit les validations de Hermes",
+    safetyTitle: "Sécurité",
+    screenWhy: "Pour voir ce qui est affiché",
+    settingsTitle: "Réglages",
+    source: "Code source sur GitHub",
+    spaceKey: "Espace",
+    toCall: "pour l'appeler",
+    tryNow: "Essayer maintenant",
+    voiceSub: "Celle qui t’écoute et te répond",
+    wayChatText: "Demande à ton agent d'agir sur l'écran : Talaria fait les gestes, la réponse reste dans la discussion.",
+    wayChatTitle: "Dans une discussion Hermes",
+    wayKeyText: "⌃ Espace, puis parle. La capsule reste à l'écran jusqu'à ce que tu dises « stop » ou que tu rappuies.",
+    wayKeyTitle: "Depuis n'importe quelle app",
+    waysNote: "Talaria utilise la mémoire et les outils de ton agent Hermes, et lui confie ce qui demande plus de temps.",
+    waysTitle: "Deux façons de l'appeler",
     voiceLabel: "Voix",
     brainLabel: "Modèle qui voit et agit",
     noKey: "Gemini demande une clé Gemini dans Hermes.",
     pick: "Choisir un modèle",
     choosing: "Enregistrement…",
-    historyEmpty: "Tes conversations avec Talaria seront gardées ici.",
-    historyPick: "Choisis une conversation pour la relire.",
-    historyOff: "Mets à jour l'app Talaria pour garder un historique.",
-    forget: "Supprimer",
-    forgetAll: "Tout supprimer",
-    forgetAllTitle: "Supprimer tout l'historique ?",
-    forgetAllText: "Les conversations gardées sur cet ordinateur sont supprimées définitivement.",
-    today: "Aujourd'hui",
-    yesterday: "Hier",
-    p3: "Tes conversations et un journal restent sur cet ordinateur. Tu peux supprimer les conversations dans Historique. Le texte que Talaria tape n'est ni dans l'un ni dans l'autre.",
     _lang: "fr",
-    askTitle: "Ce que tu peux lui demander",
-    c1: "Faire à ta place",
     c1a: "« Ouvre Notes et écris une liste de courses. »",
     c1b: "« Descends et clique sur le deuxième lien. »",
-    c2: "Te montrer",
     c2b: "« Comment je partage ce fichier ? »",
-    c3: "T'expliquer l'écran",
     c3b: "« Résume-moi cette page. »",
-    c4: "Écrire avec toi",
     c4b: "« Raccourcis ce paragraphe. »",
-    control: "Tu gardes la main",
-    k1: "Échap",
     k1t: "annule ce qu'elle fait",
-    k2: "Échap deux fois",
     k2t: "arrête Talaria",
-    k3: "Ta souris",
     k3t: "bouge-la et Talaria se met en pause",
-    k4n: "{n} s",
     k4t: "pour annuler avant un envoi, un paiement ou une suppression",
-    privacy: "Ce qui sort de ton ordinateur",
-    p1: "Pendant une session, ta voix et des images de ton écran partent vers les modèles d'IA de Talaria : celui de la voix et celui qu'elle utilise par Hermes. Plus rien n'est envoyé après l'arrêt.",
-    p2: "Les gestionnaires de mots de passe et les sites de banque et d'impôts de sa liste lui sont cachés, et elle n'y touche jamais.",
+    ready: "Prête",
     voice: "Voix : {m}",
-    version: "Version {v}",
-    open: 'Ouvrir Talaria', start: 'Démarrer Talaria', stop: 'Arrêter Talaria', toggle: "Talaria : démarrer ou arrêter l'écoute",
-    startShort: 'Démarrer', stopShort: 'Arrêter', starting: 'Démarrage…', cancel: 'Annuler',
+    open: 'Ouvrir Talaria', start: 'Démarrer Talaria', stop: 'Arrêter Talaria', toggle: "Talaria : démarrer ou arrêter l'écoute", stopShort: 'Arrêter', starting: 'Démarrage…', cancel: 'Annuler',
     idle: "Talaria",
     connecting: 'Connexion…', connectingSub: "Quelques secondes pour ouvrir le micro et l'écran.",
     listening: "À l'écoute", listeningSub: "Parle normalement, dans n'importe quelle app.",
@@ -150,7 +180,6 @@ const LOCALES = {
     unreachable: 'Hermes ne joint pas Talaria', unreachableSub: 'Vérifie que le plugin Talaria est activé dans Capacités → Plugins, puis réessaie.', retry: 'Réessayer', failed: "Talaria n'a pas répondu. Réessaie."
   },
   es: {
-    help: "Ajustes y ayuda",
     waiting: "Te escucho",
     onIt: "Me encargo",
     steps: "Ver mis {n} pasos",
@@ -159,34 +188,63 @@ const LOCALES = {
     stepFailed: "no funcionó",
     inSeconds: "en {n} s, o Esc",
     orType: "O escribe",
-    orKey: "o ⌃ Espacio, desde cualquier app",
-    again: "Volver a ver la última conversación",
-    never: "Lo que nunca ve",
-    moreSettings: "Más ajustes",
     guidedSub: "Para seguir sus gestos con la vista. Va más despacio.",
-    return: "Volver",
-    tabHistory: "Historial",
+    accessTitle: "Acceso de macOS",
+    accessibilityWhy: "Para hacer clic y escribir",
+    approvalsNow: "Ahora: {m}",
+    brainSub: "Esfuerzo de razonamiento: {e}",
+    changeInHermes: "Cambiar en Hermes",
+    colorRow: "Color",
+    colorSub: "La esfera, aquí y en la cápsula",
+    color_blue: "Azul",
+    color_green: "Verde",
+    color_pink: "Rosa",
+    color_theme: "El del tema",
+    color_violet: "Violeta",
+    editLists: "Editar las listas",
+    effort_default: "el del modelo",
+    effort_high: "alto",
+    effort_low: "bajo",
+    effort_medium: "medio",
+    effort_minimal: "mínimo",
+    effort_none: "ninguno",
+    effort_xhigh: "muy alto",
+    granted: "Concedido",
+    journalRow: "Escribir cada sesión en Hermes",
+    journalSub: "Una conversación por sesión, para releer o continuar",
+    microphoneWhy: "Para oírte",
+    mode_manual: "preguntar siempre",
+    mode_off: "desactivadas",
+    mode_smart: "inteligentes",
+    n1: "Abrir un gestor de contraseñas",
+    n2: "Ir a tu banco o a la web de impuestos",
+    n3: "Escribir un número de tarjeta o un IBAN",
+    neverTitle: "Nunca, ni en yolo",
+    safetyFollows: "Sigue las validaciones de Hermes",
+    safetyTitle: "Seguridad",
+    screenWhy: "Para ver lo que hay en pantalla",
+    settingsTitle: "Ajustes",
+    source: "Código fuente en GitHub",
+    spaceKey: "Espacio",
+    toCall: "para llamarla",
+    tryNow: "Probar ahora",
+    voiceSub: "La que te escucha y te responde",
+    wayChatText: "Pide a tu agente que actúe en la pantalla: Talaria hace los gestos y la respuesta queda en la conversación.",
+    wayChatTitle: "En una conversación de Hermes",
+    wayKeyText: "⌃ Espacio y habla. La cápsula se queda en pantalla hasta que digas «stop» o vuelvas a pulsar.",
+    wayKeyTitle: "Desde cualquier app",
+    waysNote: "Talaria usa la memoria y las herramientas de tu agente Hermes, y le confía lo que lleva más tiempo.",
+    waysTitle: "Dos formas de llamarla",
     voiceLabel: "Voz",
     brainLabel: "Modelo que ve y actúa",
     noKey: "Gemini necesita una clave de Gemini en Hermes.",
     pick: "Elegir un modelo",
     choosing: "Guardando…",
-    historyEmpty: "Tus conversaciones con Talaria se guardarán aquí.",
-    historyPick: "Elige una conversación para volver a leerla.",
-    historyOff: "Actualiza la app de Talaria para guardar un historial.",
-    forget: "Eliminar",
-    forgetAll: "Eliminar todo",
-    forgetAllTitle: "¿Eliminar todo el historial?",
-    forgetAllText: "Las conversaciones guardadas en este ordenador se eliminan definitivamente.",
-    today: "Hoy",
-    yesterday: "Ayer",
-    p3: "Tus conversaciones y un registro se quedan en este ordenador. Puedes eliminar las conversaciones en Historial. El texto que escribe Talaria no está en ninguno de los dos.",
     _lang: "es",
     open: "Abrir Talaria",
     start: "Iniciar Talaria",
     stop: "Detener Talaria",
     toggle: "Talaria: empezar o dejar de escuchar",
-    startShort: "Iniciar",
     stopShort: "Detener",
     starting: "Iniciando…",
     cancel: "Cancelar",
@@ -222,33 +280,19 @@ const LOCALES = {
     unreachableSub: "Comprueba que el plugin Talaria está activado en los ajustes de plugins y vuelve a intentarlo.",
     retry: "Reintentar",
     failed: "Talaria no ha respondido. Inténtalo de nuevo.",
-    askTitle: "Qué puedes pedirle",
-    c1: "Hacerlo por ti",
     c1a: "«Abre Notas y escribe una lista de la compra.»",
     c1b: "«Baja y haz clic en el segundo enlace.»",
-    c2: "Enseñarte",
     c2b: "«¿Cómo comparto este archivo?»",
-    c3: "Explicar la pantalla",
     c3b: "«Resúmeme esta página.»",
-    c4: "Escribir contigo",
     c4b: "«Acorta este párrafo.»",
-    control: "Tú tienes el control",
-    k1: "Esc",
     k1t: "cancela lo que está haciendo",
-    k2: "Esc dos veces",
     k2t: "detiene Talaria",
-    k3: "Tu ratón",
     k3t: "muévelo y Talaria se pone en pausa",
-    k4n: "{n} s",
     k4t: "para cancelar antes de enviar, pagar o eliminar",
-    privacy: "Qué sale de tu ordenador",
-    p1: "Durante una sesión, tu voz e imágenes de tu pantalla van a los modelos de IA de Talaria: el de la voz y el que usa a través de Hermes. Al detenerla ya no se envía nada.",
-    p2: "Los gestores de contraseñas y los sitios de bancos e impuestos de su lista quedan ocultos, y nunca los toca.",
+    ready: "Lista",
     voice: "Voz: {m}",
-    version: "Versión {v}"
   },
   de: {
-    help: "Einstellungen und Hilfe",
     waiting: "Ich höre zu",
     onIt: "Ich kümmere mich darum",
     steps: "Meine {n} Schritte ansehen",
@@ -257,34 +301,63 @@ const LOCALES = {
     stepFailed: "hat nicht geklappt",
     inSeconds: "in {n} s, oder Esc",
     orType: "Oder schreib",
-    orKey: "oder ⌃ Leertaste, aus jeder App",
-    again: "Letztes Gespräch noch einmal ansehen",
-    never: "Was sie nie sieht",
-    moreSettings: "Weitere Einstellungen",
     guidedSub: "Damit du ihren Bewegungen folgen kannst. Sie arbeitet langsamer.",
-    return: "Zurück",
-    tabHistory: "Verlauf",
+    accessTitle: "macOS-Zugriff",
+    accessibilityWhy: "Zum Klicken und Tippen",
+    approvalsNow: "Derzeit: {m}",
+    brainSub: "Denkaufwand: {e}",
+    changeInHermes: "In Hermes ändern",
+    colorRow: "Farbe",
+    colorSub: "Die Kugel, hier und in der Kapsel",
+    color_blue: "Blau",
+    color_green: "Grün",
+    color_pink: "Rosa",
+    color_theme: "Die des Themes",
+    color_violet: "Violett",
+    editLists: "Listen bearbeiten",
+    effort_default: "der des Modells",
+    effort_high: "hoch",
+    effort_low: "niedrig",
+    effort_medium: "mittel",
+    effort_minimal: "minimal",
+    effort_none: "keiner",
+    effort_xhigh: "sehr hoch",
+    granted: "Erteilt",
+    journalRow: "Jede Sitzung in Hermes schreiben",
+    journalSub: "Ein Gespräch pro Sitzung, zum Nachlesen oder Weiterführen",
+    microphoneWhy: "Um dich zu hören",
+    mode_manual: "jedes Mal fragen",
+    mode_off: "aus",
+    mode_smart: "intelligent",
+    n1: "Einen Passwortmanager öffnen",
+    n2: "Deine Bank oder die Steuerseite aufrufen",
+    n3: "Eine Kartennummer oder IBAN eingeben",
+    neverTitle: "Niemals, auch nicht im Yolo-Modus",
+    safetyFollows: "Folgt den Freigaben von Hermes",
+    safetyTitle: "Sicherheit",
+    screenWhy: "Um zu sehen, was angezeigt wird",
+    settingsTitle: "Einstellungen",
+    source: "Quellcode auf GitHub",
+    spaceKey: "Leertaste",
+    toCall: "zum Aufrufen",
+    tryNow: "Jetzt ausprobieren",
+    voiceSub: "Die Stimme, die zuhört und antwortet",
+    wayChatText: "Bitte deinen Agenten, auf dem Bildschirm zu handeln: Talaria macht die Bewegungen, die Antwort bleibt im Gespräch.",
+    wayChatTitle: "In einem Hermes-Gespräch",
+    wayKeyText: "⌃ Leertaste, dann sprechen. Die Kapsel bleibt sichtbar, bis du „Stopp“ sagst oder erneut drückst.",
+    wayKeyTitle: "Aus jeder App",
+    waysNote: "Talaria nutzt das Gedächtnis und die Werkzeuge deines Hermes-Agenten und gibt ihm ab, was länger dauert.",
+    waysTitle: "Zwei Wege, sie zu rufen",
     voiceLabel: "Stimme",
     brainLabel: "Modell, das sieht und handelt",
     noKey: "Gemini braucht einen Gemini-Schlüssel in Hermes.",
     pick: "Modell wählen",
     choosing: "Wird gespeichert…",
-    historyEmpty: "Deine Gespräche mit Talaria werden hier aufbewahrt.",
-    historyPick: "Wähle ein Gespräch, um es noch einmal zu lesen.",
-    historyOff: "Aktualisiere die Talaria-App, um einen Verlauf zu behalten.",
-    forget: "Löschen",
-    forgetAll: "Alles löschen",
-    forgetAllTitle: "Gesamten Verlauf löschen?",
-    forgetAllText: "Die auf diesem Computer aufbewahrten Gespräche werden endgültig gelöscht.",
-    today: "Heute",
-    yesterday: "Gestern",
-    p3: "Deine Gespräche und ein Protokoll bleiben auf diesem Computer. Die Gespräche kannst du im Verlauf löschen. Was Talaria tippt, steht in keinem von beiden.",
     _lang: "de",
     open: "Talaria öffnen",
     start: "Talaria starten",
     stop: "Talaria beenden",
     toggle: "Talaria: Zuhören starten oder beenden",
-    startShort: "Starten",
     stopShort: "Beenden",
     starting: "Startet…",
     cancel: "Abbrechen",
@@ -320,30 +393,17 @@ const LOCALES = {
     unreachableSub: "Prüfe in den Plugin-Einstellungen, ob das Talaria-Plugin aktiviert ist, und versuche es erneut.",
     retry: "Erneut versuchen",
     failed: "Talaria hat nicht geantwortet. Versuche es noch einmal.",
-    askTitle: "Was du fragen kannst",
-    c1: "Für dich erledigen",
     c1a: "„Öffne Notizen und schreib eine Einkaufsliste.“",
     c1b: "„Scroll runter und klick auf den zweiten Link.“",
-    c2: "Dir zeigen, wie",
     c2b: "„Wie teile ich diese Datei?“",
-    c3: "Den Bildschirm erklären",
     c3b: "„Fass mir diese Seite zusammen.“",
-    c4: "Mit dir schreiben",
     c4b: "„Kürz diesen Absatz.“",
-    control: "Du behältst die Kontrolle",
-    k1: "Esc",
     k1t: "bricht ab, was sie gerade tut",
-    k2: "Zweimal Esc",
     k2t: "beendet Talaria",
-    k3: "Deine Maus",
     k3t: "beweg sie, und Talaria pausiert",
-    k4n: "{n} s",
     k4t: "zum Abbrechen vor Senden, Zahlen oder Löschen",
-    privacy: "Was deinen Computer verlässt",
-    p1: "Während einer Sitzung gehen deine Stimme und Bilder deines Bildschirms an Talarias KI-Modelle: das der Stimme und das über Hermes genutzte. Nach dem Beenden wird nichts mehr gesendet.",
-    p2: "Passwortmanager sowie die Bank- und Steuerseiten auf ihrer Liste bleiben ihr verborgen, und sie fasst sie nie an.",
+    ready: "Bereit",
     voice: "Stimme: {m}",
-    version: "Version {v}"
   },
   // Not translated yet: the page reads English, the voice still knows which language to expect.
   ...Object.fromEntries(['ar', 'it', 'ja', 'pt', 'ru', 'zh', 'zh-hant'].map(code => [code, { _lang: code }]))
@@ -351,12 +411,12 @@ const LOCALES = {
 
 // Colours come from the Hermes theme; the glass is light, blur and a bright rim over the theme's accent.
 const CSS = `
-.tal{--tal-ink:var(--ui-text-primary);--tal-mute:var(--ui-text-secondary);--tal-faint:var(--ui-text-tertiary);--tal-light:var(--ui-accent);--tal-line:color-mix(in srgb,var(--ui-base) 10%,transparent);--tal-wash:color-mix(in srgb,var(--ui-base) 7%,transparent);
+.tal{--tal-color:var(--ui-accent);--tal-ink:var(--ui-text-primary);--tal-mute:var(--ui-text-secondary);--tal-faint:var(--ui-text-tertiary);--tal-light:var(--tal-color);--tal-line:color-mix(in srgb,var(--ui-base) 10%,transparent);--tal-wash:color-mix(in srgb,var(--ui-base) 7%,transparent);
  position:relative;height:100%;overflow:auto;color:var(--tal-ink);container-type:size;font-size:.94rem;line-height:1.5}
 .tal *{box-sizing:border-box}
 .tal[data-tone=warn]{--tal-light:var(--ui-orange)}.tal[data-tone=off]{--tal-light:var(--ui-text-quaternary)}
 .tal-in{position:relative;min-height:100%;display:flex;flex-direction:column;padding:1rem 1.15rem}
-.tal:not([data-view]) .tal-in{background:radial-gradient(min(44rem,80%) 34rem at 50% 32%,color-mix(in srgb,var(--tal-light) 15%,transparent),transparent)}
+.tal .tal-in{background:radial-gradient(min(44rem,80%) 34rem at 50% 32%,color-mix(in srgb,var(--tal-light) 15%,transparent),transparent)}
 .tal :is(button,input){font:inherit;color:inherit;border:0;background:none;margin:0}
 .tal button{cursor:pointer}.tal button:disabled{cursor:default;opacity:.5}
 .tal :focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
@@ -373,7 +433,7 @@ const CSS = `
 .tal-soft{margin-top:.7rem!important;color:var(--tal-mute);max-width:34rem;text-wrap:balance}
 .tal-hint{margin-top:.85rem!important;font-size:.82rem;color:var(--tal-faint);overflow-wrap:anywhere;max-width:34rem}
 .tal-bad{color:var(--ui-red)!important}
-.tal button.tal-go{--tal-fill:var(--dt-primary-solid,var(--ui-accent));margin-top:1.6rem;height:2.9rem;padding:0 1.9rem;border-radius:1.45rem;font-weight:500;background:var(--tal-fill);color:oklch(from var(--tal-fill) clamp(0,(.74 - l)*1000,1) 0 0);transition:filter .15s}
+.tal button.tal-go{--tal-fill:var(--tal-color);margin-top:1.6rem;height:2.9rem;padding:0 1.9rem;border-radius:1.45rem;font-weight:500;background:var(--tal-fill);color:oklch(from var(--tal-fill) clamp(0,(.74 - l)*1000,1) 0 0);transition:filter .15s}
 .tal button.tal-go:hover:not(:disabled){filter:brightness(1.12)}.tal button.tal-go[data-warm]{--tal-fill:color-mix(in srgb,var(--ui-orange) 28%,white)}
 .tal button.tal-link{font-size:.84rem;color:var(--tal-faint);padding:.2rem .3rem;border-radius:.3rem}.tal button.tal-link:hover{color:var(--tal-ink)}.tal button.tal-link[data-strong]{color:var(--ui-accent);padding:0;font-size:.88rem}
 .tal-home>.tal-link{margin-top:.7rem!important}
@@ -409,6 +469,23 @@ const CSS = `
 .tal code{margin-top:1.2rem;padding:.6rem .9rem;border-radius:.6rem;font-family:var(--dt-font-mono,monospace);font-size:.86rem;user-select:all;background:var(--tal-wash)}
 @container (max-width:44rem){.tal h1{font-size:2.3rem}.tal-title h1{font-size:1.35rem}.tal-big{font-size:1.55rem}.tal-two,.tal-set{grid-template-columns:minmax(0,1fr);gap:1.9rem 0}.tal-set{padding-left:.6rem}.tal-two nav{border-right:0;border-bottom:1px solid var(--tal-line);padding:0 0 1.1rem}.tal-read{padding-left:.65rem}}
 @media (prefers-reduced-motion:reduce){.tal *{animation:none!important;transition:none!important}}
+
+.tal[data-idle] main{flex:none;min-height:min(42rem,92cqh)}
+.tal-ready{display:flex;align-items:center;gap:.45rem;margin-top:1.1rem!important;font-size:.88rem;color:var(--tal-mute)}.tal-ready i{width:.45rem;height:.45rem;border-radius:50%;background:var(--ui-green,#2fb67c)}.tal-ready kbd{font:inherit;font-weight:500;color:var(--tal-ink);padding:.05rem .45rem;border-radius:.35rem;background:var(--tal-wash)}
+.tal-about{width:min(100%,40rem);margin:0 auto;padding:0 .2rem 1.5rem;display:grid;gap:2.4rem}
+.tal-about h2{font-size:1.12rem;line-height:1.4;font-weight:450;margin-bottom:.7rem}
+.tal-ways{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}.tal-ways>div{padding:.95rem 1.05rem;border-radius:.8rem;background:var(--tal-wash)}.tal-ways b{font-weight:500}.tal-ways p{margin-top:.3rem!important;font-size:.86rem;line-height:1.55;color:var(--tal-mute)}
+.tal-note{margin-top:.75rem!important;font-size:.84rem;color:var(--tal-faint)}
+.tal-rows{display:grid}.tal-rows>.tal-bad{padding:.3rem 0}
+.tal-row{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;padding:.7rem 0;border-top:1px solid var(--tal-line)}.tal-rows>.tal-row:first-child,.tal-rows>.tal-bad+.tal-row{border-top:0}
+.tal-row>div{min-width:0}.tal-row>:last-child:not(div){margin-top:.15rem}.tal-row b{font-weight:500}.tal-row p{font-size:.84rem;line-height:1.5;color:var(--tal-mute)}
+.tal-ok{font-size:.84rem;color:var(--tal-mute)}.tal .tal-q[data-strong]{color:var(--ui-accent);font-weight:500}
+.tal .tal-sw{position:relative;flex:none;width:2.7rem;height:1.6rem;border-radius:.8rem;background:color-mix(in srgb,var(--ui-base) 18%,transparent);transition:background .2s}.tal .tal-sw::after{content:"";position:absolute;top:.2rem;left:.2rem;width:1.2rem;height:1.2rem;border-radius:50%;background:white;box-shadow:0 1px 3px rgb(0 0 0/.25);transition:transform .2s}.tal .tal-sw[aria-checked=true]{background:var(--tal-color)}.tal .tal-sw[aria-checked=true]::after{transform:translateX(1.1rem)}
+.tal-swatches{display:flex;gap:.45rem;flex:none}.tal .tal-swatches button{width:1.55rem;height:1.55rem;border-radius:50%;background:var(--sw);box-shadow:inset 0 0 0 1px rgb(0 0 0/.12)}.tal .tal-swatches button[data-theme]{background:conic-gradient(var(--ui-accent) 0 50%,color-mix(in srgb,var(--ui-accent) 45%,var(--ui-bg-chrome)) 0)}.tal .tal-swatches button[aria-checked=true]{box-shadow:0 0 0 2px var(--ui-bg-chrome),0 0 0 3.5px var(--sw)}
+.tal-never{margin:.25rem 0 0;padding:0 0 0 1.1rem;font-size:.88rem;line-height:1.8;color:var(--tal-mute)}
+.tal-end{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding-top:.8rem;border-top:1px solid var(--tal-line);font-size:.84rem;color:var(--tal-faint)}.tal-end a{display:inline-flex;align-items:center;gap:.4rem;color:var(--tal-mute);text-decoration:none}.tal-end a:hover{color:var(--tal-ink)}
+@container (max-width:34rem){.tal-ways{grid-template-columns:minmax(0,1fr)}.tal-row{flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){.tal .tal-sw,.tal .tal-sw::after{transition:none}}
 `
 
 const $state = atom(null) // the app's last state; null until the first answer
@@ -629,7 +706,7 @@ function rgb(angle, saturation, light) {
 }
 
 function palette(box, tone) {
-  const [angle, s] = tone === 'warn' ? [16, 1] : hue(box, '--ui-accent')
+  const [angle, s] = tone === 'warn' ? [16, 1] : hue(box, '--tal-color')
   const k = tone === 'off' ? s * 0.12 : s
   const turn = tone === 'warn' ? -1 : 1
   return { deep: rgb(angle + 4 * turn, 0.77 * k, 0.15), mid: rgb(angle, 0.72 * k, 0.47), sky: rgb(angle - 14 * turn, k, 0.7), lil: rgb(angle + 22 * turn, k, 0.73), ice: rgb(angle - 14 * turn, k, 0.93) }
@@ -861,9 +938,8 @@ function Home({ state, t, open }) {
             children: missing.map(name => jsxs('button', { type: 'button', onClick: () => command('permissions', { which: name }), children: [t(name), jsx('b', { children: t('allow') })] }, name))
           })
         : null,
-      jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('startShort') }),
-      jsx('p', { className: 'tal-hint', children: t('orKey') }),
-      state.items?.some(item => item.kind === 'you') ? jsx('button', { type: 'button', className: 'tal-link', onClick: () => open('last'), children: t('again') }) : null
+      missing.length ? null : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: '⌃ Space'.replace('Space', t('spaceKey')) }), t('toCall')] }),
+      jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') })
     ]
   })
 }
@@ -878,7 +954,7 @@ function Foot({ state, t, open }) {
   const busy = Boolean(state.choosing)
   useEffect(() => {
     if (!busy) setWanted(null)
-  }, [busy, kept.model, kept.provider, kept.engine, state.choice_error])
+  }, [busy, kept.model, kept.provider, kept.engine, kept.effort, state.choice_error])
   const now = { ...kept, ...wanted }
   const choose = async (which, text, look) => {
     setMenu('')
@@ -889,13 +965,16 @@ function Foot({ state, t, open }) {
       host.notify({ kind: 'error', message: t('failed') })
     }
   }
+  // Hermes's own model menu, with its effort submenu: the effort is Talaria's own setting, not the conversation's.
   const controller = {
     allowSpeed: false,
-    applyPreset() {},
-    current: { effort: '', fast: false, model: now.model || '', provider: now.provider || '' },
+    applyPreset() {}, // no per-model presets: one effort for Talaria, whatever the model
+    current: { effort: now.effort ?? '', fast: false, model: now.model || '', provider: now.provider || '' },
     presetFor: () => ({}),
     select: (model, provider) => void choose('brain', `${provider} ${model}`, { model, provider }),
-    setOptions() {}
+    setOptions: patch => {
+      if (patch?.effort !== undefined) void choose('effort', patch.effort || 'default', { effort: patch.effort })
+    }
   }
   const picker = (id, name, label, width, content) =>
     DropdownMenu
@@ -907,11 +986,12 @@ function Foot({ state, t, open }) {
           ]
         })
       : jsx('span', { className: 'tal-q', title: name, children: label })
-  return jsxs('footer', {
-    className: 'tal-foot',
+  const effortName = now.effort ? t('effort_' + now.effort) : t('effort_default')
+  return jsxs('div', {
+    className: 'tal-rows',
     children: [
       state.choice_error ? jsx('p', { className: 'tal-bad', role: 'alert', children: state.choice_error }) : null,
-      now.engine
+      jsx(Row, { title: t('voiceLabel'), sub: t('voiceSub'), children: now.engine
         ? picker('voice', t('voiceLabel'), (VOICES.find(([id]) => id === now.engine) || ['', now.engine])[1], 'w-60 p-1', VOICES.map(([id, name]) => {
             const off = id === 'gemini' && !kept.gemini_key
             return jsxs('button', {
@@ -921,151 +1001,69 @@ function Foot({ state, t, open }) {
               children: [jsx('span', { style: { flex: 1 }, children: off ? t('noKey') : name }), now.engine === id ? jsx(Codicon, { name: 'check', size: '0.9rem' }) : null]
             }, id)
           }))
+        : null }),
+      now.engine !== 'gemini'
+        ? jsx(Row, { title: t('brainLabel'), sub: t('brainSub').replace('{e}', effortName), children: ModelCatalogMenu
+            ? picker('brain', t('brainLabel'), busy ? t('choosing') : now.model?.split('/').pop() || t('pick'), 'w-72 p-0', jsx(ModelMenuCloseContext.Provider, { value: () => setMenu(''), children: jsx(ModelCatalogMenu, { controller, request: models, sessionId: 'talaria' }) }))
+            : jsx('span', { className: 'tal-q', children: now.model?.split('/').pop() || '' }) })
         : null,
-      now.engine && now.engine !== 'gemini' && ModelCatalogMenu
-        ? picker('brain', t('brainLabel'), busy ? t('choosing') : now.model?.split('/').pop() || t('pick'), 'w-72 p-0', jsx(ModelMenuCloseContext.Provider, { value: () => setMenu(''), children: jsx(ModelCatalogMenu, { controller, request: models, sessionId: 'talaria' }) }))
-        : null,
-      jsx('i', {}),
-      jsx('button', { type: 'button', className: 'tal-ico', 'aria-label': t('tabHistory'), title: t('tabHistory'), onClick: () => open('history'), children: jsx(Codicon, { name: 'history', size: '1.05rem' }) }),
-      jsx('button', { type: 'button', className: 'tal-ico', 'aria-label': t('help'), title: t('help'), onClick: () => open('help'), children: jsx(Codicon, { name: 'question', size: '1.05rem' }) })
+      jsx(Row, { title: t('colorRow'), sub: t('colorSub'), children: jsx('div', { className: 'tal-swatches', role: 'radiogroup', 'aria-label': t('colorRow'), children: COLORS.map(([id, value]) => jsx('button', {
+        type: 'button', role: 'radio', 'aria-checked': (now.color || '') === value, 'aria-label': t('color_' + id), title: t('color_' + id), disabled: busy,
+        style: { '--sw': value || 'var(--ui-accent)' }, 'data-theme': value ? undefined : '',
+        onClick: () => void choose('color', value || 'theme', { color: value })
+      }, id)) }) }),
+      jsx(Switch, { title: t('journalRow'), sub: t('journalSub'), on: now.journal !== false, disabled: busy, onClick: () => void choose('journal', now.journal === false ? 'on' : 'off', { journal: now.journal === false }) }),
+      jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })
 }
 
-function Title({ children, t, open }) {
-  return jsxs('header', {
-    className: 'tal-title',
-    children: [jsx('button', { type: 'button', className: 'tal-ico', 'aria-label': t('return'), title: t('return'), onClick: () => open(''), children: jsx(Codicon, { name: 'chevron-left', size: '1.1rem' }) }), children]
-  })
+const COLORS = [['theme', ''], ['blue', '#4d7cff'], ['violet', '#8b5cf6'], ['green', '#1fa971'], ['pink', '#e5508f']]
+
+function Row({ title, sub, children }) {
+  return jsxs('div', { className: 'tal-row', children: [jsxs('div', { children: [jsx('b', { children: title }), typeof sub === 'string' ? jsx('p', { children: sub }) : sub || null] }), children] })
 }
 
-const day = at => new Date(at).setHours(0, 0, 0, 0)
-function dayName(at, t) {
-  const days = Math.round((day(Date.now()) - day(at)) / 86400000)
-  if (days === 0) return t('today')
-  if (days === 1) return t('yesterday')
-  return new Intl.DateTimeFormat(language() || undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(at)
+function Switch({ title, sub, on, onClick, disabled }) {
+  return jsx(Row, { title, sub, children: jsx('button', { type: 'button', role: 'switch', className: 'tal-sw', 'aria-checked': on, 'aria-label': title, disabled, onClick }) })
 }
-const hour = at => new Intl.DateTimeFormat(language() || undefined, { hour: '2-digit', minute: '2-digit' }).format(at)
-const some = (n, one, many) => (n === 1 ? one : many.replace('{n}', n))
 
-/** Past conversations, kept by the app on this computer. */
-function History({ state, t, open, last }) {
-  const [list, setList] = useState(null)
-  const [chosen, setChosen] = useState('')
-  const [session, setSession] = useState(null)
-  const [asking, setAsking] = useState(false)
-  const read = async id => {
-    setChosen(id)
-    const answer = await quiet('conversation', { which: id }).catch(() => null)
-    setSession(answer?.session || null)
-  }
-  useEffect(() => {
-    let gone = false
-    quiet('history')
-      .then(answer => {
-        if (gone) return
-        setList(answer?.sessions || 'old')
-        if (last && answer?.sessions?.length) void read(answer.sessions[0].id)
-      })
-      .catch(() => gone || setList('old'))
-    return () => {
-      gone = true
-    }
-  }, [state.phase])
-  const forget = async which => {
-    const answer = await quiet('forget', { which })
-    if (!answer?.ok) throw new Error(t('failed'))
-    setList(answer.sessions)
-    setChosen('')
-    setSession(null)
-  }
-  const full = Array.isArray(list) && list.length > 0
-  const days = []
-  for (const one of full ? list : []) {
-    const name = dayName(one.at, t)
-    if (days[days.length - 1]?.name !== name) days.push({ name, list: [] })
-    days[days.length - 1].list.push(one)
-  }
+const GITHUB = 'https://github.com/otsoa-dubief/talaria'
+
+/** Below the call to action: how to call it, what it needs, its settings, what it never does. Read once, kept short. */
+function About({ state, t }) {
+  const permissions = state.permissions || {}
+  const hermesSettings = path => host.navigate(path)
+  const mode = state.brain?.approvals || ''
   return jsxs('div', {
-    className: 'tal-page',
+    className: 'tal-about',
     children: [
-      jsxs(Title, { t, open, children: [jsx('h1', { children: t('tabHistory') }), full && ConfirmDialog ? jsx('button', { type: 'button', className: 'tal-link', onClick: () => setAsking(true), children: t('forgetAll') }) : null] }),
-      list === null
-        ? null
-        : !full
-          ? jsx('p', { className: 'tal-empty', children: list === 'old' ? t('historyOff') : t('historyEmpty') })
-          : jsxs('div', {
-              className: 'tal-two',
-              children: [
-                jsx('nav', {
-                  'aria-label': t('tabHistory'),
-                  children: days.map(({ name, list }) => jsxs('div', {
-                    children: [jsx('h2', { children: name }), ...list.map(one => jsx('button', { type: 'button', 'aria-current': chosen === one.id, onClick: () => void read(one.id), children: jsx('span', { children: one.title }) }, one.id))]
-                  }, name))
-                }),
-                jsx('section', {
-                  className: 'tal-read',
-                  children: session
-                    ? jsxs(Fragment, {
-                        children: [
-                          ...exchanges(session.items || []).filter(turn => turn.you || turn.said).map(turn => jsxs('article', { children: [turn.you ? jsx('p', { className: 'tal-you', children: turn.you }) : null, turn.said ? jsx('p', { className: 'tal-ans', children: turn.said }) : null, jsx(Steps, { steps: turn.steps, t })] }, turn.id)),
-                          jsxs('footer', {
-                            children: [
-                              jsx('span', { children: [`${dayName(session.at, t)}, ${hour(session.at)}`, session.brain?.split('/').pop()].filter(Boolean).join(', ') }),
-                              jsx('button', { type: 'button', className: 'tal-link', onClick: () => forget(session.id).catch(error => host.notify({ kind: 'error', message: error.message })), children: t('forget') })
-                            ]
-                          })
-                        ]
-                      })
-                    : jsx('p', { className: 'tal-empty', children: t('historyPick') })
-                }, chosen || 'none')
-              ]
-            }),
-      ConfirmDialog ? jsx(ConfirmDialog, { open: asking, onClose: () => setAsking(false), onConfirm: () => forget('all'), title: t('forgetAllTitle'), description: t('forgetAllText'), confirmLabel: t('forgetAll'), cancelLabel: t('cancel'), destructive: true, dismissOnConfirm: true }) : null
-    ]
-  })
-}
-
-const ASKS = ['c1', 'c2', 'c3', 'c4']
-
-/** Everything that is read once: what to ask, how to take over, what leaves the computer. */
-function Help({ state, t, open }) {
-  const settings = () => host.navigate(pluginSettingsHref ? pluginSettingsHref(ID) : '/settings?tab=plugins')
-  return jsxs('div', {
-    className: 'tal-page',
-    children: [
-      jsx(Title, { t, open, children: jsx('h1', { children: t('help') }) }),
-      jsxs('div', {
-        className: 'tal-set',
-        children: [
-          jsxs('div', {
-            children: [
-              jsxs('section', {
-                className: 'tal-switch',
-                children: [
-                  jsxs('div', { children: [jsx('h2', { children: t('guided') }), jsx('p', { children: t('guidedSub') })] }),
-                  jsx('button', { type: 'button', role: 'switch', 'aria-checked': Boolean(state.guided), 'aria-label': t('guided'), onClick: () => command('guided') })
-                ]
-              }),
-              jsxs('section', {
-                children: [
-                  jsx('h2', { children: t('control') }),
-                  jsx('dl', { children: ['k1', 'k2', 'k3', 'k4'].map(key => jsxs(Fragment, { children: [jsx('dt', { children: key === 'k4' ? t('k4n').replace('{n}', state.confirm_seconds || 3) : t(key) }), jsx('dd', { children: t(`${key}t`) })] }, key)) })
-                ]
-              }),
-              jsxs('section', { children: [jsx('h2', { children: t('askTitle') }), ...ASKS.map(key => jsx('p', { children: t(`${key}b`) }, key))] })
-            ]
-          }),
-          jsxs('div', {
-            children: [
-              jsxs('section', { children: [jsx('h2', { children: t('privacy') }), jsx('p', { children: t('p1') }), jsx('p', { children: t('p3') })] }),
-              jsxs('section', { children: [jsx('h2', { children: t('never') }), jsx('p', { children: t('p2') })] }),
-              jsxs('section', { children: [jsx('button', { type: 'button', className: 'tal-link', 'data-strong': '', onClick: settings, children: t('moreSettings') }), state.version ? jsx('p', { className: 'tal-hint', children: t('version').replace('{v}', state.version) }) : null] })
-            ]
-          })
-        ]
-      })
+      jsxs('section', { children: [
+        jsx('h2', { children: t('waysTitle') }),
+        jsxs('div', { className: 'tal-ways', children: [
+          jsxs('div', { children: [jsx('b', { children: t('wayKeyTitle') }), jsx('p', { children: t('wayKeyText') })] }),
+          jsxs('div', { children: [jsx('b', { children: t('wayChatTitle') }), jsx('p', { children: t('wayChatText') })] })
+        ] }),
+        jsx('p', { className: 'tal-note', children: t('waysNote') })
+      ] }),
+      state.permissions ? jsxs('section', { children: [
+        jsx('h2', { children: t('accessTitle') }),
+        jsx('div', { className: 'tal-rows', children: ['screen', 'accessibility', 'microphone'].map(name => jsx(Row, { title: t(name), sub: t(name + 'Why'), children: permissions[name]
+          ? jsx('span', { className: 'tal-ok', children: t('granted') })
+          : jsx('button', { type: 'button', className: 'tal-q', 'data-strong': '', onClick: () => command('permissions', { which: name }), children: t('allow') }) }, name)) })
+      ] }) : null,
+      jsxs('section', { children: [jsx('h2', { children: t('settingsTitle') }), jsx(Foot, { state, t })] }),
+      jsxs('section', { children: [
+        jsx('h2', { children: t('safetyTitle') }),
+        jsxs('div', { className: 'tal-rows', children: [
+          jsx(Row, { title: t('safetyFollows'), sub: mode ? t('approvalsNow').replace('{m}', t('mode_' + mode) || mode) : null, children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings('/settings?tab=agent'), children: t('changeInHermes') }) }),
+          jsx(Row, { title: t('neverTitle'), sub: jsx('ul', { className: 'tal-never', children: ['n1', 'n2', 'n3'].map(key => jsx('li', { children: t(key) }, key)) }), children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(pluginSettingsHref ? pluginSettingsHref(ID) : '/settings?tab=plugins'), children: t('editLists') }) })
+        ] })
+      ] }),
+      jsxs('footer', { className: 'tal-end', children: [
+        state.version ? jsx('span', { children: `Talaria ${state.version}` }) : null,
+        jsxs('a', { href: GITHUB, target: '_blank', rel: 'noreferrer', onClick: event => { if (host.openExternal) { event.preventDefault(); host.openExternal(GITHUB) } }, children: [jsx(Codicon, { name: 'star-empty', size: '0.95rem' }), t('source')] })
+      ] })
     ]
   })
 }
@@ -1093,19 +1091,18 @@ function Page() {
   else if (state && !state.running && state.supported === false) notice = jsx(Notice, { title: t('notMac'), text: t('notMacSub') })
   else if (state && !state.running && state.installed === false) notice = jsx(Notice, { title: t('notInstalled'), text: t('notInstalledSub'), children: jsx('code', { children: 'hermes talaria app --open' }) })
   let body = null
-  if (state && !notice && view === 'help') body = jsx(Help, { state, t, open: setView })
-  else if (state && !notice && view) body = jsx(History, { state, t, open: setView, last: view === 'last' })
-  else if (state || notice)
+  if (state || notice)
     body = jsxs(Fragment, {
       children: [
         jsxs('main', {
           'data-live': live && !notice ? '' : undefined,
           children: [jsx(Orb, { mode, tone, part: mode === 'confirm' && state.countdown?.total ? state.countdown.left / state.countdown.total : null }), notice || (live ? jsx(Stage, { state, t }) : jsx(Home, { state, t, open: setView }))]
         }),
-        notice ? null : live ? jsx('div', { className: 'tal-dock', 'data-long': scene(state, t).big.length > LONG ? '' : undefined, children: jsx(Bar, { state, t }) }) : jsx(Foot, { state, t, open: setView })
+        notice ? null : live ? jsx('div', { className: 'tal-dock', 'data-long': scene(state, t).big.length > LONG ? '' : undefined, children: jsx(Bar, { state, t }) }) : jsx(About, { state, t })
       ]
     })
-  return jsxs('div', { className: 'tal', 'data-mode': mode, 'data-tone': tone, 'data-view': view || undefined, children: [jsx('style', { children: CSS }), jsx('div', { className: 'tal-in', children: body })] })
+  const color = state?.brain?.color
+  return jsxs('div', { className: 'tal', 'data-mode': mode, 'data-tone': tone, 'data-idle': !live && !notice ? '' : undefined, style: color ? { '--tal-color': color } : undefined, children: [jsx('style', { children: CSS }), jsx('div', { className: 'tal-in', children: body })] })
 }
 
 /** Status bar: lights up while Talaria listens, and stops it from any page. */

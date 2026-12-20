@@ -63,3 +63,57 @@ def test_a_failing_tool_is_a_result_not_the_end():
 def test_without_hermes_the_brain_offers_screen_tools_only():
     brain = Brain(model(), stream=None, hermes_tools=[WEB], run_tool=None)
     assert "web_search" not in [t["function"]["name"] for t in brain.tools]
+
+
+def test_ask_agent_returns_at_once_and_announces_the_answer():
+    import threading
+    from talaria.brain import agent_runner
+    sent, gate = [], threading.Event()
+
+    def run(argv):
+        assert argv[:3] == ["hermes", "chat", "-q"] and "--source" not in argv
+        gate.wait(2)
+        return NS(returncode=0, stdout="Rapport prêt dans Documents.\n\nsession_id: local-1\n", stderr="")
+    start = agent_runner(sent.append, run=run)
+    assert start("Prépare le rapport")["started"] and sent == []
+    gate.set()
+    for _ in range(100):
+        if sent: break
+        threading.Event().wait(0.02)
+    assert sent == [{"type": "announce", "text": "Rapport prêt dans Documents.", "task": "Prépare le rapport"}]
+
+
+def test_ask_agent_failure_is_announced_too():
+    import threading
+    from talaria.brain import agent_runner
+    sent = []
+    agent_runner(sent.append, run=lambda argv: NS(returncode=1, stdout="", stderr="boom"))("x")
+    for _ in range(100):
+        if sent: break
+        threading.Event().wait(0.02)
+    assert sent[0]["failed"] and "boom" in sent[0]["text"]
+
+
+def test_agent_takes_one_task_at_a_time():
+    import threading as th
+    gate = th.Event()
+    sent = []
+
+    def run(argv):
+        gate.wait(2)
+        class Done: returncode = 0; stdout = "fait"; stderr = ""
+        return Done()
+
+    from talaria import brain as b
+    start = b.agent_runner(sent.append, run=run)
+    assert start("compte les compétences")["ok"]
+    again = start("compte les compétences")
+    assert again["ok"] is False and again["error"] == "already_running"
+    gate.set()
+    for _ in range(100):
+        if sent: break
+        th.Event().wait(0.02)
+    assert sent and sent[0]["text"] == "fait"
+    th.Event().wait(0.05)
+    assert start("autre chose")["ok"]
+    gate.set()

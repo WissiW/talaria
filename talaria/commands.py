@@ -6,6 +6,7 @@ the two toolsets it drives, and lists the rest as suggestions you apply yourself
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,9 @@ def setup_cli(subparser: Any) -> None:
     pick.add_argument("--voice", default="", help="gpt-live ou gemini")
     pick.add_argument("--provider", default="", help="Fournisseur Hermes du modèle qui regarde l'écran")
     pick.add_argument("--model", default="", help="Ce modèle")
+    pick.add_argument("--effort", default="", help="L'effort de réflexion, avec les mots de Hermes : minimal, low, medium, high, ou default")
+    pick.add_argument("--journal", default="", choices=["", "on", "off"], help="Écrire les sessions dans Hermes")
+    pick.add_argument("--color", default="", help="#rrggbb, ou theme pour la couleur du thème")
     sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
     journal.add_argument("session", help="Identifiant de la session dans l'app")
@@ -119,7 +123,22 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start."""
     return {"engine": engine(setting), "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
+            "effort": str(setting("brain_effort", brain.DEFAULT_EFFORT) or brain.DEFAULT_EFFORT),
+            "journal": bool(setting("journal", True)),
+            "color": str(setting("color", "") or ""),
+            "approvals": approvals_mode(),
             "gemini_key": bool(live.resolve_api_key()[0])}
+
+
+def approvals_mode() -> str:
+    """Hermes's own approval mode (manual, smart, off): Talaria asks before a send, payment or deletion only when
+    Hermes would. Its three fixed refusals (password apps, bank and tax sites, card numbers) hold whatever it is."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415 - no public reader for core settings yet (#3)
+        mode = str(((load_config() or {}).get("approvals") or {}).get("mode") or "manual")
+    except Exception:
+        return "manual"
+    return mode if mode in ("manual", "smart", "off") else "manual"
 
 
 def sees(provider: str, model: str) -> Optional[bool]:
@@ -137,7 +156,7 @@ def sees(provider: str, model: str) -> Optional[bool]:
 
 
 def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any], None]], *, voice: str = "",
-           provider: str = "", model: str = "") -> dict[str, Any]:
+           provider: str = "", model: str = "", effort: str = "", journal: str = "", color: str = "") -> dict[str, Any]:
     """`hermes talaria choose`: keeps the voice, or the model that looks at the screen, in Talaria's own settings."""
     if save is None:
         return {"ok": False, "error": "Cette version de Hermes ne garde pas les réglages des plugins."}
@@ -146,6 +165,22 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
             return {"ok": False, "error": f"Voix inconnue : {voice}"}
         save("live_engine", voice)
         return {"ok": True, **choices(lambda key, default: voice if key == "live_engine" else setting(key, default))}
+    if effort:
+        effort = "" if effort == "default" else effort
+        if effort not in brain.EFFORTS:
+            return {"ok": False, "error": f"Effort inconnu : {effort}"}
+        save("brain_effort", effort)
+        return {"ok": True, **choices(lambda key, default: effort if key == "brain_effort" else setting(key, default))}
+    if color:
+        value = "" if color == "theme" else color.lower()
+        if value and not re.fullmatch(r"#[0-9a-f]{6}", value):
+            return {"ok": False, "error": f"Couleur inconnue : {color}"}
+        save("color", value)
+        return {"ok": True, **choices(lambda key, default: value if key == "color" else setting(key, default))}
+    if journal:
+        on = journal == "on"
+        save("journal", on)
+        return {"ok": True, **choices(lambda key, default: on if key == "journal" else setting(key, default))}
     if not provider or not model:
         return {"ok": False, "error": "Il faut un fournisseur et un modèle."}
     if sees(provider, model) is False:
@@ -204,7 +239,9 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         out(json.dumps(token_payload(setting, resume=getattr(args, "resume", "") or "")))
         return 0
     if command == "choose":
-        out(json.dumps(choose(setting, save, voice=args.voice, provider=args.provider, model=args.model)))
+        out(json.dumps(choose(setting, save, voice=args.voice, provider=args.provider, model=args.model,
+                              effort=getattr(args, "effort", ""), journal=getattr(args, "journal", ""),
+                              color=getattr(args, "color", ""))))
         return 0
     if command == "rtc":
         path = getattr(args, "offer_file", "") or ""
@@ -220,7 +257,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
     if command == "journal":
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
         try:
-            result = journal.sync(str(args.session))
+            result = journal.sync(str(args.session)) if setting("journal", True) else {"ok": True, "written": 0, "off": True}
         except Exception as exc:  # the app reads one JSON line, whatever happens
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         out(json.dumps(result, ensure_ascii=False))

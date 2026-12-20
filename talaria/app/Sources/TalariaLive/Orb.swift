@@ -29,6 +29,26 @@ struct Orb: View {
         func color(_ alpha: Double = 1) -> Color { Color(red: r, green: g, blue: b, opacity: alpha) }
     }
 
+    /// The colour chosen on the Hermes page (#rrggbb), as the page builds its own sphere from it: deep, glass, sky
+    /// and ice, the same hue at four lightnesses. Nothing chosen: the blue it always had.
+    private static func palette(_ hex: String) -> [RGB]? {
+        guard hex.count == 7, hex.hasPrefix("#"), let value = Int(hex.dropFirst(), radix: 16) else { return nil }
+        let r = Double((value >> 16) & 255) / 255, g = Double((value >> 8) & 255) / 255, b = Double(value & 255) / 255
+        let top = max(r, g, b), span = top - min(r, g, b), light = top - span / 2
+        var angle = span == 0 ? 0 : top == r ? (g - b) / span : top == g ? (b - r) / span + 2 : (r - g) / span + 4
+        angle = (angle * 60).truncatingRemainder(dividingBy: 360)
+        let s = span == 0 ? 0 : min(1, span / max(0.0001, 1 - abs(2 * light - 1)) * 1.4)
+        func hsl(_ h: Double, _ sat: Double, _ l: Double) -> RGB {
+            let a = sat * min(l, 1 - l)
+            func f(_ n: Double) -> Double {
+                let k = ((n + h / 30).truncatingRemainder(dividingBy: 12) + 12).truncatingRemainder(dividingBy: 12)
+                return l - a * max(-1, min(k - 3, 9 - k, 1))
+            }
+            return RGB(f(0), f(8), f(4))
+        }
+        return [hsl(angle + 4, 0.77 * s, 0.15), hsl(angle, 0.72 * s, 0.47), hsl(angle - 14, s, 0.7), hsl(angle - 14, s, 0.93)]
+    }
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: still || activity.phase == .idle)) { time in
             Canvas { context, size in draw(&context, size, time.date.timeIntervalSinceReferenceDate) }
@@ -49,10 +69,11 @@ struct Orb: View {
             let grey = c.r * 0.3 + c.g * 0.5 + c.b * 0.2
             return c.mix(RGB(grey, grey, grey * 1.04), motion.grey * 0.92)
         }
-        let deep = tone(RGB(0.03, 0.07, 0.30), RGB(0.26, 0.07, 0.03))
-        let glass = tone(RGB(0.13, 0.33, 0.86), RGB(0.74, 0.29, 0.13))
-        let sky = tone(RGB(0.42, 0.69, 1.00), RGB(1.00, 0.63, 0.43))
-        let ice = tone(RGB(0.90, 0.95, 1.00), RGB(1.00, 0.93, 0.87))
+        let own = Self.palette(activity.brain["color"] as? String ?? "")
+        let deep = tone(own?[0] ?? RGB(0.03, 0.07, 0.30), RGB(0.26, 0.07, 0.03))
+        let glass = tone(own?[1] ?? RGB(0.13, 0.33, 0.86), RGB(0.74, 0.29, 0.13))
+        let sky = tone(own?[2] ?? RGB(0.42, 0.69, 1.00), RGB(1.00, 0.63, 0.43))
+        let ice = tone(own?[3] ?? RGB(0.90, 0.95, 1.00), RGB(1.00, 0.93, 0.87))
 
         let middle = CGPoint(x: size.width / 2, y: size.height / 2)
         let reach = size.width / 2

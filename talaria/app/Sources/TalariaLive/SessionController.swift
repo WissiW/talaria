@@ -480,6 +480,10 @@ final class SessionController {
         switch which {
         case "voice" where ["gpt-live", "gemini"].contains(value): arguments = ["--voice", value]
         case "brain" where parts.count == 2 && !parts[0].hasPrefix("-"): arguments = ["--provider=" + parts[0], "--model=" + parts[1]]
+        case "effort" where ["default", "none", "minimal", "low", "medium", "high", "xhigh"].contains(value): arguments = ["--effort", value]
+        case "journal" where ["on", "off"].contains(value): arguments = ["--journal", value]
+        case "color" where value == "theme" || value.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil:
+            arguments = ["--color", value]
         default: return
         }
         guard !Activity.shared.choosing else { return }
@@ -497,8 +501,9 @@ final class SessionController {
                 }
                 activity.brain = answer.filter { $0.key != "ok" }
                 Trace.log("CHOIX \(which) \(value)")
-                // Two seconds: the previous brain must be gone before the next one starts.
-                if self.phase == .idle {
+                // Two seconds: the previous brain must be gone before the next one starts. The colour and the
+                // journal are not the brain's business: it keeps running.
+                if self.phase == .idle, !["color", "journal"].contains(which) {
                     self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
                     self.brain.stop()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
@@ -1154,7 +1159,7 @@ final class SessionController {
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
             talk.lock()
             brainInfo = message
-            let about = message.filter { ["model", "provider", "engine", "gemini_key"].contains($0.key) }
+            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "color", "approvals"].contains($0.key) }
             Activity.main { $0.brain = about }
             let offer = pendingOffer
             pendingOffer = nil
@@ -1166,6 +1171,15 @@ final class SessionController {
             }
         case "rtc":
             voiceOpened(message)
+        case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
+            let text = message["text"] as? String ?? ""
+            Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \(text.prefix(160)) »")
+            guard !text.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard self.phase == .live, !self.stopRequested else { return }  // its own Hermes conversation keeps it
+                Activity.main { $0.add("action", L("Ton agent a fini")) }
+                self.say(text, delegation: nil)
+            }
         case "fatal":
             if phase != .idle { fail("Le cerveau de Talaria : \(message["error"] as? String ?? "erreur")") }
         case "action":  // one action, as soon as the brain has written it

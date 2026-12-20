@@ -30,6 +30,7 @@ CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, n
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
+APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 INTENTS = {"send", "delete", "pay", "publish"}
 
@@ -304,7 +305,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             if launcher is None:
                 return {"ok": False, "error": "Il manque gtk-launch (paquet libgtk-3-bin) pour ouvrir les applications."}
             run([launcher, found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        sleep(1.5)
+        sleep(0.3)  # the driver then watches for the window itself (Driver.step), rather than a fixed wait
         return {"ok": True, "opened": found, "name": name}
     return {"ok": False, "error": "Ouverture d'application non prise en charge ici."}
 
@@ -506,6 +507,13 @@ class Driver:
             opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep)
             if opened.get("ok"):
                 self.target = str(opened.get("name") or app)
+                # Ready as soon as its window shows controls, 3 s at most: faster than a fixed wait.
+                deadline = self.clock() + APP_WAIT
+                while True:
+                    self.look()
+                    if self.screen.controls or self.clock() >= deadline:
+                        break
+                    self.sleep(0.15)
             return opened
         if name == "open_url":
             url = str(args.get("url") or "")

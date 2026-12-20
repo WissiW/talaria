@@ -87,6 +87,16 @@ enum FastPath {
     private static let scrollTop = ["tout en haut", "va tout en haut", "jusqu en haut", "retourne en haut"]
     private static let stops = ["stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause"]
 
+    /// "Non, stop, arrête", "bon stop", "stop stop": a few words that are all a stop or filler, one of them a stop.
+    /// Four words at most and never "pas", so "n'arrête pas de défiler" still goes to the brain.
+    static func isShortStop(_ text: String) -> Bool {
+        let words = text.split(separator: " ").map(String.init)
+        guard !words.isEmpty, words.count <= 4 else { return false }
+        let stopWords: Set<String> = ["stop", "arrete", "stoppe", "annule", "pause"]
+        let filler: Set<String> = ["non", "mais", "bon", "toi", "ca", "tout", "ok", "attends", "attend", "c", "est", "bon"]
+        return words.contains(where: stopWords.contains) && words.allSatisfy { stopWords.contains($0) || filler.contains($0) }
+    }
+
     /// The command in an utterance, or nil when the brain is needed.
     static func parse(_ utterance: String) -> FastCommand? {
         var text = " " + Snapper.normalize(utterance) + " "
@@ -99,7 +109,7 @@ enum FastPath {
         for joiner in [" et ", " puis ", " ensuite ", " apres ", " and then ", " then "] where text.contains(joiner) {
             return nil
         }
-        if stops.contains(text) { return .stop }
+        if stops.contains(text) || isShortStop(text) { return .stop }
         if ["retour", "reviens en arriere", "retourne en arriere", "page precedente", "precedent", "go back", "back"]
             .contains(text) { return .back }
         if ["page suivante", "avance", "go forward"].contains(text) { return .forward }

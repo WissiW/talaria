@@ -267,11 +267,20 @@ class Brain:
              send: Callable[[dict[str, Any]], None]) -> tuple[list[dict[str, Any]], str, bool]:
         """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
         each is complete, so the Mac starts on the first while the model writes the next."""
+        started = time.monotonic()
+        first: list[float] = []
+
+        def timing() -> None:  # how long the model took: the trace shows it (MODÈLE), to tell model from hands
+            end = time.monotonic()
+            send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
+                  "total_ms": int((end - started) * 1000)})
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
             said = ""
             try:
                 for kind, item in self.stream(messages, self.tools):
+                    if not first:
+                        first.append(time.monotonic())
                     if task_id in self.cancelled:  # withdrawn (the user said something else): stop reading now
                         raise _Withdrawn()
                     if self.more.get(task_id):  # the sentence was not over
@@ -285,6 +294,7 @@ class Brain:
                         calls.append(wire)
                         if wire["name"] not in self.local:
                             send({"type": "action", "id": task_id, "call": wire})
+                timing()
                 return calls, said.strip(), True
             except (_Withdrawn, _Amended):
                 raise
@@ -293,6 +303,7 @@ class Brain:
                     raise
                 self.stream = None  # this provider does not stream tool calls: plain requests from now on
         reply = self.complete(messages, self.tools)
+        timing()
         calls = [_wire(call, i) for i, call in enumerate(getattr(reply, "tool_calls", None) or [])]
         return calls, (getattr(reply, "content", None) or "").strip(), False
 

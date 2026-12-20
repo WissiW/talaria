@@ -794,6 +794,8 @@ enum SelfTest {
             ("Page suivante", .forward, true),
             ("Stop", .stop, true),
             ("Arrête !", .stop, true),
+            ("Non, stop, arrête", .stop, true),
+            ("Bon stop", .stop, true),
             ("Ouvre la", nil, true),
             ("Ouvre la Calculette et calcule douze fois sept", nil, true),
             ("Et calcule douze fois sept", nil, true),

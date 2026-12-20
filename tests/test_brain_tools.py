@@ -26,7 +26,7 @@ def go(brain, results=None):
     sent = []
     brain.run({"id": "t1", "text": "Météo à Paris demain ?"}, sent.append,
               lambda i: {"results": results or [], "elements": ""})
-    return sent
+    return [m for m in sent if m["type"] != "timing"]  # the model's timings are for the trace
 
 
 def test_a_hermes_tool_runs_here_and_the_mac_is_not_asked():

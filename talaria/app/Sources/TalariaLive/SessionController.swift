@@ -1203,6 +1203,8 @@ final class SessionController {
             }
         case "rtc":
             voiceOpened(message)
+        case "timing":  // how long one model turn took (first word, whole reply)
+            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \(text.prefix(160)) »")
@@ -1294,7 +1296,8 @@ final class SessionController {
             self.noteStep(id, name, args, result)
             if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
                 self.turnActed = true
-                if name == "open_app" || name == "open_url" { self.turnSlow = true }
+                // open_app already waits for its window to stand still (waitInFront): only a page load needs longer.
+                if name == "open_url" { self.turnSlow = true }
             }
             self.turnResults.append(["call_id": callID, "result": result])
         }
@@ -1336,7 +1339,8 @@ final class SessionController {
             }
             let reading = self.readControls()
             if self.turnActed {
-                self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
+                let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
+                Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
             } else {
                 self.screen.captureNowAndWait()
             }

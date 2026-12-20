@@ -25,7 +25,9 @@ SCHEMA = {"type": "function", "function": {
                    "Blender opens by itself on an empty stage (camera, world, real-time render) at the first call. "
                    "Imports allowed: bpy, bmesh, mathutils, math, random, colorsys; no files, no system access. "
                    "Ready to use: clear() empties the scene but keeps the camera; material(name, (r,g,b), roughness, metallic, "
-                   "emission) makes a material; frame() moves the camera so the subject fills the picture; play() plays the animation in the window, stop() stops it. "
+                   "emission) makes a material; frame() moves the camera so the subject fills the picture; stars(count, "
+                   "brightness) makes a starry sky as one object; spin(object, turns, seconds) turns an object on "
+                   "itself in place and plays; play() plays the animation in the window, stop() stops it. "
                    "Each answer ends with what the scene now holds. "
                    "What the code prints comes back; an error comes back with its line.",
     "parameters": {"type": "object", "properties": {

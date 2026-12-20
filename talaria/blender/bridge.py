@@ -26,6 +26,8 @@ def run_pending():
             with contextlib.redirect_stdout(out):
                 exec(compile(code, "<talaria>", "exec"), scope)
             keep_camera()
+            if "clear()" in code:  # a new scene: the camera frames it, whatever the code did with it
+                frame()
             answer.update(ok=True, output=out.getvalue()[-3000:], scene=summary()[:1500])
             frame_view()
         except Exception:
@@ -50,6 +52,10 @@ def frame_view():
             area = next(a for a in win.screen.areas if a.type == "VIEW_3D")
         space = area.spaces[0]
         space.shading.type = "RENDERED"
+        try:
+            space.shading.use_compositor = "ALWAYS"  # the glow of the stage, in the live view
+        except (TypeError, AttributeError):
+            pass
         space.overlay.show_overlays = False
         space.show_gizmo = False
         if bpy.context.scene.camera:
@@ -102,12 +108,31 @@ def material(name, color, roughness=0.4, metallic=0.0, emission=0.0):
     return m
 
 
-def frame(*objects, margin=1.15):
+def _flat_wide(o):
+    d = sorted(o.dimensions)
+    return d[2] > 6 and d[0] < 0.08 * d[2]
+
+
+def _ground(o, others):
+    """A wide flat thing lying under everything else (ocean, floor): the setting, not the subject."""
+    if not _flat_wide(o):
+        return False
+    top = max((o.matrix_world @ __vec(c)).z for c in o.bound_box)
+    lows = [min((x.matrix_world @ __vec(c)).z for c in x.bound_box) for x in others if x is not o and not _flat_wide(x)]
+    return not lows or top <= min(lows) + 0.05
+
+
+def __vec(c):
+    from mathutils import Vector
+    return Vector(c)
+
+
+def frame(*objects, margin=1.55):
     """Moves the camera (same direction) so these objects, or every object but huge grounds, fill the picture."""
     scene = bpy.context.scene
     keep_camera()
-    picked = [o for o in (objects or scene.objects) if o.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"}
-              and (objects or max(o.dimensions) < 40)]
+    shapes = [o for o in scene.objects if o.type in {"MESH", "CURVE", "SURFACE", "META", "FONT"} and max(o.dimensions) < 40]
+    picked = list(objects) or [o for o in shapes if not _ground(o, shapes)]
     if not picked:
         return
     for o in scene.objects:
@@ -124,6 +149,73 @@ def frame(*objects, margin=1.15):
     cam.location = center - (center - cam.location).length * margin * forward
     for o in picked:
         o.select_set(False)
+
+
+def stars(count=600, brightness=4.0, radius=60, name="Étoiles"):
+    """A starry sky as ONE object: small glowing points spread on a far dome above the horizon. Calling it again
+    replaces it (count, brightness)."""
+    import random
+    import bmesh
+    old = bpy.data.objects.get(name)
+    if old:
+        bpy.data.objects.remove(old)
+    mesh = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    rng = random.Random(7)
+    for _ in range(int(count)):
+        import math
+        theta, z = rng.uniform(0.15 * math.pi, 0.85 * math.pi), rng.uniform(0.02, 1.0)  # behind the subject
+        r = math.sqrt(1 - z * z)
+        size = radius * rng.choice((0.0007, 0.001, 0.0014, 0.0022))
+        center = (radius * r * math.cos(theta), radius * r * math.sin(theta), radius * z * 0.7)
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=size,
+                                   matrix=__import_matrix(center))
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.visible_shadow = False  # light, not matter: no dark spots on the planet
+    bpy.context.scene.collection.objects.link(obj)
+    obj.data.materials.append(material(name, (0.85, 0.9, 1.0), emission=brightness))
+    return obj
+
+
+def __import_matrix(center):
+    from mathutils import Matrix
+    return Matrix.Translation(center)
+
+
+def spin(obj, turns=1.0, seconds=8, axis="Z"):
+    """Turns an object (and what is parented to it) on itself, in place, at a steady speed, looping; then plays."""
+    import math
+    obj = bpy.data.objects[obj] if isinstance(obj, str) else obj
+    scene = bpy.context.scene
+    frames = int(seconds * scene.render.fps)
+    scene.frame_start, scene.frame_end = 1, frames
+    i = "XYZ".index(axis.upper())
+    if obj.rotation_mode != "ZXY" and axis.upper() == "Z":
+        obj.rotation_mode = "ZXY"  # Z applied first: the turn is about its own tilted axis, the rings do not wobble
+    start = obj.rotation_euler[i]
+    obj.keyframe_insert("rotation_euler", index=i, frame=1)
+    obj.rotation_euler[i] = start + math.radians(360 * turns)
+    obj.keyframe_insert("rotation_euler", index=i, frame=frames + 1)
+    obj.rotation_euler[i] = start
+    action = obj.animation_data.action
+    for curves in _curves(action):
+        for k in curves.keyframe_points:
+            k.interpolation = "LINEAR"
+    scene.frame_set(1)
+    play()
+
+
+def _curves(action):
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    out = []  # Blender 5: layered actions
+    for layer in getattr(action, "layers", []):
+        for strip in layer.strips:
+            for bag in getattr(strip, "channelbags", []):
+                out.extend(bag.fcurves)
+    return out
 
 
 def keep_camera():
@@ -151,7 +243,7 @@ def summary():
     return f"Scene now: {'; '.join(parts)}. Frames 1-{scene.frame_end}{', playing' if playing else ''}."
 
 
-scope.update(play=play, stop=stop, clear=clear, material=material, frame=frame)
+scope.update(play=play, stop=stop, clear=clear, material=material, frame=frame, stars=stars, spin=spin)
 
 
 def serve(server, token):

@@ -162,3 +162,29 @@ def test_an_unclear_read_lets_the_model_look():
     trips, sent = _calc_plan(None)
     assert trips == 2
     assert "{read}" not in [m for m in sent if m.get("type") == "done"][-1]["text"]
+
+
+def _typing(landed):
+    def complete(messages, tools):
+        complete.n += 1
+        if complete.n > 1:
+            return NS(content="", tool_calls=[NS(id="f", function=NS(name="finish", arguments='{"text": "Vu."}'))])
+        return NS(content="", tool_calls=[NS(id="a", function=NS(name="act", arguments=json.dumps({
+            "steps": [{"tool": "type_text", "args": {"text": "acheter du pain"}}], "say": "C'est écrit."})))])
+    complete.n = 0
+    sent = []
+
+    def receive(task_id):
+        last = [m for m in sent if m.get("type") == "actions"][-1]
+        return {"results": [{"call_id": c["call_id"], "result": {"ok": True, **({"landed": True} if landed else {})}}
+                            for c in last["calls"]]}
+    Brain(complete, stream=None).run({"id": "t1", "text": "Écris acheter du pain"}, sent.append, receive)
+    return complete.n
+
+
+def test_typed_text_found_in_the_field_needs_no_second_look():
+    assert _typing(True) == 1
+
+
+def test_typed_text_not_found_back_is_looked_at():
+    assert _typing(False) == 2

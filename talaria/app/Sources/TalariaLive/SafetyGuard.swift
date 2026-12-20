@@ -131,6 +131,30 @@ enum Inspector {
         return settable.boolValue
     }
 
+    /// The text in the control that has the keyboard (a field, a text area), or nil when it cannot be read
+    /// (a password field, an app that does not say).
+    static func focusedText() -> String? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let element = unsafeBitCast(value, to: AXUIElement.self)
+        if string(element, kAXSubroleAttribute) == "AXSecureTextField" { return nil }
+        return string(element, kAXValueAttribute)
+    }
+
+    /// Whether the text just typed is in the focused field: compared without case, spaces or punctuation that apps
+    /// change on the fly (smart quotes, a capital after a full stop), on its last 40 letters.
+    static func landed(_ typed: String, in field: String?) -> Bool {
+        guard let field else { return false }
+        let squeeze = { (text: String) in
+            String(fold(text).unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
+        }
+        let wanted = String(squeeze(typed).suffix(40))
+        return !wanted.isEmpty && squeeze(field).contains(wanted)
+    }
+
     /// Title of the focused window of the front app.
     static func frontWindowTitle() -> String {
         guard let app = frontApp() else { return "" }

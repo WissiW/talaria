@@ -295,6 +295,9 @@ enum SelfTest {
         let none = ElementMap.appeared(before: ["A"], after: ["A", "Titre", "Sous-titre"])
         check("Lecture de ce qui est apparu", calc.value == "96" && one.value == "1 250 €" && none.value == nil,
               "\(calc.value ?? "-") / \(one.value ?? "-") / \(none.value ?? "-")")
+        check("Texte retrouvé dans le champ", Inspector.landed("Du coup, c'est quoi la suite ?", in: "Bonjour. Du coup c’est quoi la suite?")
+              && !Inspector.landed("acheter du pain", in: "") && !Inspector.landed("acheter du pain", in: nil)
+              && Inspector.landed("acheter du pain", in: "Acheter du pain"), "")
         let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
         let azerty = codes.first(where: { $0.key == "a" })?.code == 12
         check("Disposition", codes.allSatisfy { $0.code != nil },

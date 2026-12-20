@@ -308,6 +308,13 @@ def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[
     return ""
 
 
+def _unchecked(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
+    """Text was typed that the Mac could not find back in the field: the screen must be looked at first."""
+    return any(c.get("name") == "type_text" and not (isinstance(results.get(c["call_id"]), dict)
+                                                       and results[c["call_id"]].get("landed") is True)
+               for c in calls)
+
+
 def _wrote(calls: list[dict[str, Any]]) -> bool:
     """Text was typed: every key can report ok while the words went nowhere (a field not in edit mode), so the
     screen is looked at before saying it is done."""
@@ -474,13 +481,13 @@ class Brain:
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
                 closing = closing.replace(READ, value) if value else ""
             # Typed text is checked on screen before saying it is done; a value read after it is that check.
-            if finish is not None and closing and _all_ok(results, wire_calls) and (not _wrote(wire_calls) or value) \
+            if finish is not None and closing and _all_ok(results, wire_calls) and (not _unchecked(results, wire_calls) or value) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 self._remember(text, closing)
                 send({"type": "done", "id": task_id, "text": closing})
                 return
             not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
-            if _all_ok(results, wire_calls) and _wrote(wire_calls):
+            if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
             if finish is not None and "_origin" not in finish:

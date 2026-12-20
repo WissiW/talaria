@@ -1732,8 +1732,11 @@ final class SessionController {
             } else {
                 actuator.type(text)
             }
+            // Read back from the field: the text is there, so no new look is needed to check it landed.
+            usleep(80_000)
+            let landed = Inspector.landed(text, in: Inspector.focusedText())
             if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
-            return ["ok": true]
+            return landed ? ["ok": true, "landed": true] : ["ok": true]
         case "press_keys":
             if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
             return ["ok": true]

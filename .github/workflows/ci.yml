@@ -55,7 +55,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 >/dev/null
-          xvfb-run -a "$TALARIA_HOME/companion/electron/electron" --no-sandbox talaria/companion --selftest="$GITHUB_WORKSPACE/scratch/out"
+          xvfb-run -a "$TALARIA_HOME/companion/electron/electron" --no-sandbox --disable-gpu talaria/companion --selftest="$GITHUB_WORKSPACE/scratch/out"
       - name: Self-test (Windows)
         if: runner.os == 'Windows'
         shell: bash

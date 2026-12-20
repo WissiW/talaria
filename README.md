@@ -36,8 +36,7 @@ session into your Hermes history.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
 - **Asks before it matters.** Sends, payments and deletions wait for your yes; banking and password apps are off limits.
 - **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
-- **Goes deep where it helps.** Builds 3D scenes in Blender through Blender's own Python, and pastes whole tables
-  into spreadsheets in one move.
+- **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
 
 ## Quick start
 
@@ -120,7 +119,6 @@ CI runs the tests on Ubuntu and Windows (Python 3.11 and 3.13) and installs and 
 | `talaria/` | The Hermes plugin: tools, `/talaria`, `hermes talaria …`, the brain and the safety rails |
 | `talaria/app/` | Talaria Live for macOS, in Swift, with no dependency |
 | `talaria/companion/` | Talaria Live for Windows and Linux, in Electron |
-| `talaria/blender/` | The Blender bridge and its starting scene |
 | `talaria/dashboard/`, `talaria/desktop/` | The Talaria page in Hermes |
 | `tests/` | Tests that need no Hermes, screen or model |
 

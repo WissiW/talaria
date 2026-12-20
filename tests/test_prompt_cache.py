@@ -27,10 +27,10 @@ def messages(extra=""):
 def test_claude_caches_the_fixed_rules_only():
     made, calls = fake_client()
     brain.hermes_complete("anthropic/claude-sonnet-5.5", resolve=lambda *a, **k: (made, "anthropic/claude-sonnet-5.5"))(
-        messages(" Blender."), [])
+        messages(" Tables."), [])
     parts = calls[0]["messages"][0]["content"]
     assert parts[0] == {"type": "text", "text": "fixed rules", "cache_control": {"type": "ephemeral"}}
-    assert parts[1] == {"type": "text", "text": brain.REQUEST_RULES + " Blender."}
+    assert parts[1] == {"type": "text", "text": brain.REQUEST_RULES + " Tables."}
     assert calls[0]["messages"][1] == {"role": "user", "content": "hi"}
 
 

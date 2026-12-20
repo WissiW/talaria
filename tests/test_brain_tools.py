@@ -240,25 +240,3 @@ def test_act_without_steps_is_just_the_answer():
     sent = []
     Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
     assert [m["type"] for m in sent if m["type"] != "timing"] == ["done"] and sent[-1]["text"] == "Salut !"
-
-
-def test_blender_code_stays_inside_blender():
-    from talaria import blender
-    assert blender.refusal("import bpy, math\nbpy.ops.mesh.primitive_uv_sphere_add()") == ""
-    for bad in ("import os", "from subprocess import run", "open('/etc/passwd')", "__import__('os')",
-                "bpy.ops.wm.save_as_mainfile(filepath='x')", "().__class__.__bases__"):
-        assert blender.refusal(bad), bad
-
-
-
-def test_a_blender_call_that_runs_ends_the_request_without_a_second_model_trip():
-    blender = {"type": "function", "function": {"name": "blender", "parameters": {}}}
-    complete = model(NS(content="", tool_calls=[call(1, "blender", {"code": "clear()", "say": "La scène est prête."})]))
-    brain = Brain(complete, stream=None, hermes_tools=[blender], run_tool=lambda n, a: {"ok": True, "output": ""})
-    sent = go(brain)
-    assert len(complete.seen) == 1 and sent[-1]["type"] == "done" and sent[-1]["text"] == "La scène est prête."
-    failing = model(NS(content="", tool_calls=[call(1, "blender", {"code": "x", "say": "Prête."})]),
-                    NS(content="Je corrige.", tool_calls=[]))
-    brain = Brain(failing, stream=None, hermes_tools=[blender], run_tool=lambda n, a: {"ok": False, "error": "boom"})
-    sent = go(brain)
-    assert len(failing.seen) == 2 and sent[-1]["text"] == "Je corrige."   # an error goes back to the model

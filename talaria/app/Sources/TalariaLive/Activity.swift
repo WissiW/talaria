@@ -24,7 +24,7 @@ final class Activity: ObservableObject {
     @Published var said = ""
     @Published var note = ""
     @Published var action = ""
-    /// While the model thinks and nothing is done yet: a line that moves on (« Je regarde Blender… », « Je prépare… »),
+    /// While the model thinks and nothing is done yet: a line that moves on (« Je regarde Notes… », « Je prépare… »),
     /// so the wait reads as attention rather than silence.
     @Published var thinking = ""
     @Published var micOn = true

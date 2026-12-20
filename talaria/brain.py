@@ -34,7 +34,7 @@ from typing import Any, Callable, Optional
 from . import live, live_rtc
 
 DEFAULT_PROVIDER = "nous"
-DEFAULT_MODEL = "google/gemini-3.1-flash-lite"   # fastest and most precise in Talaria's benchmark
+DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
 MAX_STEPS = 30
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 MAX_TOKENS = 600

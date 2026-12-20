@@ -54,6 +54,19 @@ def title(first: str) -> str:
     return f"Talaria : {words}"
 
 
+def set_unique_title(set_title: Callable[[str], Any], text: str) -> str:
+    """Hermes keeps titles unique: a second session that starts with the same words gets « (2) », and so on."""
+    for n in range(1, 50):
+        candidate = text if n == 1 else f"{text} ({n})"
+        try:
+            set_title(candidate)
+            return candidate
+        except Exception as exc:  # Hermes's TitleConflict; anything else is a real failure
+            if "TitleConflict" not in type(exc).__name__ and "already in use" not in str(exc):
+                raise
+    return text
+
+
 class Writer:
     """What the journal needs from Hermes's storage; the real one is `HermesWriter`, tests pass a fake."""
 
@@ -73,7 +86,7 @@ class HermesWriter(Writer):
             self._store.sessions.create(NewSession(session_id=session_id, source="talaria", model=model or None))
 
     def set_title(self, session_id: str, text: str) -> None:
-        self._store.sessions.set_title(session_id, text)
+        set_unique_title(lambda t: self._store.sessions.set_title(session_id, t), text)
 
     def append(self, session_id: str, role: str, content: str, at: Optional[float]) -> None:
         from persistence.conversation.messages import NewMessage  # noqa: PLC0415

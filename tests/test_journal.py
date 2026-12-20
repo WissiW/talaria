@@ -60,3 +60,17 @@ def test_words_without_a_request_are_not_written(tmp_path):
 def test_a_foreign_id_is_refused(tmp_path):
     assert sync("../settings", folder=tmp_path, writer_factory=Fake)["error"] == "bad_id"
     assert sync("123", folder=tmp_path, writer_factory=Fake)["error"] == "not_found"
+
+
+def test_a_title_already_used_gets_a_number():
+    from talaria.journal import set_unique_title
+    taken = {"Talaria : Ouvre Notes", "Talaria : Ouvre Notes (2)"}
+
+    class TitleConflict(Exception):
+        pass
+
+    def set_title(t):
+        if t in taken:
+            raise TitleConflict(f"Title '{t}' is already in use")
+        taken.add(t)
+    assert set_unique_title(set_title, "Talaria : Ouvre Notes") == "Talaria : Ouvre Notes (3)"

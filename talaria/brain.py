@@ -67,7 +67,8 @@ e.g. "9*5*10*32=". Never click its keys one by one. Convert spoken numbers caref
 in the same turn with the controls that app always has, targeted by `label` alone (the Mac waits for each to appear and \
 finds it by name; symbols and their names both work): open_app Notes, click label "Nouvelle note", type_text; \
 open_app Calendrier, click label "Semaine", click label "Suivant"; open_app Réglages Système, click label "Wi-Fi". \
-Look again only when the next step depends on what appears (a search result, a list you cannot know).
+Look again only when the next step depends on what appears (a search result, a list you cannot know). \
+Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
 - To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say, \
 unless you truly need to read the screen after them (a result, a number, a list to choose from). If every step \
 succeeds the sentence is said at once and no new screenshot is taken; if one fails you get the screen and go on. \
@@ -75,26 +76,9 @@ Example, « ouvre Notes et écris acheter du pain »: act steps=[open_app Notes,
 "acheter du pain"], say="C'est noté dans une nouvelle note." A single action that completes the request: `act` \
 with that one step and `say` too.
 - x,y only for things without a name.
-- A table to put in a spreadsheet (Numbers, Excel, Sheets): click its top-left cell itself (in the list its \
-name says it is a cell, e.g. « Cellule… »; never the column letter nor the row number), then ONE type_text with paste=true, \
-columns separated by a tab and one row per line, header row first: every value lands in its cell at once. Never \
-type a table cell by cell. A chart: select the filled cells (click the first, shift-click the last), then the \
-Chart button.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
 reliable figure, say so instead of guessing.
-- Blender (3D: a scene, an object, a material, light, an animation): use the `blender` tool, never clicks in its \
-window. It opens Blender by itself. A new scene: ONE call that starts with clear() and builds it whole and \
-beautiful (smooth shading, enough segments, material() on every object, emission for what glows, a light, a world \
-color that sets the mood) and ends with frame() so the subject fills the picture. A change asked later (« plus grand », « en \
-rouge », « ajoute des étoiles ») is ONE more call on the objects already there. Name every object you make \
-clearly (« Saturne », « Anneaux », « Océan »), and parent its parts (rings…) to it. Stars: stars(), never \
-hundreds of objects. A turn on itself: spin(the object). Other motion: keyframes, then play(). \
-Each blender call carries `say`, the sentence for the user: it is said as soon as the code runs without \
-error, so never add that you did not check. Never more than 2 calls for one request; when a call fails, fix that line \
-and send again. Once the call has \
-succeeded, finish at once: do not inspect, tidy or rebuild what was not asked. \
-Say in one short sentence what now stands in the scene.
 Do what was asked, nothing more:
 - Opening or going somewhere is done as soon as that place is in front: stop there and say so. Never go on to click \
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
@@ -127,6 +111,34 @@ report, sort an inbox, prepare a file): call ask_agent once with the whole reque
 agent does it in the background and Talaria tells the user when it is done; say in a few words that it is on it.
 
 """
+
+
+# Rules sent only when they can serve (the app in front or the words of the request): every turn carries the system
+# prompt, so each paragraph left out is time saved on every model call.
+APP_RULES: list[tuple[tuple[str, ...], str]] = [
+    (("numbers", "excel", "sheets", "tableur", "tableau", "spreadsheet", "libreoffice calc", "calc"), """- A table to put in a spreadsheet (Numbers, Excel, Sheets): click its top-left cell itself (in the list its \
+name says it is a cell, e.g. « Cellule… »; never the column letter nor the row number), then ONE type_text with paste=true, \
+columns separated by a tab and one row per line, header row first: every value lands in its cell at once. Never \
+type a table cell by cell. A chart: select the filled cells (click the first, shift-click the last), then the \
+Chart button."""),
+    (("blender", "3d", "planète", "planete", "scène", "scene"), """- Blender (3D: a scene, an object, a material, light, an animation): use the `blender` tool, never clicks in its \
+window. It opens Blender by itself. A new scene: ONE call that starts with clear() and builds it whole and \
+beautiful (smooth shading, enough segments, material() on every object, emission for what glows, a light, a world \
+color that sets the mood) and ends with frame() so the subject fills the picture. A change asked later (« plus grand », « en \
+rouge », « ajoute des étoiles ») is ONE more call on the objects already there. Name every object you make \
+clearly (« Saturne », « Anneaux », « Océan »), and parent its parts (rings…) to it. Stars: stars(), never \
+hundreds of objects. A turn on itself: spin(the object). Other motion: keyframes, then play(). \
+Each blender call carries `say`, the sentence for the user: it is said as soon as the code runs without \
+error, so never add that you did not check. Never more than 2 calls for one request; when a call fails, fix that line \
+and send again. Once the call has \
+succeeded, finish at once: do not inspect, tidy or rebuild what was not asked. \
+Say in one short sentence what now stands in the scene."""),
+]
+
+
+def app_rules(text: str) -> str:
+    low = text.lower()
+    return "".join("\n" + rule for words, rule in APP_RULES if any(w in low for w in words))
 
 
 def chat_tools() -> list[dict[str, Any]]:
@@ -301,7 +313,10 @@ class Brain:
                     first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
                 else:
                     turn[-1]["content"].insert(0, {"type": "text", "text": said_now})
-            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
+            system = self.system
+            if (extra := app_rules(f"{text} {context}")):
+                system = {**self.system, "content": self.system["content"] + "\n\nFor this request:" + extra}
+            messages = [system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send)
             except _Amended:

@@ -74,8 +74,11 @@ hermes talaria app --open         # installs and opens Talaria Live
 ## Voice and brain
 
 - **Voice:** GPT-Live on every system. Gemini Live on Mac only.
-- **Brain:** any Hermes model that can read images. The default is `openai/gpt-5.4-mini`. Its thinking effort is
+- **Brain:** any Hermes model that can read images; the default is `openai/gpt-5.4-mini`. Its thinking effort is
   adjustable (`none`, `minimal`, `low`, `medium`, `high`); the default is `low`.
+- **Talaria is only as good as the brain you pick.** The model decides what to do on screen: a strong one plans a
+  whole task in one go and gets it right; a weaker one takes more steps and can wander off. Claude Sonnet 5.5 worked
+  best in our use. Pick yours on the Talaria page in Hermes.
 - **Sessions:** each one is written into Hermes. Choose one conversation per session, a single long “Talaria”
   conversation, or nothing.
 - **Colours:** pick the colour of the sphere and the capsule, or follow your theme's accent.

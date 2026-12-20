@@ -61,6 +61,16 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Mic off", "Micrófono apagado", "Mikrofon aus"),
     "Je m'en occupe…":
         ("On it…", "Me encargo…", "Wird erledigt…"),
+    "Je regarde %@…":
+        ("Looking at %@…", "Miro %@…", "Ich schaue mir %@ an…"),
+    "Je regarde…":
+        ("Looking…", "Miro…", "Ich schaue…"),
+    "Je prépare…":
+        ("Getting it ready…", "Lo preparo…", "Ich bereite es vor…"),
+    "Je trouve le meilleur chemin…":
+        ("Finding the best way…", "Busco el mejor camino…", "Ich suche den besten Weg…"),
+    "Presque prêt…":
+        ("Almost there…", "Casi listo…", "Gleich fertig…"),
     "Je reprends…":
         ("Resuming…", "Continúo…", "Es geht weiter…"),
     "Tu as la main. Je reprends quand tu t'arrêtes.":

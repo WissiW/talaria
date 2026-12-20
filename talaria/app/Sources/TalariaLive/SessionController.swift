@@ -1121,6 +1121,24 @@ final class SessionController {
             Activity.main { $0.working(id) }
             pill.setState(L("Je m'en occupe…"))
         }
+        attend(id)
+    }
+
+    /// The instant answer to a request, before the model has said a word: a Talaria ripple under the pointer, then a
+    /// line that moves on while it thinks. Stops by itself as soon as an action or an answer takes the line.
+    private func attend(_ id: String) {
+        if let pointer = CGEvent(source: nil)?.location { overlay.click(pointer) }
+        let app = Inspector.frontApp()?.localizedName ?? ""
+        let lines: [(Double, String)] = [
+            (0, app.isEmpty ? L("Je regarde…") : String(format: L("Je regarde %@…"), app)),
+            (1.4, L("Je prépare…")), (4.0, L("Je trouve le meilleur chemin…")), (9.0, L("Presque prêt…")),
+        ]
+        for (delay, line) in lines {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isActive(id), !self.stopRequested else { return }
+                Activity.shared.thinking = line
+            }
+        }
     }
 
     /// Reads the front window's controls in the background (alongside the screenshot); wait on the group.

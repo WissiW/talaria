@@ -79,7 +79,7 @@ final class ScreenStreamer {
         usleep(60_000)  // let the app react to the event first
         // An app can take a few hundred milliseconds to start reacting (a link, a slow menu): the screen
         // counts as settled once it changed and then held still, or after `quietAfter` without change.
-        let quietAfter = min(0.35, maxWait)
+        let quietAfter = min(0.22, maxWait)  // a still screen is settled sooner: each turn waits on it
         var first: [UInt8]?
         var previous: [UInt8]?
         var changed = false
@@ -98,7 +98,7 @@ final class ScreenStreamer {
                 break
             }
             previous = thumb
-            usleep(70_000)
+            usleep(40_000)
         }
         if let still, let jpeg = Self.jpeg(still) {
             queue.sync {

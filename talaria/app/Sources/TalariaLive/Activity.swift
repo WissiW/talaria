@@ -24,6 +24,9 @@ final class Activity: ObservableObject {
     @Published var said = ""
     @Published var note = ""
     @Published var action = ""
+    /// While the model thinks and nothing is done yet: a line that moves on (« Je regarde Blender… », « Je prépare… »),
+    /// so the wait reads as attention rather than silence.
+    @Published var thinking = ""
     @Published var micOn = true
     @Published var guided = false
     @Published var paused = false
@@ -138,6 +141,7 @@ final class Activity: ObservableObject {
     // MARK: The request being worked on
 
     func working(_ id: String) {
+        thinking = ""
         if id != workID || workTurn == 0 { workTurn = currentTurn }
         workID = id
         workAt = Date()
@@ -262,7 +266,7 @@ final class Activity: ObservableObject {
         let now = shown
         if !now.reply.isEmpty { return (now.reply, false, true) }
         // Between two steps the last one stays: one steady line.
-        if workTurn != 0 { return (now.steps.last.flatMap { $0.ok ? $0.text : nil } ?? L("Je m'en occupe…"), false, false) }
+        if workTurn != 0 { return (now.steps.last.flatMap { $0.ok ? $0.text : nil } ?? (thinking.isEmpty ? L("Je m'en occupe…") : thinking), false, false) }
         if !now.you.isEmpty { return (now.you, true, false) }
         return (micOn ? "" : L("Micro coupé"), false, false)
     }

@@ -201,11 +201,11 @@ enum SelfTest {
         let states: [(String, (Activity) -> Void)] = [
             ("connexion", { $0.phase = .connecting; $0.status = "Connexion…" }),
             ("ecoute", { $0.phase = .live; $0.status = "À l'écoute"; $0.mic(0.12) }),
-            ("tes mots", { $0.heard(w("Tu peux ouvrir la calculatrice", "Can you open the calculator")) }),
-            ("action", { $0.working("a"); $0.heard(w("Tu peux ouvrir la calculatrice et faire douze fois huit ?", "Can you open the calculator and do twelve times eight?")); $0.says(w("Je m'en occupe.", "On it.")); $0.add("action", w("J'ouvre Calculatrice", "Opening Calculator")); $0.add("action", w("J'appuie sur ⎋", "Pressing ⎋")); $0.action = w("J'écris", "Typing") }),
-            ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris", "Typing")); $0.add("action", w("Je clique sur « Égale »", "Clicking “Equals”")); $0.says(w("Ça fait 96. La Calculatrice est restée ouverte, tu peux me donner un autre calcul.", "That's 96. Calculator is still open if you have another one.")); $0.voice(0.14, seconds: 3) }),
+            ("tes mots", { $0.heard(w("Décale mon appel avec Sarah à demain 16 h", "Move my call with Sarah to 4 pm tomorrow")) }),
+            ("action", { $0.working("a"); $0.heard(w("Décale mon appel avec Sarah à demain 16 h et préviens-la", "Move my call with Sarah to 4 pm tomorrow and let her know")); $0.says(w("Je m'en occupe.", "On it.")); $0.add("action", w("J'ouvre Calendrier", "Opening Calendar")); $0.add("action", w("Je clique sur « Appel avec Sarah »", "Clicking “Call with Sarah”")); $0.action = w("Je déplace le rendez-vous", "Moving the event") }),
+            ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris 16:00", "Typing 16:00")); $0.add("action", w("Je clique sur « Envoyer »", "Clicking “Send”")); $0.says(w("C'est fait : ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.", "Done. Your call with Sarah is tomorrow at 4 pm, and she has the update.")); $0.voice(0.14, seconds: 3) }),
             ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
-            ("confirmation", { $0.voiceCut(); $0.countdown = (w("J'envoie le message", "Sending the message"), 2, 3) }),
+            ("confirmation", { $0.voiceCut(); $0.countdown = (w("J'envoie la mise à jour à Sarah", "Sending the update to Sarah"), 2, 3) }),
             ("micro", { $0.countdown = nil; $0.you = ""; $0.said = ""; $0.micOn = false; $0.status = "Micro coupé" }),
             ("erreur", { $0.failed = true; $0.micOn = true; $0.status = "Micro indisponible : aucun micro trouvé" }),
         ]

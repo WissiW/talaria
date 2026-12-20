@@ -26,6 +26,25 @@ enum AppFinder {
         "navigateur": ["safari", "google chrome"], "mail": ["mail"], "courrier": ["mail"],
     ]
 
+    /// Whether a running app is the one at this location. Not by path alone: /Applications/Safari.app is a link to
+    /// where Safari really runs from (a system volume), so the paths differ for the same app. Same bundle ID, or
+    /// the same path once links are followed.
+    static func same(_ app: NSRunningApplication?, _ url: URL) -> Bool {
+        guard let app, let running = app.bundleURL else { return false }
+        if running.resolvingSymlinksInPath().standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL {
+            return true
+        }
+        guard let id = app.bundleIdentifier else { return false }
+        return identifiers.withLock { cache in
+            if let known = cache[url.path] { return known == id }
+            let found = Bundle(url: url)?.bundleIdentifier
+            cache[url.path] = .some(found)
+            return found == id
+        }
+    }
+
+    private static let identifiers = Locked<[String: String?]>([:])
+
     private static var cache: (Date, [(String, URL)])?
 
     /// Every app in the usual folders, by display (localized) name and file name.
@@ -82,4 +101,13 @@ enum AppFinder {
         let suggestions = scored.map(\.1).filter { seen.insert($0).inserted }.prefix(3)
         return (nil, Array(suggestions))
     }
+}
+
+
+/// A value shared between threads, behind a lock.
+final class Locked<Value>: @unchecked Sendable {
+    private var value: Value
+    private let lock = NSLock()
+    init(_ value: Value) { self.value = value }
+    func withLock<T>(_ body: (inout Value) -> T) -> T { lock.lock(); defer { lock.unlock() }; return body(&value) }
 }

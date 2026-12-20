@@ -110,8 +110,10 @@ def function_declarations() -> list[dict[str, Any]]:
               {"text": {"type": "STRING"}}, ["text"]),
         _decl("open_app", "Open or bring to front a Mac app by name (approximate names work).",
               {"name": {"type": "STRING"}}, ["name"]),
-        _decl("open_url", "Open a web address in the default browser (a web app, a site).",
-              {"url": {"type": "STRING"}}, ["url"]),
+        _decl("open_url", "Open a web address (a site, a web app, a search: https://www.google.com/search?q=...) in "
+              "the default browser, or in the browser the user names with `app`.",
+              {"url": {"type": "STRING"},
+               "app": {"type": "STRING", "description": "The browser the user asked for (« dans Safari »)"}}, ["url"]),
         _decl("wait", "Wait for something slow (a page loading). Rarely needed: a control targeted by label is "
                       "waited for automatically.",
               {"seconds": {"type": "NUMBER", "description": "0.2 to 5."}}, ["seconds"]),

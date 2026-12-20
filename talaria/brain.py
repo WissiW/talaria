@@ -81,6 +81,8 @@ that one step and `say` too.
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
 {read} where the value goes, e.g. say="12 fois 8 font {read}." The value is filled in with no new look; when the \
 read is unclear you get the screen instead.
+- A site or a web search: ONE open_url with the full address (a search: https://www.google.com/search?q=...), and \
+`app` when the user names a browser, with `say`. Never type into an address bar what open_url can open.
 - x,y only for things without a name.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \

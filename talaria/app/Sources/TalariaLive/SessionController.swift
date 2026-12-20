@@ -1774,10 +1774,26 @@ final class SessionController {
             guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 return ["ok": false, "error": "Only web addresses (http or https) can be opened."]
             }
-            let browser = NSWorkspace.shared.urlForApplication(toOpen: url)
-            DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+            // In the browser the user named (« dans Safari »), else the default one; the result says which.
+            var browser = NSWorkspace.shared.urlForApplication(toOpen: url)
+            if let wanted = (args["app"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty {
+                guard let found = AppFinder.find(wanted).0 else {
+                    return ["ok": false, "error": "No app named \(wanted) was found to open this address."]
+                }
+                browser = found.url
+                let how = NSWorkspace.OpenConfiguration()
+                how.activates = true
+                DispatchQueue.main.sync { NSWorkspace.shared.open([url], withApplicationAt: found.url, configuration: how) }
+            } else {
+                DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+            }
             if let browser { _ = waitInFront(browser, seconds: 3) }
-            return ["ok": true]
+            // The page loads after the browser is in front: wait for it to change and settle, so the next look (or
+            // the next step) sees the page, not a blank one.
+            let started = currentGeneration
+            _ = screen.waitForChange(maxWait: 3) { self.currentGeneration != started || self.stopRequested }
+            let name = browser.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+            return name.map { ["ok": true, "in": $0] } ?? ["ok": true]
         default:
             return ["ok": false, "error": "Unknown tool \(name)."]
         }
@@ -1823,15 +1839,15 @@ final class SessionController {
 
     /// Waits until the app at `url` is in front with a window (or 1.5 s in front without one: some have none).
     private func waitInFront(_ url: URL, seconds: TimeInterval) -> Bool {
-        let wanted = url.standardizedFileURL
+        let wanted = url
         let deadline = Date().addingTimeInterval(seconds)
         // Already in front with a window: nothing to wait for.
-        if Inspector.frontApp()?.bundleURL?.standardizedFileURL == wanted, Inspector.frontWindowFrame() != nil { return true }
+        if AppFinder.same(Inspector.frontApp(), wanted), Inspector.frontWindowFrame() != nil { return true }
         var frontSince: Date?
         var ready: (frame: CGRect, since: Date)?
         var nextPush = Date().addingTimeInterval(0.35)
         while Date() < deadline && !stopRequested {
-            if let app = Inspector.frontApp(), app.bundleURL?.standardizedFileURL == wanted {
+            if let app = Inspector.frontApp(), AppFinder.same(app, wanted) {
                 // macOS says "in front" a little before the window takes clicks: the first one was lost (12 × 7 typed
                 // as 2 × 7). Wait for the window to be there, and still, for a moment; but an app that has been in
                 // front 1.5 s is ready enough, even if a window still moves (Safari restoring its tabs): failing it
@@ -1850,7 +1866,7 @@ final class SessionController {
                 if Date() >= nextPush {
                     nextPush = Date().addingTimeInterval(0.7)
                     for app in NSWorkspace.shared.runningApplications
-                    where app.bundleURL?.standardizedFileURL == wanted && !app.isTerminated {
+                    where AppFinder.same(app, wanted) && !app.isTerminated {
                         AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
                                                      kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                     }
@@ -1858,7 +1874,7 @@ final class SessionController {
             }
             usleep(50_000)
         }
-        return !stopRequested && Inspector.frontApp()?.bundleURL?.standardizedFileURL == wanted  // in front at the end
+        return !stopRequested && AppFinder.same(Inspector.frontApp(), wanted)  // in front at the end
     }
 
     private func openApp(_ name: String) -> [String: Any] {
@@ -1871,9 +1887,9 @@ final class SessionController {
         var location: URL?
         DispatchQueue.main.sync {
             let workspace = NSWorkspace.shared
-            if let running = workspace.runningApplications.first(where: {
-                fold($0.localizedName ?? "") == fold(trimmed) || $0.bundleIdentifier == trimmed
-                    || (found != nil && $0.bundleURL?.standardizedFileURL == found?.url.standardizedFileURL)
+            if let running = workspace.runningApplications.first(where: { app in
+                fold(app.localizedName ?? "") == fold(trimmed) || app.bundleIdentifier == trimmed
+                    || (found.map { AppFinder.same(app, $0.url) } ?? false)
             }), let url = running.bundleURL {
                 // Opened again rather than activated: macOS may ignore a background app's activate(), and an
                 // app left without a window gets one back.

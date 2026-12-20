@@ -116,6 +116,9 @@ final class SessionController {
         guard phase == .idle || resume != nil else { return }
         phase = .connecting
         stopRequested = false
+        // A session you open is always written into Hermes, even if an errand before it ended without stop()
+        // (screen sharing refused, for one) and left the journal switched off.
+        if resume == nil && !testFeed { quiet = false; Journal.skip = false }
         if resume == nil {
             live.forget()
             pill.show()
@@ -175,6 +178,7 @@ final class SessionController {
 
     private func fail(_ message: String) {
         Trace.log("ERREUR \(message)")
+        if quiet && !testFeed { quiet = false; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Journal.skip = false } }
         Activity.main { $0.failed = true; $0.add("error", message, ok: false) }
         stopRequested = true
         reconnecting = false

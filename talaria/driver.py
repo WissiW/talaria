@@ -248,6 +248,10 @@ def best_name(names: dict[str, str], wanted: str) -> Optional[str]:
         return None
     if want in names:
         return names[want]
+    squeeze = lambda text: "".join(ch for ch in text if ch.isalnum())  # noqa: E731
+    same = [k for k in names if squeeze(k) and squeeze(k) == squeeze(want)]  # "A-Side" is Aside
+    if same:
+        return names[same[0]]
     starts = [k for k in names if k.startswith(want) or want.startswith(k) and len(k) >= 3]
     if starts:
         return names[min(starts, key=len)]

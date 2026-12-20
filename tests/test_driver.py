@@ -155,6 +155,7 @@ def test_linux_apps_are_found_by_any_of_their_names(tmp_path):
     (tmp_path / "hidden.desktop").write_text("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
     names = linux_apps([tmp_path])
     assert best_name(names, "calculatrice") == "org.gnome.Calculator" and best_name(names, "Hidden") is None
+    assert best_name({"aside": "aside.desktop"}, "A-Side") == "aside.desktop"
     started = []
     out = open_app("Calculatrice", platform="linux", run=lambda argv, **k: started.append(argv), sleep=lambda s: None,
                    apps=lambda: names, which=lambda name: "/usr/bin/" + name)

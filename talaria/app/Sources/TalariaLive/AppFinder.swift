@@ -60,6 +60,13 @@ enum AppFinder {
                 return (Found(url: hit.1, name: hit.0), [])
             }
         }
+        // The same letters, spaced or hyphenated otherwise: "A-Side" is Aside, "Visual Studio Code" is VisualStudioCode.
+        let compact = { (text: String) in String(text.unicodeScalars.filter(CharacterSet.alphanumerics.contains)) }
+        for candidate in candidates where !compact(candidate).isEmpty {
+            if let hit = apps.first(where: { compact(Snapper.normalize($0.0)) == compact(candidate) }) {
+                return (Found(url: hit.1, name: hit.0), [])
+            }
+        }
         var scored: [(Double, String, URL)] = []
         for (name, url) in apps {
             let folded = Snapper.normalize(name)

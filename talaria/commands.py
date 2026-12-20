@@ -90,6 +90,8 @@ def setup_cli(subparser: Any) -> None:
     pick.add_argument("--provider", default="", help="Fournisseur Hermes du modèle qui regarde l'écran")
     pick.add_argument("--model", default="", help="Ce modèle")
     sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
+    journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
+    journal.add_argument("session", help="Identifiant de la session dans l'app")
     close = sub.add_parser("rtc-close", help="Termine une session GPT-Live ouverte sur les crédits Nous")
     close.add_argument("release_id")
     app = sub.add_parser("app", help="Compile et installe l'app Mac Talaria Live")
@@ -215,6 +217,14 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         return 0
     if command == "brain":
         return brain.serve(setting, stdin=stdin)
+    if command == "journal":
+        from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
+        try:
+            result = journal.sync(str(args.session))
+        except Exception as exc:  # the app reads one JSON line, whatever happens
+            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        out(json.dumps(result, ensure_ascii=False))
+        return 0 if result.get("ok") else 1
     if command == "rtc-close":
         out(json.dumps(live_rtc.close(getattr(args, "release_id", ""))))
         return 0

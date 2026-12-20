@@ -156,6 +156,7 @@ final class SessionController {
     }
 
     func stop(reason: String, waitForRelease: Bool = false) {
+        if quiet && !testFeed { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Journal.skip = false } }  // after its last save
         quiet = false
         talk.lock()
         for (id, errand) in errands where !errand.done { errands[id] = (true, L("Arrêté avant la fin."), errand.steps) }
@@ -359,6 +360,7 @@ final class SessionController {
         let id = "hermes-\(errandCount)"
         if phase == .idle {
             quiet = true
+            Journal.skip = true
             stopRequested = false
             engine = "gpt-live"  // the brain does the work, with no voice call
             wireGPT()

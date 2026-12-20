@@ -24,6 +24,7 @@ enum History {
         guard (try? data.write(to: file, options: .atomic)) != nil else { return }
         try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         for old in ids().dropFirst(kept) { forget(old) }
+        Journal.write(String(id))
     }
 
     /// Newest first.
@@ -54,4 +55,29 @@ enum History {
     }
 
     static func forgetAll() { ids().forEach(forget) }
+}
+
+
+/// Writes each session into a conversation of the Hermes profile (`hermes talaria journal`), in the background, one
+/// run at a time; a session saved again while a run is going is written once that run ends.
+enum Journal {
+    private static let queue = DispatchQueue(label: "talaria.journal")
+    private static var pending = Set<String>()  // touched on `queue` only
+    /// A session opened by a Hermes conversation (talaria_do) is already written there.
+    static var skip = false  // also set for good by the self-tests
+
+    static func write(_ id: String) {
+        guard !skip else { return }
+        queue.async {
+            guard pending.insert(id).inserted else { return }
+            queue.asyncAfter(deadline: .now() + 0.5) {
+                pending.remove(id)
+                guard let hermes = HermesBridge.hermesPath() else { return }
+                let answer = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "journal", id], timeout: 30))
+                if (answer?["ok"] as? Bool) != true {
+                    Trace.log("JOURNAL \(id) : \(answer?["error"] as? String ?? "pas de réponse")")
+                }
+            }
+        }
+    }
 }

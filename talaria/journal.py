@@ -1,0 +1,126 @@
+"""Each Talaria Live session, written into a conversation of this Hermes profile.
+
+The app keeps what was said and done in a small file per session (~/Library/Application Support/Talaria/history).
+After each request it runs `hermes talaria journal <id>`, which copies the requests finished since the last run into
+the Hermes conversation of that session (one per session, created on its first request), through Hermes's documented
+storage interface. Nothing runs the agent: the conversation is only written, and it is there to read or continue.
+What Talaria typed is never in it (the app keeps its length only).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+HISTORY = Path.home() / "Library" / "Application Support" / "Talaria" / "history"
+TITLE_WORDS = 60
+
+
+def turns(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The session's requests, in order: what the user said, what Talaria answered, the steps it took."""
+    out: dict[int, dict[str, Any]] = {}
+    for item in items:
+        text = str(item.get("text") or "").strip()
+        turn = int(item.get("turn") or 0)
+        if not text or turn <= 0:
+            continue
+        entry = out.setdefault(turn, {"turn": turn, "you": [], "said": [], "steps": [], "at": item.get("at")})
+        kind = item.get("kind")
+        if kind == "you":
+            entry["you"].append(text)
+        elif kind == "talaria":
+            entry["said"].append(text)
+        elif kind == "action":
+            entry["steps"].append(text if item.get("ok", True) else f"{text} (échec)")
+        elif kind == "error":
+            entry["said"].append(f"⚠ {text}")
+    return [out[k] for k in sorted(out)]
+
+
+def answer_text(turn: dict[str, Any]) -> str:
+    said = "\n\n".join(turn["said"]).strip()
+    if turn["steps"]:
+        steps = "\n".join(f"- {step}" for step in turn["steps"])
+        said = (said + "\n\n" if said else "") + "Gestes faits :\n" + steps
+    return said
+
+
+def title(first: str) -> str:
+    words = re.sub(r"\s+", " ", first).strip()
+    if len(words) > TITLE_WORDS:
+        words = words[:TITLE_WORDS].rsplit(" ", 1)[0] + "…"
+    return f"Talaria : {words}"
+
+
+class Writer:
+    """What the journal needs from Hermes's storage; the real one is `HermesWriter`, tests pass a fake."""
+
+    def create(self, session_id: str, model: str) -> None: ...
+    def set_title(self, session_id: str, text: str) -> None: ...
+    def append(self, session_id: str, role: str, content: str, at: Optional[float]) -> None: ...
+
+
+class HermesWriter(Writer):
+    def __init__(self) -> None:
+        from persistence_assembly import open_persistence, profile_scope  # noqa: PLC0415 - documented storage entry
+        self._store = open_persistence(profile_scope())
+
+    def create(self, session_id: str, model: str) -> None:
+        from persistence.conversation.sessions import NewSession  # noqa: PLC0415
+        if self._store.sessions.get(session_id) is None:
+            self._store.sessions.create(NewSession(session_id=session_id, source="talaria", model=model or None))
+
+    def set_title(self, session_id: str, text: str) -> None:
+        self._store.sessions.set_title(session_id, text)
+
+    def append(self, session_id: str, role: str, content: str, at: Optional[float]) -> None:
+        from persistence.conversation.messages import NewMessage  # noqa: PLC0415
+        self._store.messages.append(session_id, NewMessage(role=role, content=content, timestamp=at))
+
+    def close(self) -> None:
+        self._store.close()
+
+
+def sync(which: str, *, folder: Path = HISTORY, writer_factory: Callable[[], Writer] = HermesWriter) -> dict[str, Any]:
+    """Copies the requests of session `which` not written yet. The app runs it when Talaria falls quiet (nothing
+    being done or said), so every request in the file is finished."""
+    if not re.fullmatch(r"\d{1,20}", which or ""):
+        return {"ok": False, "error": "bad_id"}
+    source = folder / f"{which}.json"
+    mark = folder / f"{which}.journal"
+    try:
+        session = json.loads(source.read_text())
+    except (OSError, ValueError):
+        return {"ok": False, "error": "not_found"}
+    try:
+        done = json.loads(mark.read_text())
+    except (OSError, ValueError):
+        done = {}
+    written = int(done.get("turns") or 0)
+    fresh = [t for t in turns(session.get("items") or []) if t["you"] and t["turn"] > written]
+    if not fresh:
+        return {"ok": True, "written": 0, "session_id": done.get("session_id")}
+    session_id = done.get("session_id") or f"talaria_{which}"
+    writer = writer_factory()
+    try:
+        writer.create(session_id, str(session.get("brain") or ""))
+        if not written:
+            writer.set_title(session_id, title(" ".join(fresh[0]["you"])))
+        for turn in fresh:
+            at = (turn["at"] or 0) / 1000 or None
+            writer.append(session_id, "user", " ".join(turn["you"]), at)
+            answer = answer_text(turn)
+            if answer:
+                writer.append(session_id, "assistant", answer, at)
+            written = turn["turn"]
+            tmp = mark.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"session_id": session_id, "turns": written}))
+            os.chmod(tmp, 0o600)
+            tmp.replace(mark)
+    finally:
+        close = getattr(writer, "close", None)
+        if close:
+            close()
+    return {"ok": True, "written": len(fresh), "session_id": session_id}

@@ -16,6 +16,7 @@ enum SelfTest {
         NSApplication.shared.setActivationPolicy(.prohibited)
         Settings.shared.load()
         History.enabled = false
+        Journal.skip = true  // a self-test never writes into the user's Hermes conversations
         Thread.detachNewThread {
             let live = arguments.contains("--live")
             line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")

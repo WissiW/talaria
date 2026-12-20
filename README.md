@@ -1,142 +1,143 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
-    <img alt="Talaria: hands for your Hermes agent" src="docs/images/banner-light.png" width="100%">
-  </picture>
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="tests" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111?logo=apple">
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2B-111">
-  <img alt="Linux" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-111?logo=linux">
-  <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-5f8df0">
-  <img alt="AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-lightgrey">
-</p>
+<img alt="Talaria" src="docs/images/orb.webp" width="168">
 
-Talaria gives your [Hermes](https://github.com/NousResearch/hermes-agent) agent hands on your computer, driven by
-voice in the spirit of OpenAI Skydive. Press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows
-and Linux) in any app and say what you need. Your agent looks at the screen, clicks, types, and tells you what it did.
-The thinking stays with Hermes: its models, its memory, its approvals.
+# Talaria
 
-> **Status: version 0.14.0, early development.** Not in the Hermes catalogue yet; the repository is private until
-> issue [#3](https://github.com/otsoa-dubief/talaria/issues/3) is settled.
-> macOS is the reference platform. Windows and Linux are checked in CI (real install, app self-test), not yet on a real desk.
+**Hands for your Hermes agent.**<br>
+Press <kbd>⌃</kbd> <kbd>Space</kbd> in any app, say what you need, and watch it happen.
 
-## Two ways to call Talaria
+<a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
+<img alt="Version 0.14.0" src="https://img.shields.io/badge/version-0.14.0-3b6fe0">
+<img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
+<img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
+<img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">
 
-<table>
-<tr>
-<td width="50%" valign="top">
+[Quick start](#quick-start) &nbsp;·&nbsp; [How it works](#how-it-works) &nbsp;·&nbsp; [Safety](#safety-and-privacy) &nbsp;·&nbsp; [Develop](#develop)
 
-**From any app**
+</div>
 
-<kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> elsewhere), then talk. A small capsule stays on screen for
-the whole session: it listens, shows what it is doing, and answers. Say “stop” or press the shortcut again to close it.
+<br>
 
-</td>
-<td width="50%" valign="top">
+<p align="center"><img alt="The Talaria capsule: listening, hearing you, working, asking before it sends, answering" src="docs/images/capsule.png" width="500"></p>
 
-**From a Hermes conversation**
+Talaria is a plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) and a small companion app,
+**Talaria Live**. Together they let your agent see your screen and use your computer the way you do: it clicks,
+types, opens apps and fills in forms, then tells you what it did. You talk to it, or type, from any app.
 
-Ask your agent to do something on screen. It hands the errand to Talaria (`talaria_do`), which does the clicks and the
-typing. The answer stays in the conversation.
+The thinking stays with Hermes. Talaria uses your model, your memory and your approval settings, and writes every
+session into your Hermes history.
 
-</td>
-</tr>
-</table>
+## Highlights
 
-<p align="center"><img alt="The capsule: listening, hearing you, typing, asking before it sends, answering" src="docs/images/capsule.png" width="560"></p>
+- **Works in every app.** No integrations to install. If you can do it with a mouse and a keyboard, so can Talaria.
+- **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
+- **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
+- **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
+- **Asks before it matters.** Sends, payments and deletions wait for your yes; banking and password apps are off limits.
+- **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
+- **Goes deep where it helps.** Builds 3D scenes in Blender through Blender's own Python, and pastes whole tables
+  into spreadsheets in one move.
 
-## Supported systems
+## Quick start
 
-| System | App | How it acts on screen |
-|---|---|---|
-| macOS 14+ | Talaria Live, Swift, built on your Mac | Its own driver |
-| Windows 10+ | Talaria Live, Electron | Hermes `computer_use` |
-| Linux | Talaria Live, Electron | Hermes `computer_use` |
+From the Talaria page in Hermes, press **Install**. Or from a terminal:
 
-## Install
-
-From the Talaria page in Hermes: press **Install**. Or from a terminal:
-
-```
+```sh
 hermes plugins install otsoa-dubief/talaria/talaria
-hermes talaria setup --apply      # turns on computer_use and browser
-hermes talaria app --open         # installs and opens Talaria Live
+hermes talaria setup --apply    # turns on computer_use and browser in Hermes
+hermes talaria app --open       # installs and opens Talaria Live
 ```
 
-- **Mac:** the app is built on the spot (needs `xcode-select --install`). macOS then asks for Screen Recording,
-  Accessibility and Microphone.
-- **Windows and Linux:** Electron 44.12.1 is downloaded and its SHA-256 checksum is verified. Gestures go through
-  Hermes's `computer_use`: run `hermes computer-use install`.
+Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
 
-## Voice and brain
+| System | Talaria Live | Notes |
+|---|---|---|
+| macOS 14 or later | Native Swift app, built on your Mac | Needs the command line tools: `xcode-select --install`. macOS asks for Screen Recording, Accessibility and Microphone. |
+| Windows 10 or later | Electron app | Electron is downloaded and its checksum verified. Gestures go through Hermes `computer_use`: `hermes computer-use install`. |
+| Linux (X11, Wayland) | Electron app | Same as Windows. |
 
-- **Voice:** GPT-Live on every system. Gemini Live on Mac only.
-- **Brain:** any Hermes model that can read images; the default is `openai/gpt-5.4-mini`. Its thinking effort is
-  adjustable (`none`, `minimal`, `low`, `medium`, `high`); the default is `low`.
-- **Talaria is only as good as the brain you pick.** The model decides what to do on screen: a strong one plans a
-  whole task in one go and gets it right; a weaker one takes more steps and can wander off. Claude Sonnet 5.5 worked
-  best in our use. Pick yours on the Talaria page in Hermes.
-- **Sessions:** each one is written into Hermes. Choose one conversation per session, a single long “Talaria”
-  conversation, or nothing.
-- **Colours:** pick the colour of the sphere and the capsule, or follow your theme's accent.
+## How it works
 
-<p align="center"><img alt="Talaria's sphere while it speaks" src="docs/images/orb.gif" width="180"></p>
+```mermaid
+flowchart LR
+    You(["You<br/>voice or text"]) --> Live["Talaria Live<br/>capsule + live voice"]
+    Live -- "screen, request" --> Brain["Hermes brain<br/>your model, memory, approvals"]
+    Brain -- "one batch of gestures" --> Live
+    Live -- "click, type, keys" --> Apps["Any app<br/>on your computer"]
+    Apps -- "what changed" --> Live
+```
 
-<p align="center"><img alt="The sphere in four accent colours" src="docs/images/colors.png" width="720"></p>
+1. **You ask.** The capsule appears, listens, and shows at once that it is on it.
+2. **It looks.** Talaria reads the screen and the controls of the window in front.
+3. **It plans.** Your Hermes model plans the whole task and sends it back as a single batch of gestures.
+4. **It acts and checks.** Each gesture waits for what it targets, and the result is looked at before the answer.
+5. **It tells you.** One short sentence, spoken or written, and the session lands in your Hermes history.
 
-## Safety
+### Inside Hermes
 
-Talaria drives your real mouse in your real apps.
-
-- **Confirmations follow Hermes.** A send, payment or deletion asks for your yes according to Hermes's approvals
-  setting. With approvals off (YOLO), there is no countdown.
-- **Three refusals are fixed**, whatever the setting:
-  - password manager apps;
-  - bank, payment and tax sites;
-  - typing a card number or an IBAN.
-- **A click by position is checked.** The control under the point is found from the capture; an unknown point is
-  asked about first.
-
-These rails are a net, not a wall: they read names, addresses and button labels.
-
-## What leaves your computer
-
-While it works, screenshots go to the model you use, and your voice goes to the voice service you chose (GPT-Live or
-Gemini Live). Both may use credits on your account.
-
-## Limits outside the Mac
-
-- No Gemini Live.
-- No taking back the hand by moving the mouse.
-- No guided mode.
-- Verified in CI (install and app self-test on Windows and Linux runners), not yet on a physical machine.
-
-## What is in here
-
-| Folder | What it is |
+| You type or say | What happens |
 |---|---|
-| `talaria/` | The Hermes plugin: `talaria_batch` and `talaria_do` tools, `/talaria`, `hermes talaria …`, the safety rails |
-| `talaria/app/` | Talaria Live for Mac (Swift, no dependency) |
-| `talaria/companion/` | Talaria Live for Windows and Linux (Electron) |
-| `talaria/dashboard/`, `talaria/desktop/` | The Talaria page in Hermes: install, voice, brain, colour, sessions |
-| `tests/` | Tests of the rails, batches and hooks; no Hermes, screen or model needed |
-| `scripts/check_mac.sh` | Builds the Mac app in a temporary folder and runs its offline self-tests |
+| “Book the 4 pm slot and tell Sarah” | Your agent hands the errand to Talaria (`talaria_do`) and keeps the answer in the conversation |
+| `/talaria on` | Live mode: the agent acts on the screen directly, with the fast multi-step `talaria_batch` tool |
+| `/talaria guide on` | Guided mode: one action at a time, with a pause, so you can follow along |
+| `hermes talaria setup` | Shows what Talaria needs turned on in Hermes |
+
+## Choose your brain
+
+Talaria is only as good as the model behind it. The model decides what to do on screen: a strong one plans a whole
+task in one go and gets it right; a lighter one takes more steps. Pick yours on the Talaria page in Hermes, along with
+its thinking effort (`none` to `high`). Claude Sonnet 5.5 is our pick for everyday use.
+
+The voice is separate: GPT-Live everywhere, or Gemini Live on the Mac.
+
+<p align="center"><img alt="The sphere follows your accent colour" src="docs/images/colors.png" width="560"></p>
+
+Pick the colour of the sphere and the capsule, or let it follow your theme.
+
+## Safety and privacy
+
+Talaria drives your real mouse in your real apps, so it is careful by default.
+
+- **Your approvals rule.** Sends, payments and deletions ask for your yes, following your Hermes approval setting.
+- **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
+  site, or type a card number or an IBAN.
+- **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
+- **You keep the controls.** Say “stop”, press the shortcut again, or simply move the mouse on a Mac: it steps back
+  and resumes when you are done.
+- **What leaves your computer:** screenshots go to the model you chose, your voice to the voice service you chose.
+  Nothing else, and nothing to us.
 
 ## Develop
 
-```
-python -m pytest -q tests         # Python 3.11+, pytest and pyyaml
-scripts/check_mac.sh              # on a Mac
-cd talaria/companion && npm test  # the Windows and Linux app (Node 22)
-hermes plugins validate talaria   # Hermes's own checks
+```sh
+python -m pytest -q tests          # Python 3.11+, with pytest and pyyaml
+scripts/check_mac.sh               # builds the Mac app and runs its self-tests
+cd talaria/companion && npm test   # the Windows and Linux app (Node 22)
+hermes plugins validate talaria    # Hermes's own checks
 ```
 
-CI runs the Python tests on Ubuntu and Windows (Python 3.11 and 3.13), and the companion install and self-test on both.
+CI runs the tests on Ubuntu and Windows (Python 3.11 and 3.13) and installs and self-tests the companion app on both.
 
-## Hermes internals it relies on
+| Folder | What it holds |
+|---|---|
+| `talaria/` | The Hermes plugin: tools, `/talaria`, `hermes talaria …`, the brain and the safety rails |
+| `talaria/app/` | Talaria Live for macOS, in Swift, with no dependency |
+| `talaria/companion/` | Talaria Live for Windows and Linux, in Electron |
+| `talaria/blender/` | The Blender bridge and its starting scene |
+| `talaria/dashboard/`, `talaria/desktop/` | The Talaria page in Hermes |
+| `tests/` | Tests that need no Hermes, screen or model |
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Found a security issue? See [SECURITY.md](SECURITY.md).
+
+<details>
+<summary><b>Hermes internals Talaria relies on</b></summary>
+
+<br>
+
+Hermes's plugin API does not cover everything Talaria needs yet. Where it falls short, Talaria imports a Hermes
+module directly. Each import is loaded only when used and has a fallback, so a Hermes update can turn a feature off
+but never stop the plugin from loading.
 
 Hermes's plugin API does not cover everything Talaria needs yet. Where it falls short, Talaria imports a Hermes module
 directly. Each import is loaded only when used and has a fallback, so a Hermes update can turn a feature off but never
@@ -153,10 +154,11 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 | `speech.voice.live`, `speech.voice.gemini_live`, `agent.account_usage_nous`, `hermes_cli.urllib_security` | Live voice on the user's own Hermes accounts and quota | Live voice is unavailable; typing still works |
 | `persistence_assembly`, `persistence.conversation.*` | Writes the session into a Hermes conversation | The session is not journaled |
 
+</details>
+
 ## License
 
-Copyright © 2026 Otsoa Dubief.
+Copyright © 2026 Otsoa Dubief. Released under the [GNU Affero General Public License v3.0](LICENSE).
 
-Talaria is free software under the [GNU Affero General Public License v3.0](LICENSE): use it, study it, change it and
-share it. If you ship a modified Talaria, or run one for others over a network, you must offer its source code under
-the same license.
+You may use, study, change and share Talaria. If you ship a modified version, or run one for others over a network,
+offer its source code under the same license.

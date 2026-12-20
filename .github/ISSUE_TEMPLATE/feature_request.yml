@@ -1,0 +1,15 @@
+name: Feature request
+description: Something Talaria should do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The task, in your own words, as you would say it to Talaria.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today

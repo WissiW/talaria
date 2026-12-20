@@ -1,0 +1,36 @@
+name: Bug report
+description: Talaria did something wrong, or nothing at all.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked, what you expected, what Talaria did.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Brain model
+      placeholder: e.g. anthropic/claude-sonnet-5.5, effort low
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [macOS, Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Talaria and Hermes versions
+      placeholder: hermes plugins list
+  - type: textarea
+    id: trace
+    attributes:
+      label: End of the trace
+      description: The last lines of trace.log. Remove anything private first.
+      render: text

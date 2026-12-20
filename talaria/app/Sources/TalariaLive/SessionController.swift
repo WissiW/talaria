@@ -1543,6 +1543,10 @@ final class SessionController {
     private func onDesktop(_ point: CGPoint) -> Bool {
         let system = ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"]
         guard let front = Inspector.frontApp(), !system.contains(front.bundleIdentifier ?? "") else { return false }
+        if Inspector.owns(front.processIdentifier, at: point) && Inspector.pidUnder(point).map({ $0 == front.processIdentifier
+            || system.contains(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier ?? "") }) ?? true {
+            return false  // its own window is there, maybe in a level above the normal ones (a banner, a panel)
+        }
         guard let pid = Inspector.pidUnder(point) else { return true }
         return pid != front.processIdentifier
             && system.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
@@ -1579,8 +1583,9 @@ final class SessionController {
             return ["ok": true]
         case "wait":
             let seconds = min(5, max(0.2, number(args["seconds"]) ?? 1))
-            usleep(useconds_t(seconds * 1_000_000))
-            return ["ok": true]
+            // Over as soon as the screen has changed and settled: a fixed wait is lost time once the page is there.
+            let waited = screen.waitForChange(maxWait: seconds) { self.currentGeneration != started || self.stopRequested }
+            return ["ok": true, "waited": (waited * 10).rounded() / 10]
         default:
             break
         }

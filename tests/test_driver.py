@@ -276,3 +276,29 @@ def test_the_click_tool_offers_held_keys():
     from talaria import live
     click = next(d for d in live.function_declarations() if d["name"] == "click")
     assert "modifiers" in click["parameters"]["properties"]
+
+
+class Loading(Hands):
+    """The window's controls change after two captures, then hold."""
+
+    def __init__(self):
+        super().__init__()
+        self.captures = 0
+
+    def __call__(self, args):
+        if args["action"] == "capture":
+            self.captures += 1
+            return SUMMARY if self.captures < 3 else SUMMARY.replace("Écrire", "Nouveau message")
+        return super().__call__(args)
+
+
+def test_a_wait_ends_once_the_window_has_changed_and_settled():
+    d = driver(Loading())
+    out = d.run([{"call_id": "w", "name": "wait", "args": {"seconds": 5}}], lambda: False)
+    assert out[0]["result"]["ok"] and out[0]["result"]["waited"] < 1.5
+
+
+def test_a_wait_on_a_window_that_never_changes_lasts_its_time():
+    d = driver(Hands())
+    out = d.run([{"call_id": "w", "name": "wait", "args": {"seconds": 2}}], lambda: False)
+    assert out[0]["result"]["waited"] >= 2

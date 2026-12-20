@@ -21,6 +21,19 @@ enum Inspector {
         return nil
     }
 
+    /// Whether this app has a visible window of its own at the point, at any level: Notification Center's banners,
+    /// floating panels and popovers live above the normal windows, in the levels pidUnder leaves out.
+    static func owns(_ pid: pid_t, at point: CGPoint) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        return windows.contains { window in
+            (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                && ((window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.01
+                && (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }?
+                    .contains(point) == true
+        }
+    }
+
     /// The app whose menu bar is at this point of the main screen, if there is one.
     private static func menuBarPid(at point: CGPoint) -> pid_t? {
         guard let app = frontApp() else { return nil }

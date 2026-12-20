@@ -367,6 +367,30 @@ class Driver:
         return self.raw_call(args)
 
     # What the brain sees
+    def _controls_now(self) -> Optional[str]:
+        try:
+            raw = self.call({"action": "capture", "mode": "ax", **({"app": self.target} if self.target else {})})
+            return parse_capture(raw).listing()
+        except Exception:
+            return None
+
+    def _until_settled(self, seconds: float, cancelled: Callable[[], bool]) -> float:
+        """The model's `wait`, over as soon as the window's controls have changed and then held (the page loaded,
+        the panel opened); controls that never change wait the whole time: what is awaited has not come yet."""
+        start = self.clock()
+        first = previous = self._controls_now()
+        changed = False
+        while self.clock() - start < seconds and not cancelled():
+            self.sleep(0.25)
+            now = self._controls_now()
+            if now is None:
+                continue
+            changed = changed or now != first
+            if changed and now == previous:
+                break
+            previous = now
+        return self.clock() - start
+
     def look(self) -> dict[str, Any]:
         """The controls of the window in front (computer_use, accessibility only: fast, no vision model) and a
         screenshot of the whole screen from the companion app."""
@@ -547,8 +571,8 @@ class Driver:
             self.sleep(1.0)
             return {"ok": True, "opened": url}
         if name == "wait":
-            self.sleep(max(0.2, min(float(args.get("seconds") or 1), 5.0)))
-            return {"ok": True}
+            seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
+            return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}
         if name in ("point", "draw", "show_text", "clear_drawings"):
             shown = dict(args)
             if name in ("point",) and args.get("element") is not None:

@@ -112,6 +112,35 @@ final class ScreenStreamer {
         return Date().timeIntervalSince(started)
     }
 
+    /// The model's `wait`: up to `maxWait`, but over as soon as the screen has changed and then held still for
+    /// `holdFor` (the page has loaded, the panel has opened). A screen that never changes waits the whole time:
+    /// what is awaited has not come yet. Returns the seconds waited.
+    func waitForChange(maxWait: Double, holdFor: Double = 0.3, cancelled: () -> Bool = { false }) -> Double {
+        let started = Date()
+        guard let filter, mayShow?() ?? true else {
+            usleep(useconds_t(maxWait * 1_000_000))
+            return maxWait
+        }
+        var first: [UInt8]?
+        var previous: [UInt8]?
+        var changed = false
+        var stillSince = Date()
+        while Date().timeIntervalSince(started) < maxWait, !cancelled() {
+            guard let image = grab(filter) else { break }
+            let thumb = Self.thumbnail(image)
+            if let first, !changed, Self.difference(first, thumb) >= 0.6 { changed = true }
+            if first == nil { first = thumb }
+            if let previous, Self.difference(previous, thumb) < 0.6 {
+                if changed, Date().timeIntervalSince(stillSince) >= holdFor { break }
+            } else {
+                stillSince = Date()
+            }
+            previous = thumb
+            usleep(60_000)
+        }
+        return Date().timeIntervalSince(started)
+    }
+
     /// One screenshot, waited for (up to a second).
     private func grab(_ filter: SCContentFilter) -> CGImage? {
         let done = DispatchSemaphore(value: 0)

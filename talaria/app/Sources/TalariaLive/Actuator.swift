@@ -37,7 +37,11 @@ final class Actuator {
     }
 
     func click(at point: CGPoint, right: Bool = false, count: Int = 1, flags: CGEventFlags = []) {
+        let travelled = hypot(position().x - point.x, position().y - point.y) > 2
         move(to: point)
+        // A hand rests a moment before it presses: controls shown only under the pointer (a notification's close
+        // button, a row's actions, a toolbar that fades in) appear, and the press lands on them, not on what is beneath.
+        if travelled { usleep(80_000) }
         let button: CGMouseButton = right ? .right : .left
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp

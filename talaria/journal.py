@@ -14,7 +14,9 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-HISTORY = Path.home() / "Library" / "Application Support" / "Talaria" / "history"
+from .link import support_dir
+
+HISTORY = support_dir() / "history"   # the app's sessions (macOS, Windows, Linux)
 TITLE_WORDS = 60
 
 

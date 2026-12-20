@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import sys
 import threading
 import time
@@ -102,12 +103,24 @@ def chat_tools() -> list[dict[str, Any]]:
             for t in live_rtc.function_tools()]
 
 
-def instructions(extra: str = "") -> str:
-    return BRAIN_RULES + live.system_instruction(extra)
+def for_platform(text: str, platform: str = sys.platform) -> str:
+    """The rules speak of the Mac; on Windows and Linux the same rules speak of the computer."""
+    if platform == "darwin":
+        return text
+    text = text.replace("open_app Calculette", "open_app Calculator").replace("Calculette", "Calculator")
+    text = text.replace("a Mac app", "an app").replace("knows the Mac", "knows the computer")
+    text = re.sub(r"\bthe Mac\b", "the computer", text)
+    text = re.sub(r"\bThe Mac\b", "The computer", text)
+    text = text.replace("user's Mac", "user's computer").replace("on the Mac", "on the computer")
+    return text.replace("cmd+s", "ctrl+s").replace("cmd+shift+4", "ctrl+shift+s")
 
 
-def _image_part(b64: str) -> dict[str, Any]:
-    return {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}
+def instructions(extra: str = "", platform: str = sys.platform) -> str:
+    return for_platform(BRAIN_RULES + live.system_instruction(extra), platform)
+
+
+def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
+    return {"type": "image_url", "image_url": {"url": f"data:{mime or 'image/jpeg'};base64," + b64}}
 
 
 CONTROLS_MARK = "[Contrôles de la fenêtre"
@@ -178,7 +191,7 @@ class Brain:
         if task.get("elements"):
             first.append({"type": "text", "text": str(task["elements"])})
         if task.get("image"):
-            first.append(_image_part(task["image"]))
+            first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
@@ -245,7 +258,7 @@ class Brain:
                 follow.append({"type": "text", "text": "\n".join(self.notes[-4:])})
                 self.notes.clear()
             if answer.get("image"):
-                follow.append(_image_part(answer["image"]))
+                follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
         self._remember(text, "(trop d'étapes)")
         send({"type": "done", "id": task_id, "text": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?"})
@@ -511,7 +524,8 @@ def profile_memory() -> str:
 
 def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any = None,
           complete: Optional[Callable[..., Any]] = None,
-          dispatch: Optional[Callable[..., Any]] = None) -> int:
+          dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
+          driver: Any = None) -> int:
     """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
@@ -541,13 +555,35 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
-    send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting)})
+    if drive and driver is None and dispatch:
+        from .driver import Driver, load_computer_use  # noqa: PLC0415 - Windows, Linux: the brain acts itself
+        from .safety import Policy  # noqa: PLC0415
+
+        if not load_computer_use():
+            send({"type": "fatal", "error": "L'outil computer_use de Hermes manque : lance « hermes computer-use install »."})
+            return 1
+        driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
+                        approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
+    send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting),
+          **({"drive": True} if driver is not None else {})})
 
     def open_voice(sdp: str) -> None:
         try:
             send({"type": "rtc", **live_rtc.exchange(sdp, setting)})
         except Exception as exc:
             send({"type": "rtc", "ok": False, "error": live_rtc._scrub(exc)})
+
+    snaps: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
+
+    def ask_snap() -> Optional[dict[str, Any]]:
+        """Drive mode: a screenshot from the companion app (it sees the whole screen, Hermes only the controls)."""
+        while not snaps.empty():
+            snaps.get_nowait()
+        send({"type": "snap"})
+        try:
+            return snaps.get(timeout=4.0)
+        except queue.Empty:
+            return None
 
     inbox: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
     tasks: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
@@ -566,6 +602,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             kind = message.get("type")
             if kind in ("task", "remember"):
                 tasks.put(message)
+            elif kind == "snap":
+                snaps.put(message)
             elif kind == "results":
                 replies.setdefault(str(message.get("id")), queue.Queue()).put(message)
             elif kind == "cancel":
@@ -597,6 +635,32 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             return None
         return replies.setdefault(task_id, queue.Queue()).get()
 
+    pending: dict[str, list[dict[str, Any]]] = {}
+
+    def tell(message: dict[str, Any]) -> None:
+        """Drive mode: the app is told each step (to show it); the calls stay here, to be run by the driver."""
+        kind = message.get("type")
+        if kind == "action":
+            pending.setdefault(str(message.get("id")), []).append(message["call"])
+        elif kind == "actions":
+            pending.setdefault(str(message.get("id")), []).extend(message.get("calls") or [])
+            for call in message.get("calls") or []:
+                send({"type": "action", "id": message.get("id"), "call": call})
+            message = {"type": "actions_end", "id": message.get("id"), **({"say": message["say"]} if message.get("say") else {})}
+        send(message)
+
+    def run_here(task_id: str) -> Optional[dict[str, Any]]:
+        calls = pending.pop(task_id, [])
+        if task_id in cancelled:
+            return None
+        results = driver.run(calls, lambda: task_id in cancelled)
+        for call, result in zip(calls, results):
+            send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
+                  "ok": bool((result.get("result") or {}).get("ok", True))})
+        if task_id in cancelled:
+            return None
+        return {"results": results, **driver.look()}
+
     while True:
         task = tasks.get()
         if task is None:
@@ -607,7 +671,14 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         task_id = str(task.get("id") or "")
         if task_id in cancelled:
             continue
-        brain.run(task, send, receive)
+        if driver is not None:
+            driver.target = ""   # each request starts from the window in front
+            if not task.get("image"):
+                task = {**task, **driver.look()}
+            brain.run(task, tell, run_here)
+            pending.pop(task_id, None)
+        else:
+            brain.run(task, send, receive)
         replies.pop(task_id, None)
         brain.more.pop(task_id, None)
         cancelled.discard(task_id)

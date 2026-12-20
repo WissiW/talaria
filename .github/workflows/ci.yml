@@ -11,9 +11,11 @@ permissions:
 
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
@@ -23,3 +25,50 @@ jobs:
       - run: pip install pytest pyyaml
       - run: python -m pytest -q tests
       - run: node --check --input-type=module < talaria/desktop/plugin.js
+        shell: bash
+
+  companion:
+    # The Windows and Linux app: its logic (Node), then the real install (Electron downloaded, checksum checked)
+    # and a self-test of the app itself, with a stand-in brain.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      TALARIA_HOME: ${{ github.workspace }}/scratch/home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Logic
+        working-directory: talaria/companion
+        run: node --test test/session.test.js
+      - name: Install (Electron, pinned and checked)
+        shell: bash
+        run: python -c "import json, sys; sys.path.insert(0, 'talaria'); import companion_setup as c; r = c.install('hermes', start=False); print(json.dumps(r)); sys.exit(0 if r['ok'] else 1)"
+      - name: Self-test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgtk-3-0 libnss3 libasound2t64 libgbm1 >/dev/null
+          xvfb-run -a "$TALARIA_HOME/companion/electron/electron" --no-sandbox talaria/companion --selftest="$GITHUB_WORKSPACE/scratch/out"
+      - name: Self-test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          "$TALARIA_HOME/companion/electron/electron.exe" talaria/companion --selftest="$GITHUB_WORKSPACE/scratch/out" &
+          pid=$!
+          wait $pid
+      - name: Report
+        if: always()
+        shell: bash
+        run: cat scratch/out/report.json || true; tail -30 "$TALARIA_HOME/trace.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: companion-${{ matrix.os }}
+          path: scratch/out

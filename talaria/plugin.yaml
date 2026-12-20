@@ -1,17 +1,17 @@
 name: talaria
-version: 0.12.0
+version: 0.13.0
 manifest_version: 2
 api_version: 1
 description: >-
-  Live, voice-driven control of your Mac in the spirit of OpenAI Skydive. Talaria Live (a separate Mac
-  app built by `hermes talaria app`) sees the screen and hears you continuously through Gemini Live,
-  using the Gemini key Hermes already has. Inside Hermes, for any model, Talaria adds a fast multi-step action tool on top of
-  Hermes computer_use, a live-control mode, a guided "show me" mode and safety rails (banking and
-  password apps blocked, sends/payments/deletions confirmed). Adds only: it changes none of Hermes's
-  own settings or behaviour.
+  Live, voice-driven control of your computer in the spirit of OpenAI Skydive, on macOS, Windows and Linux.
+  Talaria Live (installed from its page in Hermes) gives you a capsule, a shortcut and a live voice from any app;
+  its brain runs on your Hermes access and acts on the screen (on Windows and Linux through Hermes computer_use).
+  Inside Hermes, for any model, Talaria adds a fast multi-step action tool, a way to hand on-screen errands to the
+  app, a live-control mode, a guided "show me" mode and safety rails (banking and password apps blocked,
+  sends/payments/deletions confirmed). Adds only: it changes none of Hermes's own settings or behaviour.
 author: TBS Distribution
 license: MIT
-tags: [computer-use, voice, desktop, macos, automation]
+tags: [computer-use, voice, desktop, macos, windows, linux, automation]
 provides_tools:
   - talaria_batch
   - talaria_do

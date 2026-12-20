@@ -78,6 +78,9 @@ const LOCALES = {
     noTools: "Apple's developer tools are missing. Run this in a terminal, then try again:",
     installFailed: "The installation did not finish.",
     tagline: "Your Hermes agent acts while you talk to it, from any app.",
+    appMissingPc: "The Talaria Live app still needs installing",
+    appMissingSubPc: "It gives Talaria the Ctrl + Space shortcut, the voice and the capsule. It shows up nowhere.",
+    installingSubPc: "One or two minutes: the app is downloading.",
     voiceLabel: "Voice",
     brainLabel: "Model that sees and acts",
     noKey: "Gemini needs a Gemini key in Hermes.",
@@ -175,6 +178,9 @@ const LOCALES = {
     noTools: "Il manque les outils de développement d'Apple. Lance ceci dans un terminal, puis réessaie :",
     installFailed: "L'installation n'a pas abouti.",
     tagline: "Ton agent Hermes agit pendant que tu lui parles, depuis n'importe quelle app.",
+    appMissingPc: "Il reste à installer l'app Talaria Live",
+    appMissingSubPc: "Elle donne à Talaria le raccourci Ctrl + Espace, la voix et la capsule. Elle ne s'affiche nulle part.",
+    installingSubPc: "Une à deux minutes : l'app est téléchargée.",
     voiceLabel: "Voix",
     brainLabel: "Modèle qui voit et agit",
     noKey: "Gemini demande une clé Gemini dans Hermes.",
@@ -272,6 +278,9 @@ const LOCALES = {
     noTools: "Faltan las herramientas de desarrollo de Apple. Ejecuta esto en un terminal y vuelve a intentarlo:",
     installFailed: "La instalación no ha terminado.",
     tagline: "Tu agente Hermes actúa mientras le hablas, desde cualquier app.",
+    appMissingPc: "Falta instalar la app Talaria Live",
+    appMissingSubPc: "Da a Talaria el atajo Ctrl + Espacio, la voz y la cápsula. No aparece en ningún sitio.",
+    installingSubPc: "Uno o dos minutos: se descarga la app.",
     voiceLabel: "Voz",
     brainLabel: "Modelo que ve y actúa",
     noKey: "Gemini necesita una clave de Gemini en Hermes.",
@@ -396,6 +405,9 @@ const LOCALES = {
     noTools: "Die Entwicklerwerkzeuge von Apple fehlen. Führe dies im Terminal aus und versuche es erneut:",
     installFailed: "Die Installation wurde nicht abgeschlossen.",
     tagline: "Dein Hermes-Agent handelt, während du mit ihm sprichst, aus jeder App.",
+    appMissingPc: "Die App Talaria Live muss noch installiert werden",
+    appMissingSubPc: "Sie gibt Talaria das Kürzel Strg + Leertaste, die Stimme und die Kapsel. Sie erscheint nirgends.",
+    installingSubPc: "Ein bis zwei Minuten: Die App wird heruntergeladen.",
     voiceLabel: "Stimme",
     brainLabel: "Modell, das sieht und handelt",
     noKey: "Gemini braucht einen Gemini-Schlüssel in Hermes.",
@@ -985,7 +997,7 @@ function Home({ state, t, open }) {
             children: missing.map(name => jsxs('button', { type: 'button', onClick: () => command('permissions', { which: name }), children: [t(name), jsx('b', { children: t('allow') })] }, name))
           })
         : null,
-      missing.length ? null : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: '⌃ Space'.replace('Space', t('spaceKey')) }), t('toCall')] }),
+      missing.length ? null : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t('toCall')] }),
       jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') })
     ]
   })
@@ -1122,9 +1134,16 @@ function Notice({ title, text, children }) {
   return jsxs('div', { className: 'tal-home', children: [jsx('h1', { children: title }), jsx('p', { className: 'tal-soft', children: text }), children] })
 }
 
+/** Windows and Linux: the companion app, Ctrl + Space, no macOS access to grant. */
+const PC_KEYS = new Set(['appMissing', 'appMissingSub', 'installingSub'])
+function forPlatform(t, platform) {
+  if (!platform || platform === 'darwin') return t
+  return (key, ...rest) => String(t(PC_KEYS.has(key) ? key + 'Pc' : key, ...rest)).replace(/⌃ ?/g, 'Ctrl + ')
+}
+
 function Page() {
-  const t = usePluginI18n(ID)
   const state = useValue($state)
+  const t = forPlatform(usePluginI18n(ID), state?.platform)
   const down = useValue($down)
   const [view, setView] = useState('')
   useEffect(() => {

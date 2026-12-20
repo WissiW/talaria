@@ -1,0 +1,168 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert')
+const { Session } = require('../lib/session')
+const { describe: say, useLanguage, isAcknowledgement, tidy } = require('../lib/words')
+
+function rig () {
+  let now = 1000
+  const timers = []
+  const sent = []
+  const spoken = []
+  const saved = []
+  const journals = []
+  let running = false
+  const ui = { changes: 0, shown: false, escape: null, overlays: [] }
+  const session = new Session({
+    brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
+    voice: { start: () => {}, answer: () => {}, close: () => {}, speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
+    ui: { changed: () => ui.changes++, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
+      escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
+    hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {} },
+    history: { save: s => saved.push(s) },
+    clock: () => now,
+    later: (fn, ms) => timers.push([now + ms, fn])
+  })
+  const tick = ms => {
+    now += ms
+    for (;;) {
+      timers.sort((a, b) => a[0] - b[0])
+      if (!timers.length || timers[0][0] > now) break
+      timers.shift()[1]()
+    }
+  }
+  return { session, sent, spoken, saved, journals, ui, tick, at: () => now }
+}
+
+function live (r) {
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onVoiceReady()
+}
+
+test('spoken words, then a delegation: the whole sentence goes to the brain once it settles', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre ')
+  r.tick(100)
+  r.session.onUserText('Notes')
+  r.session.onDelegation('del-1')
+  assert.equal(r.sent.filter(m => m.type === 'task').length, 0, 'not before the words settle')
+  r.tick(700)
+  const task = r.sent.find(m => m.type === 'task')
+  assert.equal(task.id, 'del-1')
+  assert.equal(task.text, 'Ouvre Notes')
+  assert.equal(r.session.mode, 'acting')
+})
+
+test('the brain acts, then answers: steps are shown, the answer is said in the delegation', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre Notes')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onBrain({ type: 'action', id: 'del-1', call: { call_id: 'c0', name: 'open_app', args: { name: 'Notes' } } })
+  assert.equal(r.session.snapshot().action, 'J’ouvre Notes')
+  assert.equal(r.ui.escape, true)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: 'Notes est ouvert.' })
+  assert.deepEqual(r.spoken.at(-1), ['Notes est ouvert.', 'del-1'])
+  assert.equal(r.session.active, null)
+  assert.equal(r.ui.escape, false)
+  assert.equal(r.session.mode, 'listening')
+})
+
+test('a reaction while it works is not a new request', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre Notes')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onUserText('ok')
+  r.session.onDelegation('del-2')
+  r.tick(700)
+  assert.equal(r.sent.filter(m => m.type === 'task').length, 1)
+  assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0)
+})
+
+test('new words while it works replace the request', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre Notes')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.tick(3000)
+  r.session.onUserText('Non, ouvre Calendrier')
+  r.session.onDelegation('del-2')
+  r.tick(700)
+  assert.deepEqual(r.sent.filter(m => m.type === 'cancel').map(m => m.id), ['del-1'])
+  assert.equal(r.sent.filter(m => m.type === 'task').at(-1).text, 'Non, ouvre Calendrier')
+})
+
+test('an errand from a Hermes conversation opens a quiet session, reports its steps and closes it', () => {
+  const r = rig()
+  const started = r.session.errand('Ouvre Calendrier')
+  assert.equal(started.ok, true)
+  r.session.onBrain({ type: 'ready', model: 'm' })
+  r.session.onBrain({ type: 'action', id: started.id, call: { name: 'open_app', args: { name: 'Calendrier' } } })
+  assert.deepEqual(r.session.errandResult(started.id), { ok: true, done: false, steps: ['J’ouvre Calendrier'] })
+  r.session.onBrain({ type: 'done', id: started.id, text: 'Calendrier est ouvert.' })
+  assert.equal(r.spoken.length, 0, 'a quiet session says nothing')
+  const result = r.session.errandResult(started.id)
+  assert.equal(result.done, true)
+  assert.equal(result.text, 'Calendrier est ouvert.')
+  r.tick(7000)
+  assert.equal(r.session.phase, 'idle')
+  assert.equal(r.saved.length, 1)
+  assert.equal(r.journals.length, 0, 'its own Hermes conversation already keeps it')
+})
+
+test('a countdown shows and counts down; Esc cancels the request', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Envoie le mail')
+  const id = r.session.active
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Envoyer' })
+  assert.equal(r.session.snapshot().countdown.left, 3)
+  r.tick(1000)
+  assert.equal(r.session.snapshot().countdown.left, 2)
+  r.session.cancelCurrent()
+  assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
+  assert.equal(r.session.snapshot().countdown, undefined)
+})
+
+test('the brain asks for a screenshot: the companion answers with it', async () => {
+  const r = rig()
+  live(r)
+  r.session.onBrain({ type: 'snap' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(r.sent.at(-1), { type: 'snap', image: 'abc', width: 10, height: 10, scale: 1 })
+})
+
+test('the session is kept and written in Hermes when it ends', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Bonjour')
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'Salut !' })
+  r.session.stop()
+  assert.equal(r.saved.length, 1)
+  assert.deepEqual(r.saved[0].items.map(i => i.kind), ['you', 'talaria'])
+  assert.deepEqual(r.journals, [r.saved[0].id])
+})
+
+test('a colour chosen on the page is kept without restarting the brain', async () => {
+  const r = rig()
+  r.session.brain.start()
+  await r.session.choose('color', '#ff0080')
+  assert.equal(r.session.snapshot().brain.color, '#ff0080')
+  assert.equal(r.session.brain.running(), true)
+})
+
+test('words', () => {
+  useLanguage('fr-FR')
+  assert.equal(say('click', { label: 'Envoyer' }), 'Je clique sur « Envoyer »')
+  assert.equal(say('press_keys', { keys: 'cmd+s' }), 'J’appuie sur Ctrl+S')
+  assert.equal(say('open_url', { url: 'example.com/x' }), 'J’ouvre example.com')
+  assert.ok(isAcknowledgement('Ok merci'))
+  assert.ok(!isAcknowledgement('ouvre notes'))
+  assert.equal(tidy('euh ouvre notes'), 'Ouvre notes')
+})

@@ -1,0 +1,531 @@
+"""Talaria's hands on Windows and Linux (and on a Mac without the Swift app): Hermes's own `computer_use`.
+
+On the Mac, the Swift app reads the screen through Accessibility and runs the brain's actions itself. Elsewhere
+the companion app only shows the capsule and carries the voice; the brain runs the actions here, through the
+`computer_use` tool Hermes already ships for macOS, Windows and Linux (cua-driver). Same words for the brain:
+the same controls list (number, kind, name, position 0-1000), the same tools (click, type_text, press_keys…).
+
+The rails stay the same as on the Mac: blocked apps and sites, card numbers and IBANs are refused; a send, payment,
+deletion or publication waits a few seconds so the user can cancel (unless Hermes's approvals are off).
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+import webbrowser
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from .safety import Policy
+
+CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
+MAX_CONTROLS = 120
+LABEL_WAIT = 3.0          # seconds a control named by label is waited for
+COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
+INTENTS = {"send", "delete", "pay", "publish"}
+
+_HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
+_ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
+                         r"(?: @ [\[(]\s*(?P<x>-?[\d.]+),\s*(?P<y>-?[\d.]+),\s*(?P<bw>[\d.]+),\s*(?P<bh>[\d.]+)\s*[\])])?")
+_SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
+
+KINDS = (("button", "bouton"), ("link", "lien"), ("menu", "menu"), ("text_field", "champ"), ("textfield", "champ"),
+         ("edit", "champ"), ("entry", "champ"), ("combo", "champ"), ("search", "champ"), ("textarea", "champ"),
+         ("check", "case"), ("radio", "onglet"), ("tab", "onglet"), ("row", "ligne"), ("cell", "ligne"),
+         ("listitem", "ligne"), ("item", "ligne"), ("image", "image"), ("heading", "texte"), ("text", "texte"),
+         ("label", "texte"))
+
+
+def kind(role: str) -> str:
+    folded = role.lower().replace("ax", "", 1) if role.startswith("AX") else role.lower()
+    folded = folded.replace(" ", "").replace("-", "")
+    for needle, word in KINDS:
+        if needle.replace("_", "") in folded:
+            return word
+    return "contrôle"
+
+
+def fold(text: str) -> str:
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+@dataclass
+class Control:
+    index: int
+    role: str
+    label: str
+    box: Optional[tuple[float, float, float, float]] = None   # x, y, width, height in element coordinates
+
+
+@dataclass
+class Screen:
+    app: str = ""
+    width: int = 0          # screenshot size
+    height: int = 0
+    scale: float = 1.0      # screenshot position x scale = element coordinate
+    image: str = ""         # base64 data URL body (no prefix) or "" when the capture carried none
+    mime: str = "image/png"
+    controls: dict[int, Control] = field(default_factory=dict)
+    extent: Optional[tuple[float, float]] = None   # what 0-1000 spans, in element coordinates (the whole screen)
+
+    def area(self) -> Optional[tuple[float, float]]:
+        if self.extent:
+            return self.extent
+        if self.width and self.height:
+            return (self.width * self.scale, self.height * self.scale)
+        return None
+
+    def labels(self) -> dict[int, str]:
+        return {i: c.label for i, c in self.controls.items()}
+
+    def labels_at(self, point: Any) -> Optional[list[str]]:
+        try:
+            x, y = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+        found = [(c.box[2] * c.box[3], c.label) for c in self.controls.values() if c.box and c.box[2] > 0 and c.box[3] > 0
+                 and c.box[0] <= x <= c.box[0] + c.box[2] and c.box[1] <= y <= c.box[1] + c.box[3]]
+        return [label for _, label in sorted(found)] if found else None
+
+    def to_native(self, x: Any, y: Any) -> Optional[list[int]]:
+        """0-1000 of the screenshot to the element coordinates `computer_use` clicks in."""
+        try:
+            fx, fy = float(x), float(y)
+        except (TypeError, ValueError):
+            return None
+        area = self.area()
+        if area is None:
+            return None
+        return [round(fx / 1000 * area[0]), round(fy / 1000 * area[1])]
+
+    def position(self, control: Control) -> Optional[tuple[float, float]]:
+        """A control's centre in 0-1000 of the screenshot."""
+        area = self.area()
+        if not control.box or area is None or not area[0] or not area[1]:
+            return None
+        return ((control.box[0] + control.box[2] / 2) / area[0] * 1000, (control.box[1] + control.box[3] / 2) / area[1] * 1000)
+
+    def listing(self) -> str:
+        if not self.controls:
+            return ""
+        lines = [CONTROLS_HEADER]
+        for control in list(self.controls.values())[:MAX_CONTROLS]:
+            centre = self.position(control)
+            where = f" {round(centre[0])},{round(centre[1])}" if centre else ""
+            lines.append(f"{control.index} {kind(control.role)} «{control.label}»{where}")
+        return "\n".join(lines)
+
+    def find(self, label: str) -> Optional[Control]:
+        """The control whose name is closest to `label`: same name, then a name that holds it, then the reverse."""
+        want = fold(label)
+        if not want:
+            return None
+        named = [c for c in self.controls.values() if fold(c.label)]
+        for test in (lambda f: f == want, lambda f: f.startswith(want), lambda f: want in f.split(" ") or want in f,
+                     lambda f: f in want and len(f) >= 3):
+            hits = [c for c in named if test(fold(c.label))]
+            if hits:
+                return min(hits, key=lambda c: (c.box[2] * c.box[3]) if c.box else 0)
+        return None
+
+
+def parse_capture(result: Any) -> Screen:
+    """A `computer_use` capture (multimodal envelope or JSON text) as a Screen."""
+    screen = Screen()
+    text = ""
+    if isinstance(result, dict):
+        text = str(result.get("text_summary") or "")
+        for part in result.get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                url = str((part.get("image_url") or {}).get("url") or "")
+                if url.startswith("data:") and ";base64," in url:
+                    screen.mime, screen.image = url[5:].split(";base64,", 1)
+            elif isinstance(part, dict) and part.get("type") == "text" and not text:
+                text = str(part.get("text") or "")
+        meta = result.get("meta") or {}
+        if isinstance(meta.get("bounds_scale"), (int, float)) and meta["bounds_scale"] > 0:
+            screen.scale = float(meta["bounds_scale"])
+    elif isinstance(result, str):
+        import json  # noqa: PLC0415
+
+        try:
+            payload = json.loads(result)
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict) and isinstance(payload.get("elements"), list):
+            screen.app = str(payload.get("app") or "")
+            screen.width, screen.height = int(payload.get("width") or 0), int(payload.get("height") or 0)
+            if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
+                screen.scale = float(payload["bounds_scale"])
+            for element in payload["elements"]:
+                if isinstance(element, dict) and isinstance(element.get("index"), int):
+                    box = element.get("bounds")
+                    screen.controls[element["index"]] = Control(
+                        element["index"], str(element.get("role") or ""), str(element.get("label") or ""),
+                        tuple(float(v) for v in box) if isinstance(box, list) and len(box) == 4 else None)  # type: ignore[arg-type]
+            return screen
+        text = str((payload or {}).get("summary") or result) if isinstance(payload, dict) else result
+    for line in text.splitlines():
+        if (header := _HEADER_RE.match(line)) is not None:
+            screen.width, screen.height = int(header.group("w")), int(header.group("h"))
+            screen.app = (header.group("app") or "").strip()
+            continue
+        if (element := _ELEMENT_RE.match(line)) is not None:
+            try:
+                label = str(ast.literal_eval(element.group("label")))
+            except (ValueError, SyntaxError):
+                label = element.group("label")[1:-1]
+            box = None
+            if element.group("x") is not None:
+                box = tuple(float(element.group(k)) for k in ("x", "y", "bw", "bh"))
+            index = int(element.group("index"))
+            screen.controls[index] = Control(index, element.group("role"), label, box)  # type: ignore[arg-type]
+        elif (scale := _SCALE_RE.search(line)) is not None:
+            screen.scale = float(scale.group("scale"))
+    return screen
+
+
+def extent_for(screen: Screen, shot: dict[str, Any]) -> Optional[tuple[float, float]]:
+    """The screen in element coordinates. The companion gives its logical size and scale factor; elements come in
+    logical points (macOS, most Linux) or in physical pixels (Windows with scaling): their reach tells which."""
+    try:
+        width, height, factor = float(shot.get("width") or 0), float(shot.get("height") or 0), float(shot.get("scale") or 1)
+    except (TypeError, ValueError):
+        return None
+    if not (width and height):
+        return None
+    reach = max((c.box[0] + c.box[2] for c in screen.controls.values() if c.box), default=0.0)
+    if factor > 1 and reach > width * 1.05:
+        return (width * factor, height * factor)
+    return (width, height)
+
+
+def keys_for(keys: str, platform: str = sys.platform) -> str:
+    """The brain speaks Mac shortcuts (cmd+s); elsewhere Ctrl does that job."""
+    parts = [p.strip().lower() for p in str(keys or "").split("+") if p.strip()]
+    if platform != "darwin":
+        parts = ["ctrl" if p in ("cmd", "command", "meta") else "alt" if p in ("option", "opt") else p for p in parts]
+    names = {"enter": "return", "esc": "escape"}
+    return "+".join(names.get(p, p) for p in parts)
+
+
+# ── Opening an app by its spoken name ────────────────────────────────────────
+
+def linux_apps(folders: Optional[list[Path]] = None) -> dict[str, str]:
+    """Names (in every language the .desktop file gives) → desktop file id, for gtk-launch."""
+    home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    dirs = folders or [home / "applications", *(Path(d) / "applications" for d in
+                                                (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"))]
+    out: dict[str, str] = {}
+    for folder in dirs:
+        if not folder.is_dir():
+            continue
+        for file in sorted(folder.glob("*.desktop")):
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            entry = text.split("[Desktop Entry]", 1)[-1].split("\n[", 1)[0]
+            if re.search(r"^NoDisplay\s*=\s*true", entry, re.M | re.I):
+                continue
+            for name in re.findall(r"^(?:Name|GenericName|X-GNOME-FullName)(?:\[[^\]]+\])?\s*=\s*(.+)$", entry, re.M):
+                out.setdefault(fold(name), file.stem)
+    return out
+
+
+def best_name(names: dict[str, str], wanted: str) -> Optional[str]:
+    want = fold(wanted)
+    if not want:
+        return None
+    if want in names:
+        return names[want]
+    starts = [k for k in names if k.startswith(want) or want.startswith(k) and len(k) >= 3]
+    if starts:
+        return names[min(starts, key=len)]
+    inside = [k for k in names if want in k]
+    return names[min(inside, key=len)] if inside else None
+
+
+def windows_apps(run: Callable[..., Any] = subprocess.run) -> dict[str, str]:
+    """Start menu names (in the user's language) → AppUserModelID, from PowerShell's Get-StartApps."""
+    import json  # noqa: PLC0415
+
+    try:
+        done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                    "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        items = json.loads(done.stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    items = [items] if isinstance(items, dict) else items
+    return {fold(i.get("Name") or ""): str(i.get("AppID") or "") for i in items if isinstance(i, dict) and i.get("AppID")}
+
+
+_APP_CACHE: dict[str, dict[str, str]] = {}
+
+
+def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
+             call: Optional[Callable[[dict[str, Any]], Any]] = None, sleep: Callable[[float], None] = time.sleep,
+             apps: Optional[Callable[[], dict[str, str]]] = None,
+             which: Callable[[str], Optional[str]] = shutil.which) -> dict[str, Any]:
+    """Start the app, or bring it to the front when it runs, the way the system's own launcher does."""
+    if platform == "darwin":
+        run(["open", "-a", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sleep(1.0)
+        return {"ok": True, "opened": name}
+    if platform.startswith("linux") or platform == "win32":
+        listing = apps or (lambda: _APP_CACHE.setdefault(platform, linux_apps() if platform != "win32" else windows_apps()))
+        found = best_name(listing(), name)
+        if found is None and apps is None:  # installed since the list was read
+            _APP_CACHE.pop(platform, None)
+            found = best_name(listing(), name)
+        if found is None:
+            return {"ok": False, "error": f"Aucune application « {name} » trouvée."}
+        if platform == "win32":
+            argv = ["explorer.exe", "shell:AppsFolder\\" + found]
+            run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            launcher = which("gtk-launch") or which("dex")
+            if launcher is None:
+                return {"ok": False, "error": "Il manque gtk-launch (paquet libgtk-3-bin) pour ouvrir les applications."}
+            run([launcher, found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        sleep(1.5)
+        return {"ok": True, "opened": found, "name": name}
+    return {"ok": False, "error": "Ouverture d'application non prise en charge ici."}
+
+
+def load_computer_use() -> bool:
+    """Outside a conversation Hermes has not loaded its tools: asking for the definition loads computer_use."""
+    try:
+        from model_tools import get_tool_definitions  # noqa: PLC0415 - same seam as the brain's tools (#3)
+        found = get_tool_definitions(enabled_toolsets=["computer_use"], quiet_mode=True, skip_tool_search_assembly=True)
+    except Exception:
+        return False
+    return any(t.get("function", {}).get("name") == "computer_use" for t in found)
+
+
+# ── The driver ───────────────────────────────────────────────────────────────
+
+class Stopped(Exception):
+    """The user cancelled (Esc, « stop », a countdown cancelled)."""
+
+
+class Driver:
+    """Runs the brain's calls on this computer through `computer_use`, with Talaria's rails."""
+
+    def __init__(self, call: Callable[[dict[str, Any]], Any], policy: Policy, *, approvals: str = "manual",
+                 show: Optional[Callable[[dict[str, Any]], None]] = None, platform: str = sys.platform,
+                 sleep: Callable[[float], None] = time.sleep, browser: Callable[[str], Any] = webbrowser.open,
+                 launch: Optional[Callable[..., dict[str, Any]]] = None, clock: Callable[[], float] = time.monotonic,
+                 snap: Optional[Callable[[], Optional[dict[str, Any]]]] = None):
+        self.raw_call = call
+        self.policy = policy
+        self.approvals = approvals
+        self.show = show or (lambda message: None)
+        self.platform = platform
+        self.sleep = sleep
+        self.browser = browser
+        self.launch = launch or open_app
+        self.clock = clock
+        self.snap = snap
+        self.screen = Screen()
+        self.target = ""   # the app Talaria opened in this request; "" = the window in front
+
+    def call(self, args: dict[str, Any]) -> Any:
+        return self.raw_call(args)
+
+    # What the brain sees
+    def look(self) -> dict[str, Any]:
+        """The controls of the window in front (computer_use, accessibility only: fast, no vision model) and a
+        screenshot of the whole screen from the companion app."""
+        mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
+        note = ""
+        try:
+            raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
+            self.screen = parse_capture(raw)
+            if not self.screen.controls and not self.screen.image:
+                text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
+                note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
+        except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
+            self.screen = Screen()
+            note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
+        if self.snap is not None:
+            try:
+                shot = self.snap() or {}
+            except Exception:
+                shot = {}
+            if shot.get("image"):
+                self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
+                self.screen.extent = extent_for(self.screen, shot)
+        return {"image": self.screen.image, "mime": self.screen.mime, "elements": self.screen.listing(),
+                **({"note": note} if note else {})}
+
+    # What the brain does
+    def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool]) -> list[dict[str, Any]]:
+        results = []
+        stop = False
+        for c in calls:
+            if stop or cancelled():
+                results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
+                                                                         "error": "Pas exécuté : la suite a été arrêtée."}})
+                continue
+            try:
+                out = self.step(str(c.get("name") or ""), dict(c.get("args") or {}), cancelled)
+            except Stopped:
+                out = {"ok": False, "cancelled": True, "error": "The user cancelled this action. Do not retry it unless they ask."}
+            except Exception as exc:
+                out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            if not out.get("ok", True):
+                stop = True
+            results.append({"call_id": c.get("call_id"), "result": out})
+        return results
+
+    def _target(self, args: dict[str, Any], *, wait: bool = True) -> tuple[Optional[Control], Optional[list[int]]]:
+        """The control the call names (element checked against label), or its point."""
+        element, label = args.get("element"), str(args.get("label") or "")
+        control = None
+        if element is not None:
+            try:
+                control = self.screen.controls.get(int(element))
+            except (TypeError, ValueError):
+                control = None
+            if control is not None and label and fold(label) and fold(label) not in fold(control.label) \
+                    and fold(control.label) not in fold(label):
+                control = self.screen.find(label) or control
+        if control is None and label:
+            control = self.screen.find(label)
+            deadline = self.clock() + (LABEL_WAIT if wait else 0)
+            while control is None and self.clock() < deadline:
+                self.sleep(0.4)
+                self.look()
+                control = self.screen.find(label)
+        if control is not None:
+            return control, None
+        if args.get("x") is not None and args.get("y") is not None:
+            return None, self.screen.to_native(args.get("x"), args.get("y"))
+        return None, None
+
+    def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
+        verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None,
+                                                 label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
+        if verdict is not None and verdict[0] == "block":
+            return {"ok": False, "refused": True, "error": verdict[1]}
+        if (verdict is not None or intent in INTENTS) and self.approvals != "off":
+            self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
+            end = self.clock() + COUNTDOWN
+            while self.clock() < end:
+                if cancelled():
+                    raise Stopped()
+                self.sleep(0.1)
+        return None
+
+    def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
+        intent = str(args.get("intent") or "none")
+        if name == "click":
+            control, point = self._target(args)
+            if control is None and point is None:
+                return {"ok": False, "error": f"« {args.get('label') or args.get('element')} » introuvable à l'écran."}
+            button = str(args.get("button") or "left")
+            action = "double_click" if int(args.get("clicks") or 1) == 2 else "right_click" if button == "right" else "click"
+            cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
+            if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
+                return refused
+            out = self.call(cu)
+            return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
+        if name == "type_text":
+            text = str(args.get("text") or "")
+            if args.get("element") is not None or args.get("label"):
+                control, point = self._target(args)
+                if control is not None or point is not None:
+                    self.call({"action": "click", **({"element": control.index} if control else {"coordinate": point})})
+            cu = {"action": "type", "text": text}
+            if (refused := self._guard(cu, intent if not args.get("submit") else intent, text[:40], cancelled)):
+                return refused
+            out = self.call(cu)
+            if args.get("submit") and _ok(out):
+                out = self.call({"action": "key", "keys": "return"})
+            return {"ok": _ok(out), "typed": len(text), **_err(out)}
+        if name == "press_keys":
+            cu = {"action": "key", "keys": keys_for(str(args.get("keys") or ""), self.platform)}
+            if (refused := self._guard(cu, intent, cu["keys"], cancelled)):
+                return refused
+            out = self.call(cu)
+            return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
+        if name == "scroll":
+            control, point = self._target(args, wait=False)
+            cu = {"action": "scroll", "direction": str(args.get("direction") or "down"),
+                  "amount": max(1, min(int(args.get("amount") or 5), 30)),
+                  **({"element": control.index} if control else {"coordinate": point} if point else {})}
+            out = self.call(cu)
+            return {"ok": _ok(out), **_err(out)}
+        if name == "drag":
+            start = self.screen.to_native(args.get("x"), args.get("y"))
+            end = self.screen.to_native(args.get("to_x"), args.get("to_y"))
+            if start is None or end is None:
+                return {"ok": False, "error": "Positions manquantes."}
+            out = self.call({"action": "drag", "from_coordinate": start, "to_coordinate": end})
+            return {"ok": _ok(out), **_err(out)}
+        if name == "open_app":
+            app = str(args.get("name") or "")
+            if self.policy.app_blocked(app):
+                return {"ok": False, "refused": True,
+                        "error": f"Talaria: {app} is off limits (password or banking app). Tell the user to do this part themselves."}
+            opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep)
+            if opened.get("ok"):
+                self.target = str(opened.get("name") or app)
+            return opened
+        if name == "open_url":
+            url = str(args.get("url") or "")
+            if (domain := self.policy.blocked_domain_in(url)) is not None:
+                return {"ok": False, "refused": True,
+                        "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
+            if not re.match(r"^https?://", url):
+                url = "https://" + url
+            self.browser(url)
+            self.sleep(1.0)
+            return {"ok": True, "opened": url}
+        if name == "wait":
+            self.sleep(max(0.2, min(float(args.get("seconds") or 1), 5.0)))
+            return {"ok": True}
+        if name in ("point", "draw", "show_text", "clear_drawings"):
+            shown = dict(args)
+            if name in ("point",) and args.get("element") is not None:
+                control = self.screen.controls.get(int(args["element"])) if str(args["element"]).isdigit() else None
+                centre = self.screen.position(control) if control is not None else None
+                if centre is not None:
+                    shown["x"], shown["y"] = centre
+            self.show({"type": "overlay", "name": name, "args": shown})
+            return {"ok": True}
+        return {"ok": False, "error": f"Outil inconnu : {name}"}
+
+
+def _ok(out: Any) -> bool:
+    if isinstance(out, dict):
+        return out.get("ok", not out.get("error"))
+    text = str(out or "")
+    try:
+        import json  # noqa: PLC0415
+
+        payload = json.loads(text)
+        if isinstance(payload, dict):
+            return bool(payload.get("ok", not payload.get("error")))
+    except ValueError:
+        pass
+    return '"error"' not in text
+
+
+def _err(out: Any) -> dict[str, Any]:
+    if _ok(out):
+        return {}
+    text = out.get("error") if isinstance(out, dict) else str(out)
+    return {"error": str(text)[:400]}

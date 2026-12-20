@@ -1,0 +1,267 @@
+'use strict'
+// Talaria Live for Windows and Linux: the capsule, the shortcut, the voice. The brain (`hermes talaria brain
+// --drive`) looks at the screen and acts through Hermes's own computer_use; this app shows what happens.
+
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, session: webSession } = require('electron')
+const fs = require('fs')
+const path = require('path')
+
+const { Session } = require('./lib/session')
+const { Brain, History, run } = require('./lib/hermes')
+const { Link, supportDir } = require('./lib/link')
+const { useLanguage } = require('./lib/words')
+
+const VERSION = require('./package.json').version
+const FOLDER = supportDir()
+const CONFIG = path.join(FOLDER, 'companion', 'companion.json')
+const background = process.argv.includes('--background')
+const selftestArg = process.argv.find(a => a.startsWith('--selftest='))
+const SELFTEST = selftestArg ? selftestArg.slice('--selftest='.length) : ''
+
+app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')  // Wayland: the desktop's own shortcut portal
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', (event, argv) => { if (!argv.includes('--background') && session) session.toggle() })
+}
+
+function log (line) {
+  try {
+    fs.mkdirSync(FOLDER, { recursive: true })
+    const d = new Date()
+    const two = n => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`
+    fs.appendFileSync(path.join(FOLDER, 'trace.log'), `${stamp} ${line}\n`)
+  } catch (e) {}
+}
+
+function config () {
+  try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')) } catch (e) { return {} }
+}
+
+let capsule = null
+let overlay = null
+let session = null
+let link = null
+let escapeOn = false
+let shortcut = ''
+
+function capsuleBounds () {
+  const area = screen.getPrimaryDisplay().workArea
+  const width = 480
+  const height = 170
+  return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + area.height - height - 24), width, height }
+}
+
+function makeWindows () {
+  capsule = new BrowserWindow({
+    ...capsuleBounds(), frame: false, transparent: true, resizable: false, movable: true, show: false,
+    alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, backgroundColor: '#00000000',
+    title: 'Talaria', webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true,
+      backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
+  })
+  capsule.setAlwaysOnTop(true, 'screen-saver')
+  capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it)
+  capsule.setIgnoreMouseEvents(true, { forward: true })
+  capsule.loadFile(path.join(__dirname, 'capsule.html'))
+
+  const area = screen.getPrimaryDisplay().bounds
+  overlay = new BrowserWindow({
+    x: area.x, y: area.y, width: area.width, height: area.height, frame: false, transparent: true, resizable: false,
+    show: false, alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, backgroundColor: '#00000000',
+    title: 'Talaria overlay', webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
+  })
+  overlay.setAlwaysOnTop(true, 'screen-saver')
+  overlay.setContentProtection(true)
+  overlay.setIgnoreMouseEvents(true)
+  overlay.loadFile(path.join(__dirname, 'overlay.html'))
+}
+
+function toCapsule (channel, payload) {
+  if (capsule && !capsule.isDestroyed()) capsule.webContents.send(channel, payload)
+}
+
+async function snap () {
+  const display = screen.getPrimaryDisplay()
+  const { width, height } = display.size
+  const wide = Math.min(1456, Math.round(width * display.scaleFactor))
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: wide, height: Math.round(wide * height / width) } })
+  const source = sources.find(s => String(s.display_id) === String(display.id)) || sources[0]
+  if (!source || source.thumbnail.isEmpty()) return {}
+  return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor }
+}
+
+function setEscape (on) {
+  if (on === escapeOn) return
+  escapeOn = on
+  if (on) globalShortcut.register('Escape', () => session && session.cancelCurrent())
+  else globalShortcut.unregister('Escape')
+}
+
+function start () {
+  useLanguage(app.getLocale())
+  makeWindows()
+  const hermes = config().hermes || 'hermes'
+  const brainCommand = SELFTEST ? [process.execPath, path.join(__dirname, 'test', 'fake_brain.js')] : hermes
+  const history = new History(path.join(FOLDER, 'history'))
+  let brain = null
+  const voice = {
+    start: mic => toCapsule('voice:start', { mic }),
+    answer: sdp => toCapsule('voice:answer', sdp),
+    close: () => toCapsule('voice:close'),
+    speak: (text, delegation) => toCapsule('voice:speak', { text, delegation }),
+    note: (text, delegation) => toCapsule('voice:note', { text, delegation }),
+    mute: muted => toCapsule('voice:mute', muted)
+  }
+  const ui = {
+    changed: () => {
+      const state = session.snapshot()
+      toCapsule('state', state)
+      if (link) link.publish()
+    },
+    show: () => { capsule.setBounds(capsuleBounds()); capsule.showInactive(); overlay.showInactive() },
+    hide: () => { capsule.hide(); overlay.hide() },
+    overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
+    escape: setEscape,
+    snap
+  }
+  const tools = {
+    choose: args => run(hermes, ['talaria', 'choose', ...args]),
+    journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
+    rtcClose: id => { run(hermes, ['talaria', 'rtc-close', id], { timeout: 25000 }) }
+  }
+  session = new Session({ brain: { send: m => brain.send(m), start: () => brain.start(), stop: () => brain.stop(), running: () => brain.running() },
+    voice, ui, hermes: tools, history, version: VERSION })
+  brain = new Brain(brainCommand, {
+    onMessage: message => {
+      if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${JSON.stringify((message.call || {}).args || {}).slice(0, 200)}`)
+      if (message.type === 'done') log(`FIN ${message.id} : « ${message.text} »`)
+      session.onBrain(message)
+    },
+    onExit: reason => { log(`CERVEAU arrêté : ${reason}`); session.onBrainExit(reason) },
+    log
+  })
+  brain.start()  // ready ahead of time: the first request does not wait for Hermes to start
+
+  ipcMain.on('voice:offer', (event, sdp) => session.onOffer(sdp))
+  ipcMain.on('voice:event', (event, data) => {
+    switch (data.type) {
+      case 'session.started': session.onVoiceReady(); break
+      case 'session.input_transcript.delta': session.onUserText(data.delta || ''); break
+      case 'session.output_transcript.delta': session.onVoiceText(data.delta || ''); break
+      case 'session.delegation.created':
+        if (data.delegation && data.delegation.id) { log(`DÉLÉGATION ${data.delegation.id}`); session.onDelegation(data.delegation.id) }
+        break
+      case 'session.closed': session.onVoiceClosed(data.reason ? `GPT-Live (${data.reason})` : ''); break
+      default: break
+    }
+  })
+  ipcMain.on('voice:error', (event, message) => { log(`VOIX erreur : ${message}`); session.onVoiceError(String(message)) })
+  ipcMain.on('voice:closed', (event, message) => session.onVoiceClosed(String(message || '')))
+  ipcMain.on('ui:ask', (event, text) => { log(`DEMANDE écrite : « ${String(text).slice(0, 200)} »`); session.ask(String(text || '')) })
+  ipcMain.on('ui:mic', () => session.toggleMic())
+  ipcMain.on('ui:stop', () => session.stop())
+  ipcMain.on('ui:cancel', () => session.cancelCurrent())
+  ipcMain.on('ui:keyboard', (event, on) => {
+    capsule.setFocusable(Boolean(on))
+    if (on) capsule.focus()
+  })
+  ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside, { forward: true }))
+
+  link = new Link(async (command, request) => {
+    switch (command) {
+      case 'state': break
+      case 'start': if (session.phase === 'idle') session.toggle(); break
+      case 'stop': if (session.phase !== 'idle') session.stop(); break
+      case 'mic': session.toggleMic(); break
+      case 'cancel': session.cancelCurrent(); break
+      case 'say': {
+        const text = String(request.text || '').trim()
+        if (session.phase !== 'live') return { ok: false, error: 'not_live' }
+        if (!text || text.length > 4000) return { ok: false, error: 'bad_text' }
+        session.ask(text)
+        break
+      }
+      case 'choose': await session.choose(String(request.which || ''), String(request.text || '')); break
+      case 'history': return { ok: true, sessions: history.list() }
+      case 'conversation': {
+        const found = history.read(String(request.which || ''))
+        return found ? { ok: true, session: found } : { ok: false, error: 'not_found' }
+      }
+      case 'forget': history.forget(String(request.which || '')); return { ok: true, sessions: history.list() }
+      case 'errand': return session.errand(String(request.text || ''))
+      case 'errand_result': return session.errandResult(String(request.which || ''))
+      case 'errand_cancel': session.cancelErrand(String(request.which || '')); return { ok: true }
+      case 'quit': setTimeout(() => app.quit(), 100); return { ok: true }
+      default: return { ok: false, error: 'unknown_command' }
+    }
+    return { ok: true, state: session.snapshot() }
+  }, { log })
+  link.start(() => session.snapshot())
+
+  shortcut = SELFTEST ? '' : config().hotkey || 'Control+Space'
+  if (shortcut && !globalShortcut.register(shortcut, () => session.toggle())) {
+    log(`RACCOURCI ${shortcut} indisponible (déjà pris)`)
+    shortcut = ''
+  }
+  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${shortcut || 'aucun'}`)
+  if (SELFTEST) selftest(SELFTEST).then(code => app.exit(code), e => { log('AUTO-TEST ' + e.stack); app.exit(2) })
+  else if (!background) setTimeout(() => session.toggle(), 600)
+}
+
+/** `--selftest=<folder>`: an errand through the control link, with a stand-in brain; pictures of the capsule
+ * and of the overlay, and a report, in that folder. Run with TALARIA_HOME set to a scratch folder. */
+async function selftest (folder) {
+  const net = require('net')
+  const report = { platform: process.platform, electron: process.versions.electron, checks: {} }
+  const check = (name, ok, detail = '') => { report.checks[name] = { ok: Boolean(ok), detail }; log(`AUTO-TEST ${ok ? 'OK ' : 'ÉCHEC'} ${name} ${detail}`) }
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const talk = request => new Promise((resolve, reject) => {
+    const where = process.platform === 'win32'
+      ? (() => { const c = JSON.parse(fs.readFileSync(path.join(FOLDER, 'link', 'control.json'), 'utf8')); return { port: c.port, host: '127.0.0.1', token: c.token } })()
+      : { path: path.join(FOLDER, 'link', 'control.sock') }
+    const socket = net.createConnection(where.path ? { path: where.path } : { port: where.port, host: where.host })
+    let data = ''
+    socket.setEncoding('utf8')
+    socket.on('data', chunk => { data += chunk; if (data.includes('\n')) { socket.end(); resolve(JSON.parse(data)) } })
+    socket.on('error', reject)
+    socket.write(JSON.stringify({ ...request, ...(where.token ? { token: where.token } : {}) }) + '\n')
+  })
+  fs.mkdirSync(folder, { recursive: true })
+  await wait(1500)
+  const state = await talk({ cmd: 'state' })
+  check('link', state.ok && state.state.running, `mode=${state.state && state.state.mode}`)
+  check('brain ready', session.about.model === 'fake', JSON.stringify(session.about))
+  const started = await talk({ cmd: 'errand', text: 'Ouvre Notes' })
+  check('errand taken', started.ok, JSON.stringify(started))
+  let result = { done: false }
+  for (let i = 0; i < 60 && !result.done; i++) { await wait(250); result = await talk({ cmd: 'errand_result', which: started.id }) }
+  check('errand done', result.done && /^Vu /.test(result.text || ''), JSON.stringify(result))
+  check('steps', (result.steps || []).length === 1, JSON.stringify(result.steps))
+  await wait(400)
+  const picture = await capsule.webContents.capturePage()
+  fs.writeFileSync(path.join(folder, 'capsule.png'), picture.toPNG())
+  check('capsule drawn', !picture.isEmpty(), `${picture.getSize().width}x${picture.getSize().height}`)
+  const shown = await capsule.webContents.executeJavaScript('document.getElementById("line").textContent')
+  check('capsule shows the answer', /^Vu /.test(shown), shown)
+  const ink = await overlay.webContents.executeJavaScript('document.querySelectorAll(".mark").length')
+  check('overlay drawing', ink > 0, String(ink))
+  const shot = await snap()
+  check('screenshot', Boolean(shot.image), shot.image ? `${shot.width}x${shot.height}` : 'none (no screen access here)')
+  report.ok = Object.entries(report.checks).every(([name, c]) => c.ok || name === 'screenshot')
+  fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1))
+  return report.ok ? 0 : 1
+}
+
+app.whenReady().then(() => {
+  webSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(permission === 'media'))
+  webSession.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'media')
+  start()
+})
+
+app.on('window-all-closed', () => {})  // lives in the background, like the Mac app
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  if (session && session.phase !== 'idle') session.stop()
+  if (link) link.stop()
+})

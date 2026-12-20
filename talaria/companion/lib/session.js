@@ -1,0 +1,447 @@
+'use strict'
+// One Talaria session on Windows and Linux: the voice (GPT-Live in the capsule), the brain (`hermes talaria brain
+// --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
+// No Electron here: the main process injects the parts, the tests inject fakes.
+
+const { L, describe, tidy, isAcknowledgement, isStop } = require('./words')
+
+const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
+const DELEGATION_WAIT_MS = 4000
+const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
+const MAX_ITEMS = 400
+
+class Session {
+  constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '' }) {
+    this.brain = brain       // { send(message), start(), stop(), running() }
+    this.voice = voice       // { start(), answer(sdp), close(), speak(text, delegation), note(text, delegation), mute(bool) }
+    this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise }
+    this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id) }
+    this.history = history   // { save(session) }
+    this.clock = clock
+    this.later = later
+    this.version = version
+    this.phase = 'idle'      // idle | connecting | live
+    this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
+    this.status = ''
+    this.mic = true
+    this.quiet = false       // opened for an errand from a Hermes conversation: no voice
+    this.items = []
+    this.nextItem = 1
+    this.turn = 0
+    this.taskTurn = {}       // request id → turn
+    this.brainInfo = null
+    this.about = {}          // what the page shows of the brain's settings
+    this.pendingOffer = null
+    this.releaseId = null
+    this.utterance = ''
+    this.lastWords = 0
+    this.active = null       // the request the brain is on
+    this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
+    this.errands = {}        // id → { done, text, steps }
+    this.typedCount = 0
+    this.errandCount = 0
+    this.countdown = null
+    this.choosing = false
+    this.choiceError = ''
+    this.startedAt = null
+    this.sessionId = 0
+    this.speakingUntil = 0
+  }
+
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
+
+  toggle () { return this.phase === 'idle' ? this.start() : this.stop() }
+
+  start ({ quiet = false } = {}) {
+    if (this.phase !== 'idle') return
+    this.quiet = quiet
+    this.phase = 'connecting'
+    this.mode = 'connecting'
+    this.status = L('connecting')
+    this.items = []
+    this.turn = 0
+    this.taskTurn = {}
+    this.utterance = ''
+    this.startedAt = this.clock()
+    this.sessionId = this.startedAt
+    this.ui.show()
+    if (!this.brain.running()) this.brain.start()
+    if (quiet) {
+      this.goLive()
+    } else {
+      this.voice.start(this.mic)
+    }
+    this.changed()
+  }
+
+  goLive () {
+    if (this.phase === 'idle') return
+    this.phase = 'live'
+    this.mode = this.mic || this.quiet ? 'listening' : 'muted'
+    this.status = this.quiet ? '' : L('ready')
+    this.changed()
+  }
+
+  stop (reason = '') {
+    if (this.phase === 'idle') return
+    const wasQuiet = this.quiet
+    this.phase = 'idle'
+    this.mode = reason ? 'error' : 'idle'
+    this.status = reason
+    if (this.active) this.brain.send({ type: 'cancel', id: this.active })
+    this.active = null
+    this.countdown = null
+    this.ui.escape(false)
+    this.voice.close()
+    if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
+    this.pendingOffer = null
+    this.ui.overlay('clear_drawings', {})
+    this.keep(!wasQuiet)
+    this.quiet = false
+    if (reason) {
+      this.changed()
+      this.later(() => { if (this.phase === 'idle') { this.mode = 'idle'; this.status = ''; this.ui.hide(); this.changed() } }, 4000)
+    } else {
+      this.ui.hide()
+      this.changed()
+    }
+  }
+
+  fail (message) { this.stop(message) }
+
+  keep (journal) {
+    if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
+    const session = { id: String(this.sessionId), at: this.sessionId, ended_at: this.clock(), voice: 'gpt-live',
+      brain: this.about.model || '', items: this.items.map(item => ({ ...item })) }
+    this.startedAt = null
+    try {
+      this.history.save(session)
+      if (journal) this.hermes.journal(session.id)
+    } catch (e) {}
+  }
+
+  toggleMic () {
+    this.mic = !this.mic
+    this.voice.mute(!this.mic)
+    if (this.phase === 'live' && (this.mode === 'listening' || this.mode === 'muted')) this.mode = this.mic ? 'listening' : 'muted'
+    this.changed()
+  }
+
+  // ── Items (what the capsule and the page show; also the session's history) ──
+
+  add (kind, text, turn = this.turn, ok = true) {
+    const item = { id: this.nextItem++, turn, kind, text: String(text || ''), ok, at: this.clock() }
+    this.items.push(item)
+    if (this.items.length > MAX_ITEMS) this.items.splice(0, this.items.length - MAX_ITEMS)
+    return item
+  }
+
+  last (kind, turn) {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const item = this.items[i]
+      if (item.turn !== turn) return null
+      if (item.kind === kind) return item
+    }
+    return null
+  }
+
+  // ── The voice ─────────────────────────────────────────────────────────────
+
+  onOffer (sdp) {
+    if (this.phase === 'idle') return
+    if (this.brainInfo) this.brain.send({ type: 'rtc', sdp })
+    else this.pendingOffer = sdp
+  }
+
+  onVoiceReady () { if (this.phase === 'connecting') this.goLive() }
+
+  onVoiceClosed (message) { if (this.phase !== 'idle') this.fail(message || L('voiceClosed')) }
+
+  onVoiceError (message) { if (this.phase === 'connecting') this.fail('GPT-Live : ' + message) }
+
+  onUserText (delta) {
+    if (!delta) return
+    const now = this.clock()
+    if (this.utterance && now - this.lastWords > 2500) this.utterance = ''  // small talk the voice answered itself
+    if (!this.utterance.trim()) {
+      this.turn += 1
+      this.add('you', '')
+    }
+    this.utterance += delta
+    this.lastWords = now
+    const item = this.last('you', this.turn)
+    if (item) item.text = tidy(this.utterance)
+    if (isStop(this.utterance) && this.active) {
+      this.cancelCurrent()
+      this.utterance = ''
+    }
+    this.changed()
+  }
+
+  onVoiceText (delta) {
+    if (!delta) return
+    const turn = this.turn
+    const item = this.last('talaria', turn) || this.add('talaria', '', turn)
+    item.text += delta
+    this.mode = 'speaking'
+    this.speakingUntil = this.clock() + 1200
+    this.later(() => {
+      if (this.mode === 'speaking' && this.clock() >= this.speakingUntil) {
+        this.mode = this.active ? 'acting' : (this.mic ? 'listening' : 'muted')
+        this.changed()
+      }
+    }, 1300)
+    this.changed()
+  }
+
+  /** GPT-Live decided the user asked for something: wait for the words to settle, then hand them to the brain. */
+  onDelegation (delegation, opened = this.clock()) {
+    if (this.phase !== 'live') return
+    const quiet = this.clock() - this.lastWords
+    const heard = this.utterance.trim().length > 0
+    const waited = this.clock() - opened
+    if (waited < DELEGATION_WAIT_MS && !(quiet >= SETTLE_MS && (heard || waited > 1500))) {
+      this.later(() => this.onDelegation(delegation, opened), 50)
+      return
+    }
+    const words = this.utterance.trim()
+    this.utterance = ''
+    if (this.active && (!words || isAcknowledgement(words))) {  // a reaction while it works: it goes on
+      this.voiceFor[this.active] = delegation
+      return
+    }
+    if (!words) { this.voice.speak(L('unheard'), delegation); return }
+    if (isStop(words)) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
+    if (isAcknowledgement(words)) { this.voice.speak(L('okay'), delegation); return }
+    if (this.active) this.cancelTask(this.active)
+    this.voiceFor[delegation] = delegation
+    this.sendTask(delegation, words)
+  }
+
+  // ── Requests ──────────────────────────────────────────────────────────────
+
+  sendTask (id, text, { typed = false } = {}) {
+    this.active = id
+    if (typed) {
+      this.turn += 1
+      this.add('you', text)
+    }
+    this.taskTurn[id] = this.turn
+    this.mode = 'acting'
+    this.status = L('working')
+    this.brain.send({ type: 'task', id, text, context: this.context() })
+    this.changed()
+  }
+
+  context () {
+    const platform = process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux'
+    return `Ordinateur : ${platform}.`
+  }
+
+  ask (text) {
+    const words = String(text || '').trim()
+    if (!words || this.phase !== 'live') return false
+    if (this.active) this.cancelTask(this.active)
+    this.typedCount += 1
+    this.sendTask(`typed-${this.typedCount}`, words, { typed: true })
+    return true
+  }
+
+  errand (text) {
+    const words = String(text || '').trim()
+    if (!words || words.length > 4000) return { ok: false, error: 'bad_text' }
+    if (this.phase === 'connecting') return { ok: false, error: 'busy' }
+    if (this.phase === 'idle') this.start({ quiet: true })
+    this.errandCount += 1
+    const id = `hermes-${this.errandCount}`
+    this.errands[id] = { done: false, text: '', steps: [] }
+    if (this.active) this.cancelTask(this.active)
+    this.sendTask(id, words, { typed: true })
+    return { ok: true, id }
+  }
+
+  errandResult (id) {
+    const errand = this.errands[id]
+    if (!errand) return { ok: false, error: 'unknown_errand' }
+    const out = { ok: true, done: errand.done, steps: errand.steps.slice() }
+    if (errand.done) { out.text = errand.text; delete this.errands[id] }
+    return out
+  }
+
+  cancelErrand (id) {
+    if (this.active !== id) return
+    this.cancelTask(id)
+    this.finish(id, L('stopped'))
+  }
+
+  cancelTask (id) {
+    this.brain.send({ type: 'cancel', id })
+    if (this.active === id) this.active = null
+    this.countdown = null
+    this.ui.escape(false)
+  }
+
+  cancelCurrent () {
+    if (!this.active) return
+    const id = this.active
+    this.cancelTask(id)
+    this.finish(id, L('stopped'), { silent: true })
+  }
+
+  finish (id, text, { silent = false } = {}) {
+    const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
+    if (this.active === id) this.active = null
+    this.countdown = null
+    this.ui.escape(false)
+    const delegation = this.voiceFor[id]
+    delete this.voiceFor[id]
+    if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = text }
+    if (!delegation || this.quiet) this.add('talaria', text, turn)  // the voice's own words come back as its transcript
+    if (!silent && !this.quiet) this.voice.speak(text, delegation || null)
+    if (this.phase === 'live') { this.mode = this.mic || this.quiet ? 'listening' : 'muted'; this.status = '' }
+    if (this.quiet && this.phase === 'live') {
+      this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
+    }
+    this.changed()
+  }
+
+  // ── The brain ─────────────────────────────────────────────────────────────
+
+  onBrain (message) {
+    const kind = message.type
+    const id = String(message.id || '')
+    switch (kind) {
+      case 'ready': {
+        this.brainInfo = message
+        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
+        this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
+        if (this.pendingOffer) { this.brain.send({ type: 'rtc', sdp: this.pendingOffer }); this.pendingOffer = null }
+        this.changed()
+        break
+      }
+      case 'rtc':
+        if (!message.ok || !message.sdp) { if (this.phase !== 'idle') this.fail(message.error || 'GPT-Live'); break }
+        if (this.phase === 'idle') { if (message.release_id) this.hermes.rtcClose(message.release_id); break }
+        this.releaseId = message.release_id || null
+        this.voice.answer(message.sdp)
+        break
+      case 'snap':
+        Promise.resolve(this.ui.snap()).then(shot => this.brain.send({ type: 'snap', ...(shot || {}) }),
+          () => this.brain.send({ type: 'snap' }))
+        break
+      case 'action': {
+        if (id !== this.active || !message.call) break
+        const call = message.call
+        const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
+        const step = describe(call.name, call.args || {})
+        this.add('action', step, turn)
+        if (this.errands[id]) this.errands[id].steps.push(step)
+        this.mode = 'acting'
+        this.ui.escape(true)
+        this.changed()
+        break
+      }
+      case 'result': {
+        if (id !== this.active || message.ok !== false) break
+        const item = this.last('action', this.taskTurn[id])
+        if (item) item.ok = false
+        this.changed()
+        break
+      }
+      case 'countdown': {
+        const total = Number(message.seconds) || 3
+        this.countdown = { text: String(message.text || ''), left: total, total }
+        this.mode = 'confirm'
+        this.ui.escape(true)
+        const tick = () => {
+          if (!this.countdown) return
+          this.countdown.left = Math.max(0, this.countdown.left - 1)
+          if (this.countdown.left <= 0) { this.countdown = null; if (this.mode === 'confirm') this.mode = 'acting' } else this.later(tick, 1000)
+          this.changed()
+        }
+        this.later(tick, 1000)
+        this.changed()
+        break
+      }
+      case 'overlay':
+        this.ui.overlay(String(message.name || ''), message.args || {})
+        break
+      case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
+        const text = String(message.text || '')
+        if (!text || this.phase !== 'live') break
+        this.add('action', L('agentDone'))
+        this.voice.speak(text, null)
+        this.changed()
+        break
+      }
+      case 'done':
+      case 'error':
+        if (id !== this.active) break
+        this.finish(id, kind === 'done' ? String(message.text || L('done')) : L('failed', String(message.error || 'erreur')))
+        break
+      case 'fatal':
+        this.brainInfo = null
+        if (this.phase !== 'idle') this.fail(L('brainError', String(message.error || 'erreur')))
+        else { this.status = L('brainError', String(message.error || 'erreur')); this.changed() }
+        break
+      default:
+        break
+    }
+  }
+
+  onBrainExit (message) {
+    this.brainInfo = null
+    if (this.phase !== 'idle') this.fail(message || L('brainError', 'arrêt'))
+  }
+
+  // ── Settings chosen on the page ───────────────────────────────────────────
+
+  async choose (which, value) {
+    const parts = String(value || '').split(' ')
+    let args = null
+    if (which === 'voice' && ['gpt-live', 'gemini'].includes(value)) args = ['--voice', value]
+    else if (which === 'brain' && parts.length === 2 && !parts[0].startsWith('-')) args = ['--provider=' + parts[0], '--model=' + parts[1]]
+    else if (which === 'effort' && ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)) args = ['--effort', value]
+    else if (which === 'journal' && ['on', 'one', 'off'].includes(value)) args = ['--journal', value]
+    else if (which === 'color' && (value === 'theme' || /^#[0-9a-fA-F]{6}$/.test(value))) args = ['--color', value]
+    if (!args || this.choosing) return
+    this.choosing = true
+    this.choiceError = ''
+    this.changed()
+    let answer = null
+    try { answer = await this.hermes.choose(args) } catch (e) {}
+    this.choosing = false
+    if (!answer || !answer.ok) {
+      this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'
+    } else {
+      const { ok, ...chosen } = answer
+      this.about = { ...this.about, ...chosen }
+      if (this.phase === 'idle' && !['color', 'journal'].includes(which)) {
+        this.brainInfo = null
+        this.brain.stop()
+        this.later(() => { if (this.phase === 'idle' && !this.brain.running()) this.brain.start() }, 2000)
+      }
+    }
+    this.changed()
+  }
+
+  // ── State for the page and the capsule ───────────────────────────────────
+
+  snapshot () {
+    const you = this.last('you', this.turn)
+    const said = this.last('talaria', this.turn)
+    const action = this.last('action', this.turn)
+    return {
+      running: true, mode: this.mode, phase: this.phase, status: this.status, mic: this.mic, guided: false,
+      you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
+      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
+      items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
+      ...(this.startedAt ? { started_at: this.startedAt } : {}),
+      ...(this.countdown ? { countdown: { ...this.countdown } } : {})
+    }
+  }
+
+  changed () { this.ui.changed() }
+}
+
+module.exports = { Session, SETTLE_MS }

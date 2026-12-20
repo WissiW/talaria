@@ -1,0 +1,201 @@
+"""Windows and Linux: the brain acts through Hermes's computer_use, with the same words and rails as on the Mac."""
+import io
+import json
+from types import SimpleNamespace as NS
+
+from talaria import brain as b
+from talaria.driver import (Driver, Screen, best_name, extent_for, keys_for, linux_apps, open_app, parse_capture,
+                            windows_apps)
+from talaria.safety import Policy
+
+SUMMARY = """capture mode=ax 1000x500 app=Thunderbird window='Inbox'
+3 interactable element(s):
+  #1 AXButton 'Écrire' @ (10, 10, 80, 30)
+  #2 AXTextField 'Rechercher' @ (300, 10, 300, 30)
+  #3 push button 'Envoyer' @ (900, 450, 80, 40)
+"""
+
+POLICY = Policy.from_settings(lambda key, default: default)
+
+
+class Hands:
+    """A stand-in for computer_use: answers captures with SUMMARY and records every action."""
+
+    def __init__(self, summary=SUMMARY):
+        self.summary, self.calls = summary, []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        if args["action"] == "capture":
+            return self.summary
+        return json.dumps({"ok": True, "action": args["action"]})
+
+
+def driver(hands=None, **kw):
+    clock = {"t": 0.0}
+
+    def sleep(s):
+        clock["t"] += s
+    kw.setdefault("launch", lambda name, **k: {"ok": True, "opened": name})
+    d = Driver(hands or Hands(), POLICY, sleep=sleep, clock=lambda: clock["t"], platform="linux", browser=lambda u: None, **kw)
+    d.look()
+    return d
+
+
+def test_the_capture_becomes_the_same_list_of_controls_as_on_the_mac():
+    screen = parse_capture(SUMMARY)
+    assert screen.app == "Thunderbird" and len(screen.controls) == 3
+    lines = screen.listing().splitlines()
+    assert lines[0].startswith("[Contrôles de la fenêtre")
+    assert lines[1] == "1 bouton «Écrire» 50,50" and lines[2] == "2 champ «Rechercher» 450,50"
+    assert lines[3] == "3 bouton «Envoyer» 940,940"
+
+
+def test_the_json_capture_too():
+    payload = json.dumps({"mode": "ax", "width": 100, "height": 100, "app": "Files",
+                          "elements": [{"index": 4, "role": "button", "label": "Ouvrir", "bounds": [0, 0, 10, 10]}]})
+    screen = parse_capture(payload)
+    assert screen.app == "Files" and screen.controls[4].label == "Ouvrir" and screen.labels_at([5, 5]) == ["Ouvrir"]
+
+
+def test_positions_follow_the_whole_screen_when_the_companion_sends_it():
+    screen = parse_capture(SUMMARY)
+    screen.extent = extent_for(screen, {"width": 2000, "height": 1000, "scale": 1})
+    assert screen.listing().splitlines()[1] == "1 bouton «Écrire» 25,25"
+    assert screen.to_native(500, 500) == [1000, 500]
+    # Windows with 150 % scaling: elements in physical pixels reach past the logical width
+    wide = parse_capture("capture mode=ax 10x10\n  #1 AXButton 'X' @ (2800, 0, 50, 50)\n")
+    assert extent_for(wide, {"width": 1920, "height": 1080, "scale": 1.5}) == (2880.0, 1620.0)
+
+
+def test_a_click_by_element_checks_the_label_and_follows_the_name():
+    hands = Hands()
+    d = driver(hands)
+    out = d.run([{"call_id": "c", "name": "click", "args": {"element": 1, "label": "Rechercher"}}], lambda: False)
+    assert out[0]["result"]["ok"] and hands.calls[-1] == {"action": "click", "element": 2}
+
+
+def test_a_control_named_only_is_waited_for():
+    hands = Hands(summary="capture mode=ax 100x100 app=X\n")
+    d = driver(hands)
+    hands.summary = SUMMARY
+    out = d.run([{"call_id": "c", "name": "click", "args": {"label": "Écrire"}}], lambda: False)
+    assert out[0]["result"]["clicked"] == "Écrire" and hands.calls[-1] == {"action": "click", "element": 1}
+
+
+def test_a_point_without_name_is_clicked_at_its_place():
+    hands = Hands()
+    d = driver(hands)
+    d.run([{"call_id": "c", "name": "click", "args": {"label": "", "x": 500, "y": 500}}], lambda: False)
+    assert hands.calls[-1] == {"action": "click", "coordinate": [500, 250]}
+
+
+def test_a_send_waits_three_seconds_unless_hermes_approvals_are_off():
+    shown = []
+    hands = Hands()
+    d = driver(hands, show=shown.append)
+    d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
+    assert shown and shown[0]["type"] == "countdown" and hands.calls[-1]["element"] == 3
+    shown.clear()
+    d = driver(Hands(), show=shown.append, approvals="off")
+    d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
+    assert shown == []
+
+
+def test_cancelled_during_the_countdown_nothing_is_clicked():
+    hands = Hands()
+    d = driver(hands)
+    before = len(hands.calls)
+    out = d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer", "intent": "send"}},
+                 {"call_id": "d", "name": "type_text", "args": {"text": "x"}}], lambda: True)
+    assert out[0]["result"].get("skipped") and len(hands.calls) == before
+
+
+def test_the_three_refusals_hold():
+    d = driver()
+    out = d.run([{"call_id": "a", "name": "open_app", "args": {"name": "1Password"}}], lambda: False)
+    assert out[0]["result"]["refused"]
+    out = d.run([{"call_id": "b", "name": "type_text", "args": {"text": "4111 1111 1111 1111"}}], lambda: False)
+    assert out[0]["result"]["refused"]
+    out = d.run([{"call_id": "c", "name": "open_url", "args": {"url": "https://www.impots.gouv.fr"}}], lambda: False)
+    assert out[0]["result"]["refused"]
+
+
+def test_a_failed_step_stops_the_rest():
+    hands = Hands()
+    d = driver(hands)
+    out = d.run([{"call_id": "a", "name": "click", "args": {"label": "Introuvable"}},
+                 {"call_id": "b", "name": "type_text", "args": {"text": "x"}}], lambda: False)
+    assert out[0]["result"]["ok"] is False and out[1]["result"]["skipped"]
+
+
+def test_mac_shortcuts_become_ctrl():
+    assert keys_for("cmd+s", "linux") == "ctrl+s" and keys_for("cmd+s", "darwin") == "cmd+s"
+    assert keys_for("Enter", "win32") == "return"
+
+
+def test_drawings_go_to_the_companion():
+    shown = []
+    d = driver(show=shown.append)
+    d.run([{"call_id": "a", "name": "point", "args": {"element": 1, "label": "ici"}}], lambda: False)
+    assert shown[-1]["type"] == "overlay" and round(shown[-1]["args"]["x"]) == 50
+
+
+def test_opening_an_app_sets_where_to_look():
+    hands = Hands()
+    d = driver(hands, launch=lambda name, **k: {"ok": True, "opened": "org.gnome.Calculator", "name": name})
+    d.run([{"call_id": "a", "name": "open_app", "args": {"name": "Calculatrice"}}], lambda: False)
+    d.look()
+    assert hands.calls[-1] == {"action": "capture", "mode": "ax", "app": "Calculatrice"}
+
+
+def test_linux_apps_are_found_by_any_of_their_names(tmp_path):
+    (tmp_path / "org.gnome.Calculator.desktop").write_text(
+        "[Desktop Entry]\nName=Calculator\nName[fr]=Calculatrice\nExec=gnome-calculator\n")
+    (tmp_path / "hidden.desktop").write_text("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
+    names = linux_apps([tmp_path])
+    assert best_name(names, "calculatrice") == "org.gnome.Calculator" and best_name(names, "Hidden") is None
+    started = []
+    out = open_app("Calculatrice", platform="linux", run=lambda argv, **k: started.append(argv), sleep=lambda s: None,
+                   apps=lambda: names, which=lambda name: "/usr/bin/" + name)
+    assert out["ok"] and started[0][-1] == "org.gnome.Calculator"
+
+
+def test_windows_apps_come_from_the_start_menu():
+    reply = NS(stdout=json.dumps([{"Name": "Bloc-notes", "AppID": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"}]))
+    names = windows_apps(run=lambda *a, **k: reply)
+    started = []
+    out = open_app("bloc notes", platform="win32", run=lambda argv, **k: started.append(argv), sleep=lambda s: None,
+                   apps=lambda: names)
+    assert out["ok"] and started[0] == ["explorer.exe", "shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"]
+
+
+def test_the_rules_speak_of_the_computer_off_the_mac():
+    text = b.instructions(platform="linux")
+    assert "the computer" in text and "user's Mac" not in text and "Calculator" in text
+    assert "user's Mac" in b.instructions(platform="darwin")
+
+
+def test_drive_mode_end_to_end():
+    """The companion sends a request; the brain looks, acts here and answers, telling each step on the way."""
+    hands = Hands()
+    d = Driver(hands, POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None,
+               launch=lambda name, **k: {"ok": True, "opened": name, "name": name})
+    replies = iter([NS(content="", tool_calls=[NS(id="c1", function=NS(name="open_app", arguments='{"name": "Notes"}'))]),
+                    NS(content="Notes est ouvert.", tool_calls=[])])
+    seen = []
+
+    def complete(messages, tools):
+        seen.append(messages)
+        return next(replies)
+    stdin = io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Ouvre Notes"}) + "\n")
+    stdout = io.StringIO()
+    b.serve(lambda key, default: default, stdin=stdin, stdout=stdout, complete=complete, drive=True, driver=d)
+    out = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    kinds = [m["type"] for m in out]
+    assert kinds[0] == "ready" and out[0].get("drive") is True
+    assert {"type": "action", "id": "t1"}.items() <= next(m for m in out if m["type"] == "action").items()
+    assert next(m for m in out if m["type"] == "result")["ok"] is True
+    assert out[-1] == {"type": "done", "id": "t1", "text": "Notes est ouvert."}
+    first = seen[0][-1]["content"]
+    assert any("Thunderbird" not in str(p) and "Contrôles" in str(p.get("text", "")) for p in first)

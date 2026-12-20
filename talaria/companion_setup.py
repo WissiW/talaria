@@ -1,0 +1,193 @@
+"""Talaria Live on Windows and Linux: installs and starts the companion app (capsule, ⌃ Space, voice).
+
+Standalone on purpose (no relative import): the page's routes in Hermes load this file by its path.
+
+The companion is a small Electron app shipped as plain files in the plugin (`companion/`). Electron itself is
+downloaded once from its official GitHub release, at a pinned version whose SHA-256 is written below: a file that
+does not match is thrown away. Everything lands in Talaria's own folder; nothing needs administrator rights.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import platform as _platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+ELECTRON = "44.12.1"
+SHA256 = {
+    "darwin-arm64": "9fa0d6cb2a4472492dc754281a99ea09912c82c8461d48ec668b88d983c14c9c",
+    "darwin-x64": "f8a88ca427850466c5c0cd21b11cd15b6cc200d66160cfdb1318f6ab2a315c01",
+    "linux-arm64": "c24e4356fe3a64b40ded46eeb0efd43e791942e9fd0582fb830f7ca31304e8d4",
+    "linux-x64": "97c7a35af97228bdfedb7ccd312b197854618e9567b14b91a12f2b2b6c0e2037",
+    "win32-arm64": "0d5bad6a0ff8911b540e983a5f7089b9913e0ddff74e5f6ad408b942c51ffd0f",
+    "win32-x64": "e7c7e1232325701a3f942257cb1cd8f6d7bddd79b045fd381e6f64940084a2e0",
+}
+URL = "https://github.com/electron/electron/releases/download/v{v}/electron-v{v}-{target}.zip"
+SOURCE = Path(__file__).resolve().parent / "companion"
+
+
+def _link() -> Any:
+    spec = importlib.util.spec_from_file_location("talaria_link", Path(__file__).resolve().parent / "link.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+def target(platform: str = sys.platform, machine: str = "") -> Optional[str]:
+    machine = (machine or _platform.machine()).lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64" if machine in ("x86_64", "amd64", "x64") else ""
+    system = {"win32": "win32", "darwin": "darwin"}.get(platform, "linux" if platform.startswith("linux") else "")
+    name = f"{system}-{arch}"
+    return name if system and arch and name in SHA256 else None
+
+
+def home(platform: str = sys.platform) -> Path:
+    return _link().support_dir(platform) / "companion"
+
+
+def executable(platform: str = sys.platform) -> Path:
+    base = home(platform) / "electron"
+    if platform == "win32":
+        return base / "electron.exe"
+    if platform == "darwin":
+        return base / "Electron.app" / "Contents" / "MacOS" / "Electron"
+    return base / "electron"
+
+
+def installed(platform: str = sys.platform) -> bool:
+    return executable(platform).exists() and (home(platform) / "app" / "main.js").exists()
+
+
+def no_sandbox(platform: str = sys.platform, read: Callable[[str], str] = lambda p: Path(p).read_text()) -> bool:
+    """Chromium's sandbox needs user namespaces when its helper is not setuid root (an install without sudo).
+    Ubuntu 24.04 and some others restrict them: then the app runs without it. It only ever loads its own files."""
+    if not platform.startswith("linux"):
+        return False
+    for path, blocked in (("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1"),
+                          ("/proc/sys/kernel/unprivileged_userns_clone", "0"),
+                          ("/proc/sys/user/max_user_namespaces", "0")):
+        try:
+            if read(path).strip() == blocked:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def command(platform: str = sys.platform) -> list[str]:
+    return [str(executable(platform)), *(["--no-sandbox"] if no_sandbox(platform) else []), str(home(platform) / "app")]
+
+
+def launch(platform: str = sys.platform, popen: Callable[..., Any] = subprocess.Popen) -> bool:
+    """Starts the companion in the background (a second start only toggles the capsule: one instance)."""
+    if not installed(platform):
+        return False
+    flags: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL}
+    if platform == "win32":
+        flags["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        flags["start_new_session"] = True
+    popen([*command(platform), "--background"], **flags)
+    return True
+
+
+def _download(url: str, dest: Path, expected: str, opener: Callable[..., Any]) -> None:
+    digest = hashlib.sha256()
+    with opener(url, timeout=60) as response, dest.open("wb") as out:
+        while chunk := response.read(1 << 20):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != expected:
+        dest.unlink(missing_ok=True)
+        raise ValueError("bad_checksum")
+
+
+def autostart(platform: str = sys.platform, *, enable: bool = True,
+              run: Callable[..., Any] = subprocess.run) -> None:
+    """Starts with the session, like the Mac app (Linux: XDG autostart; Windows: the user's Run key)."""
+    argv = command(platform) + ["--background"]
+    if platform == "win32":
+        key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+        if enable:
+            line = " ".join(f'"{part}"' for part in argv)
+            run(["reg", "add", key, "/v", "TalariaLive", "/t", "REG_SZ", "/d", line, "/f"], check=False,
+                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            run(["reg", "delete", key, "/v", "TalariaLive", "/f"], check=False, capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return
+    if platform.startswith("linux"):
+        folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart"
+        entry = folder / "talaria-live.desktop"
+        if not enable:
+            entry.unlink(missing_ok=True)
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        quoted = " ".join('"' + part.replace('"', '\\"') + '"' for part in argv)
+        entry.write_text("[Desktop Entry]\nType=Application\nName=Talaria Live\nExec=" + quoted +
+                         "\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n", encoding="utf-8")
+
+
+def install(hermes: str = "", *, platform: str = sys.platform, machine: str = "",
+            opener: Callable[..., Any] = urllib.request.urlopen, start: bool = True,
+            run: Callable[..., Any] = subprocess.run, popen: Callable[..., Any] = subprocess.Popen) -> dict[str, Any]:
+    """Downloads Electron (pinned, checked), copies the companion, remembers Hermes's path, starts it."""
+    name = target(platform, machine)
+    if name is None:
+        return {"ok": False, "error": "unsupported"}
+    if not (SOURCE / "main.js").exists():
+        return {"ok": False, "error": "missing_sources"}
+    base = home(platform)
+    base.mkdir(parents=True, exist_ok=True)
+    electron = base / "electron"
+    stamp = electron / ".talaria-version"
+    if not (executable(platform).exists() and stamp.exists() and stamp.read_text().strip() == f"{ELECTRON}-{name}"):
+        with tempfile.TemporaryDirectory(dir=base) as scratch:
+            archive = Path(scratch) / "electron.zip"
+            try:
+                _download(URL.format(v=ELECTRON, target=name), archive, SHA256[name], opener)
+            except ValueError:
+                return {"ok": False, "error": "bad_checksum"}
+            except OSError as exc:
+                return {"ok": False, "error": "download", "detail": str(exc)[:200]}
+            fresh = Path(scratch) / "electron"
+            with zipfile.ZipFile(archive) as zipped:
+                zipped.extractall(fresh)
+            if platform != "win32":  # zipfile drops the executable bits
+                for path in fresh.rglob("*"):
+                    if path.is_file() and (path.name in ("electron", "Electron", "chrome-sandbox", "chrome_crashpad_handler")
+                                           or path.suffix in (".so", ".dylib") or "MacOS" in path.parts):
+                        path.chmod(0o755)
+            shutil.rmtree(electron, ignore_errors=True)
+            shutil.move(str(fresh), str(electron))
+            stamp.write_text(f"{ELECTRON}-{name}")
+    app = base / "app"
+    shutil.rmtree(app, ignore_errors=True)
+    shutil.copytree(SOURCE, app, ignore=shutil.ignore_patterns("node_modules", "test", "*.test.js"))
+    config = base / "companion.json"
+    current: dict[str, Any] = {}
+    try:
+        current = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    current["hermes"] = hermes or current.get("hermes") or shutil.which("hermes") or "hermes"
+    config.write_text(json.dumps(current, indent=1), encoding="utf-8")
+    if platform != "darwin":
+        autostart(platform, run=run)
+    if start:
+        launch(platform, popen=popen)
+    return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base)}
+
+
+def remove(platform: str = sys.platform, run: Callable[..., Any] = subprocess.run) -> None:
+    autostart(platform, enable=False, run=run)
+    shutil.rmtree(home(platform), ignore_errors=True)

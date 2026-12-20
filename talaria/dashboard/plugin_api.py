@@ -1,4 +1,4 @@
-"""The link between the Talaria page in Hermes Desktop and the Talaria Live app on this Mac.
+"""The link between the Talaria page in Hermes Desktop and the Talaria Live app on this computer.
 
 The app listens on a local socket that only this Mac user can open. These routes (behind Hermes's own sign-in)
 pass it the page's buttons, and pass its state back. Nothing is stored and nothing leaves the Mac.
@@ -16,7 +16,21 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 
-SOCKET = Path.home() / "Library" / "Application Support" / "Talaria" / "link" / "control.sock"
+HERE = Path(__file__).resolve().parent.parent
+
+
+def _load(name: str) -> Any:
+    """A module of the plugin, by its path: Hermes loads this file on its own, without its package."""
+    import importlib.util  # noqa: PLC0415
+
+    spec = importlib.util.spec_from_file_location(f"talaria_{name}", HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+link = _load("link")
+companion = _load("companion_setup")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
                       "history", "conversation", "forget", "install"})
@@ -24,6 +38,8 @@ LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 
 
 def installed() -> Optional[Path]:
+    if sys.platform != "darwin":
+        return companion.executable() if companion.installed() else None
     return next((path for path in APPS if path.exists()), None)
 
 
@@ -33,7 +49,8 @@ INSTALL: dict[str, Any] = {"task": None, "error": ""}   # the app being built fr
 def closed_state() -> dict[str, Any]:
     """What the page shows while the app is not running."""
     task = INSTALL["task"]
-    return {"running": False, "supported": sys.platform == "darwin", "installed": installed() is not None,
+    supported = sys.platform == "darwin" or companion.target() is not None
+    return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "mode": "idle", "phase": "idle", "items": []}
 
@@ -55,8 +72,13 @@ def _build() -> None:
     itself rather than importing the plugin's commands."""
     import shutil  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
-    script = Path(__file__).resolve().parent.parent / "app" / "build.sh"
-    if sys.platform != "darwin" or not script.exists():
+    if sys.platform != "darwin":
+        done = companion.install(shutil.which("hermes") or "")
+        if not done.get("ok"):
+            INSTALL["error"] = str(done.get("error") or "install failed")
+        return
+    script = HERE / "app" / "build.sh"
+    if not script.exists():
         INSTALL["error"] = "unsupported"
         return
     try:
@@ -76,8 +98,8 @@ async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[st
     """One command, one answer; None when the app is not running."""
     writer = None
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(SOCKET), limit=LIMIT), timeout)
-        writer.write(json.dumps(request).encode() + b"\n")
+        reader, writer, extra = await link.connect(timeout)
+        writer.write(json.dumps({**request, **extra}).encode() + b"\n")
         await writer.drain()
         line = await asyncio.wait_for(reader.readline(), timeout)
         return json.loads(line) if line else None
@@ -93,9 +115,12 @@ async def launch() -> bool:
     app = installed()
     if app is None:
         return False
-    process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app))
-    await process.wait()
-    for _ in range(40):
+    if sys.platform == "darwin":
+        process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app))
+        await process.wait()
+    else:
+        companion.launch()
+    for _ in range(60):
         if await ask({"cmd": "state"}, timeout=1.0):
             return True
         await asyncio.sleep(0.25)
@@ -158,8 +183,8 @@ async def _feed(socket: WebSocket) -> None:
     while True:
         writer = None
         try:
-            reader, writer = await asyncio.open_unix_connection(str(SOCKET), limit=LIMIT)
-            writer.write(b'{"cmd":"watch"}\n')
+            reader, writer, extra = await link.connect(4.0)
+            writer.write(json.dumps({"cmd": "watch", **extra}).encode() + b"\n")
             await writer.drain()
             while line := await reader.readline():
                 closed_sent = False

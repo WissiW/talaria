@@ -6,6 +6,7 @@ the two toolsets it drives, and lists the rest as suggestions you apply yourself
 from __future__ import annotations
 
 import json
+import time
 import re
 import shutil
 import subprocess
@@ -94,12 +95,15 @@ def setup_cli(subparser: Any) -> None:
     pick.add_argument("--journal", default="", choices=["", "on", "one", "off"],
                       help="Écrire les sessions dans Hermes : une discussion par session (on), toutes dans une seule (one)")
     pick.add_argument("--color", default="", help="#rrggbb, ou theme pour la couleur du thème")
-    sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
+    think = sub.add_parser("brain", help="Le cerveau de Talaria Live pour l'app (lignes JSON sur l'entrée et la sortie)")
+    think.add_argument("--drive", action="store_true", help="Le cerveau agit lui-même à l'écran (Windows, Linux)")
+    look = sub.add_parser("screen", help="Ce que Talaria voit à l'écran sous Windows et Linux, et un essai de gestes (JSON)")
+    look.add_argument("--do", default="", help='Gestes à faire avant de regarder, ex. \'[{"name":"open_app","args":{"name":"Notes"}}]\'')
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
     journal.add_argument("session", help="Identifiant de la session dans l'app")
     close = sub.add_parser("rtc-close", help="Termine une session GPT-Live ouverte sur les crédits Nous")
     close.add_argument("release_id")
-    app = sub.add_parser("app", help="Compile et installe l'app Mac Talaria Live")
+    app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : la compile ; Windows, Linux : l'app compagnon)")
     app.add_argument("--dest", default=str(Path.home() / "Applications"), help="Dossier d'installation")
     app.add_argument("--open", action="store_true", help="Lancer l'app après l'installation")
 
@@ -221,8 +225,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         out("Sources de l'app introuvables dans le plugin.")
         return 2
     if sys.platform != "darwin" and runner is None:
-        out("Talaria Live est une app Mac : lance cette commande sur ton Mac.")
-        return 2
+        return install_companion(open_after=open_after, out=out)
     run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
     hermes = shutil.which("hermes") or sys.argv[0] or ""
     code = run(["/bin/bash", str(script), dest, hermes])
@@ -233,6 +236,60 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     if open_after:
         run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")])
     return 0
+
+
+def install_companion(*, open_after: bool = True, out: Callable[[str], None] = print,
+                      install: Optional[Callable[..., dict[str, Any]]] = None) -> int:
+    """Windows, Linux: the companion app (Electron, pinned and checked), in Talaria's own folder."""
+    from . import companion_setup  # noqa: PLC0415
+
+    out("Installation de Talaria Live (téléchargement d'Electron " + companion_setup.ELECTRON + ", une fois)…")
+    done = (install or companion_setup.install)(shutil.which("hermes") or sys.argv[0] or "", start=open_after)
+    if not done.get("ok"):
+        why = {"unsupported": "ce système ou ce processeur n'est pas pris en charge",
+               "bad_checksum": "le fichier téléchargé ne correspond pas à la version attendue, il a été supprimé",
+               "download": "le téléchargement a échoué (" + str(done.get("detail") or "") + ")",
+               "missing_sources": "les fichiers de l'app manquent dans le plugin"}.get(str(done.get("error")), str(done.get("error")))
+        out("Échec : " + why + ".")
+        return 1
+    out("Talaria Live est installée dans " + str(done.get("home")) + ". Raccourci : Ctrl+Espace.")
+    out("Pour agir à l'écran, Talaria utilise l'outil computer_use de Hermes : hermes computer-use install")
+    return 0
+
+
+def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optional[Callable[..., Any]],
+               out: Callable[[str], None] = print) -> int:
+    """`hermes talaria screen`: the driver's view of the screen, for a check on Windows or Linux."""
+    from .driver import Driver  # noqa: PLC0415
+    from .safety import Policy  # noqa: PLC0415
+
+    if dispatch is None:
+        out(json.dumps({"ok": False, "error": "Hermes ne donne pas accès à ses outils ici."}))
+        return 1
+    from .driver import load_computer_use  # noqa: PLC0415
+
+    if not load_computer_use():
+        out(json.dumps({"ok": False, "error": "L'outil computer_use de Hermes manque : hermes computer-use install"}, ensure_ascii=False))
+        return 1
+    driver = Driver(lambda a: dispatch("computer_use", a), Policy.from_settings(setting), approvals=approvals_mode())
+    started = time.monotonic()
+    first = driver.look()
+    report: dict[str, Any] = {"ok": bool(first.get("elements") or first.get("image")), "app": driver.screen.app,
+                              "size": [driver.screen.width, driver.screen.height], "scale": driver.screen.scale,
+                              "controls": len(driver.screen.controls), "image_bytes": len(first.get("image") or "") * 3 // 4,
+                              "seconds": round(time.monotonic() - started, 2), **({"note": first["note"]} if first.get("note") else {})}
+    if getattr(args, "do", ""):
+        calls = [{"call_id": f"c{i}", **c} for i, c in enumerate(json.loads(args.do))]
+        report["results"] = [r["result"] for r in driver.run(calls, lambda: False)]
+        again = time.monotonic()
+        after = driver.look()
+        report["after"] = {"app": driver.screen.app, "controls": len(driver.screen.controls),
+                           "seconds": round(time.monotonic() - again, 2), **({"note": after["note"]} if after.get("note") else {})}
+        report["elements"] = (after.get("elements") or "").splitlines()[:25]
+    else:
+        report["elements"] = (first.get("elements") or "").splitlines()[:25]
+    out(json.dumps(report, ensure_ascii=False, indent=1))
+    return 0 if report["ok"] else 1
 
 
 def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out: Callable[[str], None] = print,
@@ -258,7 +315,9 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         out(json.dumps(live_rtc.exchange(offer, setting)))
         return 0
     if command == "brain":
-        return brain.serve(setting, stdin=stdin, dispatch=dispatch)
+        return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)))
+    if command == "screen":
+        return screen_cli(args, setting=setting, dispatch=dispatch, out=out)
     if command == "journal":
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
         try:

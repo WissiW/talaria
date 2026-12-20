@@ -1,0 +1,11 @@
+'use strict'
+// The capsule's and the overlay's only way to the app: a few named messages, nothing else.
+const { contextBridge, ipcRenderer } = require('electron')
+
+const IN = new Set(['state', 'voice:start', 'voice:answer', 'voice:close', 'voice:speak', 'voice:note', 'voice:mute', 'overlay'])
+const OUT = new Set(['voice:offer', 'voice:event', 'voice:error', 'voice:closed', 'ui:ask', 'ui:mic', 'ui:stop', 'ui:cancel', 'ui:keyboard', 'ui:hover'])
+
+contextBridge.exposeInMainWorld('talaria', {
+  on: (channel, listener) => { if (IN.has(channel)) ipcRenderer.on(channel, (event, payload) => listener(payload)) },
+  send: (channel, payload) => { if (OUT.has(channel)) ipcRenderer.send(channel, payload) }
+})

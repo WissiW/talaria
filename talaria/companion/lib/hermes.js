@@ -1,0 +1,149 @@
+'use strict'
+// Talaria's part of Hermes, from the companion: the brain process and the few one-shot commands.
+
+const { spawn } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+
+function lastJSON (output) {
+  const lines = String(output || '').split('\n').reverse()
+  for (const line of lines) {
+    const text = line.trim()
+    if (text.startsWith('{')) {
+      try { return JSON.parse(text) } catch (e) {}
+    }
+  }
+  return null
+}
+
+function hidden (hermes = '') {
+  if (process.platform !== 'win32') return {}
+  // A .cmd launcher only runs through the shell; the arguments here are fixed words, never user text.
+  return { windowsHide: true, ...(/\.(cmd|bat)$/i.test(hermes) ? { shell: true } : {}) }
+}
+
+/** `hermes <args>`: its last JSON line, or null. */
+function run (hermes, args, { timeout = 40000, input = null } = {}) {
+  return new Promise(resolve => {
+    let child
+    try {
+      child = spawn(hermes, args, { stdio: ['pipe', 'pipe', 'ignore'], ...hidden(hermes) })
+    } catch (e) { resolve(null); return }
+    let out = ''
+    const timer = setTimeout(() => { try { child.kill() } catch (e) {} }, timeout)
+    child.stdout.on('data', chunk => { out += chunk })
+    child.on('error', () => { clearTimeout(timer); resolve(null) })
+    child.on('close', () => { clearTimeout(timer); resolve(lastJSON(out)) })
+    if (input !== null) child.stdin.end(input)
+    else child.stdin.end()
+  })
+}
+
+/** `hermes talaria brain --drive`, JSON lines both ways. */
+class Brain {
+  constructor (hermes, { onMessage, onExit, log = () => {} }) {
+    this.hermes = hermes
+    this.onMessage = onMessage
+    this.onExit = onExit
+    this.log = log
+    this.child = null
+    this.buffer = ''
+    this.stopping = false
+  }
+
+  running () { return this.child !== null }
+
+  start () {
+    if (this.child) return
+    this.stopping = false
+    let child
+    try {
+      const [file, ...args] = Array.isArray(this.hermes) ? this.hermes : [this.hermes, 'talaria', 'brain', '--drive']
+      const env = Array.isArray(this.hermes) ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env
+      child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env, ...hidden(file) })
+    } catch (e) {
+      this.onExit(String(e.message || e))
+      return
+    }
+    this.child = child
+    let errors = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', chunk => {
+      this.buffer += chunk
+      let end
+      while ((end = this.buffer.indexOf('\n')) >= 0) {
+        const line = this.buffer.slice(0, end).trim()
+        this.buffer = this.buffer.slice(end + 1)
+        if (!line.startsWith('{')) continue
+        try { this.onMessage(JSON.parse(line)) } catch (e) { this.log('brain line: ' + e.message) }
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-2000) })
+    const gone = reason => {
+      if (this.child !== child) return
+      this.child = null
+      this.buffer = ''
+      if (!this.stopping) this.onExit(reason || errors.trim().split('\n').pop() || 'arrêt')
+    }
+    child.on('error', e => gone(String(e.message || e)))
+    child.on('exit', code => gone(code ? `code ${code}` : ''))
+  }
+
+  send (message) {
+    if (!this.child) return false
+    try { this.child.stdin.write(JSON.stringify(message) + '\n'); return true } catch (e) { return false }
+  }
+
+  stop () {
+    if (!this.child) return
+    this.stopping = true
+    this.send({ type: 'quit' })
+    const child = this.child
+    this.child = null
+    setTimeout(() => { try { child.kill() } catch (e) {} }, 1500)
+  }
+}
+
+/** Sessions kept on this computer, the same files as the Mac app (Talaria/history/<id>.json). */
+class History {
+  constructor (folder) { this.folder = folder }
+
+  save (session) {
+    if (!/^\d{1,20}$/.test(session.id)) return
+    fs.mkdirSync(this.folder, { recursive: true })
+    const file = path.join(this.folder, session.id + '.json')
+    fs.writeFileSync(file + '.tmp', JSON.stringify(session), { mode: 0o600 })
+    fs.renameSync(file + '.tmp', file)
+    const names = fs.readdirSync(this.folder).filter(n => /^\d+\.json$/.test(n)).sort()
+    for (const name of names.slice(0, Math.max(0, names.length - 200))) {
+      try { fs.unlinkSync(path.join(this.folder, name)) } catch (e) {}
+    }
+  }
+
+  list () {
+    let names = []
+    try { names = fs.readdirSync(this.folder).filter(n => /^\d+\.json$/.test(n)).sort().reverse() } catch (e) {}
+    return names.slice(0, 200).map(name => {
+      try {
+        const session = JSON.parse(fs.readFileSync(path.join(this.folder, name), 'utf8'))
+        const first = (session.items || []).find(i => i.kind === 'you')
+        return { id: session.id, at: session.at, ended_at: session.ended_at, title: first ? first.text.slice(0, 80) : '',
+          requests: (session.items || []).filter(i => i.kind === 'you').length }
+      } catch (e) { return null }
+    }).filter(Boolean)
+  }
+
+  read (id) {
+    if (!/^\d{1,20}$/.test(String(id))) return null
+    try { return JSON.parse(fs.readFileSync(path.join(this.folder, id + '.json'), 'utf8')) } catch (e) { return null }
+  }
+
+  forget (id) {
+    if (id === 'all') { for (const s of this.list()) this.forget(s.id); return }
+    if (!/^\d{1,20}$/.test(String(id))) return
+    try { fs.unlinkSync(path.join(this.folder, id + '.json')) } catch (e) {}
+  }
+}
+
+module.exports = { Brain, History, run, lastJSON }

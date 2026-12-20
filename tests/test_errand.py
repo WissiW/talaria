@@ -55,9 +55,18 @@ def test_a_busy_app_says_so():
     assert "busy" in go(App(takes=False))["error"]
 
 
-def test_not_a_mac():
-    out = json.loads(run_errand("x", interrupted=lambda: False, platform="linux"))
-    assert "macOS" in out["error"]
+def test_an_unknown_system():
+    out = json.loads(run_errand("x", interrupted=lambda: False, platform="sunos5", ask=lambda r: None,
+                                wake=lambda a, s: False))
+    assert "computer_use" in out["error"]
+
+
+def test_linux_and_windows_use_the_companion():
+    for system in ("linux", "win32"):
+        app = App()
+        out = json.loads(run_errand("Move the call", interrupted=lambda: False, ask=app.ask, sleep=lambda s: None,
+                                    platform=system, wake=lambda a, s: False))
+        assert out["ok"] is True
 
 
 def test_empty_task():

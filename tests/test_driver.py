@@ -187,7 +187,7 @@ def test_windows_apps_come_from_the_start_menu():
 
 def test_the_rules_speak_of_the_computer_off_the_mac():
     text = b.instructions(platform="linux")
-    assert "the computer" in text and "user's Mac" not in text and "Calculator" in text
+    assert "the computer" in text and "user's Mac" not in text
     assert "user's Mac" in b.instructions(platform="darwin")
 
 

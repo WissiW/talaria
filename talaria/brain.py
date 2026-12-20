@@ -62,21 +62,21 @@ fresh list (numbers change with each list).
 
 Be fast like a colleague who knows the Mac:
 - Target listed controls by `element` number AND their `label`, always both: the Mac checks one against the other.
-- Only when the user gives a calculation to do: open_app Calculette, press_keys "escape", then ONE type_text with the whole expression in digits, \
-e.g. "9*5*10*32=". Never click its keys one by one. Convert spoken numbers carefully (« trente-deux » is 32).
+- Text, numbers or an expression to enter: ONE type_text with all of it, never key by key nor button by button. \
+Convert spoken numbers carefully (« trente-deux » is 32).
 - Every turn costs the user seconds: send ALL the steps you can foresee in ONE turn, in order. After open_app, go on \
 in the same turn with the controls that app always has, targeted by `label` alone (the Mac waits for each to appear and \
-finds it by name; symbols and their names both work): open_app Notes, click label "Nouvelle note", type_text; \
-open_app Réglages Système, click label "Wi-Fi". Only a name you are sure that app shows, in the user's language: \
-when unsure, end the plan at open_app and look. \
+finds it by name; symbols and their names both work): open_app <app>, click label "<a control it always shows>", \
+type_text. Only a name you are sure that app shows, in the user's language (or one given with the request, from \
+the app open behind): when unsure, end the plan at open_app and look. \
 Look again only when the next step depends on what appears (a search result, a list you cannot know). \
 Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
 - To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say, \
 unless you truly need to read the screen after them (a result, a number, a list to choose from). If every step \
 succeeds the sentence is said at once and no new screenshot is taken; if one fails you get the screen and go on. \
-Example, « ouvre Notes et écris acheter du pain »: act steps=[open_app Notes, click label "Nouvelle note", type_text \
-"acheter du pain"], say="C'est noté dans une nouvelle note." A single action that completes the request: `act` \
-with that one step and `say` too.
+Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
+one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
+that one step and `say` too.
 - x,y only for things without a name.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
@@ -125,7 +125,6 @@ def for_platform(text: str, platform: str = sys.platform) -> str:
     """The rules speak of the Mac; on Windows and Linux the same rules speak of the computer."""
     if platform == "darwin":
         return text
-    text = text.replace("open_app Calculette", "open_app Calculator").replace("Calculette", "Calculator")
     text = text.replace("a Mac app", "an app").replace("knows the Mac", "knows the computer")
     text = re.sub(r"\bthe Mac\b", "the computer", text)
     text = re.sub(r"\bThe Mac\b", "The computer", text)

@@ -90,7 +90,9 @@ color that sets the mood) and ends with frame() so the subject fills the picture
 rouge », « ajoute des étoiles ») is ONE more call on the objects already there. Name every object you make \
 clearly (« Saturne », « Anneaux », « Océan »), and parent its parts (rings…) to it. Stars: stars(), never \
 hundreds of objects. A turn on itself: spin(the object). Other motion: keyframes, then play(). \
-Never more than 2 calls for one request; when a call fails, fix that line and send again. Once the call has \
+Each blender call carries `say`, the sentence for the user: it is said as soon as the code runs without \
+error, so never add that you did not check. Never more than 2 calls for one request; when a call fails, fix that line \
+and send again. Once the call has \
 succeeded, finish at once: do not inspect, tidy or rebuild what was not asked. \
 Say in one short sentence what now stands in the scene.
 Do what was asked, nothing more:
@@ -287,6 +289,9 @@ class Brain:
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
+        if "blender" in self.local and "blender" in text.lower():
+            from . import blender  # noqa: PLC0415 - opens it now, while the model writes the scene
+            threading.Thread(target=blender.ensure_open, daemon=True).start()
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
             if rest:
@@ -334,8 +339,15 @@ class Brain:
                                         for c in originals]})
             local = [c for c in wire_calls if c["name"] in self.local]
             wire_calls = [c for c in wire_calls if c["name"] not in self.local and c["name"] not in self.inner]
+            local_ok = bool(local)
+            local_say = " ".join(str(c["args"].get("say") or "").strip() for c in local
+                                 if c["name"] == "blender" and isinstance(c.get("args"), dict)).strip()
             for c in local:
                 content = self._hermes(c)
+                try:
+                    local_ok = local_ok and c["name"] == "blender" and json.loads(content).get("ok") is True
+                except (ValueError, AttributeError):
+                    local_ok = False
                 args = c.get("args") if isinstance(c.get("args"), dict) else {}
                 about = args.get("query") or args.get("url") or ""
                 send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
@@ -344,6 +356,12 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
+                sentence = closing or local_say
+                if sentence and local_ok and not self.more.get(task_id):
+                    # Blender ran it without error: say the sentence sent with it, no second trip to the model
+                    self._remember(text, sentence)
+                    send({"type": "done", "id": task_id, "text": sentence})
+                    return
                 continue
             # quick: the app may skip its screenshot when all goes well, the model will not look at it
             quick = {"quick": True} if finish is not None and not _wrote(wire_calls) else {}

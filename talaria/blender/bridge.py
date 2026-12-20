@@ -159,29 +159,31 @@ def stars(count=600, brightness=4.0, radius=60, name="Étoiles"):
     old = bpy.data.objects.get(name)
     if old:
         bpy.data.objects.remove(old)
-    mesh = bpy.data.meshes.new(name)
+    import math
+    # One small icosphere, copied at every star in a single mesh build (bmesh ops per star slow down as it grows).
     bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0)
+    shape = [tuple(v.co) for v in bm.verts]
+    faces = [tuple(v.index for v in f.verts) for f in bm.faces]
+    bm.free()
     rng = random.Random(7)
+    verts, polys = [], []
     for _ in range(int(count)):
-        import math
         theta, z = rng.uniform(0.15 * math.pi, 0.85 * math.pi), rng.uniform(0.02, 1.0)  # behind the subject
         r = math.sqrt(1 - z * z)
         size = radius * rng.choice((0.0007, 0.001, 0.0014, 0.0022))
-        center = (radius * r * math.cos(theta), radius * r * math.sin(theta), radius * z * 0.7)
-        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=size,
-                                   matrix=__import_matrix(center))
-    bm.to_mesh(mesh)
-    bm.free()
+        cx, cy, cz = radius * r * math.cos(theta), radius * r * math.sin(theta), radius * z * 0.7
+        base = len(verts)
+        verts.extend((cx + x * size, cy + y * size, cz + w * size) for x, y, w in shape)
+        polys.extend(tuple(base + i for i in f) for f in faces)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], polys)
+    mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     obj.visible_shadow = False  # light, not matter: no dark spots on the planet
     bpy.context.scene.collection.objects.link(obj)
     obj.data.materials.append(material(name, (0.85, 0.9, 1.0), emission=brightness))
     return obj
-
-
-def __import_matrix(center):
-    from mathutils import Matrix
-    return Matrix.Translation(center)
 
 
 def spin(obj, turns=1.0, seconds=8, axis="Z"):
@@ -275,11 +277,16 @@ def start():
     server.listen(4)
     token = secrets.token_hex(16)
     path = FOLDER / "link.json"
-    path.write_text(json.dumps({"port": server.getsockname()[1], "token": token, "pid": os.getpid()}))
-    os.chmod(path, 0o600)
+    link = {"port": server.getsockname()[1], "token": token, "pid": os.getpid()}
+
+    def write(ready):
+        path.write_text(json.dumps({**link, "ready": ready}))
+        os.chmod(path, 0o600)
+
+    write(False)
     threading.Thread(target=serve, args=(server, token), daemon=True).start()
     bpy.app.timers.register(run_pending, persistent=True)
-    bpy.app.timers.register(lambda: frame_view() or None, first_interval=0.5)
+    bpy.app.timers.register(lambda: frame_view() or write(True) or None, first_interval=0.2)
     bpy.context.scene.frame_set(1)
 
 

@@ -31,8 +31,10 @@ SCHEMA = {"type": "function", "function": {
                    "Each answer ends with what the scene now holds. "
                    "What the code prints comes back; an error comes back with its line.",
     "parameters": {"type": "object", "properties": {
-        "code": {"type": "string", "description": "Python run in Blender's open scene."}},
-        "required": ["code"]}}}
+        "code": {"type": "string", "description": "Python run in Blender's open scene."},
+        "say": {"type": "string", "description": "One short sentence for the user, in their language, on what now "
+                                                 "stands in the scene: said as soon as the code runs without error."}},
+        "required": ["code", "say"]}}}
 
 
 def find() -> Optional[str]:
@@ -69,10 +71,11 @@ def refusal(code: str) -> str:
 
 
 def _link() -> dict[str, Any]:
+    """The open Blender's link, once its window and 3D view are ready; {} otherwise."""
     try:
         link = json.loads((FOLDER / "link.json").read_text())
         os.kill(int(link["pid"]), 0)
-        return link
+        return link if link.get("ready") else {}
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 
@@ -87,7 +90,15 @@ def _stage_file(program: str) -> Path:
     return path
 
 
+_opening = __import__("threading").Lock()
+
+
 def ensure_open(timeout: float = 40) -> dict[str, Any]:
+    with _opening:
+        return _ensure_open(timeout)
+
+
+def _ensure_open(timeout: float) -> dict[str, Any]:
     if (link := _link()):
         return link
     program = find()
@@ -101,9 +112,8 @@ def ensure_open(timeout: float = 40) -> dict[str, Any]:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if (link := _link()):
-            time.sleep(1.2)  # the window and its 3D view settle
             return link
-        time.sleep(0.25)
+        time.sleep(0.05)
     return {}
 
 

@@ -41,6 +41,7 @@ MAX_STEPS = 30
 USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
 MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
+REQUEST_RULES = "\n\nFor this request:"  # what follows in the system prompt changes per request: kept out of the cache
 MAX_TOKENS = 2500  # a Blender scene is a page of code; screen actions stay far below
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
@@ -315,7 +316,7 @@ class Brain:
                     turn[-1]["content"].insert(0, {"type": "text", "text": said_now})
             system = self.system
             if (extra := app_rules(f"{text} {context}")):
-                system = {**self.system, "content": self.system["content"] + "\n\nFor this request:" + extra}
+                system = {**self.system, "content": self.system["content"] + REQUEST_RULES + extra}
             messages = [system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send)
@@ -513,12 +514,29 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal.
     `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
     without."""
-    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True}
+    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True,
+                             "cache": True}
 
     def extra() -> dict[str, Any]:
         return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
 
+    def cached(messages: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+        """Claude: the fixed rules (~5-7k tokens, the same every turn) marked for its prompt cache, read again at a tenth
+        of the time; the rules of this request after the marker. Other models cache on their own or not at all."""
+        first = messages[0] if messages else {}
+        if not state["cache"] or "claude" not in name.lower() or first.get("role") != "system" \
+                or not isinstance(first.get("content"), str):
+            return messages
+        fixed, mark, rest = first["content"].partition(REQUEST_RULES)
+        parts = [{"type": "text", "text": fixed, "cache_control": {"type": "ephemeral"}}]
+        if mark:
+            parts.append({"type": "text", "text": mark + rest})
+        return [{**first, "content": parts}, *messages[1:]]
+
     def create(made: Any, name: str, **kwargs: Any) -> Any:
+        plain = kwargs.get("messages")
+        if plain is not None:
+            kwargs["messages"] = cached(plain, name)
         if state["parallel"] and kwargs.get("tools"):
             kwargs["parallel_tool_calls"] = True  # several actions in one reply: each turn saved is 1.5 to 2.5 s
         try:
@@ -526,6 +544,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             text = str(exc).lower()
+            if status == 400 and "cache" in text and state["cache"] and kwargs.get("messages") is not plain:
+                state["cache"] = False  # this route refuses the marker: never send it again
+                kwargs["messages"] = plain
+                return create(made, name, **kwargs)
             if status == 400 and "parallel" in text and state["parallel"]:
                 state["parallel"] = False  # this provider refuses it: never send it again
                 kwargs.pop("parallel_tool_calls", None)

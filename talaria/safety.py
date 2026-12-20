@@ -171,9 +171,10 @@ class Policy:
 
     # ── decisions ───────────────────────────────────────────────────────────
     def check_computer_use(self, args: dict[str, Any], *, target_app: Optional[str] = None,
-                           label_for: Any = None) -> Verdict:
+                           label_for: Any = None, labels_at: Any = None) -> Verdict:
         """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands);
-        ``label_for(index)`` returns that capture's label for an element index, or None."""
+        ``label_for(index)`` returns that capture's label for an element index, or None;
+        ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there."""
         action = str(args.get("action") or "").strip().lower()
         named_app = args.get("app") if isinstance(args.get("app"), str) else None
         if named_app and self.app_blocked(named_app):
@@ -198,6 +199,15 @@ class Policy:
             if (word := self.confirm_word_in(label)) is not None:
                 return ("approve", f"Talaria: “{label}” looks like a send, payment or deletion "
                                    f"(matched “{word}”). Confirm before it runs.")
+        if action in CLICK_ACTIONS and args.get("element") is None and args.get("coordinate") is not None:
+            under = labels_at(args["coordinate"]) if callable(labels_at) else None
+            if under is None:
+                return ("approve", "Talaria: this click is given by position and nothing known is under it, so it "
+                                   "could be a send, payment or deletion. Confirm before it runs, or click by element.")
+            for label in under:
+                if (word := self.confirm_word_in(label)) is not None:
+                    return ("approve", f"Talaria: the click lands on “{label}”, which looks like a send, payment or "
+                                       f"deletion (matched “{word}”). Confirm before it runs.")
         if action == "key":
             combo = "+".join(sorted(p.strip().lower() for p in str(args.get("keys") or "").split("+") if p.strip()))
             if combo in {"+".join(sorted(c.split("+"))) for c in CONFIRM_KEYS}:

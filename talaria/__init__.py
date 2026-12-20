@@ -147,7 +147,7 @@ class Talaria:
         state = self.tracker.get(key)
         if tool_name == "computer_use":
             verdict = self.policy().check_computer_use(
-                args, target_app=state.screen.app or None, label_for=state.screen.labels.get)
+                args, target_app=state.screen.app or None, label_for=state.screen.labels.get, labels_at=state.screen.labels_at)
         else:
             verdict = self.policy().check_browser(tool_name, args)
         if verdict is None:
@@ -167,6 +167,9 @@ class Talaria:
                 what = state.screen.labels.get(int(args.get("element")))
             except (TypeError, ValueError):
                 what = None
+        if what is None and args.get("coordinate") is not None:
+            under = state.screen.labels_at(args["coordinate"])
+            what = under[0] if under else "point-" + "-".join(str(v) for v in args["coordinate"])
         raw = f"{state.screen.app or 'app'}:{what or args.get('action') or 'action'}"
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower())
         return "talaria:" + slug.strip("-")[:60]

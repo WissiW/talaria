@@ -14,6 +14,8 @@ from typing import Any, Optional
 _HEADER_RE = re.compile(
     r"^capture mode=\S+ \d+x\d+(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) \S+ (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+_BOX_RE = re.compile(r"@ [\[(]\s*(-?[\d.]+),\s*(-?[\d.]+),\s*([\d.]+),\s*([\d.]+)\s*[\])]")
+_SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
 _MAX_SESSIONS = 64
 
 
@@ -22,6 +24,23 @@ class ScreenState:
     app: str = ""
     labels: dict[int, str] = field(default_factory=dict)
     device: str = ""   # computer_use `device` of the capture ("user" = the Mac the Desktop app runs on)
+    boxes: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)  # x, y, width, height
+    scale: float = 1.0  # screenshot position x scale ≈ element coordinate (HiDPI)
+
+    def labels_at(self, point: Any) -> Optional[list[str]]:
+        """Labels of the elements under a clicked point, smallest first; None when nothing known is there.
+        The point may be in screenshot or element coordinates, so both readings are tried."""
+        try:
+            x, y = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None
+        found = []
+        for factor in {1.0, self.scale}:
+            px, py = x * factor, y * factor
+            for index, (bx, by, bw, bh) in self.boxes.items():
+                if bw > 0 and bh > 0 and bx <= px <= bx + bw and by <= py <= by + bh:
+                    found.append((bw * bh, self.labels.get(index, "")))
+        return [label for _, label in sorted(found)] if found else None
 
 
 @dataclass
@@ -49,11 +68,19 @@ def parse_capture(result: Any) -> Optional[ScreenState]:
     if not isinstance(payload, dict):
         return None
     if isinstance(payload.get("elements"), list):
-        labels: dict[int, str] = {}
+        state = ScreenState(app=str(payload.get("app") or ""))
         for element in payload["elements"]:
             if isinstance(element, dict) and isinstance(element.get("index"), int):
-                labels[element["index"]] = str(element.get("label") or "")
-        return ScreenState(app=str(payload.get("app") or ""), labels=labels)
+                state.labels[element["index"]] = str(element.get("label") or "")
+                box = element.get("bounds")
+                if isinstance(box, list) and len(box) == 4:
+                    try:
+                        state.boxes[element["index"]] = tuple(float(v) for v in box)  # type: ignore[assignment]
+                    except (TypeError, ValueError):
+                        pass
+        if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
+            state.scale = float(payload["bounds_scale"])
+        return state
     if isinstance(payload.get("summary"), str):
         return _parse_summary(payload["summary"])
     return None
@@ -71,6 +98,10 @@ def _parse_summary(text: str) -> Optional[ScreenState]:
             except (ValueError, SyntaxError):
                 label = element.group("label")[1:-1]
             state.labels[int(element.group("index"))] = str(label)
+            if (box := _BOX_RE.search(line[element.end():])) is not None:
+                state.boxes[int(element.group("index"))] = tuple(float(v) for v in box.groups())  # type: ignore[assignment]
+        elif state is not None and (scale := _SCALE_RE.search(line)) is not None:
+            state.scale = float(scale.group("scale"))
     return state
 
 

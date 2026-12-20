@@ -75,7 +75,29 @@ def test_extra_domains_add_to_the_list_and_an_empty_setting_keeps_it():
     assert set(DEFAULT_BLOCKED_DOMAINS) < set(policy.blocked_domains)
 
 
-@pytest.mark.xfail(strict=True, reason="known gap: a click by coordinates carries no label, so it is not asked")
 def test_click_by_coordinates_on_a_send_button():
-    verdict = POLICY.check_computer_use({"action": "click", "coordinate": [10, 10]}, label_for={1: "Envoyer"}.get)
-    assert verdict is not None
+    from talaria.tracker import ScreenState
+    screen = ScreenState(labels={1: "Envoyer", 2: "Fenêtre"}, boxes={1: (0, 0, 20, 20), 2: (0, 0, 500, 500)})
+    verdict = POLICY.check_computer_use({"action": "click", "coordinate": [10, 10]},
+                                        label_for=screen.labels.get, labels_at=screen.labels_at)
+    assert verdict is not None and verdict[0] == "approve" and "Envoyer" in verdict[1]
+
+
+def test_click_by_coordinates_elsewhere_runs():
+    from talaria.tracker import ScreenState
+    screen = ScreenState(labels={1: "Envoyer", 2: "Fenêtre"}, boxes={1: (0, 0, 20, 20), 2: (0, 0, 500, 500)})
+    assert POLICY.check_computer_use({"action": "click", "coordinate": [300, 300]}, labels_at=screen.labels_at) is None
+
+
+def test_click_by_coordinates_on_nothing_known_is_asked():
+    verdict = POLICY.check_computer_use({"action": "click", "coordinate": [10, 10]}, labels_at=lambda p: None)
+    assert verdict is not None and verdict[0] == "approve"
+
+
+def test_capture_keeps_where_each_element_is():
+    from talaria.tracker import parse_capture
+    text = ("capture mode=som 1440x900 app=Mail\n"
+            "  #1 AXButton 'Envoyer' @ (100, 50, 40, 20)\n"
+            "  #2 AXButton 'Annuler' @ bounds-unknown (click by element index)\n")
+    screen = parse_capture(text)
+    assert screen.boxes == {1: (100.0, 50.0, 40.0, 20.0)} and screen.labels_at([110, 60]) == ["Envoyer"]

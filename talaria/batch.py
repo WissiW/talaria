@@ -130,7 +130,7 @@ def run_batch(
         if device and "device" not in step:
             step["device"] = device
         current = screen()
-        verdict = policy.check_computer_use(step, target_app=current.app or None, label_for=current.labels.get)
+        verdict = policy.check_computer_use(step, target_app=current.app or None, label_for=current.labels.get, labels_at=current.labels_at)
         if verdict is not None and (verdict[0] == "block" or not hooks_active):
             kind, message = verdict
             reports.append({"step": i, "action": step["action"], "ok": False, "refused": kind, "error": message})

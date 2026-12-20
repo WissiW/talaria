@@ -36,7 +36,21 @@ def turns(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             entry["steps"].append(text if item.get("ok", True) else f"{text} (échec)")
         elif kind == "error":
             entry["said"].append(f"⚠ {text}")
-    return [out[k] for k in sorted(out)]
+    folded: list[dict[str, Any]] = []
+    waiting: Optional[dict[str, Any]] = None
+    for key in sorted(out):
+        entry = out[key]
+        if waiting is not None:
+            entry["you"] = waiting["you"] + entry["you"]
+            entry["at"] = waiting["at"]
+            waiting = None
+        if entry["you"] and not entry["said"] and not entry["steps"]:
+            waiting = entry
+            continue
+        folded.append(entry)
+    if waiting is not None:
+        folded.append(waiting)
+    return folded
 
 
 def answer_text(turn: dict[str, Any]) -> str:

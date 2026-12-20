@@ -95,3 +95,13 @@ def test_choosing_one_conversation_keeps_the_journal_on():
     assert out["journal"] is True and out["journal_one"] is True
     out = commands.choose(lambda k, d: saved.get(k, d), saved.__setitem__, journal="off")
     assert out["journal"] is False and saved["journal_one"] is True   # kept for when it comes back on
+
+
+def test_words_left_unanswered_join_the_next_request():
+    out = turns([
+        {"turn": 1, "kind": "you", "text": "Hey", "at": 1},
+        {"turn": 2, "kind": "you", "text": "Ouvre Calendrier", "at": 2},
+        {"turn": 3, "kind": "you", "text": "There", "at": 3},
+        {"turn": 3, "kind": "talaria", "text": "C'est affiché."},
+    ])
+    assert len(out) == 1 and out[0]["you"] == ["Hey", "Ouvre Calendrier", "There"] and out[0]["turn"] == 3 and out[0]["at"] == 1

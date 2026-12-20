@@ -39,15 +39,32 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "payer", "paiement", "pay", "payment", "régler",
     "virement", "transfer", "transférer",
     "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
-    "supprimer", "delete", "effacer", "erase", "corbeille", "trash",
+    "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
     "publier", "publish", "post",
 )
 
-# Key combos that send or delete in common Mac apps.
+# Key combos that send or delete, on the Mac and in the Windows and Linux apps (Outlook: Alt+S sends, Ctrl+D
+# deletes; Shift+Delete deletes for good). Compared after canon_keys(), so "control-enter" is "ctrl+return".
 CONFIRM_KEYS: frozenset[str] = frozenset({
-    "cmd+return", "cmd+enter", "cmd+shift+d", "ctrl+return", "ctrl+enter",
-    "cmd+delete", "cmd+backspace", "cmd+option+delete", "cmd+alt+backspace",
+    "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
+    "ctrl+delete", "alt+ctrl+delete", "shift+delete", "ctrl+d", "alt+s", "ctrl+shift+d",
 })
+
+_KEY_ALIASES = {"control": "ctrl", "command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "option": "alt",
+                "opt": "alt", "enter": "return", "del": "delete", "esc": "escape"}
+
+
+_MODIFIERS = frozenset({"cmd", "ctrl", "alt", "shift", "fn"})
+
+
+def canon_keys(keys: str) -> str:
+    """One spelling for a shortcut: "Control-Enter", "ctrl+return" and "return+ctrl" are all "ctrl+return"."""
+    parts = [p for p in re.split(r"\s*[+-]\s*|\s+", str(keys or "").strip().lower()) if p]
+    parts = [_KEY_ALIASES.get(p, p) for p in parts]
+    if not parts:
+        return ""
+    mods = sorted({p for p in parts if p in _MODIFIERS})
+    return "+".join(mods + [p for p in parts if p not in _MODIFIERS])
 
 INPUT_ACTIONS: frozenset[str] = frozenset({
     "click", "double_click", "right_click", "middle_click", "drag", "scroll", "type", "key", "set_value",
@@ -55,8 +72,10 @@ INPUT_ACTIONS: frozenset[str] = frozenset({
 CLICK_ACTIONS: frozenset[str] = frozenset({"click", "double_click", "right_click", "middle_click"})
 
 _HOST_RE = re.compile(r"(?<![A-Za-z0-9@.-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})(?![A-Za-z0-9-])")
-_DIGIT_RUN_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
-_IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b")
+_SEP = "[ .\\-\u00a0\u202f]"  # space, dot, hyphen, no-break spaces
+_DIGIT_RUN_RE = re.compile(rf"(?<!\d)(?:\d{_SEP}?){{12,18}}\d(?!\d)")
+_IBAN_RE = re.compile(rf"\b[A-Z]{{2}}\d{{2}}(?:{_SEP}?[A-Z0-9]){{11,30}}")
+_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]*@")
 
 
 def _fold(text: str) -> str:
@@ -77,7 +96,7 @@ def _luhn_ok(digits: str) -> bool:
 
 
 def _iban_ok(candidate: str) -> bool:
-    raw = candidate.replace(" ", "").upper()
+    raw = re.sub(r"[^A-Za-z0-9]", "", candidate).upper()
     if not 15 <= len(raw) <= 34:
         return False
     rearranged = raw[4:] + raw[:4]
@@ -97,14 +116,17 @@ def contains_payment_secret(text: str) -> Optional[str]:
         if 13 <= len(digits) <= 19 and _luhn_ok(digits):
             return "card"
     for match in _IBAN_RE.finditer(text.upper()):
-        if _iban_ok(match.group(0)):
+        # The pattern may run on into the next word ("FR76… MERCI"): every length from the country code is tried.
+        raw = re.sub(r"[^A-Z0-9]", "", match.group(0))
+        if any(_iban_ok(raw[:n]) for n in range(min(len(raw), 34), 14, -1)):
             return "iban"
     return None
 
 
 def hosts_in(text: str) -> list[str]:
     """Every host-like token in free text or code (URLs, bare domains)."""
-    return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(text or "")]
+    # "https://user@paypal.com/" is paypal.com: the user part of an address is dropped (an e-mail stays an e-mail).
+    return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(_USERINFO_RE.sub(r"\1", text or ""))]
 
 
 def _match_word(label: str, word: str) -> bool:
@@ -143,9 +165,22 @@ class Policy:
     def app_blocked(self, app: Optional[str]) -> bool:
         if not app:
             return False
-        folded = _fold(app)
-        # Exact name or bundle ID, or a versioned name such as "1Password 8".
-        return folded in self._apps_folded or any(folded.startswith(a + " ") for a in self._apps_folded)
+        folded = re.sub(r"\.(exe|app|desktop|lnk)$", "", _fold(app).strip())
+        if not folded:
+            return False
+        squeeze = lambda text: "".join(ch for ch in text if ch.isalnum())  # noqa: E731
+        short = squeeze(folded)
+        for blocked in self._apps_folded:
+            # Exact name or bundle ID, a versioned name ("1Password 8"), the start of a name that an app search
+            # would complete ("1Pass", "bitwarde"), or an ID that carries the name ("AgileBits.1Password").
+            if folded == blocked or folded.startswith(blocked + " "):
+                return True
+            name = squeeze(blocked)
+            if len(short) >= 3 and name.startswith(short):
+                return True
+            if len(name) >= 6 and "." not in blocked and name in short:
+                return True
+        return False
 
     def host_blocked(self, host: str) -> Optional[str]:
         host = host.lower().rstrip(".")
@@ -209,8 +244,7 @@ class Policy:
                     return ("approve", f"Talaria: the click lands on “{label}”, which looks like a send, payment or "
                                        f"deletion (matched “{word}”). Confirm before it runs.")
         if action == "key":
-            combo = "+".join(sorted(p.strip().lower() for p in str(args.get("keys") or "").split("+") if p.strip()))
-            if combo in {"+".join(sorted(c.split("+"))) for c in CONFIRM_KEYS}:
+            if canon_keys(str(args.get("keys") or "")) in {canon_keys(c) for c in CONFIRM_KEYS}:
                 return ("approve", f"Talaria: the shortcut {args.get('keys')} usually sends or deletes. "
                                    "Confirm before it runs.")
         return None

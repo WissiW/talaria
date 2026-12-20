@@ -148,6 +148,21 @@ enum SelfTest {
         let id = new.first?["id"] as? String ?? ""
         let kept = (DispatchQueue.main.sync { History.read(id) }?["items"] as? [[String: Any]])?.count ?? 0
         check("Conversation gardée et relue", new.count == 1 && new.first?["asks"] as? Int == 2 && kept == 7, "\(new.first?["title"] as? String ?? "rien"), \(kept) éléments")
+        let guardian = SafetyGuard()
+        check("Garde-fous : app protégée sous tout nom",
+              guardian.protects(["1Pass"]) && guardian.protects(["Bitwarden.app"]) && guardian.protects(["AgileBits.1Password"])
+                  && !guardian.protects(["Notes"]) && !guardian.protects(["Calendrier"]) && !guardian.protects(["Safari"]),
+              "1Pass, Bitwarden.app, AgileBits.1Password / Notes, Calendrier, Safari")
+        check("Garde-fous : banque derrière un identifiant, IBAN suivi d'un mot",
+              guardian.blockedDomain(in: "https://user@paypal.com/") == "paypal.com"
+                  && guardian.blockedDomain(in: "écris à service@paypal.com") == nil
+                  && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
+                  && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
+              "paypal.com, FR76… merci, 4111.1111…")
+        check("Garde-fous : un clic « dans » Envoyer est confirmé",
+              { if case .confirm = guardian.check(tool: "type_text", args: ["label": "Envoyer", "text": "x"], at: nil) { return true }; return false }()
+                  && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),
+              "type_text sur Envoyer, Control-Enter")
         check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
         set { _ in History.forget(id) }
         check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)

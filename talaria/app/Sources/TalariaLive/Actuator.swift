@@ -50,12 +50,16 @@ final class Actuator {
         }
     }
 
-    func click(at point: CGPoint, right: Bool = false, count: Int = 1, flags: CGEventFlags = []) {
+    /// False when `proceed` said no once the pointer had arrived: the press never left (stopped on the way).
+    @discardableResult
+    func click(at point: CGPoint, right: Bool = false, count: Int = 1, flags: CGEventFlags = [],
+               proceed: () -> Bool = { true }) -> Bool {
         let travelled = hypot(position().x - point.x, position().y - point.y) > 2
         move(to: point)
         // A hand rests a moment before it presses: controls shown only under the pointer (a notification's close
         // button, a row's actions, a toolbar that fades in) appear, and the press lands on them, not on what is beneath.
         if travelled { usleep(80_000) }
+        guard proceed() else { return false }
         let button: CGMouseButton = right ? .right : .left
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
         let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
@@ -71,6 +75,7 @@ final class Actuator {
             post(release)
             usleep(60_000)
         }
+        return true
     }
 
     func drag(from start: CGPoint, to end: CGPoint) {

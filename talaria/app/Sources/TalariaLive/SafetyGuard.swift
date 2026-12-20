@@ -234,16 +234,32 @@ final class SafetyGuard {
     /// The front window is a password manager, a bank or a tax portal: hide it from the model.
     func frontIsProtected() -> String? {
         guard let app = Inspector.frontApp() else { return nil }
-        let names = [app.localizedName ?? "", app.bundleIdentifier ?? ""].map(fold).filter { !$0.isEmpty }
-        let blocked = settings.blockedApps.map(fold).filter { !$0.isEmpty }
-        // Exact name or bundle ID, or a versioned name such as "1Password 8".
-        if names.contains(where: { name in blocked.contains(where: { name == $0 || name.hasPrefix($0 + " ") }) }) {
+        if protects([app.localizedName ?? "", app.bundleIdentifier ?? ""]) {
             return app.localizedName ?? app.bundleIdentifier ?? "app"
         }
         if let url = currentURL(for: app.processIdentifier), let domain = blockedDomain(in: url) { return domain }
         let title = fold(Inspector.frontWindowTitle())
         if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && title.contains($0) }) { return word }
         return nil
+    }
+
+    /// True when one of these names is a password app: exact name or bundle ID, a versioned name ("1Password 8"),
+    /// the start of a name an app search would complete ("1Pass"), or an ID that carries the name.
+    func protects(_ names: [String]) -> Bool {
+        let squeeze = { (text: String) in String(text.filter { $0.isLetter || $0.isNumber }) }
+        let blocked = settings.blockedApps.map(fold).filter { !$0.isEmpty }
+        for raw in names {
+            let name = fold(raw).replacingOccurrences(of: "\\.(app|exe)$", with: "", options: .regularExpression)
+            guard !name.isEmpty else { continue }
+            let short = squeeze(name)
+            for item in blocked {
+                if name == item || name.hasPrefix(item + " ") { return true }
+                let whole = squeeze(item)
+                if short.count >= 3 && whole.hasPrefix(short) { return true }
+                if whole.count >= 6 && !item.contains(".") && short.contains(whole) { return true }
+            }
+        }
+        return false
     }
 
     private func currentURL(for pid: Int32) -> String? {
@@ -254,7 +270,9 @@ final class SafetyGuard {
     }
 
     func blockedDomain(in text: String) -> String? {
-        let lowered = text.lowercased()
+        // "https://user@paypal.com/" is paypal.com: the user part of an address is dropped (an e-mail stays one).
+        let lowered = text.lowercased().replacingOccurrences(of: "\\b([a-z][a-z0-9+.-]*://)[^/\\s@]*@", with: "$1",
+                                                              options: .regularExpression)
         let pattern = "(?<![a-z0-9@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63})(?![a-z0-9-])"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(lowered.startIndex..., in: lowered)
@@ -279,7 +297,7 @@ final class SafetyGuard {
 
     /// Card numbers (Luhn) and IBANs (mod 97) are never typed by Talaria.
     static func paymentSecret(in text: String) -> String? {
-        let digitsPattern = "(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)"
+        let digitsPattern = "(?<!\\d)(?:\\d[ .\\-\u{00A0}\u{202F}]?){12,18}\\d(?!\\d)"
         if let regex = try? NSRegularExpression(pattern: digitsPattern) {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text) else { continue }
@@ -287,12 +305,16 @@ final class SafetyGuard {
                 if (13...19).contains(digits.count), luhn(String(digits)) { return L("un numéro de carte") }
             }
         }
-        let ibanPattern = "\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]){11,30}\\b"
+        let ibanPattern = "\\b[A-Z]{2}\\d{2}(?:[ .\\-\u{00A0}\u{202F}]?[A-Z0-9]){11,30}"
         let upper = text.uppercased()
         if let regex = try? NSRegularExpression(pattern: ibanPattern) {
             for match in regex.matches(in: upper, range: NSRange(upper.startIndex..., in: upper)) {
                 guard let range = Range(match.range, in: upper) else { continue }
-                if ibanValid(String(upper[range])) { return L("un IBAN") }
+                // The pattern may run on into the next word ("FR76… MERCI"): every length is tried.
+                let raw = Array(upper[range].filter { $0.isLetter || $0.isNumber })
+                if stride(from: min(raw.count, 34), through: 15, by: -1).contains(where: { ibanValid(String(raw[0..<$0])) }) {
+                    return L("un IBAN")
+                }
             }
         }
         return nil
@@ -328,22 +350,17 @@ final class SafetyGuard {
     // MARK: Decisions
 
     private let confirmKeys: Set<String> = [
-        "cmd+return", "cmd+enter", "cmd+shift+d", "ctrl+return", "ctrl+enter",
-        "cmd+delete", "cmd+backspace", "cmd+option+delete", "cmd+alt+backspace",
+        "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
+        "shift+delete",
     ]
 
     private func normalizedCombo(_ keys: String) -> String {
-        let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let key = parts.last else { return "" }
-        let modifiers = parts.dropLast().map { m -> String in
-            switch m {
-            case "command", "meta", "super": return "cmd"
-            case "option", "opt": return "alt"
-            case "control": return "ctrl"
-            default: return m
-            }
-        }.sorted()
-        return (modifiers + [key]).joined(separator: "+")
+        // "Control-Enter", "ctrl+return" and "return+ctrl" are all "ctrl+return".
+        let aliases = ["command": "cmd", "meta": "cmd", "super": "cmd", "option": "alt", "opt": "alt",
+                       "control": "ctrl", "enter": "return", "del": "delete", "esc": "escape"]
+        let parts = keys.lowercased().split(whereSeparator: { "+- ".contains($0) }).map { aliases[String($0)] ?? String($0) }
+        let mods: Set<String> = ["cmd", "ctrl", "alt", "shift", "fn"]
+        return (Set(parts.filter(mods.contains)).sorted() + parts.filter { !mods.contains($0) }).joined(separator: "+")
     }
 
     private var frontIsMessaging: Bool {
@@ -364,6 +381,11 @@ final class SafetyGuard {
             if let word = confirmWord(in: label) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
+            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
+            let field = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
+            if declared == nil, let word = confirmWord(in: field) {
+                return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
+            }
             if let secret = SafetyGuard.paymentSecret(in: text) {
                 return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
             }
@@ -382,8 +404,7 @@ final class SafetyGuard {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
             }
         case "open_app":
-            let name = fold((args["name"] as? String) ?? "")
-            if settings.blockedApps.map(fold).contains(name) {
+            if protects([(args["name"] as? String) ?? ""]) {
                 return .block(L("« %@ » est protégé : Talaria ne l'ouvre pas.", args["name"] as? String ?? ""))
             }
         default:

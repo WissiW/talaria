@@ -39,7 +39,7 @@ struct SettingsData {
     var confirmWords: [String] = [
         "envoyer", "envoi", "send", "payer", "paiement", "pay", "payment", "régler", "virement", "transfer",
         "transférer", "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
-        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "publier", "publish", "post",
+        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin", "publier", "publish", "post",
     ]
     var messagingApps: [String] = [
         "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",

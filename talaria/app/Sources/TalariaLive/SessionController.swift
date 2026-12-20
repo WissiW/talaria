@@ -1701,7 +1701,10 @@ final class SessionController {
             overlay.click(point, after: actuator.glide(to: point))
             let (held, heldError) = Actuator.clickFlags((args["modifiers"] as? String) ?? "")
             if let heldError { return ["ok": false, "error": heldError] }
-            actuator.click(at: point, right: (args["button"] as? String) == "right", count: count, flags: held)
+            guard actuator.click(at: point, right: (args["button"] as? String) == "right", count: count, flags: held,
+                                 proceed: { !self.stopRequested }) else {
+                return ["ok": false, "error": "Stopped by the user."]  // stopped while the pointer was on its way
+            }
             if let target {
                 return ["ok": true, "clicked": target.label]
             }
@@ -1717,7 +1720,9 @@ final class SessionController {
             // A field given by number or name: click into it first.
             if let field = point {
                 overlay.click(field, after: actuator.glide(to: field))
-                actuator.click(at: field)
+                guard actuator.click(at: field, proceed: { !self.stopRequested }) else {
+                    return ["ok": false, "error": "Stopped by the user."]
+                }
                 usleep(120_000)
                 if let app, let now = Inspector.frontApp(), now.processIdentifier != app.processIdentifier,
                    ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"].contains(now.bundleIdentifier ?? "") {
@@ -1782,6 +1787,9 @@ final class SessionController {
             if let wanted = (args["app"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty {
                 guard let found = AppFinder.find(wanted).0 else {
                     return ["ok": false, "error": "No app named \(wanted) was found to open this address."]
+                }
+                if safety.protects([wanted, found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""]) {
+                    return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas."]
                 }
                 browser = found.url
                 let how = NSWorkspace.OpenConfiguration()
@@ -1886,6 +1894,10 @@ final class SessionController {
         // A running app by its name or bundle ID, else the installed app whose name fits best
         // ("Calculatrice" opens Calculette).
         let (found, suggestions) = AppFinder.find(trimmed)
+        // The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
+        if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""]) {
+            return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas. L'utilisateur le fait lui-même."]
+        }
         var opened: String?
         var location: URL?
         DispatchQueue.main.sync {

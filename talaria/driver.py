@@ -299,7 +299,8 @@ _APP_CACHE: dict[str, dict[str, str]] = {}
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
              call: Optional[Callable[[dict[str, Any]], Any]] = None, sleep: Callable[[float], None] = time.sleep,
              apps: Optional[Callable[[], dict[str, str]]] = None,
-             which: Callable[[str], Optional[str]] = shutil.which) -> dict[str, Any]:
+             which: Callable[[str], Optional[str]] = shutil.which,
+             refuse: Optional[Callable[[str], bool]] = None) -> dict[str, Any]:
     """Start the app, or bring it to the front when it runs, the way the system's own launcher does."""
     if platform == "darwin":
         run(["open", "-a", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -313,6 +314,11 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             found = best_name(listing(), name)
         if found is None:
             return {"ok": False, "error": f"Aucune application « {name} » trouvée."}
+        # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
+        shown = next((k for k, v in listing().items() if v == found), "")
+        if refuse is not None and (refuse(found) or refuse(shown)):
+            return {"ok": False, "refused": True,
+                    "error": f"Talaria: {shown or found} is off limits (password or banking app). Tell the user to do this part themselves."}
         if platform == "win32":
             argv = ["explorer.exe", "shell:AppsFolder\\" + found]
             run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -502,29 +508,45 @@ class Driver:
             if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
                 return refused
             self._glide(control, args)
+            if cancelled():  # stopped while the cursor was on its way: the click does not leave
+                raise Stopped()
             out = self.call(cu)
             self.show({"type": "overlay", "name": "cursor_click", "args": {}})
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
             text = str(args.get("text") or "")
-            if args.get("element") is not None or args.get("label"):
-                control, point = self._target(args)
-                if control is not None or point is not None:
-                    self._glide(control, args)
-                    self.call({"action": "click", **({"element": control.index} if control else {"coordinate": point})})
             cu = {"action": "type", "text": text}
-            if (refused := self._guard(cu, intent if not args.get("submit") else intent, text[:40], cancelled)):
+            if (refused := self._guard(cu, intent, text[:40], cancelled)):
                 return refused
+            if args.get("element") is not None or args.get("label") or args.get("x") is not None:
+                control, point = self._target(args)
+                if control is None and point is None:  # never typed (nor sent) into whatever has the keyboard
+                    return {"ok": False, "error": f"« {args.get('label') or args.get('element')} » introuvable à l'écran : rien n'a été tapé."}
+                click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
+                # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
+                if (refused := self._guard(click, "none", control.label if control else str(args.get("label") or ""), cancelled)):
+                    return refused
+                self._glide(control, args)
+                if cancelled():
+                    raise Stopped()
+                if not _ok(out := self.call(click)):
+                    return {"ok": False, "error": "Le clic dans le champ a échoué : rien n'a été tapé.", **_err(out)}
             if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
                 out = self.call({"action": "key", "keys": "ctrl+v"})
             else:
                 out = self.call(cu)
             if args.get("submit") and _ok(out):
-                out = self.call({"action": "key", "keys": "return"})
+                enter = {"action": "key", "keys": "return"}
+                if (refused := self._guard(enter, intent if intent in INTENTS else "none", "Entrée", cancelled)):
+                    return refused
+                out = self.call(enter)
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "press_keys":
-            cu = {"action": "key", "keys": keys_for(str(args.get("keys") or ""), self.platform)}
-            if (refused := self._guard(cu, intent, cu["keys"], cancelled)):
+            asked = str(args.get("keys") or "")
+            cu = {"action": "key", "keys": keys_for(asked, self.platform)}
+            # Judged as asked (the brain speaks Mac shortcuts) and as sent (Ctrl on Windows and Linux).
+            if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
+                    or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
             out = self.call(cu)
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
@@ -549,7 +571,8 @@ class Driver:
             if self.policy.app_blocked(app):
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {app} is off limits (password or banking app). Tell the user to do this part themselves."}
-            opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep)
+            opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep,
+                                 refuse=self.policy.app_blocked)
             if opened.get("ok"):
                 self.target = str(opened.get("name") or app)
                 # Ready as soon as its window shows controls, 3 s at most: faster than a fixed wait.

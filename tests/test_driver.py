@@ -99,7 +99,7 @@ def test_a_send_waits_three_seconds_unless_hermes_approvals_are_off():
     shown.clear()
     d = driver(Hands(), show=shown.append, approvals="off")
     d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
-    assert shown == []
+    assert not [m for m in shown if m["type"] == "countdown"]
 
 
 def test_cancelled_during_the_countdown_nothing_is_clicked():
@@ -200,3 +200,12 @@ def test_drive_mode_end_to_end():
     assert out[-1] == {"type": "done", "id": "t1", "text": "Notes est ouvert."}
     first = seen[0][-1]["content"]
     assert any("Thunderbird" not in str(p) and "Contrôles" in str(p.get("text", "")) for p in first)
+
+
+def test_a_drawn_cursor_glides_to_each_click():
+    shown = []
+    d = driver(show=shown.append)
+    d.run([{"call_id": "a", "name": "click", "args": {"element": 1, "label": "Écrire"}}], lambda: False)
+    cursor = [m for m in shown if m.get("name") == "cursor"]
+    assert cursor and cursor[0]["args"]["x"] == 50 and cursor[0]["args"]["y"] == 50
+    assert shown[-1]["name"] == "cursor_click"

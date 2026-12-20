@@ -1018,9 +1018,11 @@ function Foot({ state, t, open }) {
   const choose = async (which, text, look) => {
     setMenu('')
     setWanted(look)
+    if (which === 'color') $color.set(look.color || '')  // shown at once; Hermes keeps it meanwhile
     const answer = await quiet('choose', { which, text }).catch(() => null)
     if (!answer?.ok) {
       setWanted(null)
+      if (which === 'color') $color.set(null)
       host.notify({ kind: 'error', message: t('failed') })
     }
   }
@@ -1067,7 +1069,7 @@ function Foot({ state, t, open }) {
             : jsx('span', { className: 'tal-q', children: now.model?.split('/').pop() || '' }) })
         : null,
       jsx(Row, { title: t('colorRow'), sub: t('colorSub'), children: jsx('div', { className: 'tal-swatches', role: 'radiogroup', 'aria-label': t('colorRow'), children: COLORS.map(([id, value]) => jsx('button', {
-        type: 'button', role: 'radio', 'aria-checked': (now.color || '') === value, 'aria-label': t('color_' + id), title: t('color_' + id), disabled: busy,
+        type: 'button', role: 'radio', 'aria-checked': (now.color || '') === value, 'aria-label': t('color_' + id), title: t('color_' + id),
         style: { '--sw': value || 'var(--ui-accent)' }, 'data-theme': value ? undefined : '',
         onClick: () => void choose('color', value || 'theme', { color: value })
       }, id)) }) }),
@@ -1141,6 +1143,9 @@ function forPlatform(t, platform) {
   return (key, ...rest) => String(t(PC_KEYS.has(key) ? key + 'Pc' : key, ...rest)).replace(/⌃ ?/g, 'Ctrl + ')
 }
 
+/** The colour just picked, until the app's state says the same (null: follow the state). */
+const $color = atom(null)
+
 function Page() {
   const state = useValue($state)
   const t = forPlatform(usePluginI18n(ID), state?.platform)
@@ -1177,7 +1182,10 @@ function Page() {
         notice ? null : live ? jsx('div', { className: 'tal-dock', 'data-long': scene(state, t).big.length > LONG ? '' : undefined, children: jsx(Bar, { state, t }) }) : jsx(About, { state, t })
       ]
     })
-  const color = state?.brain?.color
+  const picked = useValue($color)
+  const kept = state?.brain?.color || ''
+  useEffect(() => { if (picked !== null && picked === kept) $color.set(null) }, [picked, kept])
+  const color = picked !== null ? picked : kept
   return jsxs('div', { className: 'tal', 'data-mode': mode, 'data-tone': tone, 'data-idle': !live && !notice ? '' : undefined, style: color ? { '--tal-color': color } : undefined, children: [jsx('style', { children: CSS }), jsx('div', { className: 'tal-in', children: body })] })
 }
 

@@ -135,4 +135,4 @@ CI runs the Python tests on Ubuntu and Windows (Python 3.11 and 3.13), and the c
 
 ## License
 
-MIT, © 2026 TBS Distribution.
+MIT, © 2026 Otsoa Dubief.

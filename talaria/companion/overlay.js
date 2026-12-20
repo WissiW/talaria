@@ -40,6 +40,27 @@ function arrowHead (x1, y1, x2, y2) {
   shape('polyline', { points: [points[1], points[0], points[2]].map(p => p.join(',')).join(' ') })
 }
 
+// Talaria's own cursor: on Windows and Linux the real mouse does not move while Talaria acts, so this one glides
+// to each place it clicks, types or drags, and leaves when the task ends.
+const pointer = document.getElementById('cursor')
+const at = { x: window.innerWidth / 2, y: window.innerHeight * 0.8, shown: false }
+let leave = null
+function glide (x, y, ms) {
+  clearTimeout(leave)
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (!at.shown) { pointer.hidden = false; pointer.style.transition = 'none'; pointer.style.transform = `translate(${at.x}px, ${at.y}px)`; pointer.getBoundingClientRect(); at.shown = true }
+  pointer.style.transition = still ? 'none' : `transform ${Math.max(80, Math.min(Number(ms) || 350, 1500))}ms cubic-bezier(.45, 0, .2, 1)`
+  pointer.style.transform = `translate(${x}px, ${y}px)`
+  at.x = x
+  at.y = y
+  leave = setTimeout(() => { pointer.hidden = true; at.shown = false }, 6000)
+}
+function press () {
+  pointer.classList.remove('press')
+  pointer.getBoundingClientRect()
+  pointer.classList.add('press')
+}
+
 window.talaria.on('overlay', ({ name, args = {} }) => {
   const x = X(args.x)
   const y = Y(args.y)
@@ -66,6 +87,15 @@ window.talaria.on('overlay', ({ name, args = {} }) => {
       notes.appendChild(box)
       break
     }
+    case 'cursor':
+      glide(x, y, args.ms)
+      break
+    case 'cursor_click':
+      press()
+      break
+    case 'color':
+      document.documentElement.style.setProperty('--talaria', /^#[0-9a-f]{6}$/i.test(args.value) ? args.value : '#3b82f6')
+      break
     case 'clear_drawings':
       clear()
       break

@@ -315,6 +315,7 @@ class Session {
         this.brainInfo = message
         const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
+        this.ui.overlay('color', { value: this.about.color || '' })
         if (this.pendingOffer) { this.brain.send({ type: 'rtc', sdp: this.pendingOffer }); this.pendingOffer = null }
         this.changed()
         break
@@ -404,7 +405,9 @@ class Session {
     else if (which === 'effort' && ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)) args = ['--effort', value]
     else if (which === 'journal' && ['on', 'one', 'off'].includes(value)) args = ['--journal', value]
     else if (which === 'color' && (value === 'theme' || /^#[0-9a-fA-F]{6}$/.test(value))) args = ['--color', value]
-    if (!args || this.choosing) return
+    if (!args) return
+    if (which === 'color') return this.pickColor(value)
+    if (this.choosing) return
     this.choosing = true
     this.choiceError = ''
     this.changed()
@@ -423,6 +426,24 @@ class Session {
       }
     }
     this.changed()
+  }
+
+  /** A colour shows at once; Hermes keeps it in the background, the last one picked winning. */
+  async pickColor (value) {
+    this.about = { ...this.about, color: value === 'theme' ? '' : value }
+    this.ui.overlay('color', { value: this.about.color })
+    this.changed()
+    this.colorWanted = value
+    if (this.colorSaving) return
+    this.colorSaving = true
+    while (this.colorWanted) {
+      const next = this.colorWanted
+      this.colorWanted = null
+      let answer = null
+      try { answer = await this.hermes.choose(['--color', next]) } catch (e) {}
+      if (!answer || !answer.ok) { this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'; this.changed() }
+    }
+    this.colorSaving = false
   }
 
   // ── State for the page and the capsule ───────────────────────────────────

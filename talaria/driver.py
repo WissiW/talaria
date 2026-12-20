@@ -30,6 +30,7 @@ CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, n
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
+GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 INTENTS = {"send", "delete", "pay", "publish"}
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
@@ -419,6 +420,19 @@ class Driver:
             return None, self.screen.to_native(args.get("x"), args.get("y"))
         return None, None
 
+    def _glide(self, control: Optional[Control], args: dict[str, Any], to: Optional[tuple[Any, Any]] = None) -> None:
+        """The companion draws Talaria's cursor gliding to where it acts: computer_use acts in the background and
+        the real mouse does not move on Windows and Linux."""
+        where = to or (self.screen.position(control) if control is not None else (args.get("x"), args.get("y")))
+        if not where or where[0] is None or where[1] is None:
+            return
+        try:
+            x, y = float(where[0]), float(where[1])
+        except (TypeError, ValueError):
+            return
+        self.show({"type": "overlay", "name": "cursor", "args": {"x": round(x), "y": round(y), "ms": int(GLIDE * 1000)}})
+        self.sleep(GLIDE)
+
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
         verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None,
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
@@ -444,13 +458,16 @@ class Driver:
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
             if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
                 return refused
+            self._glide(control, args)
             out = self.call(cu)
+            self.show({"type": "overlay", "name": "cursor_click", "args": {}})
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
             text = str(args.get("text") or "")
             if args.get("element") is not None or args.get("label"):
                 control, point = self._target(args)
                 if control is not None or point is not None:
+                    self._glide(control, args)
                     self.call({"action": "click", **({"element": control.index} if control else {"coordinate": point})})
             cu = {"action": "type", "text": text}
             if (refused := self._guard(cu, intent if not args.get("submit") else intent, text[:40], cancelled)):
@@ -477,6 +494,8 @@ class Driver:
             end = self.screen.to_native(args.get("to_x"), args.get("to_y"))
             if start is None or end is None:
                 return {"ok": False, "error": "Positions manquantes."}
+            self._glide(None, args)
+            self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})
             out = self.call({"action": "drag", "from_coordinate": start, "to_coordinate": end})
             return {"ok": _ok(out), **_err(out)}
         if name == "open_app":

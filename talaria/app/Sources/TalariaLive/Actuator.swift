@@ -8,7 +8,7 @@ let talariaEventTag: Int64 = 0x5441_4C41
 /// The hands: real cursor, real clicks and keystrokes, like Skydive. Keyboard shortcuts follow the
 /// current keyboard layout (AZERTY included), so cmd+a really is Select All.
 final class Actuator {
-    var cursorSeconds = 0.18
+    var cursorSeconds = 0.35
     var onCursor: ((CGPoint) -> Void)?
     private let source = CGEventSource(stateID: .hidSystemState)
     private var layoutMap: [Character: CGKeyCode] = [:]

@@ -490,6 +490,7 @@ final class SessionController {
             arguments = ["--color", value]
         default: return
         }
+        if which == "color" { pickColor(value); return }
         guard !Activity.shared.choosing else { return }
         Activity.shared.choosing = true
         Activity.shared.choiceError = ""
@@ -512,6 +513,33 @@ final class SessionController {
                     self.brain.stop()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
                 }
+            }
+        }
+    }
+
+    /// A colour shows at once, in the capsule and on the page; Hermes keeps it in the background, the last one
+    /// picked winning when several come quickly. Main thread.
+    private var colorWanted: String?
+    private var colorSaving = false
+    private func pickColor(_ value: String) {
+        Activity.shared.brain["color"] = value == "theme" ? "" : value
+        colorWanted = value
+        saveColor()
+    }
+    private func saveColor() {
+        guard !colorSaving, let value = colorWanted else { return }
+        colorWanted = nil
+        colorSaving = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose", "--color", value], timeout: 40)) }
+            DispatchQueue.main.async {
+                self.colorSaving = false
+                if (answer?["ok"] as? Bool) == true {
+                    Trace.log("CHOIX color \(value)")
+                } else {
+                    Activity.shared.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                }
+                self.saveColor()
             }
         }
     }

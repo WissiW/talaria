@@ -6,7 +6,7 @@ struct SettingsData {
     var hermesPath = ""                 // empty: found automatically
     var hotKeyCode: UInt32 = 49         // Space
     var hotKeyModifiers: UInt32 = 4096  // Control (Carbon controlKey)
-    var cursorSeconds = 0.18            // time the cursor takes to glide to a target
+    var cursorSeconds = 0.35            // time the cursor takes to glide to a target: long enough to be seen
     var guidedCursorSeconds = 0.8       // the same, in guided ("slow cursor") mode
     var guided = false
     var confirmSeconds = 3.0            // pause before a send, payment or deletion

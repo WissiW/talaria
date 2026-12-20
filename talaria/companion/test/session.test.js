@@ -166,3 +166,19 @@ test('words', () => {
   assert.ok(!isAcknowledgement('ouvre notes'))
   assert.equal(tidy('euh ouvre notes'), 'Ouvre notes')
 })
+
+test('a colour shows at once and the last one picked is the one kept', async () => {
+  const r = rig()
+  const kept = []
+  let release
+  r.session.hermes.choose = args => { kept.push(args[1]); return new Promise(resolve => { release = () => resolve({ ok: true }) }) }
+  const first = r.session.choose('color', '#8b5cf6')
+  assert.strictEqual(r.session.about.color, '#8b5cf6')
+  assert.deepStrictEqual(r.ui.overlays.at(-1), ['color', { value: '#8b5cf6' }])
+  r.session.choose('color', '#1fa971')
+  r.session.choose('color', 'theme')
+  assert.strictEqual(r.session.about.color, '')
+  release(); await new Promise(resolve => setImmediate(resolve))
+  release(); await first
+  assert.deepStrictEqual(kept, ['#8b5cf6', 'theme'])
+})

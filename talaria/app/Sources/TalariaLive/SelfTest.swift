@@ -282,6 +282,10 @@ enum SelfTest {
         line("")
         line("Clavier")
         let actuator = Actuator()
+        let spelled = ["arrow_down", "Down Arrow", "downarrow", "ArrowDown", "↓"].map { Actuator.keyName($0) }
+        check("Les façons d'écrire une touche mènent à la même", Set(spelled) == ["down"]
+              && Actuator.keyName("PgDn") == "pagedown" && Actuator.clickFlags("cmd+shift").1 == nil
+              && Actuator.clickFlags("souris").1 != nil, spelled.joined(separator: ", "))
         let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
         let azerty = codes.first(where: { $0.key == "a" })?.code == 12
         check("Disposition", codes.allSatisfy { $0.code != nil },
@@ -1012,6 +1016,20 @@ enum SelfTest {
         check("Reprise de la souris : le reste du plan est abandonné et replanifié",
               done9 == ["click «A»"] && s9?.contains("actions=ok,non") == true && s9?.contains("note=oui") == true,
               "\(done9.joined(separator: ", ")) → « \(s9 ?? "rien") »")
+        pause(4.5)
+
+        // 8b. The user only moves the mouse: the screen is the same, so the plan goes on to its end, unreplanned.
+        before = session.testActions.count
+        session.testHear("Cherche le long bilan")
+        pause(0.9)
+        session.testDelegate("d9b")
+        pause(0.6)
+        session.testTakeover(changed: false)
+        let s9b = waitFor("d9b", 5)
+        let done9b = Array(session.testActions.dropFirst(before))
+        check("Souris seulement déplacée : le plan continue jusqu'au bout",
+              done9b == ["click «A»", "click «B»"] && s9b?.contains("actions=ok,ok") == true && s9b?.contains("note=non") == true,
+              "\(done9b.joined(separator: ", ")) → « \(s9b ?? "rien") »")
         pause(4.5)
 
         // 9. Small talk, then an order: the voice's delegation goes to the order, not to the small talk.

@@ -92,6 +92,7 @@ final class SessionController {
     private var cancelledIDs = Set<String>()
     private var stopRequested = false
     private var userTookOver = false
+    private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
     private var reconnecting = false
     private var micOn = true
     private var speaking = false
@@ -320,7 +321,7 @@ final class SessionController {
             guard let self, self.phase == .live else { return }
             self.overlay.cursor(nil)
         }
-        monitor.onTakeover = { [weak self] in self?.takeover() }
+        monitor.onTakeover = { [weak self] changed in self?.takeover(changed: changed) }
 
         pill.onSubmit = { [weak self] text in
             guard let self else { return }
@@ -839,7 +840,7 @@ final class SessionController {
 
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
-    func testTakeover() { takeover() }
+    func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testEnd() {
         stopRequested = true
         brain.stop()
@@ -1088,8 +1089,14 @@ final class SessionController {
 
     /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: like Skydive, what
     /// was still planned is dropped, and the brain replans from the screen once they let go.
-    private func takeover() {
+    private func takeover(changed: Bool) {
         guard useGPT, phase == .live else { return }
+        // A move alone leaves the screen as it was: the plan stands, each action waits for the user to stop
+        // (waitForUser). Only a countdown before a send or a deletion is cancelled by it, as before.
+        if !changed {
+            lock.lock(); let counting = countingDown; lock.unlock()
+            guard counting else { return }
+        }
         talk.lock()
         let busy = activeTask != nil
         let already = Date().timeIntervalSince(takeoverAt) < 1
@@ -1662,7 +1669,9 @@ final class SessionController {
             guard let point else { return ["ok": false, "error": "x and y are required."] }
             let count = Int(number(args["clicks"]) ?? 1)
             overlay.click(point, after: actuator.cursorSeconds)
-            actuator.click(at: point, right: (args["button"] as? String) == "right", count: count)
+            let (held, heldError) = Actuator.clickFlags((args["modifiers"] as? String) ?? "")
+            if let heldError { return ["ok": false, "error": heldError] }
+            actuator.click(at: point, right: (args["button"] as? String) == "right", count: count, flags: held)
             if let target {
                 return ["ok": true, "clicked": target.label]
             }
@@ -1748,6 +1757,8 @@ final class SessionController {
 
     /// Skydive pauses before sending or deleting. Esc cancels; returns true when the action may run.
     private func countdown(_ what: String, generation started: Int) -> Bool {
+        lock.lock(); countingDown = true; lock.unlock()
+        defer { lock.lock(); countingDown = false; lock.unlock() }
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
         for remaining in stride(from: seconds, to: 0, by: -1) {
             pill.countdown(what, left: remaining, total: seconds)

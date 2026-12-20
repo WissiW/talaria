@@ -256,3 +256,23 @@ def test_the_running_brain_keeps_a_choice_itself():
     out = [json.loads(line) for line in stdout.getvalue().splitlines()]
     chosen = next(m for m in out if m["type"] == "chosen")
     assert chosen["ref"] == 7 and chosen["ok"] is True and saved == {"brain_effort": "medium"}
+
+
+def test_a_click_can_hold_keys_and_cmd_becomes_ctrl():
+    hands = Hands()
+    d = driver(hands)
+    d.run([{"call_id": "c", "name": "click", "args": {"element": 2, "label": "Rechercher", "modifiers": "cmd+shift"}}],
+          lambda: False)
+    assert hands.calls[-1] == {"action": "click", "element": 2, "modifiers": ["ctrl", "shift"]}
+
+
+def test_a_plain_click_holds_nothing():
+    hands = Hands()
+    driver(hands).run([{"call_id": "c", "name": "click", "args": {"element": 2, "label": "Rechercher"}}], lambda: False)
+    assert "modifiers" not in hands.calls[-1]
+
+
+def test_the_click_tool_offers_held_keys():
+    from talaria import live
+    click = next(d for d in live.function_declarations() if d["name"] == "click")
+    assert "modifiers" in click["parameters"]["properties"]

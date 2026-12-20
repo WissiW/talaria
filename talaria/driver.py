@@ -473,6 +473,8 @@ class Driver:
             button = str(args.get("button") or "left")
             action = "double_click" if int(args.get("clicks") or 1) == 2 else "right_click" if button == "right" else "click"
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
+            if (held := _held(args.get("modifiers"))):
+                cu["modifiers"] = held
             if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
                 return refused
             self._glide(control, args)
@@ -579,3 +581,11 @@ def _err(out: Any) -> dict[str, Any]:
         return {}
     text = out.get("error") if isinstance(out, dict) else str(out)
     return {"error": str(text)[:400]}
+
+
+def _held(raw: Any) -> list[str]:
+    """Keys held during a click, as computer_use names them; cmd is ctrl on Windows and Linux."""
+    names = {"cmd": "ctrl", "command": "ctrl", "⌘": "ctrl", "meta": "ctrl", "ctrl": "ctrl", "control": "ctrl",
+             "shift": "shift", "⇧": "shift", "alt": "alt", "option": "alt", "opt": "alt", "⌥": "alt"}
+    parts = str(raw or "").replace(",", "+").replace(" ", "+").lower().split("+")
+    return list(dict.fromkeys(names[p] for p in parts if p in names))

@@ -36,7 +36,7 @@ final class Actuator {
         }
     }
 
-    func click(at point: CGPoint, right: Bool = false, count: Int = 1) {
+    func click(at point: CGPoint, right: Bool = false, count: Int = 1, flags: CGEventFlags = []) {
         move(to: point)
         let button: CGMouseButton = right ? .right : .left
         let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
@@ -44,10 +44,12 @@ final class Actuator {
         for n in 1...max(1, min(3, count)) {
             let press = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: button)
             press?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            if !flags.isEmpty { press?.flags = flags }  // shift-click extends a selection, cmd-click adds to it
             post(press)
             usleep(25_000)
             let release = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: button)
             release?.setIntegerValueField(.mouseEventClickState, value: Int64(n))
+            if !flags.isEmpty { release?.flags = flags }
             post(release)
             usleep(60_000)
         }
@@ -130,22 +132,57 @@ final class Actuator {
         }
     }
 
+    /// A modifier as models and people write it ("cmd", "⌘", "Command", "win"…), or nil.
+    static func modifierFlag(_ raw: String) -> CGEventFlags? {
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "cmd", "command", "meta", "super", "win", "windows", "⌘": return .maskCommand
+        case "shift", "⇧": return .maskShift
+        case "alt", "option", "opt", "⌥": return .maskAlternate
+        case "ctrl", "control", "ctl", "⌃": return .maskControl
+        case "fn": return .maskSecondaryFn
+        default: return nil
+        }
+    }
+
+    /// Keys held during a click: "shift", "cmd+shift", "⌘"… Unknown names are an error, not a silent plain click.
+    static func clickFlags(_ combo: String) -> (CGEventFlags, String?) {
+        var flags: CGEventFlags = []
+        for part in combo.split(whereSeparator: { $0 == "+" || $0 == "," || $0 == " " }) where !part.isEmpty {
+            guard let flag = modifierFlag(String(part)) else {
+                return ([], "Touche à tenir inconnue : \(part). Utilise shift, cmd, alt ou ctrl.")
+            }
+            flags.insert(flag)
+        }
+        return (flags, nil)
+    }
+
+    /// The many spellings of one key: "arrow_down", "Down Arrow", "downarrow" → "down"; "pgdn" → "pagedown".
+    static func keyName(_ raw: String) -> String {
+        var name = raw.lowercased().filter { $0 != "_" && $0 != "-" && $0 != " " }
+        if name.count > 5, name.hasPrefix("arrow") { name.removeFirst(5) }
+        if name.count > 5, name.hasSuffix("arrow") { name.removeLast(5) }
+        if name.count > 3, name.hasSuffix("key") { name.removeLast(3) }
+        let aliases = ["pgdn": "pagedown", "pgdown": "pagedown", "pgup": "pageup", "spacebar": "space", "ret": "return",
+                       "del": "forwarddelete", "bksp": "backspace", "back": "backspace", "↑": "up", "↓": "down",
+                       "←": "left", "→": "right", "⏎": "return", "↩": "return", "⇥": "tab", "⎋": "escape", "⌫": "delete"]
+        return aliases[name] ?? name
+    }
+
     /// "cmd+shift+4", "return", "tab", "escape"… Returns an error message, or nil when pressed.
     func press(_ combo: String) -> String? {
         let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let keyName = parts.last, !keyName.isEmpty else { return "Raccourci vide." }
+        guard let last = parts.last, !last.isEmpty else { return "Raccourci vide." }
         var flags: CGEventFlags = []
         for modifier in parts.dropLast() {
-            switch modifier {
-            case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
-            case "shift": flags.insert(.maskShift)
-            case "alt", "option", "opt": flags.insert(.maskAlternate)
-            case "ctrl", "control": flags.insert(.maskControl)
-            case "fn": flags.insert(.maskSecondaryFn)
-            default: return "Touche de modification inconnue : \(modifier)"
-            }
+            guard let flag = Actuator.modifierFlag(modifier) else { return "Touche de modification inconnue : \(modifier)" }
+            flags.insert(flag)
         }
-        guard let code = keyCode(for: keyName) else { return "Touche inconnue : \(keyName)" }
+        if ["click", "leftclick", "rightclick", "mouse"].contains(Actuator.keyName(last)) {
+            return "Un clic n'est pas une touche : utilise click avec modifiers (par exemple shift ou cmd)."
+        }
+        let alias = Actuator.keyName(last)
+        let keyName = last.count == 1 && Actuator.named[alias] == nil ? last : alias  // "-" stays a minus
+        guard let code = keyCode(for: keyName) else { return "Touche inconnue : \(last)" }
         // "7" on an AZERTY keyboard is Shift + the è key. Shortcuts (cmd+…) keep the bare key, as people press them.
         if needsShift(keyName), flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) { flags.insert(.maskShift) }
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)

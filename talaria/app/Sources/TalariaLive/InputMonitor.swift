@@ -7,9 +7,10 @@ final class InputMonitor {
     var onDoubleEscape: (() -> Void)?
     var onEscape: (() -> Void)?
     var onUserActivity: (() -> Void)?
-    /// The user clearly took the mouse or keyboard (a click, a key, a scroll, or a real move): like Skydive,
-    /// whatever Talaria still planned to do is dropped and replanned from the new screen.
-    var onTakeover: (() -> Void)?
+    /// The user clearly took the mouse or keyboard. `changed` is true for a click, a key, a scroll or a drag: the
+    /// screen may have changed, so what Talaria still planned is dropped and replanned. A move alone (false) changes
+    /// nothing on screen: Talaria only pauses until the user stops, then goes on with the same plan.
+    var onTakeover: ((_ changed: Bool) -> Void)?
     var takeoverDistance: CGFloat = 40
 
     private var monitors: [Any] = []
@@ -67,14 +68,14 @@ final class InputMonitor {
             if let start = moveStart, now.timeIntervalSince(start.at) < 0.6 {
                 if hypot(here.x - start.point.x, here.y - start.point.y) >= takeoverDistance {
                     moveStart = nil
-                    onTakeover?()
+                    onTakeover?(false)
                 }
             } else {
                 moveStart = (here, now)
             }
         } else {
             moveStart = nil
-            onTakeover?()
+            onTakeover?(true)
         }
     }
 }

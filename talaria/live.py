@@ -77,7 +77,10 @@ def function_declarations() -> list[dict[str, Any]]:
     return [
         _decl("click", "Click a control. " + _TARGETING,
               {"element": _ELEMENT, "label": _LABEL, **_XY, "button": {"type": "STRING", "enum": ["left", "right"]},
-               "clicks": {"type": "INTEGER", "description": "1 (default) or 2 for a double click."}, "intent": _INTENT},
+               "clicks": {"type": "INTEGER", "description": "1 (default) or 2 for a double click."},
+               "modifiers": {"type": "STRING", "description": "Keys held during the click, e.g. \"shift\" (extend a "
+                             "selection to here), \"cmd\" (add to a selection, or open a link in a new tab), \"alt\"."},
+               "intent": _INTENT},
               ["label"]),
         _decl("type_text", "Type text. With `element` or `label`, that field is clicked first; without, the text goes "
                            "to the focused field. Set submit to press Return afterwards. Set paste to put it in at once.",
@@ -104,7 +107,7 @@ def function_declarations() -> list[dict[str, Any]]:
               {"text": {"type": "STRING"}}, ["text"]),
         _decl("open_app", "Open or bring to front a Mac app by name, e.g. \"Notes\" (approximate names work).",
               {"name": {"type": "STRING"}}, ["name"]),
-        _decl("open_url", "Open a web address in the default browser (web apps such as Pennylane).",
+        _decl("open_url", "Open a web address in the default browser (a web app, a site).",
               {"url": {"type": "STRING"}}, ["url"]),
         _decl("wait", "Wait for something slow (a page loading). Rarely needed: a control targeted by label is "
                       "waited for automatically.",

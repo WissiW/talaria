@@ -105,3 +105,45 @@ def test_words_left_unanswered_join_the_next_request():
         {"turn": 3, "kind": "talaria", "text": "C'est affiché."},
     ])
     assert len(out) == 1 and out[0]["you"] == ["Hey", "Ouvre Calendrier", "There"] and out[0]["turn"] == 3 and out[0]["at"] == 1
+
+
+def test_raw_utf8_history_syncs_even_under_a_cp1252_default_locale(tmp_path, monkeypatch):
+    from pathlib import Path
+    # The companion writes raw UTF-8 (JSON.stringify) including curly quotes like ” (UTF-8 E2 80 9D; byte 0x9D fails cp1252).
+    raw_items = [
+        {"turn": 1, "kind": "you", "text": "Ouvre « Paramètres » — café €", "at": 1000},
+        {"turn": 1, "kind": "action", "text": "Clicking \u201cText editor\u201d", "ok": True},
+        {"turn": 1, "kind": "talaria", "text": "C\u2019est écrit."},
+    ]
+    sid = "1700000000099"
+    (tmp_path / f"{sid}.json").write_bytes(json.dumps({"id": sid, "brain": "m", "items": raw_items}, ensure_ascii=False).encode("utf-8"))
+
+    real_read, real_write = Path.read_text, Path.write_text
+    seen_encodings = []
+
+    def cp1252_read(self, encoding=None, errors=None, *a, **kw):
+        if self.parent != tmp_path:
+            return real_read(self, encoding=encoding, errors=errors, *a, **kw)
+        seen_encodings.append(("read", self.name, encoding))
+        return real_read(self, encoding=encoding or "cp1252", errors=errors, *a, **kw)
+
+    def cp1252_write(self, data, encoding=None, errors=None, *a, **kw):
+        if self.parent != tmp_path:
+            return real_write(self, data, encoding=encoding, errors=errors, *a, **kw)
+        seen_encodings.append(("write", self.name, encoding))
+        return real_write(self, data, encoding=encoding or "cp1252", errors=errors, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", cp1252_read)
+    monkeypatch.setattr(Path, "write_text", cp1252_write)
+
+    fake = Fake()
+    first = sync(sid, folder=tmp_path, writer_factory=lambda: fake)
+    second = sync(sid, folder=tmp_path, writer_factory=lambda: fake)
+    assert first == {"ok": True, "written": 1, "session_id": f"talaria_{sid}"}
+    assert second == {"ok": True, "written": 0, "session_id": f"talaria_{sid}"}
+    assert fake.messages[0][2] == "Ouvre « Paramètres » — café €"
+    assert "Clicking \u201cText editor\u201d" in fake.messages[1][2]
+    assert ("read", f"{sid}.json", "utf-8") in seen_encodings
+    assert ("write", f"{sid}.tmp", "utf-8") in seen_encodings
+    assert ("read", f"{sid}.journal", "utf-8") in seen_encodings
+    assert all(enc == "utf-8" for _, _, enc in seen_encodings)

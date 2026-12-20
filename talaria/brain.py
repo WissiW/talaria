@@ -38,6 +38,8 @@ DEFAULT_MODEL = "google/gemini-3.1-flash-lite"   # fastest and most precise in T
 MAX_STEPS = 30
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 MAX_TOKENS = 600
+HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
+TOOL_RESULT_CHARS = 6000
 
 BRAIN_RULES = """You are the backend of a live voice session on the user's Mac. The voice model hands you the \
 user's request; you act with the tools and finally answer in one short sentence that the voice says aloud (in \
@@ -79,6 +81,10 @@ The request can reach you before the voice has decided it is one: if it is not s
 greeting, small talk, a general question), call no tool and answer in one short sentence.
 If the user takes over the mouse or keyboard during your actions, the rest is not run: plan again from the new \
 screen, without redoing what is done.
+Hermes tools, for what is not on the screen:
+- Anything current or that you do not know for sure (weather, news, prices, opening hours, a fact to check): call \
+web_search first, never answer it from memory; web_extract reads a page it found.
+- « Retiens que… », « souviens-toi… »: save it with memory. What you already know about the user is below.
 
 """
 
@@ -120,11 +126,16 @@ class Brain:
     """One session's reasoning loop. `complete(messages, tools)` returns an OpenAI-style message."""
 
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
-                 extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None):
+                 extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None,
+                 hermes_tools: Optional[list[dict[str, Any]]] = None,
+                 run_tool: Optional[Callable[[str, dict[str, Any]], Any]] = None, memory: str = ""):
         self.complete = complete
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
-        self.system = {"role": "system", "content": instructions(extra_instructions)}
-        self.tools = chat_tools()
+        about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
+        self.system = {"role": "system", "content": instructions(extra_instructions) + about}
+        self.run_tool = run_tool
+        self.local = {t["function"]["name"] for t in hermes_tools or []} if run_tool else set()
+        self.tools = chat_tools() + ([t for t in hermes_tools or []] if run_tool else [])
         self.max_steps = max_steps
         self.history: list[dict[str, Any]] = []     # finished requests, text only
         self.notes: list[str] = []
@@ -154,7 +165,8 @@ class Brain:
         context = str(task.get("context") or "").strip()
         notes = "\n".join(self.notes[-4:])
         self.notes.clear()
-        lead = text if not (context or notes) else f"{text}\n\n[Contexte : {context} {notes}]".strip()
+        today = time.strftime("%A %d %B %Y, %H:%M")
+        lead = f"{text}\n\n[Contexte : {today}. {context} {notes}]".strip()
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
         if task.get("elements"):
             first.append({"type": "text", "text": str(task["elements"])})
@@ -195,6 +207,15 @@ class Brain:
                          "tool_calls": [{"id": c["call_id"], "type": "function",
                                          "function": {"name": c["name"], "arguments": json.dumps(c["args"])}}
                                         for c in wire_calls]})
+            local = [c for c in wire_calls if c["name"] in self.local]
+            wire_calls = [c for c in wire_calls if c["name"] not in self.local]
+            for c in local:
+                turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": self._hermes(c)})
+            if task_id in self.cancelled:
+                self._remember(text, "(interrompu)")
+                return
+            if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
+                continue
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {})})
             else:
@@ -242,7 +263,8 @@ class Brain:
                     else:
                         wire = _wire(item, len(calls))
                         calls.append(wire)
-                        send({"type": "action", "id": task_id, "call": wire})
+                        if wire["name"] not in self.local:
+                            send({"type": "action", "id": task_id, "call": wire})
                 return calls, said.strip(), True
             except (_Withdrawn, _Amended):
                 raise
@@ -253,6 +275,15 @@ class Brain:
         reply = self.complete(messages, self.tools)
         calls = [_wire(call, i) for i, call in enumerate(getattr(reply, "tool_calls", None) or [])]
         return calls, (getattr(reply, "content", None) or "").strip(), False
+
+    def _hermes(self, call: dict[str, Any]) -> str:
+        """Runs one Hermes tool here; its result goes back to the model as text."""
+        try:
+            out = self.run_tool(call["name"], call["args"])  # type: ignore[misc]
+        except Exception as exc:  # a tool that fails is a result, not the end of the request
+            out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
+        return text[:TOOL_RESULT_CHARS]
 
     def remember(self, request: str, outcome: str) -> None:
         """A request the Mac handled itself, so later ones can refer to it ("et maintenant ferme-la")."""
@@ -367,8 +398,37 @@ def _stream_calls(chunks: Any):
         yield ("call", done(index))
 
 
+def hermes_tool_schemas(names: tuple[str, ...] = HERMES_TOOLS) -> list[dict[str, Any]]:
+    """The OpenAI-style definitions of the Hermes tools the brain runs itself; a tool this Hermes lacks is left out.
+    Outside a conversation Hermes has not loaded its tools yet: asking for their definitions loads them, so that
+    ctx.dispatch_tool can run them."""
+    try:
+        from model_tools import get_tool_definitions  # noqa: PLC0415 - no public way to read a tool's schema yet (#3)
+        found = get_tool_definitions(enabled_toolsets=["web", "memory"], quiet_mode=True, skip_tool_search_assembly=True)
+    except Exception:
+        return []
+    return [t for t in found if t.get("function", {}).get("name") in names]
+
+
+def profile_memory() -> str:
+    """What the Hermes agent of this profile knows about the user (its USER.md and MEMORY.md), read once per session."""
+    try:
+        from hermes_constants import get_hermes_home  # noqa: PLC0415 - named public in the plugin guide
+        folder = get_hermes_home() / "memories"
+    except ImportError:
+        return ""
+    parts = []
+    for name in ("USER.md", "MEMORY.md"):
+        try:
+            parts.append((folder / name).read_text(encoding="utf-8")[:20_000])
+        except OSError:
+            continue
+    return "\n\n".join(p for p in parts if p.strip())
+
+
 def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any = None,
-          complete: Optional[Callable[..., Any]] = None) -> int:
+          complete: Optional[Callable[..., Any]] = None,
+          dispatch: Optional[Callable[..., Any]] = None) -> int:
     """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
@@ -385,7 +445,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     provider = str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
     try:
         brain = Brain(complete or hermes_complete(model, provider),
-                      extra_instructions=str(setting("live_instructions", "") or ""))
+                      extra_instructions=str(setting("live_instructions", "") or ""),
+                      hermes_tools=hermes_tool_schemas() if dispatch else [], run_tool=dispatch,
+                      memory=profile_memory() if dispatch else "")
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1

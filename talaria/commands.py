@@ -197,7 +197,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
 
 def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out: Callable[[str], None] = print,
             setting: Optional[Callable[[str, Any], Any]] = None, stdin: Any = None,
-            save: Optional[Callable[[str, Any], None]] = None) -> int:
+            save: Optional[Callable[[str, Any], None]] = None, dispatch: Optional[Callable[..., Any]] = None) -> int:
     command = getattr(args, "talaria_command", None)
     setting = setting or (lambda key, default: default)
     if command == "token":
@@ -216,7 +216,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         out(json.dumps(live_rtc.exchange(offer, setting)))
         return 0
     if command == "brain":
-        return brain.serve(setting, stdin=stdin)
+        return brain.serve(setting, stdin=stdin, dispatch=dispatch)
     if command == "journal":
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
         try:

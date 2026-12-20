@@ -235,7 +235,8 @@ def register(ctx: Any) -> None:
     ctx.register_command("talaria", plugin.slash, description="Mode live Talaria : on, off, guide",
                          args_hint="[on|off|guide on|guide off|setup]", busy_policy="dispatch")
     ctx.register_cli_command("talaria", "Talaria : pilotage live du Mac", commands.setup_cli,
-                             lambda args: commands.run_cli(args, setting=plugin.setting, save=getattr(ctx, "set_config", None)),
+                             lambda args: commands.run_cli(args, setting=plugin.setting, save=getattr(ctx, "set_config", None),
+                                                          dispatch=getattr(ctx, "dispatch_tool", None)),
                              description="hermes talaria setup [--apply] | app [--open] | token")
     skill = Path(__file__).parent / "skills" / "live-control" / "SKILL.md"
     if skill.exists():

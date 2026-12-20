@@ -115,6 +115,22 @@ enum Inspector {
         return NSWorkspace.shared.frontmostApplication
     }
 
+    /// Whether the control that has the keyboard takes text (a field, a text area, an editable web page). Where none
+    /// does (a calculator, a game, a canvas), only real key presses reach the app: Unicode strings are dropped.
+    static func textHasFocus() -> Bool {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return true }   // unknown: keep the usual way
+        let element = unsafeBitCast(value, to: AXUIElement.self)
+        let role = string(element, kAXRoleAttribute) ?? ""
+        if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea"].contains(role) { return true }
+        var settable: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable)
+        return settable.boolValue
+    }
+
     /// Title of the focused window of the front app.
     static func frontWindowTitle() -> String {
         guard let app = frontApp() else { return "" }
@@ -316,8 +332,6 @@ final class SafetyGuard {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
         let intent = (args["intent"] as? String) ?? "none"
-        // Nothing in Calculator is worth a countdown: its "Tout effacer" only clears the display.
-        if tool == "click", Inspector.frontApp()?.bundleIdentifier == "com.apple.calculator" { return .allow }
         let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
         switch tool {
         case "click":

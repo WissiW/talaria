@@ -1712,8 +1712,8 @@ final class SessionController {
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             let app = Inspector.frontApp()
-            // A field given by number or name: click into it first (Calculator takes keys without that).
-            if let field = point, app?.bundleIdentifier != "com.apple.calculator" {
+            // A field given by number or name: click into it first.
+            if let field = point {
                 overlay.click(field, after: actuator.glide(to: field))
                 actuator.click(at: field)
                 usleep(120_000)
@@ -1722,11 +1722,8 @@ final class SessionController {
                     return ["ok": false, "error": "Nothing typed: the click left \(app.localizedName ?? "the app"). Open it again first."]
                 }
             }
-            if Inspector.frontApp()?.bundleIdentifier == "com.apple.calculator" {
-                // A new calculation starts from an empty display; "+5" goes on from the last one.
-                if text.trimmingCharacters(in: .whitespaces).first?.isNumber == true {
-                    _ = actuator.press("escape"); usleep(40_000); _ = actuator.press("escape"); usleep(60_000)
-                }
+            if text.count <= 80, !Inspector.textHasFocus(), actuator.keyNames(text) != nil {
+                // Nothing that takes text has the keyboard (a calculator, a game, a canvas): real keys, one by one.
                 if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
             } else if (args["paste"] as? Bool) == true {
                 actuator.paste(text)  // a table lands in its cells at once

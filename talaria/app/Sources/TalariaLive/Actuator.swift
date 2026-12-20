@@ -104,12 +104,25 @@ final class Actuator {
 
     /// Types a calculation key by key: Calculator reads real keys, not pasted characters.
     func typeKeys(_ text: String) -> String? {
-        let same: [Character: String] = ["×": "*", "x": "*", "X": "*", "÷": "/", ":": "/", "−": "-", "–": "-"]
-        for character in text where !character.isWhitespace {
-            if let error = press(character.isNewline ? "return" : character == "+" ? "plus" : (same[character] ?? String(character))) { return error }
+        for name in keyNames(text) ?? [] {
+            if let error = press(name) { return error }
             usleep(25_000)
         }
         return nil
+    }
+
+    /// The key to press for each character, or nil when one has no key of its own on this keyboard (an accent,
+    /// an emoji): such text goes in as Unicode instead. Math signs become the keys apps take for them.
+    func keyNames(_ text: String) -> [String]? {
+        let same: [Character: String] = ["×": "*", "÷": "/", "−": "-", "–": "-"]
+        var names: [String] = []
+        for character in text {
+            let name = character.isNewline ? "return" : character == " " ? "space" : character == "\t" ? "tab"
+                : character == "+" ? "plus" : (same[character] ?? String(character))
+            guard keyCode(for: name) != nil else { return nil }
+            names.append(name)
+        }
+        return names
     }
 
     /// Types any text (accents, emoji) as Unicode; a newline is a Return key press.

@@ -115,22 +115,6 @@ agent does it in the background and Talaria tells the user when it is done; say 
 """
 
 
-# Rules sent only when they can serve (the app in front or the words of the request): every turn carries the system
-# prompt, so each paragraph left out is time saved on every model call.
-APP_RULES: list[tuple[tuple[str, ...], str]] = [
-    (("numbers", "excel", "sheets", "tableur", "tableau", "spreadsheet", "libreoffice calc", "calc"), """- A table to put in a spreadsheet (Numbers, Excel, Sheets): click its top-left cell itself (in the list its \
-name says it is a cell, e.g. « Cellule… »; never the column letter nor the row number), then ONE type_text with paste=true, \
-columns separated by a tab and one row per line, header row first: every value lands in its cell at once. Never \
-type a table cell by cell. A chart: select the filled cells (click the first, shift-click the last), then the \
-Chart button."""),
-]
-
-
-def app_rules(text: str) -> str:
-    low = text.lower()
-    return "".join("\n" + rule for words, rule in APP_RULES if any(w in low for w in words))
-
-
 def chat_tools() -> list[dict[str, Any]]:
     return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                               "parameters": t["parameters"]}}
@@ -351,10 +335,7 @@ class Brain:
                     first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
                 else:
                     turn[-1]["content"].insert(0, {"type": "text", "text": said_now})
-            system = self.system
-            if (extra := app_rules(f"{text} {context}")):
-                system = {**self.system, "content": self.system["content"] + REQUEST_RULES + extra}
-            messages = [system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
+            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send)
             except _Amended:

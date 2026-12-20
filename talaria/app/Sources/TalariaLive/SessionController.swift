@@ -64,6 +64,7 @@ final class SessionController {
     private let screen = ScreenStreamer()
     private let actuator = Actuator()
     private let elements = ElementMap()
+    private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -1142,6 +1143,7 @@ final class SessionController {
         let list = controlList()
         if !list.isEmpty { task["elements"] = list }
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
+        readBaseline = nil
         guard isActive(id), !stopRequested else { return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
@@ -1746,7 +1748,26 @@ final class SessionController {
             actuator.drag(from: point, to: screen.point(x: tx, y: ty))
             return ["ok": true]
         case "open_app":
-            return openApp((args["name"] as? String) ?? "")
+            let opened = openApp((args["name"] as? String) ?? "")
+            if (args["_baseline"] as? Bool) == true, (opened["ok"] as? Bool) == true {
+                readBaseline = elements.texts()   // the plan reads a result later: what this app shows before
+            }
+            return opened
+        case "read":
+            // What the plan made appear: a control by name, or everything new since the request (or since the
+            // app was opened). The brain says the value itself, with no new look at the screen.
+            usleep(150_000)   // a display updates a moment after the key that changes it
+            if let label = (args["label"] as? String), !label.isEmpty {
+                guard let found = elements.wait(for: label, timeout: 1.5, cancelled: { self.stopRequested }) else {
+                    return ["ok": false, "error": "No control named «\(label)» to read."]
+                }
+                let text = ElementMap.text(of: found)
+                return ["ok": true, "value": text]
+            }
+            let (changed, value) = ElementMap.appeared(before: readBaseline ?? elements.sentTexts(), after: elements.texts())
+            var out: [String: Any] = ["ok": true, "changed": Array(changed.prefix(8))]
+            if let value { out["value"] = value }
+            return out
         case "open_url":
             guard let raw = args["url"] as? String else { return ["ok": false, "error": "url is required."] }
             let address = raw.contains("://") ? raw : "https://\(raw)"

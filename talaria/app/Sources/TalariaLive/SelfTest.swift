@@ -290,6 +290,11 @@ enum SelfTest {
         check("Le curseur va vite de près, prend son temps de loin", glides[0] == 0 && glides[1] < 0.2
               && zip(glides, glides.dropFirst()).allSatisfy { $0 <= $1 } && abs(glides[4] - 0.35) < 0.001,
               glides.map { String(format: "%.2f", $0) }.joined(separator: " / ") + " s")
+        let calc = ElementMap.appeared(before: ["AC", "0", "Égal"], after: ["AC", "12×8", "96", "Égal"])
+        let one = ElementMap.appeared(before: ["Total"], after: ["Total", "1 250 €"])
+        let none = ElementMap.appeared(before: ["A"], after: ["A", "Titre", "Sous-titre"])
+        check("Lecture de ce qui est apparu", calc.value == "96" && one.value == "1 250 €" && none.value == nil,
+              "\(calc.value ?? "-") / \(one.value ?? "-") / \(none.value ?? "-")")
         let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
         let azerty = codes.first(where: { $0.key == "a" })?.code == 12
         check("Disposition", codes.allSatisfy { $0.code != nil },

@@ -102,6 +102,9 @@ def function_declarations() -> list[dict[str, Any]]:
                       "underline (from x,y to to_x,y). Drawings stay until clear_drawings.",
               {**_XY, "shape": {"type": "STRING", "enum": ["circle", "box", "arrow", "underline"]},
                "to_x": {"type": "NUMBER"}, "to_y": {"type": "NUMBER"}, "label": {"type": "STRING"}}, ["shape", "x", "y"]),
+        _decl("read", "Read what the steps before made appear (a result, a total, a count): with `label`, that control; "
+              "without, every text that is new. Put {read} in `say` where the value goes: it is filled in, no new look.",
+              {"label": {"type": "STRING", "description": "The control to read, when you know its name"}}, []),
         _decl("clear_drawings", "Remove everything drawn on the screen.", {}, []),
         _decl("show_text", "Show a short caption on the screen (steps, a number, a reminder).",
               {"text": {"type": "STRING"}}, ["text"]),

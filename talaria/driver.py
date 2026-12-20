@@ -573,6 +573,8 @@ class Driver:
         if name == "wait":
             seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
             return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}
+        if name == "read":  # no value here: the brain gets the fresh screen and reads it itself
+            return {"ok": True, "changed": []}
         if name in ("point", "draw", "show_text", "clear_drawings"):
             shown = dict(args)
             if name in ("point",) and args.get("element") is not None:

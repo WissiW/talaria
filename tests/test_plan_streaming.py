@@ -121,3 +121,44 @@ def test_an_empty_answer_is_never_reported_as_done():
     assert done["text"] != "C'est fait." and "rien" in done["text"]
     roles = [m["role"] for m in seen[1]]
     assert all(not (a == b == "user") for a, b in zip(roles, roles[1:]))
+
+
+def _calc_plan(value):
+    def complete(messages, tools):
+        complete.n += 1
+        if complete.n > 1:
+            return NS(content="", tool_calls=[NS(id="f", function=NS(name="finish", arguments='{"text": "Regardé."}'))])
+        return NS(content="", tool_calls=[NS(id="a", function=NS(name="act", arguments=json.dumps({
+            "steps": [{"tool": "open_app", "args": {"name": "Calculatrice"}},
+                      {"tool": "type_text", "args": {"text": "12*8="}},
+                      {"tool": "read", "args": {}}],
+            "say": "12 fois 8 font {read}."})))])
+    complete.n = 0
+    sent = []
+
+    def receive(task_id):
+        last = [m for m in sent if m.get("type") == "actions"][-1]
+        out = []
+        for c in last["calls"]:
+            r = {"ok": True}
+            if c["name"] == "read":
+                r = {"ok": True, "changed": ["12×8", "96"], **({"value": value} if value else {})}
+            out.append({"call_id": c["call_id"], "result": r})
+        return {"results": out}
+    Brain(complete, stream=None).run({"id": "t1", "text": "Calcule 12 fois 8"}, sent.append, receive)
+    return complete.n, sent
+
+
+def test_a_read_value_fills_the_sentence_with_no_second_trip():
+    trips, sent = _calc_plan("96")
+    assert trips == 1
+    assert [m for m in sent if m.get("type") == "done"][-1]["text"] == "12 fois 8 font 96."
+    first = [m for m in sent if m.get("type") == "actions"][0]
+    assert any(c["name"] == "open_app" and c["args"].get("_baseline") for c in first["calls"])
+    assert not first.get("quick")
+
+
+def test_an_unclear_read_lets_the_model_look():
+    trips, sent = _calc_plan(None)
+    assert trips == 2
+    assert "{read}" not in [m for m in sent if m.get("type") == "done"][-1]["text"]

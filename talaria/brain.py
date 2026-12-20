@@ -77,6 +77,10 @@ succeeds the sentence is said at once and no new screenshot is taken; if one fai
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
 that one step and `say` too.
+- A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
+the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
+{read} where the value goes, e.g. say="12 fois 8 font {read}." The value is filled in with no new look; when the \
+read is unclear you get the screen instead.
 - x,y only for things without a name.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
@@ -169,7 +173,7 @@ ACT = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
-                                                      "point, draw, show_text or clear_drawings"},
+                                                      "read, point, draw, show_text or clear_drawings"},
             "args": {"type": "object"}}, "required": ["tool", "args"]}},
         "say": {"type": "string", "description": "What to say once all steps succeeded, in the user's language"}},
         "required": ["steps"]}}}
@@ -245,6 +249,28 @@ def _finished_steps(raw: str) -> list[Any]:
 
 def _bare(call: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in call.items() if k != "_origin"}
+
+
+READ = "{read}"
+
+
+def _read_value(results: dict[str, Any], calls: list[dict[str, Any]]) -> Optional[str]:
+    """The value the plan's last `read` step found on screen, if it found exactly one."""
+    for c in reversed(calls):
+        if c.get("name") == "read":
+            r = results.get(c["call_id"])
+            value = r.get("value") if isinstance(r, dict) and r.get("ok") is True else None
+            return str(value).strip() or None if value is not None else None
+    return None
+
+
+def _with_baseline(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A plan that reads a result after opening an app: the app notes what that app shows once open, to tell
+    what the plan made appear."""
+    if not any(c.get("name") == "read" for c in calls):
+        return calls
+    return [{**c, "args": {**c["args"], "_baseline": True}} if c.get("name") == "open_app" and isinstance(c.get("args"), dict)
+            else c for c in calls]
 
 
 def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
@@ -424,11 +450,12 @@ class Brain:
             if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
                 continue
             # quick: the app may skip its screenshot when all goes well, the model will not look at it
-            quick = {"quick": True} if finish is not None and not _wrote(wire_calls) else {}
+            quick = {"quick": True} if finish is not None and not _wrote(wire_calls) \
+                and not any(c["name"] == "read" for c in wire_calls) else {}
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
-                send({"type": "actions", "id": task_id, "calls": [_bare(c) for c in wire_calls],
+                send({"type": "actions", "id": task_id, "calls": [_bare(c) for c in _with_baseline(wire_calls)],
                       **({"say": said} if said else {}), **quick})
             answer = receive(task_id)
             if answer is None:  # cancelled (Esc, the user spoke over it, the session ended)
@@ -441,7 +468,11 @@ class Brain:
                 send({"type": "done", "id": task_id, "text": f"Je bloque sur « {stuck} ». Tu me dis ce qui ne va pas ?"
                       if stuck != "?" else "Je bloque ici. Tu me dis ce qui ne va pas ?"})
                 return
-            if finish is not None and closing and _all_ok(results, wire_calls) and not _wrote(wire_calls) \
+            value = _read_value(results, wire_calls)
+            if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
+                closing = closing.replace(READ, value) if value else ""
+            # Typed text is checked on screen before saying it is done; a value read after it is that check.
+            if finish is not None and closing and _all_ok(results, wire_calls) and (not _wrote(wire_calls) or value) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 self._remember(text, closing)
                 send({"type": "done", "id": task_id, "text": closing})

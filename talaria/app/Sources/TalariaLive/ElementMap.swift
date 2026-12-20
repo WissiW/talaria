@@ -65,6 +65,41 @@ final class ElementMap {
         return found
     }
 
+    /// What the window shows now, as texts: every control's name and value. Compared before and after a plan,
+    /// it says what the plan made appear (a result, a total) without another look by the model.
+    func texts() -> [String] {
+        ElementMap.read(budget: 0.3, limit: 400, webEnabled: &webEnabled).map { ElementMap.text(of: $0) }
+    }
+
+    /// The texts of the list the brain was sent with the request: the "before" of a plan.
+    func sentTexts() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return (sent.isEmpty ? latest : sent).map { ElementMap.text(of: $0) }
+    }
+
+    static func text(of control: ScreenControl) -> String {
+        let shown = control.value.isEmpty || control.value == control.label ? control.label
+            : (control.label == "(champ)" ? control.value : control.value)
+        return shown.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The texts that appeared between `before` and `after`; and the one value to say, when there is a single
+    /// one (or a single number among them: a calculator shows the expression and its result).
+    static func appeared(before: [String], after: [String]) -> (changed: [String], value: String?) {
+        var left = Dictionary(before.map { ($0, 1) }, uniquingKeysWith: +)
+        var changed: [String] = []
+        for text in after where !text.isEmpty {
+            if let n = left[text], n > 0 { left[text] = n - 1; continue }
+            if !changed.contains(text) { changed.append(text) }
+        }
+        if changed.count == 1 { return (changed, changed[0]) }
+        let numeric = changed.filter { text in
+            text.contains(where: \.isNumber)
+                && text.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "0123456789 \u{a0}\u{202f},.-−%€$£").contains($0) }
+        }
+        return (changed, numeric.count == 1 ? numeric[0] : nil)
+    }
+
     /// A control by name, read fresh, waiting up to `timeout` for it to appear (an app opening, a menu).
     func wait(for label: String, timeout: TimeInterval, cancelled: () -> Bool) -> ScreenControl? {
         let started = Date()

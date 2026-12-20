@@ -11,14 +11,20 @@ function rig () {
   const spoken = []
   const saved = []
   const journals = []
+  const responses = []
+  const tokens = []
+  const voiceUsed = {}
   let running = false
   const ui = { changes: 0, shown: false, escape: null, overlays: [] }
   const session = new Session({
     brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
-    voice: { start: () => {}, answer: () => {}, close: () => {}, speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
+    voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
+      respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
+      speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
     ui: { changed: () => ui.changes++, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
-    hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {} },
+    hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
+      token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
     history: { save: s => saved.push(s) },
     clock: () => now,
     later: (fn, ms) => timers.push([now + ms, fn])
@@ -31,7 +37,7 @@ function rig () {
       timers.shift()[1]()
     }
   }
-  return { session, sent, spoken, saved, journals, ui, tick, at: () => now }
+  return { session, sent, spoken, saved, journals, ui, tick, responses, tokens, voiceUsed, at: () => now }
 }
 
 function live (r) {
@@ -204,4 +210,52 @@ test('a setting goes through the running brain, with no Hermes to start', async 
   await done
   assert.strictEqual(started, 0)
   assert.strictEqual(r.session.about.effort, 'medium')
+})
+
+test('Gemini Live chosen: the voice opens with a Hermes token once the brain says which voice', async () => {
+  const r = rig()
+  r.session.start()
+  assert.equal(r.voiceUsed.started, undefined, 'not before the brain is ready')
+  r.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
+  await Promise.resolve(); await Promise.resolve()
+  assert.equal(r.voiceUsed.engine, 'gemini')
+  assert.equal(r.voiceUsed.started, 'gemini')
+  assert.deepEqual(r.tokens, [''])
+})
+
+test('Gemini Live hands a request to the brain and gets the outcome as the call\'s answer', async () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
+  await Promise.resolve(); await Promise.resolve()
+  r.session.onVoiceReady()
+  r.session.onUserText('Ouvre Notes')
+  r.session.onGeminiCall('call-1', 'do', { request: 'Ouvre Notes' })
+  const task = r.sent.find(m => m.type === 'task')
+  assert.equal(task.id, 'call-1')
+  assert.equal(task.text, 'Ouvre Notes')
+  r.session.onBrain({ type: 'done', id: 'call-1', text: 'Notes est ouvert.' })
+  assert.deepEqual(r.responses, [['call-1', 'do', 'Notes est ouvert.']])
+  assert.equal(r.spoken.length, 0, 'Gemini says it itself')
+  r.session.stop()
+  assert.equal(r.saved[0].voice, 'gemini')
+})
+
+test('Gemini Live stop: the request is cancelled and the call answered', async () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
+  await Promise.resolve(); await Promise.resolve()
+  r.session.onVoiceReady()
+  r.session.onGeminiCall('call-1', 'do', { request: 'Range le bureau' })
+  r.session.onGeminiCall('call-2', 'stop', {})
+  assert.ok(r.sent.some(m => m.type === 'cancel' && m.id === 'call-1'))
+  assert.deepEqual(r.responses.map(x => x[0]).sort(), ['call-1', 'call-2'])
+  assert.equal(r.session.active, null)
+})
+
+test('GPT-Live stays the voice when it is the one chosen', () => {
+  const r = rig()
+  live(r)
+  assert.equal(r.voiceUsed.started, 'gpt-live')
 })

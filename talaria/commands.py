@@ -102,6 +102,8 @@ def setup_cli(subparser: Any) -> None:
     setup.add_argument("--apply", action="store_true", help="Appliquer (sinon, affiche seulement la commande)")
     token = sub.add_parser("token", help="One-time Gemini Live token for the Talaria Live app (JSON)")
     token.add_argument("--resume", default="", help="Resume a Gemini Live session (resumption handle)")
+    token.add_argument("--hands", default="app", choices=["app", "brain"],
+                       help="brain: the voice hands each task to Talaria's brain (Windows and Linux)")
     rtc = sub.add_parser("rtc", help="Open a GPT-Live session for the app (WebRTC offer on stdin, JSON)")
     rtc.add_argument("--offer-file", default="", help="Read the WebRTC offer from this file instead of stdin")
     pick = sub.add_parser("choose", help="Keep Talaria's voice or model (asked by its page in Hermes, JSON)")
@@ -217,7 +219,7 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
     return {"ok": True, **choices(lambda key, default: chosen.get(key) or setting(key, default))}
 
 
-def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "",
+def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands: str = "app",
                   mint: Optional[Callable[..., dict[str, Any]]] = None) -> dict[str, Any]:
     """What the Mac app asks first. On GPT-Live (the default, paid by the Hermes subscription): which engine,
     and the rails' lists; the session itself opens through `hermes talaria rtc`. On Gemini: the single-use
@@ -228,7 +230,8 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "",
     result = mint(model=str(setting("live_model", live.DEFAULT_MODEL) or live.DEFAULT_MODEL),
                   voice=str(setting("live_voice", live.DEFAULT_VOICE) or live.DEFAULT_VOICE),
                   extra_instructions=str(setting("live_instructions", "") or ""), resume_handle=resume,
-                  turn_detection=str(setting("turn_detection", live.DEFAULT_TURN) or live.DEFAULT_TURN))
+                  turn_detection=str(setting("turn_detection", live.DEFAULT_TURN) or live.DEFAULT_TURN),
+                  hands="brain" if hands == "brain" else "app")
     if result.get("ok"):
         result["engine"] = "gemini"
         result["guard"] = _guard(setting)
@@ -321,7 +324,8 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
     command = getattr(args, "talaria_command", None)
     setting = setting or (lambda key, default: default)
     if command == "token":
-        out(json.dumps(token_payload(setting, resume=getattr(args, "resume", "") or "")))
+        out(json.dumps(token_payload(setting, resume=getattr(args, "resume", "") or "",
+                                     hands=getattr(args, "hands", "app") or "app")))
         return 0
     if command == "choose":
         out(json.dumps(choose(setting, save, voice=args.voice, provider=args.provider, model=args.model,

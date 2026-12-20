@@ -1,5 +1,5 @@
 'use strict'
-// One Talaria session on Windows and Linux: the voice (GPT-Live in the capsule), the brain (`hermes talaria brain
+// One Talaria session on Windows and Linux: the voice (GPT-Live or Gemini Live in the capsule), the brain (`hermes talaria brain
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
@@ -13,9 +13,10 @@ const MAX_ITEMS = 400
 class Session {
   constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
-    this.voice = voice       // { start(), answer(sdp), close(), speak(text, delegation), note(text, delegation), mute(bool) }
+    this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
+                             //   speak(text, delegation), note(text, delegation), mute(bool) }
     this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise }
-    this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id) }
+    this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
     this.clock = clock
     this.later = later
@@ -46,6 +47,9 @@ class Session {
     this.startedAt = null
     this.sessionId = 0
     this.speakingUntil = 0
+    this.engine = 'gpt-live' // the voice of this session, as chosen on the Talaria page
+    this.voiceWaiting = false
+    this.calls = {}          // Gemini tool call id → its name: each one gets its answer when the brain is done
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -68,10 +72,29 @@ class Session {
     if (!this.brain.running()) this.brain.start()
     if (quiet) {
       this.goLive()
+    } else if (this.brainInfo) {
+      this.startVoice()
     } else {
-      this.voice.start(this.mic)
+      this.voiceWaiting = true  // the voice chosen is known once the brain is ready
     }
     this.changed()
+  }
+
+  startVoice () {
+    this.voiceWaiting = false
+    if (this.phase === 'idle' || this.quiet) return
+    this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
+    this.voice.use(this.engine)
+    if (this.engine === 'gpt-live') { this.voice.start(this.mic); return }
+    this.openGemini('')
+  }
+
+  openGemini (handle) {
+    Promise.resolve(this.hermes.token(handle)).then(ticket => {
+      if (this.phase === 'idle') return
+      if (!ticket || !ticket.ok || !ticket.token) { this.fail('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
+      this.voice.gemini(ticket, this.mic)
+    }, error => { if (this.phase !== 'idle') this.fail('Gemini Live : ' + String((error && error.message) || error)) })
   }
 
   goLive () {
@@ -93,6 +116,8 @@ class Session {
     this.countdown = null
     this.ui.escape(false)
     this.voice.close()
+    this.voiceWaiting = false
+    for (const id of Object.keys(this.calls)) delete this.calls[id]
     if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
     this.pendingOffer = null
     this.ui.overlay('clear_drawings', {})
@@ -111,7 +136,7 @@ class Session {
 
   keep (journal) {
     if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
-    const session = { id: String(this.sessionId), at: this.sessionId, ended_at: this.clock(), voice: 'gpt-live',
+    const session = { id: String(this.sessionId), at: this.sessionId, ended_at: this.clock(), voice: this.engine,
       brain: this.about.model || '', items: this.items.map(item => ({ ...item })) }
     this.startedAt = null
     try {
@@ -157,7 +182,28 @@ class Session {
 
   onVoiceClosed (message) { if (this.phase !== 'idle') this.fail(message || L('voiceClosed')) }
 
-  onVoiceError (message) { if (this.phase === 'connecting') this.fail('GPT-Live : ' + message) }
+  onVoiceError (message) { if (this.phase === 'connecting') this.fail((this.engine === 'gemini' ? 'Gemini Live : ' : 'GPT-Live : ') + message) }
+
+  /** Gemini Live's session is ending (it lasts minutes): the same conversation goes on with a fresh token. */
+  onGeminiRenew (handle) { if (this.phase !== 'idle' && this.engine === 'gemini') this.openGemini(handle || '') }
+
+  /** Gemini Live handed a request to its hands (`do`) or asked to stop. Each call is answered with the outcome. */
+  onGeminiCall (id, name, args = {}) {
+    if (this.phase !== 'live' || !id) return
+    if (name === 'stop') {
+      this.cancelCurrent()
+      this.voice.respond(id, name, L('stopped'))
+      return
+    }
+    const words = String(args.request || '').trim() || this.utterance.trim()
+    this.utterance = ''
+    if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
+    if (this.active) this.cancelTask(this.active)
+    if (!this.last('you', this.turn)) { this.turn += 1; this.add('you', words) }
+    this.calls[id] = name
+    this.voiceFor[id] = id
+    this.sendTask(id, words)
+  }
 
   onUserText (delta) {
     if (!delta) return
@@ -297,7 +343,9 @@ class Session {
     delete this.voiceFor[id]
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = text }
     if (!delegation || this.quiet) this.add('talaria', text, turn)  // the voice's own words come back as its transcript
-    if (!silent && !this.quiet) this.voice.speak(text, delegation || null)
+    const call = this.calls[id]
+    if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
+    else if (!silent && !this.quiet) this.voice.speak(text, delegation || null)
     if (this.phase === 'live') { this.mode = this.mic || this.quiet ? 'listening' : 'muted'; this.status = '' }
     if (this.quiet && this.phase === 'live') {
       this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
@@ -317,6 +365,7 @@ class Session {
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
         if (this.pendingOffer) { this.brain.send({ type: 'rtc', sdp: this.pendingOffer }); this.pendingOffer = null }
+        if (this.voiceWaiting) this.startVoice()
         this.changed()
         break
       }

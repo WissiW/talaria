@@ -59,14 +59,10 @@ Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    You(["You<br/>voice or text"]) --> Live["Talaria Live<br/>capsule + live voice"]
-    Live -- "screen, request" --> Brain["Hermes brain<br/>your model, memory, approvals"]
-    Brain -- "one batch of gestures" --> Live
-    Live -- "click, type, keys" --> Apps["Any app<br/>on your computer"]
-    Apps -- "what changed" --> Live
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.svg">
+  <img alt="You ask Talaria Live; it sends the screen and your request to the Hermes brain, which returns a batch of gestures; Talaria Live clicks and types in your apps, sees what changed, and tells you what it did" src="docs/images/flow-light.svg" width="100%">
+</picture>
 
 1. **You ask.** The capsule appears, listens, and shows at once that it is on it.
 2. **It looks.** Talaria reads the screen and the controls of the window in front.
@@ -87,11 +83,11 @@ flowchart LR
 
 Talaria is only as good as the model behind it. The model decides what to do on screen: a strong one plans a whole
 task in one go and gets it right; a lighter one takes more steps. Pick yours on the Talaria page in Hermes, along with
-its thinking effort (`none` to `high`). Claude Sonnet 5.5 is our pick for everyday use.
+its thinking effort (`none` to `high`).
 
-The voice is separate: GPT-Live everywhere, or Gemini Live on the Mac.
+The voice is yours to pick too: GPT-Live or Gemini Live, on every system.
 
-<p align="center"><img alt="The sphere follows your accent colour" src="docs/images/colors.png" width="560"></p>
+<p align="center"><img alt="The sphere in four accent colours" src="docs/images/colors.webp" width="600"></p>
 
 Pick the colour of the sphere and the capsule, or let it follow your theme.
 

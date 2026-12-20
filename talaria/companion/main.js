@@ -105,13 +105,17 @@ function start () {
   const brainCommand = SELFTEST ? [process.execPath, path.join(__dirname, 'test', 'fake_brain.js')] : hermes
   const history = new History(path.join(FOLDER, 'history'))
   let brain = null
+  let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live) or gemini
   const voice = {
+    use: name => { engine = name === 'gemini' ? 'gemini' : 'voice' },
     start: mic => toCapsule('voice:start', { mic }),
+    gemini: (ticket, mic) => toCapsule('gemini:start', { ticket, mic }),
+    respond: (id, name, text) => toCapsule('gemini:respond', { id, name, text }),
     answer: sdp => toCapsule('voice:answer', sdp),
-    close: () => toCapsule('voice:close'),
-    speak: (text, delegation) => toCapsule('voice:speak', { text, delegation }),
-    note: (text, delegation) => toCapsule('voice:note', { text, delegation }),
-    mute: muted => toCapsule('voice:mute', muted)
+    close: () => { toCapsule('voice:close'); toCapsule('gemini:close') },
+    speak: (text, delegation) => toCapsule(`${engine}:speak`, { text, delegation }),
+    note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
+    mute: muted => toCapsule(`${engine}:mute`, muted)
   }
   const ui = {
     changed: () => {
@@ -128,7 +132,8 @@ function start () {
   const tools = {
     choose: args => run(hermes, ['talaria', 'choose', ...args]),
     journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
-    rtcClose: id => { run(hermes, ['talaria', 'rtc-close', id], { timeout: 25000 }) }
+    rtcClose: id => { run(hermes, ['talaria', 'rtc-close', id], { timeout: 25000 }) },
+    token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000 })
   }
   session = new Session({ brain: { send: m => brain.send(m), start: () => brain.start(), stop: () => brain.stop(), running: () => brain.running() },
     voice, ui, hermes: tools, history, version: VERSION })
@@ -152,6 +157,11 @@ function start () {
       case 'session.delegation.created':
         if (data.delegation && data.delegation.id) { log(`DÉLÉGATION ${data.delegation.id}`); session.onDelegation(data.delegation.id) }
         break
+      case 'gemini.call':
+        log(`GEMINI ${data.name} ${data.id} : ${JSON.stringify(data.args || {}).slice(0, 200)}`)
+        session.onGeminiCall(String(data.id || ''), String(data.name || ''), data.args || {})
+        break
+      case 'gemini.renew': log('GEMINI nouvelle session (reprise)'); session.onGeminiRenew(String(data.handle || '')); break
       case 'session.closed': session.onVoiceClosed(data.reason ? `GPT-Live (${data.reason})` : ''); break
       default: break
     }

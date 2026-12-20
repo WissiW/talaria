@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1068" height="262" viewBox="0 0 1068 262" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<defs>
+<radialGradient id="orb" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#a9c6ff"/><stop offset=".45" stop-color="#3d6ff0"/><stop offset="1" stop-color="#0f2a80"/></radialGradient>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f5fe0"/></marker>
+<marker id="m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker>
+</defs>
+<rect x="8" y="70" width="176" height="96" rx="14" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="96.0" y="115" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">You</text>
+<text x="96.0" y="137" text-anchor="middle" font-size="12" fill="#59636e">voice or text</text>
+<rect x="300" y="70" width="176" height="96" rx="14" fill="#f6f8fa" stroke="#2f5fe0" stroke-width="1.5"/>
+<circle cx="388.0" cy="68" r="15" fill="url(#orb)" stroke="#f6f8fa" stroke-width="3"/>
+<path d="M379.0 75C379.0 64 386.0 59 397.0 58C396.0 66 389.0 71 379.0 75Z" fill="#eef3ff"/>
+<text x="388.0" y="115" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">Talaria Live</text>
+<text x="388.0" y="137" text-anchor="middle" font-size="12" fill="#59636e">capsule and voice</text>
+<rect x="592" y="70" width="176" height="96" rx="14" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="680.0" y="115" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">Hermes brain</text>
+<text x="680.0" y="137" text-anchor="middle" font-size="12" fill="#59636e">your model and memory</text>
+<rect x="884" y="70" width="176" height="96" rx="14" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="972.0" y="115" text-anchor="middle" font-size="16" font-weight="600" fill="#1f2328">Your apps</text>
+<text x="972.0" y="137" text-anchor="middle" font-size="12" fill="#59636e">any app on screen</text>
+<line x1="190" y1="118.0" x2="294" y2="118.0" stroke="#2f5fe0" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="242.0" y="108.0" text-anchor="middle" font-size="11.5" fill="#59636e">asks</text>
+<line x1="482" y1="106.0" x2="586" y2="106.0" stroke="#2f5fe0" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="586" y1="130.0" x2="482" y2="130.0" stroke="#59636e" stroke-width="1.3" stroke-dasharray="3 4" marker-end="url(#m)"/>
+<text x="534.0" y="97.0" text-anchor="middle" font-size="11.5" fill="#59636e">screen + request</text>
+<text x="534.0" y="148.0" text-anchor="middle" font-size="11.5" fill="#59636e">batch of gestures</text>
+<line x1="774" y1="106.0" x2="878" y2="106.0" stroke="#2f5fe0" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="878" y1="130.0" x2="774" y2="130.0" stroke="#59636e" stroke-width="1.3" stroke-dasharray="3 4" marker-end="url(#m)"/>
+<text x="826.0" y="97.0" text-anchor="middle" font-size="11.5" fill="#59636e">clicks and types</text>
+<text x="826.0" y="148.0" text-anchor="middle" font-size="11.5" fill="#59636e">what changed</text>
+<path d="M388.0 172 V208 Q388.0 218 378.0 218 H106.0 Q96.0 218 96.0 208 V174" fill="none" stroke="#2f5fe0" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="242.0" y="238" text-anchor="middle" font-size="11.5" fill="#59636e">says what it did</text>
+</svg>

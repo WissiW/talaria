@@ -87,3 +87,22 @@ def test_the_controls_of_the_named_app_open_behind_reach_the_model():
                                       "derrière : «semaine prochaine»]"}, lambda m: None, lambda i: None)
     first = seen[0][-1]["content"]
     assert any("«semaine prochaine»" in p.get("text", "") for p in first)
+
+
+def test_the_same_failing_gesture_twice_hands_back_at_once():
+    calls = []
+
+    def complete(messages, tools):
+        calls.append(1)
+        return NS(content="", tool_calls=[NS(id=f"c{len(calls)}", function=NS(
+            name="click", arguments='{"element": 21, "label": "semaine prochaine"}'))])
+    sent = []
+
+    def receive(task_id):
+        last = [m for m in sent if m.get("type") == "actions"][-1]
+        return {"results": [{"call_id": c["call_id"], "result": {"ok": False, "error": "Not run: already clicked"}}
+                            for c in last["calls"]]}
+    Brain(complete, stream=None).run({"id": "t1", "text": "Semaine prochaine"}, sent.append, receive)
+    assert len(calls) == 2
+    done = [m for m in sent if m.get("type") == "done"][-1]
+    assert "semaine prochaine" in done["text"]

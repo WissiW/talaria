@@ -1812,15 +1812,15 @@ final class SessionController {
         while Date() < deadline && !stopRequested {
             if let app = Inspector.frontApp(), app.bundleURL?.standardizedFileURL == wanted {
                 // macOS says "in front" a little before the window takes clicks: the first one was lost (12 × 7 typed
-                // as 2 × 7). Wait for the window to be there, and still, for a moment.
+                // as 2 × 7). Wait for the window to be there, and still, for a moment; but an app that has been in
+                // front 1.5 s is ready enough, even if a window still moves (Safari restoring its tabs): failing it
+                // there cost a whole trip to the model.
+                if frontSince == nil { frontSince = Date() }
+                if Date().timeIntervalSince(frontSince!) > 1.5 { return true }
                 if let frame = Inspector.frontWindowFrame() {
                     if ready?.frame != frame { ready = (frame, Date()) }
                     if Date().timeIntervalSince(ready!.since) >= 0.35 { return true }
-                    usleep(50_000)
-                    continue
                 }
-                if frontSince == nil { frontSince = Date() }
-                if Date().timeIntervalSince(frontSince!) > 1.5 { return true }
             } else {
                 frontSince = nil
                 ready = nil
@@ -1837,7 +1837,7 @@ final class SessionController {
             }
             usleep(50_000)
         }
-        return false
+        return !stopRequested && Inspector.frontApp()?.bundleURL?.standardizedFileURL == wanted  // in front at the end
     }
 
     private func openApp(_ name: String) -> [String: Any] {

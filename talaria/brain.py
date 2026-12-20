@@ -256,6 +256,30 @@ def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
     return True
 
 
+def _aim(call: dict[str, Any]) -> str:
+    """What a gesture aims at, the same from one turn to the next (control numbers change with each list)."""
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    target = next((str(args[k]) for k in ("label", "name", "keys", "url", "text") if args.get(k)), "")
+    return f"{call.get('name')}:{target.strip().lower()}" if target else ""
+
+
+def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[str, Any]]) -> str:
+    """Counts the gestures of this turn that failed or were refused; returns what one aimed at when it has now
+    failed twice (the model is going round in circles), else an empty string. Skipped steps do not count: they
+    never ran."""
+    for c in calls:
+        r = results.get(c["call_id"])
+        if not isinstance(r, dict) or r.get("ok") is not False or r.get("skipped") or r.get("cancelled"):
+            continue
+        aim = _aim(c)
+        if not aim:
+            continue
+        failed[aim] = failed.get(aim, 0) + 1
+        if failed[aim] >= 2:
+            return aim.split(":", 1)[1][:60] or "?"
+    return ""
+
+
 def _wrote(calls: list[dict[str, Any]]) -> bool:
     """Text was typed: every key can report ok while the words went nowhere (a field not in edit mode), so the
     screen is looked at before saying it is done."""
@@ -325,6 +349,7 @@ class Brain:
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
+        failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
             if rest:
@@ -395,6 +420,12 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
+            stuck = _stuck_on(failed, results, wire_calls)
+            if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
+                self._remember(text, "(bloqué)")
+                send({"type": "done", "id": task_id, "text": f"Je bloque sur « {stuck} ». Tu me dis ce qui ne va pas ?"
+                      if stuck != "?" else "Je bloque ici. Tu me dis ce qui ne va pas ?"})
+                return
             if finish is not None and closing and _all_ok(results, wire_calls) and not _wrote(wire_calls) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 self._remember(text, closing)

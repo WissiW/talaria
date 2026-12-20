@@ -225,11 +225,13 @@ final class ScreenStreamer {
         return hasher.finalize()
     }
 
-    /// Frame size for a display: at least `maxWidth` wide, and on wide screens (ultra-wide monitors) wide
-    /// enough to stay ~900 px tall, so 13-pt text stays readable for the model. Never upscaled.
+    /// Frame size for a display: at least `maxWidth` wide, and on wide screens (ultra-wide monitors) wider, up to
+    /// 1568 px: what Claude looks at (it shrinks anything wider before reading it, and GPT shrinks to 768 px tall),
+    /// so every pixel beyond was sent over the network for nothing, at every turn. Never upscaled.
+    static let widest = 1568.0
     static func frameSize(display: CGSize, maxWidth: Int) -> CGSize {
         guard display.width > 0, display.height > 0 else { return CGSize(width: 1280, height: 800) }
-        let readable = min(2400, display.width * 900 / display.height)
+        let readable = min(widest, display.width * 900 / display.height)
         let width = min(display.width, max(Double(maxWidth), readable))
         let scale = width / display.width
         return CGSize(width: max(320, (display.width * scale).rounded()), height: max(200, (display.height * scale).rounded()))

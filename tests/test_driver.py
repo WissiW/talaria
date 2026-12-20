@@ -328,3 +328,37 @@ def test_an_install_leaves_a_closed_app_closed(tmp_path, monkeypatch):
     commands.build_app(str(tmp_path), open_after=False, runner=lambda a: calls.append(a[0]) or (1 if a[0] == "/usr/bin/pgrep" else 0),
                        out=lambda s: None, pause=lambda s: None)
     assert "/usr/bin/open" not in calls and "/usr/bin/osascript" not in calls
+
+
+def test_windows_clipboard_reads_stdin_as_utf8_without_flashing_a_console(monkeypatch):
+    from talaria import driver as drv
+    seen = []
+
+    def fake_run(command, **kw):
+        seen.append((command, kw))
+        return NS(returncode=0)
+
+    monkeypatch.setattr(drv.sys, "platform", "win32")
+    monkeypatch.setattr(drv.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(drv.subprocess, "run", fake_run)
+    sample = "café « Paramètres » €\nligne 2"
+    assert drv._copy(sample) is True
+    command, kw = seen[0]
+    script = command[-1]
+    assert command[:3] == ["powershell", "-NoProfile", "-NonInteractive"]
+    assert "ErrorActionPreference" in script
+    assert "UTF8Encoding" in script and script.index("InputEncoding") < script.index("ReadToEnd")
+    assert kw["input"] == sample.encode("utf-8") and not kw["input"].startswith(b"\xef\xbb\xbf")
+    assert kw["creationflags"] == 0x08000000
+    assert kw["stdout"] is drv.subprocess.DEVNULL and kw["stderr"] is drv.subprocess.DEVNULL
+
+
+def test_linux_clipboard_does_not_pass_windows_creationflags(monkeypatch):
+    from talaria import driver as drv
+    seen = []
+
+    monkeypatch.setattr(drv.sys, "platform", "linux")
+    monkeypatch.setattr(drv.shutil, "which", lambda name: "/usr/bin/wl-copy" if name == "wl-copy" else None)
+    monkeypatch.setattr(drv.subprocess, "run", lambda command, **kw: seen.append((command, kw)) or NS(returncode=0))
+    assert drv._copy("café") is True
+    assert seen[0][0] == ["wl-copy"] and "creationflags" not in seen[0][1]

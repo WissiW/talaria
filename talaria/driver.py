@@ -63,12 +63,19 @@ def fold(text: str) -> str:
 def _copy(text: str) -> bool:
     """Put text on the clipboard (Windows: PowerShell; Linux: wl-copy or xclip). False when none works."""
     if sys.platform == "win32":
-        commands = [["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"]]
+        commands = [["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                     "$ErrorActionPreference = 'Stop'; "
+                     "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
+                     "Set-Clipboard -Value ([Console]::In.ReadToEnd())"]]
+        extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     else:
         commands = [c for c in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(c[0])]
+        extra = {}
     for command in commands:
         try:
-            if subprocess.run(command, input=text.encode("utf-8"), timeout=5).returncode == 0:
+            done = subprocess.run(command, input=text.encode("utf-8"), timeout=5,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+            if done.returncode == 0:
                 return True
         except (OSError, subprocess.SubprocessError):
             continue

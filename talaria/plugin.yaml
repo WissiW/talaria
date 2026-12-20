@@ -3,7 +3,7 @@ version: 0.14.0
 manifest_version: 2
 api_version: 1
 description: >-
-  Live, voice-driven control of your computer in the spirit of OpenAI Skydive, on macOS, Windows and Linux.
+  Live, voice-driven control of your computer, on macOS, Windows and Linux.
   Talaria Live (installed from its page in Hermes) gives you a capsule, a shortcut and a live voice from any app;
   its brain runs on your Hermes access and acts on the screen (on Windows and Linux through Hermes computer_use).
   Inside Hermes, for any model, Talaria adds a fast multi-step action tool, a way to hand on-screen errands to the
@@ -89,12 +89,12 @@ config_schema:
     choices: [natural, snappy, balanced, patient]
     default: natural
     label: "Talaria Live reaction speed"
-    description: "How soon Talaria answers once you stop talking: natural (lets you pause), snappy (Skydive-like), balanced, or patient if it cuts you off."
+    description: "How soon Talaria answers once you stop talking: natural (lets you pause), snappy (answers at once), balanced, or patient if it cuts you off."
   live_instructions:
     type: str
     default: ""
     label: "Talaria Live instructions"
-    description: "Your own rules for the live co-pilot, like Skydive's custom instructions."
+    description: "Your own rules for the live co-pilot."
   always_on:
     type: bool
     default: false

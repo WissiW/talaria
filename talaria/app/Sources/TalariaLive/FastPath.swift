@@ -1,6 +1,6 @@
 import Foundation
 
-/// Simple spoken commands run at once, with no model and no screenshot: the routing the fastest Skydive
+/// Simple spoken commands run at once, with no model and no screenshot: the routing the fastest
 /// clones use (a scroll starts ~0.3 s after the words). "défile", "ouvre Notes", "clique sur Envoyer",
 /// "valide", "retour", "copie"… Anything else, or anything compound ("ouvre la Calculette et calcule…"),
 /// goes to the brain.

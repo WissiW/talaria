@@ -1,4 +1,4 @@
-"""Talaria Live: the Skydive-style session, run by the Talaria Live Mac app on Gemini Live.
+"""Talaria Live: the voice session, run by the Talaria Live Mac app on Gemini Live.
 
 Hermes's part is small and stays on this machine: it resolves the user's Gemini API key the way
 Hermes's own Gemini Live voice does, locks the whole session setup (model, voice, instructions and
@@ -6,7 +6,7 @@ the screen-control tools) inside a single-use ephemeral token, and hands the app
 The key never reaches the app, and the app cannot change the tools it was given.
 
 The app then streams the screen and the microphone straight to Gemini Live, and runs the tool calls
-on the Mac itself (real cursor, like Skydive), with its own rails: a few seconds' pause before a
+on the Mac itself (real cursor), with its own rails: a few seconds' pause before a
 send, payment or deletion, Esc twice to stop, the user's own mouse taking over, and banking and
 password apps and sites hidden and off limits.
 """

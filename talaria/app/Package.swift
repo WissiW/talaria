@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// Talaria Live: the Skydive-style co-pilot for the Mac. Built by `hermes talaria app` (or ./build.sh).
+// Talaria Live: the voice co-pilot for the Mac. Built by `hermes talaria app` (or ./build.sh).
 import PackageDescription
 
 let package = Package(

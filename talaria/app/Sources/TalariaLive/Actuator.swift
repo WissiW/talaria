@@ -5,7 +5,7 @@ import CoreGraphics
 /// Marks Talaria's own synthetic events so the input monitor can tell them from the user's.
 let talariaEventTag: Int64 = 0x5441_4C41
 
-/// The hands: real cursor, real clicks and keystrokes, like Skydive. Keyboard shortcuts follow the
+/// The hands: real cursor, real clicks and keystrokes. Keyboard shortcuts follow the
 /// current keyboard layout (AZERTY included), so cmd+a really is Select All.
 final class Actuator {
     var cursorSeconds = 0.35

@@ -200,7 +200,7 @@ enum Verdict {
     case confirm(String)  // what is about to happen, for the countdown banner
 }
 
-/// Talaria Live's rails. Skydive-style: protected apps and sites stay hidden and untouched; a send,
+/// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send,
 /// payment or deletion waits a few seconds so the user can cancel with Esc.
 final class SafetyGuard {
     private var cachedURL: (Date, String?, Int32)?

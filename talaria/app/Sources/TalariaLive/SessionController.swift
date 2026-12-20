@@ -37,7 +37,7 @@ final class SessionController {
     private var lastLate = (text: "", at: Date.distantPast)
     private var activeTask: String?
     private var typedCount = 0
-    // Like Skydive, a request starts on the user's words, not on GPT-Live's decision (~0.4 s earlier), and simple
+    // A request starts on the user's words, not on GPT-Live's decision (~0.4 s earlier), and simple
     // commands run with no model at all. GPT-Live's delegation, when it comes, is matched to the request
     // already running, so the voice still says its result.
     private var claims: [String] = []                  // requests started that the voice has not delegated yet
@@ -847,7 +847,7 @@ final class SessionController {
         phase = .idle
     }
 
-    // MARK: Starting on the words (Skydive does not wait for a turn to be "decided")
+    // MARK: Starting on the words (no waiting for a turn to be "decided")
 
     /// The user paused: start the request now. A simple command runs at once; anything else goes to the brain,
     /// which acts at once on an order ("ouvre…", "clique…") and, for other words, only once GPT-Live delegates
@@ -1087,7 +1087,7 @@ final class SessionController {
         return frame.contains(mouse) ? mouse : CGPoint(x: frame.midX, y: frame.midY)
     }
 
-    /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: like Skydive, what
+    /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: what
     /// was still planned is dropped, and the brain replans from the screen once they let go.
     private func takeover(changed: Bool) {
         guard useGPT, phase == .live else { return }
@@ -1410,7 +1410,7 @@ final class SessionController {
             let results = self.turnResults
             let interrupted = self.turnInterrupted
             self.turnInterrupted = false
-            if interrupted {  // Skydive's nack: the plan is dropped; replan once the user lets go
+            if interrupted {  // the plan is dropped; replan once the user lets go
                 self.pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
                 let limit = Date().addingTimeInterval(20)
                 while self.monitor.idleSeconds < 1.2 && Date() < limit && !self.stopRequested && self.isActive(id) {
@@ -1762,7 +1762,7 @@ final class SessionController {
         }
     }
 
-    /// The user is using the mouse or keyboard: wait for them to pause (like Skydive, they keep control).
+    /// The user is using the mouse or keyboard: wait for them to pause (they keep control).
     private func waitForUser() -> [String: Any]? {
         guard monitor.idleSeconds < 1.2 else { return nil }
         if !userTookOver {
@@ -1780,7 +1780,7 @@ final class SessionController {
         return nil
     }
 
-    /// Skydive pauses before sending or deleting. Esc cancels; returns true when the action may run.
+    /// A pause before sending or deleting. Esc cancels; returns true when the action may run.
     private func countdown(_ what: String, generation started: Int) -> Bool {
         lock.lock(); countingDown = true; lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }

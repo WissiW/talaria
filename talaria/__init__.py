@@ -1,4 +1,4 @@
-"""Talaria: live, voice-driven control of the Mac for Hermes, in the spirit of OpenAI Skydive.
+"""Talaria: live, voice-driven control of the computer for Hermes.
 
 Talaria only adds; it never replaces or reconfigures what Hermes already does (voice, wake word,
 computer_use, browser, the Stop button, approvals, models). What it adds:

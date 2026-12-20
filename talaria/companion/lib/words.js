@@ -118,8 +118,13 @@ function isAcknowledgement (words) {
   return folded.length > 0 && (ACKNOWLEDGEMENTS.has(folded) || folded.split(' ').every(w => ACKNOWLEDGEMENTS.has(w)))
 }
 
+const STOPS = new Set(['stop', 'arrete', 'arretes', 'stoppe', 'annule', 'pause', 'halt', 'para', 'parar'])
+const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no', 'wait'])
+
+/** « Stop », « non, stop, arrête », « bon stop »: four words at most, all a stop or a filler, one a stop. */
 function isStop (words) {
-  return /^(stop|arrete|arretes|arrete toi|stoppe|halt|para|parar)$/.test(fold(words))
+  const list = fold(words).split(' ').filter(Boolean)
+  return list.length > 0 && list.length <= 4 && list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
 }
 
 module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, WORDS }

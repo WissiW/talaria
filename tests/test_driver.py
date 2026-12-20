@@ -209,3 +209,36 @@ def test_a_drawn_cursor_glides_to_each_click():
     cursor = [m for m in shown if m.get("name") == "cursor"]
     assert cursor and cursor[0]["args"]["x"] == 50 and cursor[0]["args"]["y"] == 50
     assert shown[-1]["name"] == "cursor_click"
+
+
+def test_drive_mode_skips_the_last_look_when_the_closing_sentence_is_ready():
+    hands = Hands()
+    d = Driver(hands, POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None,
+               launch=lambda name, **k: {"ok": True, "opened": name, "name": name})
+    replies = iter([NS(content="", tool_calls=[NS(id="c1", function=NS(name="open_app", arguments='{"name": "Notes"}')),
+                                               NS(id="c2", function=NS(name="finish", arguments='{"text": "Notes est ouvert."}'))])])
+    stdin = io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Ouvre Notes"}) + "\n")
+    stdout = io.StringIO()
+    b.serve(lambda key, default: default, stdin=stdin, stdout=stdout, complete=lambda m, t: next(replies), drive=True, driver=d)
+    out = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert out[-1] == {"type": "done", "id": "t1", "text": "Notes est ouvert."}
+    captures = [c for c in hands.calls if c["action"] == "capture"]
+    assert len(captures) == 2   # the first look, and the open_app watching its window: none after
+
+
+def test_the_running_brain_keeps_a_choice_itself():
+    saved = {}
+    stdout = io.StringIO()
+    import time as clock
+    stdin_lines = [json.dumps({"type": "choose", "ref": 7, "effort": "medium"})]
+
+    class Slow(io.StringIO):   # the reply comes from a thread: keep the input open a moment
+        def __iter__(self):
+            for line in stdin_lines:
+                yield line + "\n"
+            clock.sleep(0.3)
+    b.serve(lambda key, default: default, stdin=Slow(), stdout=stdout, complete=lambda m, t: None,
+            save=lambda key, value: saved.__setitem__(key, value))
+    out = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    chosen = next(m for m in out if m["type"] == "chosen")
+    assert chosen["ref"] == 7 and chosen["ok"] is True and saved == {"brain_effort": "medium"}

@@ -25,6 +25,7 @@ renews that connection when it gets old or is refused.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import re
 import sys
@@ -37,6 +38,8 @@ from . import live, live_rtc
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
 MAX_STEPS = 30
+USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
+MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 MAX_TOKENS = 600
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
@@ -58,15 +61,22 @@ Be fast like a colleague who knows the Mac:
 - Target listed controls by `element` number AND their `label`, always both: the Mac checks one against the other.
 - Only when the user gives a calculation to do: open_app Calculette, press_keys "escape", then ONE type_text with the whole expression in digits, \
 e.g. "9*5*10*32=". Never click its keys one by one. Convert spoken numbers carefully (« trente-deux » is 32).
-- When you know the steps, send them all in ONE turn, in order: e.g. open_app Notes, then \
-click label "Nouvelle note", then type_text. A control that is not listed yet is targeted by `label` alone; the Mac waits for it to appear \
-and finds it by name (symbols and their names both work). Look again only when the next step depends on what \
-appears.
+- Every turn costs the user seconds: send ALL the steps you can foresee in ONE turn, in order. After open_app, go on \
+in the same turn with the controls that app always has, targeted by `label` alone (the Mac waits for each to appear and \
+finds it by name; symbols and their names both work): open_app Notes, click label "Nouvelle note", type_text; \
+open_app Calendrier, click label "Semaine", click label "Suivant"; open_app Réglages Système, click label "Wi-Fi". \
+Look again only when the next step depends on what appears (a search result, a list you cannot know).
+- To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say, \
+unless you truly need to read the screen after them (a result, a number, a list to choose from). If every step \
+succeeds the sentence is said at once and no new screenshot is taken; if one fails you get the screen and go on. \
+Example, « ouvre Notes et écris acheter du pain »: act steps=[open_app Notes, click label "Nouvelle note", type_text \
+"acheter du pain"], say="C'est noté dans une nouvelle note." A single action that completes the request: `act` \
+with that one step and `say` too.
 - x,y only for things without a name.
 Do what was asked, nothing more:
 - Opening or going somewhere is done as soon as that place is in front: stop there and say so. Never go on to click \
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
-- Asked to open an app: open_app, then stop. Never type or calculate anything in it, never make up numbers, names \
+- Asked to open an app: act steps=[open_app], say="<App> est ouvert." and nothing more. Never type or calculate anything in it, never make up numbers, names \
 or text the user did not give.
 - « Je ne le vois pas », « c'est pas sur mon écran »: the window is hidden. Bring that app in front again, look at the \
 screenshot, and say honestly what you see.
@@ -134,6 +144,61 @@ def _wire(call: Any, index: int = 0) -> dict[str, Any]:
     return {"call_id": call.id or f"call_{index}", "name": call.function.name, "args": args if isinstance(args, dict) else {}}
 
 
+FINISH = {"type": "function", "function": {
+    "name": "finish",
+    "description": "Last call of a turn whose actions complete the request: the one short sentence to say once they "
+                   "have all succeeded (no further screenshot is taken). If one fails, you get the screen back instead.",
+    "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "What to say, in the user's language"}},
+                   "required": ["text"]}}}
+
+
+ACT = {"type": "function", "function": {
+    "name": "act",
+    "description": "Several screen actions in order, in ONE call (this model sends one call per reply, so this is how "
+                   "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded, when they "
+                   "complete the request (no further screenshot then). Leave `say` out when you must read the screen "
+                   "afterwards. Each step is {tool, args} with the same args as that tool alone.",
+    "parameters": {"type": "object", "properties": {
+        "steps": {"type": "array", "items": {"type": "object", "properties": {
+            "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
+                                                      "point, draw, show_text or clear_drawings"},
+            "args": {"type": "object"}}, "required": ["tool", "args"]}},
+        "say": {"type": "string", "description": "What to say once all steps succeeded, in the user's language"}},
+        "required": ["steps"]}}}
+
+
+def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]]:
+    """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
+    call as `_origin`, for the transcript. Steps naming no screen tool are dropped."""
+    if wire["name"] != "act":
+        return [wire]
+    out = []
+    for i, step in enumerate(wire["args"].get("steps") or []):
+        if not isinstance(step, dict):
+            continue
+        tool, args = str(step.get("tool") or ""), step.get("args")
+        if tool in screen_tools:
+            out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": args if isinstance(args, dict) else {},
+                        "_origin": wire})
+    say = str(wire["args"].get("say") or "").strip()
+    if say:
+        out.append({"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say}, "_origin": wire})
+    return out or [{"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": ""}, "_origin": wire}]
+
+
+def _bare(call: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in call.items() if k != "_origin"}
+
+
+def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
+    """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere)."""
+    for c in calls:
+        r = results.get(c["call_id"])
+        if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor"):
+            return False
+    return True
+
+
 class _Amended(Exception):
     """The user went on with the sentence before anything was done: think again with all of it."""
 
@@ -155,7 +220,9 @@ class Brain:
         self.system = {"role": "system", "content": instructions(extra_instructions) + about}
         self.run_tool = run_tool
         self.local = {t["function"]["name"] for t in hermes_tools or []} if run_tool else set()
-        self.tools = chat_tools() + ([t for t in hermes_tools or []] if run_tool else [])
+        self.screen_tools = {t["function"]["name"] for t in chat_tools()}
+        self.tools = chat_tools() + [ACT, FINISH] + ([t for t in hermes_tools or []] if run_tool else [])
+        self.inner = {"finish"}                     # answered here, never sent to the Mac
         self.max_steps = max_steps
         self.history: list[dict[str, Any]] = []     # finished requests, text only
         self.notes: list[str] = []
@@ -219,16 +286,27 @@ class Brain:
                 return
             if not wire_calls and self.more.get(task_id):
                 continue
+            finish = next((c for c in wire_calls if c["name"] == "finish"), None)
+            wire_calls = [c for c in wire_calls if c["name"] != "finish"]
+            closing = str((finish or {}).get("args", {}).get("text") or "").strip()
             if not wire_calls:
+                said = closing or said
                 self._remember(text, said)
                 send({"type": "done", "id": task_id, "text": said or "C'est fait."})
                 return
+            if finish is not None:
+                wire_calls.append(finish)  # kept for the transcript; answered below
+            originals: list[dict[str, Any]] = []
+            for c in wire_calls:  # what the model actually called: an `act` once, not its steps
+                origin = c.get("_origin") or c
+                if all(o["call_id"] != origin["call_id"] for o in originals):
+                    originals.append(origin)
             turn.append({"role": "assistant", "content": said or None,
                          "tool_calls": [{"id": c["call_id"], "type": "function",
-                                         "function": {"name": c["name"], "arguments": json.dumps(c["args"])}}
-                                        for c in wire_calls]})
+                                         "function": {"name": c["name"], "arguments": json.dumps(c["args"], ensure_ascii=False)}}
+                                        for c in originals]})
             local = [c for c in wire_calls if c["name"] in self.local]
-            wire_calls = [c for c in wire_calls if c["name"] not in self.local]
+            wire_calls = [c for c in wire_calls if c["name"] not in self.local and c["name"] not in self.inner]
             for c in local:
                 turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": self._hermes(c)})
             if task_id in self.cancelled:
@@ -236,19 +314,37 @@ class Brain:
                 return
             if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
                 continue
+            # quick: the app may skip its screenshot when all goes well, the model will not look at it
+            quick = {"quick": True} if finish is not None else {}
             if streamed:
-                send({"type": "actions_end", "id": task_id, **({"say": said} if said else {})})
+                send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
-                send({"type": "actions", "id": task_id, "calls": wire_calls, **({"say": said} if said else {})})
+                send({"type": "actions", "id": task_id, "calls": [_bare(c) for c in wire_calls],
+                      **({"say": said} if said else {}), **quick})
             answer = receive(task_id)
             if answer is None:  # cancelled (Esc, the user spoke over it, the session ended)
                 self._remember(text, "(interrompu)")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
+            if finish is not None and closing and _all_ok(results, wire_calls) and not answer.get("note") \
+                    and not self.more.get(task_id) and not self.notes:
+                self._remember(text, closing)
+                send({"type": "done", "id": task_id, "text": closing})
+                return
+            not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
+            if finish is not None and "_origin" not in finish:
+                turn.append({"role": "tool", "tool_call_id": finish["call_id"], "content": json.dumps(not_said)})
+            acts: dict[str, list[dict[str, Any]]] = {}
             for c in wire_calls:
-                turn.append({"role": "tool", "tool_call_id": c["call_id"],
-                             "content": json.dumps(results.get(c["call_id"], {"ok": False, "error": "no result"}),
-                                                   ensure_ascii=False)[:2000]})
+                result = results.get(c["call_id"], {"ok": False, "error": "no result"})
+                if "_origin" in c:
+                    acts.setdefault(c["_origin"]["call_id"], []).append({"tool": c["name"], "result": result})
+                else:
+                    turn.append({"role": "tool", "tool_call_id": c["call_id"],
+                                 "content": json.dumps(result, ensure_ascii=False)[:2000]})
+            for act_id, steps in acts.items():
+                reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
+                turn.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
             follow = [{"type": "text", "text": "Écran après ces actions."}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
@@ -290,21 +386,26 @@ class Brain:
                     if kind == "text":
                         said += item
                     else:
-                        wire = _wire(item, len(calls))
-                        calls.append(wire)
-                        if wire["name"] not in self.local:
-                            send({"type": "action", "id": task_id, "call": wire})
+                        for wire in _expand(_wire(item, len(calls)), self.screen_tools):
+                            calls.append(wire)
+                            if wire["name"] not in self.local and wire["name"] not in self.inner:
+                                send({"type": "action", "id": task_id, "call": _bare(wire)})
                 timing()
+                if os.environ.get("TALARIA_DEBUG"):
+                    print("REPLY", [c["name"] for c in calls], said[:60], file=sys.stderr, flush=True)
                 return calls, said.strip(), True
             except (_Withdrawn, _Amended):
                 raise
             except Exception:
+                if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
+                    raise _Withdrawn() from None
                 if calls:
                     raise
                 self.stream = None  # this provider does not stream tool calls: plain requests from now on
         reply = self.complete(messages, self.tools)
         timing()
-        calls = [_wire(call, i) for i, call in enumerate(getattr(reply, "tool_calls", None) or [])]
+        calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
+                 for c in _expand(_wire(call, i), self.screen_tools)]
         return calls, (getattr(reply, "content", None) or "").strip(), False
 
     def _hermes(self, call: dict[str, Any]) -> str:
@@ -315,6 +416,16 @@ class Brain:
             out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
         return text[:TOOL_RESULT_CHARS]
+
+    def abort(self) -> None:
+        """Cut the model's reply under way (the request was cancelled): a reasoning model sends nothing while it
+        thinks, so waiting for its next word could take seconds. Called from the reader thread."""
+        close = getattr(self.stream, "abort", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - already over
+                pass
 
     def remember(self, request: str, outcome: str) -> None:
         """A request the Mac handled itself, so later ones can refer to it ("et maintenant ferme-la")."""
@@ -335,17 +446,24 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal.
     `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
     without."""
-    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, "")}
+    state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True}
 
     def extra() -> dict[str, Any]:
         return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
 
     def create(made: Any, name: str, **kwargs: Any) -> Any:
+        if state["parallel"] and kwargs.get("tools"):
+            kwargs["parallel_tool_calls"] = True  # several actions in one reply: each turn saved is 1.5 to 2.5 s
         try:
             return made.chat.completions.create(model=name, **kwargs, **extra())
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-            if status == 400 and state["effort"] and "reason" in str(exc).lower():
+            text = str(exc).lower()
+            if status == 400 and "parallel" in text and state["parallel"]:
+                state["parallel"] = False  # this provider refuses it: never send it again
+                kwargs.pop("parallel_tool_calls", None)
+                return create(made, name, **kwargs)
+            if status == 400 and state["effort"] and "reason" in text:
                 state["effort"] = ""  # this model takes no reasoning effort: never send it again
                 return made.chat.completions.create(model=name, **kwargs)
             raise
@@ -384,6 +502,11 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 raise
         raise RuntimeError("unreachable")
 
+    def abort() -> None:
+        chunks = state.get("chunks")
+        if chunks is not None and callable(getattr(chunks, "close", None)):
+            chunks.close()
+
     def stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
         """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete."""
         made, name = client()
@@ -397,8 +520,13 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             made, name = client(fresh=True)
             chunks = create(made, name, messages=messages, tools=tools, tool_choice="auto",
                             max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-        yield from _stream_calls(chunks)
+        state["chunks"] = chunks
+        try:
+            yield from _stream_calls(chunks)
+        finally:
+            state["chunks"] = None
 
+    stream.abort = abort  # type: ignore[attr-defined]
     complete.warm = warm  # type: ignore[attr-defined]
     complete.stream = stream  # type: ignore[attr-defined]
     return complete
@@ -525,18 +653,21 @@ def profile_memory() -> str:
     except ImportError:
         return ""
     parts = []
-    for name in ("USER.md", "MEMORY.md"):
+    # Who the user is, whole; the agent's own notes cut short: they are mostly about other work, and every
+    # character is sent with every step (audit of 2026-12-20: 17.6k characters a call).
+    for name, limit in (("USER.md", USER_CHARS), ("MEMORY.md", MEMORY_CHARS)):
         try:
-            parts.append((folder / name).read_text(encoding="utf-8")[:20_000])
+            text = (folder / name).read_text(encoding="utf-8")
         except OSError:
             continue
+        parts.append(text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0] + "\n…")
     return "\n\n".join(p for p in parts if p.strip())
 
 
 def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any = None,
           complete: Optional[Callable[..., Any]] = None,
           dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
-          driver: Any = None) -> int:
+          driver: Any = None, save: Optional[Callable[[str, Any], None]] = None) -> int:
     """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
@@ -621,6 +752,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 task_id = str(message.get("id") or "")
                 cancelled.add(task_id)
                 replies.setdefault(task_id, queue.Queue()).put(None)
+                if task_id == current.get("id"):
+                    brain.abort()
+            elif kind == "choose":  # the app's settings, kept by this running process: no Hermes to start
+                threading.Thread(target=choose_here, args=(message,), daemon=True).start()
             elif kind == "warm":
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
@@ -639,6 +774,19 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         inbox.put(None)
 
     brain.cancelled = cancelled
+    current: dict[str, str] = {}   # the request being thought about, for abort
+    swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
+
+    def choose_here(message: dict[str, Any]) -> None:
+        fields = {k: str(message.get(k) or "") for k in ("voice", "provider", "model", "effort", "journal", "color")}
+        try:
+            result = commands.choose(setting, save, **fields)
+        except Exception as exc:  # noqa: BLE001 - reported to the app, which falls back on `hermes talaria choose`
+            result = {"ok": False, "error": live_rtc._scrub(exc)}
+        if result.get("ok") and (fields["model"] or fields["effort"]) and complete is None:
+            swap["complete"] = hermes_complete(str(result.get("model") or model), str(result.get("provider") or provider),
+                                               effort=str(result.get("effort") or ""))
+        send({"type": "chosen", "ref": message.get("ref"), **result})
     threading.Thread(target=reader, daemon=True).start()
 
     def receive(task_id: str) -> Optional[dict[str, Any]]:
@@ -647,10 +795,13 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         return replies.setdefault(task_id, queue.Queue()).get()
 
     pending: dict[str, list[dict[str, Any]]] = {}
+    quick: set[str] = set()   # turns whose closing sentence is ready: no screenshot when all goes well
 
     def tell(message: dict[str, Any]) -> None:
         """Drive mode: the app is told each step (to show it); the calls stay here, to be run by the driver."""
         kind = message.get("type")
+        if kind in ("actions", "actions_end") and message.get("quick"):
+            quick.add(str(message.get("id")))
         if kind == "action":
             pending.setdefault(str(message.get("id")), []).append(message["call"])
         elif kind == "actions":
@@ -670,6 +821,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                   "ok": bool((result.get("result") or {}).get("ok", True))})
         if task_id in cancelled:
             return None
+        if task_id in quick:
+            quick.discard(task_id)
+            if _all_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
+                return {"results": results}
         return {"results": results, **driver.look()}
 
     while True:
@@ -682,6 +837,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         task_id = str(task.get("id") or "")
         if task_id in cancelled:
             continue
+        current["id"] = task_id
+        if swap.get("complete") is not None:
+            brain.complete = swap.pop("complete")
+            brain.stream = getattr(brain.complete, "stream", None)
         if driver is not None:
             driver.target = ""   # each request starts from the window in front
             if not task.get("image"):

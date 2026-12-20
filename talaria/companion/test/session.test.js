@@ -182,3 +182,26 @@ test('a colour shows at once and the last one picked is the one kept', async () 
   release(); await first
   assert.deepStrictEqual(kept, ['#8b5cf6', 'theme'])
 })
+
+test('a short « non, stop, arrête » is a stop, « n’arrête pas » is not', () => {
+  const { isStop } = require('../lib/words')
+  assert.ok(isStop('Non, stop, arrête'))
+  assert.ok(isStop('bon stop'))
+  assert.ok(!isStop("n'arrête pas de défiler"))
+  assert.ok(!isStop('arrête la musique et ouvre Notes'))
+})
+
+test('a setting goes through the running brain, with no Hermes to start', async () => {
+  const r = rig()
+  r.session.brainInfo = { type: 'ready' }
+  r.session.brain.start()
+  let started = 0
+  r.session.hermes.choose = async () => { started++; return { ok: true } }
+  const done = r.session.choose('effort', 'medium')
+  const asked = r.sent.find(m => m.type === 'choose')
+  assert.deepStrictEqual({ ...asked }, { type: 'choose', ref: asked.ref, effort: 'medium' })
+  r.session.onBrain({ type: 'chosen', ref: asked.ref, ok: true, effort: 'medium' })
+  await done
+  assert.strictEqual(started, 0)
+  assert.strictEqual(r.session.about.effort, 'medium')
+})

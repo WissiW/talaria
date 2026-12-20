@@ -367,6 +367,11 @@ class Session {
       case 'overlay':
         this.ui.overlay(String(message.name || ''), message.args || {})
         break
+      case 'chosen': {  // a setting kept by the brain (saveChoice)
+        const done = this.chooseWaiters && this.chooseWaiters.get(message.ref)
+        if (done) { this.chooseWaiters.delete(message.ref); const { type, ref, ...rest } = message; done(rest) }
+        break
+      }
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
         const text = String(message.text || '')
         if (!text || this.phase !== 'live') break
@@ -411,21 +416,38 @@ class Session {
     this.choosing = true
     this.choiceError = ''
     this.changed()
-    let answer = null
-    try { answer = await this.hermes.choose(args) } catch (e) {}
+    const fields = which === 'brain' ? { provider: parts[0], model: parts[1] } : { [which]: value }
+    const answer = await this.saveChoice(fields, args)
     this.choosing = false
     if (!answer || !answer.ok) {
       this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'
     } else {
       const { ok, ...chosen } = answer
       this.about = { ...this.about, ...chosen }
-      if (this.phase === 'idle' && !['color', 'journal'].includes(which)) {
+      // The running brain takes a new model or effort itself; only the voice needs a fresh one.
+      if (this.phase === 'idle' && which === 'voice') {
         this.brainInfo = null
         this.brain.stop()
         this.later(() => { if (this.phase === 'idle' && !this.brain.running()) this.brain.start() }, 2000)
       }
     }
     this.changed()
+  }
+
+  /** Keeps a setting through the brain already running (Hermes loaded: about 10 ms), else, or after 5 s without an
+   * answer (a brain from before this version), through `hermes talaria choose`. */
+  async saveChoice (fields, args) {
+    const viaHermes = async () => { try { return await this.hermes.choose(args) } catch (e) { return null } }
+    if (!this.brainInfo || !this.brain.running()) return viaHermes()
+    this.chooseRef = (this.chooseRef || 0) + 1
+    const ref = this.chooseRef
+    this.chooseWaiters = this.chooseWaiters || new Map()
+    const answer = await new Promise(resolve => {
+      this.chooseWaiters.set(ref, resolve)
+      this.brain.send({ type: 'choose', ref, ...fields })
+      this.later(() => { if (this.chooseWaiters.delete(ref)) resolve(undefined) }, 5000)
+    })
+    return answer === undefined ? viaHermes() : answer
   }
 
   /** A colour shows at once; Hermes keeps it in the background, the last one picked winning. */
@@ -440,7 +462,7 @@ class Session {
       const next = this.colorWanted
       this.colorWanted = null
       let answer = null
-      try { answer = await this.hermes.choose(['--color', next]) } catch (e) {}
+      answer = await this.saveChoice({ color: next }, ['--color', next])
       if (!answer || !answer.ok) { this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'; this.changed() }
     }
     this.colorSaving = false

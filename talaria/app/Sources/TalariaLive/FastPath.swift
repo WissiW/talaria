@@ -166,15 +166,26 @@ enum FastPath {
 
     /// True when the utterance reads as an order to act on the Mac ("ouvre…", "clique…", "et calcule…"):
     /// such a request may start before the voice confirms it; anything else waits for the voice.
+    /// After « tu peux / est-ce que tu pourrais… » the verb comes in the infinitive: « …aller sur Aside ».
+    private static let infinitives: Set<String> = [
+        "aller", "ouvrir", "fermer", "quitter", "cliquer", "appuyer", "taper", "ecrire", "saisir", "entrer", "chercher",
+        "rechercher", "trouver", "mettre", "selectionner", "cocher", "decocher", "lancer", "demarrer", "afficher", "montrer",
+        "creer", "ajouter", "supprimer", "effacer", "envoyer", "repondre", "transferer", "copier", "coller", "descendre",
+        "remonter", "defiler", "revenir", "retourner", "passer", "activer", "desactiver", "agrandir", "reduire", "zoomer",
+    ]
+    private static let modals = ["est ce que tu peux", "est ce que tu pourrais", "tu peux", "tu pourrais", "peux tu",
+                                 "pourrais tu", "can you", "could you"]
+
     static func isImperative(_ utterance: String) -> Bool {
         var text = " " + Snapper.normalize(utterance) + " "
+        let polite = modals.contains { text.contains(" \($0) ") }
         for filler in fillers { text = text.replacingOccurrences(of: " \(filler) ", with: " ") }
         var words = text.split(separator: " ").map(String.init)
         while let first = words.first, ["et", "puis", "ensuite", "alors", "maintenant", "and", "then"].contains(first) {
             words.removeFirst()
         }
         guard let first = words.first else { return false }
-        return imperatives.contains(first) || parse(utterance) != nil
+        return imperatives.contains(first) || (polite && infinitives.contains(first)) || parse(utterance) != nil
     }
 
     /// A sentence the user has not finished ("ouvre la…", "clique sur…", "et puis"): worth waiting a bit more.

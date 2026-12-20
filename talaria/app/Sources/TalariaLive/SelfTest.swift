@@ -796,6 +796,8 @@ enum SelfTest {
             ("Arrête !", .stop, true),
             ("Non, stop, arrête", .stop, true),
             ("Bon stop", .stop, true),
+            ("Est-ce que tu peux aller sur Aside ?", nil, true),
+            ("Tu pourrais afficher le menu Fichier ?", nil, true),
             ("Ouvre la", nil, true),
             ("Ouvre la Calculette et calcule douze fois sept", nil, true),
             ("Et calcule douze fois sept", nil, true),

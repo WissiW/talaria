@@ -117,3 +117,109 @@ def test_agent_takes_one_task_at_a_time():
     th.Event().wait(0.05)
     assert start("autre chose")["ok"]
     gate.set()
+
+
+def test_finish_says_the_sentence_once_every_action_succeeded():
+    complete = model(NS(content="", tool_calls=[call(1, "open_app", {"name": "Notes"}), call(2, "finish", {"text": "Notes est ouvert."})]))
+    sent = []
+    asked = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Ouvre Notes"}, sent.append,
+                                     lambda i: asked.append(i) or {"results": [{"call_id": "c1", "result": {"ok": True}}]})
+    kinds = [m["type"] for m in sent if m["type"] != "timing"]
+    assert kinds == ["actions", "done"] and sent[-1]["text"] == "Notes est ouvert."
+    actions = next(m for m in sent if m["type"] == "actions")
+    assert actions["quick"] is True and [c["name"] for c in actions["calls"]] == ["open_app"]   # finish stays here
+    assert len(complete.seen) == 1   # no second trip to the model
+
+
+def test_finish_after_a_failure_looks_again():
+    complete = model(NS(content="", tool_calls=[call(1, "click", {"label": "Wi-Fi"}), call(2, "finish", {"text": "Voilà."})]),
+                     NS(content="Je ne trouve pas le Wi-Fi.", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Wi-Fi"}, sent.append,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": False, "error": "introuvable"}}], "elements": ""})
+    assert sent[-1]["text"] == "Je ne trouve pas le Wi-Fi." and len(complete.seen) == 2
+    told = [m for m in complete.seen[1] if m.get("role") == "tool" and m.get("tool_call_id") == "c2"]
+    assert told and '"said": false' in told[0]["content"]
+
+
+def test_finish_alone_is_the_answer():
+    complete = model(NS(content="", tool_calls=[call(1, "finish", {"text": "Salut !"})]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
+    assert [m["type"] for m in sent if m["type"] != "timing"] == ["done"] and sent[-1]["text"] == "Salut !"
+
+
+def test_a_cut_stream_is_a_withdrawal_not_a_broken_provider():
+    def stream(messages, tools):
+        brain.cancelled.add("t1")
+        raise ConnectionError("closed")   # what closing the HTTP stream looks like from inside
+        yield  # pragma: no cover
+    brain = Brain(model(), stream=stream)
+    sent = []
+    brain.run({"id": "t1", "text": "Ouvre Notes"}, sent.append, lambda i: None)
+    assert brain.stream is stream   # still streaming for the next request
+    assert not [m for m in sent if m["type"] in ("error", "done")]
+
+
+def test_abort_closes_the_reply_under_way():
+    closed = []
+    stream = lambda m, t: iter(())  # noqa: E731
+    stream.abort = lambda: closed.append(True)
+    Brain(model(), stream=stream).abort()
+    assert closed == [True]
+
+
+def test_the_agents_notes_are_cut_short(tmp_path, monkeypatch):
+    import sys
+    import types
+    from talaria import brain as b
+    (tmp_path / "memories").mkdir()
+    (tmp_path / "memories" / "USER.md").write_text("Otsoa tutoie.")
+    (tmp_path / "memories" / "MEMORY.md").write_text("\n".join(f"note {i} " + "x" * 80 for i in range(200)))
+    monkeypatch.setitem(sys.modules, "hermes_constants", types.SimpleNamespace(get_hermes_home=lambda: tmp_path))
+    text = b.profile_memory()
+    assert text.startswith("Otsoa tutoie.") and len(text) < b.USER_CHARS + b.MEMORY_CHARS and text.endswith("…")
+
+
+def _act(i, steps, say=None):
+    return call(i, "act", {"steps": steps, **({"say": say} if say else {})})
+
+
+def test_act_runs_a_whole_plan_from_one_call_and_says_its_sentence():
+    complete = model(NS(content="", tool_calls=[_act(1, [{"tool": "open_app", "args": {"name": "Notes"}},
+                                                         {"tool": "click", "args": {"label": "Nouvelle note"}},
+                                                         {"tool": "ask_agent", "args": {"task": "x"}}],   # not a screen tool: dropped
+                                                     "C'est noté.")]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Note"}, sent.append, lambda i: {"results": [
+        {"call_id": "c1.0", "result": {"ok": True}}, {"call_id": "c1.1", "result": {"ok": True}}]})
+    actions = next(m for m in sent if m["type"] == "actions")
+    assert [c["name"] for c in actions["calls"]] == ["open_app", "click"] and actions["quick"] is True
+    assert all("_origin" not in c for c in actions["calls"])
+    assert sent[-1] == {"type": "done", "id": "t1", "text": "C'est noté."} and len(complete.seen) == 1
+
+
+def test_a_failed_step_of_act_shows_the_screen_with_every_result():
+    complete = model(NS(content="", tool_calls=[_act(1, [{"tool": "open_app", "args": {"name": "Notes"}},
+                                                         {"tool": "click", "args": {"label": "Nouvelle note"}}], "Fait.")]),
+                     NS(content="Je ne trouve pas le bouton Nouvelle note.", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Note"}, sent.append, lambda i: {"results": [
+        {"call_id": "c1.0", "result": {"ok": True}}, {"call_id": "c1.1", "result": {"ok": False, "error": "introuvable"}}],
+        "elements": "[Contrôles de la fenêtre au premier plan]"})
+    assert sent[-1]["text"] == "Je ne trouve pas le bouton Nouvelle note."
+    second = complete.seen[1]
+    assistant = next(m for m in second if m.get("role") == "assistant")
+    assert [c["function"]["name"] for c in assistant["tool_calls"]] == ["act"]   # what the model called, once
+    tool = [m for m in second if m.get("role") == "tool"]
+    assert len(tool) == 1 and tool[0]["tool_call_id"] == "c1"
+    body = json.loads(tool[0]["content"])
+    assert [s["tool"] for s in body["steps"]] == ["open_app", "click"] and body["say"]["said"] is False
+
+
+def test_act_without_steps_is_just_the_answer():
+    complete = model(NS(content="", tool_calls=[_act(1, [], "Salut !")]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
+    assert [m["type"] for m in sent if m["type"] != "timing"] == ["done"] and sent[-1]["text"] == "Salut !"

@@ -494,26 +494,48 @@ final class SessionController {
         guard !Activity.shared.choosing else { return }
         Activity.shared.choosing = true
         Activity.shared.choiceError = ""
-        DispatchQueue.global(qos: .userInitiated).async {
-            let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40)) }
-            let ok = (answer?["ok"] as? Bool) == true
-            DispatchQueue.main.async {
-                let activity = Activity.shared
-                activity.choosing = false
-                guard ok, let answer else {
-                    activity.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
-                    return
-                }
-                activity.brain = answer.filter { $0.key != "ok" }
-                Trace.log("CHOIX \(which) \(value)")
-                // Two seconds: the previous brain must be gone before the next one starts. The colour and the
-                // journal are not the brain's business: it keeps running.
-                if self.phase == .idle, !["color", "journal"].contains(which) {
-                    self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
-                    self.brain.stop()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
-                }
+        let fields: [String: String] = which == "brain" ? ["provider": parts[0], "model": parts[1]] : [which: value]
+        saveChoice(fields, arguments) { answer in
+            let activity = Activity.shared
+            activity.choosing = false
+            guard (answer?["ok"] as? Bool) == true, let answer else {
+                activity.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                return
             }
+            activity.brain = answer.filter { $0.key != "ok" }
+            Trace.log("CHOIX \(which) \(value)")
+            // The running brain takes a new model or effort itself, from the next request on. Only the voice needs
+            // a fresh brain: two seconds, for the previous one to be gone before the next one starts.
+            if self.phase == .idle, which == "voice" {
+                self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
+                self.brain.stop()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
+            }
+        }
+    }
+
+    /// Keeps a setting: through the brain already running (Hermes loaded: about 10 ms), else, or if it does not
+    /// answer within 5 s (a brain from before this version), through `hermes talaria choose` (about 1.5 s).
+    /// `done` runs on the main thread.
+    private var chooseRef = 0
+    private var chooseWaiters: [Int: ([String: Any]?) -> Void] = [:]  // main thread
+    private func saveChoice(_ fields: [String: String], _ arguments: [String], _ done: @escaping ([String: Any]?) -> Void) {
+        let viaHermes = {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40)) }
+                DispatchQueue.main.async { done(answer) }
+            }
+        }
+        talk.lock(); let ready = brainInfo != nil; talk.unlock()
+        guard ready, brain.isRunning else { viaHermes(); return }
+        chooseRef += 1
+        let ref = chooseRef
+        chooseWaiters[ref] = done
+        var message: [String: Any] = ["type": "choose", "ref": ref]
+        fields.forEach { message[$0.key] = $0.value }
+        brain.send(message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if self.chooseWaiters.removeValue(forKey: ref) != nil { viaHermes() }
         }
     }
 
@@ -530,17 +552,14 @@ final class SessionController {
         guard !colorSaving, let value = colorWanted else { return }
         colorWanted = nil
         colorSaving = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose", "--color", value], timeout: 40)) }
-            DispatchQueue.main.async {
-                self.colorSaving = false
-                if (answer?["ok"] as? Bool) == true {
-                    Trace.log("CHOIX color \(value)")
-                } else {
-                    Activity.shared.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
-                }
-                self.saveColor()
+        saveChoice(["color": value], ["--color", value]) { answer in
+            self.colorSaving = false
+            if (answer?["ok"] as? Bool) == true {
+                Trace.log("CHOIX color \(value)")
+            } else {
+                Activity.shared.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
             }
+            self.saveColor()
         }
     }
 
@@ -1203,6 +1222,11 @@ final class SessionController {
             }
         case "rtc":
             voiceOpened(message)
+        case "chosen":  // a setting kept by the brain (saveChoice)
+            DispatchQueue.main.async {
+                guard let ref = (message["ref"] as? NSNumber)?.intValue, let done = self.chooseWaiters.removeValue(forKey: ref) else { return }
+                done(message.filter { $0.key != "type" && $0.key != "ref" })
+            }
         case "timing":  // how long one model turn took (first word, whole reply)
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
@@ -1222,11 +1246,11 @@ final class SessionController {
             queueBrainAction(id: id, call: call)
         case "actions_end":
             guard isActive(id) else { return }
-            finishBrainTurn(id: id)
+            finishBrainTurn(id: id, quick: (message["quick"] as? Bool) == true)
         case "actions":  // a whole turn at once
             guard isActive(id), let calls = message["calls"] as? [[String: Any]] else { return }
             calls.forEach { queueBrainAction(id: id, call: $0) }
-            finishBrainTurn(id: id)
+            finishBrainTurn(id: id, quick: (message["quick"] as? Bool) == true)
         case "done", "error":
             guard isActive(id) else { return }
             let text = kind == "done" ? (message["text"] as? String ?? "C'est fait.")
@@ -1321,7 +1345,15 @@ final class SessionController {
         return "Not run: you already clicked «\(label)» for this request. Do not click it again. Stop, and ask the user one short question."
     }
 
-    private func finishBrainTurn(id: String) {
+    /// Every result plainly ok: with `quick` (the brain already has its closing sentence), no screenshot is needed.
+    private static func allOK(_ results: [[String: Any]]) -> Bool {
+        !results.isEmpty && results.allSatisfy { entry in
+            guard let r = entry["result"] as? [String: Any] else { return false }
+            return (r["ok"] as? Bool) == true && r["under_cursor"] == nil && r["skipped"] == nil && r["refused"] == nil
+        }
+    }
+
+    private func finishBrainTurn(id: String, quick: Bool = false) {
         actions.async {
             guard self.turnID == id else { return }
             self.turnID = ""
@@ -1336,6 +1368,11 @@ final class SessionController {
                 }
                 guard !self.stopRequested, self.isActive(id) else { return }
                 self.pill.setState(L("Je reprends…"))
+            }
+            if quick && !interrupted && Self.allOK(results) {
+                guard !self.stopRequested, self.isActive(id) else { return }
+                self.brain.send(["type": "results", "id": id, "results": results])
+                return
             }
             let reading = self.readControls()
             if self.turnActed {

@@ -315,7 +315,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         out(json.dumps(live_rtc.exchange(offer, setting)))
         return 0
     if command == "brain":
-        return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)))
+        return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)), save=save)
     if command == "screen":
         return screen_cli(args, setting=setting, dispatch=dispatch, out=out)
     if command == "journal":

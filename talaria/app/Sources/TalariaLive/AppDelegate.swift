@@ -56,6 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "conversation":
             guard let found = History.read(request["which"] as? String ?? "") else { return ["ok": false, "error": "not_found"] }
             return ["ok": true, "session": found]
+        case "errand":
+            let text = ((request["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 4_000 else { return ["ok": false, "error": "bad_text"] }
+            return session.errand(text)
+        case "errand_result": return session.errandResult(request["which"] as? String ?? "")
+        case "errand_cancel":
+            session.cancelErrand(request["which"] as? String ?? "")
+            return ["ok": true]
         case "forget":
             let which = request["which"] as? String ?? ""
             if which == "all" { History.forgetAll() } else { History.forget(which) }

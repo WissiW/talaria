@@ -156,6 +156,10 @@ final class SessionController {
     }
 
     func stop(reason: String, waitForRelease: Bool = false) {
+        quiet = false
+        talk.lock()
+        for (id, errand) in errands where !errand.done { errands[id] = (true, L("Arrêté avant la fin."), errand.steps) }
+        talk.unlock()
         stopRequested = true
         cancelAll()
         reconnecting = false
@@ -338,6 +342,75 @@ final class SessionController {
 
     /// Cancels what is running or about to run; the session goes on.
     func cancelCurrent() { monitor.onEscape?() }
+
+    // MARK: Errands from a Hermes conversation
+
+    // The agent of a Hermes conversation hands Talaria an on-screen errand (the plugin's talaria_do tool). The brain
+    // does it with the same hands as a spoken request and the capsule shows it; the answer goes back in writing, not
+    // aloud. With no session open, a quiet one opens for it (no voice, no microphone) and closes once it is done.
+    private var errands: [String: (done: Bool, text: String, steps: [String])] = [:]  // under `talk`
+    private var errandCount = 0
+    private var quiet = false
+
+    /// Main thread.
+    func errand(_ text: String) -> [String: Any] {
+        if phase == .connecting { return ["ok": false, "error": "busy"] }
+        errandCount += 1
+        let id = "hermes-\(errandCount)"
+        if phase == .idle {
+            quiet = true
+            stopRequested = false
+            engine = "gpt-live"  // the brain does the work, with no voice call
+            wireGPT()
+            if !brain.isRunning, let error = brain.start() {
+                quiet = false
+                return ["ok": false, "error": error.localizedDescription]
+            }
+            pill.show()
+            overlay.show()
+            goLive()
+            if micOn { toggleMic() }  // nothing listens in a quiet session
+        }
+        talk.lock()
+        errands[id] = (false, "", [])
+        let previous = activeTask
+        activeTask = id
+        talk.unlock()
+        if let previous {
+            brain.send(["type": "cancel", "id": previous])
+            cancelAll()
+        }
+        pill.typed(text)
+        actions.async { self.sendTask(id: id, text: text) }
+        return ["ok": true, "id": id]
+    }
+
+    func errandResult(_ id: String) -> [String: Any] {
+        talk.lock(); defer { talk.unlock() }
+        guard let errand = errands[id] else { return ["ok": false, "error": "unknown_errand"] }
+        var out: [String: Any] = ["ok": true, "done": errand.done, "steps": errand.steps]
+        if errand.done {
+            out["text"] = errand.text
+            errands[id] = nil
+        }
+        return out
+    }
+
+    /// The conversation's Stop button.
+    func cancelErrand(_ id: String) {
+        guard isActive(id) else { return }
+        brain.send(["type": "cancel", "id": id])
+        cancelAll()
+        finish(id, text: L("Arrêté."))
+    }
+
+    private func noteStep(_ id: String, _ name: String, _ args: [String: Any], _ result: [String: Any]) {
+        let failed = (result["ok"] as? Bool) == false
+        let step = Activity.describe(name, args, result) + (failed ? " (\(result["error"] as? String ?? "failed"))" : "")
+        talk.lock()
+        if errands[id] != nil { errands[id]!.steps.append(step) }
+        talk.unlock()
+    }
 
     private func noteToModel(_ text: String) {
         if useGPT { brain.send(["type": "note", "text": text]) } else { live.sendNote(text) }
@@ -840,7 +913,7 @@ final class SessionController {
     private func voiceTarget(_ id: String) -> String? {
         talk.lock(); defer { talk.unlock() }
         if let delegation = voiceFor[id] { return delegation }
-        if id.hasPrefix("typed-") || id.hasPrefix("spec-") || id.hasPrefix("fast-") { return nil }
+        if id.hasPrefix("typed-") || id.hasPrefix("spec-") || id.hasPrefix("fast-") || id.hasPrefix("hermes-") { return nil }
         return id  // started by the delegation itself
     }
 
@@ -848,6 +921,11 @@ final class SessionController {
     private func finish(_ id: String, text: String) {
         Trace.log("FIN \(id) : « \(text) »")
         Activity.main { $0.worked(id) }
+        talk.lock()
+        let errand = errands[id] != nil && errands[id]!.done == false
+        if errand { errands[id]!.done = true; errands[id]!.text = text }
+        talk.unlock()
+        if errand { closeQuietSoon() }
         talk.lock()
         if activeTask == id { activeTask = nil }
         lastOutcome = (text, Date())
@@ -861,6 +939,15 @@ final class SessionController {
             talk.lock(); voiceFor[id] = nil; talk.unlock()
         } else {
             pill.appendTalaria(text + " ")
+        }
+    }
+
+    /// A quiet session (opened for an errand) closes a few seconds after its last errand, so the answer can be read.
+    private func closeQuietSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.quiet, self.phase == .live else { return }
+            self.talk.lock(); let busy = self.activeTask != nil; self.talk.unlock()
+            if !busy { self.stop(reason: L("Terminé.")) }
         }
     }
 
@@ -1156,6 +1243,7 @@ final class SessionController {
                 return
             }
             let result = self.run(name, args, generation: self.turnGeneration)
+            self.noteStep(id, name, args, result)
             if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
                 self.turnActed = true
                 if name == "open_app" || name == "open_url" { self.turnSlow = true }

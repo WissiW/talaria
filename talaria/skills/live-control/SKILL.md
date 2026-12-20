@@ -1,6 +1,6 @@
 ---
 name: live-control
-description: Drive the user's Mac fast and safely while they talk to you, Skydive-style, with computer_use, browser_exec and talaria_batch.
+description: Do things on the user's Mac fast - hand the whole errand to talaria_do in one call; computer_use and talaria_batch only as a fallback.
 ---
 
 # Live control with Talaria
@@ -10,11 +10,19 @@ The user is watching their screen and talking to you. Speed and clarity matter m
 ## Pick the fastest route
 
 1. **A connector or API tool exists for the job**: use it, no screen at all.
-2. **A web app** (accounting, CRM, back office, webmail): `browser_exec` in the user's own browser
-   (they connect it with `/browser connect`). Put a whole sub-procedure in one call: navigate, wait,
-   read the page, fill, click. Read with `page_info()` or `js()` instead of screenshots when you can.
-3. **A Mac app**: `computer_use` with `action="capture"`, `mode="som"` (or `mode="ax"` if you cannot
-   see images), then `talaria_batch` for every step that is valid on that screen.
+2. **Anything on this Mac's screen** (open an app, fill a field, move an event, write a note, a web page
+   in the browser): call `talaria_do` once with the whole errand, in plain words and with every detail
+   (names, dates, the exact text to type). Do not capture or list apps first: Talaria Live reads the
+   screen itself and does the errand in seconds. Then tell the user its `answer` in one sentence.
+   - If it returns `ok: false` because the app is missing or busy, fall back to 3 or 4.
+   - `stopped`: the user stopped it. Do nothing more; say where things stand.
+   - Do not split one errand into several `talaria_do` calls; one call per thing the user asked.
+3. **Fallback, a web app**: `browser_exec` in the user's own browser (they connect it with
+   `/browser connect`). Put a whole sub-procedure in one call.
+4. **Fallback, a Mac app**: `computer_use` with `action="capture"`, `mode="som"` (or `mode="ax"` if you
+   cannot see images), then `talaria_batch` for every step that is valid on that screen.
+
+The rest of this page is about the fallback (4).
 
 ## Batching well
 

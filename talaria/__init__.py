@@ -26,7 +26,8 @@ from . import commands
 from .batch import run_batch
 from .context import build_context
 from .safety import Policy
-from .schemas import TALARIA_BATCH
+from .errand import run_errand
+from .schemas import TALARIA_BATCH, TALARIA_DO
 from .tracker import Tracker, session_key
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,13 @@ class Talaria:
         finally:
             _IN_BATCH.reset(token)
 
+    def errand_handler(self, args: dict[str, Any], **kwargs: Any) -> Any:
+        try:
+            return run_errand(str((args or {}).get("task") or ""), interrupted=self._interrupted)
+        except Exception as exc:  # handlers never raise
+            logger.exception("talaria_do failed")
+            return json.dumps({"ok": False, "error": f"talaria_do failed: {exc}"})
+
     # ── hooks ───────────────────────────────────────────────────────────────
     def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
@@ -218,6 +226,8 @@ def register(ctx: Any) -> None:
         ctx.register_rpc("blind", link_blind)
     ctx.register_tool(name="talaria_batch", toolset="talaria", schema=TALARIA_BATCH, handler=plugin.batch_handler,
                       description="Several desktop actions in one call, verified once", emoji="🪽")
+    ctx.register_tool(name="talaria_do", toolset="talaria", schema=TALARIA_DO, handler=plugin.errand_handler,
+                      description="An on-screen errand on this Mac, done fast by Talaria Live", emoji="🪽")
     ctx.register_hook("pre_tool_call", plugin.pre_tool_call)
     ctx.register_hook("post_tool_call", plugin.post_tool_call)
     ctx.register_hook("pre_llm_call", plugin.pre_llm_call)

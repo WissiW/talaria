@@ -1,0 +1,64 @@
+"""talaria_do: the errand goes to the app, the answer comes back, Stop cancels it."""
+import json
+
+from talaria.errand import run_errand
+
+
+class App:
+    def __init__(self, polls_before_done=2, running=True, takes=True):
+        self.polls, self.running, self.takes, self.sent = polls_before_done, running, takes, []
+
+    def ask(self, request):
+        self.sent.append(request)
+        if not self.running:
+            return None
+        cmd = request["cmd"]
+        if cmd == "state":
+            return {"ok": True}
+        if cmd == "errand":
+            return {"ok": True, "id": "hermes-1"} if self.takes else {"ok": False, "error": "busy"}
+        if cmd == "errand_result":
+            self.polls -= 1
+            return {"ok": True, "done": self.polls <= 0, "text": "Done.", "steps": ["Opening Calendar"]}
+        return {"ok": True}
+
+
+def go(app, **kw):
+    kw.setdefault("interrupted", lambda: False)
+    return json.loads(run_errand("Move the call", ask=app.ask, sleep=lambda s: None, platform="darwin",
+                                 wake=lambda a, s: False, **kw))
+
+
+def test_the_answer_and_steps_come_back():
+    out = go(App())
+    assert out["ok"] and out["answer"] == "Done." and out["steps"] == ["Opening Calendar"]
+
+
+def test_stop_cancels_the_errand_in_the_app():
+    app = App(polls_before_done=99)
+    out = go(app, interrupted=lambda: len(app.sent) > 3)
+    assert out["stopped"] == "stopped_by_user" and app.sent[-1] == {"cmd": "errand_cancel", "which": "hermes-1"}
+
+
+def test_too_long_is_cancelled():
+    app = App(polls_before_done=99)
+    ticks = iter(range(0, 10000, 50))
+    out = go(app, clock=lambda: next(ticks), limit=100)
+    assert not out["ok"] and app.sent[-1]["cmd"] == "errand_cancel"
+
+
+def test_no_app_points_to_computer_use():
+    assert "computer_use" in go(App(running=False))["error"]
+
+
+def test_a_busy_app_says_so():
+    assert "busy" in go(App(takes=False))["error"]
+
+
+def test_not_a_mac():
+    out = json.loads(run_errand("x", interrupted=lambda: False, platform="linux"))
+    assert "macOS" in out["error"]
+
+
+def test_empty_task():
+    assert not json.loads(run_errand(" ", interrupted=lambda: False))["ok"]

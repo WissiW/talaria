@@ -44,3 +44,24 @@ TALARIA_BATCH = {
         "required": ["steps"],
     },
 }
+
+
+TALARIA_DO = {
+    "name": "talaria_do",
+    "description": (
+        "Do an errand on the user's Mac screen, fast: Talaria Live reads the front window, opens apps, clicks and types "
+        "in a few seconds, shows it in its capsule, and returns its answer and the steps. Prefer it to computer_use for "
+        "anything on this Mac (open an app, fill a field, move an event, write a note). Give the whole errand in one "
+        "call, in plain words, with every detail it needs (names, dates, text to type); it cannot ask you questions. "
+        "A send, payment or deletion pauses a few seconds so the user can cancel; banking, tax and password apps are "
+        "off limits. Report its answer to the user in your own words."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "task": {"type": "string", "description": "The errand, e.g. \"In Calendar, move tomorrow's call with Sarah "
+                                                      "to 4 pm\"."},
+        },
+        "required": ["task"],
+    },
+}

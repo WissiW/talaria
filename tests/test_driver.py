@@ -121,6 +121,19 @@ def test_the_three_refusals_hold():
     assert out[0]["result"]["refused"]
 
 
+def test_a_table_is_pasted_at_once_and_still_guarded(monkeypatch):
+    import talaria.driver as module
+    copied = []
+    monkeypatch.setattr(module, "_copy", lambda text: copied.append(text) or True)
+    hands = Hands()
+    d = driver(hands)
+    out = d.run([{"call_id": "a", "name": "type_text", "args": {"text": "Modèle\tVentes\nA\t1", "paste": True}}], lambda: False)
+    assert out[0]["result"]["ok"] and copied == ["Modèle\tVentes\nA\t1"]
+    assert hands.calls[-1].get("action") == "key" and "v" in hands.calls[-1].get("keys", "")
+    out = d.run([{"call_id": "b", "name": "type_text", "args": {"text": "4111 1111 1111 1111", "paste": True}}], lambda: False)
+    assert out[0]["result"]["refused"] and len(copied) == 1   # the rails hold for a paste too
+
+
 def test_a_failed_step_stops_the_rest():
     hands = Hands()
     d = driver(hands)

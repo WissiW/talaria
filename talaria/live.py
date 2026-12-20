@@ -80,8 +80,10 @@ def function_declarations() -> list[dict[str, Any]]:
                "clicks": {"type": "INTEGER", "description": "1 (default) or 2 for a double click."}, "intent": _INTENT},
               ["label"]),
         _decl("type_text", "Type text. With `element` or `label`, that field is clicked first; without, the text goes "
-                           "to the focused field. Set submit to press Return afterwards.",
+                           "to the focused field. Set submit to press Return afterwards. Set paste to put it in at once.",
               {"text": {"type": "STRING"}, "element": _ELEMENT, "label": _LABEL, "submit": {"type": "BOOLEAN"},
+               "paste": {"type": "BOOLEAN", "description": "Paste the whole text at once instead of typing it: a table "
+                         "as tab-separated columns, one row per line, fills a spreadsheet's cells in one go."},
                "intent": _INTENT}, ["text"]),
         _decl("press_keys", "Press a key or a shortcut, e.g. \"return\", \"tab\", \"cmd+s\", \"cmd+shift+4\".",
               {"keys": {"type": "STRING"}, "intent": _INTENT}, ["keys"]),

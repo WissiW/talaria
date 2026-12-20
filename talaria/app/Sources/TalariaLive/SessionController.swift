@@ -1671,6 +1671,8 @@ final class SessionController {
                     _ = actuator.press("escape"); usleep(40_000); _ = actuator.press("escape"); usleep(60_000)
                 }
                 if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
+            } else if (args["paste"] as? Bool) == true {
+                actuator.paste(text)  // a table lands in its cells at once
             } else {
                 actuator.type(text)
             }

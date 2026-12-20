@@ -60,7 +60,23 @@ def fold(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
+def _copy(text: str) -> bool:
+    """Put text on the clipboard (Windows: PowerShell; Linux: wl-copy or xclip). False when none works."""
+    if sys.platform == "win32":
+        commands = [["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"]]
+    else:
+        commands = [c for c in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(c[0])]
+    for command in commands:
+        try:
+            if subprocess.run(command, input=text.encode("utf-8"), timeout=5).returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
 @dataclass
+
 class Control:
     index: int
     role: str
@@ -473,7 +489,10 @@ class Driver:
             cu = {"action": "type", "text": text}
             if (refused := self._guard(cu, intent if not args.get("submit") else intent, text[:40], cancelled)):
                 return refused
-            out = self.call(cu)
+            if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
+                out = self.call({"action": "key", "keys": "ctrl+v"})
+            else:
+                out = self.call(cu)
             if args.get("submit") and _ok(out):
                 out = self.call({"action": "key", "keys": "return"})
             return {"ok": _ok(out), "typed": len(text), **_err(out)}

@@ -93,6 +93,21 @@ final class Actuator {
     }
 
     /// Types any text (accents, emoji) as Unicode; a newline is a Return key press.
+    /// Puts the text in at once through the clipboard (⌘V), then gives the user back what they had copied.
+    func paste(_ text: String) {
+        let board = NSPasteboard.general
+        let before = board.string(forType: .string)
+        board.clearContents()
+        board.setString(text, forType: .string)
+        let mine = board.changeCount
+        _ = press("cmd+v")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            guard board.changeCount == mine else { return }  // the user copied something meanwhile: leave it
+            board.clearContents()
+            if let before { board.setString(before, forType: .string) }
+        }
+    }
+
     func type(_ text: String) {
         let lines = text.components(separatedBy: "\n")
         for (index, line) in lines.enumerated() {

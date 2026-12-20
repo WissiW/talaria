@@ -106,3 +106,18 @@ def test_the_same_failing_gesture_twice_hands_back_at_once():
     assert len(calls) == 2
     done = [m for m in sent if m.get("type") == "done"][-1]
     assert "semaine prochaine" in done["text"]
+
+
+def test_an_empty_answer_is_never_reported_as_done():
+    seen = []
+
+    def complete(messages, tools):
+        seen.append(messages)
+        return NS(content="", tool_calls=[])
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Va dans Réglages"}, sent.append, lambda i: None)
+    assert len(seen) == 2
+    done = [m for m in sent if m.get("type") == "done"][-1]
+    assert done["text"] != "C'est fait." and "rien" in done["text"]
+    roles = [m["role"] for m in seen[1]]
+    assert all(not (a == b == "user") for a, b in zip(roles, roles[1:]))

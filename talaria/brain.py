@@ -350,6 +350,8 @@ class Brain:
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
+        acted = False                 # a gesture or a Hermes tool has run for this request
+        nudged = False
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
             if rest:
@@ -381,6 +383,18 @@ class Brain:
             closing = str((finish or {}).get("args", {}).get("text") or "").strip()
             if not wire_calls:
                 said = closing or said
+                if not said and not acted:
+                    # Nothing done and nothing said: « C'est fait » would be false. Ask once more, then say so.
+                    if not nudged:
+                        nudged = True
+                        nudge = {"type": "text", "text":
+                                 "You did nothing and said nothing. Act on the request now, or ask one short question."}
+                        if turn and turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
+                            turn[-1]["content"].append(nudge)   # one user message, never two in a row
+                        else:
+                            turn.append({"role": "user", "content": [nudge]})
+                        continue
+                    said = "Je n'ai rien pu faire. Tu peux me le redire autrement ?"
                 self._remember(text, said)
                 send({"type": "done", "id": task_id, "text": said or "C'est fait."})
                 return
@@ -395,6 +409,7 @@ class Brain:
                          "tool_calls": [{"id": c["call_id"], "type": "function",
                                          "function": {"name": c["name"], "arguments": json.dumps(c["args"], ensure_ascii=False)}}
                                         for c in originals]})
+            acted = True
             local = [c for c in wire_calls if c["name"] in self.local]
             wire_calls = [c for c in wire_calls if c["name"] not in self.local and c["name"] not in self.inner]
             for c in local:

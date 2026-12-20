@@ -145,6 +145,7 @@ def test_a_failed_step_stops_the_rest():
 def test_mac_shortcuts_become_ctrl():
     assert keys_for("cmd+s", "linux") == "ctrl+s" and keys_for("cmd+s", "darwin") == "cmd+s"
     assert keys_for("Enter", "win32") == "return"
+    assert keys_for("shift+ArrowDown", "linux") == "shift+down"
 
 
 def test_drawings_go_to_the_companion():

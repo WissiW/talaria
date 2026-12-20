@@ -41,7 +41,7 @@ MAX_STEPS = 30
 USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
 MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
-MAX_TOKENS = 600
+MAX_TOKENS = 2500  # a Blender scene is a page of code; screen actions stay far below
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
 # Hermes's own reasoning-effort words (its model picker sets them); "" leaves the model's default.
@@ -75,13 +75,21 @@ Example, « ouvre Notes et écris acheter du pain »: act steps=[open_app Notes,
 "acheter du pain"], say="C'est noté dans une nouvelle note." A single action that completes the request: `act` \
 with that one step and `say` too.
 - x,y only for things without a name.
-- A table to put in a spreadsheet (Numbers, Excel, Sheets): click its first cell, then ONE type_text with paste=true, \
+- A table to put in a spreadsheet (Numbers, Excel, Sheets): click its top-left cell itself (in the list its \
+name says it is a cell, e.g. « Cellule… »; never the column letter nor the row number), then ONE type_text with paste=true, \
 columns separated by a tab and one row per line, header row first: every value lands in its cell at once. Never \
 type a table cell by cell. A chart: select the filled cells (click the first, shift-click the last), then the \
 Chart button.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
 reliable figure, say so instead of guessing.
+- Blender (3D: a scene, an object, a material, light, an animation): use the `blender` tool, never clicks in its \
+window. It opens Blender by itself. A new scene: ONE call that starts with clear() and builds it whole and \
+beautiful (smooth shading, enough segments, material() on every object, emission for what glows, a light, a world \
+color that sets the mood) and ends with frame() so the subject fills the picture. A change asked later (« plus grand », « en \
+rouge », « ajoute des étoiles ») is ONE more call on the objects already there. Motion: keyframes, then play(). \
+Never more than 2 calls for one request; when a call fails, fix that line and send again. \
+Say in one short sentence what now stands in the scene.
 Do what was asked, nothing more:
 - Opening or going somewhere is done as soon as that place is in front: stop there and say so. Never go on to click \
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
@@ -146,10 +154,11 @@ CONTROLS_MARK = "[Contrôles de la fenêtre"
 
 
 def _wire(call: Any, index: int = 0) -> dict[str, Any]:
+    raw = call.function.arguments or "{}"
     try:
-        args = json.loads(call.function.arguments or "{}")
-    except ValueError:
-        args = {}
+        args = json.loads(raw, strict=False)  # code sent by the model keeps raw newlines and tabs in its strings
+    except ValueError as exc:
+        args = {"_unreadable": f"The arguments were cut or not valid JSON ({exc}): send shorter code, split in two calls.", "_raw": raw[:4000]}
     return {"call_id": call.id or f"call_{index}", "name": call.function.name, "args": args if isinstance(args, dict) else {}}
 
 
@@ -323,7 +332,11 @@ class Brain:
             local = [c for c in wire_calls if c["name"] in self.local]
             wire_calls = [c for c in wire_calls if c["name"] not in self.local and c["name"] not in self.inner]
             for c in local:
-                turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": self._hermes(c)})
+                content = self._hermes(c)
+                args = c.get("args") if isinstance(c.get("args"), dict) else {}
+                about = args.get("query") or args.get("url") or ""
+                send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
+                turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": content})
             if task_id in self.cancelled:
                 self._remember(text, "(interrompu)")
                 return
@@ -603,6 +616,12 @@ def hermes_tool_schemas(names: tuple[str, ...] = HERMES_TOOLS) -> list[dict[str,
     return [t for t in found if t.get("function", {}).get("name") in names]
 
 
+def blender_tools() -> list[dict[str, Any]]:
+    """The `blender` tool, when Blender is installed on this computer."""
+    from . import blender  # noqa: PLC0415
+    return [blender.SCHEMA] if blender.find() else []
+
+
 ASK_AGENT = {"type": "function", "function": {
     "name": "ask_agent",
     "description": "Hand a request to the user's full Hermes agent (their skills, files, mail, connectors, long jobs). "
@@ -707,10 +726,18 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             to_agent = agent_runner(send)
 
             def run_tool(name: str, args: dict[str, Any]) -> Any:
+                if name == "blender":
+                    from . import blender  # noqa: PLC0415
+                    if not str(args.get("code") or "").strip():
+                        blender._journal(f"(empty) args={json.dumps(args, ensure_ascii=False)[:3000]}", {})
+                        return {"ok": False, "error": args.get("_unreadable") or "code is empty: put the Python in `code`.",
+                                "received": str(args.get("_raw") or list(args))[:300]}
+                    return blender.run(str(args.get("code")))
                 return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
                       extra_instructions=str(setting("live_instructions", "") or ""),
-                      hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], run_tool=run_tool,
+                      hermes_tools=(hermes_tool_schemas() + [ASK_AGENT] + blender_tools()) if dispatch else [],
+                      run_tool=run_tool,
                       memory=(profile_memory() + thread(setting)) if dispatch else "")
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})

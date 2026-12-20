@@ -232,7 +232,7 @@ def keys_for(keys: str, platform: str = sys.platform) -> str:
     parts = [p.strip().lower() for p in str(keys or "").split("+") if p.strip()]
     if platform != "darwin":
         parts = ["ctrl" if p in ("cmd", "command", "meta") else "alt" if p in ("option", "opt") else p for p in parts]
-    names = {"enter": "return", "esc": "escape"}
+    names = {"enter": "return", "esc": "escape", "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right"}
     return "+".join(names.get(p, p) for p in parts)
 
 

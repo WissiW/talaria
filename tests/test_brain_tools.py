@@ -37,7 +37,8 @@ def test_a_hermes_tool_runs_here_and_the_mac_is_not_asked():
                   memory="Otsoa tutoie.")
     sent = go(brain)
     assert ran == [("web_search", {"query": "météo Paris"})]
-    assert [m["type"] for m in sent] == ["done"] and sent[0]["text"] == "Il pleuvra."
+    assert [m["type"] for m in sent] == ["tool", "done"] and sent[-1]["text"] == "Il pleuvra."
+    assert sent[0]["name"] == "web_search" and sent[0]["about"] == "météo Paris"
     tool_msg = complete.seen[1][-1]
     assert tool_msg["role"] == "tool" and "pluie" in tool_msg["content"]
     assert "Otsoa tutoie." in complete.seen[0][0]["content"]
@@ -239,3 +240,11 @@ def test_act_without_steps_is_just_the_answer():
     sent = []
     Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
     assert [m["type"] for m in sent if m["type"] != "timing"] == ["done"] and sent[-1]["text"] == "Salut !"
+
+
+def test_blender_code_stays_inside_blender():
+    from talaria import blender
+    assert blender.refusal("import bpy, math\nbpy.ops.mesh.primitive_uv_sphere_add()") == ""
+    for bad in ("import os", "from subprocess import run", "open('/etc/passwd')", "__import__('os')",
+                "bpy.ops.wm.save_as_mainfile(filepath='x')", "().__class__.__bases__"):
+        assert blender.refusal(bad), bad

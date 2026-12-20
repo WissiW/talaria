@@ -1229,6 +1229,8 @@ final class SessionController {
             }
         case "timing":  // how long one model turn took (first word, whole reply)
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms")
+        case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
+            Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \(text.prefix(160)) »")

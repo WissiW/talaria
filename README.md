@@ -4,8 +4,8 @@
 
 # Talaria
 
-**Hands for your Hermes agent.**<br>
-Press <kbd>⌃</kbd> <kbd>Space</kbd> in any app, say what you need, and watch it happen.
+**Voice-driven computer use for Hermes Agent.**<br>
+Say what you need, in any app, and watch it happen.
 
 <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
 <img alt="Version 0.14.0" src="https://img.shields.io/badge/version-0.14.0-3b6fe0">

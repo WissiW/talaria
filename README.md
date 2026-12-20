@@ -19,7 +19,7 @@ voice in the spirit of OpenAI Skydive. Press <kbd>⌃</kbd> <kbd>Space</kbd> (<k
 and Linux) in any app and say what you need. Your agent looks at the screen, clicks, types, and tells you what it did.
 The thinking stays with Hermes: its models, its memory, its approvals.
 
-> **Status: version 0.13.0, early development.** Not in the Hermes catalogue yet; the repository is private until
+> **Status: version 0.14.0, early development.** Not in the Hermes catalogue yet; the repository is private until
 > issue [#3](https://github.com/otsoa-dubief/talaria/issues/3) (private Hermes imports) is settled.
 > macOS is the reference platform. Windows and Linux are checked in CI (real install, app self-test), not yet on a real desk.
 

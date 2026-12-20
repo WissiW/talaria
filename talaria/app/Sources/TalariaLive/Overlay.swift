@@ -195,9 +195,14 @@ final class OverlayView: NSView {
             .map { $0.withAlphaComponent(alpha) })?.draw(in: ball, angle: -70)
         if let cg = NSGraphicsContext.current?.cgContext {
             // the feathers, in the capsule's coordinates (y down, 24-unit wing centred on 12.4, 12.6)
+            // the feathers beat as on the capsule's sphere while Talaria works, each turning around the wing's root
             let scale = radius / 15.6
-            for feather in Wing.feathers {
-                var place = CGAffineTransform(translationX: c.x, y: c.y).scaledBy(x: scale, y: -scale).translatedBy(x: -12.4, y: -12.6)
+            let root = CGPoint(x: c.x - 0.5 * radius, y: c.y - 0.42 * radius)
+            let t = Date().timeIntervalSinceReferenceDate
+            for (index, feather) in Wing.feathers.enumerated() {
+                let beat = CGFloat(0.16 * sin(t * 7 + Double(index) * 1.2))
+                var place = CGAffineTransform(translationX: root.x, y: root.y).rotated(by: beat)
+                    .translatedBy(x: c.x - root.x, y: c.y - root.y).scaledBy(x: scale, y: -scale).translatedBy(x: -12.4, y: -12.6)
                 guard let shape = feather.cgPath.copy(using: &place) else { continue }
                 cg.saveGState()
                 cg.addPath(shape)

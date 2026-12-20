@@ -737,6 +737,8 @@ gl_FragColor=vec4(mix(mid*1.2*g,c,inside),mix(g,1.,inside));}`
 const WING = ['M3.5 18.5C3.5 9.5 10.5 3.5 21.5 2.5 20.8 9.5 14 14.2 3.5 18.5Z', 'M6.8 19C11.5 17.2 16.5 14.8 20.3 10.8 20 15.8 14.5 19.4 6.8 19Z', 'M9.8 21C13.5 20.9 16.8 19.8 19 17.2 17.9 21.4 13.6 22.8 9.8 21Z']
 const SPEED = { acting: 2, connecting: 2, speaking: 1.7, listening: 1.05, confirm: 0.8 }
 const PIXELS = 640
+/** "1 étape" or "{n} étapes". */
+const some = (n, one, many) => (n === 1 ? one : many.replace('{n}', n))
 
 /** A theme colour as hue and saturation, whatever way the theme writes it. */
 function hue(box, name) {

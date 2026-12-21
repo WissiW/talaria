@@ -8,7 +8,7 @@
 Say what you need, in any app, and watch it happen.
 
 <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
-<img alt="Version 0.15.2" src="https://img.shields.io/badge/version-0.15.2-3b6fe0">
+<img alt="Version 0.16.0" src="https://img.shields.io/badge/version-0.16.0-3b6fe0">
 <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
 <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
 <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">
@@ -70,7 +70,9 @@ Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on 
   <img alt="You ask Talaria Live; it sends the screen and your request to the Hermes brain, which returns a batch of gestures; Talaria Live clicks and types in your apps, sees what changed, and tells you what it did" src="docs/images/flow-light.svg" width="100%">
 </picture>
 
-1. **You ask.** The capsule appears, listens, and shows at once that it is on it.
+1. **You ask.** The capsule appears, listens, and shows at once that it is on it. With nothing left to read it folds
+   into its sphere, and opens again as soon as Talaria says, asks or does something, or when you point at it; an error
+   stays until you close it, and the stop button stops the task first, then the session.
 2. **It looks.** Talaria reads the screen and the controls of the window in front.
 3. **It plans.** Your Hermes model plans the whole task and sends it back as a single batch of gestures.
 4. **It acts and checks.** Each gesture waits for what it targets, and the result is looked at before the answer.

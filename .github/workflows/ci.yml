@@ -18,7 +18,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -38,11 +38,11 @@ jobs:
     env:
       TALARIA_HOME: ${{ github.workspace }}/scratch/home
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Logic
@@ -67,7 +67,7 @@ jobs:
         if: always()
         shell: bash
         run: cat scratch/out/report.json || true; tail -30 "$TALARIA_HOME/trace.log" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: companion-${{ matrix.os }}

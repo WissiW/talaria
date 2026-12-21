@@ -8,7 +8,7 @@
 Say what you need, in any app, and watch it happen.
 
 <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
-<img alt="Version 0.15.0" src="https://img.shields.io/badge/version-0.15.0-3b6fe0">
+<img alt="Version 0.15.1" src="https://img.shields.io/badge/version-0.15.1-3b6fe0">
 <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
 <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
 <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">

@@ -6,8 +6,10 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 bash "$ROOT/talaria/app/build.sh" "$OUT"
 APP="$OUT/Talaria Live.app/Contents/MacOS/TalariaLive"
-"$APP" --selftest --routing
-"$APP" --selftest --turns
-"$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py"
-"$APP" --selftest --capsule
-"$APP" --selftest --mark "$(mktemp -d)"
+# The checks read the app's French words: French for this run only, whatever the Mac's language (nothing is saved).
+FR=(-language fr)
+"$APP" --selftest --routing "${FR[@]}"
+"$APP" --selftest --turns "${FR[@]}"
+"$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py" "${FR[@]}"
+"$APP" --selftest --capsule "${FR[@]}"
+"$APP" --selftest --mark "$(mktemp -d)" "${FR[@]}"

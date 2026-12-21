@@ -2,9 +2,13 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## Unreleased
+## 0.15.1 — 2026-12-21
 
 - The capsule says what a search looks for (« Je cherche « Mont-Saint-Michel » ») instead of the site's name.
+- macOS asks for the permissions again after an update, by design: every build is signed for that Mac alone, so no
+  other program can pass itself off as Talaria to inherit them. The README and the install message now say so; a
+  prebuilt, notarized app is tracked in #8.
+- The continuous integration builds Talaria Live on a fresh Mac and runs its self-tests at every change.
 
 ## 0.15.0 — 2026-12-21
 

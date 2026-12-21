@@ -31,6 +31,7 @@ import re
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import live, live_rtc
@@ -717,6 +718,16 @@ class Brain:
         self.history = self.history[-HISTORY_TURNS * 2:]
 
 
+def plugin_version() -> str:
+    """This plugin's version (plugin.yaml): the app compares it with its own, to say when it needs rebuilding."""
+    try:
+        text = (Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(r"^version:\s*([\w.\-]+)", text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
 CLIENT_MAX_AGE_S = 600.0   # re-resolve Hermes's client (and its credential) after this long
 
 
@@ -1023,7 +1034,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
-    send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting),
+    send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting), "version": plugin_version(),
           **({"drive": True} if driver is not None else {})})
 
     def open_voice(sdp: str) -> None:

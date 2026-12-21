@@ -422,6 +422,20 @@ final class SessionController {
         talk.unlock()
     }
 
+    private var progressToldAt = Date.distantPast
+
+    /// What Talaria is doing, as quiet context for the voice (never said aloud): asked « t'en es où ? » during a long
+    /// task, it knows. At most every 2 s.
+    private func tellVoiceProgress(_ id: String, _ name: String, _ args: [String: Any], _ result: [String: Any]) {
+        guard useGPT, Date().timeIntervalSince(progressToldAt) >= 2 else { return }
+        talk.lock(); let delegation = voiceFor[id]; talk.unlock()
+        guard let delegation else { return }
+        progressToldAt = Date()
+        let done = (result["ok"] as? Bool) == false ? "a échoué" : "fait"
+        voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, result)).",
+                   delegation: delegation)
+    }
+
     private func noteToModel(_ text: String) {
         if useGPT { brain.send(["type": "note", "text": text]) } else { live.sendNote(text) }
     }
@@ -469,8 +483,11 @@ final class SessionController {
         // Whatever happens on the way, a session never hangs in "connecting". Only this attempt: not a later one.
         attempt += 1
         let mine = attempt
-        DispatchQueue.main.asyncAfter(deadline: .now() + 50) {
-            if mine == self.attempt, self.phase == .connecting && !self.stopRequested { self.fail(L("GPT-Live ne répond pas. Réessaie dans un instant.")) }
+        // 25 s: past that nobody is still waiting; the trace says which step never came.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+            guard mine == self.attempt, self.phase == .connecting, !self.stopRequested else { return }
+            Trace.log("CONNEXION : rien après 25 s (cerveau \(self.brainInfo == nil ? "pas prêt" : "prêt"))")
+            self.fail(L("La voix ne répond pas. Vérifie ta connexion, puis réessaie."))
         }
         DispatchQueue.main.async {
             guard !self.stopRequested else { return }
@@ -569,6 +586,8 @@ final class SessionController {
 
     private var gptWired = false
     private var attempt = 0
+    private var micFloor = 0.01                 // the microphone's quiet level, learned as it goes
+    private var micLoudAt = Date.distantPast    // last time it heard more than that: the user speaking
     private var taskWords = ""   // the request the brain is on
 
     private func wireGPT() {
@@ -626,6 +645,22 @@ final class SessionController {
             self.pill.appendYou(delta)
         }
         voice.onVoiceText = { [weak self] delta in self?.pill.appendTalaria(delta) }
+        voice.onReconnecting = { [weak self] dropped in
+            guard let self, self.phase == .live else { return }
+            Trace.log(dropped ? "VOIX : connexion coupée, j'attends qu'elle revienne" : "VOIX : connexion revenue")
+            self.pill.setState(dropped ? L("Reconnexion…") : L("À l'écoute"))
+        }
+        voice.onLevels = { [weak self] mic, out in  // the sphere moves with both voices; a pause in the words is told
+            guard let self else { return }           // from a pause in the voice
+            Activity.main { activity in
+                activity.mic(mic)
+                if out > 0.01 { activity.voice(out, seconds: 0.15) }
+            }
+            self.talk.lock()
+            self.micFloor = mic < self.micFloor ? mic : self.micFloor + (mic - self.micFloor) * 0.01
+            if mic > max(0.015, self.micFloor * 4) { self.micLoudAt = Date() }
+            self.talk.unlock()
+        }
         voice.onDelegation = { [weak self] id in self?.delegated(id) }
         voice.onClosed = { [weak self] message in
             guard let self, !self.stopRequested else { return }
@@ -892,6 +927,12 @@ final class SessionController {
         guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty,
               force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
             talk.unlock(); return
+        }
+        // The words paused but the microphone still hears the user (a long word, a breath): a little more.
+        if !force, Date().timeIntervalSince(micLoudAt) < 0.3, quiet < 1.2 {
+            talk.unlock()
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket) }
+            return
         }
         // "Ouvre la…": the user is still looking for the word; give them up to 2 s before starting.
         if !force, quiet < 2.0, FastPath.looksUnfinished(words) {
@@ -1304,6 +1345,12 @@ final class SessionController {
             let offer = pendingOffer
             pendingOffer = nil
             talk.unlock()
+            // A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other.
+            let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+            if let plugin = message["version"] as? String, !plugin.isEmpty, !mine.isEmpty, plugin != mine {
+                Trace.log("VERSION : plugin \(plugin), app \(mine)")
+                pill.note(String(format: L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@)."), mine, plugin), seconds: 10)
+            }
             if let offer {
                 brain.send(["type": "rtc", "sdp": offer])
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
@@ -1410,6 +1457,7 @@ final class SessionController {
             }
             let result = self.run(name, args, generation: self.turnGeneration)
             self.noteStep(id, name, args, result)
+            self.tellVoiceProgress(id, name, args, result)
             if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
                 self.turnActed = true
                 // open_app already waits for its window to stand still (waitInFront): only a page load needs longer.
@@ -1741,6 +1789,7 @@ final class SessionController {
         switch name {
         case "click":
             guard let point else { return ["ok": false, "error": "x and y are required."] }
+            if target == nil, snapped == nil { settleIfJustOpened() }  // x,y: nothing to wait for by name
             let count = Int(number(args["clicks"]) ?? 1)
             overlay.click(point, after: actuator.glide(to: point))
             let (held, heldError) = Actuator.clickFlags((args["modifiers"] as? String) ?? "")
@@ -1780,6 +1829,7 @@ final class SessionController {
             return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(under.prefix(80))]
         case "type_text":
             let text = (args["text"] as? String) ?? ""
+            if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.
             if let field = point {
@@ -1808,6 +1858,7 @@ final class SessionController {
             if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
             return ["ok": true, "landed": landed]
         case "press_keys":
+            settleIfJustOpened()
             if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":
@@ -1952,8 +2003,31 @@ final class SessionController {
         }
     }
 
+    private var openedAt = Date.distantPast   // the last open_app: its window may still be settling
+
+    /// Keys typed with no target right after an app opened: macOS says "in front" a little before the window takes
+    /// them (12 × 7 typed as 2 × 7). Wait for its window to stand still a moment, 1.2 s at most.
+    private func settleIfJustOpened() {
+        guard Date().timeIntervalSince(openedAt) < 2.5 else { return }
+        openedAt = .distantPast
+        var last = Inspector.frontWindowFrame()
+        var since = Date()
+        let limit = Date().addingTimeInterval(1.2)
+        while Date() < limit, !stopRequested {
+            usleep(50_000)
+            let now = Inspector.frontWindowFrame()
+            if now != last {
+                last = now
+                since = Date()
+            } else if now != nil, Date().timeIntervalSince(since) >= 0.35 {
+                return
+            }
+        }
+    }
+
     /// Waits until the app at `url` is in front with a window (or 1.5 s in front without one: some have none).
-    private func waitInFront(_ url: URL, seconds: TimeInterval) -> Bool {
+    /// With `still`, the window must also stand still a moment.
+    private func waitInFront(_ url: URL, seconds: TimeInterval, still: Bool = true) -> Bool {
         let wanted = url
         let deadline = Date().addingTimeInterval(seconds)
         // Already in front with a window: nothing to wait for.
@@ -1970,6 +2044,7 @@ final class SessionController {
                 if frontSince == nil { frontSince = Date() }
                 if Date().timeIntervalSince(frontSince!) > 1.5 { return true }
                 if let frame = Inspector.frontWindowFrame() {
+                    if !still { return true }
                     if ready?.frame != frame { ready = (frame, Date()) }
                     if Date().timeIntervalSince(ready!.since) >= 0.35 { return true }
                 }
@@ -2034,9 +2109,12 @@ final class SessionController {
             return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) Prefer open_app over clicking Dock icons."]
         }
         // The rest of the plan is for this app: never let it land in the one that was in front before.
-        if let location, !waitInFront(location, seconds: 6) {
+        // In front with a window is enough: a click by name waits for its control, and keys typed blind wait for the
+        // window to stand still (settleIfJustOpened).
+        if let location, !waitInFront(location, seconds: 6, still: false) {
             return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."]
         }
+        openedAt = Date()
         return opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened]
     }
 }

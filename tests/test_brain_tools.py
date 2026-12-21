@@ -294,3 +294,10 @@ def test_act_without_steps_is_just_the_answer():
     sent = []
     Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
     assert [m["type"] for m in sent if m["type"] != "timing"] == ["done"] and sent[-1]["text"] == "Salut !"
+
+
+def test_the_brain_says_its_plugin_version_so_an_old_app_can_tell():
+    import re as _re
+    from talaria import brain as _brain
+    version = _brain.plugin_version()
+    assert _re.fullmatch(r"\d+\.\d+\.\d+", version), version

@@ -9,6 +9,34 @@ const Voice = (() => {
   let mic = null
   let closing = false
   let count = 0
+  let ctx = null
+  let micMeter = null
+  let voiceMeter = null
+
+  /** An analyser on a stream: how loud it is, for the sphere. */
+  function meter (stream) {
+    try {
+      if (!ctx) ctx = new AudioContext()
+      if (ctx.state !== 'running') ctx.resume().catch(() => {})
+      const a = ctx.createAnalyser()
+      a.fftSize = 512
+      ctx.createMediaStreamSource(stream).connect(a)
+      return a
+    } catch (e) { return null }
+  }
+
+  function rms (a) {
+    if (!a) return 0
+    const d = new Float32Array(a.fftSize)
+    a.getFloatTimeDomainData(d)
+    let s = 0
+    for (let i = 0; i < d.length; i += 2) s += d[i] * d[i]
+    return Math.sqrt(s / (d.length / 2))
+  }
+
+  /** The louder of the user and the voice, 0-1. */
+  function level () { return pc ? Math.max(rms(micMeter), rms(voiceMeter)) : 0 }
+
   const send = (channel, payload) => window.talaria.send(channel, payload)
 
   async function start (withMic) {
@@ -16,12 +44,23 @@ const Voice = (() => {
     try {
       pc = new RTCPeerConnection()
       const audio = document.getElementById('voice')
-      pc.ontrack = e => { audio.srcObject = new MediaStream([e.track]); audio.play().catch(() => {}) }
+      pc.ontrack = e => {
+        const stream = new MediaStream([e.track])
+        audio.srcObject = stream
+        audio.play().catch(() => {})
+        voiceMeter = meter(stream)
+      }
       pc.onconnectionstatechange = () => {
-        if (!closing && pc && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) send('voice:closed', '')
+        if (!closing && pc && pc.connectionState === 'failed') send('voice:closed', '')
+        // A brief drop (Wi-Fi changing) often comes back by itself: give it 5 s before ending the session.
+        if (!closing && pc && pc.connectionState === 'disconnected') {
+          const mine = pc
+          setTimeout(() => { if (!closing && pc === mine && pc.connectionState !== 'connected') send('voice:closed', '') }, 5000)
+        }
       }
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       mic.getAudioTracks().forEach(t => { t.enabled = withMic !== false; pc.addTrack(t, mic) })
+      micMeter = meter(mic)
       dc = pc.createDataChannel('oai-events')
       dc.onmessage = e => {
         let event = null
@@ -93,12 +132,12 @@ const Voice = (() => {
     closing = true
     event({ type: 'session.close' })
     setTimeout(() => {
-      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close() } catch (e) {}
-      pc = null; dc = null; mic = null
+      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); if (ctx) ctx.close() } catch (e) {}
+      pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null
     }, 1200)
   }
 
-  return { start, answer, speak, note, mute, close }
+  return { start, answer, speak, note, mute, close, level }
 })()
 
 window.talaria.on('voice:start', ({ mic }) => Voice.start(mic))

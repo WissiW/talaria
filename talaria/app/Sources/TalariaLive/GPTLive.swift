@@ -18,6 +18,9 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     var onClosed: ((String?) -> Void)?
     var onError: ((String) -> Void)?
     var onState: ((String) -> Void)?   // WebRTC connection states, for diagnostics
+    var onLevels: ((Double, Double) -> Void)?   // microphone and voice loudness, ten times a second (RMS, 0-1)
+    var onReconnecting: ((Bool) -> Void)?       // the connection dropped and may come back (true), or came back
+    private var dropped = 0                      // which drop the grace timer is about
 
     /// Without the microphone (self-test): the call still connects, with a receive-only audio line.
     var withMicrophone = true
@@ -136,9 +139,25 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         case "state":
             let state = body["state"] as? String ?? ""
             onState?(state)
-            if (state == "failed" || state == "disconnected"), !closing { onClosed?("Connexion GPT-Live perdue.") }
+            if state == "failed", !closing { onClosed?("Connexion GPT-Live perdue.") }
+            // A brief drop (Wi-Fi changing, a sleep of the network) often comes back by itself: give it 5 s.
+            if state == "disconnected", !closing {
+                dropped += 1
+                let mine = dropped
+                onReconnecting?(true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    guard mine == self.dropped, !self.closing, self.view != nil else { return }
+                    self.onClosed?("Connexion GPT-Live perdue.")
+                }
+            }
+            if state == "connected", dropped > 0 {
+                dropped += 1  // the drop is over: its timer does nothing
+                onReconnecting?(false)
+            }
         case "closed":
             if !closing { onClosed?("Connexion GPT-Live fermée.") }
+        case "levels":
+            onLevels?((body["mic"] as? Double) ?? 0, (body["voice"] as? Double) ?? 0)
         case "error":
             let text = body["message"] as? String ?? "erreur"
             if !closing { onError?(text) }
@@ -207,15 +226,43 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     const post = m => window.webkit.messageHandlers.talaria.postMessage(m);
     let pc = null, dc = null, mic = null;
     window.onerror = (msg) => post({type: 'error', message: String(msg)});
+    let ctx = null, micMeter = null, voiceMeter = null;
+    function meter(stream) {
+      try {
+        if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (ctx.state !== 'running') ctx.resume().catch(() => {});
+        const a = ctx.createAnalyser(); a.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(a);
+        return a;
+      } catch (e) { return null; }
+    }
+    function rms(a) {
+      if (!a) return 0;
+      const d = new Float32Array(a.fftSize); a.getFloatTimeDomainData(d);
+      let s = 0; for (let i = 0; i < d.length; i += 2) s += d[i] * d[i];
+      return Math.sqrt(s / (d.length / 2));
+    }
+    // How loud the user and the voice are: the sphere moves with them, and a pause in the words is told from a pause
+    // in the voice.
+    setInterval(() => {
+      if (!pc) return;
+      const m = rms(micMeter), v = rms(voiceMeter);
+      if (m > 0.002 || v > 0.002) post({type: 'levels', mic: m, voice: v});
+    }, 100);
     async function startCall(withMic, aec) {
       try {
         pc = new RTCPeerConnection();
         const audio = document.getElementById('a');
-        pc.ontrack = e => { audio.srcObject = new MediaStream([e.track]); audio.play().catch(() => {}); };
+        pc.ontrack = e => {
+          const stream = new MediaStream([e.track]);
+          audio.srcObject = stream; audio.play().catch(() => {});
+          voiceMeter = meter(stream);
+        };
         pc.onconnectionstatechange = () => post({type: 'state', state: pc.connectionState});
         if (withMic) {
           mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: aec !== false, noiseSuppression: aec !== false, autoGainControl: true}});
           mic.getAudioTracks().forEach(t => pc.addTrack(t, mic));
+          micMeter = meter(mic);
         } else {
           pc.addTransceiver('audio', {direction: 'sendrecv'});
         }
@@ -242,8 +289,8 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     function sendEvent(json) { if (dc && dc.readyState === 'open') { dc.send(json); return true; } return false; }
     function setMuted(m) { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !m; }); }
     function endCall() {
-      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); } catch (e) {}
-      pc = null; dc = null; mic = null;
+      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); if (ctx) ctx.close(); } catch (e) {}
+      pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null;
     }
     </script></body></html>
     """

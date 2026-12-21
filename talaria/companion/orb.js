@@ -115,12 +115,13 @@ function animate (canvas, now) {
     requestAnimationFrame(step)
     const elapsed = last ? Math.min(0.1, (time - last) / 1000) : 0
     last = time
-    const { mode, tone, color } = now()
+    const { mode, tone, color, level } = now()
     const wanted = palette(color, tone)
     const share = colours && !still.matches ? Math.min(1, elapsed * 5) : 1
     colours = Object.fromEntries(Object.entries(wanted).map(([name, to]) => [name, to.map((v, i) => (colours ? colours[name][i] + (v - colours[name][i]) * share : v))]))
     if (!still.matches) phase += elapsed * (SPEED[mode] || 0.7)
-    const pulse = still.matches ? 0 : mode === 'speaking' ? 0.35 + 0.5 * Math.abs(Math.sin(time / 170) * Math.sin(time / 410)) : mode === 'listening' ? 0.14 + 0.12 * Math.sin(time / 520) : 0
+    let pulse = still.matches ? 0 : mode === 'speaking' ? 0.35 + 0.5 * Math.abs(Math.sin(time / 170) * Math.sin(time / 410)) : mode === 'listening' ? 0.14 + 0.12 * Math.sin(time / 520) : 0
+    if (!still.matches && level > 0.01) pulse = Math.max(pulse, Math.min(0.9, level * 5))  // it moves with the voices
     energy += (pulse - energy) * Math.min(1, elapsed * 8)
     draw(phase, energy, colours)
   }

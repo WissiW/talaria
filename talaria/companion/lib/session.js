@@ -70,6 +70,11 @@ class Session {
     this.sessionId = this.startedAt
     this.ui.show()
     if (!this.brain.running()) this.brain.start()
+    // Whatever happens on the way, a session never hangs in "connecting": 25 s, then it says so.
+    const mine = this.sessionId
+    this.later(() => {
+      if (this.phase === 'connecting' && this.sessionId === mine) this.fail(L('voiceTimeout'))
+    }, 25000)
     if (quiet) {
       this.goLive()
     } else if (this.brainInfo) {

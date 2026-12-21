@@ -18,7 +18,8 @@ document.getElementById('confirm-hint').textContent = HINT[lang] || HINT.en
 window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   mode: state.mode,
   tone: state.mode === 'confirm' ? 'warn' : state.mode === 'muted' || state.mode === 'idle' ? 'off' : '',
-  color: state.brain && state.brain.color
+  color: state.brain && state.brain.color,
+  level: typeof Voice !== 'undefined' && Voice.level ? Voice.level() : 0
 }))
 
 function show (text, kind) {

@@ -642,6 +642,12 @@ class Driver:
             if (domain := self.policy.blocked_domain_in(url)) is not None:
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
+            if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
+                if self.platform != "win32" or not hasattr(os, "startfile"):
+                    return {"ok": False, "error": "Les liens ms-settings: ne s'ouvrent que sous Windows."}
+                os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
+                self.sleep(1.0)
+                return {"ok": True, "opened": url}
             if not re.match(r"^https?://", url):
                 url = "https://" + url
             self.browser(url)

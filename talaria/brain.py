@@ -83,6 +83,8 @@ the steps with read (no args: it returns what is new on screen; or label: that c
 read is unclear you get the screen instead.
 - A site or a web search: ONE open_url with the full address (a search: https://www.google.com/search?q=...), and \
 `app` when the user names a browser, with `say`. Never type into an address bar what open_url can open.
+- A system setting: open_url with the system's own settings link when you know it (x-apple.systempreferences:… on \
+the Mac, ms-settings:… on Windows) to land on its pane in one move, then that pane's controls.
 - x,y only for things without a name.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \

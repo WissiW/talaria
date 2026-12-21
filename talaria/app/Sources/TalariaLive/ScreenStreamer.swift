@@ -79,7 +79,10 @@ final class ScreenStreamer {
         usleep(60_000)  // let the app react to the event first
         // An app can take a few hundred milliseconds to start reacting (a link, a slow menu): the screen
         // counts as settled once it changed and then held still, or after `quietAfter` without change.
-        let quietAfter = min(0.22, maxWait)  // a still screen is settled sooner: each turn waits on it
+        // A screen that changed and then held still is settled at once. One that has not moved yet is given a little
+        // longer: a change that repaints everything (light or dark appearance, a window that redraws) starts a few
+        // hundred milliseconds late, and a look taken before it shows the old screen.
+        let quietAfter = min(0.6, maxWait)
         var first: [UInt8]?
         var previous: [UInt8]?
         var changed = false

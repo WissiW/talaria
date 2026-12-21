@@ -111,7 +111,8 @@ def function_declarations() -> list[dict[str, Any]]:
         _decl("open_app", "Open or bring to front a Mac app by name (approximate names work).",
               {"name": {"type": "STRING"}}, ["name"]),
         _decl("open_url", "Open a web address (a site, a web app, a search: https://www.google.com/search?q=...) in "
-              "the default browser, or in the browser the user names with `app`.",
+              "the default browser, or in the browser the user names with `app`; or a system settings link "
+              "(x-apple.systempreferences:… on the Mac, ms-settings:… on Windows) to land on that pane.",
               {"url": {"type": "STRING"},
                "app": {"type": "STRING", "description": "The browser the user asked for (« dans Safari »)"}}, ["url"]),
         _decl("wait", "Wait for something slow (a page loading). Rarely needed: a control targeted by label is "

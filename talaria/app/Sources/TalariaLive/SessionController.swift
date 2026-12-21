@@ -1778,9 +1778,17 @@ final class SessionController {
             return out
         case "open_url":
             guard let raw = args["url"] as? String else { return ["ok": false, "error": "url is required."] }
-            let address = raw.contains("://") ? raw : "https://\(raw)"
-            guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-                return ["ok": false, "error": "Only web addresses (http or https) can be opened."]
+            // A system settings link opens its pane in one move (x-apple.systempreferences:com.apple.Appearance-Settings.extension).
+            let settingsLink = raw.lowercased().hasPrefix("x-apple.systempreferences:")
+            let address = raw.contains("://") || settingsLink ? raw : "https://\(raw)"
+            guard let url = URL(string: address), settingsLink || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                return ["ok": false, "error": "Only web addresses (http or https) and system settings links (x-apple.systempreferences:) can be opened."]
+            }
+            if settingsLink {
+                let settingsApp = NSWorkspace.shared.urlForApplication(toOpen: url)
+                DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+                if let settingsApp { _ = waitInFront(settingsApp, seconds: 3) }  // its controls are then waited for by label
+                return ["ok": true, "opened": raw]
             }
             // In the browser the user named (« dans Safari »), else the default one; the result says which.
             var browser = NSWorkspace.shared.urlForApplication(toOpen: url)

@@ -54,7 +54,7 @@ BRAIN_RULES = """Who you are, if the user asks: you are Talaria, a Hermes plugin
 
 You are the backend of a live voice session on the user's Mac. The voice model hands you the \
 user's request; you act with the tools and finally answer in one short sentence that the voice says aloud (in \
-the language the user speaks). No markdown.
+the language of the request itself, even when the screen, the memory or the settings use another one). No markdown.
 
 Each request comes with a screenshot and, when the Mac can read it, a numbered list of the controls of the window \
 in front (number, kind, name, = what it holds if it differs, position 0-1000). After your actions you get their results, a fresh screenshot and a \
@@ -71,9 +71,11 @@ type_text. Only a name you are sure that app shows, in the user's language (or o
 the app open behind): when unsure, end the plan at open_app and look. \
 Look again only when the next step depends on what appears (a search result, a list you cannot know). \
 Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
-- To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say, \
-unless you truly need to read the screen after them (a result, a number, a list to choose from). If every step \
-succeeds the sentence is said at once and no new screenshot is taken; if one fails you get the screen and go on. \
+- To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say once \
+they succeed. Always write it, even unsure: the Mac checks that each step landed, and a switch or a choice that did \
+not change sends you the screen instead. Set `look` only when the answer must be read on the screen and no `read` \
+step can give it (a list to choose from, a page to describe). If every step succeeds the sentence is said at once \
+and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
 that one step and `say` too.
@@ -164,50 +166,88 @@ FINISH = {"type": "function", "function": {
     "name": "finish",
     "description": "Last call of a turn whose actions complete the request: the one short sentence to say once they "
                    "have all succeeded (no further screenshot is taken). If one fails, you get the screen back instead.",
-    "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "What to say, in the user's language"}},
+    "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "What to say, in the language of the request"}},
                    "required": ["text"]}}}
 
 
 ACT = {"type": "function", "function": {
     "name": "act",
     "description": "Several screen actions in order, in ONE call (this model sends one call per reply, so this is how "
-                   "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded, when they "
-                   "complete the request (no further screenshot then). Leave `say` out when you must read the screen "
-                   "afterwards. Each step is {tool, args} with the same args as that tool alone.",
+                   "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded (no further "
+                   "screenshot then: the Mac checks each step landed, and a switch or a choice that did not change sends "
+                   "you the screen instead). Set `look` only when the answer is something to read on the screen that "
+                   "no `read` step can give (a list to choose from, a page to describe). Each step is {tool, args} with "
+                   "the same args as that tool alone.",
     "parameters": {"type": "object", "properties": {
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
                                                       "read, point, draw, show_text or clear_drawings"},
             "args": {"type": "object"}}, "required": ["tool", "args"]}},
-        "say": {"type": "string", "description": "What to say once all steps succeeded, in the user's language"}},
-        "required": ["steps"]}}}
+        "say": {"type": "string", "description": "What to say once all steps succeeded, in the language of the request"},
+        "look": {"type": "boolean", "description": "true: look at the screen after the steps before saying anything"}},
+        "required": ["steps", "say"]}}}
+
+
+INVALID = "_invalid"  # a step of `act` no tool runs: answered here as a failure, the rest of the plan is not run
+
+# Names a model reaches for that are another tool with an argument (from other computer-use APIs).
+ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
+    "double_click": ("click", {"clicks": 2}), "right_click": ("click", {"button": "right"}),
+    "left_click": ("click", {}), "tap": ("click", {}), "key": ("press_keys", {}), "keys": ("press_keys", {}),
+    "hotkey": ("press_keys", {}), "press_key": ("press_keys", {}), "keypress": ("press_keys", {}),
+    "type": ("type_text", {}), "write": ("type_text", {}), "launch_app": ("open_app", {}), "open_application": ("open_app", {}),
+    "navigate": ("open_url", {}), "goto": ("open_url", {}), "sleep": ("wait", {}),
+}
+
+
+def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
+    """One step of a plan: (tool, args, "") once its name is known (aliases folded), or ("", {}, why) when no tool
+    runs it, so the plan stops there instead of saying it did what it skipped."""
+    if not isinstance(step, dict):
+        return "", {}, "A step must be {tool, args}."
+    tool, args = str(step.get("tool") or "").strip(), step.get("args")
+    args = dict(args) if isinstance(args, dict) else {}
+    if tool not in screen_tools and tool.lower() in ALIASES:
+        tool, extra = ALIASES[tool.lower()]
+        args = {**extra, **args}
+    if tool == "press_keys" and "keys" not in args:
+        args["keys"] = args.pop("key", None) or args.pop("combo", None) or args.pop("text", "")
+    if tool not in screen_tools:
+        return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
+                        "A Hermes tool (web_search…) is called on its own, outside act.")
+    return tool, args, ""
 
 
 def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]]:
     """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
-    call as `_origin`, for the transcript. Steps naming no screen tool are dropped."""
+    call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read) becomes an
+    INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`, no
+    sentence either: the screen comes back."""
     if wire["name"] != "act":
         return [wire]
+    args = wire["args"]
+    if args.get("_unreadable"):
+        return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     out = []
-    for i, step in enumerate(wire["args"].get("steps") or []):
-        if not isinstance(step, dict):
-            continue
-        tool, args = str(step.get("tool") or ""), step.get("args")
-        if tool in screen_tools:
-            out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": args if isinstance(args, dict) else {},
-                        "_origin": wire})
-    say = str(wire["args"].get("say") or "").strip()
+    steps = args.get("steps") or []
+    for i, step in enumerate(steps if isinstance(steps, list) else []):
+        tool, step_args, why = _step(step, screen_tools)
+        if why:
+            if i + 1 < len(steps):
+                why += " The steps after it were not run."
+            out.append({"call_id": f"{wire['call_id']}.{i}", "name": INVALID, "args": {"error": why}, "_origin": wire})
+            return out
+        out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": step_args, "_origin": wire})
+    say = "" if args.get("look") is True else str(args.get("say") or "").strip()
     if say:
         out.append({"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say}, "_origin": wire})
     return out or [{"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": ""}, "_origin": wire}]
 
 
 def _step_wire(call_id: str, i: int, step: Any, screen_tools: set[str]) -> Optional[dict[str, Any]]:
-    """One step of a plan as the call _expand makes of it (same id), or None when it names no screen tool."""
-    if not isinstance(step, dict) or str(step.get("tool") or "") not in screen_tools:
-        return None
-    args = step.get("args")
-    return {"call_id": f"{call_id}.{i}", "name": str(step["tool"]), "args": args if isinstance(args, dict) else {}}
+    """One step of a plan as the call _expand makes of it (same id), or None when no tool runs it."""
+    tool, args, why = _step(step, screen_tools)
+    return None if why else {"call_id": f"{call_id}.{i}", "name": tool, "args": args}
 
 
 def _finished_steps(raw: str) -> list[Any]:
@@ -281,9 +321,18 @@ def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
     """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere)."""
     for c in calls:
         r = results.get(c["call_id"])
-        if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor"):
+        if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor") \
+                or r.get("unchanged"):
             return False
     return True
+
+
+def _quick_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
+    """No screenshot needed: every step plainly ok, typed text found back in its field (or a value read after it),
+    and every read gave its value."""
+    reads = [results.get(c["call_id"]) for c in calls if c.get("name") == "read"]
+    return _all_ok(results, calls) and (not _unchecked(results, calls) or bool(_read_value(results, calls))) \
+        and all(isinstance(r, dict) and r.get("value") for r in reads)
 
 
 def _aim(call: dict[str, Any]) -> str:
@@ -323,6 +372,37 @@ def _wrote(calls: list[dict[str, Any]]) -> bool:
     return any(c.get("name") == "type_text" for c in calls)
 
 
+def _status(exc: BaseException) -> Any:
+    return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+
+
+_PASSING = ("timeout", "timed out", "temporarily", "overloaded", "upstream", "connection", "admission", "unavailable",
+            "bad gateway", "reset by peer", "eof")
+
+
+def _transient(exc: BaseException) -> bool:
+    """A failure that a second try usually gets past: the provider busy or cut off, the network gone a moment."""
+    status = _status(exc)
+    if live_rtc.is_quota_refusal(status, str(exc)):
+        return False
+    if isinstance(status, int) and (status >= 500 or status in (408, 409, 425, 429)):
+        return True
+    name, text = type(exc).__name__.lower(), str(exc).lower()
+    return "timeout" in name or "connection" in name or any(word in text for word in _PASSING)
+
+
+def _plain_error(exc: BaseException) -> str:
+    """What the user hears when the model cannot answer: one sentence, no provider jargon."""
+    status = _status(exc)
+    if status in (401, 403):
+        return "Hermes n'a plus accès au modèle (reconnecte-le dans Hermes, puis redemande)"
+    if _transient(exc):
+        return "le modèle ne répond pas pour l'instant, redemande-moi dans un instant"
+    if isinstance(exc, RuntimeError) and "aucun accès" in str(exc):
+        return live_rtc._scrub(exc)
+    return "le modèle a refusé la demande, tu peux la reformuler"
+
+
 class _Amended(Exception):
     """The user went on with the sentence before anything was done: think again with all of it."""
 
@@ -346,7 +426,7 @@ class Brain:
         self.local = {t["function"]["name"] for t in hermes_tools or []} if run_tool else set()
         self.screen_tools = {t["function"]["name"] for t in chat_tools()}
         self.tools = chat_tools() + [ACT, FINISH] + ([t for t in hermes_tools or []] if run_tool else [])
-        self.inner = {"finish"}                     # answered here, never sent to the Mac
+        self.inner = {"finish", INVALID}            # answered here, never sent to the Mac
         self.max_steps = max_steps
         self.history: list[dict[str, Any]] = []     # finished requests, text only
         self.notes: list[str] = []
@@ -377,7 +457,7 @@ class Brain:
         notes = "\n".join(self.notes[-4:])
         self.notes.clear()
         today = time.strftime("%A %d %B %Y, %H:%M")
-        lead = f"{text}\n\n[Contexte : {today}. {context} {notes}]".strip()
+        lead = f"{text}\n\n[Context: {today}. {context} {notes} Answer in the language of the request above.]".strip()
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
         if task.get("elements"):
             first.append({"type": "text", "text": str(task["elements"])})
@@ -410,30 +490,38 @@ class Brain:
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
                 if live_rtc.is_quota_refusal(status, str(exc)):
                     send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message()})
-                else:
-                    send({"type": "error", "id": task_id, "error": live_rtc._scrub(exc)})
+                else:  # one plain sentence is said; the provider's own words go to the trace only
+                    send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
+                self._remember(text, "(erreur du modèle)")
                 return
             if not wire_calls and self.more.get(task_id):
                 continue
             finish = next((c for c in wire_calls if c["name"] == "finish"), None)
             wire_calls = [c for c in wire_calls if c["name"] != "finish"]
+            # Steps no tool runs fail here, visibly; the plan stops there and its sentence is not said.
+            invalid = {c["call_id"]: {"ok": False, "error": str(c["args"].get("error") or "invalid step")}
+                       for c in wire_calls if c["name"] == INVALID}
+            if invalid:
+                finish = None
             closing = str((finish or {}).get("args", {}).get("text") or "").strip()
             if not wire_calls:
                 said = closing or said
-                if not said and not acted:
-                    # Nothing done and nothing said: « C'est fait » would be false. Ask once more, then say so.
+                if not said:
+                    # Nothing said: « C'est fait » would be a guess. Ask once more, then say so honestly.
                     if not nudged:
                         nudged = True
-                        nudge = {"type": "text", "text":
+                        nudge = {"type": "text", "text": "You said nothing. Say in one short sentence what is now done "
+                                 "on the screen for the request, or act on it, or ask one short question." if acted else
                                  "You did nothing and said nothing. Act on the request now, or ask one short question."}
                         if turn and turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
                             turn[-1]["content"].append(nudge)   # one user message, never two in a row
                         else:
                             turn.append({"role": "user", "content": [nudge]})
                         continue
-                    said = "Je n'ai rien pu faire. Tu peux me le redire autrement ?"
+                    said = ("J'ai agi, mais je n'ai pas pu vérifier le résultat." if acted
+                            else "Je n'ai rien pu faire. Tu peux me le redire autrement ?")
                 self._remember(text, said)
-                send({"type": "done", "id": task_id, "text": said or "C'est fait."})
+                send({"type": "done", "id": task_id, "text": said})
                 return
             if finish is not None:
                 wire_calls.append(finish)  # kept for the transcript; answered below
@@ -446,8 +534,9 @@ class Brain:
                          "tool_calls": [{"id": c["call_id"], "type": "function",
                                          "function": {"name": c["name"], "arguments": json.dumps(c["args"], ensure_ascii=False)}}
                                         for c in originals]})
-            acted = True
+            acted = acted or any(c["name"] != INVALID for c in wire_calls)
             local = [c for c in wire_calls if c["name"] in self.local]
+            planned = [c for c in wire_calls if c["name"] not in self.local and c["name"] != "finish"]  # INVALID kept, in order
             wire_calls = [c for c in wire_calls if c["name"] not in self.local and c["name"] not in self.inner]
             for c in local:
                 content = self._hermes(c)
@@ -458,11 +547,12 @@ class Brain:
             if task_id in self.cancelled:
                 self._remember(text, "(interrompu)")
                 return
-            if not wire_calls:  # Hermes tools only: nothing for the Mac to do, think on
+            if not wire_calls:  # Hermes tools or invalid steps only: nothing for the Mac to do, think on
+                turn.extend(self._replies(planned, dict(invalid), None, {}))
                 continue
-            # quick: the app may skip its screenshot when all goes well, the model will not look at it
-            quick = {"quick": True} if finish is not None and not _wrote(wire_calls) \
-                and not any(c["name"] == "read" for c in wire_calls) else {}
+            # quick: the app skips its screenshot when every step is plainly ok (typed text found back in its field,
+            # a value read): the model will not look at it
+            quick = {"quick": True} if finish is not None else {}
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
@@ -473,6 +563,7 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
+            results.update(invalid)
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 self._remember(text, "(bloqué)")
@@ -492,19 +583,9 @@ class Brain:
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
-            if finish is not None and "_origin" not in finish:
-                turn.append({"role": "tool", "tool_call_id": finish["call_id"], "content": json.dumps(not_said)})
-            acts: dict[str, list[dict[str, Any]]] = {}
-            for c in wire_calls:
-                result = results.get(c["call_id"], {"ok": False, "error": "no result"})
-                if "_origin" in c:
-                    acts.setdefault(c["_origin"]["call_id"], []).append({"tool": c["name"], "result": result})
-                else:
-                    turn.append({"role": "tool", "tool_call_id": c["call_id"],
-                                 "content": json.dumps(result, ensure_ascii=False)[:2000]})
-            for act_id, steps in acts.items():
-                reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
-                turn.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
+            if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
+                not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
+            turn.extend(self._replies(planned, results, finish, not_said))
             follow = [{"type": "text", "text": "Écran après ces actions."}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
@@ -518,6 +599,25 @@ class Brain:
             turn.append({"role": "user", "content": follow})
         self._remember(text, "(trop d'étapes)")
         send({"type": "done", "id": task_id, "text": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?"})
+
+    @staticmethod
+    def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],
+                 not_said: dict[str, Any]) -> list[dict[str, Any]]:
+        """The tool messages answering what the model called: one per plain call, one per `act` with its steps."""
+        out: list[dict[str, Any]] = []
+        if finish is not None and "_origin" not in finish:
+            out.append({"role": "tool", "tool_call_id": finish["call_id"], "content": json.dumps(not_said)})
+        acts: dict[str, list[dict[str, Any]]] = {}
+        for c in planned:
+            result = results.get(c["call_id"], {"ok": False, "error": "no result"})
+            if "_origin" in c:
+                acts.setdefault(c["_origin"]["call_id"], []).append({"tool": c["name"], "result": result})
+            else:
+                out.append({"role": "tool", "tool_call_id": c["call_id"], "content": json.dumps(result, ensure_ascii=False)[:2000]})
+        for act_id, steps in acts.items():
+            reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
+            out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
+        return out
 
     def _ask(self, messages: list[dict[str, Any]], task_id: str,
              send: Callable[[dict[str, Any]], None]) -> tuple[list[dict[str, Any]], str, bool]:
@@ -554,7 +654,9 @@ class Brain:
                         origin["args"] = {"steps": steps}
                         for i, step in enumerate(steps):
                             wire = _step_wire(item.id, i, step, self.screen_tools)
-                            if wire is None or wire["call_id"] in sent:
+                            if wire is None:  # no tool runs it: nothing after it is sent either
+                                break
+                            if wire["call_id"] in sent:
                                 continue
                             wire["_origin"] = origin
                             calls.append(wire)
@@ -574,12 +676,13 @@ class Brain:
                 return calls, said.strip(), True
             except (_Withdrawn, _Amended):
                 raise
-            except Exception:
+            except Exception as exc:
                 if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
                     raise _Withdrawn() from None
                 if calls:
                     raise
-                self.stream = None  # this provider does not stream tool calls: plain requests from now on
+                if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
+                    self.stream = None  # this provider does not stream tool calls: plain requests from now on
         reply = self.complete(messages, self.tools)
         timing()
         calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
@@ -692,8 +795,9 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             pass
 
     def complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Any:
+        fresh = False
         for attempt in (0, 1):
-            made, name = client(fresh=attempt == 1)
+            made, name = client(fresh=fresh)
             try:
                 response = create(made, name, messages=messages, tools=tools,
                                   tool_choice="auto", max_tokens=MAX_TOKENS, timeout=timeout)
@@ -701,7 +805,11 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             except Exception as exc:
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
                 if attempt == 0 and status in (401, 403):
+                    fresh = True
                     continue  # an expired sign-in: resolve again once
+                if attempt == 0 and _transient(exc):
+                    time.sleep(0.4)  # a busy or cut upstream: once more, the user never hears about it
+                    continue
                 raise
         raise RuntimeError("unreachable")
 
@@ -1032,7 +1140,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             return None
         if task_id in quick:
             quick.discard(task_id)
-            if _all_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
+            if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
                 return {"results": results}
         return {"results": results, **driver.look()}
 

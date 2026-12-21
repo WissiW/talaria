@@ -153,7 +153,7 @@ def test_typed_text_is_checked_on_screen_before_saying_it_is_done():
                                      lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}},
                                                             {"call_id": "c2", "result": {"ok": True}}], "elements": ""})
     actions = next(m for m in sent if m["type"] == "actions")
-    assert "quick" not in actions                      # the app takes its screenshot
+    assert actions.get("quick") is True                # the app looks unless the text is found back in its field
     assert len(complete.seen) == 2                     # and the model looks before saying it
     told = [m for m in complete.seen[1] if m.get("role") == "tool" and m.get("tool_call_id") == "c3"]
     assert told and "text was typed" in told[0]["content"]
@@ -205,8 +205,7 @@ def _act(i, steps, say=None):
 
 def test_act_runs_a_whole_plan_from_one_call_and_says_its_sentence():
     complete = model(NS(content="", tool_calls=[_act(1, [{"tool": "open_app", "args": {"name": "Notes"}},
-                                                         {"tool": "click", "args": {"label": "Nouvelle note"}},
-                                                         {"tool": "ask_agent", "args": {"task": "x"}}],   # not a screen tool: dropped
+                                                         {"tool": "click", "args": {"label": "Nouvelle note"}}],
                                                      "C'est noté.")]))
     sent = []
     Brain(complete, stream=None).run({"id": "t1", "text": "Note"}, sent.append, lambda i: {"results": [
@@ -215,6 +214,61 @@ def test_act_runs_a_whole_plan_from_one_call_and_says_its_sentence():
     assert [c["name"] for c in actions["calls"]] == ["open_app", "click"] and actions["quick"] is True
     assert all("_origin" not in c for c in actions["calls"])
     assert sent[-1] == {"type": "done", "id": "t1", "text": "C'est noté."} and len(complete.seen) == 1
+
+
+def test_a_step_no_tool_runs_stops_the_plan_visibly_instead_of_being_dropped():
+    complete = model(NS(content="", tool_calls=[_act(1, [{"tool": "open_app", "args": {"name": "Notes"}},
+                                                         {"tool": "double_click", "args": {"label": "Titre"}},  # alias
+                                                         {"tool": "web_search", "args": {"query": "x"}},       # Hermes tool
+                                                         {"tool": "type_text", "args": {"text": "Talaria"}}],
+                                                     "C'est rempli.")]),
+                     NS(content="Je cherche d'abord, puis je remplis.", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Remplis"}, sent.append, lambda i: {"results": [
+        {"call_id": "c1.0", "result": {"ok": True}}, {"call_id": "c1.1", "result": {"ok": True}}]})
+    actions = next(m for m in sent if m["type"] == "actions")
+    assert [c["name"] for c in actions["calls"]] == ["open_app", "click"]   # nothing after the bad step
+    assert actions["calls"][1]["args"] == {"clicks": 2, "label": "Titre"} and "quick" not in actions
+    assert sent[-1]["text"] == "Je cherche d'abord, puis je remplis."      # never « C'est rempli. »
+    tool = next(m for m in complete.seen[1] if m.get("role") == "tool")
+    body = json.loads(tool["content"])
+    assert [s["tool"] for s in body["steps"]] == ["open_app", "click", "_invalid"]
+    assert "web_search" in body["steps"][2]["result"]["error"] and "not run" in body["steps"][2]["result"]["error"]
+
+
+def test_unreadable_act_arguments_go_back_to_the_model():
+    bad = NS(id="c1", function=NS(name="act", arguments='{"steps": [{"tool": "click"'))
+    complete = model(NS(content="", tool_calls=[bad]), NS(content="Voilà.", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Fais"}, sent.append, lambda i: None)
+    assert not [m for m in sent if m["type"] == "actions"] and sent[-1]["text"] == "Voilà."
+    tool = next(m for m in complete.seen[1] if m.get("role") == "tool")
+    assert "not valid JSON" in tool["content"]
+
+
+def test_nothing_said_after_acting_is_asked_again_never_a_blind_cest_fait():
+    complete = model(NS(content="", tool_calls=[call(1, "click", {"label": "OK"})]),
+                     NS(content="", tool_calls=[]), NS(content="", tool_calls=[]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Valide"}, sent.append, lambda i: {"results": [
+        {"call_id": "c1", "result": {"ok": True}}]})
+    assert len(complete.seen) == 3 and sent[-1]["text"] == "J'ai agi, mais je n'ai pas pu vérifier le résultat."
+
+
+def test_a_passing_provider_failure_is_retried_and_never_said_raw():
+    from talaria.brain import _plain_error, _transient
+
+    class Upstream(Exception):
+        status_code = 502
+    assert _transient(Upstream("Incomplete upstream response")) and not _transient(ValueError("bad tool schema"))
+    assert "API" not in _plain_error(Upstream("API Error: 502")) and _plain_error(Upstream("x")).startswith("le modèle")
+
+    def complete(messages, tools):
+        raise Upstream("API Error: 502 upstream (request_id=abc)")
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Fais"}, sent.append, lambda i: None)
+    error = next(m for m in sent if m["type"] == "error")
+    assert "request_id" not in error["error"] and "request_id" in error["detail"]
 
 
 def test_a_failed_step_of_act_shows_the_screen_with_every_result():

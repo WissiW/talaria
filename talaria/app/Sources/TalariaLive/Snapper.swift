@@ -137,6 +137,8 @@ enum Snapper {
         if let held = list[3] as? String {
             let text = held.trimmingCharacters(in: .whitespacesAndNewlines)
             if text != values.name { values.value = String(text.prefix(80)) }
+        } else if let state = list[3] as? NSNumber, Inspector.toggleRoles.contains(values.role) {
+            values.value = state.intValue != 0 ? "on" : "off"  // a box, a switch or a choice: whether it is on
         }
         var origin = CGPoint.zero, size = CGSize.zero
         if CFGetTypeID(list[4]) == AXValueGetTypeID(), CFGetTypeID(list[5]) == AXValueGetTypeID() {

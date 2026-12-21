@@ -155,7 +155,7 @@ def test_a_read_value_fills_the_sentence_with_no_second_trip():
     assert [m for m in sent if m.get("type") == "done"][-1]["text"] == "12 fois 8 font 96."
     first = [m for m in sent if m.get("type") == "actions"][0]
     assert any(c["name"] == "open_app" and c["args"].get("_baseline") for c in first["calls"])
-    assert not first.get("quick")
+    assert first.get("quick") is True   # the app looks only when the read found nothing
 
 
 def test_an_unclear_read_lets_the_model_look():

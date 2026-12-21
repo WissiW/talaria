@@ -2,7 +2,7 @@
 // Talaria Live for Windows and Linux: the capsule, the shortcut, the voice. The brain (`hermes talaria brain
 // --drive`) looks at the screen and acts through Hermes's own computer_use; this app shows what happens.
 
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, session: webSession } = require('electron')
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, desktopCapturer, powerMonitor, session: webSession } = require('electron')
 const fs = require('fs')
 const path = require('path')
 
@@ -271,6 +271,8 @@ app.whenReady().then(() => {
   webSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(permission === 'media'))
   webSession.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'media')
   start()
+  // Asleep, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
+  powerMonitor.on('suspend', () => { if (session && session.phase !== 'idle') session.stop() })
 })
 
 app.on('window-all-closed', () => {})  // lives in the background, like the Mac app

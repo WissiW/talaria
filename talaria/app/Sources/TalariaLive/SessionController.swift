@@ -118,6 +118,7 @@ final class SessionController {
         guard phase == .idle || resume != nil else { return }
         phase = .connecting
         stopRequested = false
+        attempt += 1  // a connection timer left by an earlier session must not end this one
         // A session you open is always written into Hermes, even if an errand before it ended without stop()
         // (screen sharing refused, for one) and left the journal switched off.
         if resume == nil && !testFeed { quiet = false; Journal.skip = false }
@@ -167,6 +168,7 @@ final class SessionController {
         for (id, errand) in errands where !errand.done { errands[id] = (true, L("Arrêté avant la fin."), errand.steps) }
         talk.unlock()
         stopRequested = true
+        attempt += 1
         cancelAll()
         reconnecting = false
         live.close()
@@ -594,7 +596,9 @@ final class SessionController {
             let stop = FastPath.parse(delta) == .stop
             // Words that follow small talk not yet taken as a request ("Bonjour… ouvre Notes") start afresh.
             let unconfirmed = self.activeTask.flatMap { self.gates[$0]?.isWaiting } ?? false
-            let continuesRequest = self.activeTask != nil && now < self.lateUntil
+            // Only a spoken request goes on with later words: a typed one or one from Hermes never had them.
+            let spoken = self.activeTask.map { !$0.hasPrefix("typed-") && !$0.hasPrefix("hermes-") } ?? false
+            let continuesRequest = spoken && now < self.lateUntil
                 && now.timeIntervalSince(self.lastUserWords) < 2.5 && !stop && !unconfirmed
             if continuesRequest {
                 self.lateWords += delta
@@ -733,6 +737,30 @@ final class SessionController {
                 Trace.log("VOIX : rien de nouveau demandé, \(previous) continue")
                 return
             }
+            // Words still coming: judge the whole sentence, not its first word.
+            if Date().timeIntervalSince(lastUserWords) < Settings.shared.data.delegationSettle,
+               Date().timeIntervalSince(opened) < 2.5 {
+                talk.unlock()
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
+                    if !self.stopRequested { self.delegated(id, since: opened) }
+                }
+                return
+            }
+            // « Du coup », « t'en es où ? », a remark: the task goes on. Only a stop, a correction or a new order
+            // replaces it; anything but a filler reaches the brain as a note, read at its next step.
+            if !FastPath.redirects(words) {
+                utterance = ""
+                voiceFor[previous] = id
+                claims.removeAll { $0 == previous }
+                let gate = gates[previous]
+                talk.unlock()
+                gate?.open()
+                if !FastPath.isFiller(words) {
+                    brain.send(["type": "note", "text": "[L'utilisateur a dit pendant la tâche : « \(words) »]"])
+                }
+                Trace.log("VOIX : « \(words) » pendant \(previous) : la tâche continue")
+                return
+            }
         }
         utteranceOwner = id
         // First half of this very sentence, started on the words and not confirmed yet.
@@ -773,7 +801,9 @@ final class SessionController {
                 self.finish(id, text: "D'accord.")
                 return
             }
-            if let firstHalf, !words.isEmpty, !FastPath.isImperative(words) { words = firstHalf + " " + words }
+            if let firstHalf, !words.isEmpty, !FastPath.isImperative(words) || FastPath.looksUnfinished(firstHalf) {
+                words = firstHalf + " " + words
+            }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
                 self.finish(id, text: recent ? outcome.text : "Je n'ai pas bien entendu, tu peux répéter ?")
@@ -882,7 +912,8 @@ final class SessionController {
             return
         }
         // The second half of a sentence said with a pause, its first half still unconfirmed: one request.
-        if let previous, gates[previous]?.isWaiting == true, let start = specWords[previous], !FastPath.isImperative(words) {
+        if let previous, gates[previous]?.isWaiting == true, let start = specWords[previous],
+           !FastPath.isImperative(words) || FastPath.looksUnfinished(start) {
             words = start + " " + words
         }
         let command = data.fastPath ? FastPath.parse(words) : nil
@@ -1071,7 +1102,7 @@ final class SessionController {
                 return
             }
             if (result["cancelled"] as? Bool) == true || (result["blocked"] as? Bool) == true {
-                self.finish(id, text: (result["blocked"] as? Bool) == true ? "Je ne peux pas faire ça ici." : "D'accord, j'annule.")
+                self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Je ne peux pas faire ça ici.") : "D'accord, j'annule.")
                 return
             }
             // Not that simple (no such app or button): the brain looks at the screen.
@@ -1131,11 +1162,24 @@ final class SessionController {
 
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
+        // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
+        if announce {
+            Activity.main { $0.working(id) }
+            pill.setState(L("Je m'en occupe…"))
+        }
+        attend(id)
         talk.lock(); let age = Date().timeIntervalSince(latestFrameAt); talk.unlock()
         let reading = readControls()
+        let behindBox = Box<String?>(nil)
+        let behindRead = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {  // the named app's controls, read while the screen is taken
+            behindBox.value = self.backgroundControls(named: text)
+            behindRead.signal()
+        }
         if age > 1.5 { screen.captureNowAndWait() }  // else the one taken while the user spoke
-        let behind = backgroundControls(named: text)
         _ = reading.wait(timeout: .now() + 0.6)
+        _ = behindRead.wait(timeout: .now() + 0.6)
+        let behind = behindBox.value
         talk.lock(); let frame = latestFrame; talk.unlock()
         var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
         if let behind { task["background"] = behind }
@@ -1149,11 +1193,6 @@ final class SessionController {
         requestedAt = Date()
         brain.send(task)
         Trace.log("DEMANDE \(id) : « \(text) » (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
-        if announce {
-            Activity.main { $0.working(id) }
-            pill.setState(L("Je m'en occupe…"))
-        }
-        attend(id)
     }
 
     /// The instant answer to a request, before the model has said a word: a Talaria ripple under the pointer, then a
@@ -1305,6 +1344,7 @@ final class SessionController {
             finishBrainTurn(id: id, quick: (message["quick"] as? Bool) == true)
         case "done", "error":
             guard isActive(id) else { return }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? "C'est fait.")
                 : "Je n'y arrive pas : \(message["error"] as? String ?? "erreur")."
             finish(id, text: text)
@@ -1399,9 +1439,12 @@ final class SessionController {
 
     /// Every result plainly ok: with `quick` (the brain already has its closing sentence), no screenshot is needed.
     private static func allOK(_ results: [[String: Any]]) -> Bool {
-        !results.isEmpty && results.allSatisfy { entry in
+        // Typed text not found back in a field is checked by a value read after it (keys typed into a calculator).
+        let read = results.contains { ($0["result"] as? [String: Any])?["value"] != nil }
+        return !results.isEmpty && results.allSatisfy { entry in
             guard let r = entry["result"] as? [String: Any] else { return false }
             return (r["ok"] as? Bool) == true && r["under_cursor"] == nil && r["skipped"] == nil && r["refused"] == nil
+                && r["unchanged"] == nil && ((r["landed"] as? Bool) != false || read) && (r["found"] as? Bool) != false
         }
     }
 
@@ -1426,6 +1469,7 @@ final class SessionController {
                 self.brain.send(["type": "results", "id": id, "results": results])
                 return
             }
+            Activity.main { $0.thinking = L("Je vérifie…") }
             let reading = self.readControls()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
@@ -1701,15 +1745,35 @@ final class SessionController {
             overlay.click(point, after: actuator.glide(to: point))
             let (held, heldError) = Actuator.clickFlags((args["modifiers"] as? String) ?? "")
             if let heldError { return ["ok": false, "error": heldError] }
-            guard actuator.click(at: point, right: (args["button"] as? String) == "right", count: count, flags: held,
+            let right = (args["button"] as? String) == "right"
+            // A box, a switch or a choice: its state is read before and after, so "done" rests on what changed.
+            let before = right || count != 1 || !held.isEmpty ? nil : Inspector.toggle(at: point)
+            guard actuator.click(at: point, right: right, count: count, flags: held,
                                  proceed: { !self.stopRequested }) else {
                 return ["ok": false, "error": "Stopped by the user."]  // stopped while the pointer was on its way
             }
+            var state: [String: Any] = [:]
+            if let before {
+                var after = Inspector.toggle(at: point)
+                let limit = Date().addingTimeInterval(0.5)
+                while after?.on == before.on, Date() < limit, !stopRequested {
+                    usleep(50_000)
+                    after = Inspector.toggle(at: point)
+                }
+                if let after, after.on != before.on {
+                    state = ["state": after.on ? "on" : "off"]
+                } else if before.role == "AXRadioButton", before.on {
+                    state = ["state": "on", "already": true]  // the choice was already the one asked for
+                } else {
+                    state = ["unchanged": true, "note": "Clicked, but its state did not change."]
+                    Trace.log("INCHANGÉ : « \(target?.label ?? snapped?.label ?? "?") » (\(before.role)) n'a pas changé d'état")
+                }
+            }
             if let target {
-                return ["ok": true, "clicked": target.label]
+                return ["ok": true, "clicked": target.label].merging(state) { $1 }
             }
             if let snapped {
-                return ["ok": true, "clicked": snapped.label]
+                return ["ok": true, "clicked": snapped.label].merging(state) { $1 }
             }
             // Not found by name: say what was really under the cursor so the model can correct itself.
             let under = Inspector.label(at: point)
@@ -1729,6 +1793,7 @@ final class SessionController {
                     return ["ok": false, "error": "Nothing typed: the click left \(app.localizedName ?? "the app"). Open it again first."]
                 }
             }
+            let prior = Inspector.focusedText()
             if text.count <= 80, !Inspector.textHasFocus(), actuator.keyNames(text) != nil {
                 // Nothing that takes text has the keyboard (a calculator, a game, a canvas): real keys, one by one.
                 if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
@@ -1739,9 +1804,9 @@ final class SessionController {
             }
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)
-            let landed = Inspector.landed(text, in: Inspector.focusedText())
+            let landed = Inspector.landed(text, in: Inspector.focusedText(), before: prior)
             if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
-            return landed ? ["ok": true, "landed": true] : ["ok": true]
+            return ["ok": true, "landed": landed]
         case "press_keys":
             if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
             return ["ok": true]
@@ -1774,7 +1839,7 @@ final class SessionController {
             }
             let (changed, value) = ElementMap.appeared(before: readBaseline ?? elements.sentTexts(), after: elements.texts())
             var out: [String: Any] = ["ok": true, "changed": Array(changed.prefix(8))]
-            if let value { out["value"] = value }
+            if let value { out["value"] = value } else { out["found"] = false }  // the closing sentence waits for a look
             return out
         case "open_url":
             guard let raw = args["url"] as? String else { return ["ok": false, "error": "url is required."] }
@@ -1790,7 +1855,8 @@ final class SessionController {
                 if let settingsApp { _ = waitInFront(settingsApp, seconds: 3) }  // its controls are then waited for by label
                 return ["ok": true, "opened": raw]
             }
-            // In the browser the user named (« dans Safari »), else the default one; the result says which.
+            // In the browser the user named (« dans Safari »), else the default one; the result says which app took it.
+            let before = Inspector.frontApp()
             var browser = NSWorkspace.shared.urlForApplication(toOpen: url)
             if let wanted = (args["app"] as? String)?.trimmingCharacters(in: .whitespaces), !wanted.isEmpty {
                 guard let found = AppFinder.find(wanted).0 else {
@@ -1806,12 +1872,13 @@ final class SessionController {
             } else {
                 DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
             }
-            if let browser { _ = waitInFront(browser, seconds: 3) }
+            waitOpened(browser, before: before, seconds: 3)
             // The page loads after the browser is in front: wait for it to change and settle, so the next look (or
-            // the next step) sees the page, not a blank one.
+            // the next step) sees the page, not a blank one; a screen that does not move at all is ready already.
             let started = currentGeneration
-            _ = screen.waitForChange(maxWait: 3) { self.currentGeneration != started || self.stopRequested }
-            let name = browser.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+            _ = screen.waitForChange(maxWait: 3, quietAfter: 1.0) { self.currentGeneration != started || self.stopRequested }
+            let name = Inspector.frontApp()?.localizedName
+                ?? browser.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
             return name.map { ["ok": true, "in": $0] } ?? ["ok": true]
         default:
             return ["ok": false, "error": "Unknown tool \(name)."]
@@ -1854,6 +1921,35 @@ final class SessionController {
         }
         pill.countdown(nil)
         return true
+    }
+
+    /// After a link is opened: waits for the app that takes it. The browser once it is in front; or, at once, any
+    /// other app that came forward instead (a link a native app handles): waiting for the browser then only costs
+    /// seconds, and pushing it forward would hide the app that has the link. The browser is pushed only while
+    /// nothing at all has come forward.
+    private func waitOpened(_ expected: URL?, before: NSRunningApplication?, seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        let started = Date()
+        let me = ProcessInfo.processInfo.processIdentifier
+        var nextPush = Date().addingTimeInterval(1.0)
+        while Date() < deadline && !stopRequested {
+            if let app = Inspector.frontApp() {
+                if let expected, AppFinder.same(app, expected) {
+                    _ = waitInFront(expected, seconds: max(0.2, deadline.timeIntervalSinceNow))
+                    return
+                }
+                if app.processIdentifier != before?.processIdentifier, app.processIdentifier != me,
+                   Inspector.frontWindowFrame() != nil || Date().timeIntervalSince(started) > 1.5 { return }
+            }
+            if let expected, Date() >= nextPush, Inspector.frontApp()?.processIdentifier == before?.processIdentifier {
+                nextPush = Date().addingTimeInterval(0.7)
+                for app in NSWorkspace.shared.runningApplications where AppFinder.same(app, expected) && !app.isTerminated {
+                    AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
+                                                 kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                }
+            }
+            usleep(50_000)
+        }
     }
 
     /// Waits until the app at `url` is in front with a window (or 1.5 s in front without one: some have none).
@@ -1943,4 +2039,10 @@ final class SessionController {
         }
         return opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened]
     }
+}
+
+/// A value set on another thread and read once that thread has signalled.
+final class Box<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
 }

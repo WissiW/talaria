@@ -127,4 +127,26 @@ function isStop (words) {
   return list.length > 0 && list.length <= 4 && list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
 }
 
-module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, WORDS }
+const FILLERS = new Set(['du', 'coup', 'euh', 'heu', 'hum', 'bon', 'ben', 'bah', 'alors', 'voila', 'bref', 'enfin', 'hmm', 'so',
+  'well', 'um', 'uh', 'like', 'pues', 'bueno', 'also', 'naja', 'tu', 'je'])
+const QUESTIONS = [' t en es ', ' tu en es ', ' ca avance ', ' c est long ', ' t attends ', ' tu attends ', ' quoi ', ' pourquoi ',
+  ' how long ', ' are you done ', ' what are you ']
+const CORRECTIONS = ['non', 'no', 'pas ca', 'plutot', 'laisse tomber', 'annule', 'attends', 'cancel', 'instead', 'wait']
+
+/** Words said while a task runs that leave it running: a filler (« du coup »), a reaction, or a question about it
+ * (« t'en es où ? »). A correction (« non, plutôt… ») or anything else is a new request. */
+function keepsTask (words) {
+  const folded = fold(words)
+  if (!folded) return true
+  if (CORRECTIONS.some(c => folded === c || folded.startsWith(c + ' '))) return false
+  if (isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))) return true
+  return String(words).trim().endsWith('?') || QUESTIONS.some(q => (' ' + folded + ' ').includes(q))
+}
+
+/** Nothing but fillers or a reaction: not worth telling the brain. */
+function isFiller (words) {
+  const folded = fold(words)
+  return !folded || isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))
+}
+
+module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, keepsTask, isFiller, WORDS }

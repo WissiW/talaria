@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
         Permissions.askAll()
         session.prewarm()
+        // Asleep, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in
+            guard let self, self.session.phase != .idle else { return }
+            self.session.stop(reason: L("Mac en veille"))
+        }
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
         link.start()
         Activity.shared.onChange = { [weak link] in link?.publish() }

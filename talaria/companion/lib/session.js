@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, isAcknowledgement, isStop } = require('./words')
+const { L, describe, tidy, isAcknowledgement, isStop, keepsTask, isFiller } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -252,8 +252,10 @@ class Session {
     }
     const words = this.utterance.trim()
     this.utterance = ''
-    if (this.active && (!words || isAcknowledgement(words))) {  // a reaction while it works: it goes on
+    if (this.active && !isStop(words) && keepsTask(words)) {  // a reaction, a filler or a question: it goes on
       this.voiceFor[this.active] = delegation
+      // a question or a remark reaches the brain as a note, read at its next step
+      if (!isFiller(words)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
     if (!words) { this.voice.speak(L('unheard'), delegation); return }

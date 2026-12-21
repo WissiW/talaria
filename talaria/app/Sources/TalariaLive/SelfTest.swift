@@ -313,6 +313,16 @@ enum SelfTest {
         check("Texte retrouvé dans le champ", Inspector.landed("Du coup, c'est quoi la suite ?", in: "Bonjour. Du coup c’est quoi la suite?")
               && !Inspector.landed("acheter du pain", in: "") && !Inspector.landed("acheter du pain", in: nil)
               && Inspector.landed("acheter du pain", in: "Acheter du pain"), "")
+        let long = "Bonjour Marie, je te confirme notre rendez-vous de mardi à dix heures au bureau."
+        check("Texte dont le début est perdu : pas retrouvé", !Inspector.landed(long, in: "rendez-vous de mardi à dix heures au bureau."), "")
+        check("Texte déjà là avant la frappe : pas une preuve",
+              !Inspector.landed("acheter du pain", in: "Acheter du pain", before: "Acheter du pain")
+              && Inspector.landed("acheter du pain", in: "Liste : acheter du pain", before: "Liste :"), "")
+        for (said, replaces) in [("Du coup", false), ("T'en es où ?", false), ("t'attends quoi là", false), ("Du coup tu", false),
+                                 ("Non, plutôt Safari", true), ("ouvre Notes", true), ("stop", true), ("la météo à Paris", true)] {
+            check("« \(said) » pendant une tâche : \(replaces ? "la remplace" : "la laisse continuer")",
+                  FastPath.redirects(said) == replaces, "")
+        }
         let codes = ["a", "q", "z", "w", "m"].map { (key: $0, code: actuator.debugKeyCode($0)) }
         let azerty = codes.first(where: { $0.key == "a" })?.code == 12
         check("Disposition", codes.allSatisfy { $0.code != nil },

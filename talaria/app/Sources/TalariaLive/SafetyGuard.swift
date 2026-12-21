@@ -65,6 +65,29 @@ enum Inspector {
     }
 
     /// Label of the control at a screen point (accessibility title, description or value).
+    static let toggleRoles: Set<String> = ["AXCheckBox", "AXRadioButton", "AXSwitch", "AXToggle", "AXMenuItemCheckbox"]
+
+    /// A box, a switch or a choice under the point and whether it is on (its value, 1 or 0); nil for any other control.
+    /// Walks up from a label or an image inside it.
+    static func toggle(at point: CGPoint) -> (role: String, on: Bool)? {
+        guard var node = element(at: point) else { return nil }
+        for _ in 0..<3 {
+            let role = string(node, kAXRoleAttribute) ?? ""
+            let subrole = string(node, kAXSubroleAttribute) ?? ""
+            if toggleRoles.contains(role) || toggleRoles.contains(subrole) {
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(node, kAXValueAttribute as CFString, &value) == .success,
+                      let number = value as? NSNumber else { return nil }
+                return (role, number.intValue != 0)
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let parent,
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            node = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
+    }
+
     static func label(at point: CGPoint) -> String {
         guard let element = element(at: point) else { return "" }
         var parts = texts(of: element)
@@ -146,13 +169,18 @@ enum Inspector {
 
     /// Whether the text just typed is in the focused field: compared without case, spaces or punctuation that apps
     /// change on the fly (smart quotes, a capital after a full stop), on its last 40 letters.
-    static func landed(_ typed: String, in field: String?) -> Bool {
+    static func landed(_ typed: String, in field: String?, before: String? = nil) -> Bool {
         guard let field else { return false }
         let squeeze = { (text: String) in
             String(fold(text).unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
         }
-        let wanted = String(squeeze(typed).suffix(40))
-        return !wanted.isEmpty && squeeze(field).contains(wanted)
+        let all = squeeze(typed), now = squeeze(field)
+        // Its end AND its start: a field that took the focus late lost the first words, and the end alone would pass.
+        let tail = String(all.suffix(40)), head = String(all.prefix(20))
+        guard !tail.isEmpty, now.contains(tail), now.contains(head) else { return false }
+        // Already there before typing, with nothing added: that proves nothing about what was just typed.
+        if let before { let was = squeeze(before); if was.contains(tail), was.count >= now.count { return false } }
+        return true
     }
 
     /// Title of the focused window of the front app.

@@ -192,6 +192,32 @@ enum FastPath {
         return imperatives.contains(first) || (polite && infinitives.contains(first)) || parse(utterance) != nil
     }
 
+    private static let corrections = ["non", "no", "pas ca", "plutot", "laisse tomber", "annule", "arrete", "attends",
+                                      "c est pas ca", "pas celui", "pas celle", "cancel", "instead", "wait"]
+
+    /// Words said while a task runs that change it: a stop, a correction (« non, plutôt… »), an order, anything new.
+    /// A filler, a question about the task (« t'en es où ? ») or a sentence left hanging leaves it running.
+    static func redirects(_ utterance: String) -> Bool {
+        if parse(utterance) == .stop || isImperative(utterance) { return true }
+        let text = strip(" " + Snapper.normalize(utterance) + " ")
+        if corrections.contains(where: { text == $0 || text.hasPrefix($0 + " ") }) { return true }
+        return !(isFiller(utterance) || isQuestion(utterance) || looksUnfinished(utterance))
+    }
+
+    /// « T'en es où ? », « c'est long », « t'attends quoi ? »: about the task, not a new one.
+    static func isQuestion(_ utterance: String) -> Bool {
+        if utterance.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") { return true }
+        let text = " " + Snapper.normalize(utterance) + " "
+        return [" t en es ", " tu en es ", " ca avance ", " c est long ", " t attends ", " tu attends ", " quoi ",
+                " pourquoi ", " how long ", " are you done ", " what are you "].contains { text.contains($0) }
+    }
+
+    /// Nothing but fillers or a reaction (« du coup », « euh », « bon ben »).
+    static func isFiller(_ utterance: String) -> Bool {
+        let text = strip(" " + Snapper.normalize(utterance) + " ")
+        return text.isEmpty || isAcknowledgement(text) || ["ben", "bah", "bref", "enfin", "voila"].contains(text)
+    }
+
     /// A sentence the user has not finished ("ouvre la…", "clique sur…", "et puis"): worth waiting a bit more.
     static func looksUnfinished(_ utterance: String) -> Bool {
         let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)

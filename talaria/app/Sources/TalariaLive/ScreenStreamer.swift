@@ -118,7 +118,8 @@ final class ScreenStreamer {
     /// The model's `wait`: up to `maxWait`, but over as soon as the screen has changed and then held still for
     /// `holdFor` (the page has loaded, the panel has opened). A screen that never changes waits the whole time:
     /// what is awaited has not come yet. Returns the seconds waited.
-    func waitForChange(maxWait: Double, holdFor: Double = 0.3, cancelled: () -> Bool = { false }) -> Double {
+    func waitForChange(maxWait: Double, holdFor: Double = 0.3, quietAfter: Double? = nil,
+                       cancelled: () -> Bool = { false }) -> Double {
         let started = Date()
         guard let filter, mayShow?() ?? true else {
             usleep(useconds_t(maxWait * 1_000_000))
@@ -135,6 +136,8 @@ final class ScreenStreamer {
             if first == nil { first = thumb }
             if let previous, Self.difference(previous, thumb) < 0.6 {
                 if changed, Date().timeIntervalSince(stillSince) >= holdFor { break }
+                // Nothing moved at all for a while: what was awaited was there already.
+                if !changed, let quietAfter, Date().timeIntervalSince(started) >= quietAfter { break }
             } else {
                 stillSince = Date()
             }

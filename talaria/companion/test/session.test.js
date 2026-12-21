@@ -577,3 +577,25 @@ test('an error that ends the session stays until closed', () => {
   r.session.pressStop()
   assert.equal(r.ui.shown, false); assert.equal(r.session.snapshot().mode, 'idle')
 })
+
+test('« Reconnexion… » opens the capsule while it lasts', () => {
+  const r = rig(); live(r)
+  r.session.onVoiceReconnecting(true)
+  assert.equal(r.session.snapshot().form, 'open')
+  assert.equal(r.session.snapshot().reconnecting, true)
+  r.session.onVoiceReconnecting(false)
+  assert.equal(r.session.snapshot().form, 'sphere')
+})
+
+test('a question stays open until the answer, with or without choices', () => {
+  const r = rig(); live(r)
+  r.session.add('talaria', 'Tu veux que je l\u2019envoie maintenant ?', r.session.turn)
+  r.tick(13000); assert.equal(r.session.snapshot().form, 'open')
+})
+
+test('on Linux an error that ends the session still closes by itself', () => {
+  const r = rig({ folds: false }); live(r)
+  r.session.fail('Connexion perdue.')
+  r.tick(4100)
+  assert.equal(r.ui.shown, false)
+})

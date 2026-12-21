@@ -32,10 +32,7 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.title = "Talaria"
         panel.onMouseDown = { [weak self] in self?.layout.clicked = true }  // a click opens it at once
         let view = PillView(activity: activity, layout: layout,
-                            submit: { [weak self] text in
-                                Activity.main { $0.asked(text) }
-                                self?.onSubmit?(text)
-                            },
+                            submit: { [weak self] text in self?.submitted(text) },
                             stop: { [weak self] in self?.onStop?() },
                             toggleMic: { [weak self] in self?.onToggleMic?() },
                             cancel: { [weak self] in self?.onCancel?() },
@@ -59,7 +56,7 @@ final class Pill: NSObject, NSWindowDelegate {
         let size = Pill.size
         if let saved = UserDefaults.standard.string(forKey: Pill.positionKey) {
             let point = NSPointFromString(saved)
-            if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 40, dy: 0).contains(NSPoint(x: point.x, y: point.y + 30)) }) {
+            if Pill.keeps(point, on: NSScreen.screens.map(\.visibleFrame)) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
                 side(panel)
                 return
@@ -76,6 +73,12 @@ final class Pill: NSObject, NSWindowDelegate {
         guard let area = (NSScreen.screens.first { $0.frame.contains(sphere) } ?? NSScreen.main)?.visibleFrame else { return }
         let left = sphere.x > area.midX
         if layout.opensLeft != left { layout.opensLeft = left }
+    }
+
+    /// A saved position is kept while the sphere is still on one of the screens.
+    static func keeps(_ point: NSPoint, on screens: [NSRect]) -> Bool {
+        // 20 points in: a sphere pushed against the edge has its centre 29 points in (6 of glass + 23).
+        screens.contains { $0.insetBy(dx: 20, dy: 0).contains(NSPoint(x: point.x, y: point.y + 30)) }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -101,6 +104,17 @@ final class Pill: NSObject, NSWindowDelegate {
         }
     }
     private var settling = 0
+
+    /// A request typed in the capsule's field.
+    private func submitted(_ text: String) {
+        layout.typing = false  // sent: the field closes, the capsule can fold again
+        Activity.main { $0.asked(text) }
+        onSubmit?(text)
+    }
+
+    /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
+    func testLayout() -> PillLayout { layout }
+    func testSubmit(_ text: String) { submitted(text) }
 
     /// Self-test: whether the capsule was last shown or hidden (the fade itself does not run when the screen sleeps).
     func testVisible() -> Bool { onScreen }
@@ -129,6 +143,7 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             self.showing += 1
             self.onScreen = true
+            self.layout.rest()  // a new session: nothing the mouse or the keyboard opened before still holds
             let panel = self.panel ?? self.build()
             self.panel = panel
             self.activity.begin()
@@ -217,6 +232,16 @@ final class PillLayout: ObservableObject {
     @Published var opensLeft = false
     /// Clicked: open at once, until the mouse leaves.
     @Published var clicked = false
+    /// The mouse stayed on it.
+    @Published var hover = false
+    /// A request is being typed.
+    @Published var typing = false
+
+    func rest() {
+        if hover { hover = false }
+        if clicked { clicked = false }
+        if typing { typing = false }
+    }
 }
 
 struct PillView: View {
@@ -230,8 +255,6 @@ struct PillView: View {
     let focus: () -> Void
     let dismiss: () -> Void
 
-    @State private var typing = false
-    @State private var hover = false
     @State private var hoverWork: DispatchWorkItem?
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
@@ -245,7 +268,7 @@ struct PillView: View {
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
-        let sphere = activity.restsAsSphere && !hover && !typing && !layout.clicked
+        let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
@@ -282,7 +305,7 @@ struct PillView: View {
                                 .padding(.leading, left ? 14 : 56)
                                 .padding(.bottom, 6)
                         }
-                        if typing && live {
+                        if layout.typing && live {
                             TextField(L("Écris ta demande"), text: $draft)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 14))
@@ -294,7 +317,7 @@ struct PillView: View {
                                 .padding(.horizontal, 3)
                                 .padding(.bottom, 3)
                                 .onSubmit(send)
-                                .onExitCommand { typing = false }
+                                .onExitCommand { layout.typing = false }
                         }
                     }
                     .padding(6)
@@ -310,16 +333,16 @@ struct PillView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
         .animation(.easeOut(duration: 0.15), value: activity.picked)
-        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: typing)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: layout.typing)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: sphere)
-        .animation(.easeOut(duration: 0.15), value: hover)
+        .animation(.easeOut(duration: 0.15), value: layout.hover)
     }
 
     /// The mouse opens the capsule after a short stay, so passing over it does nothing; it folds back a little after.
     private func hovered(_ inside: Bool) {
         hoverWork?.cancel()
         let work = DispatchWorkItem { [layout] in
-            hover = inside
+            layout.hover = inside
             if !inside { layout.clicked = false }
         }
         hoverWork = work
@@ -342,14 +365,14 @@ struct PillView: View {
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 // Typing is one hover away; always there when the mic is off.
-                if live && (hover || typing || !activity.micOn) {
-                    RoundButton(symbol: "keyboard", help: L("Écrire une demande"), on: typing) {
-                        typing.toggle()
-                        if typing { focus(); DispatchQueue.main.async { fieldFocused = true } }
+                if live && (layout.hover || layout.typing || !activity.micOn) {
+                    RoundButton(symbol: "keyboard", help: L("Écrire une demande"), on: layout.typing) {
+                        layout.typing.toggle()
+                        if layout.typing { focus(); DispatchQueue.main.async { fieldFocused = true } }
                     }
                     .transition(.opacity)
                 }
-                if live && (hover || !activity.micOn || activity.words.text.isEmpty) {
+                if live && (layout.hover || !activity.micOn || activity.words.text.isEmpty) {
                     RoundButton(symbol: activity.micOn ? "mic.fill" : "mic.slash.fill",
                                 help: activity.micOn ? L("Couper le micro") : L("Rouvrir le micro"), on: !activity.micOn, action: toggleMic)
                         .transition(.opacity)

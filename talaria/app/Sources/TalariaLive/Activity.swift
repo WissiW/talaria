@@ -300,12 +300,19 @@ final class Activity: ObservableObject {
         let reading = min(12, max(4, Double(said.count) / 14))
         pendingClear = true
         keep()
+        guard !Activity.isQuestion(said) else { return }  // a question waits for its answer: the next request replaces it
         DispatchQueue.main.asyncAfter(deadline: .now() + reading) { [weak self] in
             guard let self, self.turn == closed, self.you == shown.0, self.said == shown.1 else { return }
             self.you = ""; self.said = ""; self.pendingClear = false; self.shownTurn = 0
         }
     }
     private var pendingClear = false
+
+    /// Talaria asked something, with or without choices: the capsule stays open for the answer.
+    static func isQuestion(_ text: String) -> Bool {
+        let end = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "»\"”'’)]")))
+        return end.hasSuffix("?") || end.hasSuffix("？")
+    }
 
     /// First words of a new turn replace the previous turn's.
     func openTurnIfNeeded() {

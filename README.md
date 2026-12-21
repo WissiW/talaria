@@ -71,8 +71,9 @@ Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on 
 </picture>
 
 1. **You ask.** The capsule appears, listens, and shows at once that it is on it. With nothing left to read it folds
-   into its sphere, and opens again as soon as Talaria says, asks or does something, or when you point at it; an error
-   stays until you close it, and the stop button stops the task first, then the session.
+   into its sphere, and opens again as soon as Talaria says, asks or does something, or when you point at it. A question
+   stays until you answer, an error until you close it, and the stop button stops the task first, then the session.
+   (On Linux the capsule does not fold, and an error closes by itself.)
 2. **It looks.** Talaria reads the screen and the controls of the window in front.
 3. **It plans.** Your Hermes model plans the whole task and sends it back as a single batch of gestures.
 4. **It acts and checks.** Each gesture waits for what it targets, and the result is looked at before the answer.

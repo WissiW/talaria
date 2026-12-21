@@ -100,6 +100,7 @@ function render () {
   renderChoices(choices)
   pill.toggleAttribute('data-choices', choices.length > 0)
   if (state.mode === 'error') return show(state.status, 'error')
+  if (state.reconnecting) return show(state.status, 'status')
   if (choices.length) return show(state.question || '', 'talaria')
   const items = state.items || []
   const latest = items[items.length - 1]

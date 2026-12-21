@@ -6,10 +6,12 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - The capsule folds into its sphere when there is nothing left to read, and the sphere stays where it is. The capsule
   opens from it, towards the middle of the screen, as soon as Talaria says, asks or does something, or when you point
-  at it or click it; it folds again once its last words have had time to be read (4 to 12 s). On Linux it does not fold.
+  at it or click it; it folds again once its last words have had time to be read (4 to 12 s), and a question
+  stays until you answer. On Linux it does not fold.
 - The stop button stops the running task first, as Esc does, and the session once nothing runs.
 - Errors stay in view: one that ends the session until you close it with its cross or start again, one from the brain
-  (the Hermes quota, a refusal) until your next request. On macOS, « Reconnecting… » shows in the capsule again.
+  (the Hermes quota, a refusal) until your next request. On Linux, one that ends the session still closes by itself
+  after 4 s. « Reconnecting… » now shows in the capsule while it lasts.
 - macOS: after an update, Talaria Live opens again even when the old version takes more than 10 s to close.
   If macOS still refuses, the update says to open it from Applications instead of saying it restarted.
 - The Mac self-test reports its mouse check as inconclusive when the real mouse is moving, instead of failing.

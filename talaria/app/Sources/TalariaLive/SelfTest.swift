@@ -227,6 +227,10 @@ enum SelfTest {
         check("La phrase de fin se lit encore", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         Thread.sleep(forTimeInterval: 4.2)  // « Notes est ouvert. »: 4 s to read
         check("Puis la capsule redevient la sphère", DispatchQueue.main.sync { Activity.shared.restsAsSphere && !Activity.shared.busy }, "")
+        set { $0.heard("Envoie le devis à Sarah"); $0.says("Tu veux que je l'envoie maintenant ?") }
+        Thread.sleep(forTimeInterval: 2.5 + 4.2)  // past the reading time of the sentence
+        check("Une question reste jusqu'à la réponse", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.asked("Non") }
         set { $0.micOn = false }
         check("Micro coupé : la capsule reste ouverte", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.micOn = true; $0.countdown = ("J'envoie", 2, 3) }
@@ -349,6 +353,21 @@ enum SelfTest {
                 try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name) gauche.png"))
             }
         }
+        // 0.16.0: what the mouse and the keyboard opened does not outlive the request, nor the session.
+        let layout = DispatchQueue.main.sync { pill.testLayout() }
+        DispatchQueue.main.sync { layout.typing = true; pill.testSubmit("Ouvre Notes") }
+        check("Le champ se ferme une fois la demande envoyée", !DispatchQueue.main.sync { layout.typing }, "")
+        DispatchQueue.main.sync { layout.hover = true; layout.clicked = true; layout.typing = true }
+        pill.hide()
+        Thread.sleep(forTimeInterval: 0.5)
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.5)
+        check("Une nouvelle séance repart de la sphère", DispatchQueue.main.sync { !layout.hover && !layout.clicked && !layout.typing }, "")
+        // A sphere pushed against the edge of the screen keeps its place from one session to the next.
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        check("Une sphère contre le bord garde sa place",
+              Pill.keeps(NSPoint(x: 30, y: 0), on: [screen]) && Pill.keeps(NSPoint(x: 1410, y: 0), on: [screen])
+                  && !Pill.keeps(NSPoint(x: -300, y: 0), on: [screen]), "")
     }
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so

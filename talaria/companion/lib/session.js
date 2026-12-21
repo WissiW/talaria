@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -154,6 +154,8 @@ class Session {
     this.quiet = false
     if (reason) {
       this.changed()  // the error stays, with its cross, until it is closed or a new session starts
+      // On Linux the capsule cannot count on the mouse reaching its cross: the error closes by itself, as before 0.16.
+      if (!this.folds) this.later(() => { if (this.phase === 'idle' && this.mode === 'error') { this.mode = 'idle'; this.status = ''; this.ui.hide(); this.changed() } }, 4000)
     } else {
       this.ui.hide()
       this.changed()
@@ -627,7 +629,7 @@ class Session {
       running: true, mode: this.mode, phase: this.phase, status: this.status, mic: this.mic, guided: false,
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
-      form: this.form(), busy: Boolean(this.active),
+      form: this.form(), busy: Boolean(this.active), reconnecting: this.status === L('reconnecting'),
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
@@ -638,7 +640,10 @@ class Session {
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
   form () {
     if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic) return 'open'
+    if (this.status === L('reconnecting')) return 'open'
     if (!this.items.length) return 'sphere'
+    const last = this.items[this.items.length - 1]
+    if (last.kind === 'talaria' && isQuestion(last.text)) return 'open'  // waits for the answer
     return this.clock() - this.shownAt >= this.readMs() ? 'sphere' : 'open'
   }
 

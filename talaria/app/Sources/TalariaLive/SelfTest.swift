@@ -527,6 +527,15 @@ enum SelfTest {
         let here = CGEvent(source: nil)?.location ?? .zero
         let source = CGEventSource(stateID: .hidSystemState)
         usleep(200_000)
+        let quiet = monitor.lastUserInput
+        usleep(300_000)
+        if monitor.lastUserInput != quiet {  // the real mouse is moving: Talaria's moves cannot be told from it
+            DispatchQueue.main.sync { monitor.stop() }
+            check("Surveillance souris", false, "la souris bouge : test non concluant, relance-le sans y toucher",
+                  counts: false)
+            report["monitor"] = ["conclusive": false, "user_moving": true]
+            return
+        }
         let before = monitor.lastUserInput
         let tagged = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: here, mouseButton: .left)
         tagged?.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)

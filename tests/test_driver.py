@@ -321,6 +321,37 @@ def test_an_update_restarts_the_open_app(tmp_path, monkeypatch):
     assert "/usr/bin/osascript" in calls and calls[-1] == "/usr/bin/open"
 
 
+def test_an_update_waits_for_the_old_app_and_opens_the_new_one_again_when_macos_refuses(tmp_path, monkeypatch):
+    # 21/12: the old app took more than 10 s to close, `open` failed (-600) and Talaria stayed closed.
+    from talaria import commands
+    calls, lines = [], []
+
+    def run(argv):
+        calls.append(argv[0])
+        if argv[0] == "/usr/bin/pgrep":
+            return 0 if calls.count("/usr/bin/pgrep") <= 25 else 1  # still closing after 12 s
+        if argv[0] == "/usr/bin/open":
+            return 1 if calls.count("/usr/bin/open") == 1 else 0  # refused once
+        return 0
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    commands.build_app(str(tmp_path), open_after=False, runner=run, out=lines.append, pause=lambda s: None)
+    assert calls.count("/usr/bin/pgrep") == 26 and calls.count("/usr/bin/open") == 2
+    assert lines[-1] == "Talaria Live restarted on the new version."
+
+
+def test_an_update_says_so_when_the_app_does_not_reopen(tmp_path, monkeypatch):
+    from talaria import commands
+    lines = []
+
+    def run(argv):
+        return {"/usr/bin/pgrep": 0, "/usr/bin/open": 1}.get(argv[0], 0)
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    commands.build_app(str(tmp_path), open_after=False, runner=run, out=lines.append, pause=lambda s: None)
+    assert "did not reopen" in lines[-1]
+
+
 def test_an_install_leaves_a_closed_app_closed(tmp_path, monkeypatch):
     from talaria import commands
     calls = []

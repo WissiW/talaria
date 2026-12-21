@@ -301,13 +301,22 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     was_open = run(running) == 0
     if was_open:
         run(["/usr/bin/osascript", "-e", 'tell application id "app.talaria.live" to quit'])
-        for _ in range(20):
+        for _ in range(60):  # closing its session and its brain can take more than 10 s
             if run(running) != 0:
                 break
             pause(0.5)
-        out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version."))
     if open_after or was_open:
-        run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")])
+        opened = False
+        for _ in range(3):  # macOS refuses (-600) while the old one is still closing: again once it is gone
+            if run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")]) == 0:
+                opened = True
+                break
+            pause(2.0)
+        if was_open:
+            out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version.")
+                if opened else
+                tr("Talaria Live est à jour mais ne s'est pas rouverte : ouvre-la depuis Applications.",
+                   "Talaria Live is up to date but did not reopen: open it from Applications."))
     return 0
 
 

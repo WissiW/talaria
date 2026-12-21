@@ -2,6 +2,12 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- macOS: after an update, Talaria Live opens again even when the old version takes more than 10 s to close.
+  If macOS still refuses, the update says to open it from Applications instead of saying it restarted.
+- The Mac self-test reports its mouse check as inconclusive when the real mouse is moving, instead of failing.
+
 ## 0.15.2 — 2026-12-21
 
 - Windows and Linux: apps open faster. The list of installed apps is read once and kept, and waiting for an app's

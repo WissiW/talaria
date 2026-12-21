@@ -2,6 +2,11 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- Windows and Linux: apps open faster. The list of installed apps is read once and kept, and waiting for an app's
+  window no longer takes a screenshot each time (#9, WissiW).
+
 ## 0.15.1 — 2026-12-21
 
 - The capsule says what a search looks for (« Je cherche « Mont-Saint-Michel » ») instead of the site's name.

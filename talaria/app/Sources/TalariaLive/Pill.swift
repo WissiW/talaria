@@ -37,7 +37,8 @@ final class Pill: NSObject, NSWindowDelegate {
                             toggleMic: { [weak self] in self?.onToggleMic?() },
                             cancel: { [weak self] in self?.onCancel?() },
                             choose: { [weak self] number in self?.onChoose?(number) },
-                            focus: { [weak panel] in panel?.makeKey() })
+                            focus: { [weak panel] in panel?.makeKey() },
+                            dismiss: { [weak self] in self?.hide() })
         let content = NSHostingView(rootView: view)
         content.sizingOptions = []
         content.frame = NSRect(origin: .zero, size: Pill.size)
@@ -87,12 +88,16 @@ final class Pill: NSObject, NSWindowDelegate {
     }
     private var settling = 0
 
+    /// Self-test: whether the capsule was last shown or hidden (the fade itself does not run when the screen sleeps).
+    func testVisible() -> Bool { onScreen }
+    private var onScreen = false
+
     /// Self-test: away from the screen, to be photographed without being in the way.
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto() -> Data? {
-        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {})
+        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
@@ -107,6 +112,7 @@ final class Pill: NSObject, NSWindowDelegate {
     func show() {
         DispatchQueue.main.async {
             self.showing += 1
+            self.onScreen = true
             let panel = self.panel ?? self.build()
             self.panel = panel
             self.activity.begin()
@@ -122,6 +128,7 @@ final class Pill: NSObject, NSWindowDelegate {
             let mine = self.showing
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
                 guard self.showing == mine, let panel = self.panel else { return }  // started again meanwhile
+                self.onScreen = false
                 NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
                     if self.showing == mine { panel.orderOut(nil) }
                 })
@@ -191,6 +198,7 @@ struct PillView: View {
     let cancel: () -> Void
     let choose: (Int) -> Void
     let focus: () -> Void
+    let dismiss: () -> Void
 
     @State private var typing = false
     @State private var hover = false
@@ -272,6 +280,10 @@ struct PillView: View {
             .buttonStyle(.plain)
             .help(L("Échap pour annuler"))
             .padding(.trailing, 6)
+        } else if activity.failed {
+            // An error that ended the session: always its cross, never gone on its own.
+            RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
+                .padding(.trailing, 6)
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 // Typing is one hover away; always there when the mic is off.

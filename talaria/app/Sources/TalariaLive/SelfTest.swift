@@ -1341,6 +1341,15 @@ enum SelfTest {
               s23?.contains("La deuxième (2. Mont Saint-Michel de Brasparts)") == true && gone23, s23 ?? "rien dit")
 
 
+        // 25. The brain refuses (Hermes quota): the error stays past the reading time, until the next request.
+        session.testHear("Cherche le quota du jour")
+        pause(0.9)
+        session.testDelegate("d25")
+        pause(13)
+        let problem25 = DispatchQueue.main.sync { Activity.shared.problem }
+        check("Une erreur du cerveau reste jusqu'à la demande suivante",
+              problem25.contains("Quota Hermes") && !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, problem25)
+
         // 24. The stop button during a task: the task stops, the session goes on; with nothing running, it ends.
         before = session.testActions.count
         session.testHear("Cherche le long rapport du stop")
@@ -1357,6 +1366,14 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
+        // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
+        DispatchQueue.main.sync { session.testShowCapsule() }
+        pause(0.5)
+        DispatchQueue.main.sync { session.testFail("Connexion perdue.") }
+        pause(7)
+        check("Une erreur qui ferme la séance reste à l'écran", DispatchQueue.main.sync { session.testCapsuleVisible() }, "")
+        DispatchQueue.main.sync { session.testCloseCapsule() }
 
         session.testEnd()
         report["session"] = timings

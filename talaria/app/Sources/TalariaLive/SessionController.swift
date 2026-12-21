@@ -194,8 +194,7 @@ final class SessionController {
         endGPT(waitForRelease: false)
         teardownMedia()
         overlay.hide()
-        pill.hide(after: 6)
-        phase = .idle
+        phase = .idle  // the capsule stays, with its cross: an error is never gone before it is read
     }
 
     /// Mic, screen frames and input watching; event monitors live on the main thread.
@@ -974,6 +973,10 @@ final class SessionController {
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testPressStop() { pressStop() }
+    func testShowCapsule() { pill.show() }
+    func testFail(_ message: String) { fail(message) }
+    func testCapsuleVisible() -> Bool { pill.testVisible() }
+    func testCloseCapsule() { pill.hide() }
     func testEnd() {
         stopRequested = true
         brain.stop()
@@ -1492,6 +1495,7 @@ final class SessionController {
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
                 : L("Je n'y arrive pas : %@.", message["error"] as? String ?? L("erreur"))
+            if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
             finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:
             break

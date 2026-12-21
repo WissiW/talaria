@@ -3,6 +3,7 @@
 Its answers say what it was told, so the test can check what reached the brain:
 - "Montre le Mont…": a question with two choices;
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
+- "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - anything else: one action, then "Fait".
 """
@@ -45,6 +46,8 @@ def start(task):
             {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]})
     elif "ça va" in text or "heure" in text.lower():
         later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
+    elif "quota" in text.lower():   # refused, as when the Hermes quota is used up
+        later(0.4, task_id, {"type": "error", "id": task_id, "quota": True, "error": "Quota Hermes du jour épuisé"})
     elif "fois cinq fois" in text:   # many actions, over 5 s
         def many():
             for n in range(12):

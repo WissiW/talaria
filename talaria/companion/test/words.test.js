@@ -29,3 +29,14 @@ test('a polite stop is a stop', () => {
   }
   for (const words of ["N'arrête pas de défiler", 'Tu peux arrêter de défiler ?']) assert.ok(!isStop(words), words)
 })
+
+test('what the capsule shows reads cleanly (seen on 21/12)', () => {
+  const { tidy, clean, spaced } = require('../lib/words')
+  assert.strictEqual(tidy('Super . Fin de session'), 'Super. Fin de session')
+  assert.strictEqual(tidy('Clique sur « Réglages »sur cette page ?'), 'Clique sur « Réglages » sur cette page ?')
+  assert.strictEqual(clean('— Ah, pas de souci.'), 'Ah, pas de souci.')
+  assert.strictEqual(clean('. J’y vais.'), 'J’y vais.')
+  assert.strictEqual(clean('en bas à gauche.\n\n Je remonte'), 'en bas à gauche.\nJe remonte')
+  assert.strictEqual(spaced('Ça va bien, merci !', 'Salut'), ' Salut')
+  assert.strictEqual(spaced('Je rem', 'onte'), 'onte')
+})

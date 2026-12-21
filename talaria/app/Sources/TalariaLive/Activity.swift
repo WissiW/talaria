@@ -127,16 +127,37 @@ final class Activity: ObservableObject {
 
     private static func plain(_ item: Item) -> [String: Any] {
         ["id": item.id, "turn": item.turn, "kind": item.kind, "ok": item.ok, "at": Int(item.at.timeIntervalSince1970 * 1000),
-         "text": item.kind == "you" ? tidy(item.text) : item.text.trimmingCharacters(in: .whitespacesAndNewlines)]
+         "text": item.kind == "you" ? tidy(item.text) : item.kind == "talaria" ? clean(item.text) : item.text.trimmingCharacters(in: .whitespacesAndNewlines)]
     }
 
-    /// What was heard, as one would write it: no "euh", no missing space, a capital.
+    /// What was heard, as one would write it: no "euh", no missing or stray space, a capital.
     static func tidy(_ heard: String) -> String {
         var text = heard.replacingOccurrences(of: "(?i)(?<![\\p{L}’'-])(euh+|heu+|hum+)(?![\\p{L}’'-])[ ,…]*", with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "»(?=\\p{L})", with: "» ", options: .regularExpression)
+        text = text.replacingOccurrences(of: "[ \\t]+(?=[.,…])", with: "", options: .regularExpression)  // "Super . Fin"
         text = text.replacingOccurrences(of: "[ \\t\\n]{2,}", with: " ", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run.
+    static func clean(_ said: String) -> String {
+        var text = said.replacingOccurrences(of: "[ \\t]*\\n\\s*", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.replacingOccurrences(of: "^[.,;:—–\\-\\s]+", with: "", options: .regularExpression)
+    }
+
+    /// "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space.
+    static func spaced(after previous: String, _ text: String) -> String {
+        guard let last = previous.last, ".!?…".contains(last), let first = text.first, first.isLetter else { return text }
+        return " " + text
+    }
+
+    /// "Je rem" then "onte un peu.": the rest of a word, never a new paragraph.
+    static func continues(_ previous: String, with text: String) -> Bool {
+        guard let last = previous.last, last.isLetter, let first = text.first else { return false }
+        return first.isLetter && first.isLowercase
     }
 
     // MARK: The request being worked on
@@ -194,6 +215,16 @@ final class Activity: ObservableObject {
     func says(_ text: String) {
         let now = Date()
         if currentTurn == 0 { newRequest() }
+        // The rest of a word cut between two pieces ("Je rem" + "onte un peu.") goes where the word began, even when
+        // a step was shown in between.
+        if now.timeIntervalSince(lastSaid) < 2.5, let index = items.lastIndex(where: { $0.kind == "talaria" }),
+           Self.continues(items[index].text, with: text) {
+            items[index].text = String((items[index].text + text).suffix(1_200))
+            said = String((said + text).suffix(600))
+            lastSaid = now
+            whenQuiet()
+            return
+        }
         // Two answers (before and after the action, or after a silence) are two paragraphs, not one run-on line.
         let due = answerUntil > now
         if due || sayingTurn == 0 || now.timeIntervalSince(lastSaid) > 2.5 || items.last?.kind == "action" {
@@ -203,8 +234,10 @@ final class Activity: ObservableObject {
             answerUntil = .distantPast
         }
         lastSaid = now
-        said = String((said + text).suffix(600))
-        append("talaria", text, sayingTurn)
+        let open = items.last { $0.kind == "talaria" && $0.turn == sayingTurn && $0.open }?.text ?? ""
+        let piece = Self.spaced(after: open, text)
+        said = String((said + piece).suffix(600))
+        append("talaria", piece, sayingTurn)
         if workTurn == 0 || sayingTurn == workTurn { shownTurn = sayingTurn }
         whenQuiet()
     }
@@ -252,7 +285,7 @@ final class Activity: ObservableObject {
         let steps = mine.enumerated().filter { $1.kind == "action" && ($1.ok || $0 > worked) }.map(\.element)
         let acted = mine.lastIndex { $0.kind == "action" } ?? -1
         let reply = !action.isEmpty ? "" : mine.enumerated().filter { $1.kind == "talaria" && $0 > acted }
-            .map { $1.text.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: "\n")
+            .map { Self.clean($1.text) }.filter { !$0.isEmpty }.joined(separator: "\n")
         let waiting = workTurn == shownTurn && reply.count < 60  // "I'm on it": the title says it already
         return (Self.tidy(mine.last { $0.kind == "you" }?.text ?? ""), Array(steps.suffix(3)), max(0, steps.count - 3), waiting ? "" : reply)
     }

@@ -281,3 +281,11 @@ test('a brief drop of the voice says « Reconnexion… », then shows what was t
   r.session.onVoiceReconnecting(false)
   assert.equal(r.session.status, before)
 })
+
+test('two sentences the voice gives back to back keep their space', () => {
+  const { session } = rig()
+  session.onUserText('Comment ça va ?')
+  session.onVoiceText('— Ça va bien, merci !')
+  session.onVoiceText('Salut Otsoa !')
+  assert.strictEqual(session.snapshot().said, 'Ça va bien, merci ! Salut Otsoa !')
+})

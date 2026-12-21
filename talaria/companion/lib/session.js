@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, isAcknowledgement, isStop, keepsTask, isFiller } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -248,7 +248,8 @@ class Session {
     if (!delta) return
     const turn = this.turn
     const item = this.last('talaria', turn) || this.add('talaria', '', turn)
-    item.text += delta
+    item.raw = (item.raw ?? item.text) + spaced(item.raw ?? item.text, delta)
+    item.text = clean(item.raw)
     this.mode = 'speaking'
     this.speakingUntil = this.clock() + 1200
     this.later(() => {
@@ -364,7 +365,7 @@ class Session {
     const delegation = this.voiceFor[id]
     delete this.voiceFor[id]
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = text }
-    if (!delegation || this.quiet) this.add('talaria', text, turn)  // the voice's own words come back as its transcript
+    if (!delegation || this.quiet) this.add('talaria', clean(text), turn)  // the voice's own words come back as its transcript
     const call = this.calls[id]
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet) this.voice.speak(text, delegation || null)

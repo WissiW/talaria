@@ -102,8 +102,19 @@ function describe (name, args = {}, result = {}) {
 /** What was heard, as one would write it: no "euh", a capital. */
 function tidy (heard) {
   let text = String(heard || '').replace(/(^|[\s,])(euh+|heu+|hum+|uh+|um+)(?=[\s,.…!?]|$)[ ,…]*/giu, '$1')
+  text = text.replace(/»(?=\p{L})/gu, '» ').replace(/[ \t]+(?=[.,…])/g, '')  // "« Réglages »sur", "Super . Fin"
   text = text.replace(/[ \t\n]{2,}/g, ' ').trim()
   return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run. */
+function clean (said) {
+  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^[.,;:—–\-\s]+/u, '')
+}
+
+/** "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space. */
+function spaced (previous, text) {
+  return /[.!?…]$/u.test(previous || '') && /^\p{L}/u.test(text || '') ? ' ' + text : text
 }
 
 const ACKNOWLEDGEMENTS = new Set(['ok', 'okay', 'ouais', 'oui', 'merci', 'top', 'super', 'parfait', 'd accord', 'daccord', 'cool',
@@ -199,4 +210,4 @@ function isFiller (words) {
   return !folded || isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))
 }
 
-module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS }
+module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS }

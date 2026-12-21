@@ -148,6 +148,23 @@ enum SelfTest {
         let id = new.first?["id"] as? String ?? ""
         let kept = (DispatchQueue.main.sync { History.read(id) }?["items"] as? [[String: Any]])?.count ?? 0
         check("Conversation gardée et relue", new.count == 1 && new.first?["asks"] as? Int == 2 && kept == 7, "\(new.first?["title"] as? String ?? "rien"), \(kept) éléments")
+        // What the voice says, as it arrives in pieces (seen on 21/12): a word cut by a step, two sentences back to back.
+        Thread.sleep(forTimeInterval: 2.2)
+        say("you", ["Remonte ", "un peu."])
+        say("talaria", ["Je rem"])
+        set { $0.add("action", "Je remonte") }
+        say("talaria", ["onte un peu."])
+        Thread.sleep(forTimeInterval: 2.6)  // the turn closes, as before the checks above
+        let cut = DispatchQueue.main.sync { Activity.shared.items }.filter { $0.kind == "talaria" }.suffix(2).map(\.text)
+        check("Un mot coupé par une étape reste entier", cut.last == "Je remonte un peu." && cut.first != "onte un peu.", cut.joined(separator: " | "))
+        check("Textes de la capsule propres",
+              Activity.spaced(after: "Ça va bien, merci !", "Salut") == " Salut" && Activity.spaced(after: "Je", " vois") == " vois"
+                  && Activity.clean("— Ah, pas de souci.") == "Ah, pas de souci." && Activity.clean(". J’y vais.") == "J’y vais."
+                  && Activity.clean("en bas à gauche.\n\n Je remonte") == "en bas à gauche.\nJe remonte"
+                  && Activity.tidy("Super . Fin de session") == "Super. Fin de session"
+                  && Activity.tidy("Hein ouais ouais .") == "Hein ouais ouais."
+                  && Activity.tidy("Clique sur « Réglages »sur cette page ?") == "Clique sur « Réglages » sur cette page ?",
+              Activity.tidy("Super . Fin de session"))
         let guardian = SafetyGuard()
         check("Garde-fous : app protégée sous tout nom",
               guardian.protects(["1Pass"]) && guardian.protects(["Bitwarden.app"]) && guardian.protects(["AgileBits.1Password"])

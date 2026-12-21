@@ -379,3 +379,124 @@ test('one choice alone, or Esc, leaves no choices on screen', () => {
   r.session.cancelCurrent()
   assert.equal(r.session.snapshot().choices.length, 0)
 })
+
+function loadRenderer (file, { getUserMedia }) {
+  const fs = require('fs')
+  const path = require('path')
+  const vm = require('vm')
+  const handlers = {}
+  const sent = []
+  const timers = []
+  const sockets = []
+  const pcs = []
+  class FakePC {
+    constructor () { this.tracks = []; this.closed = false; this.iceGatheringState = 'complete'; pcs.push(this) }
+    addTrack (t) { this.tracks.push(t) }
+    createDataChannel () { return { readyState: 'open', send () {}, close () {} } }
+    async createOffer () { return { sdp: 'v=0\na=candidate:1\n' } }
+    async setLocalDescription (d) { this.localDescription = d }
+    addEventListener () {}
+    close () { this.closed = true }
+  }
+  class FakeWS {
+    constructor (url) { this.url = url; this.readyState = 1; this.closed = false; sockets.push(this) }
+    send () {}
+    close () { this.closed = true }
+  }
+  class FakeAudioContext {
+    constructor () { this.state = 'running'; this.closed = false }
+    createAnalyser () { return { fftSize: 512, getFloatTimeDomainData () {} } }
+    createMediaStreamSource () { return { connect () {} } }
+    createScriptProcessor () { return { connect () {} } }
+    resume () { return Promise.resolve() }
+    close () { this.closed = true }
+  }
+  const sandbox = {
+    window: { talaria: { on: (ch, fn) => { handlers[ch] = fn }, send: (ch, p) => sent.push([ch, p]) } },
+    document: { getElementById: () => ({ play: () => Promise.resolve() }) },
+    navigator: { mediaDevices: { getUserMedia } },
+    RTCPeerConnection: FakePC,
+    MediaStream: class {},
+    AudioContext: FakeAudioContext,
+    WebSocket: FakeWS,
+    Float32Array, Int16Array, Uint8Array, Promise, Math, String, Number, Boolean, JSON,
+    encodeURIComponent, btoa: s => Buffer.from(s, 'binary').toString('base64'),
+    setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t },
+    clearTimeout: t => { if (t) t.cleared = true }
+  }
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox)
+  return { handlers, sent, timers, sockets, pcs, flush: () => timers.splice(0).forEach(t => { if (!t.cleared) t.fn() }) }
+}
+
+function fakeStream (throwFirst = false) {
+  const tracks = [
+    { enabled: true, stopped: 0, stop () { this.stopped += 1; if (throwFirst) throw new Error('already ended') } },
+    { enabled: true, stopped: 0, stop () { this.stopped += 1 } }
+  ]
+  return { tracks, getTracks: () => tracks, getAudioTracks: () => tracks }
+}
+
+test('voice.js: closing while getUserMedia is pending stops every late track and never interferes with a new session', async () => {
+  const pending = []
+  const env = loadRenderer('voice.js', { getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) })
+
+  // 1. Close while pending -> resolve late -> all tracks stopped even if first stop() throws, no offer sent.
+  env.handlers['voice:start']({ mic: true })
+  env.handlers['voice:close']()
+  env.handlers['voice:close']()  // double close is safe
+  const lateA = fakeStream(true)
+  pending.shift().resolve(lateA)
+  await new Promise(r => setImmediate(r))
+  assert.equal(lateA.tracks[0].stopped, 1)
+  assert.equal(lateA.tracks[1].stopped, 1)
+  assert.equal(env.sent.filter(([ch]) => ch === 'voice:offer').length, 0)
+
+  // 2. Close session A, start session B immediately, then A resolves late -> A stopped, B untouched.
+  env.handlers['voice:start']({ mic: true })
+  const reqA = pending.shift()
+  env.handlers['voice:close']()
+  env.handlers['voice:start']({ mic: true })
+  const reqB = pending.shift()
+  const streamA = fakeStream()
+  const streamB = fakeStream()
+  reqA.resolve(streamA)
+  reqB.resolve(streamB)
+  await new Promise(r => setImmediate(r))
+  assert.equal(streamA.tracks[0].stopped, 1)
+  assert.equal(streamB.tracks[0].stopped, 0)
+
+  // 3. Late rejection after close produces no phantom voice:error.
+  env.handlers['voice:close']()
+  env.handlers['voice:start']({ mic: true })
+  const reqC = pending.shift()
+  env.handlers['voice:close']()
+  reqC.reject(new Error('Permission denied'))
+  await new Promise(r => setImmediate(r))
+  assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
+
+  // 4. Normal path: resolve before close -> flush 1.2 s timer -> tracks stopped.
+  env.flush()
+  assert.equal(streamB.tracks[0].stopped, 1)
+})
+
+test('gemini.js: closing while getUserMedia is pending stops every late track and never opens a socket', async () => {
+  const pending = []
+  const env = loadRenderer('gemini.js', { getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) })
+  const ticket = { ws_url: 'wss://example.test', token: 'tok', model: 'gemini-live-1' }
+
+  env.handlers['gemini:start']({ ticket, mic: true })
+  env.handlers['gemini:close']()
+  const late = fakeStream(true)
+  pending.shift().resolve(late)
+  await new Promise(r => setImmediate(r))
+  assert.equal(late.tracks[0].stopped, 1)
+  assert.equal(late.tracks[1].stopped, 1)
+  assert.equal(env.sockets.length, 0)
+
+  // Late rejection after close produces no phantom voice:error.
+  env.handlers['gemini:start']({ ticket, mic: true })
+  env.handlers['gemini:close']()
+  pending.shift().reject(new Error('NotAllowedError'))
+  await new Promise(r => setImmediate(r))
+  assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
+})

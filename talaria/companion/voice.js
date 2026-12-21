@@ -8,6 +8,7 @@ const Voice = (() => {
   let dc = null
   let mic = null
   let closing = false
+  let seq = 0
   let count = 0
   let ctx = null
   let micMeter = null
@@ -40,19 +41,33 @@ const Voice = (() => {
 
   const send = (channel, payload) => window.talaria.send(channel, payload)
 
+  function stopTracks (stream) {
+    if (!stream) return
+    for (const t of stream.getTracks()) {
+      try { t.stop() } catch (e) {}
+    }
+  }
+
   async function start (withMic) {
+    const mySeq = ++seq
     closing = false
+    let mine = null
+    const stale = () => closing || mySeq !== seq || pc !== mine
     try {
-      pc = new RTCPeerConnection()
+      mine = new RTCPeerConnection()
+      pc = mine
+      dc = null
+      mic = null
+      micMeter = null
       const audio = document.getElementById('voice')
-      pc.ontrack = e => {
+      mine.ontrack = e => {
+        if (stale()) return
         const stream = new MediaStream([e.track])
         audio.srcObject = stream
         audio.play().catch(() => {})
         voiceMeter = meter(stream)
       }
-      const mine = pc
-      pc.onconnectionstatechange = () => {
+      mine.onconnectionstatechange = () => {
         if (closing || pc !== mine) return
         if (mine.connectionState === 'failed') { send('voice:closed', ''); return }
         // A brief drop (Wi-Fi changing) often comes back by itself: « Reconnexion… », and 5 s from this very drop
@@ -66,10 +81,12 @@ const Voice = (() => {
         }
         if (mine.connectionState === 'connected' && drops) send('voice:reconnecting', false)
       }
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-      mic.getAudioTracks().forEach(t => { t.enabled = withMic !== false; pc.addTrack(t, mic) })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      if (stale()) { stopTracks(stream); return }
+      mic = stream
+      mic.getAudioTracks().forEach(t => { t.enabled = withMic !== false; mine.addTrack(t, mic) })
       micMeter = meter(mic)
-      dc = pc.createDataChannel('oai-events')
+      dc = mine.createDataChannel('oai-events')
       dc.onmessage = e => {
         let event = null
         try { event = JSON.parse(String(e.data)) } catch (err) { return }
@@ -82,20 +99,23 @@ const Voice = (() => {
       }
       const channel = dc
       dc.onclose = () => { if (!closing && dc === channel) send('voice:closed', '') }   // an old session's channel says nothing
-      const offer = await pc.createOffer()
-      await pc.setLocalDescription(offer)
+      const offer = await mine.createOffer()
+      if (stale()) return
+      await mine.setLocalDescription(offer)
+      if (stale()) return
       await new Promise(resolve => {
-        if (pc.iceGatheringState === 'complete') return resolve()
+        if (mine.iceGatheringState === 'complete') return resolve()
         const t = setTimeout(resolve, 3000)
-        pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve() } })
+        mine.addEventListener('icegatheringstatechange', () => { if (mine.iceGatheringState === 'complete') { clearTimeout(t); resolve() } })
       })
-      if (!pc.localDescription.sdp.includes('a=candidate:')) {
+      if (stale()) return
+      if (!mine.localDescription.sdp.includes('a=candidate:')) {
         send('voice:error', 'no-route')
         return
       }
-      send('voice:offer', pc.localDescription.sdp)
+      send('voice:offer', mine.localDescription.sdp)
     } catch (e) {
-      send('voice:error', String((e && e.message) || e))
+      if (!stale()) send('voice:error', String((e && e.message) || e))
     }
   }
 
@@ -137,6 +157,7 @@ const Voice = (() => {
   function mute (muted) { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted }) }
 
   function close () {
+    seq += 1
     if (!pc) return
     closing = true
     event({ type: 'session.close' })
@@ -144,7 +165,8 @@ const Voice = (() => {
     // keeps its own.
     const old = { pc, mic, ctx }
     setTimeout(() => {
-      try { if (old.mic) old.mic.getTracks().forEach(t => t.stop()); if (old.pc) old.pc.close() } catch (e) {}
+      stopTracks(old.mic)
+      try { if (old.pc) old.pc.close() } catch (e) {}
       if (pc !== old.pc) return
       try { if (old.ctx) old.ctx.close() } catch (e) {}
       pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null

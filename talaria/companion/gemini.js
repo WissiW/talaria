@@ -7,6 +7,7 @@ const Gemini = (() => {
   let ws = null
   let ready = false
   let closing = false
+  let seq = 0
   let mic = null
   let input = null
   let output = null
@@ -25,9 +26,18 @@ const Gemini = (() => {
 
   function out (object) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(object)) }
 
-  async function openMic () {
-    if (mic) return
-    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
+  function stopTracks (stream) {
+    if (!stream) return
+    for (const t of stream.getTracks()) {
+      try { t.stop() } catch (e) {}
+    }
+  }
+
+  async function openMic (mySeq) {
+    if (mic) return true
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
+    if (closing || mySeq !== seq) { stopTracks(stream); return false }
+    mic = stream
     input = new AudioContext({ sampleRate: 16000 })
     const source = input.createMediaStreamSource(mic)
     const tap = input.createScriptProcessor(2048, 1, 1)
@@ -40,6 +50,7 @@ const Gemini = (() => {
     }
     source.connect(tap)
     tap.connect(input.destination)
+    return true
   }
 
   function play (b64) {
@@ -88,15 +99,17 @@ const Gemini = (() => {
   }
 
   async function start ({ ticket, mic: withMic }) {
+    const mySeq = ++seq
     closing = false
     ready = false
     muted = withMic === false
     try {
       if (ws) { const old = ws; ws = null; try { old.close() } catch (e) {} }
-      await openMic()
+      if (!(await openMic(mySeq)) || closing || mySeq !== seq) return
       const socket = new WebSocket(`${ticket.ws_url}?access_token=${encodeURIComponent(ticket.token)}`)
       ws = socket
       socket.onopen = () => {
+        if (socket !== ws || closing) return
         const model = String(ticket.model || '')
         socket.send(JSON.stringify({ setup: { model: model.startsWith('models/') ? model : `models/${model}` } }))
       }
@@ -111,7 +124,7 @@ const Gemini = (() => {
         send('voice:closed', e.reason ? `Gemini Live (${e.reason})` : '')
       }
     } catch (e) {
-      send('voice:error', String((e && e.message) || e))
+      if (!closing && mySeq === seq) send('voice:error', String((e && e.message) || e))
     }
   }
 
@@ -132,11 +145,12 @@ const Gemini = (() => {
   function mute (value) { muted = Boolean(value) }
 
   function close () {
+    seq += 1
     closing = true
     ready = false
     silence()
     try { if (ws) ws.close() } catch (e) {}
-    try { if (mic) mic.getTracks().forEach(t => t.stop()) } catch (e) {}
+    stopTracks(mic)
     try { if (input) input.close() } catch (e) {}
     ws = null; mic = null; input = null; handle = ''
   }

@@ -6,6 +6,10 @@ const line = document.getElementById('line')
 const input = document.getElementById('input')
 const micButton = document.getElementById('mic')
 const confirmBox = document.getElementById('confirm')
+const cardsBox = document.getElementById('cards')
+const listBox = document.getElementById('list')
+const hint = document.getElementById('hint')
+let shownChoices = ''
 let state = { mode: 'idle' }
 let typing = false
 
@@ -27,6 +31,48 @@ function show (text, kind) {
   line.dataset.kind = kind
 }
 
+function choiceButton (choice, number, kind) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = kind
+  button.setAttribute('aria-label', `${number}. ${choice.title}${choice.detail ? ', ' + choice.detail : ''}`)
+  const badge = document.createElement('span')
+  badge.className = 'number'
+  badge.textContent = String(number)
+  const text = document.createElement('span')
+  const title = document.createElement('span')
+  title.className = 'title'
+  title.textContent = choice.title
+  text.append(title)
+  if (choice.detail) {
+    const detail = document.createElement('span')
+    detail.className = 'detail'
+    detail.textContent = choice.detail
+    text.append(detail)
+  }
+  button.append(badge, text)
+  button.addEventListener('click', () => {
+    button.toggleAttribute('data-picked', true)
+    button.setAttribute('aria-pressed', 'true')
+    window.talaria.send('ui:choice', number)
+  })
+  return button
+}
+
+// Cards above the capsule for a few short choices, a numbered list inside it otherwise: the app decides (state.choices_cards).
+function renderChoices (choices) {
+  const key = JSON.stringify([choices, state.choices_cards, state.choice_hint])
+  if (key === shownChoices) return
+  shownChoices = key
+  const cards = choices.length > 0 && state.choices_cards === true
+  cardsBox.replaceChildren(...(cards ? choices.map((c, i) => choiceButton(c, i + 1, 'card')) : []))
+  listBox.replaceChildren(...(!cards ? choices.map((c, i) => { const li = document.createElement('li'); li.append(choiceButton(c, i + 1, 'choice')); return li }) : []))
+  cardsBox.hidden = !cards
+  listBox.hidden = cards || choices.length === 0
+  hint.hidden = choices.length === 0
+  hint.textContent = state.choice_hint || ''
+}
+
 function render () {
   document.body.toggleAttribute('data-shown', state.phase && state.phase !== 'idle' || state.mode === 'error')
   pill.dataset.mode = state.mode
@@ -39,7 +85,11 @@ function render () {
   } else {
     confirmBox.hidden = true
   }
+  const choices = state.countdown || state.mode === 'error' ? [] : (state.choices || [])
+  renderChoices(choices)
+  pill.toggleAttribute('data-choices', choices.length > 0)
   if (state.mode === 'error') return show(state.status, 'error')
+  if (choices.length) return show(state.question || '', 'talaria')
   const items = state.items || []
   const latest = items[items.length - 1]
   if (!latest || state.mode === 'connecting') return show(state.status || '', 'status')
@@ -51,8 +101,10 @@ function render () {
 
 window.talaria.on('state', next => { state = next; render() })
 
-pill.addEventListener('mouseenter', () => window.talaria.send('ui:hover', true))
-pill.addEventListener('mouseleave', () => { if (!typing) window.talaria.send('ui:hover', false) })
+for (const area of [pill, cardsBox]) {
+  area.addEventListener('mouseenter', () => window.talaria.send('ui:hover', true))
+  area.addEventListener('mouseleave', () => { if (!typing) window.talaria.send('ui:hover', false) })
+}
 micButton.addEventListener('click', () => window.talaria.send('ui:mic'))
 document.getElementById('close').addEventListener('click', () => window.talaria.send('ui:stop'))
 document.getElementById('keyboard').addEventListener('click', () => setTyping(!typing))

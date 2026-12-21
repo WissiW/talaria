@@ -48,3 +48,26 @@ test('a Git Bash path becomes the Windows one, both sides agree (seen on 21/12)'
   assert.strictEqual(windowsPath('C:\\Users\\a\\AppData\\Roaming'), 'C:\\Users\\a\\AppData\\Roaming')
   assert.strictEqual(supportDir('win32', { APPDATA: '/c/Users/khanc/AppData/Roaming' }), 'C:\\Users\\khanc\\AppData\\Roaming\\Talaria')
 })
+
+test('a choice is said as people talk, in four languages', () => {
+  const { pickChoice, isNoChoice, cleanChoices, asCards } = require('../lib/words')
+  const places = [{ title: 'Le Mont-Saint-Michel', detail: 'L’île et son abbaye, dans la Manche' },
+    { title: 'Mont Saint-Michel de Brasparts', detail: 'La chapelle des monts d’Arrée, dans le Finistère' }]
+  const apps = [['Freeform', 'Tableau blanc, dessin à main levée'], ['Aperçu', 'Formes et annotations sur une image'], ['Blender', 'Dessin et modèles en 3D']].map(([title, detail]) => ({ title, detail }))
+  const cases = [['le deuxième', places, 2], ['La première.', places, 1], ['celui du Finistère', places, 2], ['Brasparts', places, 2],
+    ['the second one', places, 2], ['la segunda', places, 2], ['die zweite bitte', places, 2], ['numéro 2', places, 2],
+    ['Aperçu', apps, 2], ['ouvre Blender', apps, 3], ['le dernier', apps, 3], ['deux', apps, 2], ['number three', apps, 3],
+    ['le Mont-Saint-Michel', places, 1], ['la seconde', places, 2], ['le deuxième Mont-Saint-Michel', places, 2],
+    ['je ne sais pas', apps, 0], ['ouvre deux fenêtres de Safari', apps, 0],
+    // seen by the review of 21/12: an action would start on the wrong one
+    ['les deux', places, 0], ['los dos', places, 0], ['attends une seconde', places, 0], ['wait a second', places, 0],
+    ['non, pas le premier', places, 0], ['pas Freeform', apps, 0], ['surtout pas Blender', apps, 0], ['ferme la dernière fenêtre', apps, 0],
+    ['réponds au premier mail', apps, 0], ['le Mont-Saint-Michel ou Brasparts ?', places, 0], ['ferme cette image', apps, 0],
+    ['les trois', apps, 0], ['prends-en un', apps, 0], ['c’est quoi la différence ?', apps, 0]]
+  for (const [said, choices, expected] of cases) assert.equal(pickChoice(said, choices), expected, said)
+  for (const none of ['Aucun', 'aucune des deux', 'laisse tomber', 'none of them', 'ninguno', 'keins davon']) assert.ok(isNoChoice(none), none)
+  assert.ok(!isNoChoice('le deuxième') && !isNoChoice('Freeform') && !isNoChoice('aucune idée') && !isNoChoice('aucun autre que le deuxième'))
+  assert.deepEqual(cleanChoices([{ title: '  Seul ' }]), [])
+  assert.equal(cleanChoices(Array.from({ length: 9 }, (_, i) => ({ title: `App ${i}` }))).length, 6)
+  assert.ok(asCards(places) && asCards(apps) && !asCards([...apps, ...places]))
+})

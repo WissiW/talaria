@@ -4,7 +4,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   font: 14px/1.35 "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", Ubuntu, system-ui, sans-serif; color: #eef1f7;
   -webkit-user-select: none; user-select: none; }
 body { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 10px 8px; gap: 8px; }
-.pill { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 62px; padding: 8px 10px 8px 8px; border-radius: 31px;
+.pill { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; min-height: 62px; padding: 8px 10px 8px 8px; border-radius: 31px;
   background: rgba(18, 21, 30, 0.86); border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transform: translateY(12px) scale(0.98); opacity: 0; transition: opacity .18s ease, transform .22s cubic-bezier(.2,.8,.2,1); }
@@ -33,4 +33,27 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .confirm span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .confirm b { font-variant-numeric: tabular-nums; }
 .confirm small { color: #ffc4a6; opacity: .8; white-space: nowrap; }
+/* Choices: a numbered list inside the capsule, or cards above it for two or three short ones */
+.pill[data-choices] .line { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.list, .hint { flex: 0 0 calc(100% - 56px); min-width: 0; margin: 0 0 0 56px; }
+.list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.list[hidden], .hint[hidden], .cards[hidden] { display: none; }
+.hint { font-size: 12px; color: #9aa4b8; padding-bottom: 4px; }
+.choice { width: 100%; height: auto; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 16px;
+  text-align: left; color: inherit; font: inherit; }
+.choice:hover { background: rgba(255, 255, 255, 0.09); }
+.choice[data-picked] { background: rgba(255, 255, 255, 0.18); }
+.number { width: 24px; height: 24px; flex: none; border-radius: 12px; background: rgba(255, 255, 255, 0.14); display: grid;
+  place-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.choice > span:last-child { flex: 1; min-width: 0; }
+.title { display: block; font-size: 14px; color: #eef1f7; }
+.detail { display: block; font-size: 12.5px; color: #a9b2c4; }
+.choice .title, .choice .detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; width: 100%; }
+.card { width: auto; height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 15px 15px;
+  border-radius: 22px; text-align: left; font: inherit; color: inherit;
+  background: rgba(18, 21, 30, 0.86); border: 1px solid rgba(255, 255, 255, 0.10); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.card:hover { background: rgba(34, 38, 52, 0.92); }
+.card[data-picked] { background: rgba(48, 54, 72, 0.95); }
+.card .title { font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .pill { transition: none; } }

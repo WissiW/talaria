@@ -1,6 +1,7 @@
 """Stand-in for `hermes talaria brain` in the app's self-test (`--selftest --session`): same JSON lines, no model.
 
 Its answers say what it was told, so the test can check what reached the brain:
+- "Montre le Mont…": a question with two choices;
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - anything else: one action, then "Fait".
@@ -38,7 +39,11 @@ def act(task_id, label, n):
 def start(task):
     task_id, text = task["id"], task.get("text", "")
     plans[task_id] = text
-    if "ça va" in text or "heure" in text.lower():
+    if text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
+        later(0.4, task_id, {"type": "done", "id": task_id, "text": "Il y a deux Mont-Saint-Michel. Lequel ?", "choices": [
+            {"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},
+            {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]})
+    elif "ça va" in text or "heure" in text.lower():
         later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
     elif "fois cinq fois" in text:   # many actions, over 5 s
         def many():

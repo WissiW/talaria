@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -50,6 +50,8 @@ class Session {
     this.engine = 'gpt-live' // the voice of this session, as chosen on the Talaria page
     this.voiceWaiting = false
     this.calls = {}          // Gemini tool call id → its name: each one gets its answer when the brain is done
+    this.choices = []        // the brain asked which one: its choices, shown numbered until the user answers
+    this.question = ''
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -66,6 +68,8 @@ class Session {
     this.turn = 0
     this.taskTurn = {}
     this.utterance = ''
+    this.choices = []
+    this.question = ''
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
@@ -126,6 +130,8 @@ class Session {
     if (this.active) this.brain.send({ type: 'cancel', id: this.active })
     this.active = null
     this.countdown = null
+    this.choices = []
+    this.question = ''
     this.ui.escape(false)
     this.voice.close()
     this.voiceWaiting = false
@@ -225,7 +231,7 @@ class Session {
     if (!this.last('you', this.turn)) { this.turn += 1; this.add('you', words) }
     this.calls[id] = name
     this.voiceFor[id] = id
-    this.sendTask(id, words)
+    this.sendTask(id, this.answering(words).text)
   }
 
   onUserText (delta) {
@@ -276,6 +282,16 @@ class Session {
     }
     const words = this.utterance.trim()
     this.utterance = ''
+    if (words && this.choices.length) {  // choices on screen: « aucun » puts them away, a clear pick answers them
+      if (isNoChoice(words)) { this.dropChoices(); this.voice.speak(L('okay'), delegation); this.changed(); return }
+      const answer = this.answering(words)
+      if (answer.picked) {
+        if (this.active) this.cancelTask(this.active)
+        this.voiceFor[delegation] = delegation
+        this.sendTask(delegation, answer.text)
+        return
+      }
+    }
     if (this.active && !isStop(words) && keepsTask(words)) {  // a reaction, a filler or a question: it goes on
       this.voiceFor[this.active] = delegation
       // a question or a remark reaches the brain as a note, read at its next step
@@ -293,6 +309,7 @@ class Session {
   // ── Requests ──────────────────────────────────────────────────────────────
 
   sendTask (id, text, { typed = false } = {}) {
+    this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     this.active = id
     if (typed) {
       this.turn += 1
@@ -315,9 +332,28 @@ class Session {
     if (!words || this.phase !== 'live') return false
     if (this.active) this.cancelTask(this.active)
     this.typedCount += 1
-    this.sendTask(`typed-${this.typedCount}`, words, { typed: true })
+    this.sendTask(`typed-${this.typedCount}`, this.answering(words).text, { typed: true })
     return true
   }
+
+  // ── Choices ───────────────────────────────────────────────────────────────
+
+  /** Words said or typed while choices are on screen: one they clearly pick is named for the brain
+   *  (« le deuxième » → « le deuxième (2. Brasparts) »). The choices go when the next task starts. */
+  answering (words) {
+    const n = this.choices.length ? pickChoice(words, this.choices) : 0
+    return n ? { text: `${words} (${n}. ${this.choices[n - 1].title})`, picked: true } : { text: words, picked: false }
+  }
+
+  /** A choice clicked in the capsule: sent as the request « 2. Mont Saint-Michel de Brasparts ». */
+  takeChoice (number) {
+    const choice = this.choices[number - 1]
+    if (!choice || this.phase !== 'live') return false
+    this.dropChoices()
+    return this.ask(`${number}. ${choice.title}`)
+  }
+
+  dropChoices () { this.choices = []; this.question = '' }
 
   errand (text) {
     const words = String(text || '').trim()
@@ -354,24 +390,31 @@ class Session {
   }
 
   cancelCurrent () {
+    if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
     this.cancelTask(id)
     this.finish(id, L('stopped'), { silent: true })
   }
 
-  finish (id, text, { silent = false } = {}) {
+  finish (id, text, { silent = false, choices = [] } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
+    const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
+    if (choices.length) { this.choices = choices; this.question = clean(text) }
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
     const delegation = this.voiceFor[id]
     delete this.voiceFor[id]
-    if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = text }
+    if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     if (!delegation || this.quiet) this.add('talaria', clean(text), turn)  // the voice's own words come back as its transcript
     const call = this.calls[id]
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
-    else if (!silent && !this.quiet) this.voice.speak(text, delegation || null)
+    else if (!silent && !this.quiet) {
+      // The voice reads only the question; the list is for it to know what « le deuxième » means.
+      if (listed) this.voice.note(`Choices shown on screen, not said:\n${listed}\nThe user's answer is a request.`, delegation || null)
+      this.voice.speak(text, delegation || null)
+    }
     if (this.phase === 'live') { this.mode = this.mic || this.quiet ? 'listening' : 'muted'; this.status = '' }
     if (this.quiet && this.phase === 'live') {
       this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
@@ -458,7 +501,8 @@ class Session {
       case 'done':
       case 'error':
         if (id !== this.active) break
-        this.finish(id, kind === 'done' ? String(message.text || L('done')) : L('failed', String(message.error || 'erreur')))
+        this.finish(id, kind === 'done' ? String(message.text || L('done')) : L('failed', String(message.error || 'erreur')),
+          { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
       case 'fatal':
         this.brainInfo = null
@@ -554,6 +598,7 @@ class Session {
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
+      choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: { ...this.countdown } } : {})
     }

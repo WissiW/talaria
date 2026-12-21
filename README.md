@@ -35,6 +35,7 @@ session into your Hermes history.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
 - **Asks before it matters.** Sends, payments and deletions wait for your yes; banking and password apps are off limits.
+- **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
 

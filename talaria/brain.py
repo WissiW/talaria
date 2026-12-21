@@ -10,7 +10,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
-    brain → app   {"type": "done", "id", "text"} | {"type": "error", "id", "error"}
+    brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
@@ -106,6 +106,12 @@ screenshot, and say honestly what you see.
 - When two controls could fit, take the one the user locates (« sur cette page », « à gauche ») and whose name is \
 closest to their word (« réglages » is «Réglages» rather than «Paramètres»).
 - The sentence is unfinished, or you do not see what is meant: do not try things. Ask one short question.
+- Several real things fit and you cannot tell which is meant (two places with that name, three apps that can do it, \
+results to pick from): do not pick one yourself. Call finish with a short question and `choices`, 2 to 6, best first: \
+they are shown numbered and the user answers « le deuxième », by name, or with a click. One obvious answer: no choices.
+- The request right after your choices answers them: « le deuxième », « la première », a name, or « 2. … » picks \
+from that list. The app may add its reading in brackets (« le deuxième (2. …) »): check it against the words. Later \
+requests are new ones, never read against an old list.
 - « Non », « c'est pas ça »: your last action was wrong. Undo it if it changed something, then do what they now say, \
 read together with their earlier requests.
 - Words the user said while you worked come as « [L'utilisateur a dit pendant la tâche : …] »: a correction changes \
@@ -167,12 +173,52 @@ def _wire(call: Any, index: int = 0) -> dict[str, Any]:
     return {"call_id": call.id or f"call_{index}", "name": call.function.name, "args": args if isinstance(args, dict) else {}}
 
 
+MAX_CHOICES = 6
+
 FINISH = {"type": "function", "function": {
     "name": "finish",
     "description": "Last call of a turn whose actions complete the request: the one short sentence to say once they "
-                   "have all succeeded (no further screenshot is taken). If one fails, you get the screen back instead.",
-    "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "What to say, in the language of the request"}},
-                   "required": ["text"]}}}
+                   "have all succeeded (no further screenshot is taken). If one fails, you get the screen back instead. "
+                   "With `choices`, the sentence is a short question and the choices are shown numbered under it.",
+    "parameters": {"type": "object", "properties": {
+        "text": {"type": "string", "description": "What to say, in the language of the request"},
+        "choices": {"type": "array", "maxItems": MAX_CHOICES, "description":
+                    "Only when several real candidates fit the request (two places with that name, apps that can do "
+                    "it, search results) and you cannot tell which the user means: 2 to 6 of them, best first. "
+                    "Then `text` is the short question only, never the list read aloud.",
+                    "items": {"type": "object", "properties": {
+                        "title": {"type": "string", "description": "Its name, a few words"},
+                        "detail": {"type": "string", "description": "One short line that tells it apart (where, what for)"},
+                        "app": {"type": "string", "description": "When the choice is an app: its name, for its icon"}},
+                        "required": ["title"]}}},
+        "required": ["text"]}}}
+
+
+def choices_of(finish: Optional[dict[str, Any]]) -> list[dict[str, str]]:
+    """The choices `finish` offers, cleaned: 2 to MAX_CHOICES, each with a title; none when fewer are usable."""
+    raw = (finish or {}).get("args", {}).get("choices")
+    out: list[dict[str, str]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if isinstance(item, str):
+            item = {"title": item}
+        if not isinstance(item, dict):
+            continue
+        title = " ".join(str(item.get("title") or "").split())[:60]
+        if not title or any(c["title"].casefold() == title.casefold() for c in out):
+            continue
+        choice = {"title": title}
+        for key, limit in (("detail", 90), ("app", 60)):
+            value = " ".join(str(item.get(key) or "").split())[:limit]
+            if value:
+                choice[key] = value
+        out.append(choice)
+    return out[:MAX_CHOICES] if len(out) >= 2 else []
+
+
+def with_choices(said: str, choices: list[dict[str, str]]) -> str:
+    """The question as the history keeps it: with its numbered choices, so « le deuxième » is understood next."""
+    lines = [f"{i}. {c['title']}" + (f" — {c['detail']}" if c.get("detail") else "") for i, c in enumerate(choices, 1)]
+    return "\n".join([said, *lines]) if lines else said
 
 
 ACT = {"type": "function", "function": {
@@ -608,8 +654,9 @@ class Brain:
                             turn.append({"role": "user", "content": [nudge]})
                         continue
                     said = spoken("unchecked") if acted else spoken("nothing")
-                self._remember(text, said)
-                send({"type": "done", "id": task_id, "text": said})
+                choices = choices_of(finish) if closing and said == closing else []
+                self._remember(text, with_choices(said, choices))
+                send({"type": "done", "id": task_id, "text": said, **({"choices": choices} if choices else {})})
                 return
             if finish is not None:
                 wire_calls.append(finish)  # kept for the transcript; answered below
@@ -663,8 +710,9 @@ class Brain:
             # Typed text is checked on screen before saying it is done; a number read after it is that check.
             if finish is not None and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
-                self._remember(text, closing)
-                send({"type": "done", "id": task_id, "text": closing})
+                choices = choices_of(finish)
+                self._remember(text, with_choices(closing, choices))
+                send({"type": "done", "id": task_id, "text": closing, **({"choices": choices} if choices else {})})
                 return
             not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):

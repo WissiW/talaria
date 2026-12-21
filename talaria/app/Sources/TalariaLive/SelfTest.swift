@@ -165,6 +165,31 @@ enum SelfTest {
                   && Activity.tidy("Hein ouais ouais .") == "Hein ouais ouais."
                   && Activity.tidy("Clique sur « Réglages »sur cette page ?") == "Clique sur « Réglages » sur cette page ?",
               Activity.tidy("Super . Fin de session"))
+        let places = [Choice(id: 1, title: "Le Mont-Saint-Michel", detail: "L'île et son abbaye, dans la Manche", icon: nil),
+                      Choice(id: 2, title: "Mont Saint-Michel de Brasparts", detail: "La chapelle des monts d'Arrée, dans le Finistère", icon: nil)]
+        let apps = [("Freeform", "Tableau blanc, dessin à main levée"), ("Aperçu", "Formes et annotations sur une image"),
+                    ("Blender", "Dessin et modèles en 3D")].enumerated().map { Choice(id: $0 + 1, title: $1.0, detail: $1.1, icon: nil) }
+        let picks: [(String, [Choice], Int?)] = [
+            ("le deuxième", places, 2), ("La première.", places, 1), ("celui du Finistère", places, 2), ("Brasparts", places, 2),
+            ("the second one", places, 2), ("la segunda", places, 2), ("die zweite bitte", places, 2), ("numéro 2", places, 2),
+            ("Aperçu", apps, 2), ("ouvre Blender", apps, 3), ("le dernier", apps, 3), ("deux", apps, 2), ("number three", apps, 3),
+            ("le Mont-Saint-Michel", places, 1), ("la seconde", places, 2), ("le deuxième Mont-Saint-Michel", places, 2),
+            ("je ne sais pas", apps, nil), ("ouvre deux fenêtres de Safari", apps, nil),
+            // Seen by the review of 21/12: an action would start on the wrong one
+            ("les deux", places, nil), ("attends une seconde", places, nil), ("wait a second", places, nil), ("non, pas le premier", places, nil),
+            ("pas Freeform", apps, nil), ("surtout pas Blender", apps, nil), ("ferme la dernière fenêtre", apps, nil),
+            ("réponds au premier mail", apps, nil), ("le Mont-Saint-Michel ou Brasparts ?", places, nil), ("ferme cette image", apps, nil),
+            ("les trois", apps, nil), ("prends-en un", apps, nil), ("c'est quoi la différence ?", apps, nil),
+        ]
+        let wrong = picks.filter { Choices.pick($0.0, among: $0.1) != $0.2 }.map { "« \($0.0) » → \(Choices.pick($0.0, among: $0.1).map(String.init) ?? "aucun")" }
+        check("Un choix se dit comme on parle", wrong.isEmpty, wrong.isEmpty ? "\(picks.count) façons de répondre" : wrong.joined(separator: ", "))
+        let nones = ["Aucun", "aucune des deux", "laisse tomber", "none of them", "ninguno", "keins davon"]
+        check("« Aucun » range les choix", nones.allSatisfy(Choices.isNone) && !Choices.isNone("le deuxième") && !Choices.isNone("Freeform")
+                && !Choices.isNone("aucune idée") && !Choices.isNone("aucun autre que le deuxième"),
+              nones.filter { !Choices.isNone($0) }.joined(separator: ", "))
+        check("Cartes pour 2-3 choix courts, liste au-delà",
+              Choices.cards(places) && Choices.cards(apps) && !Choices.cards(apps + places.map { Choice(id: $0.id + 3, title: $0.title, detail: $0.detail, icon: nil) }),
+              "")
         let guardian = SafetyGuard()
         check("Garde-fous : app protégée sous tout nom",
               guardian.protects(["1Pass"]) && guardian.protects(["Bitwarden.app"]) && guardian.protects(["AgileBits.1Password"])
@@ -265,7 +290,18 @@ enum SelfTest {
             ("action", { $0.working("a"); $0.heard(w("Décale mon appel avec Sarah à demain 16 h et préviens-la", "Move my call with Sarah to 4 pm tomorrow and let her know")); $0.says(w("Je m'en occupe.", "On it.")); $0.add("action", w("J'ouvre Calendrier", "Opening Calendar")); $0.add("action", w("Je clique sur « Appel avec Sarah »", "Clicking “Call with Sarah”")); $0.action = w("Je déplace le rendez-vous", "Moving the event") }),
             ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris 16:00", "Typing 16:00")); $0.add("action", w("Je clique sur « Envoyer »", "Clicking “Send”")); $0.says(w("C'est fait : ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.", "Done. Your call with Sarah is tomorrow at 4 pm, and she has the update.")); $0.voice(0.14, seconds: 3) }),
             ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
-            ("confirmation", { $0.voiceCut(); $0.countdown = (w("J'envoie la mise à jour à Sarah", "Sending the update to Sarah"), 2, 3) }),
+            ("choix cartes", { $0.voiceCut(); $0.asked(w("Est-ce que mon Mac a une application pour dessiner ?", "Is there an app on my Mac for drawing?"))
+                $0.offer(w("Trois apps savent dessiner. Laquelle j'ouvre ?", "Three apps can draw. Which one should I open?"), Choices.make([
+                    ["title": "Freeform", "detail": w("Tableau blanc, dessin à main levée", "Whiteboard, freehand drawing"), "app": "Freeform"],
+                    ["title": w("Aperçu", "Preview"), "detail": w("Formes et annotations sur une image", "Shapes and notes on an image"), "app": "Preview"],
+                    ["title": "Blender", "detail": w("Dessin et modèles en 3D", "3D drawing and models"), "app": "Blender"]])) }),
+            ("choix liste", { $0.asked(w("Montre-moi le Mont-Saint-Michel vu du ciel", "Show me Mont-Saint-Michel from above"))
+                $0.offer(w("Il y a plusieurs Mont-Saint-Michel. Lequel ?", "There are several places called Mont-Saint-Michel. Which one?"), Choices.make([
+                    ["title": "Le Mont-Saint-Michel", "detail": w("L'île et son abbaye, dans la Manche", "The island and its abbey, in Normandy")],
+                    ["title": "Mont Saint-Michel de Brasparts", "detail": w("La chapelle des monts d'Arrée, dans le Finistère", "The chapel in the Monts d'Arrée, Brittany")],
+                    ["title": "St Michael's Mount", "detail": w("L'île jumelle, en Cornouailles", "Its twin island, in Cornwall")],
+                    ["title": "Mont-Saint-Michel (commune)", "detail": w("La commune de la Manche, sur l'île", "The town on the island, in Normandy")]])) }),
+            ("confirmation", { $0.dropChoices(); $0.voiceCut(); $0.countdown = (w("J'envoie la mise à jour à Sarah", "Sending the update to Sarah"), 2, 3) }),
             ("micro", { $0.countdown = nil; $0.you = ""; $0.said = ""; $0.micOn = false; $0.status = "Micro coupé" }),
             ("erreur", { $0.failed = true; $0.micOn = true; $0.status = "Micro indisponible : aucun micro trouvé" }),
         ]
@@ -1201,6 +1237,68 @@ enum SelfTest {
         session.testDelegate("d17")
         let s17 = waitFor("d17", 4)
         check("« Top ! » ne déclenche rien", session.testActions.count == before && s17 == L("D'accord."), s17 ?? "rien dit")
+
+        // 16. Two places fit: the question comes with its choices, and « le deuxième » goes to the brain at once, named.
+        pause(4.5)
+        session.testHear("Montre le Mont-Saint-Michel")
+        pause(0.9)
+        session.testDelegate("d18")
+        let s18 = waitFor("d18", 3)
+        pause(0.3)
+        let shown = DispatchQueue.main.sync { Activity.shared.choices.map(\.title) }
+        check("Plusieurs lieux possibles : la question vient avec ses choix",
+              s18 == "Il y a deux Mont-Saint-Michel. Lequel ?" && shown.count == 2 && DispatchQueue.main.sync { Activity.shared.words.text } == s18,
+              "« \(s18 ?? "rien") » + \(shown.joined(separator: " / "))")
+        pause(2)
+        before = session.testActions.count
+        t = Date()
+        session.testHear("Le deuxième")
+        let pickAt = firstAction(after: before, within: 2, from: t)
+        pause(0.9)
+        session.testDelegate("d19")
+        let s19 = waitFor("d19", 3)
+        pause(0.5)
+        let gone = DispatchQueue.main.sync { Activity.shared.choices.isEmpty }
+        check("« Le deuxième » : part sans attendre la voix, nommé pour le cerveau",
+              pickAt != nil && s19?.contains("Le deuxième (2. Mont Saint-Michel de Brasparts)") == true && gone,
+              (pickAt.map { String(format: "1re action %.0f ms après les mots, ", $0 * 1000) } ?? "aucune action, ") + (s19 ?? "rien dit"))
+
+        // 17. « Aucun »: the choices go, and nothing starts on the words.
+        pause(4.5)
+        session.testHear("Montre le Mont-Saint-Michel")
+        pause(0.9)
+        session.testDelegate("d20")
+        _ = waitFor("d20", 3)
+        pause(1.5)
+        before = session.testActions.count
+        session.testHear("Aucun des deux")
+        pause(1.5)
+        let none = DispatchQueue.main.sync { Activity.shared.choices.isEmpty }
+        check("« Aucun des deux » range les choix sans rien lancer", none && session.testActions.count == before,
+              "choix \(none ? "rangés" : "encore là"), \(session.testActions.count - before) action(s)")
+
+        // 18. « Une seconde »: not a pick; nothing starts and the choices stay. Then the voice hands over « la deuxième »
+        // before the words have settled: it still reaches the brain named, and the choices go.
+        pause(4.5)
+        session.testHear("Montre le Mont-Saint-Michel")
+        pause(0.9)
+        session.testDelegate("d22")
+        _ = waitFor("d22", 3)
+        pause(1.5)
+        before = session.testActions.count
+        session.testHear("Une seconde")
+        pause(1.5)
+        let stays = DispatchQueue.main.sync { Activity.shared.choices.count }
+        check("« Une seconde » ne choisit rien", stays == 2 && session.testActions.count == before,
+              "\(stays) choix affichés, \(session.testActions.count - before) action(s)")
+        pause(3)
+        session.testHear("La deuxième")
+        session.testDelegate("d23")
+        let s23 = waitFor("d23", 4)
+        pause(0.6)
+        let gone23 = DispatchQueue.main.sync { Activity.shared.choices.isEmpty }
+        check("Délégation avant la fin des mots : le choix est nommé quand même",
+              s23?.contains("La deuxième (2. Mont Saint-Michel de Brasparts)") == true && gone23, s23 ?? "rien dit")
 
         session.testEnd()
         report["session"] = timings

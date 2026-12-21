@@ -8,6 +8,7 @@ final class Pill: NSObject, NSWindowDelegate {
     var onStop: (() -> Void)?
     var onToggleMic: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onChoose: ((Int) -> Void)?
 
     static let size = NSSize(width: 540, height: 480)
     private var panel: NSPanel?
@@ -35,6 +36,7 @@ final class Pill: NSObject, NSWindowDelegate {
                             stop: { [weak self] in self?.onStop?() },
                             toggleMic: { [weak self] in self?.onToggleMic?() },
                             cancel: { [weak self] in self?.onCancel?() },
+                            choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() })
         let content = NSHostingView(rootView: view)
         content.sizingOptions = []
@@ -90,11 +92,16 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto() -> Data? {
-        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, focus: {})
+        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
-        return renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        // Plain sRGB, 8 bits: an app icon can turn the whole picture into HDR, which most viewers show faded.
+        guard let image = renderer.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
     func show() {
@@ -182,6 +189,7 @@ struct PillView: View {
     let stop: () -> Void
     let toggleMic: () -> Void
     let cancel: () -> Void
+    let choose: (Int) -> Void
     let focus: () -> Void
 
     @State private var typing = false
@@ -195,14 +203,33 @@ struct PillView: View {
     var body: some View {
         let words = activity.words
         let long = words.reply && Words.height(words.text) > Words.limit
+        let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
+        let cards = Choices.cards(choices)
         VStack(spacing: 0) {
             Spacer(minLength: 0)
+            if !choices.isEmpty && cards {
+                ChoiceCards(choices: choices, picked: activity.picked, choose: choose)
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .offset(y: 12)))
+            }
             Hug(width: 470) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: long ? .top : .center, spacing: 10) {
                         Orb(activity: activity).frame(width: 46, height: 46)
                         if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
                         controls
+                    }
+                    if !choices.isEmpty && !cards {
+                        ChoiceList(choices: choices, picked: activity.picked, choose: choose)
+                            .padding(.leading, 46)
+                            .transition(.opacity)
+                    }
+                    if !choices.isEmpty {
+                        Text(L("Dis son numéro ou son nom, ou clique."))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .padding(.leading, 56)
+                            .padding(.bottom, 6)
                     }
                     if typing && live {
                         TextField(L("Écris ta demande"), text: $draft)
@@ -228,6 +255,8 @@ struct PillView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
+        .animation(.easeOut(duration: 0.15), value: activity.picked)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: typing)
         .animation(.easeOut(duration: 0.15), value: hover)
     }
@@ -330,6 +359,136 @@ private struct Words: View {
     }
 }
 
+// MARK: Choices
+
+/// The choice's number, in a small disc: what the user says (« le deuxième ») or clicks.
+private struct ChoiceNumber: View {
+    let number: Int
+    var body: some View {
+        Text("\(number)")
+            .font(.system(size: 13, weight: .semibold))
+            .monospacedDigit()
+            .frame(width: 24, height: 24)
+            .background(.white.opacity(0.14), in: Circle())
+    }
+}
+
+private struct ChoiceText: View {
+    let choice: Choice
+    var bold = false
+    var lines = 2
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(choice.title)
+                .font(.system(size: 14, weight: bold ? .semibold : .regular))
+                .foregroundStyle(.white.opacity(0.96))
+                .lineLimit(lines == 1 ? 1 : 2)
+            if !choice.detail.isEmpty {
+                Text(choice.detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .lineLimit(lines)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// More, or longer, choices: a numbered list inside the capsule, which grows upwards.
+private struct ChoiceList: View {
+    let choices: [Choice]
+    let picked: Int
+    let choose: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(choices) { choice in
+                ChoiceRow(choice: choice, picked: picked == choice.id) { choose(choice.id) }
+            }
+        }
+    }
+}
+
+private struct ChoiceRow: View {
+    let choice: Choice
+    let picked: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ChoiceNumber(number: choice.id)
+                if let icon = choice.icon {
+                    Image(decorative: icon, scale: 2).resizable().allowedDynamicRange(.standard).frame(width: 30, height: 30)
+                }
+                ChoiceText(choice: choice, lines: 1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(picked ? 0.2 : hover ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel("\(choice.id). \(choice.title)" + (choice.detail.isEmpty ? "" : ", \(choice.detail)"))
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+}
+
+/// Two or three short choices: glass cards side by side above the capsule, which stays one line.
+private struct ChoiceCards: View {
+    let choices: [Choice]
+    let picked: Int
+    let choose: (Int) -> Void
+
+    var body: some View {
+        let width = (470 - 10 * CGFloat(choices.count - 1)) / CGFloat(choices.count)
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(choices) { choice in
+                ChoiceCard(choice: choice, picked: picked == choice.id) { choose(choice.id) }
+                    .frame(width: width)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct ChoiceCard: View {
+    let choice: Choice
+    let picked: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    if let icon = choice.icon {
+                        Image(decorative: icon, scale: 2).resizable().allowedDynamicRange(.standard).frame(width: 40, height: 40)
+                        Spacer(minLength: 0)
+                    }
+                    ChoiceNumber(number: choice.id)
+                    if choice.icon == nil { Spacer(minLength: 0) }
+                }
+                ChoiceText(choice: choice, bold: true, lines: 3)
+                Spacer(minLength: 0)
+            }
+            .padding(EdgeInsets(top: 14, leading: 15, bottom: 15, trailing: 15))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white.opacity(picked ? 0.16 : hover ? 0.07 : 0)))
+            .modifier(Glass(alert: false, radius: 22))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel("\(choice.id). \(choice.title)" + (choice.detail.isEmpty ? "" : ", \(choice.detail)"))
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+}
+
 private struct RoundButton: View {
     let symbol: String
     let help: String
@@ -356,8 +515,9 @@ private struct RoundButton: View {
 /// text stays readable over a white page as well as over a dark one.
 private struct Glass: ViewModifier {
     let alert: Bool
+    var radius: CGFloat = 29
     @Environment(\.flat) private var flat
-    private let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
 
     @ViewBuilder func body(content: Content) -> some View {
         if flat { content.background(alert ? Color(red: 0.27, green: 0.11, blue: 0.07) : Color(red: 0.09, green: 0.09, blue: 0.18), in: shape) } else { glass(content) }

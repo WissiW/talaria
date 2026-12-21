@@ -55,6 +55,10 @@ final class Activity: ObservableObject {
     var brain: [String: Any] = [:] { willSet { objectWillChange.send() } }
     @Published var choosing = false
     @Published var choiceError = ""
+    /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.
+    @Published private(set) var choices: [Choice] = []
+    @Published private(set) var question = ""
+    @Published private(set) var picked = 0
     /// The voice model of the latest session, for the Hermes page.
     var model = UserDefaults.standard.string(forKey: "model") ?? "" { didSet { UserDefaults.standard.set(model, forKey: "model") } }
 
@@ -105,6 +109,7 @@ final class Activity: ObservableObject {
         you = ""; said = ""; note = ""; action = ""
         countdown = nil; failed = false; paused = false; speaking = false
         items = []
+        dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
         currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
         let now = Date()
@@ -115,6 +120,7 @@ final class Activity: ObservableObject {
     func ended() {
         action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""
         micLevel = 0; voiceLevel = 0
+        dropChoices()
         if startedAt != nil { closeTurn() }
         startedAt = nil
     }
@@ -164,6 +170,7 @@ final class Activity: ObservableObject {
 
     func working(_ id: String) {
         thinking = ""
+        if !choices.isEmpty { dropChoices(after: 0.35) }  // the picked one lights up first
         if id != workID || workTurn == 0 { workTurn = currentTurn }
         workID = id
         workAt = Date()
@@ -176,6 +183,30 @@ final class Activity: ObservableObject {
         guard id == workID else { return }
         if answering, workTurn != 0 { answerTurn = workTurn; answerUntil = Date().addingTimeInterval(8) }
         workTurn = 0; workID = ""
+    }
+
+    // MARK: Choices
+
+    func offer(_ text: String, _ list: [Choice]) {
+        question = Self.clean(text)
+        picked = 0
+        choices = list
+    }
+
+    /// The one picked lights up for a moment before the choices go.
+    func pick(_ number: Int) { picked = number }
+
+    func dropChoices() {
+        guard !choices.isEmpty || !question.isEmpty else { return }
+        choices = []; question = ""; picked = 0
+    }
+
+    /// After the picked one has lit up; not if other choices came meanwhile.
+    func dropChoices(after seconds: Double) {
+        let shown = choices
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            if self?.choices == shown { self?.dropChoices() }
+        }
     }
 
     // MARK: Words and actions
@@ -297,6 +328,7 @@ final class Activity: ObservableObject {
         if failed || paused || phase != .live { return (status, false, false) }
         if !note.isEmpty { return (note, false, false) }
         if !action.isEmpty { return (action, false, false) }
+        if !choices.isEmpty { return (question, false, false) }
         let now = shown
         if !now.reply.isEmpty { return (now.reply, false, true) }
         // Between two steps the last one stays: one steady line.
@@ -369,6 +401,7 @@ final class Activity: ObservableObject {
             "permissions": Permissions.state(),
             "items": items.suffix(120).map(Self.plain),
             "brain": brain, "choosing": choosing, "choice_error": choiceError,
+            "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
         ]
         if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }
         if let countdown { out["countdown"] = ["text": countdown.text, "left": countdown.left, "total": countdown.total] as [String: Any] }

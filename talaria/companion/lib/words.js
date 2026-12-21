@@ -12,7 +12,7 @@ const WORDS = {
     muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler',
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
     open: 'J’ouvre %s', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
-    scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends'
+    choiceHint: 'Dis son numéro ou son nom, ou clique.', scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends'
   },
   en: {
     ready: 'Listening', connecting: 'Connecting…', working: 'On it…', done: 'Done.',
@@ -24,7 +24,7 @@ const WORDS = {
     muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel',
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
     open: 'Opening %s', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
-    scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting'
+    choiceHint: 'Say its number or its name, or click.', scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting'
   },
   es: {
     ready: 'Te escucho', connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
@@ -36,7 +36,7 @@ const WORDS = {
     muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar',
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
     open: 'Abro %s', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
-    scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero'
+    choiceHint: 'Di su número o su nombre, o haz clic.', scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero'
   },
   de: {
     ready: 'Ich höre zu', connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
@@ -48,7 +48,7 @@ const WORDS = {
     muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen',
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
     open: 'Ich öffne %s', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
-    scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte'
+    choiceHint: 'Sag die Nummer oder den Namen, oder klick.', scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte'
   }
 }
 
@@ -214,4 +214,92 @@ function isFiller (words) {
   return !folded || isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))
 }
 
-module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS }
+// ── Choices: the brain asked which one; the user answers « le deuxième », by name, or « aucun » ──
+
+function table (rows) {
+  const out = new Map()
+  for (const [n, names] of rows) for (const name of names) out.set(name, n)
+  return out
+}
+
+const ORDINALS = table([
+  [1, ['premier', 'premiere', '1er', '1ere', 'first', 'primero', 'primera', 'primer', 'erste', 'ersten', 'erster', 'erstes']],
+  [2, ['deuxieme', 'second', 'seconde', '2e', '2eme', 'segundo', 'segunda', 'zweite', 'zweiten', 'zweiter', 'zweites']],
+  [3, ['troisieme', '3e', '3eme', 'third', 'tercero', 'tercera', 'tercer', 'dritte', 'dritten', 'dritter', 'drittes']],
+  [4, ['quatrieme', '4e', '4eme', 'fourth', 'cuarto', 'cuarta', 'vierte', 'vierten', 'vierter']],
+  [5, ['cinquieme', '5e', '5eme', 'fifth', 'quinto', 'quinta', 'funfte', 'funften', 'funfter']],
+  [6, ['sixieme', '6e', '6eme', 'sixth', 'sexto', 'sexta', 'sechste', 'sechsten', 'sechster']],
+  [0, ['dernier', 'derniere', 'last', 'ultimo', 'ultima', 'letzte', 'letzten', 'letzter']]
+])
+// « deux », « 2 », « number two »; never « un » or « one », articles far more often (« prends-en un », « the second one »)
+const NUMBERS = table([
+  [1, ['1', 'eins']], [2, ['2', 'deux', 'two', 'dos', 'zwei']], [3, ['3', 'trois', 'three', 'tres', 'drei']],
+  [4, ['4', 'quatre', 'four', 'cuatro', 'vier']], [5, ['5', 'cinq', 'five', 'cinco', 'funf']], [6, ['6', 'six', 'seis', 'sechs']]
+])
+const CHOICE_FILLER = new Set(['le', 'la', 'l', 'du', 'de', 'd', 'celui', 'celle', 'ci', 'numero', 'choix', 'option', 'plutot',
+  'alors', 'euh', 'ok', 'oui', 'prends', 'choisis', 'ouvre', 'mets', 'va', 'pour', 'stp', 'svp', 's', 'il', 'te', 'vous', 'plait',
+  'merci', 'en', 'the', 'one', 'number', 'take', 'pick', 'open', 'please', 'yes', 'that', 'el', 'lo', 'opcion', 'toma', 'elige',
+  'abre', 'por', 'favor', 'si', 'der', 'die', 'das', 'den', 'dem', 'nummer', 'nimm', 'offne', 'bitte', 'ja'])
+// « second » is also a moment (« une seconde », « wait a second »): a place only after « le », « la », « the »
+const ARTICLES = new Set(['le', 'la', 'l', 'the', 'el', 'der', 'die', 'das', 'den', 'dem'])
+// Never a pick: a « not », more than one (« les deux », « both »), a hesitation between two (« … ou Brasparts ? »)
+const NEVER = new Set(['pas', 'non', 'ni', 'not', 'no', 'nicht', 'kein', 'keine', 'ninguno', 'nunca', 'jamais', 'never', 'sauf',
+  'except', 'les', 'los', 'las', 'both', 'beide', 'beiden', 'ambos', 'ambas', 'tous', 'toutes', 'all', 'alle', 'todos', 'todas',
+  'ou', 'or', 'oder', 'o'])
+const NONE = ['aucun', 'aucune', 'ni l un ni l autre', 'laisse tomber', 'none', 'neither', 'never mind', 'nevermind', 'forget it',
+  'ninguno', 'ninguna', 'dejalo', 'da igual', 'keins', 'keiner', 'keine', 'vergiss es']
+const AROUND_NONE = new Set(['des', 'deux', 'de', 'ceux', 'celles', 'ci', 'la', 'non', 'merci', 'alors', 'bon', 'euh', 'ok', 'of',
+  'them', 'no', 'thanks', 'los', 'las', 'dos', 'davon', 'nein', 'danke', 'gracias'])
+
+const tokens = text => fold(text).split(' ').filter(Boolean)
+
+/** The choice the words pick, from 1; 0 unless they clearly name one and say nothing else (an action may start on it at
+ *  once, so « ferme la dernière fenêtre » or « une seconde » must never count). Same rules as the Mac app. */
+function pickChoice (said, choices) {
+  if (!choices || !choices.length) return 0
+  const heard = tokens(said)
+  if (!heard.length || heard.length > 7 || heard.some(w => NEVER.has(w))) return 0
+  const place = n => { const index = n === 0 ? choices.length : n; return index >= 1 && index <= choices.length ? index : 0 }
+  const own = choice => new Set(tokens(`${choice.title} ${choice.detail || ''}`))
+  const fits = (index, used) => { const mine = own(choices[index - 1]); return heard.filter(w => !CHOICE_FILLER.has(w) && !used.includes(w)).every(w => mine.has(w)) }
+  const places = []
+  heard.forEach((word, i) => {
+    if (!ORDINALS.has(word)) return
+    if (word.startsWith('second') && (i === 0 || !ARTICLES.has(heard[i - 1]))) return
+    places.push([ORDINALS.get(word), word])
+  })
+  if (places.length) {
+    const index = new Set(places.map(p => p[0])).size === 1 ? place(places[0][0]) : 0
+    return index && fits(index, places.map(p => p[1])) ? index : 0
+  }
+  const rest = heard.filter(w => !CHOICE_FILLER.has(w))
+  if (rest.length === 1 && NUMBERS.has(rest[0])) return place(NUMBERS.get(rest[0]))
+  if (!rest.length) return 0
+  const exact = choices.map((c, i) => [i + 1, tokens(c.title).filter(w => !CHOICE_FILLER.has(w)).join(' ')]).filter(([, t]) => t === rest.join(' '))
+  if (exact.length === 1) return exact[0][0]
+  const matching = choices.map((c, i) => [i + 1, own(c)]).filter(([, mine]) => rest.every(w => mine.has(w)))
+  return matching.length === 1 ? matching[0][0] : 0
+}
+
+/** « Aucun », « aucun des deux », « laisse tomber », « none of them »: the whole sentence, not « aucune idée ». */
+function isNoChoice (said) {
+  return NONE.includes(tokens(said).filter(w => !AROUND_NONE.has(w)).join(' '))
+}
+
+/** The brain's choices, as the capsule shows them: 2 to 6, each with a title. */
+function cleanChoices (raw) {
+  const out = []
+  for (const item of Array.isArray(raw) ? raw.slice(0, 6) : []) {
+    const title = String((item && item.title) || '').trim()
+    if (title) out.push({ title: title.slice(0, 60), detail: String((item && item.detail) || '').trim().slice(0, 90) })
+  }
+  return out.length >= 2 ? out : []
+}
+
+/** A few short choices read best as cards above the capsule; more, or longer, as a list inside it. */
+function asCards (choices) {
+  return choices.length <= 3 && choices.every(c => c.title.length <= 30 && c.detail.length <= (choices.length === 3 ? 56 : 80))
+}
+
+module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS,
+  pickChoice, isNoChoice, cleanChoices, asCards }

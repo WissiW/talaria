@@ -44,6 +44,8 @@ final class SessionController {
     private var claimStarted: [String: Date] = [:]
     private var voiceFor: [String: String] = [:]       // request → the delegation whose voice says its result
     private var heldResult: [String: String] = [:]     // a result ready before the voice delegated its request
+    private var offered: [Choice] = []                 // the brain asked which one: the choices shown, until answered
+    private var offeredBy = ""                         // the request that offered them
     private var gates: [String: Gate] = [:]            // requests that act only once the voice confirms them
     private var fastLate: [String: String] = [:]       // words that came while a simple command ran
     private var utteranceOwner: String?                // a delegation already waiting for these words
@@ -319,6 +321,7 @@ final class SessionController {
         monitor.onEscape = { [weak self] in
             guard let self else { return }
             self.cancelAll()
+            self.dropChoices()
             if self.useGPT { self.cancelTask(say: L("D'accord, j'arrête.")) }
         }
         monitor.onUserActivity = { [weak self] in
@@ -334,6 +337,7 @@ final class SessionController {
         pill.onStop = { [weak self] in self?.stop(reason: L("Arrêté.")) }
         pill.onToggleMic = { [weak self] in self?.toggleMic() }
         pill.onCancel = { [weak self] in self?.monitor.onEscape?() }
+        pill.onChoose = { [weak self] number in self?.choose(number) }
     }
 
     func toggleMic() {
@@ -704,6 +708,7 @@ final class SessionController {
         utterance = ""
         latestFrame = nil
         specWords = [:]; claims = []; claimStarted = [:]; voiceFor = [:]; heldResult = [:]; fastLate = [:]; utteranceOwner = nil
+        offered = []; offeredBy = ""
         let open = Array(gates.values)
         gates = [:]
         talk.unlock()
@@ -756,7 +761,7 @@ final class SessionController {
             if let held {
                 say(held, delegation: id)
             } else if running {
-                Activity.main { $0.working(task) }
+                working(task)
                 pill.setState(L("Je m'en occupe…"))
             }
             return
@@ -857,7 +862,8 @@ final class SessionController {
                 self.finish(id, text: recent ? outcome.text : L("Je n'ai pas bien entendu, tu peux répéter ?"))
                 return
             }
-            if Settings.shared.data.fastPath, let command = FastPath.parse(words) {
+            let (request, picked) = self.answering(words)  // the voice handed over the answer to choices on screen
+            if !picked, Settings.shared.data.fastPath, let command = FastPath.parse(words) {
                 if command == .stop {
                     self.finish(id, text: L("D'accord."))
                 } else {
@@ -865,11 +871,53 @@ final class SessionController {
                 }
                 return
             }
-            self.sendTask(id: id, text: words)
+            self.sendTask(id: id, text: request)
         }
     }
 
+    // MARK: Choices
+
+    /// Words said or typed while choices are on screen. One they clearly pick lights up and is named for the brain
+    /// (« le deuxième » → « le deuxième (2. Brasparts) »); « aucun » puts them away; other words leave them, until
+    /// Talaria starts on something else.
+    private func answering(_ text: String) -> (text: String, picked: Bool) {
+        talk.lock()
+        let list = offered
+        let number = list.isEmpty ? nil : Choices.pick(text, among: list)
+        let none = !list.isEmpty && number == nil && Choices.isNone(text)
+        if number != nil || none { offered = []; offeredBy = "" }
+        talk.unlock()
+        if none { Activity.main { $0.dropChoices() } }
+        guard let number else { return (text, false) }
+        Trace.log("CHOIX : « \(text) » → \(number)")
+        Activity.main { $0.pick(number); $0.dropChoices(after: 0.35) }
+        return ("\(text) (\(number). \(list[number - 1].title))", true)
+    }
+
+    /// Talaria starts on a request: choices still on screen were for something else, they go.
+    private func working(_ id: String) {
+        talk.lock(); offered = []; offeredBy = ""; talk.unlock()
+        Activity.main { $0.working(id) }
+    }
+
+    /// A choice clicked in the capsule: sent as the request « 2. Mont Saint-Michel de Brasparts ».
+    func choose(_ number: Int) {
+        talk.lock(); let list = offered; talk.unlock()
+        guard let choice = list.first(where: { $0.id == number }) else { return }
+        Trace.log("CHOIX cliqué : \(number). \(choice.title)")
+        Activity.main { $0.pick(number) }
+        dropChoices(after: 0.35)
+        pill.typed(choice.title)
+        pill.onSubmit?("\(number). \(choice.title)")
+    }
+
+    private func dropChoices(after seconds: Double = 0) {
+        talk.lock(); offered = []; offeredBy = ""; talk.unlock()
+        Activity.main { seconds > 0 ? $0.dropChoices(after: seconds) : $0.dropChoices() }
+    }
+
     private func typed(_ text: String) {
+        let (text, picked) = answering(text)
         typedCount += 1
         let id = "typed-\(typedCount)"
         talk.lock()
@@ -880,7 +928,7 @@ final class SessionController {
             brain.send(["type": "cancel", "id": previous])
             cancelAll()
         }
-        if Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
+        if !picked, Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
             runFast(command, words: text, id: id)
             return
         }
@@ -955,6 +1003,16 @@ final class SessionController {
         }
         // "Tu pourrais…" and nothing yet: keep it, the rest is coming.
         if FastPath.isOpenerOnly(words) { talk.unlock(); return }
+        // Choices on screen: words that clearly pick one go to the brain at once, named; anything else, as usual.
+        var picked: (number: Int, title: String)?
+        if !offered.isEmpty, let number = Choices.pick(words, among: offered) {
+            picked = (number, offered[number - 1].title)
+            offered = []; offeredBy = ""
+        } else if !offered.isEmpty, Choices.isNone(words) {  // « aucun »: they go; the voice answers it
+            offered = []; offeredBy = ""
+            Activity.main { $0.dropChoices() }
+        }
+        let answer = picked != nil
         let previous = activeTask
         // "Ouais", "top": not a request, and no reason to drop the one running. (Unless Talaria just asked something.)
         let asked = previous == nil && lastOutcome.text.hasSuffix("?") && Date().timeIntervalSince(lastOutcome.at) < 30
@@ -970,8 +1028,8 @@ final class SessionController {
            !FastPath.isImperative(words) || FastPath.looksUnfinished(start) {
             words = start + " " + words
         }
-        let command = data.fastPath ? FastPath.parse(words) : nil
-        let order = command != nil || FastPath.isImperative(words)
+        let command = data.fastPath && !answer ? FastPath.parse(words) : nil
+        let order = command != nil || FastPath.isImperative(words) || answer
         if let previous, !order, gates[previous]?.isWaiting != true { talk.unlock(); return }  // small talk while working: the voice decides
         utterance = ""
         lateWords = ""
@@ -1002,6 +1060,11 @@ final class SessionController {
         talk.unlock()
         staleGates.forEach { $0.close() }
         staleHeld.forEach { pill.appendTalaria($0 + " ") }
+        if let picked {
+            Trace.log("CHOIX : « \(words) » → \(picked.number)")
+            Activity.main { $0.pick(picked.number); $0.dropChoices(after: 0.35) }
+        }
+        let request = picked.map { "\(words) (\($0.number). \($0.title))" } ?? words
         NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.prefix(60))")
         expire(id)
         if let previous {
@@ -1016,7 +1079,7 @@ final class SessionController {
             }
             return
         }
-        actions.async { self.sendTask(id: id, text: words, announce: order) }
+        actions.async { self.sendTask(id: id, text: request, announce: order) }
     }
 
     /// A request the voice never delegated: small talk is dropped, an order's result goes to the pill.
@@ -1044,8 +1107,10 @@ final class SessionController {
         claims.removeAll { $0 == id }
         let gate = gates.removeValue(forKey: id)
         heldResult[id] = nil
+        let offeredHere = offeredBy == id
         talk.unlock()
         gate?.close()
+        if offeredHere { dropChoices() }
         if wasActive {
             Trace.log("ÉCARTÉ \(id) : la voix ne l'a pas pris pour une demande")
             Activity.main { $0.worked(id, answering: false) }
@@ -1063,12 +1128,19 @@ final class SessionController {
     }
 
     /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
-    private func finish(_ id: String, text: String) {
+    private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
         Trace.log("FIN \(id) : « \(text) »")
         Activity.main { $0.worked(id) }
+        let choices = Choices.make(raw)
+        let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
+        if !choices.isEmpty {
+            Trace.log("CHOIX \(id) : " + choices.map { "\($0.id). \($0.title)" }.joined(separator: " | "))
+            talk.lock(); offered = choices; offeredBy = id; talk.unlock()
+            Activity.main { $0.offer(text, choices) }
+        }
         talk.lock()
         let errand = errands[id] != nil && errands[id]!.done == false
-        if errand { errands[id]!.done = true; errands[id]!.text = text }
+        if errand { errands[id]!.done = true; errands[id]!.text = listed.isEmpty ? text : text + "\n" + listed }
         talk.unlock()
         if errand { closeQuietSoon() }
         talk.lock()
@@ -1080,6 +1152,8 @@ final class SessionController {
         defer { pill.setState(micOn ? L("À l'écoute") : L("Micro coupé")) }
         if waitsForVoice { return }
         if let target = voiceTarget(id) {
+            // The voice reads only the question; the list is for it to know what « le deuxième » means.
+            if !choices.isEmpty { voice.note("Choices shown on screen, not said:\n\(listed)\nThe user's answer is a request.", delegation: target) }
             say(text, delegation: target)
             talk.lock(); voiceFor[id] = nil; talk.unlock()
         } else {
@@ -1101,7 +1175,7 @@ final class SessionController {
         talk.lock(); lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         let started = Date()
         Trace.log("DIRECT \(id) : « \(words) » → \(command)")
-        Activity.main { $0.working(id) }
+        working(id)
         actions.async {
             let generation = self.currentGeneration
             guard self.isActive(id), !self.stopRequested else { return }
@@ -1218,7 +1292,7 @@ final class SessionController {
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
-            Activity.main { $0.working(id) }
+            working(id)
             pill.setState(L("Je m'en occupe…"))
         }
         attend(id)
@@ -1412,7 +1486,7 @@ final class SessionController {
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
                 : L("Je n'y arrive pas : %@.", message["error"] as? String ?? L("erreur"))
-            finish(id, text: text)
+            finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:
             break
         }

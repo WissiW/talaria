@@ -289,3 +289,93 @@ test('two sentences the voice gives back to back keep their space', () => {
   session.onVoiceText('Salut Otsoa !')
   assert.strictEqual(session.snapshot().said, 'Ça va bien, merci ! Salut Otsoa !')
 })
+
+const PLACES = [{ title: 'Le Mont-Saint-Michel', detail: 'L’île et son abbaye, dans la Manche' },
+  { title: 'Mont Saint-Michel de Brasparts', detail: 'La chapelle des monts d’Arrée, dans le Finistère' }]
+
+function asked (r) {
+  r.session.onUserText('Montre le Mont-Saint-Michel')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: 'Il y a deux Mont-Saint-Michel. Lequel ?', choices: PLACES })
+}
+
+test('choices come with the question, and « le deuxième » reaches the brain named', () => {
+  const r = rig()
+  live(r)
+  asked(r)
+  const state = r.session.snapshot()
+  assert.deepEqual(state.choices.map(c => c.title), ['Le Mont-Saint-Michel', 'Mont Saint-Michel de Brasparts'])
+  assert.equal(state.question, 'Il y a deux Mont-Saint-Michel. Lequel ?')
+  assert.deepEqual(r.spoken.at(-1), ['Il y a deux Mont-Saint-Michel. Lequel ?', 'del-1'])  // only the question is said
+  r.tick(4000)
+  r.session.onUserText('le deuxième')
+  r.session.onDelegation('del-2')
+  r.tick(700)
+  const task = r.sent.filter(m => m.type === 'task').at(-1)
+  assert.equal(task.id, 'del-2')
+  assert.equal(task.text, 'le deuxième (2. Mont Saint-Michel de Brasparts)')
+  assert.equal(r.session.snapshot().choices.length, 0)
+})
+
+test('words that pick nothing go the usual way and leave the choices: « oui », « une seconde »', () => {
+  const r = rig()
+  live(r)
+  asked(r)
+  const before = r.sent.filter(m => m.type === 'task').length
+  for (const [i, words] of ['Oui', 'Une seconde'].entries()) {
+    r.tick(4000)
+    r.session.onUserText(words)
+    r.session.onDelegation(`del-${i + 2}`)
+    r.tick(700)
+  }
+  assert.equal(r.sent.filter(m => m.type === 'task').length, before + 1)  // « oui » is a reaction; « une seconde » goes as said
+  assert.equal(r.sent.filter(m => m.type === 'task').at(-1).text, 'Une seconde')
+  assert.equal(r.session.snapshot().choices.length, 0, 'a task started: the choices were for something else')
+})
+
+test('the list goes to the voice as quiet context and to a Hermes errand with its answer', () => {
+  const r = rig()
+  const notes = []
+  r.session.voice.note = (text, delegation) => notes.push([text, delegation])
+  live(r)
+  asked(r)
+  assert.match(notes.at(-1)[0], /2\. Mont Saint-Michel de Brasparts — La chapelle/)
+  assert.equal(notes.at(-1)[1], 'del-1')
+  const { id } = r.session.errand('Montre le Mont-Saint-Michel')
+  r.session.onBrain({ type: 'done', id, text: 'Lequel ?', choices: PLACES })
+  assert.match(r.session.errandResult(id).text, /^Lequel \?\n1\. Le Mont-Saint-Michel/)
+})
+
+test('a clicked choice is sent as « 2. … », a typed number too, and « aucun » only puts them away', () => {
+  const r = rig()
+  live(r)
+  asked(r)
+  r.session.takeChoice(2)
+  assert.equal(r.sent.filter(m => m.type === 'task').at(-1).text, '2. Mont Saint-Michel de Brasparts')
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'Lequel ?', choices: PLACES })
+  r.session.ask('1')
+  assert.equal(r.sent.filter(m => m.type === 'task').at(-1).text, '1 (1. Le Mont-Saint-Michel)')
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'Lequel ?', choices: PLACES })
+  const before = r.sent.filter(m => m.type === 'task').length
+  r.tick(4000)
+  r.session.onUserText('Aucun des deux')
+  r.session.onDelegation('del-3')
+  r.tick(700)
+  assert.equal(r.sent.filter(m => m.type === 'task').length, before)
+  assert.equal(r.session.snapshot().choices.length, 0)
+  assert.equal(r.spoken.at(-1)[1], 'del-3')  // the voice answers « aucun » itself, in that delegation
+})
+
+test('one choice alone, or Esc, leaves no choices on screen', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Montre')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: 'Lequel ?', choices: [PLACES[0]] })
+  assert.equal(r.session.snapshot().choices.length, 0)
+  asked(r)
+  r.session.cancelCurrent()
+  assert.equal(r.session.snapshot().choices.length, 0)
+})

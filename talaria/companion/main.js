@@ -77,6 +77,14 @@ function makeWindows () {
   overlay.loadFile(path.join(__dirname, 'overlay.html'))
 }
 
+/** Taller while choices are shown (they open above the capsule), back to its size after; its bottom stays put. */
+function fitCapsule (height) {
+  if (!capsule || capsule.isDestroyed()) return
+  const bounds = capsule.getBounds()
+  if (bounds.height === height) return
+  capsule.setBounds({ x: bounds.x, y: bounds.y + bounds.height - height, width: bounds.width, height })
+}
+
 function toCapsule (channel, payload) {
   if (capsule && !capsule.isDestroyed()) capsule.webContents.send(channel, payload)
 }
@@ -122,6 +130,7 @@ function start () {
   const ui = {
     changed: () => {
       const state = session.snapshot()
+      fitCapsule(state.choices && state.choices.length ? 480 : capsuleBounds().height)
       toCapsule('state', state)
       if (link) link.publish()
     },
@@ -175,6 +184,7 @@ function start () {
   ipcMain.on('ui:mic', () => session.toggleMic())
   ipcMain.on('ui:stop', () => session.stop())
   ipcMain.on('ui:cancel', () => session.cancelCurrent())
+  ipcMain.on('ui:choice', (event, number) => { log(`CHOIX cliqué : ${Number(number)}`); session.takeChoice(Number(number)) })
   ipcMain.on('ui:keyboard', (event, on) => {
     capsule.setFocusable(Boolean(on))
     if (on) capsule.focus()

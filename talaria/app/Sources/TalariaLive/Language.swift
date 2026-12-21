@@ -89,6 +89,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Talaria's brain: %@", "El cerebro de Talaria: %@", "Talarias Gehirn: %@"),
     "D'accord, j'arrête.":
         ("Okay, stopping.", "Vale, paro.", "Okay, ich höre auf."),
+    "Dis son numéro ou son nom, ou clique.":
+        ("Say its number or its name, or click.", "Di su número o su nombre, o haz clic.", "Sag die Nummer oder den Namen, oder klick."),
     "Je n'ai pas bien entendu, tu peux répéter ?":
         ("I didn't quite catch that, can you say it again?", "No te he oído bien, ¿puedes repetirlo?", "Ich habe dich nicht gut verstanden, kannst du das wiederholen?"),
     "D'accord, j'annule.":

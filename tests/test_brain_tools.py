@@ -369,3 +369,49 @@ def test_the_quota_line_speaks_the_users_language():
     assert live_rtc.quota_message(window, now, "en") == "Hermes daily quota used up: back tomorrow at 10:50."
     assert live_rtc.quota_message(window, now, "de") == "Hermes-Tageskontingent aufgebraucht: wieder verfügbar morgen um 10:50."
     assert live_rtc.quota_message(NS(gauges=[]), now, "es").startswith("Cuota de Hermes agotada")
+
+
+CHOICES = [{"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},
+           {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]
+
+
+def test_choices_go_with_the_question_and_stay_in_the_history_for_le_deuxieme():
+    """Two places fit: the brain asks, the app shows them numbered, and the next turn knows what « le deuxième » is."""
+    complete = model(NS(content="", tool_calls=[call(1, "finish", {"text": "Il y a deux Mont-Saint-Michel. Lequel ?",
+                                                                   "choices": CHOICES})]),
+                     NS(content="", tool_calls=[call(2, "finish", {"text": "Voilà Brasparts."})]))
+    brain = Brain(complete, stream=None)
+    sent = []
+    brain.run({"id": "t1", "text": "Montre le Mont-Saint-Michel"}, sent.append, lambda i: None)
+    done = sent[-1]
+    assert done["type"] == "done" and done["text"] == "Il y a deux Mont-Saint-Michel. Lequel ?"
+    assert [c["title"] for c in done["choices"]] == ["Le Mont-Saint-Michel", "Mont Saint-Michel de Brasparts"]
+    brain.run({"id": "t2", "text": "le deuxième"}, sent.append, lambda i: None)
+    asked = [m["content"] for m in complete.seen[1] if m.get("role") == "assistant"]
+    assert "2. Mont Saint-Michel de Brasparts — La chapelle des monts d'Arrée, dans le Finistère" in asked[-1]
+
+
+def test_choices_after_actions_come_with_the_closing_question():
+    complete = model(NS(content="", tool_calls=[call(1, "open_app", {"name": "Plans"}),
+                                                call(2, "finish", {"text": "Lequel ?", "choices": CHOICES})]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Plans, Mont-Saint-Michel"}, sent.append,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}}]})
+    assert sent[-1]["type"] == "done" and len(sent[-1]["choices"]) == 2
+
+
+def test_choices_are_cleaned_and_one_alone_is_no_choice():
+    from talaria.brain import choices_of
+    many = [{"title": f"  App   {i} ", "detail": "x" * 200, "app": "Freeform"} for i in range(9)]
+    out = choices_of({"args": {"choices": many}})
+    assert len(out) == 6 and out[0]["title"] == "App 0" and len(out[0]["detail"]) == 90 and out[0]["app"] == "Freeform"
+    assert choices_of({"args": {"choices": [{"title": "Seul"}, {"title": "seul"}, {"detail": "sans titre"}]}}) == []
+    assert [c["title"] for c in choices_of({"args": {"choices": ["Freeform", "Aperçu"]}})] == ["Freeform", "Aperçu"]
+    assert choices_of({"args": {"choices": "Freeform"}}) == [] and choices_of(None) == []
+
+
+def test_a_plain_answer_has_no_choices():
+    complete = model(NS(content="", tool_calls=[call(1, "finish", {"text": "Salut !"})]))
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
+    assert "choices" not in sent[-1]

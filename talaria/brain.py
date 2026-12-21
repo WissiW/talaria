@@ -216,6 +216,40 @@ def choices_of(finish: Optional[dict[str, Any]]) -> list[dict[str, str]]:
     return out[:MAX_CHOICES] if len(out) >= 2 else []
 
 
+_NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+(.+?)\s*$")
+_ITEM_SPLIT = re.compile(r"\s+[\u2014\u2013-]\s+|:\s+")
+
+
+def choices_in_text(said: str) -> tuple[str, list[dict[str, str]]]:
+    """A question and a list numbered from 1, written in plain words by a model that answers without `finish`
+    (GPT-5.4 mini does): the question alone, and the list as choices. A list that asks nothing (steps to follow)
+    stays words."""
+    lines = said.splitlines()
+    start = next((i for i, line in enumerate(lines) if _NUMBERED.match(line)), None)
+    if start is None:
+        return said, []
+    items: list[dict[str, str]] = []
+    end = start
+    for end in range(start, len(lines) + 1):
+        if end == len(lines):
+            break
+        match = _NUMBERED.match(lines[end])
+        if not match:
+            if lines[end].strip():
+                break
+            continue
+        if int(match.group(1)) != len(items) + 1:
+            return said, []
+        body = re.sub(r"[*_`]{1,3}", "", match.group(2)).strip()
+        parts = _ITEM_SPLIT.split(body, maxsplit=1)
+        items.append({"title": parts[0].strip(), **({"detail": parts[1].strip()} if len(parts) > 1 else {})})
+    question = " ".join(" ".join(lines[:start] + lines[end:]).split())
+    choices = choices_of({"args": {"choices": items}})
+    if "?" not in question or not choices:
+        return said, []
+    return question, choices
+
+
 def with_choices(said: str, choices: list[dict[str, str]]) -> str:
     """The question as the history keeps it: with its numbered choices, so « le deuxième » is understood next."""
     lines = [f"{i}. {c['title']}" + (f" — {c['detail']}" if c.get("detail") else "") for i, c in enumerate(choices, 1)]
@@ -598,6 +632,8 @@ class Brain:
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
         acted = False                 # a gesture or a Hermes tool has run for this request
         nudged = False
+        asked_again = False  # a question asked in plain words, asked once more through a tool
+        choice = "auto"
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
             if rest:
@@ -616,7 +652,8 @@ class Brain:
                     turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
             messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
             try:
-                wire_calls, said, streamed = self._ask(messages, task_id, send)
+                wire_calls, said, streamed = self._ask(messages, task_id, send, choice)
+                choice = "auto"  # required for that one answer only
             except _Amended:
                 continue
             except _Withdrawn:
@@ -641,6 +678,7 @@ class Brain:
                 finish = None
             closing = str((finish or {}).get("args", {}).get("text") or "").strip()
             if not wire_calls:
+                bare = finish is None and said.rstrip().endswith("?")  # the model ends on a question, words only
                 said = closing or said
                 if not said:
                     # Nothing said: « C'est fait » would be a guess. Ask once more, then say so honestly.
@@ -656,6 +694,13 @@ class Brain:
                         continue
                     said = spoken("unchecked") if acted else spoken("nothing")
                 choices = choices_of(finish) if closing and said == closing else []
+                if not choices:  # a model that writes the list in its sentence instead of `choices`
+                    said, choices = choices_in_text(said)
+                if bare and not choices and not asked_again:
+                    # A bare question, no tool called (GPT-5.4 mini asks « Laquelle j'ouvre ? » with no list, 4 times
+                    # out of 9 on the bench of 2026-12-21): once more, a tool required, so `choices` can come with it.
+                    asked_again, choice = True, "required"
+                    continue
                 self._remember(text, with_choices(said, choices))
                 send({"type": "done", "id": task_id, "text": said, **({"choices": choices} if choices else {})})
                 return
@@ -755,8 +800,8 @@ class Brain:
             out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
         return out
 
-    def _ask(self, messages: list[dict[str, Any]], task_id: str,
-             send: Callable[[dict[str, Any]], None]) -> tuple[list[dict[str, Any]], str, bool]:
+    def _ask(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
+             choice: str = "auto") -> tuple[list[dict[str, Any]], str, bool]:
         """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
         each is complete, so the Mac starts on the first while the model writes the next."""
         started = time.monotonic()
@@ -771,7 +816,7 @@ class Brain:
             partial: dict[str, dict[str, Any]] = {}
             said = ""
             try:
-                for kind, item in self.stream(messages, self.tools):
+                for kind, item in self.stream(messages, self.tools, *([choice] if choice != "auto" else [])):
                     if not first:
                         first.append(time.monotonic())
                     if task_id in self.cancelled:  # withdrawn (the user said something else): stop reading now
@@ -819,7 +864,7 @@ class Brain:
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
-        reply = self.complete(messages, self.tools)
+        reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
         timing(getattr(reply, "_talaria_usage", None))
         calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
                  for c in _expand(_wire(call, i), self.screen_tools)]
@@ -874,7 +919,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
     without."""
     state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True,
-                             "cache": True}
+                             "cache": True, "require": True}
 
     def extra() -> dict[str, Any]:
         return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
@@ -906,6 +951,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             if status == 400 and "cache" in text and state["cache"] and kwargs.get("messages") is not plain:
                 state["cache"] = False  # this route refuses the marker: never send it again
                 kwargs["messages"] = plain
+                return create(made, name, **kwargs)
+            if status == 400 and "tool_choice" in text.replace(" ", "_") and kwargs.get("tool_choice") != "auto":
+                state["require"] = False  # this route refuses a required tool (Claude while it thinks): never again
+                kwargs["tool_choice"] = "auto"
                 return create(made, name, **kwargs)
             if status == 400 and "parallel" in text and state["parallel"]:
                 state["parallel"] = False  # this provider refuses it: never send it again
@@ -943,13 +992,13 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         except Exception:
             pass
 
-    def complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> Any:
+    def complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto") -> Any:
         fresh = False
         for attempt in (0, 1):
             made, name = client(fresh=fresh)
             try:
                 response = create(made, name, messages=messages, tools=tools,
-                                  tool_choice="auto", max_tokens=MAX_TOKENS, timeout=timeout)
+                                  tool_choice=choice if state["require"] else "auto", max_tokens=MAX_TOKENS, timeout=timeout)
                 message = response.choices[0].message
                 try:  # the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
                     message._talaria_usage = _usage(getattr(response, "usage", None))
@@ -972,18 +1021,20 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         if chunks is not None and callable(getattr(chunks, "close", None)):
             chunks.close()
 
-    def stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
-        """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete."""
+    def stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto"):
+        """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete.
+        `choice` "required": a tool must be called (`finish` for words)."""
         made, name = client()
+        choice = choice if state["require"] else "auto"
         try:
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice="auto",
+            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
                             max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             if status not in (401, 403):
                 raise
             made, name = client(fresh=True)
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice="auto",
+            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
                             max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
         state["chunks"] = chunks
         try:

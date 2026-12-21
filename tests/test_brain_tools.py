@@ -405,8 +405,7 @@ def test_the_rules_never_tell_the_model_to_ask_a_choice_in_plain_words():
     # « Laquelle j'ouvre ? » with no choices shown, in French to an English request (WissiW, 21/12).
     from talaria.brain import BRAIN_RULES, FINISH
     stop = next(line for line in BRAIN_RULES.replace("\\\n", "").splitlines() if line.startswith("When the task is done"))
-    assert "choice" not in stop.split("stop calling tools")[0]
-    assert "call finish with `choices`" in stop
+    assert "a choice" not in stop and "call finish with `choices`" in stop
     example = FINISH["function"]["parameters"]["properties"]["choices"]["description"]
     assert "language of the request" in example and "Which one should I open?" in example
 
@@ -419,6 +418,103 @@ def test_choices_are_cleaned_and_one_alone_is_no_choice():
     assert choices_of({"args": {"choices": [{"title": "Seul"}, {"title": "seul"}, {"detail": "sans titre"}]}}) == []
     assert [c["title"] for c in choices_of({"args": {"choices": ["Freeform", "Aperçu"]}})] == ["Freeform", "Aperçu"]
     assert choices_of({"args": {"choices": "Freeform"}}) == [] and choices_of(None) == []
+
+
+def test_a_question_with_a_numbered_list_in_plain_words_becomes_choices():
+    # GPT-5.4 mini, the default model, answers « let me pick » in plain words with no finish call (21/12, 6 runs of 6).
+    said = "Quelle app je t\u2019ouvre ?\n\n1. Freeform \u2014 l\u2019app Apple de tableau blanc\n2. **Aper\u00e7u** - annoter une image\n3. Notes"
+    complete = model(NS(content=said, tool_calls=None))
+    sent = []
+    brain = Brain(complete, stream=None)
+    brain.run({"id": "t1", "text": "Open an app to draw, let me pick"}, sent.append, lambda i: None)
+    done = sent[-1]
+    assert done["text"] == "Quelle app je t\u2019ouvre ?"
+    assert [c["title"] for c in done["choices"]] == ["Freeform", "Aper\u00e7u", "Notes"]
+    assert done["choices"][0]["detail"] == "l\u2019app Apple de tableau blanc"
+    assert "2. Aper\u00e7u" in json.dumps(brain.history, ensure_ascii=False)  # « le deuxième » is understood next
+
+
+def test_a_bare_question_is_asked_once_more_with_a_tool_required():
+    # GPT-5.4 mini also asks « Which app should I open? » with no list and no tool (21/12, 4 runs of 9).
+    asked = []
+
+    def complete(messages, tools, choice="auto"):
+        asked.append(choice)
+        if choice == "auto":
+            return NS(content="Laquelle j'ouvre ?", tool_calls=None)
+        return NS(content="", tool_calls=[call(1, "finish", {"text": "Which one should I open?", "choices": CHOICES})])
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Open an app to draw, let me pick"}, sent.append,
+                                     lambda i: None)
+    assert asked == ["auto", "required"]
+    assert sent[-1]["text"] == "Which one should I open?" and len(sent[-1]["choices"]) == 2
+
+
+def test_a_question_asked_twice_in_words_is_said_and_never_asked_a_third_time():
+    asked = []
+
+    def complete(messages, tools, choice="auto"):
+        asked.append(choice)
+        return NS(content="Tu veux que je l'envoie ?", tool_calls=None)
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Réponds à Camille"}, sent.append, lambda i: None)
+    assert asked == ["auto", "required"] and sent[-1]["text"] == "Tu veux que je l'envoie ?"
+
+
+def test_a_tool_is_required_for_the_answer_asked_again_only():
+    asked = []
+    replies = iter([NS(content="Laquelle j'ouvre ?", tool_calls=None),
+                    NS(content="", tool_calls=[call(1, "open_app", {"name": "Freeform"})]),
+                    NS(content="Freeform est ouvert.", tool_calls=None)])
+
+    def complete(messages, tools, choice="auto"):
+        asked.append(choice)
+        return next(replies)
+    Brain(complete, stream=None).run({"id": "t1", "text": "Dessine"}, lambda m: None,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}}]})
+    assert asked == ["auto", "required", "auto"]
+
+
+def test_talaria_own_question_is_not_asked_again():
+    asked = []
+
+    def complete(messages, tools, choice="auto"):
+        asked.append(choice)
+        return NS(content="", tool_calls=None)  # nothing said: Talaria's « Tu peux me le redire autrement ? »
+    Brain(complete, stream=None).run({"id": "t1", "text": "Fais"}, lambda m: None, lambda i: None)
+    assert "required" not in asked
+
+
+def test_a_route_that_refuses_a_required_tool_is_asked_freely_from_then_on():
+    from talaria.brain import hermes_complete
+
+    class Refusal(Exception):
+        status_code = 400
+
+    sent = []
+
+    class Completions:
+        def create(self, **kwargs):
+            sent.append(kwargs.get("tool_choice"))
+            if kwargs.get("tool_choice") == "required":
+                raise Refusal("tool_choice 'any' is not compatible with thinking")
+            return NS(choices=[NS(message=NS(content="ok", tool_calls=None))], usage=None)
+
+    made = NS(chat=NS(completions=Completions()), models=NS(list=lambda: []))
+    complete = hermes_complete("anthropic/claude-sonnet-5.5", resolve=lambda *a, **k: (made, "m"))
+    tools = [{"type": "function", "function": {"name": "finish"}}]
+    complete([{"role": "user", "content": "x"}], tools)
+    complete([{"role": "user", "content": "x"}], tools, "required")
+    complete([{"role": "user", "content": "x"}], tools, "required")
+    assert sent == ["auto", "required", "auto", "auto"]  # refused once, then never asked again
+
+
+def test_a_numbered_list_that_asks_nothing_stays_words():
+    from talaria.brain import choices_in_text
+    steps = "Voici comment faire :\n1. Ouvre R\u00e9glages\n2. Va dans Son"
+    assert choices_in_text(steps) == (steps, [])
+    assert choices_in_text("Lequel ?\n1. Seul") == ("Lequel ?\n1. Seul", [])
+    assert choices_in_text("Lequel ?\n2. Un\n3. Deux")[1] == []  # a list that does not start at 1
 
 
 def test_a_plain_answer_has_no_choices():

@@ -215,6 +215,33 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 4)
         check("La capsule se replie après lecture", DispatchQueue.main.sync { Activity.shared.shownTurn } == 0, "")
         History.enabled = false
+        // The capsule rests as the sphere when there is nothing to read (0.16.0).
+        set { $0.begin(); $0.phase = .live }
+        check("Au repos, la capsule est la sphère", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.heard("Ouvre Notes") }
+        check("Des mots ouvrent la capsule", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.working("t"); $0.add("action", "J'ouvre Notes") }
+        check("Une tâche tourne", DispatchQueue.main.sync { Activity.shared.busy && !Activity.shared.restsAsSphere }, "")
+        set { $0.worked("t"); $0.action = ""; $0.says("Notes est ouvert.") }
+        Thread.sleep(forTimeInterval: 2.5)  // the turn closes after 2 s of calm
+        check("La phrase de fin se lit encore", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        Thread.sleep(forTimeInterval: 4.2)  // « Notes est ouvert. »: 4 s to read
+        check("Puis la capsule redevient la sphère", DispatchQueue.main.sync { Activity.shared.restsAsSphere && !Activity.shared.busy }, "")
+        set { $0.micOn = false }
+        check("Micro coupé : la capsule reste ouverte", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.micOn = true; $0.countdown = ("J'envoie", 2, 3) }
+        check("Une confirmation ouvre la capsule", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.countdown = nil; $0.failed = true; $0.status = "Connexion perdue." }
+        check("Une erreur ouvre la capsule", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
+        set { $0.begin(); $0.phase = .live; $0.status = L("Reconnexion…") }
+        check("« Reconnexion… » ouvre la capsule", DispatchQueue.main.sync { Activity.shared.words.text } == L("Reconnexion…"), "")
+        set { $0.status = L("À l'écoute"); $0.problem = "Quota Hermes du jour épuisé." }
+        Thread.sleep(forTimeInterval: 2.5)
+        check("Une erreur du cerveau reste affichée",
+              DispatchQueue.main.sync { Activity.shared.words.text == "Quota Hermes du jour épuisé." && !Activity.shared.restsAsSphere }, "")
+        set { $0.asked("Ouvre Notes") }
+        check("La demande suivante l'efface", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
+        set { $0.begin(); $0.phase = .idle }
     }
 
     /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,

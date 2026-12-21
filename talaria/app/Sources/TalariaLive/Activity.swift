@@ -32,6 +32,8 @@ final class Activity: ObservableObject {
     @Published var guided = false
     @Published var paused = false
     @Published var failed = false
+    /// An error said during the session (the brain refused, Hermes quota): shown until the next request.
+    @Published var problem = ""
     @Published var countdown: (text: String, left: Int, total: Int)?
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
@@ -98,6 +100,12 @@ final class Activity: ObservableObject {
         return micOn ? .listening : .muted
     }
 
+    /// A request is being worked on: the stop button stops it, not the session.
+    var busy: Bool { workTurn != 0 || !action.isEmpty }
+
+    /// The session listens and there is nothing to read: the capsule is the sphere alone.
+    var restsAsSphere: Bool { phase == .live && words.text.isEmpty && choices.isEmpty && countdown == nil && !failed }
+
     static func main(_ work: @escaping (Activity) -> Void) {
         if Thread.isMainThread { work(shared) } else { DispatchQueue.main.async { work(shared) } }
     }
@@ -107,7 +115,7 @@ final class Activity: ObservableObject {
     func begin() {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
-        countdown = nil; failed = false; paused = false; speaking = false
+        countdown = nil; failed = false; paused = false; speaking = false; problem = ""
         items = []
         dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
@@ -240,7 +248,7 @@ final class Activity: ObservableObject {
         currentTurn = counter
         turn += 1
         pendingClear = false
-        you = ""; said = ""
+        you = ""; said = ""; problem = ""
     }
 
     func says(_ text: String) {
@@ -326,6 +334,8 @@ final class Activity: ObservableObject {
     var words: (text: String, yours: Bool, reply: Bool) {
         if let countdown { return (countdown.text, false, false) }
         if failed || paused || phase != .live { return (status, false, false) }
+        if status == L("Reconnexion…") { return (status, false, false) }  // the voice dropped: say so, never a mute sphere
+        if !problem.isEmpty { return (problem, false, false) }
         if !note.isEmpty { return (note, false, false) }
         if !action.isEmpty { return (action, false, false) }
         if !choices.isEmpty { return (question, false, false) }

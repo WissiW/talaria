@@ -11,5 +11,9 @@ FR=(-language fr)
 "$APP" --selftest --routing "${FR[@]}"
 "$APP" --selftest --turns "${FR[@]}"
 "$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py" "${FR[@]}"
-"$APP" --selftest --capsule "${FR[@]}"
-"$APP" --selftest --mark "$(mktemp -d)" "${FR[@]}"
+# The capsule's sphere and Talaria's cursor are drawn with Metal: on a Mac with no GPU (GitHub's Intel ones), their
+# pictures are left to a real Mac.
+if [ -z "${TALARIA_NO_GPU:-}" ]; then
+  "$APP" --selftest --capsule "${FR[@]}"
+  "$APP" --selftest --mark "$(mktemp -d)" "${FR[@]}"
+fi

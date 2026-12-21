@@ -2,7 +2,7 @@
   "name": "talaria",
   "label": "Talaria",
   "description": "Links the Talaria page in Hermes to the Talaria Live app on this Mac",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "icon": "Mic",
   "tab": {"hidden": true},
   "api": "plugin_api.py"

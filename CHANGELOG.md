@@ -2,7 +2,7 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## Unreleased
+## 0.15.2 — 2026-12-21
 
 - Windows and Linux: apps open faster. The list of installed apps is read once and kept, and waiting for an app's
   window no longer takes a screenshot each time (#9, WissiW).

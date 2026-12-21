@@ -145,11 +145,11 @@ def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
     source = folder / f"{which}.json"
     mark = folder / f"{which}.journal"
     try:
-        session = json.loads(source.read_text())
+        session = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"ok": False, "error": "not_found"}
     try:
-        done = json.loads(mark.read_text())
+        done = json.loads(mark.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         done = {}
     written = int(done.get("turns") or 0)
@@ -173,7 +173,7 @@ def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
                 writer.append(session_id, "assistant", answer, at)
             written = turn["turn"]
             tmp = mark.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"session_id": session_id, "turns": written}))
+            tmp.write_text(json.dumps({"session_id": session_id, "turns": written}), encoding="utf-8")
             os.chmod(tmp, 0o600)
             tmp.replace(mark)
     finally:

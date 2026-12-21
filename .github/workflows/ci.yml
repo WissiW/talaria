@@ -27,6 +27,13 @@ jobs:
       - run: node --check --input-type=module < talaria/desktop/plugin.js
         shell: bash
 
+  mac:
+    # Talaria Live on a fresh Mac: the build users run, then its offline self-tests (stand-in brain, nothing installed).
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/check_mac.sh
+
   companion:
     # The Windows and Linux app: its logic (Node), then the real install (Electron downloaded, checksum checked)
     # and a self-test of the app itself, with a stand-in brain.

@@ -67,16 +67,18 @@ cat > "$APP/Contents/Resources/fr.lproj/InfoPlist.strings" <<'STRINGS'
 "NSLocalNetworkUsageDescription" = "Talaria Live établit sa connexion vocale (WebRTC) depuis ton Mac.";
 STRINGS
 
-# macOS ties the permissions to the signature. With the local certificate they survive updates; without it
-# (ad-hoc signature) they are tied to this exact build and must be granted again after each one.
+# macOS ties the permissions to the signature. The default, ad-hoc, ties them to this exact build: they are granted
+# again after each update, and no other program can pass itself off as Talaria to inherit them. A certificate named
+# below, made by hand on a developer's Mac, keeps them across builds; it is never made for users, because anything
+# running as the user could sign itself with it and inherit Screen Recording and Accessibility.
 IDENTITY="Talaria Live Local Signing"
 if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force --sign "$IDENTITY" "$APP"; then
   say "→ Signée avec le certificat local : les autorisations macOS sont conservées d'une version à l'autre." \
       "→ Signed with the local certificate: macOS permissions are kept from one version to the next."
 else
   codesign --force --sign - "$APP"
-  say "⚠ Signature provisoire : macOS redemandera les autorisations à chaque mise à jour." \
-      "⚠ Ad-hoc signature: macOS will ask for the permissions again after each update." >&2
+  say "→ Signée pour ce Mac : après une mise à jour, macOS redemande les autorisations (aucun autre programme ne peut s'en servir)." \
+      "→ Signed for this Mac: after an update, macOS asks for the permissions again (no other program can use them)."
 fi
 
 # Tell the app where Hermes is (only if the user has not set it already).

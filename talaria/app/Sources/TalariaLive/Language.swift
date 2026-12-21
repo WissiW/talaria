@@ -141,6 +141,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Turn the mic on", "Encender el micrófono", "Mikrofon einschalten"),
     "Arrêter Talaria (⌃Espace)":
         ("Stop Talaria (⌃Space)", "Detener Talaria (⌃Espacio)", "Talaria beenden (⌃Leertaste)"),
+    "Arrêter la tâche (Échap)":
+        ("Stop the task (Esc)", "Detener la tarea (Esc)", "Aufgabe stoppen (Esc)"),
     "Micro indisponible : %@":
         ("Mic unavailable: %@", "Micrófono no disponible: %@", "Mikrofon nicht verfügbar: %@"),
     "aucun micro trouvé":

@@ -334,10 +334,15 @@ final class SessionController {
             guard let self else { return }
             if self.useGPT { self.typed(text) } else { self.live.sendText(text) }
         }
-        pill.onStop = { [weak self] in self?.stop(reason: L("Arrêté.")) }
+        pill.onStop = { [weak self] in self?.pressStop() }
         pill.onToggleMic = { [weak self] in self?.toggleMic() }
         pill.onCancel = { [weak self] in self?.monitor.onEscape?() }
         pill.onChoose = { [weak self] number in self?.choose(number) }
+    }
+
+    /// The capsule's stop button: a running task first, as Esc does; the session once nothing runs, as ⌃Espace does.
+    func pressStop() {
+        if Activity.shared.busy { monitor.onEscape?() } else { stop(reason: L("Arrêté.")) }
     }
 
     func toggleMic() {
@@ -968,6 +973,7 @@ final class SessionController {
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
+    func testPressStop() { pressStop() }
     func testEnd() {
         stopRequested = true
         brain.stop()

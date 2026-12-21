@@ -287,7 +287,8 @@ struct PillView: View {
                                 help: activity.micOn ? L("Couper le micro") : L("Rouvrir le micro"), on: !activity.micOn, action: toggleMic)
                         .transition(.opacity)
                 }
-                RoundButton(symbol: "stop.fill", help: L("Arrêter Talaria (⌃Espace)"), on: true, action: stop)
+                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : L("Arrêter Talaria (⌃Espace)"),
+                            on: true, action: stop)
             }
             .padding(.trailing, 6)
         }

@@ -1340,6 +1340,24 @@ enum SelfTest {
         check("Délégation avant la fin des mots : le choix est nommé quand même",
               s23?.contains("La deuxième (2. Mont Saint-Michel de Brasparts)") == true && gone23, s23 ?? "rien dit")
 
+
+        // 24. The stop button during a task: the task stops, the session goes on; with nothing running, it ends.
+        before = session.testActions.count
+        session.testHear("Cherche le long rapport du stop")
+        pause(0.9)
+        session.testDelegate("d24")
+        pause(0.8)
+        let wasBusy = DispatchQueue.main.sync { Activity.shared.busy }
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(2.5)
+        let done24 = Array(session.testActions.dropFirst(before))
+        check("Le stop arrête la tâche, pas la séance",
+              wasBusy && session.phase == .live && !DispatchQueue.main.sync { Activity.shared.busy } && done24 == ["click «A»"],
+              "occupée avant : \(wasBusy), \(session.phase), \(done24.joined(separator: ", "))")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
         session.testEnd()
         report["session"] = timings
     }

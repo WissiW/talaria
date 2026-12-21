@@ -308,6 +308,9 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
     if not load_computer_use():
         out(json.dumps({"ok": False, "error": "L'outil computer_use de Hermes manque : hermes computer-use install"}, ensure_ascii=False))
         return 1
+    from .driver import answer_desktop_approvals  # noqa: PLC0415
+
+    answer_desktop_approvals()
     driver = Driver(lambda a: dispatch("computer_use", a), Policy.from_settings(setting), approvals=approvals_mode())
     started = time.monotonic()
     first = driver.look()

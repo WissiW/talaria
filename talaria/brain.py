@@ -904,12 +904,13 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
     if drive and driver is None and dispatch:
-        from .driver import Driver, load_computer_use  # noqa: PLC0415 - Windows, Linux: the brain acts itself
+        from .driver import Driver, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
         from .safety import Policy  # noqa: PLC0415
 
         if not load_computer_use():
             send({"type": "fatal", "error": "L'outil computer_use de Hermes manque : lance « hermes computer-use install »."})
             return 1
+        answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
     send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting),

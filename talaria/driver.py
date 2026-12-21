@@ -12,6 +12,7 @@ deletion or publication waits a few seconds so the user can cancel (unless Herme
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shutil
@@ -332,6 +333,54 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
     return {"ok": False, "error": "Ouverture d'application non prise en charge ici."}
 
 
+# Windows and Linux shell layers that can sit in front without being what the user looks at (Click to Do, the start
+# menu, search, the touch keyboard): never "the window in front".
+SHELL_OVERLAYS = frozenset({"clicktodo", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "searchapp",
+                            "textinputhost", "lockapp", "widgets", "shellhost", "windowsinternal.composableshell"})
+
+
+def is_overlay(app: str, title: str = "") -> bool:
+    name = re.sub(r"\.exe$", "", (app or "").strip().lower())
+    if name in SHELL_OVERLAYS:
+        return True
+    return name == "explorer" and (title or "").strip().lower() in ("", "program manager")  # the desktop itself
+
+
+def front_window_app(call: Callable[[dict[str, Any]], Any]) -> str:
+    """The app of the frontmost real window (frontmost first, as computer_use lists them), shell layers skipped."""
+    try:
+        raw = call({"action": "list_windows"})
+        data = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, TypeError):
+        return ""
+    windows = data.get("windows") if isinstance(data, dict) else data
+    for w in windows if isinstance(windows, list) else []:
+        if not isinstance(w, dict) or w.get("off_screen"):
+            continue
+        app = str(w.get("app_name") or w.get("app") or "")
+        if app and not is_overlay(app, str(w.get("title") or "")):
+            return app
+    return ""
+
+
+def answer_desktop_approvals() -> bool:
+    """Talaria answers Hermes's desktop prompts itself, as on the Mac where it drives with its own hands.
+
+    Started from Hermes, this process inherits its interactive mode, so Hermes asks for each click or keystroke on
+    stdin, which is Talaria's own channel to the app: nobody sees the question and the action waits forever. Starting a
+    Talaria session is the consent to drive the desktop for that session; a send, payment, deletion or publication still
+    gets Talaria's countdown, and Hermes's hard blocks and deny rules still apply before any prompt."""
+    os.environ["HERMES_INTERACTIVE"] = "1"
+    for name in ("HERMES_EXEC_ASK", "HERMES_GATEWAY_SESSION"):
+        os.environ.pop(name, None)
+    try:
+        from tools.computer_use.tool import set_approval_callback  # noqa: PLC0415 - Hermes core, present at run time
+    except ImportError:
+        return False
+    set_approval_callback(lambda command, description, **kw: "session" if kw.get("allow_session", True) else "once")
+    return True
+
+
 def load_computer_use() -> bool:
     """Outside a conversation Hermes has not loaded its tools: asking for the definition loads computer_use."""
     try:
@@ -405,6 +454,11 @@ class Driver:
         try:
             raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
             self.screen = parse_capture(raw)
+            if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
+                # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
+                if (behind := front_window_app(self.call)) and behind != self.screen.app:
+                    raw = self.call({"action": "capture", "mode": mode, "app": behind})
+                    self.screen = parse_capture(raw)
             if not self.screen.controls and not self.screen.image:
                 text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
                 note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."

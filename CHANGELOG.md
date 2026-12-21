@@ -6,6 +6,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Windows and Linux: apps open faster. The list of installed apps is read once and kept, and waiting for an app's
   window no longer takes a screenshot each time (#9, WissiW).
+- Choices show up with every model: one rule told the model to stop and ask in words when the user must pick, so
+  a smaller model (GPT-5.4 mini) asked « Laquelle j'ouvre ? » with no choices on screen, in French to an English
+  request. The rules now always send a choice through the numbered list, in the language of the request (WissiW).
 
 ## 0.15.1 — 2026-12-21
 

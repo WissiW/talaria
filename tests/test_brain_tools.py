@@ -400,6 +400,17 @@ def test_choices_after_actions_come_with_the_closing_question():
     assert sent[-1]["type"] == "done" and len(sent[-1]["choices"]) == 2
 
 
+def test_the_rules_never_tell_the_model_to_ask_a_choice_in_plain_words():
+    # A smaller model (GPT-5.4 mini) followed « needs the user (… a choice …): stop calling tools » and asked
+    # « Laquelle j'ouvre ? » with no choices shown, in French to an English request (WissiW, 21/12).
+    from talaria.brain import BRAIN_RULES, FINISH
+    stop = next(line for line in BRAIN_RULES.replace("\\\n", "").splitlines() if line.startswith("When the task is done"))
+    assert "choice" not in stop.split("stop calling tools")[0]
+    assert "call finish with `choices`" in stop
+    example = FINISH["function"]["parameters"]["properties"]["choices"]["description"]
+    assert "language of the request" in example and "Which one should I open?" in example
+
+
 def test_choices_are_cleaned_and_one_alone_is_no_choice():
     from talaria.brain import choices_of
     many = [{"title": f"  App   {i} ", "detail": "x" * 200, "app": "Freeform"} for i in range(9)]

@@ -119,8 +119,9 @@ what you do; a question (« quelle heure est-il ? ») gets its answer in your cl
 anything else, go on.
 - « Sors d'ici », « ferme ça »: close the page or panel in front (its close or back button, or Escape), never Talaria.
 - An action that changed nothing is not repeated: try one other way, else say what blocks.
-When the task is done, impossible, or needs the user (a password, a choice, a confirmation), stop calling tools \
-and say so in one sentence.
+When the task is done, impossible, or needs the user (a password, a confirmation), stop calling tools \
+and say so in one sentence. To let the user pick between several things, call finish with `choices` \
+(above), never a plain question.
 The request can reach you before the voice has decided it is one: if it is not something to do on the Mac (a \
 greeting, small talk, a general question), call no tool and answer in one short sentence.
 If the user takes over the mouse or keyboard during your actions, the rest is not run: plan again from the new \
@@ -185,7 +186,7 @@ FINISH = {"type": "function", "function": {
         "choices": {"type": "array", "maxItems": MAX_CHOICES, "description":
                     "Only when several real candidates fit the request (two places with that name, apps that can do "
                     "it, search results) and you cannot tell which the user means: 2 to 6 of them, best first. "
-                    "Then `text` is the short question only, in plain spoken words (« Laquelle j'ouvre ? »), never the list read aloud.",
+                    "Then `text` is the short question only, in plain spoken words and in the language of the request (« Which one should I open? », « Laquelle j'ouvre ? »), never the list read aloud.",
                     "items": {"type": "object", "properties": {
                         "title": {"type": "string", "description": "Its name, a few words"},
                         "detail": {"type": "string", "description": "One short line that tells it apart (where, what for)"},

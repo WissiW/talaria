@@ -185,11 +185,11 @@ FINISH = {"type": "function", "function": {
         "choices": {"type": "array", "maxItems": MAX_CHOICES, "description":
                     "Only when several real candidates fit the request (two places with that name, apps that can do "
                     "it, search results) and you cannot tell which the user means: 2 to 6 of them, best first. "
-                    "Then `text` is the short question only, never the list read aloud.",
+                    "Then `text` is the short question only, in plain spoken words (« Laquelle j'ouvre ? »), never the list read aloud.",
                     "items": {"type": "object", "properties": {
                         "title": {"type": "string", "description": "Its name, a few words"},
                         "detail": {"type": "string", "description": "One short line that tells it apart (where, what for)"},
-                        "app": {"type": "string", "description": "When the choice is an app: its name, for its icon"}},
+                        "app": {"type": "string", "description": "When the choice is an app: its exact name (« Freeform »), so its icon shows"}},
                         "required": ["title"]}}},
         "required": ["text"]}}}
 

@@ -22,10 +22,19 @@ enum Choices {
             var icon: CGImage?
             if let app = item["app"] as? String, !app.isEmpty, let found = AppFinder.find(app).0 {
                 icon = bitmap(NSWorkspace.shared.icon(forFile: found.url.path))
+            } else if let found = installedApp(named: title) {  // the brain often leaves `app` out: « Freeform » is the app
+                icon = bitmap(NSWorkspace.shared.icon(forFile: found.path))
             }
             out.append(Choice(id: out.count + 1, title: title, detail: detail, icon: icon))
         }
         return out.count >= 2 ? out : []
+    }
+
+    /// An installed app whose name is exactly this title, nothing looser: « Le Mont-Saint-Michel » is no app.
+    private static func installedApp(named title: String) -> URL? {
+        let wanted = Snapper.normalize(title)
+        guard !wanted.isEmpty else { return nil }
+        return AppFinder.installed().first { Snapper.normalize($0.0) == wanted }?.1
     }
 
     /// The app's icon as one plain picture (the system's has many sizes, which a captured image of the capsule draws faded).

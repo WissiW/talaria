@@ -4,7 +4,7 @@ const assert = require('node:assert')
 const { Session } = require('../lib/session')
 const { describe: say, useLanguage, isAcknowledgement, tidy } = require('../lib/words')
 
-function rig () {
+function rig (options = {}) {
   let now = 1000
   const timers = []
   const sent = []
@@ -27,7 +27,8 @@ function rig () {
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
     history: { save: s => saved.push(s) },
     clock: () => now,
-    later: (fn, ms) => timers.push([now + ms, fn])
+    later: (fn, ms) => timers.push([now + ms, fn]),
+    folds: options.folds !== false
   })
   const tick = ms => {
     now += ms
@@ -499,4 +500,80 @@ test('gemini.js: closing while getUserMedia is pending stops every late track an
   pending.shift().reject(new Error('NotAllowedError'))
   await new Promise(r => setImmediate(r))
   assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
+})
+
+// ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──
+
+/** A request the brain is still working on. */
+function working (r, words) {
+  r.session.onUserText(words)
+  r.session.onDelegation('del-w')
+  r.tick(700)
+  return r.sent.filter(m => m.type === 'task').pop()
+}
+
+test('the capsule becomes the sphere once the last words have been read', () => {
+  const r = rig()
+  live(r)
+  assert.equal(r.session.snapshot().form, 'sphere', 'nothing said yet')
+  r.session.add('talaria', 'Notes est ouvert.', r.session.turn)   // 17 characters: 4 s
+  assert.equal(r.session.snapshot().form, 'open')
+  r.tick(3900); assert.equal(r.session.snapshot().form, 'open')
+  const changes = r.ui.changes
+  r.tick(200); assert.equal(r.session.snapshot().form, 'sphere')
+  assert.ok(r.ui.changes > changes, 'the capsule is told it folded')
+})
+
+test('a long answer stays 12 s at most', () => {
+  const r = rig(); live(r)
+  r.session.add('talaria', 'x'.repeat(400), r.session.turn)
+  r.tick(11900); assert.equal(r.session.snapshot().form, 'open')
+  r.tick(200); assert.equal(r.session.snapshot().form, 'sphere')
+})
+
+test('a running task, a countdown or choices keep the capsule open', () => {
+  const r = rig(); live(r)
+  r.session.active = 'task-1'
+  r.tick(20000); assert.equal(r.session.snapshot().form, 'open')
+  assert.equal(r.session.snapshot().busy, true)
+  r.session.active = null
+  asked(r)   // ends with choices on screen
+  r.tick(20000); assert.equal(r.session.snapshot().form, 'open', 'choices')
+  r.session.dropChoices(); r.session.changed()
+  assert.equal(r.session.snapshot().form, 'open', 'the reading time starts again once the choices are gone')
+  r.tick(13000); assert.equal(r.session.snapshot().form, 'sphere')
+})
+
+test('an error from the brain stays until the next request', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Cherche le quota du jour')
+  r.session.onBrain({ type: 'error', id: task.id, error: 'Quota Hermes du jour épuisé.' })
+  assert.match(r.session.problem, /Quota Hermes/)
+  r.tick(13000); assert.equal(r.session.snapshot().form, 'open')
+  r.session.onUserText('Ouvre Notes')
+  assert.equal(r.session.problem, '')
+})
+
+test('on Linux the capsule never folds', () => {
+  const r = rig({ folds: false }); live(r)
+  r.tick(20000); assert.equal(r.session.snapshot().form, 'open')
+})
+
+test('stop during a task cancels the task and keeps the session', () => {
+  const r = rig(); live(r)
+  r.session.active = 'task-1'
+  r.session.pressStop()
+  assert.equal(r.session.phase, 'live')
+  assert.ok(r.sent.some(m => m.type === 'cancel' && m.id === 'task-1'))
+  r.session.pressStop()
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('an error that ends the session stays until closed', () => {
+  const r = rig(); live(r)
+  r.session.fail('Connexion perdue.')
+  r.tick(10000)
+  assert.equal(r.ui.shown, true); assert.equal(r.session.snapshot().mode, 'error')
+  r.session.pressStop()
+  assert.equal(r.ui.shown, false); assert.equal(r.session.snapshot().mode, 'idle')
 })

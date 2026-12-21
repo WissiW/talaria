@@ -182,7 +182,7 @@ function start () {
   ipcMain.on('voice:reconnecting', (event, on) => session.onVoiceReconnecting(on === true))
   ipcMain.on('ui:ask', (event, text) => { log(`DEMANDE écrite : « ${String(text).slice(0, 200)} »`); session.ask(String(text || '')) })
   ipcMain.on('ui:mic', () => session.toggleMic())
-  ipcMain.on('ui:stop', () => session.stop())
+  ipcMain.on('ui:stop', () => session.pressStop())  // the task first, then the session; closes an error
   ipcMain.on('ui:cancel', () => session.cancelCurrent())
   ipcMain.on('ui:choice', (event, number) => { log(`CHOIX cliqué : ${Number(number)}`); session.takeChoice(Number(number)) })
   ipcMain.on('ui:keyboard', (event, on) => {

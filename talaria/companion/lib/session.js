@@ -9,9 +9,14 @@ const SETTLE_MS = 600        // the words trail the voice: they count as said af
 const DELEGATION_WAIT_MS = 4000
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
 const MAX_ITEMS = 400
+// The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
+// the reading time of the Mac app (closeTurn).
+const READ_CHARS_PER_S = 14
+const READ_MIN_S = 4
+const READ_MAX_S = 12
 
 class Session {
-  constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '' }) {
+  constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '', folds = process.platform !== 'linux' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
     this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
                              //   speak(text, delegation), note(text, delegation), mute(bool) }
@@ -21,6 +26,7 @@ class Session {
     this.clock = clock
     this.later = later
     this.version = version
+    this.folds = folds       // the capsule folds into the sphere; not on Linux, where its hover cannot be relied on
     this.phase = 'idle'      // idle | connecting | live
     this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
     this.status = ''
@@ -52,6 +58,10 @@ class Session {
     this.calls = {}          // Gemini tool call id → its name: each one gets its answer when the brain is done
     this.choices = []        // the brain asked which one: its choices, shown numbered until the user answers
     this.question = ''
+    this.problem = ''        // the brain could not do the request: kept in view until the next one
+    this.shownAt = 0         // when the last words shown changed, or what held the capsule open went away
+    this.foldSeen = ''
+    this.foldWatch = null
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -70,6 +80,7 @@ class Session {
     this.utterance = ''
     this.choices = []
     this.question = ''
+    this.problem = ''
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
@@ -142,8 +153,7 @@ class Session {
     this.keep(!wasQuiet)
     this.quiet = false
     if (reason) {
-      this.changed()
-      this.later(() => { if (this.phase === 'idle') { this.mode = 'idle'; this.status = ''; this.ui.hide(); this.changed() } }, 4000)
+      this.changed()  // the error stays, with its cross, until it is closed or a new session starts
     } else {
       this.ui.hide()
       this.changed()
@@ -151,6 +161,22 @@ class Session {
   }
 
   fail (message) { this.stop(message) }
+
+  /** The capsule's stop button: an error that ended the session is closed; a running task is stopped, as Esc does;
+   * otherwise the session ends, as the shortcut does. */
+  pressStop () {
+    if (this.phase === 'idle') {
+      if (this.mode !== 'error') return
+      this.mode = 'idle'
+      this.status = ''
+      this.ui.hide()
+      this.changed()
+    } else if (this.active) {
+      this.cancelCurrent()
+    } else {
+      this.stop()
+    }
+  }
 
   keep (journal) {
     if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
@@ -176,6 +202,7 @@ class Session {
     const item = { id: this.nextItem++, turn, kind, text: String(text || ''), ok, at: this.clock() }
     this.items.push(item)
     if (this.items.length > MAX_ITEMS) this.items.splice(0, this.items.length - MAX_ITEMS)
+    this.watchFold()
     return item
   }
 
@@ -228,7 +255,7 @@ class Session {
     this.utterance = ''
     if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
     if (this.active) this.cancelTask(this.active)
-    if (!this.last('you', this.turn)) { this.turn += 1; this.add('you', words) }
+    if (!this.last('you', this.turn)) { this.turn += 1; this.problem = ''; this.add('you', words) }
     this.calls[id] = name
     this.voiceFor[id] = id
     this.sendTask(id, this.answering(words).text)
@@ -240,6 +267,7 @@ class Session {
     if (this.utterance && now - this.lastWords > 2500) this.utterance = ''  // small talk the voice answered itself
     if (!this.utterance.trim()) {
       this.turn += 1
+      this.problem = ''
       this.add('you', '')
     }
     this.utterance += delta
@@ -313,6 +341,7 @@ class Session {
     this.active = id
     if (typed) {
       this.turn += 1
+      this.problem = ''
       this.add('you', text)
     }
     this.taskTurn[id] = this.turn
@@ -501,6 +530,7 @@ class Session {
       case 'done':
       case 'error':
         if (id !== this.active) break
+        if (kind === 'error') this.problem = L('failed', String(message.error || 'erreur'))  // stays until the next request
         this.finish(id, kind === 'done' ? String(message.text || L('done')) : L('failed', String(message.error || 'erreur')),
           { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
@@ -597,6 +627,7 @@ class Session {
       running: true, mode: this.mode, phase: this.phase, status: this.status, mic: this.mic, guided: false,
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
+      form: this.form(), busy: Boolean(this.active),
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
@@ -604,7 +635,33 @@ class Session {
     }
   }
 
-  changed () { this.ui.changed() }
+  /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
+  form () {
+    if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic) return 'open'
+    if (!this.items.length) return 'sphere'
+    return this.clock() - this.shownAt >= this.readMs() ? 'sphere' : 'open'
+  }
+
+  readMs () {
+    const last = this.items[this.items.length - 1]
+    const length = last ? last.text.length : 0
+    return Math.min(READ_MAX_S, Math.max(READ_MIN_S, length / READ_CHARS_PER_S)) * 1000
+  }
+
+  /** The reading time starts again whenever the last words change (a new item, or words still coming), and when a
+   * task, a confirmation or choices that held the capsule open go away, as whenQuiet does on the Mac. */
+  watchFold () {
+    const last = this.items[this.items.length - 1]
+    const held = Boolean(this.active || this.countdown || this.choices.length)
+    const seen = `${last ? last.id : 0}:${last ? last.text.length : 0}:${held}`
+    if (seen === this.foldSeen) return
+    this.foldSeen = seen
+    this.shownAt = this.clock()
+    const watch = this.foldWatch = {}
+    this.later(() => { if (this.foldWatch === watch && this.form() === 'sphere') this.ui.changed() }, this.readMs() + 20)
+  }
+
+  changed () { this.watchFold(); this.ui.changed() }
 }
 
 module.exports = { Session, SETTLE_MS }

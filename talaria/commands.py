@@ -346,7 +346,7 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
     from .driver import load_computer_use  # noqa: PLC0415
 
     if not load_computer_use():
-        out(json.dumps({"ok": False, "error": "L'outil computer_use de Hermes manque : hermes computer-use install"}, ensure_ascii=False))
+        out(json.dumps({"ok": False, "error": brain.spoken("no_driver")}, ensure_ascii=False))
         return 1
     from .driver import answer_desktop_approvals  # noqa: PLC0415
 

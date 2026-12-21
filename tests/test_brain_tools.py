@@ -331,3 +331,41 @@ def test_what_talaria_says_itself_is_in_the_users_language(monkeypatch):
     assert spoken("stuck_on", what="Senden").startswith("Ich hänge bei „Senden“")
     monkeypatch.setenv("TALARIA_LANG", "it")
     assert spoken("nothing") == SPOKEN["nothing"]["en"]
+
+
+def test_a_sentence_said_in_pieces_reaches_the_model_whole_and_only_once():
+    """« …et regarder » … « si j'ai des » … « nouveaux commentaires »: each piece came while the brain worked."""
+    brain = None
+
+    def complete(messages, tools):
+        complete.seen.append(messages)
+        if len(complete.seen) == 1:
+            return NS(content="", tool_calls=[call(1, "open_app", {"name": "Aside"})])
+        if len(complete.seen) == 2:   # the end of the sentence comes while the model thinks
+            brain.more["t1"] = "nouveaux commentaires"
+            return NS(content="Tu veux que je regarde quoi ?", tool_calls=[])
+        return NS(content="Tu n'as pas de nouveaux commentaires.", tool_calls=[])
+    complete.seen = []
+    brain = Brain(complete, stream=None)
+    sent = []
+
+    def receive(task_id):
+        brain.more["t1"] = "si j'ai des"
+        return {"results": [{"call_id": "c1", "result": {"ok": True}}], "elements": ""}
+    brain.run({"id": "t1", "text": "Ouvre Aside et regarde"}, sent.append, receive)
+    last = complete.seen[-1][-1]["content"]
+    notes = [p["text"] for p in last if p.get("type") == "text" and "continué sa phrase" in p["text"]]
+    assert len(notes) == 1 and "si j'ai des nouveaux commentaires" in notes[0]
+    assert [m for m in sent if m["type"] == "done"][-1]["text"] == "Tu n'as pas de nouveaux commentaires."
+
+
+def test_the_quota_line_speaks_the_users_language():
+    import datetime as dt
+    from talaria import live_rtc
+    now = dt.datetime(2026, 12, 21, 9, 0).astimezone()
+    reset = int(dt.datetime(2026, 12, 22, 10, 50).astimezone().timestamp() * 1000)
+    window = NS(gauges=[NS(id="day", used_bp=10000, resets_at_ms=reset)])
+    assert live_rtc.quota_message(window, now, "fr") == "Quota Hermes du jour épuisé : reprise demain à 10 h 50."
+    assert live_rtc.quota_message(window, now, "en") == "Hermes daily quota used up: back tomorrow at 10:50."
+    assert live_rtc.quota_message(window, now, "de") == "Hermes-Tageskontingent aufgebraucht: wieder verfügbar morgen um 10:50."
+    assert live_rtc.quota_message(NS(gauges=[]), now, "es").startswith("Cuota de Hermes agotada")

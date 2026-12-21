@@ -1056,7 +1056,7 @@ enum SelfTest {
         let s8 = waitFor("d8", 2)
         pause(2.5)
         let done7 = Array(session.testActions.dropFirst(before))
-        check("« Stop » arrête la tâche en cours", done7 == ["click «A»"] && s8 == "D'accord, j'arrête.",
+        check("« Stop » arrête la tâche en cours", done7 == ["click «A»"] && s8 == L("D'accord, j'arrête."),
               "\(done7.joined(separator: ", ")) ; voix : « \(s8 ?? "rien") »")
         pause(4.5)
 
@@ -1183,7 +1183,7 @@ enum SelfTest {
         pause(0.8)
         session.testDelegate("d17")
         let s17 = waitFor("d17", 4)
-        check("« Top ! » ne déclenche rien", session.testActions.count == before && s17 == "D'accord.", s17 ?? "rien dit")
+        check("« Top ! » ne déclenche rien", session.testActions.count == before && s17 == L("D'accord."), s17 ?? "rien dit")
 
         session.testEnd()
         report["session"] = timings

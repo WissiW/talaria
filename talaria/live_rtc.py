@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -110,23 +111,52 @@ def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
     return found, " ; ".join(reasons)
 
 
-def _when(reset_ms: int, now: Optional[_dt.datetime] = None) -> str:
-    """"demain à 10 h 50", "aujourd'hui à 18 h", "le 26/12 à 10 h 50", in the Mac's time zone."""
+def _lang() -> str:
+    """The user's language (TALARIA_LANG: the Talaria page's, else the computer's); English when not one of four."""
+    code = (os.environ.get("TALARIA_LANG") or "en")[:2].lower()
+    return code if code in ("fr", "en", "es", "de") else "en"
+
+
+def _when(reset_ms: int, now: Optional[_dt.datetime] = None, lang: str = "fr") -> str:
+    """"demain à 10 h 50", "tomorrow at 10:50", "le 26/12 à 10 h 50", in the computer's time zone."""
     at = _dt.datetime.fromtimestamp(reset_ms / 1000).astimezone()
     today = (now or _dt.datetime.now().astimezone()).date()
-    hour = f"{at.hour} h {at.minute:02d}" if at.minute else f"{at.hour} h"
+    if lang == "fr":
+        hour = f"{at.hour} h {at.minute:02d}" if at.minute else f"{at.hour} h"
+    else:
+        hour = f"{at.hour}:{at.minute:02d}"
+    words = {"fr": ("aujourd'hui à {h}", "demain à {h}", "le {d} à {h}", "%d/%m"),
+             "en": ("today at {h}", "tomorrow at {h}", "on {d} at {h}", "%d/%m"),
+             "es": ("hoy a las {h}", "mañana a las {h}", "el {d} a las {h}", "%d/%m"),
+             "de": ("heute um {h}", "morgen um {h}", "am {d} um {h}", "%d.%m.")}[lang]
     if at.date() == today:
-        return f"aujourd'hui à {hour}"
+        return words[0].format(h=hour)
     if at.date() == today + _dt.timedelta(days=1):
-        return f"demain à {hour}"
-    return f"le {at:%d/%m} à {hour}"
+        return words[1].format(h=hour)
+    return words[2].format(d=at.strftime(words[3]), h=hour)
 
 
-_PERIODS = {"day": "du jour", "week": "de la semaine", "month": "du mois"}
+# The quota line in the pill, in the user's language: the quota by its period ("" when unknown), then the lines.
+_QUOTA = {
+    "fr": ({"day": "Quota Hermes du jour", "week": "Quota Hermes de la semaine", "month": "Quota Hermes du mois",
+            "": "Quota Hermes"}, "{quota} épuisé : reprise {when}.",
+           "Quota Hermes épuisé : attends la remise à zéro ou active « Keep going on credits »."),
+    "en": ({"day": "Hermes daily quota", "week": "Hermes weekly quota", "month": "Hermes monthly quota",
+            "": "Hermes quota"}, "{quota} used up: back {when}.",
+           "Hermes quota used up: wait for the reset or turn on “Keep going on credits”."),
+    "es": ({"day": "Cuota diaria de Hermes", "week": "Cuota semanal de Hermes", "month": "Cuota mensual de Hermes",
+            "": "Cuota de Hermes"}, "{quota} agotada: vuelve {when}.",
+           "Cuota de Hermes agotada: espera a que se reinicie o activa «Keep going on credits»."),
+    "de": ({"day": "Hermes-Tageskontingent", "week": "Hermes-Wochenkontingent", "month": "Hermes-Monatskontingent",
+            "": "Hermes-Kontingent"}, "{quota} aufgebraucht: wieder verfügbar {when}.",
+           "Hermes-Kontingent aufgebraucht: warte auf das Zurücksetzen oder schalte „Keep going on credits“ ein."),
+}
 
 
-def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None) -> str:
+def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None, lang: Optional[str] = None) -> str:
     """One short line for the pill when the Hermes subscription's included usage is used up."""
+    lang = lang or _lang()
+    quotas, dated, plain = _QUOTA[lang]
     try:
         if usage_window is None:
             from agent import account_usage_nous  # noqa: PLC0415 - Hermes's own /usage reader
@@ -137,11 +167,11 @@ def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None) 
                  if (getattr(g, "used_bp", 0) or 0) >= 10000 and isinstance(getattr(g, "resets_at_ms", None), int)]
         if spent:
             last = max(spent, key=lambda g: g.resets_at_ms)
-            period = _PERIODS.get(str(getattr(last, "id", "")), "")
-            return f"Quota Hermes {period} épuisé : reprise {_when(last.resets_at_ms, now)}.".replace("  ", " ")
+            quota = quotas.get(str(getattr(last, "id", "")), quotas[""])
+            return dated.format(quota=quota, when=_when(last.resets_at_ms, now, lang))
     except Exception:
         pass
-    return "Quota Hermes épuisé : attends la remise à zéro ou active « Keep going on credits »."
+    return plain
 
 
 def is_quota_refusal(status: Any, detail: str = "") -> bool:

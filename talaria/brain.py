@@ -452,6 +452,10 @@ SPOKEN: dict[str, dict[str, str]] = {
               "en": "I am stuck here. Can you tell me what is wrong?",
               "es": "Me he atascado aquí. ¿Me dices qué pasa?",
               "de": "Ich hänge hier fest. Sagst du mir, was nicht stimmt?"},
+    "no_driver": {"fr": "L'outil computer_use de Hermes manque : lance « hermes computer-use install », puis réessaie.",
+                  "en": "Hermes's computer_use tool is missing: run “hermes computer-use install”, then try again.",
+                  "es": "Falta la herramienta computer_use de Hermes: ejecuta «hermes computer-use install» y vuelve a intentarlo.",
+                  "de": "Das Werkzeug computer_use von Hermes fehlt: Führe „hermes computer-use install“ aus und versuche es erneut."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -475,6 +479,9 @@ def _plain_error(exc: BaseException) -> str:
     if isinstance(exc, RuntimeError) and "aucun accès" in str(exc):
         return live_rtc._scrub(exc)
     return spoken("refused")
+
+
+CONTINUED = "[L'utilisateur a continué sa phrase."
 
 
 class _Amended(Exception):
@@ -547,11 +554,18 @@ class Brain:
             rest = self.more.pop(task_id, "")
             if rest:
                 text = f"{text} {rest}"
-                said_now = f"[L'utilisateur a continué sa phrase. Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
+                said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
+                last = turn[-1]
                 if step == 0 or len(turn) == 1:
                     first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
-                else:
-                    turn[-1]["content"].insert(0, {"type": "text", "text": said_now})
+                elif last.get("role") == "user" and isinstance(last.get("content"), list):
+                    # One sentence, the latest: an earlier, shorter version of it in the same message would read as
+                    # the request (« ta phrase s'arrête après… ») when the user said it in pieces.
+                    last["content"] = [p for p in last["content"]
+                                       if not (p.get("type") == "text" and str(p.get("text", "")).startswith(CONTINUED))]
+                    last["content"].insert(0, {"type": "text", "text": said_now})
+                else:  # after a Hermes tool's answer: the words come as the user's own message
+                    turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
             messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send)
@@ -1105,7 +1119,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         from .safety import Policy  # noqa: PLC0415
 
         if not load_computer_use():
-            send({"type": "fatal", "error": "L'outil computer_use de Hermes manque : lance « hermes computer-use install »."})
+            send({"type": "fatal", "error": spoken("no_driver")})
             return 1
         answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),

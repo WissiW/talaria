@@ -319,7 +319,7 @@ final class SessionController {
         monitor.onEscape = { [weak self] in
             guard let self else { return }
             self.cancelAll()
-            if self.useGPT { self.cancelTask(say: "D'accord, j'arrête.") }
+            if self.useGPT { self.cancelTask(say: L("D'accord, j'arrête.")) }
         }
         monitor.onUserActivity = { [weak self] in
             guard let self, self.phase == .live else { return }
@@ -854,7 +854,7 @@ final class SessionController {
             }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
-                self.finish(id, text: recent ? outcome.text : "Je n'ai pas bien entendu, tu peux répéter ?")
+                self.finish(id, text: recent ? outcome.text : L("Je n'ai pas bien entendu, tu peux répéter ?"))
                 return
             }
             if Settings.shared.data.fastPath, let command = FastPath.parse(words) {
@@ -990,7 +990,7 @@ final class SessionController {
         }
         if command == .stop {
             activeTask = nil
-            heldResult[id] = previous != nil ? "D'accord, j'arrête." : "D'accord."
+            heldResult[id] = previous != nil ? L("D'accord, j'arrête.") : L("D'accord.")
         } else {
             activeTask = id
         }
@@ -1305,7 +1305,7 @@ final class SessionController {
         if words.isEmpty || fast { return }
         if FastPath.parse(words) == .stop {
             cancelAll()
-            cancelTask(say: "D'accord, j'arrête.")
+            cancelTask(say: L("D'accord, j'arrête."))
             return
         }
         // The brain starts over with the whole sentence if it has not acted yet, else corrects its course.
@@ -1334,7 +1334,7 @@ final class SessionController {
         brain.send(["type": "cancel", "id": current])
         if let say {
             if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
-            talk.lock(); lastOutcome = ("D'accord.", Date()); talk.unlock()  // a later bare delegation of the stop
+            talk.lock(); lastOutcome = (L("D'accord."), Date()); talk.unlock()  // a later bare delegation of the stop
         }
         talk.lock(); claims.removeAll { $0 == current }; let gate = gates.removeValue(forKey: current); talk.unlock()
         gate?.close()

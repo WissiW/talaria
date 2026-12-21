@@ -61,6 +61,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("%@ is open.", "%@ está abierto.", "%@ ist geöffnet."),
     "D'accord.":
         ("Okay.", "Vale.", "Okay."),
+    "D'accord, j'arrête.":
+        ("Okay, stopping.", "Vale, paro.", "Okay, ich höre auf."),
+    "Je n'ai pas bien entendu, tu peux répéter ?":
+        ("I didn't quite catch that, can you say it again?", "No te he oído bien, ¿puedes repetirlo?", "Ich habe dich nicht gut verstanden, kannst du das wiederholen?"),
     "D'accord, j'annule.":
         ("Okay, cancelling.", "Vale, lo cancelo.", "Okay, ich breche ab."),
     "Je ne peux pas faire ça ici.":

@@ -304,6 +304,16 @@ def windows_apps(run: Callable[..., Any] = subprocess.run) -> dict[str, str]:
 _APP_CACHE: dict[str, dict[str, str]] = {}
 
 
+def _cached_apps(platform: str) -> dict[str, str]:
+    cached = _APP_CACHE.get(platform)
+    if cached:
+        return cached
+    fresh = linux_apps() if platform != "win32" else windows_apps()
+    if fresh:
+        _APP_CACHE[platform] = fresh
+    return fresh
+
+
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
              call: Optional[Callable[[dict[str, Any]], Any]] = None, sleep: Callable[[float], None] = time.sleep,
              apps: Optional[Callable[[], dict[str, str]]] = None,
@@ -315,15 +325,17 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
         sleep(1.0)
         return {"ok": True, "opened": name}
     if platform.startswith("linux") or platform == "win32":
-        listing = apps or (lambda: _APP_CACHE.setdefault(platform, linux_apps() if platform != "win32" else windows_apps()))
-        found = best_name(listing(), name)
+        listing = apps or (lambda: _cached_apps(platform))
+        names = listing()
+        found = best_name(names, name)
         if found is None and apps is None:  # installed since the list was read
             _APP_CACHE.pop(platform, None)
-            found = best_name(listing(), name)
+            names = listing()
+            found = best_name(names, name)
         if found is None:
             return {"ok": False, "error": f"No application named “{name}” was found."}
         # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
-        shown = next((k for k, v in listing().items() if v == found), "")
+        shown = next((k for k, v in names.items() if v == found), "")
         if refuse is not None and (refuse(found) or refuse(shown)):
             return {"ok": False, "refused": True,
                     "error": f"Talaria: {shown or found} is off limits (password or banking app). Tell the user to do this part themselves."}
@@ -427,6 +439,8 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self._last_shot: Optional[dict[str, Any]] = None
+        self._ax_fresh_target: Optional[str] = None
 
     def call(self, args: dict[str, Any]) -> Any:
         return self.raw_call(args)
@@ -499,32 +513,46 @@ class Driver:
         self.shown = self.screen.labels()
         return seen
 
-    def _look(self) -> dict[str, Any]:
+    def look_after(self) -> dict[str, Any]:
+        """Post-batch observation: reuses a fresh open_app AX scan (taking only a fresh screenshot) when nothing else ran."""
+        seen = self._look(reuse_ax=True)
+        self.shown = self.screen.labels()
+        return seen
+
+    def _look(self, *, with_image: bool = True, reuse_ax: bool = False) -> dict[str, Any]:
         mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
         note = ""
-        try:
-            raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
-            self.screen = parse_capture(raw)
-            self.typed = []
-            if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
-                # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
-                if (behind := front_window_app(self.call)) and behind != self.screen.app:
-                    raw = self.call({"action": "capture", "mode": mode, "app": behind})
-                    self.screen = parse_capture(raw)
-            if not self.screen.controls and not self.screen.image:
-                text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
-                note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
-        except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
-            self.screen = Screen()
-            note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
-        if self.snap is not None:
+        can_reuse = (reuse_ax and self.snap is not None and self._ax_fresh_target is not None
+                     and self._ax_fresh_target == self.target and bool(self.screen.controls))
+        self._ax_fresh_target = None
+        if not can_reuse:
+            try:
+                raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
+                self.screen = parse_capture(raw)
+                self.typed = []
+                if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
+                    # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
+                    if (behind := front_window_app(self.call)) and behind != self.screen.app:
+                        raw = self.call({"action": "capture", "mode": mode, "app": behind})
+                        self.screen = parse_capture(raw)
+                if not self.screen.controls and not self.screen.image:
+                    text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
+                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
+            except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
+                self.screen = Screen()
+                note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
+        if with_image and self.snap is not None:
             try:
                 shot = self.snap() or {}
             except Exception:
                 shot = {}
             if shot.get("image"):
+                self._last_shot = shot
                 self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
                 self.screen.extent = extent_for(self.screen, shot)
+        elif not with_image and self._last_shot is not None:
+            # Keep display extent across control-only polls so coordinate clicks and cursor glides stay scaled.
+            self.screen.extent = extent_for(self.screen, self._last_shot)
         self.seen = [c.label for c in self.screen.controls.values() if c.label]
         return {"image": self.screen.image, "mime": self.screen.mime, "elements": self.screen.listing(),
                 **({"note": note} if note else {})}
@@ -571,7 +599,7 @@ class Driver:
             deadline = self.clock() + (LABEL_WAIT if wait else 0)
             while control is None and self.clock() < deadline:
                 self.sleep(0.4)
-                self._look()
+                self._look(with_image=False)
                 control = self.screen.find(label)
         if control is not None:
             return control, None
@@ -607,6 +635,7 @@ class Driver:
         return None
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
+        self._ax_fresh_target = None
         intent = str(args.get("intent") or "none")
         if name == "click":
             control, point = self._target(args)
@@ -691,10 +720,12 @@ class Driver:
                 # Ready as soon as its window shows controls, 3 s at most: faster than a fixed wait.
                 deadline = self.clock() + APP_WAIT
                 while True:
-                    self._look()
+                    self._look(with_image=False)
                     if self.screen.controls or self.clock() >= deadline:
                         break
                     self.sleep(0.15)
+                if self.snap is not None and self.screen.controls:
+                    self._ax_fresh_target = self.target
             return opened
         if name == "open_url":
             url = str(args.get("url") or "")

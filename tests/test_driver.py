@@ -427,3 +427,87 @@ def test_linux_clipboard_does_not_pass_windows_creationflags(monkeypatch):
     monkeypatch.setattr(drv.subprocess, "run", lambda command, **kw: seen.append((command, kw)) or NS(returncode=0))
     assert drv._copy("café") is True
     assert seen[0][0] == ["wl-copy"] and "creationflags" not in seen[0][1]
+
+
+def test_open_app_caches_listing_and_refetches_only_on_miss_or_empty(monkeypatch):
+    from talaria import driver as drv
+    calls = 0
+    catalog = {"notepad": "Microsoft.WindowsNotepad!App", "1password": "AgileBits.1Password"}
+
+    def fake_win_apps():
+        nonlocal calls
+        calls += 1
+        return dict(catalog)
+
+    monkeypatch.setattr(drv, "windows_apps", fake_win_apps)
+    monkeypatch.setattr(drv, "_APP_CACHE", {})
+
+    r1 = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
+    r2 = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
+    assert r1["ok"] and r2["ok"] and calls == 1
+
+    # Loose password-manager query still refused using the cached display name, without refetching.
+    refused = open_app("1Pass", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
+    assert refused.get("refused") is True and calls == 1
+
+    # Unknown app invalidates cache and retries once; empty result is never cached.
+    miss = open_app("BrandNewApp", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
+    assert not miss["ok"] and calls == 2
+
+    catalog.clear()
+    drv._APP_CACHE.clear()
+    empty = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
+    assert not empty["ok"] and "win32" not in drv._APP_CACHE
+
+
+def test_control_polling_skips_snaps_and_preserves_display_extent():
+    hands = Hands()
+    snaps = 0
+
+    def fake_snap():
+        nonlocal snaps
+        snaps += 1
+        return {"image": "AA==", "mime": "image/jpeg", "width": 2000, "height": 1000, "scale": 1}
+
+    d = driver(hands, snap=fake_snap)
+    assert snaps == 1
+    out = d.run([
+        {"call_id": "a", "name": "open_app", "args": {"name": "Notepad"}},
+        {"call_id": "b", "name": "click", "args": {"label": "", "x": 500, "y": 500}},
+    ], lambda: False)
+    assert out[0]["result"]["ok"] and out[1]["result"]["ok"]
+    assert snaps == 1  # open_app polling did not waste an Electron screenshot
+    assert hands.calls[-1] == {"action": "click", "coordinate": [1000, 500]}  # extent preserved
+
+
+def test_look_after_reuses_fresh_open_app_ax_scan_until_another_action_or_target_change():
+    hands = Hands()
+    snaps = 0
+
+    def fake_snap():
+        nonlocal snaps
+        snaps += 1
+        return {"image": "AA==", "mime": "image/jpeg", "width": 2000, "height": 1000, "scale": 1}
+
+    d = driver(hands, snap=fake_snap)
+    captures_before = sum(1 for c in hands.calls if c["action"] == "capture")
+    d.run([{"call_id": "a", "name": "open_app", "args": {"name": "Notepad"}}], lambda: False)
+    captures_after_open = sum(1 for c in hands.calls if c["action"] == "capture")
+    assert captures_after_open == captures_before + 1 and snaps == 1
+
+    # Single open_app batch: look_after reuses AX controls, updates shown, and takes one fresh screenshot.
+    obs = d.look_after()
+    assert sum(1 for c in hands.calls if c["action"] == "capture") == captures_after_open
+    assert snaps == 2 and obs["image"] == "AA==" and "Écrire" in obs["elements"]
+    assert d.shown == d.screen.labels()
+
+    # Second look_after without another open_app must capture fresh AX controls.
+    d.look_after()
+    assert sum(1 for c in hands.calls if c["action"] == "capture") == captures_after_open + 1
+
+    # Target change invalidates fresh AX reuse.
+    d.run([{"call_id": "b", "name": "open_app", "args": {"name": "Notepad"}}], lambda: False)
+    c_mid = sum(1 for c in hands.calls if c["action"] == "capture")
+    d.target = ""
+    d.look_after()
+    assert sum(1 for c in hands.calls if c["action"] == "capture") == c_mid + 1

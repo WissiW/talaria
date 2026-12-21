@@ -1445,7 +1445,7 @@ enum SelfTest {
         }
         func toFrame(_ point: CGPoint) -> (Double, Double) {
             guard mockScreen != nil else { return screen.normalized(point) }
-            return (Double(point.x) / MockScreen.ultrawide.width * 1000, Double(point.y) / MockScreen.ultrawide.height * 1000)
+            return (Double(point.x) / Double(MockScreen.ultrawide.width) * 1000, Double(point.y) / Double(MockScreen.ultrawide.height) * 1000)
         }
         // The controls the brain gets with each frame: the made-up window's buttons, or the real window's.
         let elementMap = ElementMap()

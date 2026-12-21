@@ -177,6 +177,13 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 
 </details>
 
+## Thanks
+
+- [WissiW](https://github.com/WissiW): the Windows text fixes (#4), faster app launches on Windows and Linux (#9),
+  the report behind the security advisory
+  [GHSA-mj5m-39jp-73vg](https://github.com/otsoa-dubief/talaria/security/advisories/GHSA-mj5m-39jp-73vg), and testing
+  on Windows 11.
+
 ## License
 
 Copyright © 2026 Otsoa Dubief. Released under the [GNU Affero General Public License v3.0](LICENSE).

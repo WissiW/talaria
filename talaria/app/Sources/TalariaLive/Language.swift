@@ -53,6 +53,24 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Stopped (Esc).", "Detenido (Esc).", "Beendet (Esc)."),
     "Connexion…":
         ("Connecting…", "Conectando…", "Verbinden…"),
+    "C'est fait.":
+        ("Done.", "Hecho.", "Erledigt."),
+    "Voilà.":
+        ("There you go.", "Listo.", "Bitte schön."),
+    "%@ est ouvert.":
+        ("%@ is open.", "%@ está abierto.", "%@ ist geöffnet."),
+    "D'accord.":
+        ("Okay.", "Vale.", "Okay."),
+    "D'accord, j'annule.":
+        ("Okay, cancelling.", "Vale, lo cancelo.", "Okay, ich breche ab."),
+    "Je ne peux pas faire ça ici.":
+        ("I can't do that here.", "No puedo hacer eso aquí.", "Das kann ich hier nicht tun."),
+    "C'est une fenêtre protégée : je n'y touche pas.":
+        ("This window is protected: I won't touch it.", "Es una ventana protegida: no la toco.", "Dieses Fenster ist geschützt: Ich fasse es nicht an."),
+    "Je n'y arrive pas : %@.":
+        ("I can't do it: %@.", "No lo consigo: %@.", "Das klappt nicht: %@."),
+    "erreur":
+        ("error", "error", "Fehler"),
     "Reconnexion…":
         ("Reconnecting…", "Reconectando…", "Verbindung wird erneuert…"),
     "À l'écoute":

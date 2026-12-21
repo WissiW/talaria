@@ -108,7 +108,8 @@ def test_the_same_failing_gesture_twice_hands_back_at_once():
     assert "semaine prochaine" in done["text"]
 
 
-def test_an_empty_answer_is_never_reported_as_done():
+def test_an_empty_answer_is_never_reported_as_done(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     seen = []
 
     def complete(messages, tools):

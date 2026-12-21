@@ -30,7 +30,7 @@ def test_typing_into_a_send_button_is_confirmed_first():
 
 def test_nothing_is_typed_or_sent_when_the_field_is_not_found():
     d, calls, _ = make(Screen(app="Mail", width=1000, height=1000, controls={}))
-    d.look = lambda *a, **k: None
+    d._look = lambda *a, **k: None   # the waits for the field read the screen again
     out = d.step("type_text", {"label": "Objet", "text": "salut", "submit": True}, lambda: False)
     assert out["ok"] is False and calls == []
 

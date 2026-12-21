@@ -418,6 +418,7 @@ class Driver:
         self.screen = Screen()
         self.target = ""   # the app Talaria opened in this request; "" = the window in front
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
+        self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
 
     def call(self, args: dict[str, Any]) -> Any:
@@ -463,6 +464,7 @@ class Driver:
         numeric = [t for t in changed if any(ch.isdigit() for ch in t)
                    and all(ch.isdigit() or ch in " \u00a0\u202f,.-−%€$£" for ch in t)]
         value = changed[0] if len(changed) == 1 else numeric[0] if len(numeric) == 1 else None
+        self.seen = [c.label for c in self.screen.controls.values() if c.label]   # a second read: what is new since
         return {"ok": True, "changed": changed[:8], **({"value": value} if value else {"found": False})}
 
     def _until_settled(self, seconds: float, cancelled: Callable[[], bool]) -> float:
@@ -483,8 +485,14 @@ class Driver:
         return self.clock() - start
 
     def look(self) -> dict[str, Any]:
-        """The controls of the window in front (computer_use, accessibility only: fast, no vision model) and a
-        screenshot of the whole screen from the companion app."""
+        """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no
+        vision model) and a screenshot of the whole screen from the companion app. Its numbers are what the brain's
+        `element` means until the next one."""
+        seen = self._look()
+        self.shown = self.screen.labels()
+        return seen
+
+    def _look(self) -> dict[str, Any]:
         mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
         note = ""
         try:
@@ -540,18 +548,23 @@ class Driver:
         control = None
         if element is not None:
             try:
-                control = self.screen.controls.get(int(element))
+                number = int(element)
             except (TypeError, ValueError):
-                control = None
+                number = None
+            control = self.screen.controls.get(number) if number is not None else None
+            # The number is from the list the brain saw; the window may have been read again since (a wait, a read,
+            # an app that opened) and numbered anew: the name it had there says which control is meant.
+            given = bool(label)
+            label = label or (self.shown.get(number, "") if number is not None else "")
             if control is not None and label and fold(label) and fold(label) not in fold(control.label) \
                     and fold(control.label) not in fold(label):
-                control = self.screen.find(label) or control
+                control = self.screen.find(label) or (control if given else None)
         if control is None and label:
             control = self.screen.find(label)
             deadline = self.clock() + (LABEL_WAIT if wait else 0)
             while control is None and self.clock() < deadline:
                 self.sleep(0.4)
-                self.look()
+                self._look()
                 control = self.screen.find(label)
         if control is not None:
             return control, None
@@ -607,7 +620,6 @@ class Driver:
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
             text = str(args.get("text") or "")
-            self.typed.append(text)
             cu = {"action": "type", "text": text}
             if (refused := self._guard(cu, intent, text[:40], cancelled)):
                 return refused
@@ -624,6 +636,7 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "Le clic dans le champ a échoué : rien n'a été tapé.", **_err(out)}
+            self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
                 out = self.call({"action": "key", "keys": "ctrl+v"})
             else:
@@ -671,7 +684,7 @@ class Driver:
                 # Ready as soon as its window shows controls, 3 s at most: faster than a fixed wait.
                 deadline = self.clock() + APP_WAIT
                 while True:
-                    self.look()
+                    self._look()
                     if self.screen.controls or self.clock() >= deadline:
                         break
                     self.sleep(0.15)

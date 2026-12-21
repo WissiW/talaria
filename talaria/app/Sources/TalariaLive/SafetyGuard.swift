@@ -175,6 +175,12 @@ enum Inspector {
             String(fold(text).unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
         }
         let all = squeeze(typed), now = squeeze(field)
+        if all.isEmpty {  // only emoji or signs: found as they are, and not already there before
+            let raw = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty, field.contains(raw) else { return false }
+            if let before, before.contains(raw), before.count >= field.count { return false }
+            return true
+        }
         // Its end AND its start: a field that took the focus late lost the first words, and the end alone would pass.
         let tail = String(all.suffix(40)), head = String(all.prefix(20))
         guard !tail.isEmpty, now.contains(tail), now.contains(head) else { return false }

@@ -259,3 +259,25 @@ test('GPT-Live stays the voice when it is the one chosen', () => {
   live(r)
   assert.equal(r.voiceUsed.started, 'gpt-live')
 })
+
+test('a slow Hermes start is waited for; the voice then gets its own 25 s', () => {
+  const r = rig()
+  r.session.start()
+  r.tick(40000)
+  assert.equal(r.session.phase, 'connecting', 'Hermes starting cold is not a dead voice')
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.tick(20000)
+  assert.equal(r.session.phase, 'connecting')
+  r.tick(6000)
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('a brief drop of the voice says « Reconnexion… », then shows what was there', () => {
+  const r = rig()
+  live(r)
+  const before = r.session.status
+  r.session.onVoiceReconnecting(true)
+  assert.equal(r.session.status, 'Reconnexion…')
+  r.session.onVoiceReconnecting(false)
+  assert.equal(r.session.status, before)
+})

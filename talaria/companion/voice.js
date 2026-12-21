@@ -12,6 +12,7 @@ const Voice = (() => {
   let ctx = null
   let micMeter = null
   let voiceMeter = null
+  let drops = 0       // brief drops of the connection: each gets its own 5 s
 
   /** An analyser on a stream: how loud it is, for the sphere. */
   function meter (stream) {
@@ -50,13 +51,20 @@ const Voice = (() => {
         audio.play().catch(() => {})
         voiceMeter = meter(stream)
       }
+      const mine = pc
       pc.onconnectionstatechange = () => {
-        if (!closing && pc && pc.connectionState === 'failed') send('voice:closed', '')
-        // A brief drop (Wi-Fi changing) often comes back by itself: give it 5 s before ending the session.
-        if (!closing && pc && pc.connectionState === 'disconnected') {
-          const mine = pc
-          setTimeout(() => { if (!closing && pc === mine && pc.connectionState !== 'connected') send('voice:closed', '') }, 5000)
+        if (closing || pc !== mine) return
+        if (mine.connectionState === 'failed') { send('voice:closed', ''); return }
+        // A brief drop (Wi-Fi changing) often comes back by itself: « Reconnexion… », and 5 s from this very drop
+        // before ending the session (a second drop starts its own 5 s).
+        if (mine.connectionState === 'disconnected') {
+          const drop = ++drops
+          send('voice:reconnecting', true)
+          setTimeout(() => {
+            if (!closing && pc === mine && drop === drops && mine.connectionState !== 'connected') send('voice:closed', '')
+          }, 5000)
         }
+        if (mine.connectionState === 'connected' && drops) send('voice:reconnecting', false)
       }
       mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       mic.getAudioTracks().forEach(t => { t.enabled = withMic !== false; pc.addTrack(t, mic) })
@@ -72,7 +80,8 @@ const Voice = (() => {
         }
         if (event && typeof event.type === 'string') send('voice:event', event)
       }
-      dc.onclose = () => { if (!closing) send('voice:closed', '') }
+      const channel = dc
+      dc.onclose = () => { if (!closing && dc === channel) send('voice:closed', '') }   // an old session's channel says nothing
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
       await new Promise(resolve => {
@@ -131,8 +140,13 @@ const Voice = (() => {
     if (!pc) return
     closing = true
     event({ type: 'session.close' })
+    // What this session opened is closed a moment later (its last words leave first); a session started meanwhile
+    // keeps its own.
+    const old = { pc, mic, ctx }
     setTimeout(() => {
-      try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); if (ctx) ctx.close() } catch (e) {}
+      try { if (old.mic) old.mic.getTracks().forEach(t => t.stop()); if (old.pc) old.pc.close() } catch (e) {}
+      if (pc !== old.pc) return
+      try { if (old.ctx) old.ctx.close() } catch (e) {}
       pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null
     }, 1200)
   }

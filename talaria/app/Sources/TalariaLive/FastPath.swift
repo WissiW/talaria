@@ -89,15 +89,16 @@ enum FastPath {
                                    "faire defiler vers le haut"]
     private static let scrollEnd = ["tout en bas", "va tout en bas", "jusqu en bas"]
     private static let scrollTop = ["tout en haut", "va tout en haut", "jusqu en haut", "retourne en haut"]
-    private static let stops = ["stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause"]
+    private static let stops = ["stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause",
+                                "arreter", "t arreter", "stopper", "annuler"]   // « tu peux t'arrêter ? »
 
     /// "Non, stop, arrête", "bon stop", "stop stop": a few words that are all a stop or filler, one of them a stop.
     /// Four words at most and never "pas", so "n'arrête pas de défiler" still goes to the brain.
     static func isShortStop(_ text: String) -> Bool {
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, words.count <= 4 else { return false }
-        let stopWords: Set<String> = ["stop", "arrete", "stoppe", "annule", "pause"]
-        let filler: Set<String> = ["non", "mais", "bon", "toi", "ca", "tout", "ok", "attends", "attend", "c", "est", "bon"]
+        let stopWords: Set<String> = ["stop", "arrete", "arretes", "arreter", "stoppe", "stopper", "annule", "annuler", "pause"]
+        let filler: Set<String> = ["non", "mais", "bon", "toi", "t", "te", "ca", "tout", "ok", "attends", "attend", "c", "est"]
         return words.contains(where: stopWords.contains) && words.allSatisfy { stopWords.contains($0) || filler.contains($0) }
     }
 
@@ -166,6 +167,7 @@ enum FastPath {
         "reviens", "redemarre", "eteins", "allume", "baisse", "augmente", "coupe", "remets", "partage",
         "open", "close", "click", "type", "write", "go", "search", "find", "show", "create", "add", "delete", "send",
         "scroll", "select", "press", "play", "save", "print",
+        "regarde", "regarder", "note", "noter", "trie", "look", "check", "read",
     ]
 
     /// True when the utterance reads as an order to act on the Mac ("ouvre…", "clique…", "et calcule…"):
@@ -176,6 +178,8 @@ enum FastPath {
         "rechercher", "trouver", "mettre", "selectionner", "cocher", "decocher", "lancer", "demarrer", "afficher", "montrer",
         "creer", "ajouter", "supprimer", "effacer", "envoyer", "repondre", "transferer", "copier", "coller", "descendre",
         "remonter", "defiler", "revenir", "retourner", "passer", "activer", "desactiver", "agrandir", "reduire", "zoomer",
+        "regarder", "lire", "calculer", "traduire", "resumer", "programmer", "planifier", "noter", "trier", "arreter",
+        "jouer", "enregistrer", "imprimer", "valider", "renommer", "telecharger", "deplacer", "remplir", "changer",
     ]
     private static let modals = ["est ce que tu peux", "est ce que tu pourrais", "tu peux", "tu pourrais", "peux tu",
                                  "pourrais tu", "can you", "could you"]
@@ -197,19 +201,29 @@ enum FastPath {
 
     /// Words said while a task runs that change it: a stop, a correction (« non, plutôt… »), an order, anything new.
     /// A filler, a question about the task (« t'en es où ? ») or a sentence left hanging leaves it running.
+    /// A question is answered once the task is done: the brain hears it as a note. An order said as a question
+    /// (« tu peux ouvrir Notes ? », « tu peux arrêter ? ») is an order.
     static func redirects(_ utterance: String) -> Bool {
-        if parse(utterance) == .stop || isImperative(utterance) { return true }
+        if parse(utterance) == .stop { return true }
+        if isAboutTask(utterance) { return false }   // « tu peux me dire où t'en es ? »
+        if isImperative(utterance) { return true }
         let text = strip(" " + Snapper.normalize(utterance) + " ")
         if corrections.contains(where: { text == $0 || text.hasPrefix($0 + " ") }) { return true }
         return !(isFiller(utterance) || isQuestion(utterance) || looksUnfinished(utterance))
     }
 
-    /// « T'en es où ? », « c'est long », « t'attends quoi ? »: about the task, not a new one.
-    static func isQuestion(_ utterance: String) -> Bool {
-        if utterance.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") { return true }
+    /// « T'en es où ? », « ça avance ? », « c'est long »: how the running task goes, whatever words surround it.
+    static func isAboutTask(_ utterance: String) -> Bool {
         let text = " " + Snapper.normalize(utterance) + " "
-        return [" t en es ", " tu en es ", " ca avance ", " c est long ", " t attends ", " tu attends ", " quoi ",
-                " pourquoi ", " how long ", " are you done ", " what are you "].contains { text.contains($0) }
+        return [" t en es ", " tu en es ", " ca avance ", " c est long ", " t attends ", " tu attends ", " how long ",
+                " are you done ", " what are you doing "].contains { text.contains($0) }
+    }
+
+    /// A question (« quelle heure est-il ? », « pourquoi tu fais ça ? »), orders aside: it leaves the task running.
+    static func isQuestion(_ utterance: String) -> Bool {
+        if utterance.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") || isAboutTask(utterance) { return true }
+        let text = " " + Snapper.normalize(utterance) + " "
+        return [" quoi ", " pourquoi ", " what are you "].contains { text.contains($0) }
     }
 
     /// Nothing but fillers or a reaction (« du coup », « euh », « bon ben »).

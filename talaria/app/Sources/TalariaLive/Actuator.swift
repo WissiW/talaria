@@ -145,7 +145,9 @@ final class Actuator {
         board.setString(text, forType: .string)
         let mine = board.changeCount
         _ = press("cmd+v")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+        // A slow app (Electron, Word) reads the clipboard well after ⌘V: give it time; the user's own copy meanwhile
+        // is never overwritten.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             guard board.changeCount == mine else { return }  // the user copied something meanwhile: leave it
             board.clearContents()
             if !before.isEmpty { board.writeObjects(before) }

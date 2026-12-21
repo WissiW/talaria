@@ -6,7 +6,7 @@ const WORDS = {
     ready: 'Je t’écoute', connecting: 'Connexion…', working: 'Je m’en occupe…', done: 'C’est fait.',
     stopped: 'Arrêté.', okay: 'D’accord.', unheard: 'Je n’ai pas bien entendu, tu peux répéter ?',
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', brainError: 'Le cerveau de Talaria : %s',
-    voiceLost: 'Connexion à la voix perdue.', voiceTimeout: 'La voix ne répond pas. Vérifie ta connexion, puis réessaie.', voiceClosed: 'La session vocale s’est terminée.',
+    voiceLost: 'Connexion à la voix perdue.', voiceTimeout: 'La voix ne répond pas. Vérifie ta connexion, puis réessaie.', brainTimeout: 'Hermes met trop de temps à démarrer. Réessaie dans un instant.', reconnecting: 'Reconnexion…', voiceClosed: 'La session vocale s’est terminée.',
     noHermes: 'Hermes est introuvable. Réinstalle Talaria depuis sa page dans Hermes.',
     muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler',
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
@@ -17,7 +17,7 @@ const WORDS = {
     ready: 'Listening', connecting: 'Connecting…', working: 'On it…', done: 'Done.',
     stopped: 'Stopped.', okay: 'Okay.', unheard: 'I didn’t catch that, can you say it again?',
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', brainError: 'Talaria’s brain: %s',
-    voiceLost: 'Voice connection lost.', voiceTimeout: 'The voice is not answering. Check your connection, then try again.', voiceClosed: 'The voice session ended.',
+    voiceLost: 'Voice connection lost.', voiceTimeout: 'The voice is not answering. Check your connection, then try again.', brainTimeout: 'Hermes is taking too long to start. Try again in a moment.', reconnecting: 'Reconnecting…', voiceClosed: 'The voice session ended.',
     noHermes: 'Hermes was not found. Reinstall Talaria from its page in Hermes.',
     muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel',
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
@@ -28,7 +28,7 @@ const WORDS = {
     ready: 'Te escucho', connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
     stopped: 'Detenido.', okay: 'De acuerdo.', unheard: 'No te he oído bien, ¿puedes repetir?',
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', brainError: 'El cerebro de Talaria: %s',
-    voiceLost: 'Conexión de voz perdida.', voiceTimeout: 'La voz no responde. Revisa tu conexión y vuelve a intentarlo.', voiceClosed: 'La sesión de voz ha terminado.',
+    voiceLost: 'Conexión de voz perdida.', voiceTimeout: 'La voz no responde. Revisa tu conexión y vuelve a intentarlo.', brainTimeout: 'Hermes tarda demasiado en arrancar. Vuelve a intentarlo en un momento.', reconnecting: 'Reconectando…', voiceClosed: 'La sesión de voz ha terminado.',
     noHermes: 'No se encuentra Hermes. Reinstala Talaria desde su página en Hermes.',
     muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar',
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
@@ -39,7 +39,7 @@ const WORDS = {
     ready: 'Ich höre zu', connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
     stopped: 'Gestoppt.', okay: 'Okay.', unheard: 'Ich habe dich nicht verstanden, kannst du es wiederholen?',
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', brainError: 'Talarias Gehirn: %s',
-    voiceLost: 'Sprachverbindung verloren.', voiceTimeout: 'Die Stimme antwortet nicht. Prüfe deine Verbindung und versuche es erneut.', voiceClosed: 'Die Sprachsitzung ist beendet.',
+    voiceLost: 'Sprachverbindung verloren.', voiceTimeout: 'Die Stimme antwortet nicht. Prüfe deine Verbindung und versuche es erneut.', brainTimeout: 'Hermes braucht zu lange zum Starten. Versuche es gleich noch einmal.', reconnecting: 'Verbindung wird erneuert…', voiceClosed: 'Die Sprachsitzung ist beendet.',
     noHermes: 'Hermes wurde nicht gefunden. Installiere Talaria über seine Seite in Hermes neu.',
     muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen',
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
@@ -118,26 +118,76 @@ function isAcknowledgement (words) {
   return folded.length > 0 && (ACKNOWLEDGEMENTS.has(folded) || folded.split(' ').every(w => ACKNOWLEDGEMENTS.has(w)))
 }
 
-const STOPS = new Set(['stop', 'arrete', 'arretes', 'stoppe', 'annule', 'pause', 'halt', 'para', 'parar'])
-const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no', 'wait'])
+/** How a polite request opens (« tu peux… ? », « can you… », « kannst du… »): never the request itself. */
+const POLITE = ['est ce que tu peux', 'est ce que tu pourrais', 'tu peux', 'tu pourrais', 'peux tu', 'pourrais tu',
+  'je veux que tu', 'je voudrais que tu', 's il te plait', 'stp', 'can you', 'could you', 'would you', 'please',
+  'puedes', 'podrias', 'por favor', 'kannst du', 'konntest du', 'bitte']
 
-/** « Stop », « non, stop, arrête », « bon stop »: four words at most, all a stop or a filler, one a stop. */
+/** The words without the polite ones, and whether there were any. */
+function unwrap (words) {
+  let text = ' ' + fold(words) + ' '
+  let polite = false
+  for (const opener of POLITE) {
+    if (text.includes(' ' + opener + ' ')) { polite = true; text = text.split(' ' + opener + ' ').join(' ') }
+  }
+  return { list: text.split(' ').filter(Boolean), polite }
+}
+
+const STOPS = new Set(['stop', 'arrete', 'arretes', 'arreter', 'stoppe', 'stopper', 'annule', 'annuler', 'pause', 'halt',
+  'para', 'parar', 'stopp'])
+const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 't', 'te', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no',
+  'wait', 'now', 'maintenant'])
+
+/** « Stop », « non, stop, arrête », « tu peux t'arrêter ? »: four words at most once the polite ones are left out,
+ * all a stop or a filler, one a stop. */
 function isStop (words) {
-  const list = fold(words).split(' ').filter(Boolean)
+  const { list } = unwrap(words)
   return list.length > 0 && list.length <= 4 && list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
+}
+
+/** Verbs that start an order: « ouvre… », « open… », « abre… », « öffne… ». After a polite opener the infinitive
+ * counts too, wherever it stands (« tu peux ouvrir Notes ? », « kannst du Notes öffnen? »). */
+const ORDERS = new Set(['ouvre', 'ferme', 'quitte', 'clique', 'appuie', 'tape', 'ecris', 'saisis', 'va', 'vas', 'cherche',
+  'recherche', 'trouve', 'mets', 'selectionne', 'coche', 'decoche', 'lance', 'demarre', 'affiche', 'montre', 'cree', 'ajoute',
+  'supprime', 'efface', 'envoie', 'reponds', 'transfere', 'copie', 'colle', 'defile', 'descends', 'remonte', 'calcule',
+  'remplis', 'change', 'active', 'desactive', 'joue', 'agrandis', 'reduis', 'deplace', 'renomme', 'telecharge',
+  'enregistre', 'imprime', 'lis', 'traduis', 'resume', 'programme', 'planifie', 'valide', 'zoome', 'regarde', 'reviens',
+  'open', 'close', 'quit', 'click', 'type', 'write', 'go', 'search', 'find', 'show', 'create', 'add', 'delete', 'send',
+  'scroll', 'select', 'press', 'play', 'save', 'print', 'look', 'check', 'read',
+  'abre', 'cierra', 'haz', 'busca', 'escribe', 'pulsa', 'envia', 'pon', 'muestra', 've', 'borra', 'guarda',
+  'offne', 'klick', 'klicke', 'schreib', 'schreibe', 'such', 'suche', 'zeig', 'zeige', 'geh', 'mach', 'sende', 'speichere'])
+const INFINITIVES = new Set(['ouvrir', 'fermer', 'quitter', 'cliquer', 'appuyer', 'taper', 'ecrire', 'saisir', 'aller',
+  'chercher', 'rechercher', 'trouver', 'mettre', 'selectionner', 'cocher', 'lancer', 'afficher', 'montrer', 'creer',
+  'ajouter', 'supprimer', 'effacer', 'envoyer', 'repondre', 'copier', 'coller', 'defiler', 'descendre', 'remonter',
+  'calculer', 'remplir', 'changer', 'activer', 'desactiver', 'jouer', 'enregistrer', 'imprimer', 'valider', 'renommer',
+  'telecharger', 'deplacer', 'regarder', 'lire', 'traduire', 'resumer', 'programmer', 'planifier', 'arreter', 'revenir',
+  'abrir', 'cerrar', 'hacer', 'buscar', 'escribir', 'pulsar', 'enviar', 'poner', 'mostrar', 'borrar', 'guardar',
+  'offnen', 'schliessen', 'klicken', 'schreiben', 'suchen', 'zeigen', 'gehen', 'machen', 'senden', 'speichern'])
+const LEADS = new Set(['et', 'puis', 'ensuite', 'alors', 'maintenant', 'bon', 'ok', 'du', 'coup', 'euh', 'talaria', 'and',
+  'then', 'so', 'now', 'y', 'luego', 'und', 'dann'])
+
+/** An order to act, even said as a question: it replaces a running task. */
+function isImperative (words) {
+  const { list, polite } = unwrap(words)
+  while (list.length && LEADS.has(list[0])) list.shift()
+  return list.length > 0 && (ORDERS.has(list[0]) || (polite && list.some(w => INFINITIVES.has(w))))
 }
 
 const FILLERS = new Set(['du', 'coup', 'euh', 'heu', 'hum', 'bon', 'ben', 'bah', 'alors', 'voila', 'bref', 'enfin', 'hmm', 'so',
   'well', 'um', 'uh', 'like', 'pues', 'bueno', 'also', 'naja', 'tu', 'je'])
-const QUESTIONS = [' t en es ', ' tu en es ', ' ca avance ', ' c est long ', ' t attends ', ' tu attends ', ' quoi ', ' pourquoi ',
-  ' how long ', ' are you done ', ' what are you ']
+const ABOUT_TASK = [' t en es ', ' tu en es ', ' ca avance ', ' c est long ', ' t attends ', ' tu attends ', ' how long ',
+  ' are you done ', ' what are you doing ']
+const QUESTIONS = [...ABOUT_TASK, ' quoi ', ' pourquoi ', ' what are you ']
 const CORRECTIONS = ['non', 'no', 'pas ca', 'plutot', 'laisse tomber', 'annule', 'attends', 'cancel', 'instead', 'wait']
 
-/** Words said while a task runs that leave it running: a filler (« du coup »), a reaction, or a question about it
- * (« t'en es où ? »). A correction (« non, plutôt… ») or anything else is a new request. */
+/** Words said while a task runs that leave it running: a filler (« du coup »), a reaction, a question about it
+ * (« t'en es où ? ») or any other question (answered once the task is done). An order, even said as a question
+ * (« tu peux ouvrir Notes ? »), a correction (« non, plutôt… ») or anything else is a new request. */
 function keepsTask (words) {
   const folded = fold(words)
   if (!folded) return true
+  if (ABOUT_TASK.some(q => (' ' + folded + ' ').includes(q))) return true
+  if (isImperative(words)) return false
   if (CORRECTIONS.some(c => folded === c || folded.startsWith(c + ' '))) return false
   if (isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))) return true
   return String(words).trim().endsWith('?') || QUESTIONS.some(q => (' ' + folded + ' ').includes(q))
@@ -149,4 +199,4 @@ function isFiller (words) {
   return !folded || isAcknowledgement(words) || folded.split(' ').every(w => FILLERS.has(w))
 }
 
-module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, keepsTask, isFiller, WORDS }
+module.exports = { L, useLanguage, describe, tidy, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS }

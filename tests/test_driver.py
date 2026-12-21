@@ -359,3 +359,37 @@ def test_a_read_with_only_the_echo_of_the_typing_asks_for_a_look():
     out = d.run([{"call_id": "t", "name": "type_text", "args": {"text": "Météo Tokyo"}},
                  {"call_id": "r", "name": "read", "args": {}}], lambda: False)
     assert "value" not in out[1]["result"] and out[1]["result"]["found"] is False
+
+
+def test_an_element_number_means_the_control_the_brain_saw_even_after_a_new_read():
+    hands = Hands()
+    d = driver(hands)   # the brain saw #3 « Envoyer »
+    hands.summary = SUMMARY.replace("3 interactable", "4 interactable").replace(
+        "  #3 push button 'Envoyer'", "  #3 AXButton 'Supprimer' @ (500, 450, 80, 40)\n  #4 push button 'Envoyer'")
+    d.run([{"call_id": "w", "name": "wait", "args": {"seconds": 0.5}},
+           {"call_id": "c", "name": "click", "args": {"element": 3}}], lambda: False)
+    clicks = [c for c in hands.calls if c["action"] == "click"]
+    assert clicks and clicks[-1].get("element") == 4
+
+
+def test_the_typed_text_is_never_read_back_even_when_its_field_had_to_be_waited_for():
+    hands = Hands(summary=CALC_BEFORE)
+    d = driver(hands)
+    field = "  #3 AXTextField 'Recherche' @ (300, 100, 300, 30)\n"
+    hands.summary = CALC_BEFORE.replace("2 interactable", "3 interactable") + field
+    out = d.run([{"call_id": "t", "name": "type_text", "args": {"text": "Météo Tokyo", "label": "Recherche"}}], lambda: False)
+    assert out[0]["result"]["ok"]
+    hands.summary = CALC_BEFORE.replace("2 interactable", "4 interactable") + field + \
+        "  #4 AXStaticText 'météo tokyo' @ (300, 160, 300, 30)\n"
+    out = d.run([{"call_id": "r", "name": "read", "args": {}}], lambda: False)
+    assert "value" not in out[0]["result"]
+
+
+def test_a_second_read_gives_what_is_new_since_the_first():
+    hands = Hands(summary=CALC_BEFORE)
+    d = driver(hands)
+    hands.summary = CALC_AFTER
+    first = d.run([{"call_id": "r", "name": "read", "args": {}}], lambda: False)[0]["result"]
+    hands.summary = CALC_AFTER.replace("'105'", "'108'")
+    second = d.run([{"call_id": "r", "name": "read", "args": {}}], lambda: False)[0]["result"]
+    assert first["value"] == "105" and second["value"] == "108"

@@ -100,6 +100,8 @@ function setEscape (on) {
 
 function start () {
   useLanguage(app.getLocale())
+  // Hermes and Talaria's brain, started from here, speak the same language when the model gives them nothing to say.
+  if (!process.env.TALARIA_LANG) process.env.TALARIA_LANG = app.getLocale()
   makeWindows()
   const hermes = config().hermes || 'hermes'
   const brainCommand = SELFTEST ? [process.execPath, path.join(__dirname, 'test', 'fake_brain.js')] : hermes
@@ -168,6 +170,7 @@ function start () {
   })
   ipcMain.on('voice:error', (event, message) => { log(`VOIX erreur : ${message}`); session.onVoiceError(String(message)) })
   ipcMain.on('voice:closed', (event, message) => session.onVoiceClosed(String(message || '')))
+  ipcMain.on('voice:reconnecting', (event, on) => session.onVoiceReconnecting(on === true))
   ipcMain.on('ui:ask', (event, text) => { log(`DEMANDE écrite : « ${String(text).slice(0, 200)} »`); session.ask(String(text || '')) })
   ipcMain.on('ui:mic', () => session.toggleMic())
   ipcMain.on('ui:stop', () => session.stop())

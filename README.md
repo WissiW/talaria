@@ -40,7 +40,8 @@ session into your Hermes history.
 
 ## Quick start
 
-From the Talaria page in Hermes, press **Install**. Or from a terminal:
+In Hermes, install a plugin from GitHub and paste `otsoa-dubief/talaria/talaria`: the plugin lives in the `talaria`
+folder, so the bare repository address finds nothing to install. Or from a terminal:
 
 ```sh
 hermes plugins install otsoa-dubief/talaria/talaria

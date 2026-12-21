@@ -70,24 +70,31 @@ class Session {
     this.sessionId = this.startedAt
     this.ui.show()
     if (!this.brain.running()) this.brain.start()
-    // Whatever happens on the way, a session never hangs in "connecting": 25 s, then it says so.
-    const mine = this.sessionId
-    this.later(() => {
-      if (this.phase === 'connecting' && this.sessionId === mine) this.fail(L('voiceTimeout'))
-    }, 25000)
     if (quiet) {
       this.goLive()
     } else if (this.brainInfo) {
       this.startVoice()
     } else {
       this.voiceWaiting = true  // the voice chosen is known once the brain is ready
+      this.watchConnecting(90000, L('brainTimeout'))   // Hermes starting cold can be slow, never this slow
     }
     this.changed()
+  }
+
+  /** Whatever happens on the way, a session never hangs in "connecting": the voice gets 25 s from when it starts,
+   * Hermes's brain 90 s before that. A newer watch replaces an older one. */
+  watchConnecting (ms, message) {
+    const mine = this.sessionId
+    const watch = this.connectWatch = {}
+    this.later(() => {
+      if (this.phase === 'connecting' && this.sessionId === mine && this.connectWatch === watch) this.fail(message)
+    }, ms)
   }
 
   startVoice () {
     this.voiceWaiting = false
     if (this.phase === 'idle' || this.quiet) return
+    this.watchConnecting(25000, L('voiceTimeout'))
     this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
     this.voice.use(this.engine)
     if (this.engine === 'gpt-live') { this.voice.start(this.mic); return }
@@ -184,6 +191,14 @@ class Session {
   }
 
   onVoiceReady () { if (this.phase === 'connecting') this.goLive() }
+
+  /** A brief drop of the voice: « Reconnexion… » while it lasts, then what was shown before, unless it changed. */
+  onVoiceReconnecting (on) {
+    if (this.phase === 'idle') return
+    if (on && this.status !== L('reconnecting')) { this.beforeReconnect = this.status; this.status = L('reconnecting') }
+    if (!on && this.status === L('reconnecting')) this.status = this.beforeReconnect || ''
+    this.changed()
+  }
 
   onVoiceClosed (message) { if (this.phase !== 'idle') this.fail(message || L('voiceClosed')) }
 

@@ -107,6 +107,9 @@ closest to their word (« réglages » is «Réglages» rather than «Paramètre
 - The sentence is unfinished, or you do not see what is meant: do not try things. Ask one short question.
 - « Non », « c'est pas ça »: your last action was wrong. Undo it if it changed something, then do what they now say, \
 read together with their earlier requests.
+- Words the user said while you worked come as « [L'utilisateur a dit pendant la tâche : …] »: a correction changes \
+what you do; a question (« quelle heure est-il ? ») gets its answer in your closing sentence, after what you did; \
+anything else, go on.
 - « Sors d'ici », « ferme ça »: close the page or panel in front (its close or back button, or Escape), never Talaria.
 - An action that changed nothing is not repeated: try one other way, else say what blocks.
 When the task is done, impossible, or needs the user (a password, a choice, a confirmation), stop calling tools \
@@ -332,7 +335,7 @@ def _quick_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
     """No screenshot needed: every step plainly ok, typed text found back in its field (or a value read after it),
     and every read gave its value."""
     reads = [results.get(c["call_id"]) for c in calls if c.get("name") == "read"]
-    return _all_ok(results, calls) and (not _unchecked(results, calls) or bool(_read_value(results, calls))) \
+    return _all_ok(results, calls) and not _unchecked(results, calls) \
         and all(isinstance(r, dict) and r.get("value") for r in reads)
 
 
@@ -360,11 +363,24 @@ def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[
     return ""
 
 
+def _looks_like_result(value: Any) -> bool:
+    """A number, a total, an amount, a conversion (« 105 », « 1 234,56 € », « 37,8 °C »): what typed keys make
+    appear, never a title or a message that changed by chance."""
+    text = str(value or "")
+    return any(ch.isdigit() for ch in text) and sum(ch.isalpha() for ch in text) <= 4
+
+
 def _unchecked(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
-    """Text was typed that the Mac could not find back in the field: the screen must be looked at first."""
-    return any(c.get("name") == "type_text" and not (isinstance(results.get(c["call_id"]), dict)
-                                                       and results[c["call_id"]].get("landed") is True)
-               for c in calls)
+    """Text was typed that the Mac could not find back in the field, and no number read after it shows it arrived
+    (keys typed into a calculator): the screen must be looked at first."""
+    proven = False
+    for c in reversed(calls):
+        r = results.get(c["call_id"])
+        if c.get("name") == "read" and isinstance(r, dict) and r.get("ok") is True and _looks_like_result(r.get("value")):
+            proven = True
+        if c.get("name") == "type_text" and not (isinstance(r, dict) and r.get("landed") is True) and not proven:
+            return True
+    return False
 
 
 def _wrote(calls: list[dict[str, Any]]) -> bool:
@@ -405,16 +421,60 @@ def _transient(exc: BaseException) -> bool:
     return "timeout" in name or "connection" in name or any(word in text for word in _PASSING)
 
 
+# What Talaria says itself when the model gives it nothing to say, in the user's language (TALARIA_LANG: the
+# language of the Talaria page in Hermes, else the computer's); a language not here reads English.
+SPOKEN: dict[str, dict[str, str]] = {
+    "access": {"fr": "Hermes n'a plus accès au modèle (reconnecte-le dans Hermes, puis redemande)",
+               "en": "Hermes has lost access to the model (reconnect it in Hermes, then ask again)",
+               "es": "Hermes ya no tiene acceso al modelo (vuelve a conectarlo en Hermes y pídemelo otra vez)",
+               "de": "Hermes hat keinen Zugriff mehr auf das Modell (verbinde es in Hermes neu und frag noch einmal)"},
+    "busy": {"fr": "le modèle ne répond pas pour l'instant, redemande-moi dans un instant",
+             "en": "the model is not answering right now, ask me again in a moment",
+             "es": "el modelo no responde ahora mismo, pídemelo otra vez en un momento",
+             "de": "das Modell antwortet gerade nicht, frag mich gleich noch einmal"},
+    "refused": {"fr": "le modèle a refusé la demande, tu peux la reformuler",
+                "en": "the model turned the request down, you can put it another way",
+                "es": "el modelo ha rechazado la petición, puedes decirla de otra forma",
+                "de": "das Modell hat die Anfrage abgelehnt, du kannst sie anders formulieren"},
+    "unchecked": {"fr": "J'ai agi, mais je n'ai pas pu vérifier le résultat.",
+                  "en": "I did it, but I could not check the result.",
+                  "es": "Lo he hecho, pero no he podido comprobar el resultado.",
+                  "de": "Ich habe es gemacht, konnte das Ergebnis aber nicht prüfen."},
+    "nothing": {"fr": "Je n'ai rien pu faire. Tu peux me le redire autrement ?",
+                "en": "I could not do anything. Can you say it another way?",
+                "es": "No he podido hacer nada. ¿Me lo dices de otra forma?",
+                "de": "Ich konnte nichts tun. Kannst du es anders sagen?"},
+    "stuck_on": {"fr": "Je bloque sur « {what} ». Tu me dis ce qui ne va pas ?",
+                 "en": "I am stuck on “{what}”. Can you tell me what is wrong?",
+                 "es": "Me he atascado en «{what}». ¿Me dices qué pasa?",
+                 "de": "Ich hänge bei „{what}“ fest. Sagst du mir, was nicht stimmt?"},
+    "stuck": {"fr": "Je bloque ici. Tu me dis ce qui ne va pas ?",
+              "en": "I am stuck here. Can you tell me what is wrong?",
+              "es": "Me he atascado aquí. ¿Me dices qué pasa?",
+              "de": "Ich hänge hier fest. Sagst du mir, was nicht stimmt?"},
+    "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
+                 "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
+                 "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
+                 "de": "Ich höre hier auf: Die Aufgabe braucht zu viele Schritte. Soll ich weitermachen?"},
+}
+
+
+def spoken(key: str, **values: str) -> str:
+    code = (os.environ.get("TALARIA_LANG") or "en")[:2].lower()
+    row = SPOKEN[key]
+    return row.get(code, row["en"]).format(**values)
+
+
 def _plain_error(exc: BaseException) -> str:
     """What the user hears when the model cannot answer: one sentence, no provider jargon."""
     status = _status(exc)
     if status in (401, 403):
-        return "Hermes n'a plus accès au modèle (reconnecte-le dans Hermes, puis redemande)"
+        return spoken("access")
     if _transient(exc):
-        return "le modèle ne répond pas pour l'instant, redemande-moi dans un instant"
+        return spoken("busy")
     if isinstance(exc, RuntimeError) and "aucun accès" in str(exc):
         return live_rtc._scrub(exc)
-    return "le modèle a refusé la demande, tu peux la reformuler"
+    return spoken("refused")
 
 
 class _Amended(Exception):
@@ -532,8 +592,7 @@ class Brain:
                         else:
                             turn.append({"role": "user", "content": [nudge]})
                         continue
-                    said = ("J'ai agi, mais je n'ai pas pu vérifier le résultat." if acted
-                            else "Je n'ai rien pu faire. Tu peux me le redire autrement ?")
+                    said = spoken("unchecked") if acted else spoken("nothing")
                 self._remember(text, said)
                 send({"type": "done", "id": task_id, "text": said})
                 return
@@ -581,14 +640,13 @@ class Brain:
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 self._remember(text, "(bloqué)")
-                send({"type": "done", "id": task_id, "text": f"Je bloque sur « {stuck} ». Tu me dis ce qui ne va pas ?"
-                      if stuck != "?" else "Je bloque ici. Tu me dis ce qui ne va pas ?"})
+                send({"type": "done", "id": task_id, "text": spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")})
                 return
             value = _read_value(results, wire_calls)
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
                 closing = closing.replace(READ, value) if value else ""
-            # Typed text is checked on screen before saying it is done; a value read after it is that check.
-            if finish is not None and closing and _all_ok(results, wire_calls) and (not _unchecked(results, wire_calls) or value) \
+            # Typed text is checked on screen before saying it is done; a number read after it is that check.
+            if finish is not None and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 self._remember(text, closing)
                 send({"type": "done", "id": task_id, "text": closing})
@@ -612,7 +670,7 @@ class Brain:
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
         self._remember(text, "(trop d'étapes)")
-        send({"type": "done", "id": task_id, "text": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?"})
+        send({"type": "done", "id": task_id, "text": spoken("too_long")})
 
     @staticmethod
     def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],

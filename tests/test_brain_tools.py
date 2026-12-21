@@ -246,7 +246,8 @@ def test_unreadable_act_arguments_go_back_to_the_model():
     assert "not valid JSON" in tool["content"]
 
 
-def test_nothing_said_after_acting_is_asked_again_never_a_blind_cest_fait():
+def test_nothing_said_after_acting_is_asked_again_never_a_blind_cest_fait(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     complete = model(NS(content="", tool_calls=[call(1, "click", {"label": "OK"})]),
                      NS(content="", tool_calls=[]), NS(content="", tool_calls=[]))
     sent = []
@@ -255,7 +256,8 @@ def test_nothing_said_after_acting_is_asked_again_never_a_blind_cest_fait():
     assert len(complete.seen) == 3 and sent[-1]["text"] == "J'ai agi, mais je n'ai pas pu vérifier le résultat."
 
 
-def test_a_passing_provider_failure_is_retried_and_never_said_raw():
+def test_a_passing_provider_failure_is_retried_and_never_said_raw(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     from talaria.brain import _plain_error, _transient
 
     class Upstream(Exception):
@@ -310,3 +312,22 @@ def test_the_tokens_a_reply_cost_are_read_from_any_usage_shape():
     assert _usage({"input_tokens": 900, "output_tokens": 40, "cache_read_input_tokens": 600}) \
         == {"tokens_in": 900, "tokens_cached": 600, "tokens_out": 40}
     assert _usage(None) == {}
+
+
+def test_typed_text_not_found_back_is_confirmed_only_by_a_number_read_after_it():
+    from talaria.brain import _unchecked
+    calls = [{"call_id": "t", "name": "type_text"}, {"call_id": "r", "name": "read"}]
+    lost = {"ok": True, "landed": False}
+    assert not _unchecked({"t": lost, "r": {"ok": True, "value": "105"}}, calls)
+    assert _unchecked({"t": lost, "r": {"ok": True, "value": "Message envoyé"}}, calls)
+    assert _unchecked({"t": lost, "r": {"ok": True, "value": "105"}}, list(reversed(calls)))
+    assert not _unchecked({"t": {"ok": True, "landed": True}}, calls[:1])
+
+
+def test_what_talaria_says_itself_is_in_the_users_language(monkeypatch):
+    from talaria.brain import SPOKEN, spoken
+    assert all(set(row) == {"fr", "en", "es", "de"} for row in SPOKEN.values())
+    monkeypatch.setenv("TALARIA_LANG", "de-DE")
+    assert spoken("stuck_on", what="Senden").startswith("Ich hänge bei „Senden“")
+    monkeypatch.setenv("TALARIA_LANG", "it")
+    assert spoken("nothing") == SPOKEN["nothing"]["en"]

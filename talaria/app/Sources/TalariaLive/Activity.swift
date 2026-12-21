@@ -20,6 +20,7 @@ final class Activity: ObservableObject {
 
     @Published var phase = SessionController.Phase.idle
     @Published var status = ""
+    var beforeDrop: String?                  // what « Reconnexion… » covers, shown again when the voice is back
     @Published var you = ""
     @Published var said = ""
     @Published var note = ""

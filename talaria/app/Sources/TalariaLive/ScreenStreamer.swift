@@ -93,6 +93,7 @@ final class ScreenStreamer {
     @discardableResult
     func captureSettled(maxWait: Double) -> Double {
         let started = Date()
+        queue.sync { self.followFrontWindow() }   // the frame the model is about to see: the screen the work is on
         guard let filter, mayShow?() ?? true else {
             captureNowAndWait()
             return Date().timeIntervalSince(started)
@@ -215,7 +216,9 @@ final class ScreenStreamer {
         }
         hiddenAnnounced = false
         busy = true
-        followFrontWindow()
+        // Only a frame the model will look at moves to the other screen: between two looks, its x,y stay on the one
+        // it saw.
+        if force { followFrontWindow() }
         guard let filter = self.filter else { busy = false; completion?(); return }
         SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [weak self] image, _ in
             guard let self else { completion?(); return }

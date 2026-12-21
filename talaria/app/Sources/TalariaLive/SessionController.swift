@@ -588,6 +588,7 @@ final class SessionController {
     private var gptWired = false
     private var attempt = 0
     private var micFloor = 0.01                 // the microphone's quiet level, learned as it goes
+    private var micSamples = 0
     private var micLoudAt = Date.distantPast    // last time it heard more than that: the user speaking
     private var taskWords = ""   // the request the brain is on
 
@@ -649,7 +650,15 @@ final class SessionController {
         voice.onReconnecting = { [weak self] dropped in
             guard let self, self.phase == .live else { return }
             Trace.log(dropped ? "VOIX : connexion coupée, j'attends qu'elle revienne" : "VOIX : connexion revenue")
-            self.pill.setState(dropped ? L("Reconnexion…") : L("À l'écoute"))
+            Activity.main { activity in  // back: what was shown before, unless something else replaced it meanwhile
+                let reconnecting = L("Reconnexion…")
+                if dropped {
+                    if activity.status != reconnecting { activity.beforeDrop = activity.status }
+                    activity.status = reconnecting
+                } else if activity.status == reconnecting {
+                    activity.status = activity.beforeDrop ?? L("À l'écoute")
+                }
+            }
         }
         voice.onLevels = { [weak self] mic, out in  // the sphere moves with both voices; a pause in the words is told
             guard let self else { return }           // from a pause in the voice
@@ -658,7 +667,10 @@ final class SessionController {
                 if out > 0.01 { activity.voice(out, seconds: 0.15) }
             }
             self.talk.lock()
-            self.micFloor = mic < self.micFloor ? mic : self.micFloor + (mic - self.micFloor) * 0.01
+            // The room's level is learned fast over the first measures (a few seconds), then slowly.
+            self.micSamples += 1
+            let rate = self.micSamples < 40 ? 0.1 : 0.01
+            self.micFloor = mic < self.micFloor ? mic : self.micFloor + (mic - self.micFloor) * rate
             if mic > max(0.015, self.micFloor * 4) { self.micLoudAt = Date() }
             self.talk.unlock()
         }
@@ -834,7 +846,7 @@ final class SessionController {
             guard current == id, !self.stopRequested else { return }
             let asked = outcome.text.hasSuffix("?") && Date().timeIntervalSince(outcome.at) < 30
             if words.isEmpty ? reacted : (FastPath.isAcknowledgement(words) && !asked) {
-                self.finish(id, text: "D'accord.")
+                self.finish(id, text: L("D'accord."))
                 return
             }
             if let firstHalf, !words.isEmpty, !FastPath.isImperative(words) || FastPath.looksUnfinished(firstHalf) {
@@ -847,7 +859,7 @@ final class SessionController {
             }
             if Settings.shared.data.fastPath, let command = FastPath.parse(words) {
                 if command == .stop {
-                    self.finish(id, text: "D'accord.")
+                    self.finish(id, text: L("D'accord."))
                 } else {
                     self.runFast(command, words: words, id: id)
                 }
@@ -1094,11 +1106,11 @@ final class SessionController {
             let generation = self.currentGeneration
             guard self.isActive(id), !self.stopRequested else { return }
             if self.safety.frontIsProtected() != nil {
-                self.finish(id, text: "C'est une fenêtre protégée : je n'y touche pas.")
+                self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
                 return
             }
             var result: [String: Any] = ["ok": false]
-            var said = "C'est fait."
+            var said = L("C'est fait.")
             switch command {
             case .scroll(let direction, let lines):
                 let point = self.scrollPoint()
@@ -1108,10 +1120,10 @@ final class SessionController {
                     if (result["ok"] as? Bool) != true { break }
                     usleep(40_000)
                 }
-                said = "Voilà."
+                said = L("Voilà.")
             case .open(let name):
                 result = self.run("open_app", ["name": name, "_try": true], generation: generation)
-                said = "\((result["opened"] as? String) ?? name.capitalized) est ouvert."
+                said = L("%@ est ouvert.", (result["opened"] as? String) ?? name.capitalized)
             case .click(let label):
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
                 result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], generation: generation)
@@ -1144,7 +1156,7 @@ final class SessionController {
                 return
             }
             if (result["cancelled"] as? Bool) == true || (result["blocked"] as? Bool) == true {
-                self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Je ne peux pas faire ça ici.") : "D'accord, j'annule.")
+                self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("Je ne peux pas faire ça ici.")) : L("D'accord, j'annule."))
                 return
             }
             // Not that simple (no such app or button): the brain looks at the screen.
@@ -1349,7 +1361,7 @@ final class SessionController {
             talk.unlock()
             // A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other.
             let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            if let plugin = message["version"] as? String, !plugin.isEmpty, !mine.isEmpty, plugin != mine {
+            if let plugin = message["version"] as? String, !plugin.isEmpty, !mine.isEmpty, Self.older(mine, than: plugin) {
                 Trace.log("VERSION : plugin \(plugin), app \(mine)")
                 pill.note(String(format: L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@)."), mine, plugin), seconds: 10)
             }
@@ -1398,8 +1410,8 @@ final class SessionController {
         case "done", "error":
             guard isActive(id) else { return }
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
-            let text = kind == "done" ? (message["text"] as? String ?? "C'est fait.")
-                : "Je n'y arrive pas : \(message["error"] as? String ?? "erreur")."
+            let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
+                : L("Je n'y arrive pas : %@.", message["error"] as? String ?? L("erreur"))
             finish(id, text: text)
         default:
             break
@@ -1492,14 +1504,33 @@ final class SessionController {
     }
 
     /// Every result plainly ok: with `quick` (the brain already has its closing sentence), no screenshot is needed.
-    private static func allOK(_ results: [[String: Any]]) -> Bool {
-        // Typed text not found back in a field is checked by a value read after it (keys typed into a calculator).
-        let read = results.contains { ($0["result"] as? [String: Any])?["value"] != nil }
-        return !results.isEmpty && results.allSatisfy { entry in
+    static func allOK(_ results: [[String: Any]]) -> Bool {
+        // Typed text not found back in a field is shown to have arrived only by a number read after it (keys typed
+        // into a calculator), never by any text that changed by chance (a title, a message).
+        var proven = false
+        for entry in results.reversed() {
             guard let r = entry["result"] as? [String: Any] else { return false }
-            return (r["ok"] as? Bool) == true && r["under_cursor"] == nil && r["skipped"] == nil && r["refused"] == nil
-                && r["unchanged"] == nil && ((r["landed"] as? Bool) != false || read) && (r["found"] as? Bool) != false
+            if let value = r["value"], looksLikeResult("\(value)") { proven = true }
+            guard (r["ok"] as? Bool) == true, r["under_cursor"] == nil, r["skipped"] == nil, r["refused"] == nil,
+                  r["unchanged"] == nil, (r["found"] as? Bool) != false, (r["landed"] as? Bool) != false || proven
+            else { return false }
         }
+        return !results.isEmpty
+    }
+
+    /// « 0.14.1 » before « 0.14.10 »: the app is behind its plugin (an app ahead of it is a build in progress).
+    static func older(_ version: String, than other: String) -> Bool {
+        let a = version.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+        let b = other.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+        for i in 0..<max(a.count, b.count) where (i < a.count ? a[i] : 0) != (i < b.count ? b[i] : 0) {
+            return (i < a.count ? a[i] : 0) < (i < b.count ? b[i] : 0)
+        }
+        return false
+    }
+
+    /// « 105 », « 1 234,56 € », « 37,8 °C »: what typed keys make appear (as in brain.py's `_looks_like_result`).
+    static func looksLikeResult(_ value: String) -> Bool {
+        value.contains { $0.isNumber } && value.filter { $0.isLetter }.count <= 4
     }
 
     private func finishBrainTurn(id: String, quick: Bool = false) {
@@ -1819,6 +1850,9 @@ final class SessionController {
                     state = ["state": after.on ? "on" : "off"]
                 } else if before.role == "AXRadioButton", before.on {
                     state = ["state": "on", "already": true]  // the choice was already the one asked for
+                } else if after == nil {
+                    // Gone with the click (a menu or a popover that closes): nothing to read, nothing claimed.
+                    state = ["note": "The control is gone after the click: its state could not be read."]
                 } else {
                     state = ["unchanged": true, "note": "Clicked, but its state did not change."]
                     Trace.log("INCHANGÉ : « \(target?.label ?? snapped?.label ?? "?") » (\(before.role)) n'a pas changé d'état")
@@ -1997,7 +2031,9 @@ final class SessionController {
                     _ = waitInFront(expected, seconds: max(0.2, deadline.timeIntervalSinceNow))
                     return
                 }
+                // Another app took it (a map link opens Maps). A system prompt (« Open with? ») is not an app: wait on.
                 if app.processIdentifier != before?.processIdentifier, app.processIdentifier != me,
+                   app.activationPolicy == .regular,
                    Inspector.frontWindowFrame() != nil || Date().timeIntervalSince(started) > 1.5 { return }
             }
             if let expected, Date() >= nextPush, Inspector.frontApp()?.processIdentifier == before?.processIdentifier {
@@ -2087,6 +2123,7 @@ final class SessionController {
         }
         var opened: String?
         var location: URL?
+        var wasInFront = false
         DispatchQueue.main.sync {
             let workspace = NSWorkspace.shared
             if let running = workspace.runningApplications.first(where: { app in
@@ -2105,6 +2142,7 @@ final class SessionController {
                 opened = found.name
             }
             if let location {
+                wasInFront = AppFinder.same(Inspector.frontApp(), location) && Inspector.frontWindowFrame() != nil
                 let how = NSWorkspace.OpenConfiguration()
                 how.activates = true
                 workspace.openApplication(at: location, configuration: how) { _, error in
@@ -2122,7 +2160,7 @@ final class SessionController {
         if let location, !waitInFront(location, seconds: 6, still: false) {
             return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."]
         }
-        openedAt = Date()
+        if !wasInFront { openedAt = Date() }   // already in front with its window: nothing is settling
         return opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened]
     }
 }

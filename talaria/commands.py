@@ -238,12 +238,54 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
     return result
 
 
+def prepare_first_install(*, out: Callable[[str], None] = print, steps: Any = None) -> bool:
+    """A first install, so that one command does it all: Hermes's computer_use and browser tools on, and what the
+    system needs to run the app (Windows, Linux: computer_use's driver, from Hermes; the Mac: Apple's command line
+    tools, from Apple's own installer window). False when the app cannot be installed yet."""
+    if steps is None:
+        from . import setup_steps as steps  # noqa: PLC0415
+    cli = steps.hermes()
+    out(tr("→ Activation des outils computer_use et browser de Hermes", "→ Turning on Hermes's computer_use and browser tools"))
+    if not steps.enable_tools(cli):
+        out(tr("  ⚠ échec : à refaire avec hermes talaria setup --apply", "  ⚠ failed: run hermes talaria setup --apply"))
+    if sys.platform != "darwin":
+        out(tr("→ Pilote de computer_use (installé par Hermes)…", "→ computer_use's driver (installed by Hermes)…"))
+        if not steps.install_driver(cli):
+            out(tr("  ⚠ échec : lance hermes computer-use install, puis réessaie",
+                   "  ⚠ failed: run hermes computer-use install, then try again"))
+            return False
+        return True
+    if not steps.apple_tools_ready():
+        out(tr("Les outils de développement d'Apple manquent : la fenêtre d'installation d'Apple s'ouvre. Clique sur "
+               "Installer ; la suite se fait toute seule.",
+               "Apple's developer tools are missing: Apple's installer window opens. Click Install; the rest follows "
+               "by itself."))
+        if not steps.get_apple_tools():
+            out(tr("Les outils d'Apple ne sont toujours pas là : installe-les (xcode-select --install), puis relance.",
+                   "Apple's tools are still missing: install them (xcode-select --install), then run this again."))
+            return False
+    return True
+
+
+def app_present(dest: str) -> bool:
+    if sys.platform != "darwin":
+        from . import companion_setup  # noqa: PLC0415
+        return bool(companion_setup.installed())
+    return (Path(dest) / "Talaria Live.app").exists()
+
+
 def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[str]], int]] = None,
-              out: Callable[[str], None] = print, pause: Callable[[float], None] = time.sleep) -> int:
+              out: Callable[[str], None] = print, pause: Callable[[float], None] = time.sleep,
+              prepare: Optional[Callable[[], bool]] = None) -> int:
     script = APP_DIR / "build.sh"
     if not script.exists():
         out(tr("Sources de l'app introuvables dans le plugin.", "The app's sources are missing from the plugin."))
         return 2
+    # A first install also prepares Hermes and the system; an update never touches Hermes's settings again.
+    if prepare is None and runner is None and not app_present(dest):
+        prepare = lambda: prepare_first_install(out=out)  # noqa: E731
+    if prepare is not None and not prepare():
+        return 1
     if sys.platform != "darwin" and runner is None:
         return install_companion(open_after=open_after, out=out)
     run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
@@ -289,8 +331,6 @@ def install_companion(*, open_after: bool = True, out: Callable[[str], None] = p
         return 1
     out(tr("Talaria Live est installée dans ", "Talaria Live is installed in ") + str(done.get("home"))
         + tr(". Raccourci : Ctrl+Espace.", ". Shortcut: Ctrl+Space."))
-    out(tr("Pour agir à l'écran, Talaria utilise l'outil computer_use de Hermes : ",
-           "To act on screen, Talaria uses Hermes's computer_use tool: ") + "hermes computer-use install")
     return 0
 
 

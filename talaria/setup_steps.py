@@ -1,0 +1,91 @@
+"""What a first install needs besides the app, done by one button (Install, on the Talaria page in Hermes) or one
+command (`hermes talaria app`): Hermes's computer_use and browser tools turned on; on Windows and Linux the driver
+computer_use acts through (Hermes installs its own pinned one); on the Mac, Apple's command line tools the app is
+built with (Apple's own installer window, no password).
+
+Standalone, with no import from the package: the page's backend loads this file by its path.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+TOOLSETS = ["tools", "enable", "computer_use", "browser"]
+APPLE_TOOLS_WAIT = 45 * 60   # Apple's installer downloads its tools: several minutes on a slow line
+
+Runner = Callable[[Sequence[str], float], int]
+
+
+def run(argv: Sequence[str], timeout: float) -> int:
+    """Its exit code; 1 when it cannot run or takes too long. Its output is not needed."""
+    try:
+        return subprocess.run(list(argv), check=False, capture_output=True, text=True, timeout=timeout).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
+def hermes() -> str:
+    """The `hermes` command, also when the page's server was started without it on its PATH."""
+    found = shutil.which("hermes")
+    if found:
+        return found
+    for candidate in (Path.home() / ".local" / "bin" / "hermes", Path.home() / ".hermes" / "hermes-agent" / ".hermes" / "bin" / "hermes"):
+        if candidate.exists():
+            return str(candidate)
+    return ""
+
+
+def enable_tools(cli: str, runner: Runner = run) -> bool:
+    """`hermes talaria setup --apply`: Hermes's computer_use and browser tools on, nothing else."""
+    return bool(cli) and runner([cli, *TOOLSETS], 120) == 0
+
+
+def driver_ready(cli: str, runner: Runner = run) -> bool:
+    return bool(cli) and runner([cli, "computer-use", "status"], 60) == 0
+
+
+def install_driver(cli: str, runner: Runner = run) -> bool:
+    """Windows and Linux: Talaria acts through Hermes's computer_use, whose driver Hermes installs and pins."""
+    if driver_ready(cli, runner):
+        return True
+    if not cli:
+        return False
+    runner([cli, "computer-use", "install"], 900)
+    return driver_ready(cli, runner)
+
+
+def apple_tools_ready(runner: Runner = run, developer: Optional[Callable[[], str]] = None) -> bool:
+    """Apple's compiler is there. Read from the folder xcode-select names: running xcrun without the tools would
+    open Apple's installer window by itself."""
+    if developer is None:
+        def developer() -> str:
+            try:
+                done = subprocess.run(["/usr/bin/xcode-select", "-p"], check=False, capture_output=True, text=True, timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                return ""
+            return done.stdout.strip() if done.returncode == 0 else ""
+    folder = developer()
+    if not folder:
+        return False
+    root = Path(folder)
+    return (root / "usr" / "bin" / "swiftc").exists() \
+        or (root / "Toolchains" / "XcodeDefault.xctoolchain" / "usr" / "bin" / "swiftc").exists()
+
+
+def get_apple_tools(*, ready: Callable[[], bool] = apple_tools_ready, runner: Runner = run,
+                    sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                    wait: float = APPLE_TOOLS_WAIT, on_wait: Callable[[], None] = lambda: None) -> bool:
+    """Opens Apple's installer window for its command line tools, then waits until they are there."""
+    if ready():
+        return True
+    runner(["/usr/bin/xcode-select", "--install"], 30)
+    on_wait()
+    end = clock() + wait
+    while clock() < end:
+        sleep(5)
+        if ready():
+            return True
+    return False

@@ -71,15 +71,19 @@ const LOCALES = {
     journalSubOne: "All in a row in the “Talaria” conversation, where you can also talk to your agent",
     journalSubOff: "Nothing is kept in Hermes",
     appMissing: "The Mac app still needs installing",
-    appMissingSub: "It gives Talaria macOS access and the ⌃ Space shortcut. It shows up nowhere.",
+    appMissingSub: "It gives Talaria macOS access and the ⌃ Space shortcut. It shows up nowhere. Install also turns on Hermes's computer_use and browser tools.",
     install: "Install",
     installing: "Installing…",
     installingSub: "One or two minutes: the app is built on your Mac.",
-    noTools: "Apple's developer tools are missing. Run this in a terminal, then try again:",
+    noTools: "Apple's developer tools did not install. Try again to reopen Apple's window, or run this in a terminal:",
+    stepHermes: "Turning on Hermes's computer_use and browser tools…",
+    stepDriver: "Hermes is installing the driver computer_use acts through. A few minutes the first time.",
+    stepTools: "The app is built with Apple's developer tools: Apple's window has opened. Click Install there, Talaria goes on by itself.",
+    driverFailed: "Hermes could not install computer_use's driver. Run this in a terminal, then try again:",
     installFailed: "The installation did not finish.",
     tagline: "Your Hermes agent acts while you talk to it, from any app.",
     appMissingPc: "The Talaria Live app still needs installing",
-    appMissingSubPc: "It gives Talaria the Ctrl + Space shortcut, the voice and the capsule. It shows up nowhere.",
+    appMissingSubPc: "It gives Talaria the Ctrl + Space shortcut, the voice and the capsule. It shows up nowhere. Install also turns on Hermes's computer_use and browser tools, and their driver.",
     installingSubPc: "One or two minutes: the app is downloading.",
     voiceLabel: "Voice",
     brainLabel: "Model that sees and acts",
@@ -171,15 +175,19 @@ const LOCALES = {
     journalSubOne: "Toutes à la suite dans la discussion « Talaria », où tu peux aussi parler à ton agent",
     journalSubOff: "Rien n'est gardé dans Hermes",
     appMissing: "Il reste à installer l'app Mac",
-    appMissingSub: "Elle donne à Talaria les accès de macOS et le raccourci ⌃ Espace. Elle ne s'affiche nulle part.",
+    appMissingSub: "Elle donne à Talaria les accès de macOS et le raccourci ⌃ Espace. Elle ne s'affiche nulle part. Installer active aussi les outils computer_use et browser de Hermes.",
     install: "Installer",
     installing: "Installation…",
     installingSub: "Une à deux minutes : l'app est construite sur ton Mac.",
-    noTools: "Il manque les outils de développement d'Apple. Lance ceci dans un terminal, puis réessaie :",
+    noTools: "Les outils de développement d'Apple ne se sont pas installés. Réessaie pour rouvrir la fenêtre d'Apple, ou lance ceci dans un terminal :",
+    stepHermes: "Activation des outils computer_use et browser de Hermes…",
+    stepDriver: "Hermes installe le pilote par lequel computer_use agit. Quelques minutes la première fois.",
+    stepTools: "L'app se construit avec les outils de développement d'Apple : la fenêtre d'Apple s'est ouverte. Clique sur Installer, Talaria continue toute seule.",
+    driverFailed: "Hermes n'a pas pu installer le pilote de computer_use. Lance ceci dans un terminal, puis réessaie :",
     installFailed: "L'installation n'a pas abouti.",
     tagline: "Ton agent Hermes agit pendant que tu lui parles, depuis n'importe quelle app.",
     appMissingPc: "Il reste à installer l'app Talaria Live",
-    appMissingSubPc: "Elle donne à Talaria le raccourci Ctrl + Espace, la voix et la capsule. Elle ne s'affiche nulle part.",
+    appMissingSubPc: "Elle donne à Talaria le raccourci Ctrl + Espace, la voix et la capsule. Elle ne s'affiche nulle part. Installer active aussi les outils computer_use et browser de Hermes, et leur pilote.",
     installingSubPc: "Une à deux minutes : l'app est téléchargée.",
     voiceLabel: "Voix",
     brainLabel: "Modèle qui voit et agit",
@@ -271,15 +279,19 @@ const LOCALES = {
     journalSubOne: "Todas seguidas en la conversación «Talaria», donde también puedes hablar con tu agente",
     journalSubOff: "No se guarda nada en Hermes",
     appMissing: "Falta instalar la app para Mac",
-    appMissingSub: "Da a Talaria los accesos de macOS y el atajo ⌃ Espacio. No aparece en ningún sitio.",
+    appMissingSub: "Da a Talaria los accesos de macOS y el atajo ⌃ Espacio. No aparece en ningún sitio. Instalar también activa las herramientas computer_use y browser de Hermes.",
     install: "Instalar",
     installing: "Instalando…",
     installingSub: "Uno o dos minutos: la app se construye en tu Mac.",
-    noTools: "Faltan las herramientas de desarrollo de Apple. Ejecuta esto en un terminal y vuelve a intentarlo:",
+    noTools: "Las herramientas de desarrollo de Apple no se han instalado. Vuelve a intentarlo para reabrir la ventana de Apple, o ejecuta esto en un terminal:",
+    stepHermes: "Activando las herramientas computer_use y browser de Hermes…",
+    stepDriver: "Hermes instala el controlador con el que actúa computer_use. Unos minutos la primera vez.",
+    stepTools: "La app se construye con las herramientas de desarrollo de Apple: se ha abierto la ventana de Apple. Haz clic en Instalar, Talaria sigue sola.",
+    driverFailed: "Hermes no ha podido instalar el controlador de computer_use. Ejecuta esto en un terminal y vuelve a intentarlo:",
     installFailed: "La instalación no ha terminado.",
     tagline: "Tu agente Hermes actúa mientras le hablas, desde cualquier app.",
     appMissingPc: "Falta instalar la app Talaria Live",
-    appMissingSubPc: "Da a Talaria el atajo Ctrl + Espacio, la voz y la cápsula. No aparece en ningún sitio.",
+    appMissingSubPc: "Da a Talaria el atajo Ctrl + Espacio, la voz y la cápsula. No aparece en ningún sitio. Instalar también activa las herramientas computer_use y browser de Hermes, y su controlador.",
     installingSubPc: "Uno o dos minutos: se descarga la app.",
     voiceLabel: "Voz",
     brainLabel: "Modelo que ve y actúa",
@@ -399,15 +411,19 @@ const LOCALES = {
     journalSubOne: "Alle nacheinander im Gespräch „Talaria“, wo du auch mit deinem Agenten sprechen kannst",
     journalSubOff: "In Hermes wird nichts gespeichert",
     appMissing: "Die Mac-App muss noch installiert werden",
-    appMissingSub: "Sie gibt Talaria die macOS-Zugriffe und das Kürzel ⌃ Leertaste. Sie erscheint nirgends.",
+    appMissingSub: "Sie gibt Talaria die macOS-Zugriffe und das Kürzel ⌃ Leertaste. Sie erscheint nirgends. Installieren schaltet auch die Werkzeuge computer_use und browser von Hermes ein.",
     install: "Installieren",
     installing: "Installation…",
     installingSub: "Ein bis zwei Minuten: Die App wird auf deinem Mac gebaut.",
-    noTools: "Die Entwicklerwerkzeuge von Apple fehlen. Führe dies im Terminal aus und versuche es erneut:",
+    noTools: "Die Entwicklerwerkzeuge von Apple wurden nicht installiert. Versuche es erneut, um Apples Fenster wieder zu öffnen, oder führe dies im Terminal aus:",
+    stepHermes: "Die Werkzeuge computer_use und browser von Hermes werden eingeschaltet…",
+    stepDriver: "Hermes installiert den Treiber, über den computer_use handelt. Beim ersten Mal ein paar Minuten.",
+    stepTools: "Die App wird mit Apples Entwicklerwerkzeugen gebaut: Apples Fenster ist offen. Klicke dort auf Installieren, Talaria macht von selbst weiter.",
+    driverFailed: "Hermes konnte den Treiber von computer_use nicht installieren. Führe dies im Terminal aus und versuche es erneut:",
     installFailed: "Die Installation wurde nicht abgeschlossen.",
     tagline: "Dein Hermes-Agent handelt, während du mit ihm sprichst, aus jeder App.",
     appMissingPc: "Die App Talaria Live muss noch installiert werden",
-    appMissingSubPc: "Sie gibt Talaria das Kürzel Strg + Leertaste, die Stimme und die Kapsel. Sie erscheint nirgends.",
+    appMissingSubPc: "Sie gibt Talaria das Kürzel Strg + Leertaste, die Stimme und die Kapsel. Sie erscheint nirgends. Installieren schaltet auch die Werkzeuge computer_use und browser von Hermes ein, samt ihrem Treiber.",
     installingSubPc: "Ein bis zwei Minuten: Die App wird heruntergeladen.",
     voiceLabel: "Stimme",
     brainLabel: "Modell, das sieht und handelt",
@@ -1150,6 +1166,13 @@ function Notice({ title, text, children }) {
   return jsxs('div', { className: 'tal-home', children: [jsx('h1', { children: title }), jsx('p', { className: 'tal-soft', children: text }), children] })
 }
 
+/** What the page's Install is doing (one press does it all), and what to run by hand when a step fails. */
+const INSTALL_STEPS = { hermes: 'stepHermes', driver: 'stepDriver', tools: 'stepTools', app: 'installingSub' }
+const INSTALL_ERRORS = {
+  no_tools: { text: 'noTools', code: 'xcode-select --install' },
+  driver: { text: 'driverFailed', code: 'hermes computer-use install' }
+}
+
 /** Windows and Linux: the companion app, Ctrl + Space, no macOS access to grant. */
 const PC_KEYS = new Set(['appMissing', 'appMissingSub', 'installingSub'])
 function forPlatform(t, platform) {
@@ -1179,10 +1202,11 @@ function Page() {
   else if (state && !state.running && state.supported === false) notice = jsx(Notice, { title: t('notMac'), text: t('notMacSub') })
   else if (state && !state.running && (state.installed === false || state.installing)) notice = jsx(Notice, {
     title: state.installing ? t('installing') : t('appMissing'),
-    text: state.installing ? t('installingSub') : state.install_error ? (state.install_error === 'no_tools' ? t('noTools') : t('installFailed')) : t('appMissingSub'),
+    text: state.installing ? t(INSTALL_STEPS[state.install_step] || 'installingSub')
+      : state.install_error ? t(INSTALL_ERRORS[state.install_error]?.text || 'installFailed') : t('appMissingSub'),
     children: state.installing ? null : jsxs(Fragment, { children: [
       jsx('button', { className: 'tal-go', type: 'button', onClick: () => void command('install'), children: state.install_error ? t('retry') : t('install') }),
-      state.install_error === 'no_tools' ? jsx('code', { className: 'tal-hint', children: 'xcode-select --install' }) : state.install_error ? jsx('p', { className: 'tal-hint', children: state.install_error }) : null
+      INSTALL_ERRORS[state.install_error] ? jsx('code', { className: 'tal-hint', children: INSTALL_ERRORS[state.install_error].code }) : state.install_error ? jsx('p', { className: 'tal-hint', children: state.install_error }) : null
     ] })
   })
   let body = null

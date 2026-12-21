@@ -31,6 +31,7 @@ def _load(name: str) -> Any:
 
 link = _load("link")
 companion = _load("companion_setup")
+steps = _load("setup_steps")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
                       "history", "conversation", "forget", "install"})
@@ -43,7 +44,9 @@ def installed() -> Optional[Path]:
     return next((path for path in APPS if path.exists()), None)
 
 
-INSTALL: dict[str, Any] = {"task": None, "error": ""}   # the app being built from the page, one build at a time
+# The page's Install, one at a time: its step (hermes: Hermes's tools; driver: computer_use's driver; tools: Apple's
+# command line tools; app: the app itself), what stopped it, and what is left to do by hand.
+INSTALL: dict[str, Any] = {"task": None, "error": "", "step": "", "note": ""}
 
 
 def closed_state() -> dict[str, Any]:
@@ -52,37 +55,53 @@ def closed_state() -> dict[str, Any]:
     supported = sys.platform == "darwin" or companion.target() is not None
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
+            "install_step": INSTALL["step"], "install_note": INSTALL["note"],
             "mode": "idle", "phase": "idle", "items": []}
 
 
 async def install() -> dict[str, Any]:
-    """The page's "Install" button: builds the app from the plugin's sources (as `hermes talaria app --open`), in
-    the background; the page follows it through its state."""
+    """The page's "Install" button, everything in one press (as `hermes talaria app --open` on a first install):
+    Hermes's tools, the driver or Apple's tools the system needs, then the app, opened. In the background; the page
+    follows it through its state."""
     if installed() is not None:
         return {"ok": True, "state": closed_state()}
     task = INSTALL["task"]
     if task is None or task.done():
-        INSTALL["error"] = ""
+        INSTALL.update(error="", step="", note="")
         INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, _build)
     return {"ok": True, "state": closed_state()}
 
 
 def _build() -> None:
-    """Same as `hermes talaria app --open`: this file is loaded on its own by Hermes, so it runs the build script
-    itself rather than importing the plugin's commands."""
-    import shutil  # noqa: PLC0415
+    """This file is loaded on its own by Hermes: it runs the steps and the build script itself rather than
+    importing the plugin's commands."""
     import subprocess  # noqa: PLC0415
+    cli = steps.hermes()
+    INSTALL["step"] = "hermes"
+    if not steps.enable_tools(cli):  # the app works without them; Hermes conversations need them
+        INSTALL["note"] = "setup"
     if sys.platform != "darwin":
-        done = companion.install(shutil.which("hermes") or "")
+        INSTALL["step"] = "driver"
+        if not steps.install_driver(cli):
+            INSTALL["error"] = "driver"
+            return
+        INSTALL["step"] = "app"
+        done = companion.install(cli)
         if not done.get("ok"):
             INSTALL["error"] = str(done.get("error") or "install failed")
         return
+    if not steps.apple_tools_ready():
+        INSTALL["step"] = "tools"   # Apple's window is open: the user confirms it there, the rest follows by itself
+        if not steps.get_apple_tools():
+            INSTALL["error"] = "no_tools"
+            return
+    INSTALL["step"] = "app"
     script = HERE / "app" / "build.sh"
     if not script.exists():
         INSTALL["error"] = "unsupported"
         return
     try:
-        done = subprocess.run(["/bin/bash", str(script), str(APPS[0].parent), shutil.which("hermes") or ""],
+        done = subprocess.run(["/bin/bash", str(script), str(APPS[0].parent), cli],
                               check=False, capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as exc:
         INSTALL["error"] = str(exc)[:300]

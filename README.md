@@ -91,7 +91,16 @@ Talaria is only as good as the model behind it. The model decides what to do on 
 task in one go and gets it right; a lighter one takes more steps. Pick yours on the Talaria page in Hermes, along with
 its thinking effort (`none` to `high`).
 
-The voice is yours to pick too: GPT-Live or Gemini Live, on every system.
+Out of the box, the brain (GPT-5.4 mini) and the voice (GPT-Live) run on your Hermes subscription, within its
+included usage. The brain can run on any other model your Hermes reaches: an API key, or a ChatGPT subscription
+(`hermes auth add openai-codex`, then a model such as `gpt-6-luna`).
+
+The voice is yours to pick too, on every system:
+
+- **GPT-Live** runs on Nous credits. To run it on an OpenAI API key set up in Hermes instead (a ChatGPT
+  subscription does not include it): `hermes config set plugins.entries.talaria.settings.rtc_auth auto`.
+- **Gemini Live** runs on a Gemini API key: create one at aistudio.google.com, run
+  `hermes config set GEMINI_API_KEY <your key>`, then pick Gemini Live on the Talaria page.
 
 <p align="center"><img alt="The sphere in four accent colours" src="docs/images/colors.webp" width="600"></p>
 

@@ -158,9 +158,27 @@ _QUOTA = {
 }
 
 
-def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None, lang: Optional[str] = None) -> str:
-    """One short line for the pill when the Hermes subscription's included usage is used up."""
+# What else to do, by what ran out: the brain can run on any other model of the user's Hermes (a ChatGPT
+# subscription, an API key), the voice on Gemini Live (a Gemini key). Users asked why their own keys were not used.
+_INSTEAD = {
+    "fr": {"brain": "Ou choisis un autre modèle sur la page Talaria.", "voice": "Ou prends Gemini Live sur la page Talaria."},
+    "en": {"brain": "Or pick another model on the Talaria page.", "voice": "Or pick Gemini Live on the Talaria page."},
+    "es": {"brain": "O elige otro modelo en la página de Talaria.", "voice": "O elige Gemini Live en la página de Talaria."},
+    "de": {"brain": "Oder wähle auf der Talaria-Seite ein anderes Modell.",
+           "voice": "Oder wähle auf der Talaria-Seite Gemini Live."},
+}
+
+
+def quota_message(usage_window: Any = None, now: Optional[_dt.datetime] = None, lang: Optional[str] = None,
+                  instead: str = "") -> str:
+    """One short line for the pill when the Hermes subscription's included usage is used up; `instead` ("brain",
+    "voice"): what ran out, to say what else to pick."""
     lang = lang or _lang()
+    tail = (" " + _INSTEAD[lang][instead]) if instead in _INSTEAD[lang] else ""
+    return _quota_line(usage_window, now, lang) + tail
+
+
+def _quota_line(usage_window: Any, now: Optional[_dt.datetime], lang: str) -> str:
     quotas, dated, plain = _QUOTA[lang]
     try:
         if usage_window is None:
@@ -233,7 +251,7 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                 except OSError:
                     detail = ""
                 if is_quota_refusal(exc.code, detail):
-                    return {"ok": False, "quota": True, "error": quota_message()}
+                    return {"ok": False, "quota": True, "error": quota_message(instead="voice")}
                 errors.append(f"{cred.source} {live_model} : {exc.code} {_scrub(detail)}")
                 # An unknown model: try the fallback; anything else: next credential.
                 if exc.code in (400, 404) and "model" in detail.lower() and live_model != models[-1]:

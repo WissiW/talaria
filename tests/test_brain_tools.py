@@ -369,6 +369,10 @@ def test_the_quota_line_speaks_the_users_language():
     assert live_rtc.quota_message(window, now, "en") == "Hermes daily quota used up: back tomorrow at 10:50."
     assert live_rtc.quota_message(window, now, "de") == "Hermes-Tageskontingent aufgebraucht: wieder verfügbar morgen um 10:50."
     assert live_rtc.quota_message(NS(gauges=[]), now, "es").startswith("Cuota de Hermes agotada")
+    # what else to pick, by what ran out (a tester, 21/12: « why doesn't it use my Gemini key? »)
+    assert live_rtc.quota_message(window, now, "fr", instead="brain") == \
+        "Quota Hermes du jour épuisé : reprise demain à 10 h 50. Ou choisis un autre modèle sur la page Talaria."
+    assert live_rtc.quota_message(window, now, "en", instead="voice").endswith("Or pick Gemini Live on the Talaria page.")
 
 
 CHOICES = [{"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},

@@ -7,6 +7,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - macOS: after an update, Talaria Live opens again even when the old version takes more than 10 s to close.
   If macOS still refuses, the update says to open it from Applications instead of saying it restarted.
 - The Mac self-test reports its mouse check as inconclusive when the real mouse is moving, instead of failing.
+- When the Hermes quota runs out, the capsule also says what else to pick on the Talaria page: another model for
+  the brain, Gemini Live for the voice. The README says what runs on the subscription out of the box, and how to
+  use a ChatGPT subscription, an OpenAI key or a Gemini key instead.
 
 ## 0.15.2 — 2026-12-21
 

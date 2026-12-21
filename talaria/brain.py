@@ -662,7 +662,7 @@ class Brain:
             except Exception as exc:  # provider refused, network
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
                 if live_rtc.is_quota_refusal(status, str(exc)):
-                    send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message()})
+                    send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message(instead="brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
                     send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
                 self._remember(text, "(erreur du modèle)")

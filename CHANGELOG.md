@@ -2,6 +2,10 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- The capsule says what a search looks for (« Je cherche « Mont-Saint-Michel » ») instead of the site's name.
+
 ## 0.15.0 — 2026-12-21
 
 ### Added
@@ -35,7 +39,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ### Security
 - Safety guards hold however an action is phrased: a click into a send button, Enter after typing, any spelling of a
-  sensitive site.
+  sensitive site ([GHSA-mj5m-39jp-73vg](https://github.com/otsoa-dubief/talaria/security/advisories/GHSA-mj5m-39jp-73vg),
+  reported by WissiW).
 
 ### Fixed
 - Windows: clicks and typing no longer wait on a Hermes approval nobody sees.

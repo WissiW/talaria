@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert')
-const { keepsTask, isFiller, isStop } = require('../lib/words')
+const { keepsTask, isFiller, isStop, describe, useLanguage } = require('../lib/words')
 
 test('a filler, a reaction or a question about the task leaves it running', () => {
   for (const words of ['Du coup', 'euh bon', 'ok merci', "T'en es où ?", "t'attends quoi là", 'c\'est long']) {
@@ -70,4 +70,11 @@ test('a choice is said as people talk, in four languages', () => {
   assert.deepEqual(cleanChoices([{ title: '  Seul ' }]), [])
   assert.equal(cleanChoices(Array.from({ length: 9 }, (_, i) => ({ title: `App ${i}` }))).length, 6)
   assert.ok(asCards(places) && asCards(apps) && !asCards([...apps, ...places]))
+})
+
+test('a search says what it looks for, any other page its site', () => {
+  useLanguage('fr')
+  assert.equal(describe('open_url', { url: 'https://www.google.com/search?q=Mont-Saint-Michel&udm=2' }), 'Je cherche « Mont-Saint-Michel »')
+  assert.equal(describe('open_url', { url: 'www.google.com/search?q=recette+des+cr%C3%AApes' }), 'Je cherche « recette des crêpes »')
+  assert.equal(describe('open_url', { url: 'https://www.wikipedia.org/' }), 'J’ouvre www.wikipedia.org')
 })

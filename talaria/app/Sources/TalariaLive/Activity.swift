@@ -420,6 +420,14 @@ final class Activity: ObservableObject {
     }
 
     /// An action as Talaria would say it. What is typed is never repeated.
+    /// The words of a search address (q=, query=, search_query=, p=), for the capsule: nil for any other page.
+    static func searched(_ url: URL) -> String? {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let value = items.first(where: { ["q", "query", "search_query", "p"].contains($0.name) })?.value else { return nil }
+        let words = value.replacingOccurrences(of: "+", with: " ").trimmingCharacters(in: .whitespaces)
+        return words.isEmpty ? nil : String(words.prefix(60))
+    }
+
     static func describe(_ name: String, _ args: [String: Any], _ result: [String: Any] = [:]) -> String {
         func text(_ key: String) -> String? {
             let value = (args[key] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -432,7 +440,10 @@ final class Activity: ObservableObject {
         case "double_click": return on("Je double-clique sur « %@ »", "Je double-clique")
         case "right_click": return on("Je fais un clic droit sur « %@ »", "Je fais un clic droit")
         case "open_app": return L("J'ouvre %@", text("name") ?? L("l'app"))
-        case "open_url": return L("J'ouvre %@", URL(string: text("url") ?? "")?.host ?? L("la page"))
+        case "open_url":
+            let address = URL(string: text("url") ?? "")
+            if let words = address.flatMap(Self.searched) { return L("Je cherche « %@ »", words) }  // not « J'ouvre www.google.com »
+            return L("J'ouvre %@", address?.host ?? L("la page"))
         case "type_text": return L("J'écris")
         case "press_keys": return L("J'appuie sur %@", text("keys").map(Self.keys) ?? L("une touche"))
         case "scroll": return L(["up": "Je remonte", "down": "Je descends"][text("direction") ?? ""] ?? "Je fais défiler")

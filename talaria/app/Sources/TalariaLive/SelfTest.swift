@@ -190,6 +190,10 @@ enum SelfTest {
         check("Cartes pour 2-3 choix courts, liste au-delà",
               Choices.cards(places) && Choices.cards(apps) && !Choices.cards(apps + places.map { Choice(id: $0.id + 3, title: $0.title, detail: $0.detail, icon: nil) }),
               "")
+        let search = Activity.describe("open_url", ["url": "https://www.google.com/search?q=Mont-Saint-Michel&udm=2"])
+        let page = Activity.describe("open_url", ["url": "https://www.wikipedia.org/"])
+        check("Une recherche dit ce qu'elle cherche", search.contains("Mont-Saint-Michel") && page.contains("www.wikipedia.org"),
+              "\(search) / \(page)")
         let guardian = SafetyGuard()
         check("Garde-fous : app protégée sous tout nom",
               guardian.protects(["1Pass"]) && guardian.protects(["Bitwarden.app"]) && guardian.protects(["AgileBits.1Password"])

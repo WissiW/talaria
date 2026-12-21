@@ -11,7 +11,7 @@ const WORDS = {
     noHermes: 'Hermes est introuvable. Réinstalle Talaria depuis sa page dans Hermes.',
     muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler',
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
-    open: 'J’ouvre %s', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
+    open: 'J’ouvre %s', search: 'Je cherche « %s »', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
     choiceHint: 'Dis son numéro ou son nom, ou clique.', scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends'
   },
   en: {
@@ -23,7 +23,7 @@ const WORDS = {
     noHermes: 'Hermes was not found. Reinstall Talaria from its page in Hermes.',
     muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel',
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
-    open: 'Opening %s', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
+    open: 'Opening %s', search: 'Searching for “%s”', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
     choiceHint: 'Say its number or its name, or click.', scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting'
   },
   es: {
@@ -35,7 +35,7 @@ const WORDS = {
     noHermes: 'No se encuentra Hermes. Reinstala Talaria desde su página en Hermes.',
     muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar',
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
-    open: 'Abro %s', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
+    open: 'Abro %s', search: 'Busco «%s»', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
     choiceHint: 'Di su número o su nombre, o haz clic.', scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero'
   },
   de: {
@@ -47,7 +47,7 @@ const WORDS = {
     noHermes: 'Hermes wurde nicht gefunden. Installiere Talaria über seine Seite in Hermes neu.',
     muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen',
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
-    open: 'Ich öffne %s', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
+    open: 'Ich öffne %s', search: 'Ich suche nach „%s“', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
     choiceHint: 'Sag die Nummer oder den Namen, oder klick.', scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte'
   }
 }
@@ -88,9 +88,12 @@ function describe (name, args = {}, result = {}) {
       return target ? L('click', target) : L('clickAny')
     case 'open_app': return L('open', text('name') || 'l’app')
     case 'open_url': {
-      let host = null
-      try { host = new URL(/^https?:/.test(text('url') || '') ? text('url') : 'https://' + text('url')).host } catch (e) {}
-      return L('open', host || L('openPage'))
+      let address = null
+      try { address = new URL(/^https?:/.test(text('url') || '') ? text('url') : 'https://' + text('url')) } catch (e) {}
+      // a search says what it looks for, not « J'ouvre www.google.com »
+      const words = address && ['q', 'query', 'search_query', 'p'].map(k => address.searchParams.get(k)).find(Boolean)
+      if (words && words.trim()) return L('search', words.trim().slice(0, 60))
+      return L('open', (address && address.host) || L('openPage'))
     }
     case 'type_text': return L('type')
     case 'press_keys': return L('keys', keys(text('keys')))

@@ -197,6 +197,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm right-clicking “%@”", "Hago clic derecho en «%@»", "Ich klicke rechts auf „%@“"),
     "J'ouvre %@":
         ("I'm opening %@", "Abro %@", "Ich öffne %@"),
+    "Je cherche « %@ »":
+        ("I'm searching for “%@”", "Busco «%@»", "Ich suche nach „%@“"),
     "l'app":
         ("the app", "la app", "die App"),
     "la page":

@@ -67,7 +67,7 @@ jobs:
         if: always()
         shell: bash
         run: cat scratch/out/report.json || true; tail -30 "$TALARIA_HOME/trace.log" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: companion-${{ matrix.os }}

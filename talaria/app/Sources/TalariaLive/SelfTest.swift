@@ -343,6 +343,11 @@ enum SelfTest {
             if let photos, let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto() } }) {
                 try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name).png"))
             }
+            // Near the right edge of the screen the capsule opens to the left of the sphere.
+            if let photos, ["tes mots", "choix cartes", "micro"].contains(name),
+               let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto(opensLeft: true) } }) {
+                try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name) gauche.png"))
+            }
         }
     }
 

@@ -10,8 +10,10 @@ final class Pill: NSObject, NSWindowDelegate {
     var onCancel: (() -> Void)?
     var onChoose: ((Int) -> Void)?
 
-    static let size = NSSize(width: 540, height: 480)
+    /// Twice as wide as the widest capsule: the sphere sits in the middle, the capsule opens to either side of it.
+    static let size = NSSize(width: 1000, height: 480)
     private var panel: NSPanel?
+    private let layout = PillLayout()
     private var contentHost: NSView?
     private var hosted: NSView?
     private var showing = 0
@@ -28,7 +30,8 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.title = "Talaria"
-        let view = PillView(activity: activity,
+        panel.onMouseDown = { [weak self] in self?.layout.clicked = true }  // a click opens it at once
+        let view = PillView(activity: activity, layout: layout,
                             submit: { [weak self] text in
                                 Activity.main { $0.asked(text) }
                                 self?.onSubmit?(text)
@@ -48,8 +51,8 @@ final class Pill: NSObject, NSWindowDelegate {
         return panel
     }
 
-    // The transparent panel is taller than the capsule, which sits at its bottom: positions are the capsule's
-    // bottom centre.
+    // The transparent panel is taller and wider than the capsule: positions are the bottom of the panel under the
+    // sphere's centre (the capsule's centre before 0.16.0, which puts the sphere where the capsule was).
     private static let positionKey = "capsulePosition"
 
     private func place(_ panel: NSPanel) {
@@ -58,11 +61,21 @@ final class Pill: NSObject, NSWindowDelegate {
             let point = NSPointFromString(saved)
             if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: 40, dy: 0).contains(NSPoint(x: point.x, y: point.y + 30)) }) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
+                side(panel)
                 return
             }
         }
         guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY))
+        side(panel)
+    }
+
+    /// The capsule opens towards the middle of the screen the sphere is on.
+    private func side(_ panel: NSPanel) {
+        let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)
+        guard let area = (NSScreen.screens.first { $0.frame.contains(sphere) } ?? NSScreen.main)?.visibleFrame else { return }
+        let left = sphere.x > area.midX
+        if layout.opensLeft != left { layout.opensLeft = left }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -79,6 +92,7 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, self.settling == mine, let panel = self.panel else { return }
             if NSEvent.pressedMouseButtons & 1 == 1 { return self.keepOnScreen() }
+            self.side(panel)  // once released: never flips while it is being dragged
             guard let area = (panel.screen ?? NSScreen.main)?.visibleFrame, panel.frame.maxY > area.maxY else { return }
             var frame = panel.frame
             frame.origin.y = area.maxY - frame.height
@@ -96,8 +110,10 @@ final class Pill: NSObject, NSWindowDelegate {
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
-    @MainActor func testPhoto() -> Data? {
-        let view = PillView(activity: activity, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
+    @MainActor func testPhoto(opensLeft: Bool = false) -> Data? {
+        let side = PillLayout()
+        side.opensLeft = opensLeft
+        let view = PillView(activity: activity, layout: side, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
@@ -180,6 +196,12 @@ final class Pill: NSObject, NSWindowDelegate {
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    /// A click on the capsule, seen before anything handles it: a gesture on the sphere would stop it being dragged.
+    var onMouseDown: (() -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { onMouseDown?() }
+        super.sendEvent(event)
+    }
 }
 
 // MARK: - Views
@@ -190,8 +212,16 @@ private extension EnvironmentValues {
     var flat: Bool { get { self[FlatKey.self] } set { self[FlatKey.self] = newValue } }
 }
 
+/// Which way the capsule opens from the sphere: towards the middle of the screen, so the sphere never moves.
+final class PillLayout: ObservableObject {
+    @Published var opensLeft = false
+    /// Clicked: open at once, until the mouse leaves.
+    @Published var clicked = false
+}
+
 struct PillView: View {
     @ObservedObject var activity: Activity
+    @ObservedObject var layout: PillLayout
     let submit: (String) -> Void
     let stop: () -> Void
     let toggleMic: () -> Void
@@ -202,6 +232,7 @@ struct PillView: View {
 
     @State private var typing = false
     @State private var hover = false
+    @State private var hoverWork: DispatchWorkItem?
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
 
@@ -213,52 +244,66 @@ struct PillView: View {
         let long = words.reply && Words.height(words.text) > Words.limit
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            if !choices.isEmpty && cards {
-                ChoiceCards(choices: choices, picked: activity.picked, choose: choose)
-                    .padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .offset(y: 12)))
-            }
-            Hug(width: 470) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: long ? .top : .center, spacing: 10) {
-                        Orb(activity: activity).frame(width: 46, height: 46)
-                        if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
-                        controls
-                    }
-                    if !choices.isEmpty && !cards {
-                        ChoiceList(choices: choices, picked: activity.picked, choose: choose)
-                            .padding(.leading, 46)
-                            .transition(.opacity)
-                    }
-                    if !choices.isEmpty {
-                        Text(L("Dis son numéro ou son nom, ou clique."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .padding(.leading, 56)
-                            .padding(.bottom, 6)
-                    }
-                    if typing && live {
-                        TextField(L("Écris ta demande"), text: $draft)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 14))
-                            .focused($fieldFocused)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .frame(minWidth: 320)
-                            .background(.white.opacity(0.1), in: Capsule())
-                            .padding(.horizontal, 3)
-                            .padding(.bottom, 3)
-                            .onSubmit(send)
-                            .onExitCommand { typing = false }
-                    }
+        // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
+        let sphere = activity.restsAsSphere && !hover && !typing && !layout.clicked
+        let left = layout.opensLeft
+        HStack(spacing: 0) {
+            // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
+            if left { Spacer(minLength: 0) } else { Spacer().frame(width: Pill.size.width / 2 - 29) }
+            VStack(alignment: left ? .trailing : .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                if !choices.isEmpty && cards {
+                    ChoiceCards(choices: choices, picked: activity.picked, choose: choose)
+                        .padding(.bottom, 10)
+                        .transition(.opacity.combined(with: .offset(y: 12)))
                 }
-                .padding(6)
+                Hug(width: 470) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: long ? .top : .center, spacing: 10) {
+                            if left && !sphere {
+                                controls.padding(.leading, 6)
+                                if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
+                            }
+                            Orb(activity: activity).frame(width: 46, height: 46)
+                            if !left && !sphere {
+                                if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
+                                controls.padding(.trailing, 6)
+                            }
+                        }
+                        if !choices.isEmpty && !cards {
+                            ChoiceList(choices: choices, picked: activity.picked, choose: choose)
+                                .padding(.leading, left ? 4 : 46)
+                                .transition(.opacity)
+                        }
+                        if !choices.isEmpty {
+                            Text(L("Dis son numéro ou son nom, ou clique."))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .padding(.leading, left ? 14 : 56)
+                                .padding(.bottom, 6)
+                        }
+                        if typing && live {
+                            TextField(L("Écris ta demande"), text: $draft)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 14))
+                                .focused($fieldFocused)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .frame(minWidth: 320)
+                                .background(.white.opacity(0.1), in: Capsule())
+                                .padding(.horizontal, 3)
+                                .padding(.bottom, 3)
+                                .onSubmit(send)
+                                .onExitCommand { typing = false }
+                        }
+                    }
+                    .padding(6)
+                }
+                .modifier(Glass(alert: alert))
+                .onHover(perform: hovered)
+                .padding(.bottom, 24)  // room for the shadow of the glass, cut off otherwise
             }
-            .modifier(Glass(alert: alert))
-            .onHover { hover = $0 }
-            .padding(.bottom, 24)  // room for the shadow of the glass, cut off otherwise
+            if left { Spacer().frame(width: Pill.size.width / 2 - 29) } else { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
@@ -266,7 +311,19 @@ struct PillView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
         .animation(.easeOut(duration: 0.15), value: activity.picked)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: typing)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: sphere)
         .animation(.easeOut(duration: 0.15), value: hover)
+    }
+
+    /// The mouse opens the capsule after a short stay, so passing over it does nothing; it folds back a little after.
+    private func hovered(_ inside: Bool) {
+        hoverWork?.cancel()
+        let work = DispatchWorkItem { [layout] in
+            hover = inside
+            if !inside { layout.clicked = false }
+        }
+        hoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.2 : 0.8), execute: work)
     }
 
     @ViewBuilder private var controls: some View {
@@ -279,11 +336,9 @@ struct PillView: View {
             }
             .buttonStyle(.plain)
             .help(L("Échap pour annuler"))
-            .padding(.trailing, 6)
         } else if activity.failed {
             // An error that ended the session: always its cross, never gone on its own.
             RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
-                .padding(.trailing, 6)
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 // Typing is one hover away; always there when the mic is off.
@@ -302,7 +357,7 @@ struct PillView: View {
                 RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : L("Arrêter Talaria (⌃Espace)"),
                             on: true, action: stop)
             }
-            .padding(.trailing, 6)
+            .environment(\.layoutDirection, layout.opensLeft ? .rightToLeft : .leftToRight)  // the stop button on the outer edge
         }
     }
 

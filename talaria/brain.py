@@ -1295,7 +1295,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
                 return {"results": results}
-        return {"results": results, **driver.look()}
+        return {"results": results, **getattr(driver, "look_after", driver.look)()}
 
     while True:
         task = tasks.get()

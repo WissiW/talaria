@@ -13,6 +13,7 @@ final class Actuator {
     private let source = CGEventSource(stateID: .hidSystemState)
     private var layoutMap: [Character: CGKeyCode] = [:]
     private var shifted: Set<Character> = []   // characters this layout only gives with Shift (digits on AZERTY)
+    private var optioned: Set<Character> = []  // characters it only gives with Option ([ ] { } | \ ~ on AZERTY)
     private var layoutID = ""
 
     func position() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
@@ -134,7 +135,12 @@ final class Actuator {
     /// Puts the text in at once through the clipboard (⌘V), then gives the user back what they had copied.
     func paste(_ text: String) {
         let board = NSPasteboard.general
-        let before = board.string(forType: .string)
+        // Everything the user had copied (an image, a file, rich text), not only its plain text.
+        let before: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
         board.clearContents()
         board.setString(text, forType: .string)
         let mine = board.changeCount
@@ -142,17 +148,21 @@ final class Actuator {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             guard board.changeCount == mine else { return }  // the user copied something meanwhile: leave it
             board.clearContents()
-            if let before { board.setString(before, forType: .string) }
+            if !before.isEmpty { board.writeObjects(before) }
         }
     }
 
     func type(_ text: String) {
         let lines = text.components(separatedBy: "\n")
         for (index, line) in lines.enumerated() {
-            let units = Array(line.utf16)
-            var offset = 0
-            while offset < units.count {
-                let chunk = Array(units[offset..<min(units.count, offset + 16)])
+            // Chunks of at most 16 UTF-16 units that never cut a character (an emoji, a flag) in two.
+            var chunks: [[UInt16]] = [[]]
+            for character in line {
+                let units = Array(String(character).utf16)
+                if chunks[chunks.count - 1].count + units.count > 16, !chunks[chunks.count - 1].isEmpty { chunks.append([]) }
+                chunks[chunks.count - 1].append(contentsOf: units)
+            }
+            for chunk in chunks where !chunk.isEmpty {
                 for keyDown in [true, false] {
                     let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
                     event?.flags = []
@@ -161,7 +171,6 @@ final class Actuator {
                     }
                     post(event)
                 }
-                offset += 16
                 usleep(12_000)
             }
             if index < lines.count - 1 { _ = press("return") }
@@ -220,7 +229,10 @@ final class Actuator {
         let keyName = last.count == 1 && Actuator.named[alias] == nil ? last : alias  // "-" stays a minus
         guard let code = keyCode(for: keyName) else { return "Touche inconnue : \(last)" }
         // "7" on an AZERTY keyboard is Shift + the è key. Shortcuts (cmd+…) keep the bare key, as people press them.
-        if needsShift(keyName), flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) { flags.insert(.maskShift) }
+        if flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
+            if needsShift(keyName) { flags.insert(.maskShift) }
+            if needsOption(keyName) { flags.insert(.maskAlternate) }
+        }
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
         down?.flags = flags
         post(down)
@@ -242,6 +254,12 @@ final class Actuator {
 
     /// For the self-test: the key code a key name maps to on this Mac's keyboard layout.
     func debugKeyCode(_ name: String) -> CGKeyCode? { keyCode(for: name) }
+
+    func needsOption(_ name: String) -> Bool {
+        guard Actuator.named[name] == nil, name.count == 1, let character = name.first else { return false }
+        refreshLayoutIfNeeded()
+        return optioned.contains(character)
+    }
 
     func needsShift(_ name: String) -> Bool {
         guard Actuator.named[name] == nil, name.count == 1 || name == "plus", let character = name == "plus" ? "+" : name.first else { return false }
@@ -273,12 +291,13 @@ final class Actuator {
         layoutID = identifier
         layoutMap = [:]
         shifted = []
+        optioned = []
         guard let rawLayout = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return }
         let layoutData = Unmanaged<CFData>.fromOpaque(rawLayout).takeUnretainedValue() as Data
         layoutData.withUnsafeBytes { raw in
             guard let layout = raw.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return }
-            let shiftState = UInt32((shiftKey >> 8) & 0xFF)
-            for modifierState in [UInt32(0), shiftState] {
+            let shiftState = UInt32((shiftKey >> 8) & 0xFF), optionState = UInt32((optionKey >> 8) & 0xFF)
+            for modifierState in [UInt32(0), shiftState, optionState, shiftState | optionState] {
                 for code in 0..<128 {
                     var deadKeys: UInt32 = 0
                     var length = 0
@@ -290,7 +309,8 @@ final class Actuator {
                     let text = String(utf16CodeUnits: characters, count: length).lowercased()
                     if let character = text.first, layoutMap[character] == nil {
                         layoutMap[character] = CGKeyCode(code)
-                        if modifierState != 0 { shifted.insert(character) }
+                        if modifierState & shiftState != 0 { shifted.insert(character) }
+                        if modifierState & optionState != 0 { optioned.insert(character) }
                     }
                 }
             }

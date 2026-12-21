@@ -308,6 +308,10 @@ enum SelfTest {
         let calc = ElementMap.appeared(before: ["AC", "0", "Égal"], after: ["AC", "12×8", "96", "Égal"])
         let one = ElementMap.appeared(before: ["Total"], after: ["Total", "1 250 €"])
         let none = ElementMap.appeared(before: ["A"], after: ["A", "Titre", "Sous-titre"])
+        let echo = ElementMap.appeared(before: ["Rechercher"], after: ["Rechercher", "météo tokyo"], typed: ["Météo Tokyo"])
+        let past = ElementMap.appeared(before: ["0"], after: ["15 × 7", "105"], typed: ["15*7="])
+        check("Lecture : le texte tapé n'est jamais la valeur lue", echo.value == nil && past.value == "105",
+              "\(echo.value ?? "rien") / \(past.value ?? "rien")")
         check("Lecture de ce qui est apparu", calc.value == "96" && one.value == "1 250 €" && none.value == nil,
               "\(calc.value ?? "-") / \(one.value ?? "-") / \(none.value ?? "-")")
         check("Texte retrouvé dans le champ", Inspector.landed("Du coup, c'est quoi la suite ?", in: "Bonjour. Du coup c’est quoi la suite?")

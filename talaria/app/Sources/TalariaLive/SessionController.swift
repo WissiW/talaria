@@ -65,6 +65,7 @@ final class SessionController {
     private let actuator = Actuator()
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
+    private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -1229,6 +1230,7 @@ final class SessionController {
         if !list.isEmpty { task["elements"] = list }
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         readBaseline = nil
+        typedThisPlan = []
         guard isActive(id), !stopRequested else { return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
@@ -1364,7 +1366,11 @@ final class SessionController {
                 done(message.filter { $0.key != "type" && $0.key != "ref" })
             }
         case "timing":  // how long one model turn took (first word, whole reply)
-            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms")
+            let tokens = (message["tokens_in"] as? Int).map { sent in
+                ", \(sent) jetons envoyés" + ((message["tokens_cached"] as? Int).map { " dont \($0) en cache" } ?? "")
+                    + ((message["tokens_out"] as? Int).map { ", \($0) écrits" } ?? "")
+            } ?? ""
+            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
@@ -1829,6 +1835,7 @@ final class SessionController {
             return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(under.prefix(80))]
         case "type_text":
             let text = (args["text"] as? String) ?? ""
+            typedThisPlan.append(text)
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.
@@ -1888,7 +1895,8 @@ final class SessionController {
                 let text = ElementMap.text(of: found)
                 return ["ok": true, "value": text]
             }
-            let (changed, value) = ElementMap.appeared(before: readBaseline ?? elements.sentTexts(), after: elements.texts())
+            let (changed, value) = ElementMap.appeared(before: readBaseline ?? elements.sentTexts(), after: elements.texts(),
+                                                       typed: typedThisPlan)
             var out: [String: Any] = ["ok": true, "changed": Array(changed.prefix(8))]
             if let value { out["value"] = value } else { out["found"] = false }  // the closing sentence waits for a look
             return out

@@ -328,3 +328,34 @@ def test_an_install_leaves_a_closed_app_closed(tmp_path, monkeypatch):
     commands.build_app(str(tmp_path), open_after=False, runner=lambda a: calls.append(a[0]) or (1 if a[0] == "/usr/bin/pgrep" else 0),
                        out=lambda s: None, pause=lambda s: None)
     assert "/usr/bin/open" not in calls and "/usr/bin/osascript" not in calls
+
+
+CALC_BEFORE = """capture mode=ax 1000x500 app=Calculator
+2 interactable element(s):
+  #1 AXButton 'Égal' @ (10, 10, 80, 30)
+  #2 AXStaticText '0' @ (300, 10, 300, 30)
+"""
+CALC_AFTER = """capture mode=ax 1000x500 app=Calculator
+3 interactable element(s):
+  #1 AXButton 'Égal' @ (10, 10, 80, 30)
+  #2 AXStaticText '15 × 7' @ (300, 10, 300, 30)
+  #3 AXStaticText '105' @ (300, 60, 300, 30)
+"""
+
+
+def test_a_read_step_gives_the_value_that_appeared_never_the_typed_text():
+    hands = Hands(summary=CALC_BEFORE)
+    d = driver(hands)
+    hands.summary = CALC_AFTER
+    out = d.run([{"call_id": "t", "name": "type_text", "args": {"text": "15*7="}},
+                 {"call_id": "r", "name": "read", "args": {}}], lambda: False)
+    assert out[1]["result"]["value"] == "105"
+
+
+def test_a_read_with_only_the_echo_of_the_typing_asks_for_a_look():
+    hands = Hands(summary=SUMMARY)
+    d = driver(hands)
+    hands.summary = SUMMARY.replace("3 interactable", "4 interactable") + "  #4 AXStaticText 'météo tokyo' @ (300, 60, 300, 30)\n"
+    out = d.run([{"call_id": "t", "name": "type_text", "args": {"text": "Météo Tokyo"}},
+                 {"call_id": "r", "name": "read", "args": {}}], lambda: False)
+    assert "value" not in out[1]["result"] and out[1]["result"]["found"] is False

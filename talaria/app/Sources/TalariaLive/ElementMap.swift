@@ -85,11 +85,18 @@ final class ElementMap {
 
     /// The texts that appeared between `before` and `after`; and the one value to say, when there is a single
     /// one (or a single number among them: a calculator shows the expression and its result).
-    static func appeared(before: [String], after: [String]) -> (changed: [String], value: String?) {
+    static func appeared(before: [String], after: [String], typed: [String] = []) -> (changed: [String], value: String?) {
         var left = Dictionary(before.map { ($0, 1) }, uniquingKeysWith: +)
         var changed: [String] = []
+        // What the plan typed shows up too (the field, the expression above a result): never the value read.
+        let squeeze = { (text: String) in
+            String(fold(text).unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
+        }
+        let echoes = typed.map(squeeze).filter { !$0.isEmpty }
         for text in after where !text.isEmpty {
             if let n = left[text], n > 0 { left[text] = n - 1; continue }
+            let squeezed = squeeze(text)
+            if !squeezed.isEmpty, echoes.contains(where: { $0 == squeezed || ($0.count >= 4 && squeezed.contains($0)) }) { continue }
             if !changed.contains(text) { changed.append(text) }
         }
         if changed.count == 1 { return (changed, changed[0]) }

@@ -373,6 +373,19 @@ def _wrote(calls: list[dict[str, Any]]) -> bool:
     return any(c.get("name") == "type_text" for c in calls)
 
 
+def _usage(usage: Any) -> dict[str, int]:
+    """Tokens sent, read from the prompt cache, and written, from a provider's usage block (any shape)."""
+    if usage is None:
+        return {}
+    get = (lambda key: usage.get(key)) if isinstance(usage, dict) else (lambda key: getattr(usage, key, None))
+    sent, wrote = get("prompt_tokens") or get("input_tokens"), get("completion_tokens") or get("output_tokens")
+    details = get("prompt_tokens_details")
+    cached = (details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", None)) \
+        or get("cache_read_input_tokens")
+    out = {"tokens_in": sent, "tokens_cached": cached, "tokens_out": wrote}
+    return {k: int(v) for k, v in out.items() if isinstance(v, (int, float))}
+
+
 def _status(exc: BaseException) -> Any:
     return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
 
@@ -627,10 +640,10 @@ class Brain:
         started = time.monotonic()
         first: list[float] = []
 
-        def timing() -> None:  # how long the model took: the trace shows it (MODÈLE), to tell model from hands
+        def timing(usage: Optional[dict[str, int]] = None) -> None:  # how long the model took (MODÈLE in the trace)
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
-                  "total_ms": int((end - started) * 1000)})
+                  "total_ms": int((end - started) * 1000), **(usage or {})})
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
             partial: dict[str, dict[str, Any]] = {}
@@ -685,7 +698,7 @@ class Brain:
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
         reply = self.complete(messages, self.tools)
-        timing()
+        timing(getattr(reply, "_talaria_usage", None))
         calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
                  for c in _expand(_wire(call, i), self.screen_tools)]
         return calls, (getattr(reply, "content", None) or "").strip(), False
@@ -812,7 +825,12 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             try:
                 response = create(made, name, messages=messages, tools=tools,
                                   tool_choice="auto", max_tokens=MAX_TOKENS, timeout=timeout)
-                return response.choices[0].message
+                message = response.choices[0].message
+                try:  # the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
+                    message._talaria_usage = _usage(getattr(response, "usage", None))
+                except Exception:
+                    pass
+                return message
             except Exception as exc:
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
                 if attempt == 0 and status in (401, 403):

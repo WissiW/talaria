@@ -417,6 +417,8 @@ class Driver:
         self.snap = snap
         self.screen = Screen()
         self.target = ""   # the app Talaria opened in this request; "" = the window in front
+        self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
+        self.typed: list[str] = []   # what was typed since: its echo is never the value read
 
     def call(self, args: dict[str, Any]) -> Any:
         return self.raw_call(args)
@@ -425,9 +427,43 @@ class Driver:
     def _controls_now(self) -> Optional[str]:
         try:
             raw = self.call({"action": "capture", "mode": "ax", **({"app": self.target} if self.target else {})})
-            return parse_capture(raw).listing()
+            fresh = parse_capture(raw)
+            # computer_use numbers the controls of its latest capture: an element number sent from an older one
+            # would hit another control. The labels are kept in step, and a number is checked against its label.
+            if fresh.controls:
+                fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
+                self.screen = fresh
+            return fresh.listing()
         except Exception:
             return None
+
+    def _read(self) -> dict[str, Any]:
+        """What the plan made appear since the last look (a result, a total): its value, when there is one clear
+        one, so the brain says it with no new look. Never the echo of what was typed."""
+        self._controls_now()
+        def squeeze(text: str) -> str:
+            return "".join(ch for ch in fold(text) if ch.isalnum())
+        echoes = [e for e in (squeeze(t) for t in self.typed) if e]
+        left: dict[str, int] = {}
+        for label in self.seen:
+            left[label] = left.get(label, 0) + 1
+        changed: list[str] = []
+        for control in self.screen.controls.values():
+            label = control.label
+            if not label:
+                continue
+            if left.get(label, 0) > 0:
+                left[label] -= 1
+                continue
+            flat = squeeze(label)
+            if flat and any(e == flat or (len(e) >= 4 and e in flat) for e in echoes):
+                continue
+            if label not in changed:
+                changed.append(label)
+        numeric = [t for t in changed if any(ch.isdigit() for ch in t)
+                   and all(ch.isdigit() or ch in " \u00a0\u202f,.-−%€$£" for ch in t)]
+        value = changed[0] if len(changed) == 1 else numeric[0] if len(numeric) == 1 else None
+        return {"ok": True, "changed": changed[:8], **({"value": value} if value else {"found": False})}
 
     def _until_settled(self, seconds: float, cancelled: Callable[[], bool]) -> float:
         """The model's `wait`, over as soon as the window's controls have changed and then held (the page loaded,
@@ -454,6 +490,7 @@ class Driver:
         try:
             raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
             self.screen = parse_capture(raw)
+            self.typed = []
             if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
                 # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
                 if (behind := front_window_app(self.call)) and behind != self.screen.app:
@@ -473,6 +510,7 @@ class Driver:
             if shot.get("image"):
                 self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
                 self.screen.extent = extent_for(self.screen, shot)
+        self.seen = [c.label for c in self.screen.controls.values() if c.label]
         return {"image": self.screen.image, "mime": self.screen.mime, "elements": self.screen.listing(),
                 **({"note": note} if note else {})}
 
@@ -569,6 +607,7 @@ class Driver:
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
             text = str(args.get("text") or "")
+            self.typed.append(text)
             cu = {"action": "type", "text": text}
             if (refused := self._guard(cu, intent, text[:40], cancelled)):
                 return refused
@@ -656,8 +695,8 @@ class Driver:
         if name == "wait":
             seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
             return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}
-        if name == "read":  # no value here: the brain gets the fresh screen and reads it itself
-            return {"ok": True, "changed": []}
+        if name == "read":
+            return self._read()
         if name in ("point", "draw", "show_text", "clear_drawings"):
             shown = dict(args)
             if name in ("point",) and args.get("element") is not None:

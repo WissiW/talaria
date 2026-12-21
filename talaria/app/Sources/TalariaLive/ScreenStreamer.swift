@@ -18,6 +18,10 @@ final class ScreenStreamer {
     private var lastSignature = 0
     private var lastSent = Date.distantPast
     private var hiddenAnnounced = false
+    private var displays: [SCDisplay] = []          // the screens there are, to follow the window being worked on
+    private var ownApps: [SCRunningApplication] = []
+    private var shownID: CGDirectDisplayID = 0
+    private var widest = 1568
 
     func start(interval: Double, maxWidth: Int) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -32,12 +36,10 @@ final class ScreenStreamer {
             throw TalariaError("Aucun écran à partager.")
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let own = content.applications.filter { $0.processID == ownPID }
-        filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
-        displayBounds = CGDisplayBounds(display.displayID)
-        let size = ScreenStreamer.frameSize(display: CGSize(width: display.width, height: display.height), maxWidth: maxWidth)
-        configuration.width = Int(size.width)
-        configuration.height = Int(size.height)
+        ownApps = content.applications.filter { $0.processID == ownPID }
+        displays = content.displays
+        widest = maxWidth
+        show(display)
         configuration.showsCursor = true
         configuration.capturesAudio = false
 
@@ -46,6 +48,25 @@ final class ScreenStreamer {
         timer.setEventHandler { [weak self] in self?.capture(force: false, completion: nil) }
         timer.resume()
         self.timer = timer
+    }
+
+    private func show(_ display: SCDisplay) {
+        filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        displayBounds = CGDisplayBounds(display.displayID)
+        shownID = display.displayID
+        let size = ScreenStreamer.frameSize(display: CGSize(width: display.width, height: display.height), maxWidth: widest)
+        configuration.width = Int(size.width)
+        configuration.height = Int(size.height)
+    }
+
+    /// With two screens, the one the work is on: the window in front, when it moved to the other screen.
+    private func followFrontWindow() {
+        guard displays.count > 1, let frame = Inspector.frontWindowFrame() else { return }
+        let middle = CGPoint(x: frame.midX, y: frame.midY)
+        guard let display = displays.first(where: { CGDisplayBounds($0.displayID).contains(middle) }),
+              display.displayID != shownID else { return }
+        show(display)
+        lastSignature = 0
     }
 
     func stop() {
@@ -194,6 +215,8 @@ final class ScreenStreamer {
         }
         hiddenAnnounced = false
         busy = true
+        followFrontWindow()
+        guard let filter = self.filter else { busy = false; completion?(); return }
         SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [weak self] image, _ in
             guard let self else { completion?(); return }
             self.queue.async {

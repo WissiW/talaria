@@ -301,3 +301,12 @@ def test_the_brain_says_its_plugin_version_so_an_old_app_can_tell():
     from talaria import brain as _brain
     version = _brain.plugin_version()
     assert _re.fullmatch(r"\d+\.\d+\.\d+", version), version
+
+
+def test_the_tokens_a_reply_cost_are_read_from_any_usage_shape():
+    from talaria.brain import _usage
+    assert _usage({"prompt_tokens": 8000, "completion_tokens": 120, "prompt_tokens_details": {"cached_tokens": 7000}}) \
+        == {"tokens_in": 8000, "tokens_cached": 7000, "tokens_out": 120}
+    assert _usage({"input_tokens": 900, "output_tokens": 40, "cache_read_input_tokens": 600}) \
+        == {"tokens_in": 900, "tokens_cached": 600, "tokens_out": 40}
+    assert _usage(None) == {}

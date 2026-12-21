@@ -1,0 +1,73 @@
+# Changelog
+
+What changes for the person using Talaria, version by version. Dates are when the version was published.
+
+## 0.15.0 — 2026-12-21
+
+### Added
+- **Talaria asks which one instead of guessing.** When several things fit a request (two places with the same name,
+  three apps that can draw), it asks a short question and shows the choices numbered: as cards above the capsule for
+  two or three short ones, as a list inside it otherwise, with each app's icon on the Mac. Say « the second one » or
+  its name, or click it; « none of them » puts them away. Only an answer that clearly picks one counts: « wait a
+  second », « both » or « not Freeform » never do.
+- One press installs everything: Install on the Talaria page in Hermes (or `hermes talaria app` on a first install)
+  turns on the Hermes tools Talaria needs and gets what the system is missing.
+- A system setting opens on its own pane in one move (Mac and Windows).
+
+### Changed
+- « Done » rests on what actually changed: a box, a switch or a choice is read before and after its click, and typed
+  text must be found back on screen.
+- A result read off the screen is never the echo of what was just typed.
+- An order said as a question is an order (« tu peux ouvrir Notes ? »); a real question is still answered.
+- A sentence said in pieces reaches the brain whole.
+- The sphere moves with the real voices on GPT-Live, and the capsule's text no longer breaks words in two.
+- Every error the user reads is in their language.
+
+### Fixed
+- Windows: sessions written into Hermes and text pasted by Talaria keep their accents and symbols (UTF-8), with no
+  console flashing (#4, WissiW).
+- Windows: a Git Bash path (`/c/Users/…`) no longer sends the app looking for itself in the wrong folder.
+
+### Project
+- Dependabot for the companion app and the workflows; GitHub Actions updated (#5, #6, #7); a code of conduct.
+
+## 0.14.1 — 2026-12-21
+
+### Security
+- Safety guards hold however an action is phrased: a click into a send button, Enter after typing, any spelling of a
+  sensitive site.
+
+### Fixed
+- Windows: clicks and typing no longer wait on a Hermes approval nobody sees.
+
+### Changed
+- Faster and surer: a plan acts while it is written, screenshots are half the size, the cursor moves like a hand.
+- Never « done » when nothing was done, and no going round in circles: the same gesture failing twice hands back.
+- No app-specific rules or tools left: Talaria is a general computer-use agent.
+- License: GNU AGPL v3.0.
+
+## 0.14.0 — 2026-12-20
+
+- Three times faster: a whole plan in one model call.
+- Talaria's own cursor (its sphere and wing) when it acts, on Mac, Windows and Linux.
+- Steadier listening: half sentences wait, « ça marche » is a reaction, « no, stop » stops at once.
+
+## 0.13.0 — 2026-12-20
+
+- Talaria Live on Windows and Linux: a companion app with the capsule, Ctrl+Space and the GPT-Live voice.
+- Confirmations follow Hermes's approvals setting.
+- A click by position is checked against the control under the point.
+
+## 0.12.0 — 2026-12-20
+
+- Each Talaria session is written into a Hermes conversation of the profile.
+- The brain runs Hermes tools itself and knows the profile's memory.
+- The Talaria page in Hermes rebuilt around its settings.
+
+## 0.11.0 — 2026-12-20
+
+- `talaria_do`: a Hermes conversation hands an on-screen errand to Talaria Live in one call.
+
+## 0.10.0 — 2026-12-19
+
+- First version: the Hermes plugin, the Mac app and tests for the safety rails.

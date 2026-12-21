@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from .i18n import tr
 from .link import support_dir
 
 HISTORY = support_dir() / "history"   # the app's sessions (macOS, Windows, Linux)
@@ -35,7 +36,7 @@ def turns(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         elif kind == "talaria":
             entry["said"].append(text)
         elif kind == "action":
-            entry["steps"].append(text if item.get("ok", True) else f"{text} (échec)")
+            entry["steps"].append(text if item.get("ok", True) else f"{text} ({tr('échec', 'failed', 'fallo', 'fehlgeschlagen')})")
         elif kind == "error":
             entry["said"].append(f"⚠ {text}")
     folded: list[dict[str, Any]] = []
@@ -59,7 +60,7 @@ def answer_text(turn: dict[str, Any]) -> str:
     said = "\n\n".join(turn["said"]).strip()
     if turn["steps"]:
         steps = "\n".join(f"- {step}" for step in turn["steps"])
-        said = (said + "\n\n" if said else "") + "Gestes faits :\n" + steps
+        said = (said + "\n\n" if said else "") + tr("Gestes faits :", "Steps taken:", "Pasos hechos:", "Erledigte Schritte:") + "\n" + steps
     return said
 
 
@@ -67,7 +68,7 @@ def title(first: str) -> str:
     words = re.sub(r"\s+", " ", first).strip()
     if len(words) > TITLE_WORDS:
         words = words[:TITLE_WORDS].rsplit(" ", 1)[0] + "…"
-    return f"Talaria : {words}"
+    return tr("Talaria : ", "Talaria: ") + words
 
 
 def set_unique_title(set_title: Callable[[str], Any], text: str) -> str:
@@ -129,7 +130,8 @@ def recent(limit: int = 8, chars: int = 4000) -> str:
             rows = store.messages.read_transcript(MAIN, TranscriptRead(limit=limit, latest=True))
     except Exception:
         return ""
-    lines = [f"- {'Toi' if r.role == 'user' else 'Talaria'} : {r.content}" for r in rows
+    you, sep = tr("Toi", "You", "Tú", "Du"), tr(" : ", ": ")
+    lines = [f"- {you if r.role == 'user' else 'Talaria'}{sep}{r.content}" for r in rows
              if r.role in ("user", "assistant") and isinstance(r.content, str) and r.content.strip()]
     return "\n".join(lines)[-chars:]
 

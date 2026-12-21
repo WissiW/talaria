@@ -61,6 +61,32 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("%@ is open.", "%@ está abierto.", "%@ ist geöffnet."),
     "D'accord.":
         ("Okay.", "Vale.", "Okay."),
+    "Le moteur audio s'est arrêté.":
+        ("The audio engine stopped.", "El motor de audio se ha detenido.", "Die Audio-Engine wurde beendet."),
+    "Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance.":
+        ("No network route for the voice. Allow Talaria Live for Microphone and Local Network (System Settings → Privacy & Security), then start again.", "No hay ruta de red para la voz. Permite a Talaria Live el Micrófono y la Red local (Ajustes del Sistema → Privacidad y seguridad) y vuelve a empezar.", "Keine Netzwerkroute für die Stimme. Erlaube Talaria Live Mikrofon und lokales Netzwerk (Systemeinstellungen → Datenschutz & Sicherheit) und starte neu."),
+    "Connexion GPT-Live perdue.":
+        ("GPT-Live connection lost.", "Conexión con GPT-Live perdida.", "GPT-Live-Verbindung verloren."),
+    "Connexion GPT-Live fermée.":
+        ("GPT-Live connection closed.", "Conexión con GPT-Live cerrada.", "GPT-Live-Verbindung geschlossen."),
+    "Session GPT-Live terminée (%@).":
+        ("GPT-Live session ended (%@).", "Sesión de GPT-Live terminada (%@).", "GPT-Live-Sitzung beendet (%@)."),
+    "Erreur GPT-Live":
+        ("GPT-Live error", "Error de GPT-Live", "GPT-Live-Fehler"),
+    "Adresse Gemini Live invalide.":
+        ("Invalid Gemini Live address.", "Dirección de Gemini Live no válida.", "Ungültige Gemini-Live-Adresse."),
+    "Jeton Gemini Live refusé.":
+        ("Gemini Live token refused.", "Token de Gemini Live rechazado.", "Gemini-Live-Token abgelehnt."),
+    "Hermes n'a pas répondu à « hermes talaria rtc ».":
+        ("Hermes did not answer “hermes talaria rtc”.", "Hermes no ha respondido a «hermes talaria rtc».", "Hermes hat auf „hermes talaria rtc“ nicht geantwortet."),
+    "Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.":
+        ("Your screen is asleep or locked: wake it, then start Talaria again.", "Tu pantalla está en reposo o bloqueada: actívala y vuelve a iniciar Talaria.", "Dein Bildschirm schläft oder ist gesperrt: Wecke ihn und starte Talaria neu."),
+    "Aucun écran à partager.":
+        ("No screen to share.", "No hay pantalla que compartir.", "Kein Bildschirm zum Teilen."),
+    "Le cerveau de Talaria s'est arrêté (code %@)":
+        ("Talaria's brain stopped (code %@)", "El cerebro de Talaria se ha detenido (código %@)", "Talarias Gehirn wurde beendet (Code %@)"),
+    "Le cerveau de Talaria : %@":
+        ("Talaria's brain: %@", "El cerebro de Talaria: %@", "Talarias Gehirn: %@"),
     "D'accord, j'arrête.":
         ("Okay, stopping.", "Vale, paro.", "Okay, ich höre auf."),
     "Je n'ai pas bien entendu, tu peux répéter ?":

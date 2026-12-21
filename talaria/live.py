@@ -21,6 +21,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Optional
 
+from .i18n import tr
+
 DEFAULT_MODEL = "gemini-live-1"   # best of those tried on ten spoken French requests, 2026-12-19 (8 to 10 right out of 10)
 DEFAULT_VOICE = "Kore"
 API_ROOT = "https://generativelanguage.googleapis.com"
@@ -294,8 +296,15 @@ def mint_token(*, model: str = DEFAULT_MODEL, voice: str = DEFAULT_VOICE, extra_
     """Single-use ephemeral token with the whole setup locked server-side. Never returns the key."""
     key = api_key if api_key is not None else resolve_api_key()[0]
     if not key:
-        return {"ok": False, "error": "Aucune clé Gemini dans Hermes. Crée-la sur aistudio.google.com/apikey, copie-la, "
-                                      "puis dans un terminal : hermes config set GEMINI_API_KEY \"$(pbpaste)\""}
+        return {"ok": False, "error": tr(
+            "Aucune clé Gemini dans Hermes. Crée-la sur aistudio.google.com/apikey, puis dans un terminal : "
+            "hermes config set GEMINI_API_KEY <ta clé>",
+            "No Gemini key in Hermes. Create one at aistudio.google.com/apikey, then in a terminal: "
+            "hermes config set GEMINI_API_KEY <your key>",
+            "No hay clave de Gemini en Hermes. Créala en aistudio.google.com/apikey y luego, en un terminal: "
+            "hermes config set GEMINI_API_KEY <tu clave>",
+            "Kein Gemini-Schlüssel in Hermes. Erstelle einen auf aistudio.google.com/apikey, dann im Terminal: "
+            "hermes config set GEMINI_API_KEY <dein Schlüssel>")}
     try:
         setup = build_setup(model=model, voice=voice, extra_instructions=extra_instructions, resume_handle=resume_handle,
                             turn_detection=turn_detection, hands=hands)
@@ -315,12 +324,15 @@ def mint_token(*, model: str = DEFAULT_MODEL, voice: str = DEFAULT_VOICE, extra_
             detail = exc.read().decode("utf-8", "replace")
         except OSError:
             detail = ""
-        return {"ok": False, "error": f"Gemini a refusé le jeton ({exc.code}) : {_scrub(detail)}"}
+        return {"ok": False, "error": tr("Gemini a refusé le jeton", "Gemini refused the token", "Gemini ha rechazado el token",
+                                         "Gemini hat das Token abgelehnt") + f" ({exc.code}): {_scrub(detail)}"}
     except Exception as exc:  # network, JSON
-        return {"ok": False, "error": f"Gemini injoignable : {_scrub(exc)}"}
+        return {"ok": False, "error": tr("Gemini injoignable", "Gemini cannot be reached", "No se puede conectar con Gemini",
+                                         "Gemini ist nicht erreichbar") + f": {_scrub(exc)}"}
     token = str(payload.get("name") or "").strip() if isinstance(payload, dict) else ""
     if not token:
-        return {"ok": False, "error": "Gemini n'a pas renvoyé de jeton."}
+        return {"ok": False, "error": tr("Gemini n'a pas renvoyé de jeton.", "Gemini sent back no token.",
+                                         "Gemini no ha devuelto ningún token.", "Gemini hat kein Token zurückgegeben.")}
     return {"ok": True, "token": token, "ws_url": WS_URL, "model": setup["model"].removeprefix("models/"),
             "voice": setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],
             "expires_at": _iso(expires)}

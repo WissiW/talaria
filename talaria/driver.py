@@ -314,7 +314,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             _APP_CACHE.pop(platform, None)
             found = best_name(listing(), name)
         if found is None:
-            return {"ok": False, "error": f"Aucune application « {name} » trouvée."}
+            return {"ok": False, "error": f"No application named “{name}” was found."}
         # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         shown = next((k for k, v in listing().items() if v == found), "")
         if refuse is not None and (refuse(found) or refuse(shown)):
@@ -326,11 +326,11 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
         else:
             launcher = which("gtk-launch") or which("dex")
             if launcher is None:
-                return {"ok": False, "error": "Il manque gtk-launch (paquet libgtk-3-bin) pour ouvrir les applications."}
+                return {"ok": False, "error": "gtk-launch is missing (package libgtk-3-bin): it opens applications."}
             run([launcher, found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         sleep(0.3)  # the driver then watches for the window itself (Driver.step), rather than a fixed wait
         return {"ok": True, "opened": found, "name": name}
-    return {"ok": False, "error": "Ouverture d'application non prise en charge ici."}
+    return {"ok": False, "error": "Opening applications is not supported here."}
 
 
 # Windows and Linux shell layers that can sit in front without being what the user looks at (Click to Do, the start
@@ -529,7 +529,7 @@ class Driver:
         for c in calls:
             if stop or cancelled():
                 results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
-                                                                         "error": "Pas exécuté : la suite a été arrêtée."}})
+                                                                         "error": "Not run: the rest of the plan was stopped."}})
                 continue
             try:
                 out = self.step(str(c.get("name") or ""), dict(c.get("args") or {}), cancelled)
@@ -604,7 +604,7 @@ class Driver:
         if name == "click":
             control, point = self._target(args)
             if control is None and point is None:
-                return {"ok": False, "error": f"« {args.get('label') or args.get('element')} » introuvable à l'écran."}
+                return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen."}
             button = str(args.get("button") or "left")
             action = "double_click" if int(args.get("clicks") or 1) == 2 else "right_click" if button == "right" else "click"
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
@@ -626,7 +626,7 @@ class Driver:
             if args.get("element") is not None or args.get("label") or args.get("x") is not None:
                 control, point = self._target(args)
                 if control is None and point is None:  # never typed (nor sent) into whatever has the keyboard
-                    return {"ok": False, "error": f"« {args.get('label') or args.get('element')} » introuvable à l'écran : rien n'a été tapé."}
+                    return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
                 # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
                 if (refused := self._guard(click, "none", control.label if control else str(args.get("label") or ""), cancelled)):
@@ -635,7 +635,7 @@ class Driver:
                 if cancelled():
                     raise Stopped()
                 if not _ok(out := self.call(click)):
-                    return {"ok": False, "error": "Le clic dans le champ a échoué : rien n'a été tapé.", **_err(out)}
+                    return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
                 out = self.call({"action": "key", "keys": "ctrl+v"})
@@ -667,7 +667,7 @@ class Driver:
             start = self.screen.to_native(args.get("x"), args.get("y"))
             end = self.screen.to_native(args.get("to_x"), args.get("to_y"))
             if start is None or end is None:
-                return {"ok": False, "error": "Positions manquantes."}
+                return {"ok": False, "error": "Positions missing."}
             self._glide(None, args)
             self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})
             out = self.call({"action": "drag", "from_coordinate": start, "to_coordinate": end})
@@ -696,7 +696,7 @@ class Driver:
                         "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):
-                    return {"ok": False, "error": "Les liens ms-settings: ne s'ouvrent que sous Windows."}
+                    return {"ok": False, "error": "ms-settings: links open on Windows only."}
                 os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
                 self.sleep(1.0)
                 return {"ok": True, "opened": url}
@@ -719,7 +719,7 @@ class Driver:
                     shown["x"], shown["y"] = centre
             self.show({"type": "overlay", "name": name, "args": shown})
             return {"ok": True}
-        return {"ok": False, "error": f"Outil inconnu : {name}"}
+        return {"ok": False, "error": f"Unknown tool: {name}"}
 
 
 def _ok(out: Any) -> bool:

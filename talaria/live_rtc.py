@@ -23,6 +23,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Optional
 
+from .i18n import tr
+
 from . import live
 
 DEFAULT_LIVE_MODEL = "gpt-live-1.2"   # supports live video (OpenAI's Live guide)
@@ -99,13 +101,16 @@ def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
                 if login.credential is not None:
                     found.append(login.credential)
                 else:
-                    reasons.append(login.refusal or "pas de compte Nous payant connecté (hermes auth add nous)")
+                    reasons.append(login.refusal or tr("pas de compte Nous payant connecté (hermes auth add nous)",
+                                                       "no paid Nous account signed in (hermes auth add nous)",
+                                                       "ninguna cuenta Nous de pago conectada (hermes auth add nous)",
+                                                       "kein bezahltes Nous-Konto angemeldet (hermes auth add nous)"))
             elif kind == "api_key":
                 cred = hermes_live._api_key(hermes_live._live_section())
                 if cred is not None:
                     found.append(cred)
                 else:
-                    reasons.append("pas de clé OpenAI")
+                    reasons.append(tr("pas de clé OpenAI", "no OpenAI key", "ninguna clave de OpenAI", "kein OpenAI-Schlüssel"))
         except Exception as exc:
             reasons.append(f"{kind} : {exc.__class__.__name__}")
     return found, " ; ".join(reasons)
@@ -202,13 +207,16 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
     # SDP lines end with CRLF, the last one included: the parser reads a stripped offer as truncated.
     offer = (offer_sdp or "").lstrip()
     if not offer.startswith("v=0") or len(offer) > _SDP_LIMIT:
-        return {"ok": False, "error": "Offre WebRTC invalide."}
+        return {"ok": False, "error": tr("Offre WebRTC invalide.", "Invalid WebRTC offer.", "Oferta WebRTC no válida.",
+                                         "Ungültiges WebRTC-Angebot.")}
     offer = offer.replace("\r\n", "\n").rstrip("\n").replace("\n", "\r\n") + "\r\n"
     auth = str(setting("rtc_auth", "nous") or "nous").strip().lower()
     order = AUTH_CHOICES.get(auth, AUTH_CHOICES["nous"])
     creds, why = (credentials or _hermes_credentials)(order)
     if not creds:
-        return {"ok": False, "error": "Aucun accès GPT-Live dans Hermes : " + (why or "aucun identifiant") + "."}
+        return {"ok": False, "error": tr("Aucun accès GPT-Live dans Hermes", "No GPT-Live access in Hermes",
+                                         "Sin acceso a GPT-Live en Hermes", "Kein GPT-Live-Zugang in Hermes")
+                + ": " + (why or tr("aucun identifiant", "no credentials", "ninguna credencial", "keine Zugangsdaten")) + "."}
     post = post or _post_session
     model = str(setting("rtc_model", DEFAULT_LIVE_MODEL) or DEFAULT_LIVE_MODEL)
     models = [model] + ([FALLBACK_LIVE_MODEL] if model == DEFAULT_LIVE_MODEL else [])
@@ -237,21 +245,24 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
             sdp = str(((answer or {}).get("transport") or {}).get("sdp") or "")
             session_id = str(((answer or {}).get("session") or {}).get("id") or "")
             if not sdp.startswith("v=0"):
-                errors.append(f"{cred.source} : pas de réponse WebRTC")
+                errors.append(f"{cred.source}: " + tr("pas de réponse WebRTC", "no WebRTC answer", "sin respuesta WebRTC",
+                                                         "keine WebRTC-Antwort"))
                 break
             result = {"ok": True, "engine": "gpt-live", "sdp": sdp, "session_id": session_id, "model": live_model,
                       "via": cred.source, "protocol": "live"}
             if getattr(cred, "kind", "") == "nous" and session_id:
                 result["release_id"] = session_id
             return result
-    return {"ok": False, "error": "GPT-Live a refusé la session : " + " | ".join(errors)}
+    return {"ok": False, "error": tr("GPT-Live a refusé la session", "GPT-Live refused the session",
+                                     "GPT-Live ha rechazado la sesión", "GPT-Live hat die Sitzung abgelehnt") + ": " + " | ".join(errors)}
 
 
 def close(release_id: str) -> dict[str, Any]:
     """End a session opened on Nous credits (billed per second until then)."""
     release_id = (release_id or "").strip()
     if not _ID_RE.match(release_id):
-        return {"ok": False, "error": "Identifiant de session invalide."}
+        return {"ok": False, "error": tr("Identifiant de session invalide.", "Invalid session id.",
+                                         "Identificador de sesión no válido.", "Ungültige Sitzungskennung.")}
     creds, why = _hermes_credentials(("nous",))
     if not creds:
         return {"ok": False, "error": why or "pas de compte Nous"}

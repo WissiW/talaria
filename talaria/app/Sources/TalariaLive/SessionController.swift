@@ -1395,7 +1395,7 @@ final class SessionController {
                 self.say(text, delegation: nil)
             }
         case "fatal":
-            if phase != .idle { fail("Le cerveau de Talaria : \(message["error"] as? String ?? "erreur")") }
+            if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
@@ -1956,7 +1956,7 @@ final class SessionController {
                     return ["ok": false, "error": "No app named \(wanted) was found to open this address."]
                 }
                 if safety.protects([wanted, found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""]) {
-                    return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas."]
+                    return ["ok": false, "refused": true, "error": L("« %@ » est protégé : Talaria ne l'ouvre pas.", found.name)]
                 }
                 browser = found.url
                 let how = NSWorkspace.OpenConfiguration()

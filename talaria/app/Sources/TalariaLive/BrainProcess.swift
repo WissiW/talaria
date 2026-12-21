@@ -60,8 +60,8 @@ final class BrainProcess {
             self.lock.lock()
             let tail = self.errorTail.split(separator: "\n").last.map(String.init) ?? ""
             self.lock.unlock()
-            self.onExit?("Le cerveau de Talaria s'est arrêté (code \(finished.terminationStatus))"
-                         + (tail.isEmpty ? "." : " : \(tail)"))
+            self.onExit?(L("Le cerveau de Talaria s'est arrêté (code %@)", String(finished.terminationStatus))
+                         + (tail.isEmpty ? "." : ": \(tail)"))
         }
         do {
             try process.run()

@@ -28,7 +28,7 @@ final class GeminiLive: NSObject {
         allowed.remove(charactersIn: "+/=&")
         let token = ticket.token.addingPercentEncoding(withAllowedCharacters: allowed) ?? ticket.token
         guard let url = URL(string: "\(ticket.wsURL)?access_token=\(token)") else {
-            onClosed?("Adresse Gemini Live invalide.")
+            onClosed?(L("Adresse Gemini Live invalide."))
             return
         }
         let task = session.webSocketTask(with: url)

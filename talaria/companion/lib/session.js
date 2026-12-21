@@ -202,7 +202,10 @@ class Session {
 
   onVoiceClosed (message) { if (this.phase !== 'idle') this.fail(message || L('voiceClosed')) }
 
-  onVoiceError (message) { if (this.phase === 'connecting') this.fail((this.engine === 'gemini' ? 'Gemini Live : ' : 'GPT-Live : ') + message) }
+  onVoiceError (message) {
+    const text = message === 'no-route' ? L('noRoute') : message  // the voice's page knows no language
+    if (this.phase === 'connecting') this.fail((this.engine === 'gemini' ? 'Gemini Live: ' : 'GPT-Live: ') + text)
+  }
 
   /** Gemini Live's session is ending (it lasts minutes): the same conversation goes on with a fresh token. */
   onGeminiRenew (handle) { if (this.phase !== 'idle' && this.engine === 'gemini') this.openGemini(handle || '') }
@@ -492,7 +495,7 @@ class Session {
     const answer = await this.saveChoice(fields, args)
     this.choosing = false
     if (!answer || !answer.ok) {
-      this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'
+      this.choiceError = (answer && answer.error) || L('choiceLost')
     } else {
       const { ok, ...chosen } = answer
       this.about = { ...this.about, ...chosen }
@@ -535,7 +538,7 @@ class Session {
       this.colorWanted = null
       let answer = null
       answer = await this.saveChoice({ color: next }, ['--color', next])
-      if (!answer || !answer.ok) { this.choiceError = (answer && answer.error) || 'Hermes n’a pas gardé ce choix. Réessaie.'; this.changed() }
+      if (!answer || !answer.ok) { this.choiceError = (answer && answer.error) || L('choiceLost'); this.changed() }
     }
     this.colorSaving = false
   }

@@ -75,7 +75,7 @@ const Voice = (() => {
         try { event = JSON.parse(String(e.data)) } catch (err) { return }
         if (event && event.type === 'error') {
           const error = event.error || {}
-          if (error.code !== 'context_injection_incomplete') send('voice:error', error.message || 'Erreur GPT-Live')
+          if (error.code !== 'context_injection_incomplete') send('voice:error', error.message || 'GPT-Live error')
           return
         }
         if (event && typeof event.type === 'string') send('voice:event', event)
@@ -90,7 +90,7 @@ const Voice = (() => {
         pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve() } })
       })
       if (!pc.localDescription.sdp.includes('a=candidate:')) {
-        send('voice:error', 'Aucune route réseau pour la voix.')
+        send('voice:error', 'no-route')
         return
       }
       send('voice:offer', pc.localDescription.sdp)

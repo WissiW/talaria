@@ -5,6 +5,7 @@ const WORDS = {
   fr: {
     ready: 'Je t’écoute', connecting: 'Connexion…', working: 'Je m’en occupe…', done: 'C’est fait.',
     stopped: 'Arrêté.', okay: 'D’accord.', unheard: 'Je n’ai pas bien entendu, tu peux répéter ?',
+    noRoute: 'Aucune route réseau pour la voix.', choiceLost: 'Hermes n’a pas gardé ce choix. Réessaie.',
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', brainError: 'Le cerveau de Talaria : %s',
     voiceLost: 'Connexion à la voix perdue.', voiceTimeout: 'La voix ne répond pas. Vérifie ta connexion, puis réessaie.', brainTimeout: 'Hermes met trop de temps à démarrer. Réessaie dans un instant.', reconnecting: 'Reconnexion…', voiceClosed: 'La session vocale s’est terminée.',
     noHermes: 'Hermes est introuvable. Réinstalle Talaria depuis sa page dans Hermes.',
@@ -16,6 +17,7 @@ const WORDS = {
   en: {
     ready: 'Listening', connecting: 'Connecting…', working: 'On it…', done: 'Done.',
     stopped: 'Stopped.', okay: 'Okay.', unheard: 'I didn’t catch that, can you say it again?',
+    noRoute: 'No network route for the voice.', choiceLost: 'Hermes did not keep that choice. Try again.',
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', brainError: 'Talaria’s brain: %s',
     voiceLost: 'Voice connection lost.', voiceTimeout: 'The voice is not answering. Check your connection, then try again.', brainTimeout: 'Hermes is taking too long to start. Try again in a moment.', reconnecting: 'Reconnecting…', voiceClosed: 'The voice session ended.',
     noHermes: 'Hermes was not found. Reinstall Talaria from its page in Hermes.',
@@ -27,6 +29,7 @@ const WORDS = {
   es: {
     ready: 'Te escucho', connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
     stopped: 'Detenido.', okay: 'De acuerdo.', unheard: 'No te he oído bien, ¿puedes repetir?',
+    noRoute: 'No hay ruta de red para la voz.', choiceLost: 'Hermes no ha guardado esa elección. Vuelve a intentarlo.',
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', brainError: 'El cerebro de Talaria: %s',
     voiceLost: 'Conexión de voz perdida.', voiceTimeout: 'La voz no responde. Revisa tu conexión y vuelve a intentarlo.', brainTimeout: 'Hermes tarda demasiado en arrancar. Vuelve a intentarlo en un momento.', reconnecting: 'Reconectando…', voiceClosed: 'La sesión de voz ha terminado.',
     noHermes: 'No se encuentra Hermes. Reinstala Talaria desde su página en Hermes.',
@@ -38,6 +41,7 @@ const WORDS = {
   de: {
     ready: 'Ich höre zu', connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
     stopped: 'Gestoppt.', okay: 'Okay.', unheard: 'Ich habe dich nicht verstanden, kannst du es wiederholen?',
+    noRoute: 'Keine Netzwerkroute für die Stimme.', choiceLost: 'Hermes hat diese Auswahl nicht gespeichert. Versuch es noch einmal.',
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', brainError: 'Talarias Gehirn: %s',
     voiceLost: 'Sprachverbindung verloren.', voiceTimeout: 'Die Stimme antwortet nicht. Prüfe deine Verbindung und versuche es erneut.', brainTimeout: 'Hermes braucht zu lange zum Starten. Versuche es gleich noch einmal.', reconnecting: 'Verbindung wird erneuert…', voiceClosed: 'Die Sprachsitzung ist beendet.',
     noHermes: 'Hermes wurde nicht gefunden. Installiere Talaria über seine Seite in Hermes neu.',

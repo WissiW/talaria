@@ -119,7 +119,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if !closing { onClosed?("Le moteur audio s'est arrêté.") }
+        if !closing { onClosed?(L("Le moteur audio s'est arrêté.")) }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -129,8 +129,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
             guard let sdp = body["sdp"] as? String else { return }
             // No route at all: macOS kept the page off the network. Say which permission, instead of hanging.
             if !sdp.contains("a=candidate:") {
-                onError?("Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local "
-                         + "(Réglages Système → Confidentialité et sécurité), puis relance.")
+                onError?(L("Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance."))
                 return
             }
             onOffer?(sdp)
@@ -139,7 +138,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         case "state":
             let state = body["state"] as? String ?? ""
             onState?(state)
-            if state == "failed", !closing { onClosed?("Connexion GPT-Live perdue.") }
+            if state == "failed", !closing { onClosed?(L("Connexion GPT-Live perdue.")) }
             // A brief drop (Wi-Fi changing, a sleep of the network) often comes back by itself: give it 5 s.
             if state == "disconnected", !closing {
                 dropped += 1
@@ -147,7 +146,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
                 onReconnecting?(true)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     guard mine == self.dropped, !self.closing, self.view != nil else { return }
-                    self.onClosed?("Connexion GPT-Live perdue.")
+                    self.onClosed?(L("Connexion GPT-Live perdue."))
                 }
             }
             if state == "connected", dropped > 0 {
@@ -155,7 +154,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
                 onReconnecting?(false)
             }
         case "closed":
-            if !closing { onClosed?("Connexion GPT-Live fermée.") }
+            if !closing { onClosed?(L("Connexion GPT-Live fermée.")) }
         case "levels":
             onLevels?((body["mic"] as? Double) ?? 0, (body["voice"] as? Double) ?? 0)
         case "error":
@@ -185,13 +184,13 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
             }
         case "session.closed":
             let reason = event["reason"] as? String
-            if !closing { onClosed?(reason.map { "Session GPT-Live terminée (\($0))." }) }
+            if !closing { onClosed?(reason.map { L("Session GPT-Live terminée (%@).", $0) }) }
             DispatchQueue.main.async { self.tearDown() }
         case "error":
             let error = event["error"] as? [String: Any]
             let code = error?["code"] as? String ?? ""
             if code == "context_injection_incomplete" { return }
-            onError?((error?["message"] as? String) ?? "Erreur GPT-Live")
+            onError?((error?["message"] as? String) ?? L("Erreur GPT-Live"))
         default:
             break
         }

@@ -34,7 +34,8 @@ ITEMS = [
 ]
 
 
-def test_a_request_becomes_a_user_message_and_an_answer_with_its_steps(tmp_path):
+def test_a_request_becomes_a_user_message_and_an_answer_with_its_steps(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     fake = Fake()
     sid = save(tmp_path, ITEMS)
     out = sync(sid, folder=tmp_path, writer_factory=lambda: fake)
@@ -45,7 +46,8 @@ def test_a_request_becomes_a_user_message_and_an_answer_with_its_steps(tmp_path)
     assert "C'est fait." in answer and "- J'ouvre Calendrier" in answer and "(échec)" in answer
 
 
-def test_each_request_is_written_once(tmp_path):
+def test_each_request_is_written_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     fake = Fake()
     sid = save(tmp_path, ITEMS)
     sync(sid, folder=tmp_path, writer_factory=lambda: fake)
@@ -55,11 +57,13 @@ def test_each_request_is_written_once(tmp_path):
     assert sync(sid, folder=tmp_path, writer_factory=lambda: fake)["written"] == 0
 
 
-def test_words_without_a_request_are_not_written(tmp_path):
+def test_words_without_a_request_are_not_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     assert turns([{"turn": 0, "kind": "you", "text": "x"}, {"turn": 1, "kind": "you", "text": " "}]) == []
 
 
-def test_a_foreign_id_is_refused(tmp_path):
+def test_a_foreign_id_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     assert sync("../settings", folder=tmp_path, writer_factory=Fake)["error"] == "bad_id"
     assert sync("123", folder=tmp_path, writer_factory=Fake)["error"] == "not_found"
 
@@ -78,7 +82,8 @@ def test_a_title_already_used_gets_a_number():
     assert set_unique_title(set_title, "Talaria : Ouvre Notes") == "Talaria : Ouvre Notes (3)"
 
 
-def test_one_long_conversation_gathers_every_session(tmp_path):
+def test_one_long_conversation_gathers_every_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
     fake = Fake()
     first = save(tmp_path, ITEMS, sid="1700000000001")
     second = save(tmp_path, ITEMS, sid="1700000000002")

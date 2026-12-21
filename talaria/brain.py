@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import live, live_rtc
+from .i18n import tr
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -877,7 +878,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                                        "(agent.auxiliary_client): update Talaria") from exc
             made, resolved = resolver(provider, model=model, is_vision=True)
             if made is None:
-                raise RuntimeError(f"aucun accès au modèle {model} via {provider} dans Hermes")
+                raise RuntimeError(tr(f"aucun accès au modèle {model} via {provider} dans Hermes",
+                                    f"no access to the model {model} through {provider} in Hermes",
+                                    f"sin acceso al modelo {model} a través de {provider} en Hermes",
+                                    f"kein Zugriff auf das Modell {model} über {provider} in Hermes"))
             state.update(client=made, name=resolved or model, at=time.monotonic())
         return state["client"], state["name"]
 
@@ -1030,7 +1034,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
             lines = [l for l in (done.stdout or "").strip().splitlines() if not l.startswith("session_id:")]
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:
-                raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "pas de réponse")
+                raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "no answer")
             send({"type": "announce", "text": answer[:1200], "task": task[:300]})
         except Exception as exc:
             send({"type": "announce", "failed": True, "task": task[:300],

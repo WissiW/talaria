@@ -31,9 +31,9 @@ final class ScreenStreamer {
             ?? CGMainDisplayID()
         guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first else {
             if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
-                throw TalariaError("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.")
+                throw TalariaError(L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria."))
             }
-            throw TalariaError("Aucun écran à partager.")
+            throw TalariaError(L("Aucun écran à partager."))
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         ownApps = content.applications.filter { $0.processID == ownPID }

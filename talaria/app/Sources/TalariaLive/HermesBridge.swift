@@ -56,7 +56,7 @@ enum HermesBridge {
                                        guardLists: json["guard"] as? [String: Any]))
         }
         guard let token = json["token"] as? String, let ws = json["ws_url"] as? String else {
-            return .failure(TalariaError((json["error"] as? String) ?? "Jeton Gemini Live refusé."))
+            return .failure(TalariaError((json["error"] as? String) ?? L("Jeton Gemini Live refusé.")))
         }
         return .success(LiveTicket(engine: engine, token: token, wsURL: ws,
                                    model: (json["model"] as? String) ?? "gemini-3.8-live",
@@ -68,7 +68,7 @@ enum HermesBridge {
         guard let hermes = hermesPath() else { return .failure(TalariaError(L("Hermes introuvable."))) }
         let output = run(hermes, ["talaria", "rtc"], timeout: 45, input: offer)
         guard let json = lastJSON(output) else {
-            return .failure(TalariaError("Hermes n'a pas répondu à « hermes talaria rtc »."))
+            return .failure(TalariaError(L("Hermes n'a pas répondu à « hermes talaria rtc ».")))
         }
         guard (json["ok"] as? Bool) == true, let sdp = json["sdp"] as? String else {
             return .failure(TalariaError((json["error"] as? String) ?? L("GPT-Live a refusé la session.")))

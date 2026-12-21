@@ -6,6 +6,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Windows and Linux: apps open faster. The list of installed apps is read once and kept, and waiting for an app's
   window no longer takes a screenshot each time (#9, WissiW).
+- Windows and Linux: stopping a voice session right as it starts no longer leaves the microphone on. A late
+  microphone is switched off at once, with no error and no stray connection to the voice service (#10, WissiW).
 - Choices show up with the default model too. GPT-5.4 mini asked « Laquelle j'ouvre ? » with no choices on screen,
   in French to an English request. It now gets the numbered list: a list it writes in its sentence becomes the
   choices, and a question it asks in plain words is asked once more with a tool required. On the bench, 6 requests

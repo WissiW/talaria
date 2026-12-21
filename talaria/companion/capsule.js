@@ -9,12 +9,19 @@ const confirmBox = document.getElementById('confirm')
 const cardsBox = document.getElementById('cards')
 const listBox = document.getElementById('list')
 const hint = document.getElementById('hint')
+const closeButton = document.getElementById('close')
 let shownChoices = ''
 let state = { mode: 'idle' }
 let typing = false
 
 const HINT = { fr: 'Échap pour annuler', en: 'Esc to cancel', es: 'Esc para cancelar', de: 'Esc zum Abbrechen' }
 const PLACEHOLDER = { fr: 'Écris à Talaria…', en: 'Write to Talaria…', es: 'Escribe a Talaria…', de: 'Schreib Talaria…' }
+// The stop button: closes an error, stops a running task first, then the session (as on the Mac).
+const STOP_TITLES = {
+  close: { fr: 'Fermer', en: 'Close', es: 'Cerrar', de: 'Schließen' },
+  task: { fr: 'Arrêter la tâche (Échap)', en: 'Stop the task (Esc)', es: 'Detener la tarea (Esc)', de: 'Aufgabe stoppen (Esc)' },
+  session: { fr: 'Arrêter Talaria', en: 'Stop Talaria', es: 'Detener Talaria', de: 'Talaria beenden' }
+}
 const lang = (navigator.language || 'fr').slice(0, 2)
 input.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.en
 document.getElementById('confirm-hint').textContent = HINT[lang] || HINT.en
@@ -76,6 +83,10 @@ function renderChoices (choices) {
 function render () {
   document.body.toggleAttribute('data-shown', state.phase && state.phase !== 'idle' || state.mode === 'error')
   pill.dataset.mode = state.mode
+  pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
+  const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : 'session']
+  closeButton.title = stop[lang] || stop.en
+  closeButton.setAttribute('aria-label', closeButton.title)
   micButton.setAttribute('aria-pressed', state.mic === false ? 'true' : 'false')
   if (state.brain && /^#[0-9a-f]{6}$/i.test(state.brain.color || '')) document.documentElement.style.setProperty('--accent', state.brain.color)
   if (state.countdown) {
@@ -106,7 +117,7 @@ for (const area of [pill, cardsBox]) {
   area.addEventListener('mouseleave', () => { if (!typing) window.talaria.send('ui:hover', false) })
 }
 micButton.addEventListener('click', () => window.talaria.send('ui:mic'))
-document.getElementById('close').addEventListener('click', () => window.talaria.send('ui:stop'))
+closeButton.addEventListener('click', () => window.talaria.send('ui:stop'))
 document.getElementById('keyboard').addEventListener('click', () => setTyping(!typing))
 
 function setTyping (on) {

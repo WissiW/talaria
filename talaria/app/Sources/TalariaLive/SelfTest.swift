@@ -215,6 +215,8 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 4)
         check("La capsule se replie après lecture", DispatchQueue.main.sync { Activity.shared.shownTurn } == 0, "")
         History.enabled = false
+        let refusal = SessionController.refusal("Quota Hermes du jour épuisé.")
+        check("Un seul point à la fin d'un refus", refusal.hasSuffix("épuisé."), refusal)
         // The capsule rests as the sphere when there is nothing to read (0.16.0).
         set { $0.begin(); $0.phase = .live }
         check("Au repos, la capsule est la sphère", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
@@ -363,6 +365,19 @@ enum SelfTest {
         pill.show()
         Thread.sleep(forTimeInterval: 0.5)
         check("Une nouvelle séance repart de la sphère", DispatchQueue.main.sync { !layout.hover && !layout.clicked && !layout.typing }, "")
+        // Talaria moved the mouse while the capsule let it through: no « mouse left » came, the capsule checks by itself.
+        for inside in [true, false] {
+            DispatchQueue.main.sync {
+                let at = pill.testPoint(inGlass: inside)
+                pill.mouse = { at }
+                layout.hover = true; layout.clicked = true
+            }
+            pill.letThrough(true)
+            pill.letThrough(false)
+            Thread.sleep(forTimeInterval: 1.2)
+            check(inside ? "Après un clic de Talaria, la souris restée dessus la garde ouverte" : "Après un clic de Talaria, la souris partie la replie",
+                  DispatchQueue.main.sync { layout.hover == inside && layout.clicked == inside && layout.glass.width > 50 }, "\(DispatchQueue.main.sync { layout.glass })")
+        }
         // A sphere pushed against the edge of the screen keeps its place from one session to the next.
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         check("Une sphère contre le bord garde sa place",

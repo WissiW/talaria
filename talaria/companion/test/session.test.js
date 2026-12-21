@@ -599,3 +599,22 @@ test('on Linux an error that ends the session still closes by itself', () => {
   r.tick(4100)
   assert.equal(r.ui.shown, false)
 })
+
+test('an error of the brain keeps its own words, one full stop, whatever is announced after', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Cherche le quota du jour')
+  r.session.onBrain({ type: 'error', id: task.id, error: 'Quota Hermes du jour épuisé.' })
+  r.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  assert.match(r.session.snapshot().problem, /épuisé\.$/)
+  assert.doesNotMatch(r.session.snapshot().problem, /\.\.$/)
+})
+
+test('on Linux the timer of a first error does not close the next one', () => {
+  const r = rig({ folds: false }); live(r)
+  r.session.fail('Une.')
+  r.tick(3000)
+  live(r)
+  r.session.fail('Deux.')
+  r.tick(1500); assert.equal(r.ui.shown, true)
+  r.tick(2600); assert.equal(r.ui.shown, false)
+})

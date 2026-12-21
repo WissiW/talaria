@@ -67,11 +67,16 @@ final class Pill: NSObject, NSWindowDelegate {
         side(panel)
     }
 
+    /// The screen the sphere is on: the panel, much larger, can be mostly on the one above.
+    private func area(_ panel: NSPanel) -> NSRect? {
+        let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)
+        return (NSScreen.screens.first { $0.frame.contains(sphere) } ?? panel.screen ?? NSScreen.main)?.visibleFrame
+    }
+
     /// The capsule opens towards the middle of the screen the sphere is on.
     private func side(_ panel: NSPanel) {
-        let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)
-        guard let area = (NSScreen.screens.first { $0.frame.contains(sphere) } ?? NSScreen.main)?.visibleFrame else { return }
-        let left = sphere.x > area.midX
+        guard let area = area(panel) else { return }
+        let left = panel.frame.midX > area.midX
         if layout.opensLeft != left { layout.opensLeft = left }
     }
 
@@ -96,7 +101,7 @@ final class Pill: NSObject, NSWindowDelegate {
             guard let self, self.settling == mine, let panel = self.panel else { return }
             if NSEvent.pressedMouseButtons & 1 == 1 { return self.keepOnScreen() }
             self.side(panel)  // once released: never flips while it is being dragged
-            guard let area = (panel.screen ?? NSScreen.main)?.visibleFrame, panel.frame.maxY > area.maxY else { return }
+            guard let area = self.area(panel), panel.frame.maxY > area.maxY else { return }
             var frame = panel.frame
             frame.origin.y = area.maxY - frame.height
             panel.setFrame(frame, display: true, animate: true)
@@ -115,6 +120,13 @@ final class Pill: NSObject, NSWindowDelegate {
     /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
     func testLayout() -> PillLayout { layout }
     func testSubmit(_ text: String) { submitted(text) }
+    /// Where the mouse is on the screen; the self-test puts its own.
+    var mouse: () -> NSPoint = { NSEvent.mouseLocation }
+    func testPoint(inGlass inside: Bool) -> NSPoint {
+        guard let panel else { return .zero }
+        return inside ? NSPoint(x: panel.frame.minX + layout.glass.midX, y: panel.frame.maxY - layout.glass.midY)
+                      : NSPoint(x: panel.frame.minX - 50, y: panel.frame.minY - 50)
+    }
 
     /// Self-test: whether the capsule was last shown or hidden (the fade itself does not run when the screen sleeps).
     func testVisible() -> Bool { onScreen }
@@ -178,6 +190,16 @@ final class Pill: NSObject, NSWindowDelegate {
     /// during a countdown, whose Cancel button must answer.
     func letThrough(_ on: Bool) {
         DispatchQueue.main.async { self.panel?.ignoresMouseEvents = on && self.activity.countdown == nil }
+        // Talaria moved the mouse meanwhile, and nothing told the capsule that it had left.
+        if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.checkMouse() } }
+    }
+    private func checkMouse() {
+        guard let panel, !panel.ignoresMouseEvents, layout.hover || layout.clicked else { return }
+        let at = mouse()
+        if !layout.glass.contains(CGPoint(x: at.x - panel.frame.minX, y: panel.frame.maxY - at.y)) {
+            layout.hover = false
+            layout.clicked = false
+        }
     }
     func countdown(_ text: String?, left: Int = 0, total: Int = 0) {
         if text != nil { letThrough(false) }
@@ -236,6 +258,9 @@ final class PillLayout: ObservableObject {
     @Published var hover = false
     /// A request is being typed.
     @Published var typing = false
+
+    /// Where the capsule's glass is in the panel, from its top left corner.
+    var glass = CGRect.zero
 
     func rest() {
         if hover { hover = false }
@@ -323,6 +348,11 @@ struct PillView: View {
                     .padding(6)
                 }
                 .modifier(Glass(alert: alert))
+                .background(GeometryReader { box in
+                    Color.clear
+                        .onAppear { layout.glass = box.frame(in: .global) }
+                        .onChange(of: box.frame(in: .global)) { _, now in layout.glass = now }
+                })
                 .onHover(perform: hovered)
                 .padding(.bottom, 24)  // room for the shadow of the glass, cut off otherwise
             }

@@ -155,7 +155,8 @@ class Session {
     if (reason) {
       this.changed()  // the error stays, with its cross, until it is closed or a new session starts
       // On Linux the capsule cannot count on the mouse reaching its cross: the error closes by itself, as before 0.16.
-      if (!this.folds) this.later(() => { if (this.phase === 'idle' && this.mode === 'error') { this.mode = 'idle'; this.status = ''; this.ui.hide(); this.changed() } }, 4000)
+      const mine = this.sessionId
+      if (!this.folds) this.later(() => { if (this.sessionId === mine && this.phase === 'idle' && this.mode === 'error') { this.mode = 'idle'; this.status = ''; this.ui.hide(); this.changed() } }, 4000)
     } else {
       this.ui.hide()
       this.changed()
@@ -532,8 +533,8 @@ class Session {
       case 'done':
       case 'error':
         if (id !== this.active) break
-        if (kind === 'error') this.problem = L('failed', String(message.error || 'erreur'))  // stays until the next request
-        this.finish(id, kind === 'done' ? String(message.text || L('done')) : L('failed', String(message.error || 'erreur')),
+        if (kind === 'error') this.problem = L('failed', String(message.error || 'erreur').replace(/\.$/, ''))  // stays until the next request
+        this.finish(id, kind === 'done' ? String(message.text || L('done')) : this.problem,
           { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
       case 'fatal':
@@ -630,6 +631,7 @@ class Session {
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
       form: this.form(), busy: Boolean(this.active), reconnecting: this.status === L('reconnecting'),
+      problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),

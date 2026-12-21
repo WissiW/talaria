@@ -183,6 +183,11 @@ final class SessionController {
         phase = .idle
     }
 
+    /// What the brain could not do, as a sentence.
+    static func refusal(_ error: String) -> String {
+        L("Je n'y arrive pas : %@.", error.hasSuffix(".") ? String(error.dropLast()) : error)  // some already end with one
+    }
+
     private func fail(_ message: String) {
         Trace.log("ERREUR \(message)")
         if quiet && !testFeed { quiet = false; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Journal.skip = false } }
@@ -1494,7 +1499,7 @@ final class SessionController {
             guard isActive(id) else { return }
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
-                : L("Je n'y arrive pas : %@.", message["error"] as? String ?? L("erreur"))
+                : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
             finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:

@@ -106,6 +106,7 @@ function render () {
   const latest = items[items.length - 1]
   if (!latest || state.mode === 'connecting') return show(state.status || '', 'status')
   if (state.action && state.mode === 'acting') return show(state.action, 'action')
+  if (state.problem) return show(state.problem, 'error')  // until the next request, whatever is announced meanwhile
   if (latest.kind === 'you') return show(latest.text, 'you')
   if (latest.kind === 'action') return show(latest.text, 'action')
   return show(latest.text, latest.kind === 'error' ? 'error' : 'talaria')

@@ -4,7 +4,8 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   font: 14px/1.35 "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", Ubuntu, system-ui, sans-serif; color: #eef1f7;
   -webkit-user-select: none; user-select: none; }
 body { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 10px 8px; gap: 8px; }
-.pill { display: flex; flex-wrap: wrap; align-items: center; align-self: flex-start; gap: 10px; width: 100%; min-height: 62px; padding: 8px 10px 8px 8px; border-radius: 31px;
+/* One line, cut at the edge while it opens and folds; only choices go on lines below. */
+.pill { display: flex; overflow: hidden; align-items: center; align-self: flex-start; gap: 10px; width: 100%; min-height: 62px; padding: 8px 10px 8px 8px; border-radius: 31px;
   background: rgba(18, 21, 30, 0.86); border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transform: translateY(12px) scale(0.98); opacity: 0;
@@ -20,13 +21,13 @@ body[data-shown] .pill { opacity: 1; transform: none; }
 .input { width: 100%; border: 0; outline: 0; padding: 7px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.08);
   color: inherit; font: inherit; }
 .input:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-.tools { display: flex; gap: 2px; opacity: 0; transition: opacity .15s ease; }
+.tools { display: flex; flex: none; gap: 2px; opacity: 0; transition: opacity .15s ease; }
 .pill:hover .tools, .pill:focus-within .tools, .pill[data-mode="muted"] .tools, .pill[data-mode="error"] .tools { opacity: 1; }
 /* An error that ended the session: only its cross, always there */
 .pill[data-mode="error"] #keyboard, .pill[data-mode="error"] #mic { display: none; }
 /* Nothing left to read: the sphere alone, where it stands when the capsule is open (anchored left, so it never moves).
    Words open it at once; the mouse after a short stay, so passing over it does nothing; it folds a little after. */
-.pill[data-form="sphere"]:not(:hover):not(:focus-within) { width: 64px; flex-wrap: nowrap; overflow: hidden; transition-delay: 0s, 0s, .8s; }
+.pill[data-form="sphere"]:not(:hover):not(:focus-within) { width: 64px; transition-delay: 0s, 0s, .8s; }
 .pill[data-form="sphere"]:not(:hover):not(:focus-within) > :not(.orb) { visibility: hidden; transition: visibility 0s .8s; }
 .pill[data-form="sphere"]:hover, .pill[data-form="sphere"]:focus-within { transition-delay: 0s, 0s, .2s; }
 .pill[data-form="sphere"]:hover > :not(.orb), .pill[data-form="sphere"]:focus-within > :not(.orb) { transition: visibility 0s .2s; }
@@ -43,6 +44,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .confirm b { font-variant-numeric: tabular-nums; }
 .confirm small { color: #ffc4a6; opacity: .8; white-space: nowrap; }
 /* Choices: a numbered list inside the capsule, or cards above it for two or three short ones */
+.pill[data-choices] { flex-wrap: wrap; }
 .pill[data-choices] .line { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .list, .hint { flex: 0 0 calc(100% - 56px); min-width: 0; margin: 0 0 0 56px; }
 .list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 2px; }

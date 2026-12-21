@@ -40,3 +40,11 @@ test('what the capsule shows reads cleanly (seen on 21/12)', () => {
   assert.strictEqual(spaced('Ça va bien, merci !', 'Salut'), ' Salut')
   assert.strictEqual(spaced('Je rem', 'onte'), 'onte')
 })
+
+test('a Git Bash path becomes the Windows one, both sides agree (seen on 21/12)', () => {
+  const { supportDir, windowsPath } = require('../lib/link')
+  assert.strictEqual(windowsPath('/c/Users/khanc/AppData/Roaming'), 'C:\\Users\\khanc\\AppData\\Roaming')
+  assert.strictEqual(windowsPath('/cygdrive/d/Data'), 'D:\\Data')
+  assert.strictEqual(windowsPath('C:\\Users\\a\\AppData\\Roaming'), 'C:\\Users\\a\\AppData\\Roaming')
+  assert.strictEqual(supportDir('win32', { APPDATA: '/c/Users/khanc/AppData/Roaming' }), 'C:\\Users\\khanc\\AppData\\Roaming\\Talaria')
+})

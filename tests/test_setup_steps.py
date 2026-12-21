@@ -159,3 +159,14 @@ def test_one_press_on_install_does_it_all_on_windows(monkeypatch):
     page.steps = steps
     page._build()
     assert steps.done == ["tools", "driver"] and page.INSTALL["error"] == "driver"
+
+
+def test_a_git_bash_path_becomes_the_windows_one(monkeypatch):
+    """Seen on 21/12: "/c/Users/khanc/AppData/Roaming" read by Windows as "C:\\c\\Users\\khanc\\…"."""
+    from talaria import link
+    assert link.windows_path("/c/Users/khanc/AppData/Roaming") == "C:\\Users\\khanc\\AppData\\Roaming"
+    assert link.windows_path("/cygdrive/d/Data") == "D:\\Data"
+    assert link.windows_path("C:\\Users\\a") == "C:\\Users\\a" and link.windows_path("") == ""
+    monkeypatch.delenv("TALARIA_HOME", raising=False)
+    monkeypatch.setenv("APPDATA", "/c/Users/khanc/AppData/Roaming")
+    assert str(link.support_dir("win32")).startswith("C:\\Users\\khanc\\AppData\\Roaming")

@@ -179,7 +179,8 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
         current = json.loads(config.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    current["hermes"] = hermes or current.get("hermes") or shutil.which("hermes") or "hermes"
+    found = hermes or current.get("hermes") or shutil.which("hermes") or "hermes"
+    current["hermes"] = _link().windows_path(found) if platform == "win32" else found
     config.write_text(json.dumps(current, indent=1), encoding="utf-8")
     if platform != "darwin":
         autostart(platform, run=run)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -20,13 +21,22 @@ from typing import Any, Optional
 LIMIT = 1 << 20
 
 
+def windows_path(value: str) -> str:
+    """Git Bash's "/c/Users/a" is "C:\\Users\\a" for a Windows program, which reads it as is as "C:\\c\\Users\\a"
+    (seen on 21/12: the app looked for itself there). Any other value is left alone."""
+    match = re.match(r"^/(?:cygdrive/)?([a-zA-Z])(?:/(.*))?$", value or "")
+    if not match:
+        return value
+    return match.group(1).upper() + ":\\" + (match.group(2) or "").replace("/", "\\")
+
+
 def support_dir(platform: str = sys.platform) -> Path:
     if os.environ.get("TALARIA_HOME"):  # tests: never the folder of the app in use
         return Path(os.environ["TALARIA_HOME"])
     if platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Talaria"
     if platform == "win32":
-        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Talaria"
+        return Path(windows_path(os.environ.get("APPDATA", "")) or Path.home() / "AppData" / "Roaming") / "Talaria"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Talaria"
 
 

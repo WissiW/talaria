@@ -10,10 +10,16 @@ const net = require('net')
 const os = require('os')
 const path = require('path')
 
+/** Git Bash's "/c/Users/a" is "C:\\Users\\a" for Windows, which reads it as is as "C:\\c\\Users\\a". */
+function windowsPath (value) {
+  const match = /^\/(?:cygdrive\/)?([a-zA-Z])(?:\/(.*))?$/.exec(value || '')
+  return match ? `${match[1].toUpperCase()}:\\${(match[2] || '').replace(/\//g, '\\')}` : value
+}
+
 function supportDir (platform = process.platform, env = process.env) {
   if (env.TALARIA_HOME) return env.TALARIA_HOME  // tests: never the folder of the app in use
   if (platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Talaria')
-  if (platform === 'win32') return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Talaria')
+  if (platform === 'win32') return path.win32.join(windowsPath(env.APPDATA) || path.win32.join(os.homedir(), 'AppData', 'Roaming'), 'Talaria')
   return path.join(env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Talaria')
 }
 
@@ -100,4 +106,4 @@ function safeEqual (a, b) {
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y)
 }
 
-module.exports = { Link, supportDir }
+module.exports = { Link, supportDir, windowsPath }

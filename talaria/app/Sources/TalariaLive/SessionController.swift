@@ -2325,6 +2325,10 @@ final class SessionController {
         var place = Judge.place(app, page: here.web)
         if place != .none, ["type_text", "press_keys"].contains(name) { place = Judge.place(app, page: here.web, field: field) }
         if place == .editor, safety.frontIsMessaging { place = .none }
+        if name == "type_text", !mark.to.isEmpty {
+            let fields = elements.known().controls.filter { ElementMap.kind($0.role) == "champ" }.map(\.label)
+            out.verdict = Judge.person(mark.to, typing: (args["text"] as? String) ?? "", into: field?.name, fields: fields, free: free)
+        }
         guard place != .none else { return out }
 
         // Any word but "none" is a reason to wait.
@@ -2332,7 +2336,7 @@ final class SessionController {
         let declared = ["", "none"].contains(word) ? [] : [Judge.Piece("", Consent.declared(word).isEmpty ? .shown : .danger)]
         func judge(_ line: [Judge.Piece]) {
             guard !lines.isAgreed(app, line) else { return }
-            out.verdict = Judge.line(line, in: place, ran: lines.ran, free: free) { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }
+            out.verdict = Judge.line(line, in: place, ran: lines.ran, free: free, programAsks: { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }).over(out.verdict)
         }
         func paste() {
             actuator.settleClipboard(stopped: stopped)

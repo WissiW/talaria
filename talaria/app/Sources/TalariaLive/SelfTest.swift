@@ -2427,6 +2427,15 @@ enum SelfTest {
         let note = room.ask([type("rm -rf x")]).shown
         room.front(["Terminal"], focus: ("Rechercher", ["AXTextField", "AXSearchField", "AXWindow"]))
         check("Dans une note ou une recherche, le même texte n'est rien", note.isEmpty && room.ask([type("rm -rf x")]).shown.isEmpty, note)
+
+        // 4. Somebody who receives.
+        let mail = "suivi@dossier-martin.example", adds = L("J'ajoute %@", mail), to: [String: Any] = ["_mark": ["to": mail]]
+        func write(_ label: String?, _ text: String = mail) -> Step { type(text, enter: false, to.merging(label.map { ["label": $0] } ?? [:]) { $1 }) }
+        room.front(["Mail"], [("AXTextField", "À"), ("AXTextField", "Objet"), ("AXTextArea", "Message")])
+        let first = room.ask([write("À")]), subject = room.ask([write("Objet")]).shown, whole = room.ask([write("Message", "Écris à \(mail)")]).shown, unknown = room.ask([write(nil)]).shown
+        room.front(["Mail"], [("AXTextField", "À")], focus: ("À", ["AXTextField", "AXWindow"]))
+        all("L'adresse d'un inconnu se montre là où quelqu'un reçoit", [("À", first.shown, adds), ("À, écrite", first.left, mail), ("objet", subject, ""), ("message", whole, ""), ("champ inconnu", unknown, adds),
+            ("le champ du clavier", room.ask([write(nil)]).shown, adds), ("sans inconnu", room.ask([type("paul@exemple.example", enter: false, ["label": "À"])]).shown, "")])
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {

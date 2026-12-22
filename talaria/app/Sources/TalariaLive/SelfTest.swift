@@ -162,6 +162,9 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 2.6)  // the turn closes, as before the checks above
         let cut = DispatchQueue.main.sync { Activity.shared.items }.filter { $0.kind == "talaria" }.suffix(2).map(\.text)
         check("Un mot coupé par une étape reste entier", cut.last == "Je remonte un peu." && cut.first != "onte un peu.", cut.joined(separator: " | "))
+        check("Un nombre négatif garde son signe, un tiret de liste s'en va",
+              [("-12 °C", "-12 °C"), ("-.5", "-.5"), ("–12 °C", "–12 °C"), (". -0.5", "-0.5"), ("- Bonjour", "Bonjour"), ("- 1. item", "1. item")]
+                  .allSatisfy { Activity.clean($0.0) == $0.1 }, Activity.clean(". -0.5"))
         check("Textes de la capsule propres",
               Activity.spaced(after: "Ça va bien, merci !", "Salut") == " Salut" && Activity.spaced(after: "Je", " vois") == " vois"
                   && Activity.clean("— Ah, pas de souci.") == "Ah, pas de souci." && Activity.clean(". J’y vais.") == "J’y vais."

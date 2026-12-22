@@ -39,6 +39,12 @@ test('what the capsule shows reads cleanly (seen on 21/12)', () => {
   for (const [said, read] of [['-12 °C à Oslo.', '-12 °C à Oslo.'], ['— -3 €', '-3 €'], ['-.5 point', '-.5 point'], ['– 12 œufs', '12 œufs'], ['- 12 œufs', '12 œufs']]) {
     assert.strictEqual(clean(said), read)   // a minus sign is part of the number
   }
+  assert.strictEqual(clean('-12 °C'), '-12 °C')
+  assert.strictEqual(clean('-.5'), '-.5')
+  assert.strictEqual(clean('–12 °C'), '–12 °C')
+  assert.strictEqual(clean('. -0.5'), '-0.5')
+  assert.strictEqual(clean('- Bonjour'), 'Bonjour')
+  assert.strictEqual(clean('- 1. item'), '1. item')
   assert.strictEqual(clean('en bas à gauche.\n\n Je remonte'), 'en bas à gauche.\nJe remonte')
   assert.strictEqual(spaced('Ça va bien, merci !', 'Salut'), ' Salut')
   assert.strictEqual(spaced('Je rem', 'onte'), 'onte')

@@ -1203,6 +1203,43 @@ enum SelfTest {
         DispatchQueue.main.sync { window.close() }
     }
 
+    /// A text field in front, filled by what the hands send. `late`: seconds before a text shows. `taken`: seconds after a
+    /// text was first seen before another field, empty, takes the keyboard.
+    private final class FakeField {
+        let board = NSPasteboard.withUniqueName()
+        private let lock = NSLock()
+        private var typed: [(text: String, at: Date)] = [], seen: Date?, late = 0.0, taken: Double?
+        private(set) var sent: [String] = []
+
+        func reset(late: Double, taken: Double?) {
+            lock.lock(); defer { lock.unlock() }
+            typed = []; seen = nil; sent = []; self.late = late; self.taken = taken
+        }
+
+        func text() -> String { lock.lock(); defer { lock.unlock() }; return shown(late) }
+
+        private func shown(_ late: Double) -> String {
+            if let taken, let seen, Date().timeIntervalSince(seen) >= taken { return "" }
+            let text = typed.filter { Date().timeIntervalSince($0.at) >= late }.map(\.text).joined()
+            if !text.isEmpty, seen == nil { seen = Date() }
+            return text
+        }
+
+        func key(_ event: CGEvent) {
+            guard event.type == .keyDown else { return }
+            lock.lock(); defer { lock.unlock() }
+            switch event.getIntegerValueField(.keyboardEventKeycode) {
+            case 36: sent.append(shown(0)); typed = []
+            case 48: typed = []
+            default:
+                if event.flags.contains(.maskCommand) { typed.append((board.string(forType: .string) ?? "", Date())); return }  // ⌘V
+                var length = 0, units = [UniChar](repeating: 0, count: 32)
+                event.keyboardGetUnicodeString(maxStringLength: units.count, actualStringLength: &length, unicodeString: &units)
+                typed.append((String(utf16CodeUnits: units, count: length), Date()))
+            }
+        }
+    }
+
     /// What goes in, key by key and through the clipboard: both are caught here, nothing reaches the Mac.
     private static func handsTrial() {
         line("")
@@ -1832,7 +1869,8 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
         session.testKept(["approvals": "off"])  // no countdown to wait for
         var pressed: [Int64] = []
-        session.testHands { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
+        let nobody = NSPasteboard.withUniqueName()
+        session.testHands(nobody) { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
         session.dryRun = false
         func returns(_ request: String, _ delegation: String) -> (sent: Bool, typed: Bool, said: String) {
             lock.lock(); pressed = []; lock.unlock()
@@ -1853,6 +1891,38 @@ enum SelfTest {
         let search = returns("Tape la recherche", "d27d")
         let chat = Settings.shared.data.messagingApps.contains(Inspector.frontApp()?.bundleIdentifier ?? "")
         check("Une recherche se valide toujours d'un coup", search.sent && search.said.contains("actions=ok"), "\(search)", counts: !chat)
+
+        // 27e. The same with a field in front that shows what is typed.
+        let field = FakeField()
+        Inspector.testField = { field.text() }
+        session.testHands(field.board) { field.key($0) }
+        func plan(_ request: String, _ delegation: String, late: Double = 0, taken: Double? = nil) -> (sent: [String], shown: String, said: String) {
+            field.reset(late: late, taken: taken)
+            session.testHear(request)
+            pause(0.9)
+            session.testDelegate(delegation)
+            let answer = waitFor(delegation, 12) ?? "rien dit"
+            let out = (field.sent, field.text(), answer)
+            pause(4.5)
+            return out
+        }
+        let good = plan("Réponds à Paul que c'est d'accord", "d27e")
+        check("Une réponse vue dans son champ part dans le même plan", good.sent == ["Bonjour Paul, c'est d'accord pour demain."], "\(good)")
+        let stolen = plan("Réponds à Paul que c'est d'accord", "d27f", taken: 0)
+        check("Un autre champ a pris le clavier après la frappe : rien ne part", stolen.sent.isEmpty && stolen.said.contains("actions=ok,non"), "\(stolen)")
+        let both = plan("Remplis le formulaire", "d27g", late: 0.15)
+        check("Deux champs lents à montrer leur texte : le mail part", both.sent == ["C'est d'accord pour demain."], "\(both)")
+        let found = plan("Cherche Paul dans la liste", "d27h", late: 0.15)
+        check("Une recherche déjà validée ne retient pas la réponse", found.sent == ["Paul", "C'est d'accord pour demain."], "\(found)")
+        field.board.clearContents()
+        field.board.setString("https://example.com/copie", forType: .string)
+        let link = plan("Écris les deux lignes et ce que j'ai copié", "d27i")
+        check("Après un texte de plusieurs lignes, ⌘V colle ce que tu avais copié", link.shown == "Bonjour Paul,\nvoici le lien : https://example.com/copie"
+                && field.board.string(forType: .string) == "https://example.com/copie", "\(link)")
+        session.testKept(["approvals": "manual"])
+        let during = plan("Réponds à Paul que c'est d'accord", "d27j", taken: 0.6)
+        check("Ni quand cet autre champ arrive pendant le compte à rebours", during.sent.isEmpty && during.said.contains("actions=ok,non"), "\(during)")
+        Inspector.testField = nil
         session.dryRun = true  // the keys stay caught to the end
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)

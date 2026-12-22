@@ -68,7 +68,9 @@ final class SessionController {
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
-    private var unseen: [(text: String, before: String?)] = []  // typed in this turn, not found back in its field (actions queue only)
+    // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
+    private var typed: (text: String, before: String?, seen: Bool)?
+    private var lost = false
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -1083,7 +1085,8 @@ final class SessionController {
         return brainInfo != nil
     }
 
-    func testHands(_ post: @escaping (CGEvent) -> Void) { actuator.testPost = post }
+    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
+    func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
     func testHear(_ words: String) { voice.onUserText?(words) }
@@ -1304,7 +1307,7 @@ final class SessionController {
         working(id)
         actions.async {
             let generation = self.currentGeneration
-            self.unseen = []
+            self.forgetTyped()
             guard self.isActive(id), !self.stopRequested else { return }
             if self.safety.frontIsProtected() != nil {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
@@ -1651,7 +1654,7 @@ final class SessionController {
                 self.turnSlow = false
                 self.turnGeneration = generation
                 self.turnStops = stops
-                self.unseen = []
+                self.forgetTyped()
             }
             let callID = (call["call_id"] as? String) ?? ""
             let name = (call["name"] as? String) ?? ""
@@ -1851,7 +1854,7 @@ final class SessionController {
         actions.async {
             defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
             self.turnActed = false
-            self.unseen = []
+            self.forgetTyped()
             var failed = false
             var responses: [[String: Any]] = []
             var acted = false
@@ -1937,11 +1940,31 @@ final class SessionController {
         }
     }
 
-    /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in its field
-    /// first; not there (a reply window that opened late), nothing is sent and the brain looks at the screen.
+    private func forgetTyped() { typed = nil; lost = false }
+
+    /// The plan goes elsewhere: a text not seen in its field yet (an app that shows it late) is looked for one last time.
+    private func leaveField() {
+        // Nothing to wait for where no field has the keyboard (a calculator): its text is never read back.
+        if let typed, !typed.seen, !lost, !landed(typed.text, before: typed.before, within: Inspector.textHasFocus() ? 0.6 : 0) { lost = true }
+        typed = nil
+    }
+
+    /// Whether this gesture leaves the field that has the keyboard. Shift+Return and the other shortcuts stay in it.
+    private static func leaves(_ name: String, _ args: [String: Any]) -> Bool {
+        guard name == "press_keys" else { return ["click", "type_text", "drag", "open_app", "open_url"].contains(name) }
+        let parts = ((args["keys"] as? String) ?? "").split(separator: "+"), key = Actuator.keyName(parts.last.map(String.init) ?? "")
+        return key == "tab" || (parts.count == 1 && ["return", "enter"].contains(key))
+    }
+
+    /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in the field that has the
+    /// keyboard now, even if it was seen before (a reply window that opened late took its place); not there, nothing is sent
+    /// and the brain looks at the screen.
     private func unsent() -> [String: Any]? {
-        if let last = unseen.last, landed(last.text, before: last.before, within: 0.6) { unseen.removeLast() }
-        guard !unseen.isEmpty else { return nil }
+        if let last = typed, !lost {
+            typed?.seen = landed(last.text, before: last.before, within: 0.6)
+            lost = typed?.seen == false
+        }
+        guard lost else { return nil }
         return ["ok": false, "skipped": true, "error": "Not sent: the text typed was not found back in its field. Look at the "
                                                      + "new screenshot: if it is there, send it now; if not, type it again first."]
     }
@@ -2102,11 +2125,14 @@ final class SessionController {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
             } else if !countdown(what, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
+            } else if name != "type_text", let wait = unsent() {
+                return wait  // another field took the keyboard during those seconds
             }
         case .allow:
             break
         }
         if let gone = late() { return gone }
+        if sends || Self.leaves(name, args) { leaveField() }
 
         switch name {
         case "click":
@@ -2185,15 +2211,21 @@ final class SessionController {
             usleep(80_000)
             // A paste shows a little later than keys.
             let seen = landed(text, before: prior, within: text.contains(where: \.isNewline) ? 0.6 : 0)
-            if !seen, text.contains(where: { !$0.isWhitespace }) { unseen.append((text, prior)) }
+            if text.contains(where: { !$0.isWhitespace }) { typed = (text, prior, seen) }
             if (args["submit"] as? Bool) == true {
                 if sends, let wait = unsent() { return wait }
                 _ = actuator.press("return")
+                typed = nil  // validated in its field: nothing left to send
             }
             return ["ok": true, "landed": seen]
         case "press_keys":
             settleIfJustOpened()
-            if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
+            let keys = (args["keys"] as? String) ?? ""
+            if Actuator.pastes(keys) {
+                actuator.settleClipboard { late() != nil }
+                if let gone = late() { return gone }
+            }
+            if let error = actuator.press(keys) { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":
             guard let point else { return ["ok": false, "error": "x and y are required."] }

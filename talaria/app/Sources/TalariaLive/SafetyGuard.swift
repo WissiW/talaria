@@ -193,6 +193,7 @@ enum Inspector {
     /// Whether the control that has the keyboard takes text (a field, a text area, an editable web page). Where none
     /// does (a calculator, a game, a canvas), only real key presses reach the app: Unicode strings are dropped.
     static func textHasFocus() -> Bool {
+        if testField != nil { return true }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.3)
         var value: CFTypeRef?
@@ -206,9 +207,12 @@ enum Inspector {
         return settable.boolValue
     }
 
+    static var testField: (() -> String?)?  // self-test: what the field that has the keyboard holds
+
     /// The text in the control that has the keyboard (a field, a text area), or nil when it cannot be read
     /// (a password field, an app that does not say).
     static func focusedText() -> String? {
+        if let testField { return testField() }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.3)
         var value: CFTypeRef?

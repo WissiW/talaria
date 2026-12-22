@@ -145,7 +145,8 @@ final class Actuator {
     }
 
     private let clipboard = NSLock()
-    private var kept: (items: [NSPasteboardItem], count: Int)?  // what the user had copied, while the clipboard holds our text
+    private var kept: (items: [NSPasteboardItem], count: Int, at: Date)?  // what the user had copied, while the clipboard holds our text
+    private static let hold = 1.5  // a slow app (Electron, Word) reads the clipboard well after ⌘V
 
     /// Puts the text in at once through the clipboard (⌘V), then gives the user back what they had copied.
     func paste(_ text: String) {
@@ -161,18 +162,36 @@ final class Actuator {
         board.clearContents()
         board.setString(text, forType: .string)
         let mine = board.changeCount
-        kept = (before, mine)
+        kept = (before, mine, Date())
         clipboard.unlock()
         _ = press("cmd+v")
-        // A slow app (Electron, Word) reads the clipboard well after ⌘V: give it time; the user's own copy meanwhile
-        // is never overwritten.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            self.clipboard.lock(); defer { self.clipboard.unlock() }
-            guard board.changeCount == mine else { return }  // the user copied something meanwhile, or another paste follows
-            self.kept = nil
-            board.clearContents()
-            if !before.isEmpty { board.writeObjects(before) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hold) { self.giveBack(mine) }
+    }
+
+    /// The user's own copy is back on the clipboard, unless they copied something meanwhile or another paste followed.
+    private func giveBack(_ paste: Int) {
+        clipboard.lock(); defer { clipboard.unlock() }
+        guard let kept, kept.count == paste, board.changeCount == paste else { return }
+        self.kept = nil
+        board.clearContents()
+        if !kept.items.isEmpty { board.writeObjects(kept.items) }
+    }
+
+    /// Before a ⌘V of the plan's own, right after Talaria's: that one is about what the user had copied. The first paste has its time first.
+    func settleClipboard(stopped: () -> Bool) {
+        clipboard.lock(); let pending = kept; clipboard.unlock()
+        guard let pending else { return }
+        while board.changeCount == pending.count, Date() < pending.at.addingTimeInterval(Self.hold) {
+            if stopped() { return }
+            usleep(50_000)
         }
+        giveBack(pending.count)
+    }
+
+    /// « cmd+v », « cmd+shift+v », « alt+shift+cmd+v »: the shortcuts that paste.
+    static func pastes(_ combo: String) -> Bool {
+        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        return parts.last == "v" && parts.dropLast().contains { modifierFlag($0) == .maskCommand }
     }
 
     /// Types one line (accents, emoji) as Unicode.

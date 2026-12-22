@@ -1312,6 +1312,166 @@ enum SelfTest {
         check("Une seule ligne se tape sans toucher au presse-papiers", sum == 4 && codes.count == 5 && board.changeCount == count, "touches \(codes)")
     }
 
+    /// Asked, what is on screen, what is taken ("" for nothing). tests/test_driver.py reads the three tables below here: the
+    /// same names give the same control on Windows and Linux.
+    private static let names: [(String, [String], String)] = [
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler"], ""),
+        ("Ne pas enregistrer", ["Enregistrer", "Annuler"], ""),
+        ("Save", ["Don't Save", "Cancel"], ""),
+        ("Don't Save", ["Save", "Cancel"], ""),
+        ("Speichern", ["Nicht speichern", "Abbrechen"], ""),
+        ("Nicht speichern", ["Speichern", "Abbrechen"], ""),
+        ("Guardar", ["No guardar", "Cancelar"], ""),
+        ("No guardar", ["Guardar", "Cancelar"], ""),
+        ("Enregistrer", ["Quitter sans enregistrer"], ""),
+        ("Saving", ["Quit without saving"], ""),
+        ("Speichern", ["Ohne Speichern beenden"], ""),
+        ("Guardar", ["Salir sin guardar"], ""),
+        ("Quitter", ["Quitter sans envoyer"], ""),
+        ("Afficher", ["Ne plus afficher"], ""),
+        ("Autoriser", ["Ne jamais autoriser"], ""),
+        ("Allow", ["Do Not Allow", "Never Allow"], ""),
+        ("Traducir", ["Nunca traducir"], ""),
+        ("Übersetzen", ["Nie übersetzen"], ""),
+        ("Mitteilungen", ["Keine Mitteilungen"], ""),
+        ("Lus", ["Non lus"], ""),
+        ("Activer", ["Désactiver", "Annuler"], ""),
+        ("Désactiver", ["Activer", "Annuler"], ""),
+        ("Installer", ["Désinstaller"], ""),
+        ("Désinstaller", ["Installer"], ""),
+        ("Connecter", ["Se déconnecter"], ""),
+        ("Mute", ["Unmute"], ""),
+        ("Unlock", ["Lock"], ""),
+        ("Sperren", ["Entsperren"], ""),
+        ("Einstellungen", ["Kontoeinstellungen"], ""),
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler", "Enregistrer"], "Enregistrer"),
+        ("Ne pas enregistrer", ["Enregistrer", "Annuler", "Ne pas enregistrer"], "Ne pas enregistrer"),
+        ("Don't Save", ["Save", "Cancel", "Don’t Save"], "Don’t Save"),
+        ("Enregistrer", ["Ne pas enregistrer", "Enregistrer sous…"], "Enregistrer sous…"),
+        ("paramètre", ["Paramètres"], "Paramètres"),
+        ("Chrome", ["Google Chrome"], "Google Chrome"),
+        ("Non", ["Oui", "Non"], "Non"),
+        ("No", ["Notes", "Yes", "No"], "No"),
+        ("Plus", ["Moins", "Plus"], "Plus"),
+        ("Ne plus afficher", ["Afficher", "Ne plus afficher"], "Ne plus afficher"),
+        ("Pas maintenant", ["Maintenant", "Pas maintenant"], "Pas maintenant"),
+        ("Dont save", ["Save", "Cancel"], ""),
+        // The « not » tells how the thing is, not what the button does.
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Brouillons"], "Boîte de réception 12 non lus"),
+        ("Bandeja de entrada", ["Bandeja de entrada 4 no leídos"], "Bandeja de entrada 4 no leídos"),
+        ("Bluetooth", ["Bluetooth, non connecté"], "Bluetooth, non connecté"),
+        ("AirPods de Marie", ["AirPods de Marie Non connecté"], "AirPods de Marie Non connecté"),
+        ("Quitter", ["Quitter et ne pas enregistrer"], ""),
+        ("Salir", ["Salir y no guardar"], ""),
+        ("Annuler", ["Oui, supprimer", "Non, annuler"], "Non, annuler"),
+        ("sin", ["Cosinus", "Sinus", "Tangente"], "Sinus"),
+        // The opposite said with a verb.
+        ("Partager", ["Arrêter de partager"], ""),
+        ("Arrêter de partager", ["Partager"], ""),
+        ("Seguir", ["Dejar de seguir"], ""),
+        ("Teilen", ["Teilen beenden"], ""),
+        ("Record", ["Stop Recording"], ""),
+        ("Send", ["Undo Send"], ""),
+        ("Download", ["Cancel download", "Remove download"], ""),
+        ("Annuler", ["Annuler l'envoi"], "Annuler l'envoi"),
+        ("Arrête", ["Arrêter"], "Arrêter"),
+        ("Stop", ["Stop Video"], "Stop Video"),
+        ("Cancel", ["Yes, cancel"], "Yes, cancel"),
+    ]
+
+    /// A name given with the number of the first control: which one is taken ("" for none).
+    private static let numbered: [(String, [String], String)] = [
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler"], ""),
+        ("Enregistrer", ["Ne pas enregistrer", "Enregistrer"], "Enregistrer"),
+        ("Ne pas enregistrer", ["Enregistrer", "Ne pas enregistrer"], "Ne pas enregistrer"),
+        ("Activer", ["Désactiver", "Annuler"], ""),
+        ("Mute", ["Unmute", "Mute"], "Mute"),
+        ("Quitter", ["Quitter sans enregistrer", "Quitter"], "Quitter"),
+        ("Quitter", ["Quitter sans enregistrer", "Quitter Mail"], "Quitter sans enregistrer"),
+        ("Marie Petit", ["Marie Petit : non merci", "Marie Petit : oui"], "Marie Petit : non merci"),
+        ("Einstellungen", ["Kontoeinstellungen", "Abbrechen"], "Kontoeinstellungen"),
+        ("Rechercher", ["(champ)", "Annuler"], "(champ)"),
+        ("Envoyer", ["Annuler", "Envoyer"], "Envoyer"),
+        ("Cancel", ["No, cancel!", "Cancel"], "No, cancel!"),
+        ("Non", ["Non, annuler", "Oui, supprimer"], "Non, annuler"),
+        ("Sign up", ["Don't have an account? Sign up", "Log in"], "Don't have an account? Sign up"),
+        ("Zone de texte", ["Ne pas oublier de passer à la pharmacie", "Annuler"], "Ne pas oublier de passer à la pharmacie"),
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Boîte de réception"], "Boîte de réception 12 non lus"),
+        ("Partager", ["Arrêter de partager", "Annuler"], ""),
+    ]
+
+    /// A name given with a number or a place, the name of the control that is there, and whether one is the other's
+    /// opposite: then it is not clicked. A name cut short, or in the brain's own words, still is.
+    private static let opposites: [(String, String, Bool)] = [
+        ("Enregistrer", "Ne pas enregistrer", true),
+        ("Ne pas enregistrer", "Enregistrer", true),
+        ("Save", "Don’t Save", true),
+        ("Enregistrer", "Ne pas enregistrer les modifications", true),
+        ("Ne pas enregistrer", "Enregistrer et quitter", true),
+        ("Marquer comme lu", "Marquer comme non lu", true),
+        ("Nicht speichern", "Speichern", true),
+        ("Guardar", "Salir sin guardar", true),
+        ("Activer", "Désactiver", true),
+        ("Unmute", "Mute", true),
+        ("Sperren", "Entsperren", true),
+        ("Afficher", "Ne plus jamais afficher", true),
+        ("Enregistrer", "Ne pas l’enregistrer", true),
+        ("Anzeigen", "Nicht mehr anzeigen", true),
+        ("Anzeigen", "Diese Meldung nicht erneut anzeigen", true),
+        ("Mostrar", "No volver a mostrar", true),
+        ("Record", "Stop Recording", true),
+        ("Teilen", "Teilen beenden", true),
+        ("Enregistrer", "Enregistrer", false),
+        ("Ne pas enregistrer", "Quitter sans enregistrer", false),
+        ("Quitter", "Quitter sans enregistrer", false),
+        ("Marie Petit", "Marie Petit Je ne serai pas là demain", false),
+        ("Activer", "Activer ou désactiver le micro", false),
+        ("Einstellungen", "Kontoeinstellungen", false),
+        ("Ne pas déranger", "", false),
+        ("Champ de recherche", "(champ)", false),
+        ("Cancel", "No, cancel!", false),
+        ("Annuler", "Non, annuler", false),
+        ("Abbrechen", "Nein, abbrechen", false),
+        ("Remind me later", "Not now, remind me later", false),
+        ("Dont save", "Don’t Save", false),
+        ("Sign up", "Don't have an account? Sign up", false),
+        ("Créer un compte", "Pas encore de compte ? Créer un compte", false),
+        ("Zone de texte de la note", "Ne pas oublier de passer à la pharmacie", false),
+        ("Bouton rouge", "Stop Recording", false),
+    ]
+
+    private static func nameTrial() {
+        line("")
+        line("Le bouton demandé, jamais son contraire")
+        func controls(_ shown: [String]) -> [ScreenControl] {
+            shown.enumerated().map { ScreenControl(id: $0.offset + 1, role: "AXButton", label: $0.element,
+                                                   frame: CGRect(x: 0, y: 40 * $0.offset, width: 80, height: 20)) }
+        }
+        for (wanted, shown, expected) in names {
+            let hit = ElementMap.best(wanted, in: controls(shown))?.label ?? ""
+            check("« \(wanted) » parmi \(shown.joined(separator: ", "))", hit == expected, "→ \(hit.isEmpty ? "rien" : hit)")
+        }
+        for (wanted, shown, expected) in numbered {
+            let list = controls(shown), hit = ElementMap.meant(list[0], wanted, named: ElementMap.best(wanted, in: list))?.label ?? ""
+            check("Le numéro de « \(shown[0]) » avec le nom « \(wanted) »", hit == expected, "→ \(hit.isEmpty ? "rien" : hit)")
+        }
+        for (wanted, there, expected) in opposites {
+            check("« \(wanted) » \(expected ? "ne clique pas sur" : "peut désigner") « \(there) »", Snapper.opposed(wanted, there) == expected, "")
+        }
+        // A click that lands beside its button looks around for the name, less strictly than in the list.
+        check("« Envoyer » visé à côté trouve « Envoyer maintenant », jamais « Ne pas envoyer »",
+              Snapper.similarity("envoyer", "envoyer maintenant") >= 0.6 && Snapper.similarity("envoyer", "ne pas envoyer") < 0.6, "")
+        let apps = ["Notes", "Microsoft Word", "Google Chrome", "FaceTime", "WhatsApp", "LibreOffice", "Systemeinstellungen", "Uninstall Zoom"]
+            .map { ($0, URL(fileURLWithPath: "/Applications/\($0).app")) }
+        for (said, expected) in [("Word", "Microsoft Word"), ("Chrome", "Google Chrome"), ("face time", "FaceTime"), ("what's app", "WhatsApp"),
+                                 ("Office", "LibreOffice"), ("Einstellungen", "Systemeinstellungen"), ("notes non plutôt safari", nil),
+                                 ("notes pas safari", nil),
+                                 ("install zoom", nil)] as [(String, String?)] {
+            let found = AppFinder.find(said, among: apps).0?.name
+            check("L'app « \(said) »", found == expected, "→ \(found ?? "aucune")")
+        }
+    }
+
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
     private static func accessTrial() {
         line("")
@@ -1320,7 +1480,7 @@ enum SelfTest {
             AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
         let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
         check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
-              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && now[3].contains("« Ignorer les protections du système »") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
         check("Avant : glisser dans la liste", before.count == 3 && before[1].contains("Glisse son icône dedans") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
         // An update leaves Talaria switched on in the list, for the previous version only: macOS says no to the new one.
         let see = steps(.see, 27, 3)
@@ -1373,6 +1533,7 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        nameTrial()
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         handsTrial()
         line("")
@@ -1415,6 +1576,53 @@ enum SelfTest {
             ("Quelle heure est-il ?", nil, false),
             ("C'est quoi ce tableau ?", nil, false),
             ("Merci beaucoup", nil, false),
+            // Told not to, or corrected in the same breath: the brain gets the whole sentence.
+            ("Clique pas sur Envoyer", nil, true),
+            ("Clique surtout pas sur Envoyer", nil, true),
+            ("Clique plus sur Envoyer", nil, true),
+            ("Appuie jamais sur Supprimer", nil, true),
+            ("Ouvre pas Safari", nil, true),
+            ("Ouvre plus Safari", nil, true),
+            ("Ouvre jamais Safari", nil, true),
+            ("Lance pas la mise à jour", nil, true),
+            ("Tu peux ne pas ouvrir Safari ?", nil, false),
+            ("Don't open Safari", nil, false),
+            ("Never click Send", nil, false),
+            ("Enregistre pas", nil, true),
+            ("Colle pas", nil, true),
+            ("Valide pas", nil, true),
+            ("Ferme pas la fenêtre", nil, true),
+            ("Ouvre Notes, non, plutôt Safari", nil, true),
+            ("Ouvre Notes plutôt que Safari", nil, true),
+            ("Ouvre Notes, attends", nil, true),
+            ("Ouvre Notes, pardon, Safari", nil, true),
+            ("Clique sur Fermer, non", nil, true),
+            ("Clique sur Envoyer, laisse tomber", nil, true),
+            ("Open Notes, no, Safari instead", nil, true),
+            ("Click Send, wait", nil, true),
+            ("Open Notes, nein, lieber Safari", nil, true),
+            ("Open Notes, no, mejor Safari", nil, true),
+            ("Ouvre Notes, en fait Safari", nil, true),
+            ("Ouvre Notes, je veux dire Safari", nil, true),
+            ("Clique sur Envoyer, oublie ça", nil, true),
+            ("Clique sur Supprimer, un instant", nil, true),
+            ("Clique sur Supprimer, oups", nil, true),
+            ("Clique sur Supprimer, attention", nil, true),
+            ("Open Notes, I mean Safari", nil, true),
+            ("Open Notes, or rather Safari", nil, true),
+            ("Click Delete, hold on", nil, true),
+            ("Click Send, forget it", nil, true),
+            // The name of the button or the app holds the « not »: a plain order.
+            ("Clique sur Non", .click("non"), true),
+            ("Press no", .click("no"), true),
+            ("Clique sur Plus", .click("plus"), true),
+            ("Clique sur Plus d'options", .click("plus d options"), true),
+            ("Clique sur Ne pas enregistrer", .click("ne pas enregistrer"), true),
+            ("Clique sur Messages non lus", .click("messages non lus"), true),
+            ("Clique sur Mot de passe oublié", .click("mot de passe oublie"), true),
+            ("Click Don't Save", .click("don t save"), true),
+            ("Clique sur Annuler", .click("annuler"), true),
+            ("Ouvre No Man's Sky", .open("no man s sky"), true),
         ]
         var fast = 0
         for (said, expected, order) in cases {

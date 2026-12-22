@@ -136,8 +136,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Pick Talaria Live. Not there? “Choose App…”, then search for “Talaria” or drag its icon.",
          "Elige Talaria Live. ¿No aparece? «Seleccionar app…» y busca «Talaria» o arrastra su icono.",
          "Wähle Talaria Live. Nicht dabei? „App auswählen …“, dann such nach „Talaria“ oder zieh das Symbol hinein."),
-    "« Ignorer les protections système », puis confirme.":
-        ("“Override System Protections”, then confirm.", "«Anular protecciones del sistema» y confirma.", "„Schutzfunktionen des Systems umgehen“, dann bestätigen."),
+    "« Ignorer les protections du système », puis confirme.":
+        ("“Bypass System Protections”, then confirm.", "«Eludir las protecciones del sistema» y confirma.", "„Systemschutz umgehen“, dann bestätigen."),
     "Talaria Live est déjà dans la liste ? Retire-la avec −.":
         ("Talaria Live already in the list? Remove it with −.", "¿Talaria Live ya está en la lista? Quítala con −.",
          "Talaria Live steht schon in der Liste? Entferne sie mit −."),

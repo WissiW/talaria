@@ -34,6 +34,10 @@ What changes for the person using Talaria, version by version. Dates are when th
   Talaria looks at the screen first. In a web chat (WhatsApp, Slack, Messenger...), Return waits for the countdown.
 - Mac: a bank, payment or tax site is recognised in Firefox and the other browsers too, by its address or its title. A
   card number or an IBAN is refused whatever the field is called. Emptying the Trash with the keyboard waits.
+- Asked for "Save", Talaria never takes "Don't Save", nor "Unlock" for "Lock" or "Stop Sharing" for "Share". When the button
+  you named is not there, it looks at the screen again.
+- Mac: take an order back in the same breath ("Open Notes, no, Safari instead", "Click Send, hold on") and nothing is done
+  at once: Talaria reads the whole sentence first.
 - Buttons that send, pay, delete or publish are recognised in Spanish and German too. Accepting terms, an offer, an
   invitation or a contract waits for the countdown; a cookie banner does not.
 - "To be confirmed", or "Confirm my choices" on a cookie panel, no longer waits; nor does writing in a field called

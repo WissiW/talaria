@@ -2129,19 +2129,18 @@ final class SessionController {
         var snapped: Snapper.Hit?
         var target: ScreenControl?
         let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        aiming: if ["click", "type_text", "scroll"].contains(name) {
+        if ["click", "type_text", "scroll"].contains(name) {
             if let id = number(args["element"]).map({ Int($0) }) {
                 guard let control = elements.control(id) else {
                     return ["ok": false, "error": "No control number \(id) in the latest list. Use the new list."]
                 }
-                // The number and the name disagree: the name is what the brain meant.
-                if !label.isEmpty, ElementMap.best(label, in: [control]) == nil, let named = elements.sentNamed(label) {
-                    Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom")
-                    target = turnActed ? (elements.relocate(named) ?? named) : named
-                    break aiming
+                guard let meant = ElementMap.meant(control, label, named: elements.sentNamed(label)) else {
+                    return ["ok": false, "error": "Not done: number \(id) is «\(control.label)», the opposite of «\(label)», which is not in the list. "
+                                                   + "Look at the new screenshot and list of controls."]
                 }
+                if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom") }
                 // Earlier actions of this turn may have moved things: aim where the control is now.
-                target = turnActed ? (elements.relocate(control) ?? control) : control
+                target = turnActed ? (elements.relocate(meant) ?? meant) : meant
             } else if point == nil, !label.isEmpty {
                 let patience = min((args["_wait"] as? Double) ?? data.labelWaitSeconds, data.labelWaitSeconds)
                 target = elements.wait(for: label, timeout: patience) {
@@ -2173,6 +2172,13 @@ final class SessionController {
         if name == "click", target == nil, let aim = point, !label.isEmpty, data.snapRadius > 0 {
             snapped = Snapper.snap(aim, label: label, radius: CGFloat(data.snapRadius * screen.pointsPerFramePixel))
             if let snapped { point = snapped.point }
+        }
+        if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
+            let there = Inspector.label(at: aim)
+            if Snapper.opposed(label, there) {
+                return ["ok": false, "error": "Not clicked: «\(there.prefix(80))» is there, the opposite of «\(label)». "
+                                               + "Look at the new screenshot and list of controls."]
+            }
         }
 
         let button = plain && (target != nil || snapped != nil) ? point.flatMap { Inspector.pressable(at: $0) }.flatMap { Inspector.inFront($0) ? $0 : nil } : nil

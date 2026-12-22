@@ -143,6 +143,29 @@ test('an errand from a Hermes conversation opens a quiet session, reports its st
   assert.equal(r.journals.length, 0, 'its own Hermes conversation already keeps it')
 })
 
+test('a session that fails or is closed answers its errand at once, with the reason', () => {
+  for (const [end, why] of [[r => r.session.onBrain({ type: 'fatal', error: 'no driver' }), /no driver/],
+    [r => r.session.onBrainExit('code 1'), /code 1/], [r => r.session.toggle(), new RegExp(L('stopped'))]]) {
+    const r = rig()
+    const { id } = r.session.errand('Ouvre Notes')
+    r.session.onBrain({ type: 'action', id, call: { call_id: 'c0', name: 'open_app', args: { name: 'Notes' } } })
+    end(r)
+    const result = r.session.errandResult(id)
+    assert.equal(result.done, true)
+    assert.equal(result.failed, true)
+    assert.match(result.text, why)
+    assert.deepEqual(result.steps, ['J’ouvre Notes'])
+  }
+})
+
+test('an errand already answered keeps its answer when its session closes', () => {
+  const r = rig()
+  const { id } = r.session.errand('Ouvre Notes')
+  r.session.onBrain({ type: 'done', id, text: 'Notes est ouvert.' })
+  r.session.stop()
+  assert.deepEqual(r.session.errandResult(id), { ok: true, done: true, steps: [], text: 'Notes est ouvert.' })
+})
+
 test('a countdown shows and counts down; Esc cancels the request', () => {
   const r = rig()
   live(r)

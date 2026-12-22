@@ -256,9 +256,7 @@ final class SessionController {
     func stop(reason: String, waitForRelease: Bool = false) {
         if quiet && !testFeed { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Journal.skip = false } }  // after its last save
         quiet = false
-        talk.lock()
-        for (id, errand) in errands where !errand.done { errands[id] = (true, L("Arrêté avant la fin."), errand.steps) }
-        talk.unlock()
+        endErrands(L("Arrêté avant la fin."))
         stopRequested = true
         attempt += 1
         cancelAll()
@@ -281,6 +279,7 @@ final class SessionController {
         Trace.log("ERREUR \(message)")
         if quiet && !testFeed { quiet = false; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Journal.skip = false } }
         Activity.main { $0.failed = true; $0.add("error", message, ok: false) }
+        endErrands(message)
         stopRequested = true
         reconnecting = false
         pill.setState(message)
@@ -470,7 +469,7 @@ final class SessionController {
     // The agent of a Hermes conversation hands Talaria an on-screen errand (the plugin's talaria_do tool). The brain
     // does it with the same hands as a spoken request and the capsule shows it; the answer goes back in writing, not
     // aloud. With no session open, a quiet one opens for it (no voice, no microphone) and closes once it is done.
-    private var errands: [String: (done: Bool, text: String, steps: [String])] = [:]  // under `talk`
+    private var errands: [String: (done: Bool, text: String, steps: [String], failed: Bool)] = [:]  // under `talk`
     private var errandCount = 0
     private var quiet = false
 
@@ -495,7 +494,7 @@ final class SessionController {
             pill.setMic(on: false)  // nothing listens in a quiet session
         }
         talk.lock()
-        errands[id] = (false, "", [])
+        errands[id] = (false, "", [], false)
         let previous = activeTask
         activeTask = id
         talk.unlock()
@@ -514,9 +513,16 @@ final class SessionController {
         var out: [String: Any] = ["ok": true, "done": errand.done, "steps": errand.steps]
         if errand.done {
             out["text"] = errand.text
+            if errand.failed { out["failed"] = true }
             errands[id] = nil
         }
         return out
+    }
+
+    /// The session is over: its unfinished errands are too, else their conversation would wait three minutes for nothing.
+    private func endErrands(_ why: String) {
+        talk.lock(); defer { talk.unlock() }
+        for (id, errand) in errands where !errand.done { errands[id] = (true, why, errand.steps, true) }
     }
 
     /// The conversation's Stop button.

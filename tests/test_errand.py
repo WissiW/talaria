@@ -40,6 +40,14 @@ def test_stop_cancels_the_errand_in_the_app():
     assert out["stopped"] == "stopped_by_user" and app.sent[-1] == {"cmd": "errand_cancel", "which": "hermes-1"}
 
 
+def test_a_session_that_ended_first_is_not_an_answer():
+    app = App(polls_before_done=1)
+    ask = app.ask
+    app.ask = lambda request: {**ask(request), **({"failed": True, "text": "Screen sharing refused."} if request["cmd"] == "errand_result" else {})}
+    out = go(app)
+    assert not out["ok"] and "Screen sharing refused." in out["error"] and out["steps"] == ["Opening Calendar"]
+
+
 def test_too_long_is_cancelled():
     app = App(polls_before_done=99)
     ticks = iter(range(0, 10000, 50))

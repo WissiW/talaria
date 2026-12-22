@@ -1717,6 +1717,19 @@ enum SelfTest {
         pause(0.5)
         check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
 
+        // 29. An errand from a Hermes conversation, its session gone before the end: told at once, not after three minutes.
+        for (name, end) in [("échoue", { session.testFail("Partage d'écran refusé.") }), ("se ferme", { session.stop(reason: "Arrêté.") })] as [(String, () -> Void)] {
+            _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+            let result = DispatchQueue.main.sync { () -> [String: Any] in
+                let id = session.errand("Une tâche longue")["id"] as? String ?? ""
+                end()
+                return session.errandResult(id)
+            }
+            check("Une séance qui \(name) rend sa tâche à la conversation, avec la raison",
+                  result["done"] as? Bool == true && result["failed"] as? Bool == true && !(result["text"] as? String ?? "").isEmpty, "\(result)")
+            pause(0.5)
+        }
+
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
             DispatchQueue.main.sync { session.testShowCapsule() }

@@ -70,6 +70,9 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         answer = ask({"cmd": "errand_result", "which": errand})
         if answer is None:
             return json.dumps({"ok": False, "error": "Talaria Live stopped answering (closed or restarted)."})
+        if answer.get("failed"):  # the session ended first: its reason is not an answer
+            return json.dumps({"ok": False, "error": f"Talaria Live stopped before the end: {answer.get('text') or 'closed'}",
+                               "steps": answer.get("steps") or []}, ensure_ascii=False)
         if answer.get("done"):
             return json.dumps({"ok": True, "answer": answer.get("text") or "", "steps": answer.get("steps") or [],
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)

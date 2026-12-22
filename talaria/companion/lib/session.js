@@ -44,7 +44,7 @@ class Session {
     this.lastWords = 0
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
-    this.errands = {}        // id → { done, text, steps }
+    this.errands = {}        // id → { done, text, steps, failed? }
     this.typedCount = 0
     this.errandCount = 0
     this.countdown = null
@@ -179,6 +179,9 @@ class Session {
     this.reconnecting = false
     if (this.active) this.brain.send({ type: 'cancel', id: this.active })
     this.active = null
+    for (const errand of Object.values(this.errands)) {  // else its conversation waits three minutes for nothing
+      if (!errand.done) Object.assign(errand, { done: true, failed: true, text: reason || L('stopped') })
+    }
     this.countdown = null
     this.choices = []
     this.question = ''
@@ -470,7 +473,7 @@ class Session {
     const errand = this.errands[id]
     if (!errand) return { ok: false, error: 'unknown_errand' }
     const out = { ok: true, done: errand.done, steps: errand.steps.slice() }
-    if (errand.done) { out.text = errand.text; delete this.errands[id] }
+    if (errand.done) { out.text = errand.text; if (errand.failed) out.failed = true; delete this.errands[id] }
     return out
   }
 

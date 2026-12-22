@@ -1242,6 +1242,20 @@ enum SelfTest {
     }
 
     private static func routing() {
+        let paul = ["Message Paul Martin", "Envoyer"]
+        let sent = [("ok pour demain", "Paul Martin", "Paul Martin (DM) - Slack", "Slack", paul, "J'envoie à Paul Martin : « ok pour demain »"),
+                    ("ok pour demain", "Paul Martin", "Équipe - Slack", "Slack", ["Envoyer"], "J'envoie dans « Équipe » : « ok pour demain »"),
+                    ("ok pour demain", "Paul Martin", "Re: Billet", "Mail", paul, "J'envoie à Paul Martin, dans « Re: Billet » : « ok pour demain »"),
+                    ("", "Paul", "Re: Billet", "Mail", paul, "J'envoie à Paul : « Re: Billet »"), ("", "Pau", "Mail", "Mail", paul, ""),
+                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", [], "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
+        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, shown: $0.4) ?? "" }
+        check("Un envoi dit quoi et à qui", told == sent.map { $0.5 }, told.joined(separator: " / "))
+        let guardian = SafetyGuard()
+        check("Ce qui est un envoi",
+              guardian.sends("click", ["intent": "send"], label: "OK") && guardian.sends("click", [:], label: "Envoyer (⌘↩)")
+                  && guardian.sends("press_keys", ["keys": "Control-Enter"], label: "") && !guardian.sends("click", ["intent": "delete"], label: "Envoyer")
+                  && !guardian.sends("click", [:], label: "Supprimer") && !guardian.sends("press_keys", ["keys": "cmd+delete"], label: ""),
+              "")
         planCases()
         accessTrial()
         line("")

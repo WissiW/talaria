@@ -77,6 +77,12 @@ final class ElementMap {
         return (sent.isEmpty ? latest : sent).map { ElementMap.text(of: $0) }
     }
 
+    /// Every name and value of that list: who a message can be said to go to.
+    func sentNames() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return (sent.isEmpty ? latest : sent).flatMap { [$0.label, $0.value] }
+    }
+
     static func text(of control: ScreenControl) -> String {
         let shown = control.value.isEmpty || control.value == control.label ? control.label
             : (control.label == "(champ)" ? control.value : control.value)

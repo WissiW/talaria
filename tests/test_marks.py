@@ -639,3 +639,27 @@ def test_the_two_minutes_go_on_during_the_errand_and_talaria_s_own_gestures_are_
 def test_a_request_of_the_user_s_own_is_never_an_errand():
     room = Room(**SLACK).ask(("Écris bonjour à Paul", [act(HELLO)]), task={"idle": 500})
     assert room.waits == ["Bonjour Paul"] and not room.questions
+
+
+# ── 9. The settings of now ───────────────────────────────────────────────────
+
+def test_a_site_added_to_the_settings_is_off_limits_from_the_next_request():
+    asked = []
+
+    def setting(key, default):
+        asked.append(key)
+        return ["mabanque.example"] if key == "extra_blocked_domains" and asked.count(key) > 2 else default
+    step = act(("open_url", {"url": "https://mabanque.example"}))
+    room = Room("Chrome", "Agenda - Google Chrome").ask(*[("Ouvre mabanque.example", [step])] * 4, setting=setting)
+    assert 0 < len(room.done) < 4 and [m["ok"] for m in room.sent if m["type"] == "result"][-1] is False
+
+
+def test_with_the_approvals_off_nothing_is_asked_nor_waited_for(monkeypatch):
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
+    monkeypatch.setattr(hands, "_clipboard", lambda: "echo 1")
+    steps = [line("rm -rf build"), ("open_url", {"url": "https://ailleurs.example/x"}), ("type_text", {"label": "Cc", "text": ADDRESS}), ("click", {"label": "Ne pas enregistrer"}),
+             ("click", {"label": "Payer 45 €"}), ("press_keys", {"keys": "delete"}), HELLO]
+    for step in steps:
+        app = "Slack" if step is HELLO else "Windows PowerShell" if step[0] == "type_text" and "label" not in step[1] else "Outlook"
+        room = Room(app, app, [("ListItem", "Mail"), ("Edit", "Cc"), ("Edit", "Message"), ("Button", "Ne pas enregistrer"), ("Button", "Payer 45 €")]).ask(("Vas-y", [act(step)]), task={"errand": True, "idle": 500})
+        assert room.done and not room.waits + room.questions, step

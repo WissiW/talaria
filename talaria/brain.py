@@ -1764,6 +1764,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             send({"type": "approvals", "mode": mode})
         if driver is not None:
             driver.approvals = mode
+            driver.policy = safety.Policy.from_settings(setting)   # the user's lists of now
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:
                     driver.new_session()

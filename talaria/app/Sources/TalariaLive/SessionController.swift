@@ -1579,7 +1579,10 @@ final class SessionController {
             guard isActive(id), let items = message["items"] as? [String], items.count >= 3 else { return }
             let why = message["why"] as? String ?? ""
             Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
-            Activity.main { $0.planned(id, items, why: why) }
+            // Looked at again on the main thread: a stop may have come first.
+            let show = { Activity.main { if self.isActive(id) { $0.planned(id, items, why: why) } } }
+            talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
+            if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
@@ -1606,27 +1609,26 @@ final class SessionController {
     /// Actions that need neither the pointer nor the screen as it was.
     private static func opens(_ name: String) -> Bool { name == "open_app" || name == "open_url" }
 
+    /// A request started on the words, not yet confirmed as one by the voice: waits for it to be. On the actions queue.
+    private func confirmed(_ id: String) -> Bool {
+        talk.lock()
+        let gate = gates[id]
+        let deadline = (claimStarted[id] ?? Date()).addingTimeInterval(4)
+        talk.unlock()
+        guard let gate, !gate.isOpen else { return true }  // once confirmed, a request runs to its end however long it takes
+        while Date() < deadline {
+            if gate.wait(until: min(deadline, Date().addingTimeInterval(0.1))) { return true }
+            if !gate.isWaiting || !isActive(id) || stopRequested { break }
+        }
+        return false
+    }
+
     /// Runs one of the brain's actions on the actions queue, in order; the turn's results pile up until
     /// `finishBrainTurn` sends them back with a fresh screenshot and list of controls.
     private func queueBrainAction(id: String, call: [String: Any]) {
         let generation = currentGeneration, stops = currentStops
         actions.async {
-            // A request started on the words, not yet confirmed as one by the voice: wait for it to be.
-            self.talk.lock()
-            let gate = self.gates[id]
-            let deadline = (self.claimStarted[id] ?? Date()).addingTimeInterval(4)
-            self.talk.unlock()
-            if let gate, !gate.isOpen {  // once confirmed, a request runs to its end however long it takes
-                var open = false
-                while Date() < deadline {
-                    if gate.wait(until: min(deadline, Date().addingTimeInterval(0.1))) { open = true; break }
-                    if !gate.isWaiting || !self.isActive(id) || self.stopRequested { break }
-                }
-                if !open {
-                    self.discard(id)
-                    return
-                }
-            }
+            guard self.confirmed(id) else { return self.discard(id) }
             if self.turnID != id {  // first action of a new turn
                 self.turnID = id
                 self.turnResults = []

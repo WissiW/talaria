@@ -1756,6 +1756,15 @@ enum SelfTest {
         check("« Stop » passé par la voix aussi", before31 == "done doing todo" && plan().isEmpty && !busy() && said("d32") == [L("D'accord.")],
               "\(before31) / \(plan().isEmpty ? "rangé" : plan()), occupée : \(busy()), \(said("d32"))")
 
+        // 30. Words the voice never takes as a request: no plan for them, not even for a moment.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Demain il faudra que je prépare mon projet")
+        var shown30 = Set<String>()
+        for _ in 0..<200 { shown30.insert(plan()); pause(0.03) }
+        check("Pas de plan pour des mots qui ne sont pas une demande", shown30 == [""] && session.testActions.count == before,
+              "\(shown30.sorted()), \(session.testActions.count - before) action(s)")
+
         // 31. The Stop button of a Hermes conversation: no tick for the stage it stopped.
         let errand = DispatchQueue.main.sync { session.errand("Prépare mon projet")["id"] as? String ?? "" }
         until("done doing todo")
@@ -1764,6 +1773,14 @@ enum SelfTest {
         pause(0.2)
         check("Une demande arrêtée depuis Hermes range son plan", stage31 == "done doing todo" && plan().isEmpty, "\(stage31) / \(plan())")
 
+        // 32. A stop while the plan arrives: it does not come back after it.
+        pause(1)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        pause(0.2)
+        let busy32 = busy()
+        DispatchQueue.main.sync { usleep(1_500_000); session.testPressStop() }
+        pause(1)
+        check("Un stop pendant l'arrivée du plan ne le ramène pas", busy32 && plan().isEmpty && !busy(), "occupée avant : \(busy32), \(plan())")
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.

@@ -86,8 +86,9 @@ that one step and `say` too.
 - A request that takes 3 stages or more (« trouve le prix du billet et note-le dans mes dépenses »): give `act` a `plan`, \
 the user reads it while you work. 3 to 6 stages in the language of the request, each an infinitive of 40 characters at \
 most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act. \
-Put on each step the `part` it serves. Send the plan again with every act of the same request, the stages already done \
-kept as they were written. `why` only when a choice is not obvious. Never a plan for less: « ouvre X », one search, \
+Put on each step the `part` it serves: act plan=["Ouvrir Mail", "Trouver le billet", "Noter le prix"], \
+steps=[{"part": 1, "tool": "open_app", ...}, {"part": 2, "tool": "type_text", ...}]. Send the plan again with every act of the same request, the stages already done \
+kept as they were written. `why` only when a choice is not obvious. For less, plan=[]: « ouvre X », one search, \
 one calculation.
 - A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
@@ -138,9 +139,12 @@ Hermes tools, for what is not on the screen:
 - Anything current or that you do not know for sure (weather, news, prices, opening hours, a fact to check): call \
 web_search first, never answer it from memory; web_extract reads a page it found.
 - « Retiens que… », « souviens-toi… »: save it with memory. What you already know about the user is below.
-- Anything that needs the user's own skills, files, mail, documents or connectors, or minutes of work (write a \
-report, sort an inbox, prepare a file): call ask_agent once with the whole request and every detail. Their Hermes \
-agent does it in the background and Talaria tells the user when it is done; say in a few words that it is on it.
+- What a person would do on screen in a few dozen clicks and words, in one app or several (find a mail and copy its \
+amount in a note, answer someone, fill a form): do it yourself, with a `plan`.
+- Only for minutes of work, or for what no app on screen gives (the user's own skills and connectors, write a report, \
+sort a whole inbox, compare many files), or when they ask for their agent: call ask_agent once with the whole request \
+and every detail. It works in the background and Talaria tells the user when it is done; say in a few words that it \
+is on it.
 
 """
 
@@ -319,8 +323,8 @@ ACT = {"type": "function", "function": {
                    "the same args as that tool alone.",
     "parameters": {"type": "object", "properties": {
         "plan": {"type": "array", "items": {"type": "string"}, "description":
-                 "Only for a request that takes 3 stages or more: the whole of it as 3 to 6 stages the user reads while you "
-                 "work, written first, sent again with every act of the request"},
+                 "Written first. [] for a short request. For one that takes 3 stages or more: the whole of it as 3 to 6 "
+                 "stages the user reads while you work, sent again with every act of the request"},
         "why": {"type": "string", "description": "Rarely: one short sentence when a choice you made is not obvious"},
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "part": {"type": "integer", "description": "With a plan: the number of the stage this step serves, from 1"},
@@ -329,7 +333,7 @@ ACT = {"type": "function", "function": {
             "args": {"type": "object"}}, "required": ["tool", "args"]}},
         "say": {"type": "string", "description": "What to say once all steps succeeded, in the language of the request"},
         "look": {"type": "boolean", "description": "true: look at the screen after the steps before saying anything"}},
-        "required": ["steps", "say"]}}}
+        "required": ["plan", "steps", "say"]}}}
 
 
 INVALID = "_invalid"  # a step of `act` no tool runs: answered here as a failure, the rest of the plan is not run

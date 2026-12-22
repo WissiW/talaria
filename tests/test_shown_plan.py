@@ -86,6 +86,10 @@ def test_a_short_plan_is_never_sent():
 
 def test_the_model_writes_the_plan_first():
     assert list(brain.ACT["function"]["parameters"]["properties"])[:3] == ["plan", "why", "steps"]
+    # Models write what is required first: an optional plan came after its steps, too late to be read.
+    assert brain.ACT["function"]["parameters"]["required"][:2] == ["plan", "steps"]
+    shape = brain.instructions().split('act plan=["', 1)[1].split("\n")[0]
+    assert '"part": 1' in shape and '"part": 2' in shape
 
 
 def test_on_windows_and_linux_each_stage_is_told_as_it_really_runs():

@@ -1735,6 +1735,23 @@ enum SelfTest {
         check("Le stop arrête la tâche, pas la séance",
               wasBusy && session.phase == .live && !DispatchQueue.main.sync { Activity.shared.busy } && done24 == ["click «A»"],
               "occupée avant : \(wasBusy), \(session.phase), \(done24.joined(separator: ", "))")
+        // 24a. A long stretch without a gesture (web searches, a slow model): still under way. The 45 s are 1 s here.
+        pause(4.5)
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.patience = 1 }
+        session.testHear("Cherche en silence")
+        pause(0.9)
+        session.testDelegate("d24a")
+        pause(5)
+        let still = DispatchQueue.main.sync { Activity.shared.busy }
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        check("Une longue recherche sans geste reste en cours, et le stop ne ferme pas la séance", still && session.phase == .live, "occupée : \(still), \(session.phase)")
+        if session.phase != .live { _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) }
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.asked("x"); Activity.shared.working("perdue") }
+        pause(2.6)
+        check("Une demande dont personne ne s'occupe plus est oubliée", !DispatchQueue.main.sync { Activity.shared.busy }, "")
+        DispatchQueue.main.sync { Activity.shared.patience = 45 }
+
         // 24b. « Merci » or « Et aussi dans… » said while a request still waits for the voice, which then hands over: that
         // request is being done, and the stop button stops it.
         for (word, delegation) in [("Merci", "d24b"), ("Et aussi dans…", "d24c")] {

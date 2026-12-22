@@ -285,13 +285,18 @@ final class Activity: ObservableObject {
         whenQuiet()
     }
 
+    var patience = 45.0
+    /// Told by the session: this request is the one it is on.
+    var underWay: (String) -> Bool = { _ in false }
+
     /// GPT-Live never says that a turn is over: it is, once nothing has been said or done for a moment.
     private func whenQuiet() {
         silence += 1
         let mine = silence
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.silence == mine, self.startedAt != nil else { return }
-            if self.workTurn != 0, Date().timeIntervalSince(self.workAt) > 45 { self.workTurn = 0; self.workID = "" }
+            // A request whose end was never told is forgotten; not one that searches the web or waits for a slow model.
+            if self.workTurn != 0, Date().timeIntervalSince(self.workAt) > self.patience, !self.underWay(self.workID) { self.workTurn = 0; self.workID = "" }
             if self.workTurn != 0 || self.speaking || !self.action.isEmpty || self.countdown != nil { self.whenQuiet() } else { self.closeTurn() }
         }
     }

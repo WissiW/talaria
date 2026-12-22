@@ -423,6 +423,7 @@ final class SessionController {
             self.pill.note(L("Talaria ne regarde pas cette fenêtre (protégée)."), seconds: 4)
         }
 
+        Activity.shared.underWay = { [weak self] id in self?.isActive(id) ?? false }
         actuator.onCursor = { [weak self] point in self?.overlay.cursor(point) }
 
         monitor.onDoubleEscape = { [weak self] in self?.stop(reason: L("Arrêté (Échap).")) }

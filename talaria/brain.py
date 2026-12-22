@@ -24,6 +24,8 @@ renews that connection when it gets old or is refused.
 
 from __future__ import annotations
 
+import contextvars
+import itertools
 import json
 import os
 import queue
@@ -860,6 +862,10 @@ class Brain:
             except Exception as exc:
                 if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
                     raise _Withdrawn() from None
+                if self.more.get(task_id):  # the same, for the end of the sentence
+                    if calls:
+                        return calls, said.strip(), True
+                    raise _Amended() from None
                 if calls:
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
@@ -880,8 +886,8 @@ class Brain:
         return text[:TOOL_RESULT_CHARS]
 
     def abort(self) -> None:
-        """Cut the model's reply under way (the request was cancelled): a reasoning model sends nothing while it
-        thinks, so waiting for its next word could take seconds. Called from the reader thread."""
+        """Cut the model's reply under way (the request was cancelled, or went on): a reasoning model sends nothing
+        while it thinks, so waiting for its next word could take seconds. Called from the reader thread."""
         close = getattr(self.stream, "abort", None)
         if callable(close):
             try:
@@ -1017,30 +1023,50 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         raise RuntimeError("unreachable")
 
     def abort() -> None:
-        chunks = state.get("chunks")
-        if chunks is not None and callable(getattr(chunks, "close", None)):
-            chunks.close()
+        """Called from the reader thread: the request stops waiting for its reply. Closing the reply from here would not
+        do: the thread that reads it would stay in its read, up to the 45 s timeout."""
+        items = state.get("items")
+        if items is not None:
+            items.put(ConnectionError("the reply is no longer wanted"))
 
     def stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto"):
         """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete.
         `choice` "required": a tool must be called (`finish` for words)."""
-        made, name = client()
-        choice = choice if state["require"] else "auto"
+        items: "queue.Queue[Any]" = queue.Queue()
+        state["items"] = items
+
+        def read() -> None:
+            """In a thread of its own: a reply nobody waits for any more is left there, and closed at its next chunk."""
+            chunks = None
+            try:
+                made, name = client()
+                wanted = choice if state["require"] else "auto"
+                try:
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                                    max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+                except Exception as exc:
+                    if _status(exc) not in (401, 403):
+                        raise
+                    made, name = client(fresh=True)
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                                    max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+                for item in _stream_calls(itertools.takewhile(lambda _: state["items"] is items, chunks)):
+                    items.put(item)
+                items.put(None)
+            except BaseException as exc:  # noqa: BLE001 - raised again below, for the request that asked
+                items.put(exc)
+            finally:
+                if callable(getattr(chunks, "close", None)):
+                    chunks.close()
+        threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True).start()
         try:
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
-                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-        except Exception as exc:
-            status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-            if status not in (401, 403):
-                raise
-            made, name = client(fresh=True)
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
-                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-        state["chunks"] = chunks
-        try:
-            yield from _stream_calls(chunks)
+            while (item := items.get()) is not None:
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
         finally:
-            state["chunks"] = None
+            if state["items"] is items:
+                state["items"] = None
 
     stream.abort = abort  # type: ignore[attr-defined]
     complete.warm = warm  # type: ignore[attr-defined]
@@ -1286,6 +1312,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "more":
                 more_id = str(message.get("id") or "")
                 brain.more[more_id] = f"{brain.more.get(more_id, '')} {str(message.get('text') or '')[:500]}".strip()
+                if more_id == current.get("id"):  # the reply to half a sentence is of no use
+                    brain.abort()
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":

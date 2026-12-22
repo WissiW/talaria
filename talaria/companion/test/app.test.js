@@ -261,6 +261,12 @@ test('another shortcut: the new one is taken before the old one goes, and it is 
   assert.equal(state.keys, 'ctrl+alt+space')
 })
 
+test('keys written by hand in the file still call it, and are none of those the page offers', async t => {
+  const app = await launch(t, { platform: 'win32', config: { hermes: 'h', hotkey: 'Super+T' } })
+  const state = await app.state()
+  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['', 'Super+T', ['Super+T']])
+})
+
 test('keys that another app has are refused, and the old ones stay', async t => {
   const app = await launch(t, { platform: 'win32', config: { hermes: 'h' }, taken: keys => keys === 'Control+Shift+Space' })
   const done = await app.link.ask('shortcut', { which: 'ctrl+shift+space' })

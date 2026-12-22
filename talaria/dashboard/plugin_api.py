@@ -59,7 +59,7 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"],
-            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **updates()}
+            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **keys(), **updates()}
 
 
 def opens_with() -> dict[str, str]:
@@ -67,6 +67,24 @@ def opens_with() -> dict[str, str]:
     the system knows, app open or not; a Mac tells it to the app alone, whose state has it. No key: nothing to show."""
     now = companion.autostart_state() if sys.platform != "darwin" and installed() else ""
     return {"autostart": now} if now else {}
+
+
+# The keys that call it, by the name each app keeps them under in its own settings.
+KEYS = {(49, 4096): "ctrl+space", (49, 2048): "option+space", (49, 4608): "ctrl+shift+space",
+        "Control+Space": "ctrl+space", "Control+Alt+Space": "ctrl+alt+space", "Control+Shift+Space": "ctrl+shift+space"}
+
+
+def keys() -> dict[str, str]:
+    """The keys that call it: closed, the app cannot say them. "" for others, written by hand in its settings."""
+    if installed() is None:
+        return {}
+    mac = sys.platform == "darwin"
+    try:
+        kept = json.loads((link.support_dir(sys.platform) / ("settings.json" if mac else "companion/companion.json")).read_text(encoding="utf-8"))
+        chosen = (kept.get("hotKeyCode", 49), kept.get("hotKeyModifiers", 4096)) if mac else kept.get("hotkey") or "Control+Space"
+    except (OSError, ValueError, AttributeError):
+        return {"keys": "ctrl+space"}
+    return {"keys": KEYS.get(chosen, "")}
 
 
 def plugin_version() -> str:

@@ -45,7 +45,7 @@ function keep (chosen) {
 }
 
 const SHORTCUTS = { 'ctrl+space': 'Control+Space', 'ctrl+alt+space': 'Control+Alt+Space', 'ctrl+shift+space': 'Control+Shift+Space' }
-const idOf = keys => Object.keys(SHORTCUTS).find(id => SHORTCUTS[id] === keys) || keys   // one written by hand in the file stays as it is
+const idOf = keys => Object.keys(SHORTCUTS).find(id => SHORTCUTS[id] === keys) || ''   // '' for others, written by hand in the file
 
 let capsule = null
 let overlay = null

@@ -325,6 +325,24 @@ def test_a_setting_of_the_app_goes_to_it_and_never_opens_it(page, monkeypatch, c
     assert done["error"] == "not_running" and done["state"]["running"] is False and page.opened == 0
 
 
+@pytest.mark.parametrize("system, file, kept, keys", [
+    ("darwin", "settings.json", {"hotKeyCode": 49, "hotKeyModifiers": 2048}, "option+space"), ("darwin", "settings.json", {"hotKeyCode": 49, "hotKeyModifiers": 4608}, "ctrl+shift+space"),
+    ("darwin", "settings.json", {}, "ctrl+space"), ("darwin", "settings.json", {"hotKeyCode": 17, "hotKeyModifiers": 256}, ""), ("darwin", "settings.json", None, "ctrl+space"),
+    ("win32", "companion/companion.json", {"hotkey": "Control+Alt+Space"}, "ctrl+alt+space"), ("linux", "companion/companion.json", {"hermes": "h"}, "ctrl+space"),
+    ("win32", "companion/companion.json", {"hotkey": "Super+T"}, "")])
+def test_closed_the_page_still_names_the_keys_that_were_chosen(page, monkeypatch, tmp_path, system, file, kept, keys):
+    """« Tant qu'elle est fermée, ⌥ Espace ne fait rien. »: the app is not there to say which."""
+    monkeypatch.setattr(page.sys, "platform", system)
+    monkeypatch.setattr(page.companion, "autostart_state", lambda: "")
+    monkeypatch.setenv("TALARIA_HOME", str(tmp_path))
+    if kept is not None:
+        (tmp_path / file).parent.mkdir(exist_ok=True)
+        (tmp_path / file).write_text(json.dumps(kept), "utf-8")
+    assert page.closed_state()["keys"] == keys
+    page.installed = lambda: None
+    assert "keys" not in page.closed_state()
+
+
 def test_once_told_to_quit_the_app_is_shown_closed(page):
     assert press(page, "quit")["state"]["running"] is False
 

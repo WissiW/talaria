@@ -131,7 +131,9 @@ def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     policy = Policy.from_settings(setting)
     return {"blocked_apps": list(policy.blocked_apps), "bank_apps": list(safety.BANK_APPS), "blocked_domains": list(policy.blocked_domains),
             "confirm_words": list(policy.confirm_words),
-            "terminals": safety.TERMINALS, "editors": safety.EDITORS, "code_editors": safety._CODE, "receives": safety.RECEIVES, "erases": safety.ERASES, "risky": list(safety.RISKY)}
+            "terminals": safety.TERMINALS, "editors": safety.EDITORS, "code_editors": safety._CODE, "receives": safety.RECEIVES, "erases": safety.ERASES, "risky": list(safety.RISKY),
+            # What tells a site that was named, for a voice with no brain behind it.
+            "goes": safety._GOES, "little": sorted(safety.little_words()), "owners": sorted(safety._OWNERS), "shared_hosts": sorted(safety._SHARED_HOSTS), "known_as": safety._KNOWN_AS}
 
 
 ENGINES = ("gpt-live", "gemini")

@@ -685,6 +685,11 @@ SPOKEN: dict[str, dict[str, str]] = {
     "lines": {"fr": " ({n} lignes)", "en": " ({n} lines)", "es": " ({n} líneas)", "de": " ({n} Zeilen)"},
     "ask_paste_any": {"fr": "Je colle dans le terminal ce qui a été copié ?", "en": "Shall I paste what was copied into the terminal?",
                       "es": "¿Pego en el terminal lo que se ha copiado?", "de": "Soll ich das Kopierte ins Terminal einfügen?"},
+    "ask_paste_selected": {"fr": "Je colle dans le terminal ce qui est sélectionné ?", "en": "Shall I paste what is selected into the terminal?",
+                           "es": "¿Pego en el terminal lo que está seleccionado?", "de": "Soll ich das Ausgewählte ins Terminal einfügen?"},
+    # The line is not known any more: it was changed, or it is another tab's.
+    "ask_run_any": {"fr": "Je lance ce qui est écrit à l'écran ?", "en": "Shall I run what is written on the screen?", "es": "¿Ejecuto lo que está escrito en la pantalla?",
+                    "de": "Soll ich ausführen, was auf dem Bildschirm steht?"},
     "unsaid_command": {"fr": "Ce que j'allais taper était écrit à l'écran ou sur une page, alors je ne le fais pas de moi-même. Redis-le-moi mot pour mot si tu le veux.",
                        "en": "What I was about to type was written on the screen or on a page, so I am not doing it on my own. Say it to me word for word if you want it.",
                        "es": "Lo que iba a escribir estaba en la pantalla o en una página, así que no lo hago por mi cuenta. Dímelo palabra por palabra si lo quieres.",
@@ -1186,6 +1191,8 @@ class Brain:
     def _hermes(self, call: dict[str, Any]) -> str:
         """Runs one Hermes tool here; its result goes back to the model as text."""
         args = call["args"]
+        if call["name"] == "ask_agent":   # the signs nobody sees are not shown: they are not handed over either
+            args = {**args, "task": safety.UNSEEN.sub("", str(args.get("task") or ""))}
         if call["name"] == "ask_agent" and args.get("task") and self.said:   # an errand has no words of the user
             # No quotes but ours: with its own, an order read on a page could pass for the user's sentence.
             args = {"task": spoken("to_agent", said=self.said.translate(_QUOTES), name=str(args["task"]).translate(_QUOTES))}

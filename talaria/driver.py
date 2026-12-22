@@ -28,8 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_code_editor,
-                     is_bin, is_editor, is_terminal, names_a_thing, on_web, only_addresses, pays_here, receives, risky, site_in_front, yes_for)
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, is_code_editor, is_bin,
+                     is_editor, is_terminal, mails_in, may_run, names_a_thing, on_web, only_addresses, pays_here, plain_address, receives, risky, site_in_front, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -48,7 +48,21 @@ CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard be
 _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
 _CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
 _PASTE_KEYS = frozenset({"ctrl+v", "ctrl+shift+v", "shift+insert", "cmd+v"})
-_PASTE_RE = re.compile(r"^(?:coller|paste|pegar|einfugen)\b")   # a menu's item, once folded
+_PASTE_RE = re.compile(r"^(?:coller|paste|pegar|einfugen|einsetzen)\b|\beinsetzen$")   # a menu's item, once folded
+_SELECTION_RE = re.compile(r"\b(?:selection|seleccion|auswahl)\b")   # it pastes what is selected, not what was copied
+# On a terminal's line: what leaves it alone, what recalls a command that is then shown as the key, what opens or changes its tab.
+_STILL_RE = re.compile(r"^(?:(?:ctrl|alt)\+)?(?:left|right|home|end|delete|backspace|forwarddelete)$|^ctrl\+[abdefhkw]$|^alt\+[bdf]$")
+_RECALLS = frozenset({"up", "down", "ctrl+p", "ctrl+n"})
+_NEW_TAB = frozenset({"cmd+t", "cmd+n", "ctrl+shift+t", "ctrl+shift+n"})
+_CLOSES_TAB = frozenset({"cmd+w", "ctrl+shift+w"})
+_TAB_RE = re.compile(r"^(?:alt|cmd|alt\+ctrl)\+\d$|^ctrl\+(?:shift\+)?(?:tab|page_?up|page_?down)$|^cmd\+(?:shift\+)?[][`{}d]$|^(?:(?:alt\+)?cmd|cmd\+shift)\+(?:left|right)$|^alt\+cmd\+(?:up|down)$")
+_TABS_RE = re.compile(r"\b(?:onglets?|tabs?|fenetres?|windows?|pestanas?|ventanas?|fenster)\b")   # a menu's item, once folded
+_SHOWN_KEYS = {"alt": "⌥", "cmd": "⌘", "ctrl": "⌃", "shift": "⇧", "tab": "⇥", "escape": "⎋", "delete": "⌫", "backspace": "⌫", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+# What answers a program that asks: « y », « oui », « 2 ». Anything longer is a command.
+_ANSWER_RE = re.compile(r"(?:y|n|o|j|s|yes|no|oui|non|si|ja|nein|\d{1,3})")
+# The user's own agent has a window of its own: a line sent there is an order. And the boxes that open whatever is typed.
+_AGENT_APP_RE = re.compile(r"(?i)^hermes(?:[ -]agent)?(?:\.exe)?$")
+_LAUNCHER_RE = re.compile(r"(?i)^(?:search(?:host|app|ui)|startmenu\w*|krunner|ulauncher|albert|rofi|wofi)(?:\.exe)?$")
 # The box that runs any command, however its keys are written: Win+R, Alt+F2. Not cmd+r, which is ctrl+r here.
 _RUN_BOX = "Talaria never opens the box that runs commands: use open_app to open an application."
 _RUN_BOX_RE = re.compile(r"(?i)^\W*(?:(?:[lr]?win(?:dows)?(?:\W?key)?|super|⊞)\W+r|(?:alt|option|opt)\W+f2)\W*$")
@@ -56,7 +70,7 @@ _RUN_BOX_RE = re.compile(r"(?i)^\W*(?:(?:[lr]?win(?:dows)?(?:\W?key)?|super|⊞)
 _SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche[rz]?|search(?:es|ing|(?: ?(?:box|bar|field|input|term)))?|busca(?:r|dor)?|busqueda"
                               r"|such(?:en?|feld|leiste|box|begriffe?|eingabe|text|wort|maschine|anfrage))(?![a-z])")
 # Where Return looks for something and buys nothing, once folded: « Que recherchez-vous ? », the browser's address bar.
-_LOOKS_FOR_RE = re.compile(r"recherch|\bsearch|\blooking for\b|\bbusc|\bbusqueda|\bsuch|\bbarre d adresse|\baddress bar\b|\bbarra de direcc|\badressleiste")
+_LOOKS_FOR_RE = re.compile(r"cherch|\btrouve[rz]\b|\bfind\b(?! us\b)|\bfinden\b|\bencontrar\b|\bsearch|\blooking for\b|\bbusc|\bbusqueda|\bsuch|\bbarre d adresse|\baddress bar\b|\bbarra de direcc|\badressleiste")
 _ADDRESS_BAR_RE = re.compile(r"^(?=.*(?:\badress|\baddress\b|\bdirecc))(?=.*(?:recherch|search|\bbusc|\bbusqueda|\bsuch|\bbar(?:re|ra)?\b|leiste))")
 # The keys that put the cursor there, as sent. In a code editor ctrl+p looks for a file.
 _TO_ADDRESS_BAR = frozenset({"ctrl+l", "alt+d", "f6", "ctrl+t", "cmd+l", "cmd+t"})
@@ -199,13 +213,9 @@ def _clipboard() -> Optional[str]:
     return ""
 
 
-# Signs that show nothing, or show what follows the other way round.
-_UNSEEN_RE = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
-
-
 def _shown(text: str) -> str:
     """A text of the screen as the brain reads it: on one line, without the marks that frame a name or the user's words."""
-    return " ".join(_UNSEEN_RE.sub("", str(text)).translate(str.maketrans("[]«»", "()\"\"")).split())
+    return " ".join(UNSEEN.sub("", str(text)).translate(str.maketrans("[]«»", "()\"\"")).split())
 
 
 @dataclass
@@ -664,6 +674,8 @@ class Driver:
         self._lines: dict[str, list[tuple[str, str]]] = {}
         self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
         self._ran: set[str] = set()  # the lines that went through: a terminal still shows them
+        self._away: dict[str, list[tuple[str, str]]] = {}   # what waits in the other tabs of a terminal
+        self._cut: dict[str, list[tuple[str, str]]] = {}    # the line Ctrl+U took out: Ctrl+Y puts it back
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
@@ -1088,7 +1100,7 @@ class Driver:
         now = self.clock()
         if errand is not None:
             self.errand, self._acted, self._field, self._writing = errand, [], "", False
-            self._lines = {app: parts for app, parts in self._lines.items() if is_terminal(app)}   # an editor's cursor is anywhere by now
+            self._lines = {app: parts for app, parts in self._lines.items() if is_terminal(app) or _AGENT_APP_RE.search(app)}   # an editor's cursor is anywhere by now
             self._touched = now if not isinstance(idle, (int, float)) else now - idle
         elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
             self._touched = max(self._touched, now - idle)
@@ -1217,14 +1229,14 @@ class Driver:
             return _say("ask_selected"), dialog
         return _say("ask_keys" if keys else "ask_click", name=name or "?"), dialog
 
-    def _not_there(self, cancelled: Callable[[], bool], asked: bool = False) -> Optional[dict[str, Any]]:
+    def _not_there(self, cancelled: Callable[[], bool], asked: bool = False, key: str = "Return") -> Optional[dict[str, Any]]:
         """On a page with a button that pays an amount, Return could be that button: only when they ask for it, and say yes."""
         if self.approvals == "off" or self._asked == "yes" or not (button := pays_here(self._window(), self.screen.title, self.screen.app)):
             return None
         if asked:
             self._agree_here(_say("ask_return", name=_short(button)), cancelled)
             return None
-        return {"ok": False, "error": f"Return was not pressed: on this page it could be “{_short(button)}”, which pays. Nothing was sent; what was typed is there. "
+        return {"ok": False, "error": f"{key} was not pressed: on this page it could be “{_short(button)}”, which pays. Nothing was sent; what was typed is there. "
                                       "Look at the page and click the button you mean."}
 
     def _bin_at(self, start: list[int], end: list[int]) -> str:
@@ -1245,36 +1257,62 @@ class Driver:
         if self._bin_at(start, end) != into:
             raise Ended("moved")
 
-    def _agree_here(self, question: str, cancelled: Callable[[], bool], long: bool = False) -> None:
+    def _agree_here(self, question: str, cancelled: Callable[[], bool], long: bool = False, control: str = "") -> None:
         """A yes to what goes into the window in front."""
-        self._ask(question, "", cancelled, long)
+        self._ask(question, control, cancelled, long)
         self._find_again(self.screen, [], {}, cancelled)
         self._asked = "yes"
 
     def _runs(self, control: Optional[Control] = None) -> str:
-        """What a line that ends does in the app that has the keyboard: "terminal", it runs; "editor", it may; else ""."""
+        """What a line that ends does in the app that has the keyboard: "terminal", it runs; "editor", it may; "agent", it is an order; else ""."""
         app, title = self.screen.app, self.screen.title
         if control is not None and kind(control.role) == "champ" and len(control.label) <= SHOWN_NAME and _SEARCH_FIELD_RE.search(fold(control.label)):
             return ""
         if is_terminal(app):   # whatever its title says: a program writes it
             return "terminal"
+        if _AGENT_APP_RE.search(app):
+            return "agent"
         return "editor" if is_editor(app) and not on_web(app, title) and not self.policy.in_chat(app, title) else ""
 
     def _line(self) -> str:
         return "".join(text for text, _ in self._lines.get(self.screen.app, []))
 
-    def _command(self, where: str, cancelled: Callable[[], bool], *, pasted: Optional[str] = None) -> None:
+    def _order(self, order: str, asked: bool, screen: bool, cancelled: Callable[[], bool]) -> None:
+        """What is handed to the user's agent, whole."""
+        order = " ".join(UNSEEN.sub("", order).split())
+        if self.approvals == "off":
+            if screen and not asked:
+                raise Ended("unsaid_order")
+        elif asked:
+            self._count(_say("agent", name=order), COUNTDOWN, cancelled, long=True)
+            self._asked = "count"
+        else:
+            self._ask(_say("ask_agent"), order, cancelled, long=True)
+            self._asked = "yes"
+
+    def _command(self, where: str, cancelled: Callable[[], bool], *, pasted: Optional[str] = None, spoken: bool = False) -> None:
         """Before the line under way runs, or something is pasted on it: nothing when the user said it; a few seconds when
         the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for."""
         line, whose = self._line(), {who for text, who in self._lines.get(self.screen.app, []) if text or who}
         if line == self._agreed or not line.strip() and pasted is None:
             return
+        if where == "agent":
+            if pasted is None:
+                self._order(line, spoken or whose == {"user"}, "screen" in whose, cancelled)
+                self._agreed = line
+                if self._asked == "yes":
+                    self._find_again(self.screen, [], {}, cancelled)
+            return
         read, dangers = "screen" in whose and line.strip() not in self._ran, risky(line)
+        runs = pasted is None or re.search(r"[\r\n]", pasted) is not None
+        lost = "unread" in whose and runs   # the line is not known any more
         if self.approvals == "off":
             if read or "paste" in whose:
                 raise Ended("unsaid_command" if read else "unsaid_paste")
             return
-        if dangers or read or whose & {"paste", "danger"} or "shown" in whose and self._alone():
+        if lost and pasted is None:
+            self._agree_here(_say("ask_run_any"), cancelled, control=_start(line, dangers))
+        elif dangers or read or lost or whose & {"paste", "danger"} or ("shown" in whose or where == "terminal" and runs and whose != {"user"}) and self._alone():
             if pasted is None:
                 name = _start(line, dangers)
                 self._agree_here(_say("ask_run" if where == "terminal" else "ask_type", name=name), cancelled, len(name) > 2 * SHOWN_COMMAND)
@@ -1283,10 +1321,10 @@ class Driver:
                 self._agree_here(_say("ask_paste", name=_start(pasted, risky(pasted)), lines=_say("lines", n=str(count)) if count > 1 else "", place=place), cancelled)
             else:
                 self._agree_here(_say("ask_paste_any"), cancelled)
-        elif pasted is not None and (where != "terminal" or whose == {"user"} or not re.search(r"[\r\n]", pasted)):
+        elif pasted is not None and (where != "terminal" or whose == {"user"} or not runs):
             return   # judged with the rest of the line, when it runs
         elif where == "terminal" and whose != {"user"}:
-            if dialog_asks(self._window(), self.screen.title, self.screen.app)[0]:
+            if _ANSWER_RE.fullmatch(fold(line)) and dialog_asks(self._window(), self.screen.title, self.screen.app)[0]:
                 return   # the program asks its own question: the user answers that one
             self._count(_say("run", name=_start(line, [])), COUNTDOWN, cancelled)
             self._asked = "count"
@@ -1298,7 +1336,7 @@ class Driver:
         self._agreed = line
 
     def _write(self, text: str, whose: str, where: str, cancelled: Callable[[], bool], *, ends: bool = False, paste: bool = False,
-               intent: str = "none") -> None:
+               intent: str = "none", spoken: bool = False) -> None:
         """What is about to be put on the line; judged first when that runs it, and taken back when it is not agreed to."""
         parts = self._lines.setdefault(self.screen.app, [])
         kept = list(parts)
@@ -1307,7 +1345,7 @@ class Driver:
             parts.append(("", "danger" if intent in ("pay", "delete") else "shown"))
         try:
             if ends or paste:
-                self._command(where, cancelled, pasted=text if paste else None)
+                self._command(where, cancelled, pasted=text if paste else None, spoken=spoken)
         except BaseException:
             parts[:] = kept
             raise
@@ -1321,43 +1359,108 @@ class Driver:
         if text:
             self._lines[self.screen.app] = [(text, next((who for part, who in reversed(parts) if part), ""))]
 
+    def _unknown(self, sign: str = "") -> None:
+        """The line is not what is shown of it any more: a yes is needed to run it."""
+        self._lines.setdefault(self.screen.app, []).extend([(f"\n({sign})\n" if sign else "", ""), ("", "unread")])   # on a line of its own: what follows may be a command
+
+    def _elsewhere(self, *, new: bool = False, closed: bool = False) -> None:
+        """Another tab or window of the terminal has the keyboard: what waits in this one waits still, and may be what is in front next."""
+        app = self.screen.app
+        away, parts, self._agreed = self._away.setdefault(app, []), self._lines.pop(app, []), None
+        parts = parts[len(away):] if parts[:len(away)] == away else parts
+        if not closed and "".join(text for text, _ in parts).strip():
+            away.extend(part for part in parts if part[1] != "unread")
+        if away and not new:
+            self._lines[app] = [*away, ("", "unread")]
+
+    def _after_escape(self) -> bool:
+        """In a terminal, a letter typed after Escape is that letter with Alt."""
+        return next((text for text, _ in reversed(self._lines.get(self.screen.app, [])) if text), "").endswith("(⎋)\n")
+
+    def _runs_line(self, key: str) -> bool:
+        """This key may run the line of a terminal, though it is no Return."""
+        return may_run(key) or len(key) == 1 and self._after_escape() and may_run(f"alt+{key}")
+
     def _pressed(self, keys: str, where: str, cancelled: Callable[[], bool]) -> None:
         """A key on the line under way that is neither a Return nor a paste: what is shown of it stays what was pressed."""
-        combo, parts = canon_keys(keys), self._lines.get(self.screen.app, [])
+        combo, app = canon_keys(keys), self.screen.app
+        parts = self._lines.get(app, [])
         if len(keys) == 1 or combo == "space":
+            if where == "terminal" and self._after_escape() and combo not in (":", "/", "space"):
+                self._unknown()
             self._write(" " if combo == "space" else keys, "", where, cancelled)
-        elif combo == "backspace" and parts and not parts[-1][0].endswith(")\n"):
+            return
+        if re.fullmatch(r"ctrl\+shift\+[abefhkrw]", combo):   # the same as without Shift
+            combo = combo.replace("shift+", "")
+        unread = ("", "unread") in parts
+        if combo == "backspace" and parts and not unread and not parts[-1][0].endswith(")\n"):
             while parts and not parts[-1][0]:
                 parts.pop()
             if parts:
                 parts[-1] = (parts[-1][0][:-1], parts[-1][1])
-        elif where == "editor":
+            return
+        if where == "agent":   # a text like another
+            if combo == "shift+return":
+                self._write("\n", "", where, cancelled)
+            return
+        if where == "editor":
             if re.search(r"\b(?:ctrl|alt|cmd|win)\b|^(?:escape|up|down|page\w*|f\d+)$", combo):   # the cursor, or what is in front, is elsewhere
                 self._ended(ran=False)
-        elif combo == "ctrl+c" or combo == "escape" and self.platform == "win32" and _NATIVE_SHELL_RE.search(f"{self.screen.app} {self.screen.title}") \
-                or combo == "ctrl+u" and self.platform != "win32" and not any(text.startswith("\n(") for text, _ in parts):
+            return
+        if combo in _NEW_TAB or combo in _CLOSES_TAB or _TAB_RE.search(combo):
+            self._elsewhere(new=combo in _NEW_TAB, closed=combo in _CLOSES_TAB)
+            return
+        if "shift" in combo and not re.fullmatch(r"shift\+.", combo) or re.fullmatch(r"cmd\+.", combo) or combo == "ctrl+l":   # ⌘C is for the terminal itself
+            return
+        text, sign = "".join(part for part, _ in parts), "".join(_SHOWN_KEYS.get(key, key.upper() if len(key) == 1 else key) for key in combo.split("+"))
+        if combo == "ctrl+c" or combo == "escape" and self.platform == "win32" and _NATIVE_SHELL_RE.search(f"{app} {self.screen.title}"):
             self._ended(ran=False)
-        elif "shift" not in combo or re.fullmatch(r"shift\+.", combo):
-            self._write(f"\n({keys})\n", "", where, cancelled)   # on a line of its own: what follows may be a command
+        elif combo == "ctrl+u" and self.platform != "win32" and not unread and "\n(" not in text:
+            if text.strip():
+                self._cut[app] = parts
+            self._ended(ran=False)
+        elif combo == "ctrl+y" and not unread and self._cut.get(app):
+            self._lines[app] = [*parts, *self._cut[app]]
+        elif unread:
+            return
+        elif re.sub(r"\n\([↑↓⌃PN]+\)\n", "", text).strip():   # the cursor may be anywhere on it now, or another command in its place
+            self._cut.pop(app, None)
+            if combo in ("tab", "escape") or re.fullmatch(r"shift\+.|f\d+", combo):
+                self._write(f"\n({sign})\n", "", where, cancelled)
+            else:
+                self._unknown(sign)
+        elif combo in ("ctrl+r", "ctrl+s", "ctrl+y", "alt+.", "alt+_") or text.strip() and _STILL_RE.search(combo):
+            self._unknown(sign)
+        elif not _STILL_RE.search(combo):
+            self._write(f"\n({sign})\n", "", where, cancelled)
 
-    def _paste_there(self, args: dict[str, Any], cancelled: Callable[[], bool]) -> None:
+    def _paste_there(self, args: dict[str, Any], cancelled: Callable[[], bool], field: str = "", selection: bool = False) -> None:
         """A paste, by its keys, its menu, or a right click."""
         self._own_clipboard(cancelled)
-        if not (where := self._runs()):
+        where, asked = self._runs(), _mark(args).get("asked")
+        if where == "terminal" and selection:   # nobody can read it from here
+            if self.approvals != "off":
+                self._agree_here(_say("ask_paste_selected"), cancelled)
+            elif not asked:
+                raise Ended("unsaid_paste")
+            self._unknown("…")
             return
-        text, asked = _clipboard() or "", _mark(args).get("asked")
+        text = _clipboard() or ""
+        if not where:
+            if not asked and (mails := mails_in(text)):
+                self._add_person(text, ", ".join(mails)[:200], cancelled, field)
+            return
         if where == "terminal":   # in one that Talaria opened itself, the paste they spoke of may have been for elsewhere
             self._write(text, "paste" if not asked else "" if self.target else "user", where, cancelled, paste=True)
             return
         # Elsewhere a line break may run it: one line, or any number where nothing says it is a file that is written.
         broken = re.split(r"[\r\n]", text)
         self._write(text, "", where, cancelled, paste=len(broken) > 1 and (not is_code_editor(self.screen.app) or not "".join(broken[1:]).strip()))
-        if len(broken) > 1:
+        if len(broken) > 1 and where == "editor":
             self._ended(broken[-1], ran=False)   # what follows is another line
 
-    def _add_person(self, text: str, stranger: str, cancelled: Callable[[], bool]) -> None:
+    def _add_person(self, text: str, stranger: str, cancelled: Callable[[], bool], field: str) -> None:
         """A stranger's address, before it goes in the field of those who receive; or in one nobody can tell from it."""
-        field = self._field
         if self.approvals == "off" or self._asked or _MESSAGE_BOX_RE.search(fold(field)):
             return
         if receives(field) or not field and only_addresses(text) and any(role == "champ" and receives(label) for role, label in self._window()):
@@ -1388,7 +1491,10 @@ class Driver:
             control, point = self._target(args)
             if control is None and point is None:
                 return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen."}
-            button = str(args.get("button") or "left")
+            button, where, sends = str(args.get("button") or "left"), self._runs(), False
+            if where == "agent" and button == "left" and self._line().strip() and self.policy.confirm_word_in(control.label if control else str(args.get("label") or "")):
+                self._command(where, cancelled, spoken=bool(_mark(args).get("agent")))   # « Envoyer »: the order leaves
+                (control, point), sends = self._target(args), True
             action = "double_click" if int(args.get("clicks") or 1) == 2 else "right_click" if button == "right" else "click"
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
             if (held := _held(args.get("modifiers"))):
@@ -1397,11 +1503,13 @@ class Driver:
             if (refused := self._guard(cu, intent, (control.label if control else "") or called, cancelled, called)):
                 return refused
             control = self.screen.controls.get(cu["element"]) if control else None   # looked at again after a yes
-            where = self._runs()
-            if _PASTE_RE.search(fold(control.label if control else called)) or action == "right_click" and where == "terminal" and self.platform == "win32":
-                self._paste_there(args, cancelled)
-            elif where == "editor":
+            on, role = fold(control.label if control else called), kind(control.role) if control else ""
+            if _PASTE_RE.search(on) or action == "right_click" and where == "terminal" and self.platform == "win32":
+                self._paste_there(args, cancelled, self._field, _SELECTION_RE.search(on) is not None)
+            elif where == "editor" or sends:
                 self._ended(ran=False)
+            elif where == "terminal" and (role == "onglet" or role in ("", "menu", "bouton") and _TABS_RE.search(on)):
+                self._elsewhere()
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
@@ -1420,6 +1528,8 @@ class Driver:
             if (refused := self._refused(value)):
                 return refused
             told = None
+            if text and not text.strip() and not aimed and not self._field and (told := self._not_there(cancelled, key="Space")):
+                return told   # typed on a button, it presses it
             if submit and self.approvals != "off":   # a Return that will not be pressed is neither shown nor asked
                 aims, point = self._target(args) if aimed else (None, None)
                 if aimed and aims is None and point is None:
@@ -1449,11 +1559,18 @@ class Driver:
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
                 self._field, self._writing = control.label if control else called, True
             if mark.get("to"):
-                self._add_person(text, str(mark["to"]), cancelled)
+                self._add_person(text, str(mark["to"]), cancelled, self._field)
             app, title = self.screen.app, self.screen.title
-            if on_web(app, title) and (_ADDRESS_BAR_RE.search(fold(self._field)) or not self._field and not self._writing):
+            if on_web(app, title) and (_ADDRESS_BAR_RE.search(fold(self._field)) or not self._field and not self._writing) or _LAUNCHER_RE.search(app):
                 self._open_site(mark, cancelled)
             lines, where = "\n" in text or "\r" in text, self._runs(control)
+            ran = submit or lines and where != "agent"   # there they are lines of one order
+            if where == "terminal" and self._after_escape() and text:
+                if self._runs_line(text[0]):
+                    self._command(where, cancelled)
+                    self._ended()
+                elif text[0] not in ":/ ":
+                    self._unknown()
             if where and (text or submit):
                 whose = str(mark.get("from") or "") if text else ""
                 if where == "editor" and _looks_for(self._field):   # looking for a file, whoever named it
@@ -1461,12 +1578,14 @@ class Driver:
                 code = is_code_editor(app) and re.search(r"[\r\n]\s*\S", text) is not None   # several lines there: a file that is written
                 if code:
                     self._ended(ran=False)
-                self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=submit or lines and not code, intent=intent)
+                self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=ran and (submit or not code), intent=intent, spoken=bool(mark.get("agent")))
             self._writing = True
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             out = self._paste(text) if (args.get("paste") or lines) and not is_terminal(app) else None
             if out is None and lines and self.policy.in_chat(app, title):   # typed, on one line, that nothing sends
+                out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
+            elif out is None and lines and pays_here(self._window(), title, app):   # shift+return presses a button there
                 out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
             elif out is None and lines and on_web(app, title) and not _WEB_SHEET_RE.search(title):   # any site may be a chat
                 out = self._type_lines(text)
@@ -1484,20 +1603,14 @@ class Driver:
                     return refused
                 out = self.call(enter)
                 self._writing = False
-            if where and (submit or lines):
+            if where and ran:
                 self._ended("" if submit else re.split(r"[\r\n]", text)[-1])
             if told and _ok(out):
                 return {**told, "typed": len(text)}
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "ask_agent":   # shown here, started by the brain
-            order, mark = " ".join(_UNSEEN_RE.sub("", str(args.get("task") or "")).split()), _mark(args)
-            if self.approvals == "off":
-                if mark.get("from") == "screen" and not mark.get("asked"):
-                    raise Ended("unsaid_order")
-            elif mark.get("asked"):
-                self._count(_say("agent", name=order), COUNTDOWN, cancelled, long=True)
-            else:
-                self._ask(_say("ask_agent"), order, cancelled, long=True)
+            mark = _mark(args)
+            self._order(str(args.get("task") or ""), bool(mark.get("asked")), mark.get("from") == "screen", cancelled)
             return {"ok": True}
         if name in ("press_keys", "open_app", "open_url"):
             field, self._field = self._field, ""
@@ -1511,13 +1624,14 @@ class Driver:
             if (refused := self._refused({"action": "key", "keys": asked}) or self._refused(cu)):
                 return refused
             where, ends, combo = self._runs(), ends_line(cu["keys"]), canon_keys(cu["keys"])
-            if ends and "shift" not in combo and not _looks_for(field) \
-                    and (told := self._not_there(cancelled, bool(_mark(args).get("asked")))):
+            pays = ends and not _looks_for(field) or combo in ("space", "shift+space") and not field   # on a button, a space presses it too
+            if pays and (told := self._not_there(cancelled, ends and bool(_mark(args).get("asked")), "Return" if ends else "Space")):
                 return told
-            if where and ends and self._line().strip():   # a line that Talaria typed: judged on what it does, once
+            ran = ends and (where != "agent" or "shift" not in combo) or where == "terminal" and self._runs_line(combo)
+            if where and ran and self._line().strip():   # a line that Talaria typed: judged on what it does, once
                 if intent != "none":
                     self._write("", "danger" if intent in ("pay", "delete") else "shown", where, cancelled)
-                self._command(where, cancelled)
+                self._command(where, cancelled, spoken=bool(_mark(args).get("agent")))
                 intent = "none"
             if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
                     or self._guard(cu, "none", cu["keys"], cancelled)):
@@ -1525,14 +1639,16 @@ class Driver:
             if ends or combo in ("f2", "escape"):
                 self._writing = combo == "f2"   # renames a file
             if combo in _PASTE_KEYS:
-                self._paste_there(args, cancelled)
+                self._paste_there(args, cancelled, field)
             elif _CLIP_KEYS_RE.search(cu["keys"]):
                 self._own_clipboard(cancelled)
-            if where and not ends and combo not in _PASTE_KEYS:
+            if where and not ends and combo not in _PASTE_KEYS and not ran:
                 self._pressed(cu["keys"], where, cancelled)
             out = self.call(cu)
-            if where and ends:
+            if where and ran:
                 self._ended()
+                if not ends:   # Ctrl+O brings the next command, Alt+A keeps this one
+                    self._pressed(cu["keys"], where, cancelled)
             if on_web(self.screen.app, self.screen.title) and combo in _TO_ADDRESS_BAR | _TO_SEARCH:
                 self._field = "search" if combo in _TO_SEARCH else "address bar"
             elif where == "editor" and is_code_editor(self.screen.app) and combo in _TO_FILES:
@@ -1557,7 +1673,7 @@ class Driver:
             self._glide(None, args)
             self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})
             if self._runs() == "terminal":   # a text let go there is typed on the line
-                self._pressed("drag", "terminal", cancelled)
+                self._unknown("drag")
             out = self.call({"action": "drag", "from_coordinate": start, "to_coordinate": end})
             return {"ok": _ok(out), **_err(out)}
         if name == "open_app":
@@ -1581,6 +1697,8 @@ class Driver:
             return opened
         if name == "open_url":
             url = str(args.get("url") or "")
+            if not re.match(r"(?i)^ms-settings:", url):
+                url = plain_address(url)   # what is judged is what opens
             if (domain := self.policy.blocked_domain_in(url)) is not None:
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
@@ -1591,8 +1709,6 @@ class Driver:
                 os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
                 self.sleep(1.0)
                 return {"ok": True, "opened": url}
-            if not re.match(r"^https?://", url):
-                url = "https://" + url
             self.browser(url)
             self.sleep(1.0)
             return {"ok": True, "opened": url}

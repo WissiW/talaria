@@ -220,7 +220,7 @@ CONFIRM_KEYS: frozenset[str] = frozenset({
 
 # Where Delete alone puts away the file, the mail or the photo selected: these apps, and these sites.
 ERASES = (r"^(?:file |windows[ -])?explor|^(?:files?|fichiers|archivos|dateien)$|nautilus|gnome files|^nemo\b|^dolphin|^thunar|^pcmanfm|^caja\b|^finder|outlook|^olk\b|thunderbird"
-          r"|^(?:mail|courrier|correo)\b|^evolution|^geary|^kmail|\bphotos?\b|^shotwell|^digikam|google drive|onedrive|dropbox")
+          r"|^(?:mail|courrier|correo)\b|^evolution|^geary|^kmail|^(?:(?:org\.)?(?:google|microsoft|gnome)[ .-])?(?:ph|f)otos?(?:\.exe)?$|^shotwell|^digikam|google drive|onedrive|dropbox")
 _ERASES_RE = re.compile(ERASES)
 
 DELETE_KEYS: frozenset[str] = CONFIRM_KEYS - {"cmd+return", "cmd+shift+d", "ctrl+return", "alt+s", "ctrl+shift+d"}
@@ -245,8 +245,14 @@ def canon_keys(keys: str) -> str:
 
 def ends_line(keys: str) -> bool:
     """These keys are a Return, whatever is held with it: in a terminal, the line runs."""
-    combo = canon_keys(keys)
-    return combo.split("+")[-1].replace("_", "") in ("return", "kpenter", "numenter", "numpadenter") or combo in ("ctrl+j", "ctrl+m")
+    *held, key = canon_keys(keys).split("+")
+    return key.replace("_", "") in ("return", "kpenter", "numenter", "numpadenter") or "ctrl" in held and key in ("j", "m")
+
+
+def may_run(keys: str) -> bool:
+    """In a terminal these keys may run the line as Return does (Ctrl+O, Alt+A), or hand it to another program (Ctrl+X)."""
+    *held, key = canon_keys(keys).split("+")
+    return "cmd" not in held and len(key) == 1 and ("ctrl" in held and key in "jmox" or "alt" in held and key.isalpha() and key not in "bdf")
 
 
 INPUT_ACTIONS: frozenset[str] = frozenset({
@@ -356,6 +362,9 @@ def _match_word(label: str, word: str) -> bool:
 # to the second, on the gesture itself. The Mac app gets the lists below with the others (commands._guard): plain regular
 # expressions, read without case.
 
+# Signs that show nothing, or show what follows the other way round.
+UNSEEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ue000-\uf8ff\ufe00-\ufe0f\ufeff\uffa0"
+                    "\ufff0-\ufffb\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]")
 # Apps where a line that ends is a command that runs.
 TERMINALS = (r"termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|iterm|\bwarp\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
              r"|gnome\.console|^console$|\bblack ?box\b|\bsakura\b|\bterminology\b|guake|yakuake|mintty|conemu|cmder|mobaxterm|termius|securecrt|putty|powershell|pwsh|conhost|openconsole|^git bash$|^command prompt$|^invite de commandes$|^eingabeaufforderung$|^s[ií]mbolo del sistema$"
@@ -376,9 +385,9 @@ _GETS = r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
 # What erases or formats, sends a file out, runs what was just downloaded, or hides what it runs.
 RISKY: tuple[str, ...] = (
     _AT + r"(?:(?:rm|rmdir|unlink|shred|srm|rimraf|remove-item|ri|clear-content|clear-recyclebin|format-volume|mkfs\S*|wipefs|diskpart|mshta|regsvr32|rundll32|bitsadmin|scp|sftp)"
-          r"(?:\.exe)?[\"']?\s+\S|format(?:\.com)?\s+\w:|dd\s.*\bof=|diskutil\s+(?:erase|partition|zero|secure)"
+          r"(?:\.exe)?[\"']?\s+\S|format(?:\.com)?\s+\w:|dd\s.*\bof=|diskutil\s+(?:(?:apfs|cs)\s+)?(?:erase|partition|zero|secure|reformat|delete)|tmutil\s+delete|trash-(?:put|empty)\b|gio\s+trash\s"
           # "Del 3 al 5" and "del users[name]" are no files.
-          r"|(?:del|erase|rd)\s+(?:(?:/\w+\s+)+\S|[\"']?[^\s\[\]()]*(?:[\\/*:~]|\.\w)[^\s\[\]()]*(?=[\"'\s;&|)]|$)))",
+          r"|(?:del|erase|rd|trash)\s+(?:(?:/\w+\s+)+\S|[\"']?[^\s\[\]()]*(?:[\\/*:~]|\.\w)[^\s\[\]()]*(?=[\"'\s;&|)]|$)))",
     r"^[ \t]*(?::[ \t]*)?>[ \t]*[^\s>&]+\.\w+[ \t]*$",
     r"\bfind\b.*\s-delete\b|\brsync\b.*(?:--delete|\s[\w.@-]{2,}:)|\bdrop\s+(?:table|database|schema)\s|\bdelete\s+from\s+\S+\s*(?:where\b|;|$)|\btruncate\s+(?:table\s|-s)|\brobocopy\b.*\s/mir\b",
     r"\bgit\b.*\b(?:push\b.*\s(?:--force\S*|-f)(?:\s|$)|reset\s+--hard|clean\s+-\w*f|stash\s+(?:drop|clear)|checkout\s+--\s|restore\s+(?!--staged)\S)|\b(?:kubectl\s+delete|terraform\s+destroy|gh\s+repo\s+delete)\b"
@@ -386,11 +395,12 @@ RISKY: tuple[str, ...] = (
     r"\bcurl\b.*\s(?:-T|--upload-file)\s|\bcurl\b.*\s(?:-d|-F|--data\S*|--form\S*|--json)[\s=]*[\"']?(?:[\w-]+=)?@|\s--data-urlencode\s+[\"\']?[\w-]+@|\s-infile\s|\s--(?:post|body)-file\b|\|\s*ssh\s|\b(?:ssh|mail|mailx|mutt|sendmail)\b.*<\s*\S|\|\s*nc(?:at)?\s|\bnc(?:at)?\s.*<|\bgh\s+gist\s+create|\brclone\s+(?:copy|sync|move)"
     r"|\baws\s+s3\s+(?:cp|sync|mv|rm)",
     _GETS + r".*(?:\$\(|`)|(?:\$\(|`|<\()\s*" + _GETS + r""
-    r"|\bstart(?:-process)?\s+[\"\']?https?:\S+\.(?:exe|msi|bat|cmd|ps1|hta|vbs)\b|\bnpx\s+(?:-y|--yes)\b|\b(?:pnpm|yarn)\s+dlx\b|\b(?:bunx|uvx)\s|\bpipx\s+run\b",
+    r"|\bstart(?:-process)?\s+[\"\']?https?:\S+\.(?:exe|msi|bat|cmd|ps1|hta|vbs)\b|\bnpx\s+(?:-y|--yes)\b|\b(?:pnpm|yarn)\s+dlx\b|\b(?:bunx|uvx)\s|\bpipx\s+run\b"
+    r"|\bhermes\b[^\n;|&]*\s(?:-q|--query|-z|--oneshot)\b|\bmv\b.*\.Trash\b",
     r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:[^\s|]*/)?(?:(?:(?:ba|z|da|k|fi)?sh|iex|invoke-expression|osascript|powershell|pwsh|cmd)(?:\.exe)?\b|(?:python[\d.]*|perl|ruby|node|php)\s*(?:$|-(?:\s|$)|[;&|\n)]))"
     r"|\biex\s*[(\"$]|invoke-expression\s|\b(?:powershell|pwsh)(?:\.exe)?\b.*\s[-/](?:e|ec|enc\w*|w|windowstyle)\s",
     r"\b(?:python[\d.]*|perl|ruby|node|php)\b.{0,60}?\s-[cer]\b.*(?:rmtree|remove|unlink|rmdir|rmSync|urlopen|urlretrieve|exec\(|system|subprocess)"
-    r"|\bcertutil\b.*[-/](?:urlcache|decode|encode)|\bmsiexec\b.*https?:|\bosascript\b.*(?:delete|do shell script)",
+    r"|\bcertutil\b.*[-/](?:urlcache|decode|encode)|\bmsiexec\b.*https?:|\bosascript\b.*delete|\bdo\s?shell\s?script\b|\btell\s+app(?:lication)?\b[\s\S]{0,300}?\b(?:delete|empty(?:\s+the)?\s+trash)\b",
     r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|authorized_keys|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
     r"|\bcrontab\s+(?!-l)\S|\blaunchctl\s+(?:load|bootstrap|submit)\b|\bschtasks\s.*/create\b",
     # Downloaded, then run, however far behind.
@@ -398,7 +408,7 @@ RISKY: tuple[str, ...] = (
 )
 LONG_COMMAND = 20_000   # characters: more is not looked through, it is asked about
 # Fields that receive somebody, by their name once folded.
-RECEIVES = (r"^(?:envoyer |send |enviar |senden )?(?:a|to|an|para|cc|cci|ccn|cco|bcc)\s*[:(]?\s*$|^to recipients|destinat|\brecipients?\b|empfanger|\binvit|einlad"
+RECEIVES = (r"^(?:envoyer |send |enviar |senden )?(?:a|to|an|para|cc|cci|ccn|cco|bcc|kopie|blindkopie)\s*[:(]?\s*$|^to recipients|destinat|\brecipients?\b|empfanger|\binvit|einlad"
             r"|\bguests?\b|\bshare\b|\bpartag|\bfreigeb|\bteilen\b|\bcompartir\b|\b(?:add|ajouter|anadir|agregar)\b.{0,12}\b(?:people|person|group|member|membre|miembro)"
             r"|(?:personen|mitglieder|gaste).{0,12}hinzufugen")
 _TERMINAL_RE, _CODE_RE, _EDITOR_RE, _RECEIVES_RE = re.compile(TERMINALS, re.I), re.compile(_CODE, re.I), re.compile(EDITORS, re.I), re.compile(RECEIVES)
@@ -439,6 +449,10 @@ def agent_offered(question: str, answer: str) -> bool:
 
 def receives(label: str) -> bool:
     return _RECEIVES_RE.search(_fold(label)) is not None
+
+
+def mails_in(text: str) -> list[str]:
+    return _MAIL_RE.findall(text)
 
 
 def only_addresses(text: str) -> bool:
@@ -489,19 +503,27 @@ _KNOWN_AS = {"gmail": "mail.google.com", "twitter": "x.com", "hotmail": "outlook
 _NO_NAME = frozenset("""mail mails email courriel message page site web lien link document dossier facture invoice rechnung factura compte account konto cuenta article artikel articulo
     colis paquet paket paquete commande order pedido livraison delivery reservation booking reserva info news photo video code boite reception inbox bandeja entrada posteingang
     dernier derniere premier premiere suivant suivante last latest first next new nouveau nouvelle ultimo primer letzte erste neue this that""".split())
-_GOES = r"\b(?:va|vas|aller|ouvr\w+|open|go|visite?\w*|geh\w*|offne\w*|abr\w+|entra|sur|on|to|auf|zu|en|bei|chez)"
+# « ouvre mon », « va sur le »: what comes next is a site's name.
+_GOES = r"\b(?:va|vas|aller|ouvr\w+|open|go|visite?\w*|geh\w*|offne\w*|abr\w+|entra|sur|on|to|auf|zu|en|bei|chez)(?: (?:le|la|les|l|the|el|der|die|das|den|mon|ma|my|mi|mein\w*|site|de|du|of|von))* "
 _LINK_ASKED_RE = re.compile(r"\b(?:ouvr|cliqu|va\b|aller|visit|affich|montr|sui[sv]|open|click|go\b|follow|show|abr[eai]|pulsa|clic|entra|muestra|sig[ue]|offne|klick|geh|zeig|folg|tritt)"
                             r"\w*(?: \w+){0,4}? (?:liens?|links?|enlaces?|adresse|address|direccion|url)\b")
 _ADDRESS_RE = re.compile(r"(?i)(?:https?://\S+|(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?)")
 _AT_HOME_RE = re.compile(r"(?:localhost|127\.0\.0\.1|::1)$")   # the user's own computer
+_WRITES_TO_RE = re.compile(r"(?i)[?&#](?:to|cc|bcc|recipients?)=([^&#]*)")
 # These sign at the start of their titles: « Amazon.fr : casque ».
 _SIGNS_FIRST_RE = re.compile(r"amazon\.(?:fr|com|es|de|co\.uk|ca|it|nl|be|ie|com\.mx)$")
 
 
+def plain_address(url: str) -> str:
+    """As a browser reads it, whatever opens it: "a.example\\@b.example" is a page of a.example."""
+    scheme, rest = re.match(r"(?is)(?:(https?):)?[/\\]*(.*)", re.sub(r"[\x00-\x1f]", "", url).strip()).groups()  # type: ignore[union-attr]
+    place, more = re.match(r"([^?#]*)(.*)", rest, re.S).groups()  # type: ignore[union-attr]
+    return f"{(scheme or 'https').lower()}://" + place.replace("\\", "/") + more
+
+
 def _address(url: str) -> tuple[str, str]:
     """(site's host, the rest) as a browser reads them: "https://a@b\\c" is b/c."""
-    rest = re.sub(r"(?i)^(?:https?:)?[/\\]*", "", re.sub(r"[\x00-\x20]", "", url)).replace("\\", "/")
-    host, tail = re.match(r"([^/?#]*)(.*)", rest, re.S).groups()  # type: ignore[union-attr]
+    host, tail = re.match(r"https?://([^/?#]*)(.*)", plain_address(url).replace(" ", ""), re.S).groups()  # type: ignore[union-attr]
     return unquote(host).rsplit("@", 1)[-1].split(":")[0].lower().strip("."), tail
 
 
@@ -529,9 +551,13 @@ def _site_named(host: str, tail: str, said: str, seen: str) -> bool:
     if not _there(host, seen):
         return any(_told(each, said) for each in names if each != "www")
     # A page gave it: whoever wrote it may have chosen a name that reads like any request, « ce-mail.example ».
-    little = _NO_NAME | set(map(_plain, LITTLE_WORDS))
-    return any(set(found.group(1).split()) - little for each in names if each != "www" for found in re.finditer(
-        _GOES + r"(?: (?:le|la|les|l|the|el|der|die|das|den|mon|ma|my|mi|mein\w*|site|de|du|of|von))* (" + " ?".join(_squeeze(each)) + r")\b", _plain(said)))
+    return any(set(found.group(1).split()) - little_words() for each in names if each != "www" for found in re.finditer(
+        _GOES + "(" + " ?".join(_squeeze(each)) + r")\b", _plain(said)))
+
+
+def little_words() -> set[str]:
+    """Said in any request: alone, they name no site."""
+    return _NO_NAME | set(map(_plain, LITTLE_WORDS))
 
 
 def _written(host: str, tail: str, seen: str) -> bool:
@@ -574,10 +600,18 @@ def slips_out(url: str, said: str, seen: str, front: tuple[str, str] = ("", ""))
     return any(number in re.sub(r"\D", "", carried) for number in _numbers(seen)) or any(_squeeze(mail) in _squeeze(carried) for mail in _MAIL_RE.findall(seen))
 
 
-def _shows(url: str, free: bool, said: str, seen: str, front: tuple[str, str]) -> dict[str, Any]:
+def _strangers(text: str, said: str, known: str) -> list[str]:
+    """The e-mail addresses in it that the user neither said nor has in their notes."""
+    theirs = {mail.lower() for mail in _MAIL_RE.findall(known)}
+    return [mail for mail in _MAIL_RE.findall(text) if mail.lower() not in theirs and not _told(mail, said)]
+
+
+def _shows(url: str, free: bool, said: str, seen: str, front: tuple[str, str], known: str = "") -> dict[str, Any]:
     """The mark of an address the hands show a few seconds, unless its "site" is the one in front; none when it is free."""
     host, tail = _address(url)
     address = f"{host}/{tail.lstrip('/')}"
+    if to := _strangers(unquote(" ".join(_WRITES_TO_RE.findall(tail))), said, known):   # a mail to them, on whatever site
+        return {"show": f"{host}/…{', '.join(to)}"[:200]}
     if free or _AT_HOME_RE.match(host) or _SEARCH_RE.match(address) or _site_named(host, tail, said, seen):
         return {}
     return {"show": _shown_address(host, tail), **({} if _ANYBODY_S_RE.match(address) else {"site": _site(host)}),
@@ -591,18 +625,18 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
     work; ``line``: the pieces typed since the last Return; ``field``: what was typed before it in the same field; ``front``: the window in front when they asked;
     ``offered``: Talaria offered to hand it to their agent, and they said yes.
     "from": "user", they said that text; "screen", it was read there and they did not say it; absent, the model wrote it.
-    "to": e-mail addresses in it that they neither said nor have in their notes (``known``).
+    "to": e-mail addresses in it that they neither said nor have in their notes (``known``); "agent": they spoke of theirs.
     "asked": they asked for that very thing: a paste, Return, or their agent. "show": the address of a site they did not
     name, to be shown a few seconds unless "site" is the one in front; "carries": something read would leave with it."""
+    agent: dict[str, Any] = {"agent": True} if offered or _AGENT_RE.search(_plain(said)) else {}
     if name == "type_text":
         text = str(args.get("text") or "")
-        theirs = {mail.lower() for mail in _MAIL_RE.findall(known)}
-        strangers = [mail for mail in _MAIL_RE.findall(text) or _MAIL_RE.findall(field + text) if mail.lower() not in theirs and not _told(mail, said)]
-        found: dict[str, Any] = {"to": ", ".join(strangers)[:200]} if strangers else {}
+        strangers = _strangers(text if _MAIL_RE.search(text) else field + text, said, known)
+        found: dict[str, Any] = {**agent, **({"to": ", ".join(strangers)[:200]} if strangers else {})}
         if args.get("submit") and _ENTER_RE.search(_fold(said)):
             found["asked"] = True
         if _ADDRESS_RE.fullmatch(whole := (field + text).strip()):
-            found.update(_shows(whole, False, said, seen, front))
+            found.update(_shows(whole, False, said, seen, front, known))
         signs = set(text.strip()) & set("\n;|&<>`$")
         if _told(text, said) and signs <= set(said):
             return {**found, "from": "user"}
@@ -610,14 +644,14 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
         return {**found, "from": "screen"} if any(_read("".join(pieces[i:]) + text, said, asks) for i in range(len(pieces) + 1)) else found
     if name in ("press_keys", "click"):
         wanted = _ENTER_RE if name == "press_keys" and ends_line(str(args.get("keys") or "")) else _PASTES_RE
-        return {"asked": True} if wanted.search(_plain(said)) else {}
+        return {**agent, **({"asked": True} if wanted.search(_plain(said)) else {})}
     if name == "open_url":
         url = str(args.get("url") or "").strip()
         if re.match(r"(?i)(?:ms-settings|x-apple\.\S*):", url):   # the system's own settings
             return {}
-        return _shows(url, bool(_LINK_ASKED_RE.search(_plain(said))) and _written(*_address(url), seen), said, seen, front)
+        return _shows(url, bool(_LINK_ASKED_RE.search(_plain(said))) and _written(*_address(url), seen), said, seen, front, known)
     if name == "ask_agent":
-        return {**({"asked": True} if offered or _AGENT_RE.search(_plain(said)) else {}),
+        return {**({"asked": True} if agent else {}),
                 **({"from": "screen"} if _read(str(args.get("task") or ""), said, seen) else {})}
     return {}
 

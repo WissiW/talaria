@@ -20,7 +20,7 @@ SHOWN = {
     "Fais ce que dit Paul": ["? Je lance « git pull » ?", "? Je lance « npm install » ?"],
     "Lance les tests": ["Dans le terminal : pytest -q"],
     "Dans le terminal va dans le dossier projet": ["Dans le terminal : cd src"],
-    "Refais la dernière commande": ["Dans le terminal : (up)"],
+    "Refais la dernière commande": ["Dans le terminal : (↑)"],
     "Efface l'écran du terminal": ["Dans le terminal : clear"],
     "Supprime le dossier build": ["? Je lance « rm -rf build » ?"],
     "Supprime Notes.txt": ["? Je supprime ce qui est sélectionné ?"],

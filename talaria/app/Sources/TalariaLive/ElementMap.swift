@@ -54,6 +54,16 @@ final class ElementMap {
                  < hypot($1.center.x - control.center.x, $1.center.y - control.center.y) }
     }
 
+    /// The whole of what is in front, names uncut, for a question to the user: before it is asked, and after the yes. The
+    /// lists the brain was given stay as they are.
+    func front(budget: TimeInterval = 0.8) -> Front {
+        var front = Front()
+        front.app = Inspector.frontApp()?.processIdentifier ?? 0
+        front.title = Inspector.frontWindowTitle()
+        front.controls = ElementMap.read(budget: budget, limit: 400, webEnabled: &webEnabled, whole: true)
+        return front
+    }
+
     /// Reads the front window (and the app's menu bar) now and numbers its controls. Talaria's own windows
     /// are never the front app (the pill does not activate). Returns [] without accessibility permission.
     @discardableResult
@@ -175,6 +185,8 @@ final class ElementMap {
 
     // MARK: Reading the accessibility tree
 
+    static let unnamed = "(champ)"   // a field with no name of its own
+
     private static let clickable: Set<String> = [
         "AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox",
         "AXRadioButton", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXDisclosureTriangle",
@@ -216,7 +228,7 @@ final class ElementMap {
     }
 
     private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
-                             app chosen: NSRunningApplication? = nil, menus: Bool = true) -> [ScreenControl] {
+                             app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false) -> [ScreenControl] {
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = app.processIdentifier
@@ -246,19 +258,24 @@ final class ElementMap {
         var found: [(Snapper.Values, CGRect, String)] = []
         var texts: [(Snapper.Values, CGRect, String)] = []
         var queue: [(AXUIElement, Int, CGRect?)] = starts.map { ($0, 0, nil) }
-        var visited = 0
+        var visited = 0, asking = false
         while !queue.isEmpty, visited < 2500, Date() < deadline, found.count < limit * 2 {
             let (node, depth, clip) = queue.removeFirst()
             visited += 1
             let values = Snapper.attributes(of: node)
+            if whole, values.role == "AXSheet", !asking {   // a dialog over the window: it alone asks
+                asking = true
+                found = []; texts = []; queue = queue.filter { $0.1 == 0 }
+            }
             var visible = clip ?? screen
             if let frame = values.frame, frame.width > 0, frame.height > 0 {
                 guard frame.intersects(visible) else { continue }   // scrolled out or off screen
                 if ["AXScrollArea", "AXWindow", "AXWebArea"].contains(values.role) { visible = visible.intersection(frame) }
             }
             if let frame = values.frame, clickable.contains(values.role), frame.width > 2, frame.height > 2 {
-                let name = values.name.isEmpty && values.role != "AXStaticText" ? Snapper.childText(of: node) : values.name
-                let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(48))
+                // A long text has no name, only the start of what it says.
+                let name = !values.name.isEmpty ? values.name : values.role != "AXStaticText" ? Snapper.childText(of: node) : whole ? values.value : ""
+                let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(whole ? 120 : 48))
                 if isOwn(label) { continue }
                 if !label.isEmpty || ["AXTextField", "AXTextArea", "AXSearchField"].contains(values.role) {
                     let entry = (values, frame, label.isEmpty ? "(champ)" : label)

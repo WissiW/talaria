@@ -4,10 +4,13 @@ import SwiftUI
 /// The small glass capsule at the bottom of the screen: the sphere, the one thing to read right now, the mic and the
 /// stop button; a field to type a request when the mouse is over it. It can be dragged anywhere and comes back where it was left.
 final class Pill: NSObject, NSWindowDelegate {
-    var onSubmit: ((String) -> Void)?
+    /// A request typed, and the question that was on screen when it was begun (0: none).
+    var onSubmit: ((String, Int) -> Void)?
     var onStop: (() -> Void)?
     var onToggleMic: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// « Oui », for the question of this number.
+    var onYes: ((Int) -> Void)?
     var onChoose: ((Int) -> Void)?
 
     /// Twice as wide as the widest capsule: the sphere sits in the middle, the capsule opens to either side of it.
@@ -32,10 +35,11 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.title = "Talaria"
         panel.onMouse = { [weak self, weak panel] event in panel.map { self?.dragging(event, $0) ?? false } ?? false }
         let view = PillView(activity: activity, layout: layout,
-                            submit: { [weak self] text in self?.submitted(text) },
+                            submit: { [weak self] text, asked in self?.submitted(text, asked) },
                             stop: { [weak self] in self?.onStop?() },
                             toggleMic: { [weak self] in self?.onToggleMic?() },
                             cancel: { [weak self] in self?.onCancel?() },
+                            yes: { [weak self] number in self?.onYes?(number) },
                             choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() },
                             dismiss: { [weak self] in self?.hide() })
@@ -174,6 +178,13 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    var hasKeys: Bool { panel?.isKeyWindow ?? false }
+
+    /// Before Talaria acts again: a click on « Oui » gave the capsule the keyboard.
+    func releaseKeys() {
+        DispatchQueue.main.async { if self.layout.typing { self.layout.typing = false } else { self.giveKeysBack() } }
+    }
+
     /// The field opens by itself (no voice to talk to). The keys stay with the app in front until it is clicked,
     /// unless you have just opened Talaria: you are waiting for it.
     func write(takeKeys: Bool) {
@@ -181,15 +192,15 @@ final class Pill: NSObject, NSWindowDelegate {
     }
 
     /// A request typed in the capsule's field.
-    private func submitted(_ text: String) {
+    private func submitted(_ text: String, _ asked: Int) {
         layout.typing = false  // sent: the field closes, the capsule can fold again
-        Activity.main { $0.asked(text) }
-        onSubmit?(text)
+        if activity.asking == nil { Activity.main { $0.asked(text) } }  // an answer to a question is not a request
+        onSubmit?(text, asked)
     }
 
     /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
     func testLayout() -> PillLayout { layout }
-    func testSubmit(_ text: String) { submitted(text) }
+    func testSubmit(_ text: String, asked: Int = 0) { submitted(text, asked) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
     /// The mouse pressed on the sphere, moved, released: through the panel, as the real one.
     func testDrag(from start: CGFloat, by move: NSSize) -> NSSize {
@@ -205,7 +216,7 @@ final class Pill: NSObject, NSWindowDelegate {
         mouse = before
         return NSSize(width: panel.frame.minX - origin.x, height: panel.frame.minY - origin.y)
     }
-    func testHasKeys() -> Bool { panel?.isKeyWindow ?? false }
+    func testHasKeys() -> Bool { hasKeys }
     /// What you type goes into the field.
     func testTyping() -> Bool { testHasKeys() && panel?.firstResponder is NSText }
     /// Where the mouse is on the screen; the self-test puts its own.
@@ -229,7 +240,7 @@ final class Pill: NSObject, NSWindowDelegate {
         side.opensLeft = opensLeft
         side.hover = hover
         side.typing = typing
-        let view = PillView(activity: activity, layout: side, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
+        let view = PillView(activity: activity, layout: side, submit: { _, _ in }, stop: {}, toggleMic: {}, cancel: {}, yes: { _ in }, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
@@ -292,9 +303,12 @@ final class Pill: NSObject, NSWindowDelegate {
             layout.clicked = false
         }
     }
-    func countdown(_ text: String?, left: Int = 0, total: Int = 0) {
+    func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil) {
         if text != nil { letThrough(false) }
-        Activity.main { $0.countdown = text.map { ($0, left, total) } }
+        Activity.main {
+            if let asking, $0.asking?.number != asking.number { $0.asking = asking }
+            $0.countdown = text.map { ($0, left, total) }
+        }
     }
 
     /// A view that has to live in a visible window (the GPT-Live web view, which macOS would otherwise
@@ -378,16 +392,19 @@ final class PillLayout: ObservableObject {
 struct PillView: View {
     @ObservedObject var activity: Activity
     @ObservedObject var layout: PillLayout
-    let submit: (String) -> Void
+    let submit: (String, Int) -> Void
     let stop: () -> Void
     let toggleMic: () -> Void
     let cancel: () -> Void
+    let yes: (Int) -> Void
     let choose: (Int) -> Void
     let focus: () -> Void
     let dismiss: () -> Void
 
     @State private var hoverWork: DispatchWorkItem?
     @State private var draft = ""
+    /// The question on screen when the words in the field were begun, 0 for none: only then can they answer it.
+    @State private var begun = 0
     @FocusState private var fieldFocused: Bool
 
     private var live: Bool { activity.phase == .live }
@@ -397,7 +414,8 @@ struct PillView: View {
         let words = activity.words
         let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
         let long = words.reply && Words.height(text) > Words.limit
-        let lines = words.yours ? 2 : words.reply ? nil : 4
+        let asks = activity.asking != nil  // read whole, beside two buttons
+        let lines = words.yours ? 2 : words.reply || asks ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
@@ -423,12 +441,12 @@ struct PillView: View {
                                 // Above a list or a field, the words start where they do, and the buttons of the mouse
                                 // come beside the sphere: nothing moves under it.
                                 controls(extras: !wide).padding(.leading, 6)
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.leading, bare ? 14 : 0) }
                                 if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                             }
                             Orb(activity: activity).frame(width: 46, height: 46)
                             if !left && !sphere {
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.trailing, bare ? 14 : 0) }
                                 if wide { Spacer(minLength: 0) }
                                 controls(extras: true).padding(.trailing, 6)
                             }
@@ -451,6 +469,7 @@ struct PillView: View {
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 14))
                                 .focused($fieldFocused)
+                                .onChange(of: draft) { before, _ in if before.isEmpty { begun = activity.asking?.number ?? 0 } }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)
                                 .frame(minWidth: 320)
@@ -522,32 +541,39 @@ struct PillView: View {
 
     @ViewBuilder private func controls(extras: Bool) -> some View {
         if activity.countdown != nil {
-            Button(action: cancel) {
-                Text(L("Annuler")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 0.24, green: 0.09, blue: 0.05))
-                    .padding(.horizontal, 15).frame(height: 34)
-                    .background(Color(red: 1, green: 0.86, blue: 0.79), in: Capsule())
-                    .contentShape(Capsule())
+            HStack(spacing: 6) {
+                if let asking = activity.asking { answer(L("Oui")) { yes(asking.number) } }
+                answer(activity.asking == nil ? L("Annuler") : L("Non"), action: cancel).help(L("Échap pour annuler"))
             }
-            .buttonStyle(.plain)
-            .help(L("Échap pour annuler"))
+            .environment(\.layoutDirection, layout.opensLeft ? .rightToLeft : .leftToRight)  // « Non » where « Annuler » is, on the outer edge
         } else if activity.failed {
             // An error that ended the session: always its cross, never gone on its own.
             RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 if extras { extraButtons }
-                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : L("Arrêter Talaria (⌃Espace)"),
+                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.agent ? L("Arrêter ton agent") : L("Arrêter Talaria (⌃Espace)"),
                             on: true, action: stop)
             }
             .environment(\.layoutDirection, layout.opensLeft ? .rightToLeft : .leftToRight)  // the stop button on the outer edge
         }
     }
 
+    private func answer(_ text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 0.24, green: 0.09, blue: 0.05))
+                .padding(.horizontal, 15).frame(height: 34)
+                .background(Color(red: 1, green: 0.86, blue: 0.79), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines), asked = begun
         guard !text.isEmpty else { return }
         draft = ""
-        submit(text)
+        submit(text, asked)
     }
 }
 
@@ -570,12 +596,13 @@ struct Words: View {
     let soft: Bool
     let long: Bool
     let lines: Int?
+    var room = Words.width
 
     @Environment(\.flat) private var flat
 
     static let limit: CGFloat = 190
     /// The same with or without the buttons the mouse brings: the words never move under it.
-    private static let width: CGFloat = 320
+    static let width: CGFloat = 320
 
     /// A number keeps its unit, and a French sign its word: « 16 h », « Lequel ? » are never cut between two lines.
     static func tied(_ text: String) -> String {
@@ -608,7 +635,7 @@ struct Words: View {
                 .mask(fade)
                 .padding(.vertical, 10)
         } else {
-            Hug(width: Words.width) { label }.padding(.vertical, 10)
+            Hug(width: room) { label }.padding(.vertical, 10)
         }
     }
 

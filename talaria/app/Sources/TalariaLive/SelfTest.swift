@@ -23,6 +23,8 @@ enum SelfTest {
             line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")
             if let index = arguments.firstIndex(of: "--session"), arguments.count > index + 1 {
                 sessionTrial(fakeBrain: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--yes"), arguments.count > index + 1 {
+                yesTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--routing") {
                 routing()
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
@@ -340,6 +342,10 @@ enum SelfTest {
             ("tes mots longs", { $0.asked(String(repeating: sentence, count: 4)) }),
             ("action longue", { $0.working("t"); $0.action = "Je clique sur « \(String(repeating: "Un bouton au nom très long ", count: 4))»" }),
             ("compte à rebours long", { $0.action = ""; $0.countdown = ("J'envoie : « \(sentence)\(sentence)»", 2, 3) }),
+            ("question", { $0.asking = (1, "Supprimer"); $0.countdown = (L("Je supprime « %@ » ?", "Rapport.pdf"), 52, 60) }),
+            ("question longue", { $0.asking = (2, "Voulez-vous vraiment supprimer ces 3 él…"); $0.countdown = (L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…"), 52, 60) }),
+            ("question sans espace", { $0.asking = (3, "Supprimer_definitivement_les_fichiers_c…"); $0.countdown = (L("Je paie « %@ » ?", "facture_du_mois_de_novembre_2026_versio…"), 52, 60) }),
+            ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("J'appuie sur %@ pour supprimer ?", "⌘⌫"), 8, 60) }),
             ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
             ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
             ("sans voix", { $0.dropChoices(); $0.micOn = false; $0.says(L("La voix ne passe pas sur ce réseau.") + " " + L("En attendant, écris-moi ta demande.")) }),
@@ -369,6 +375,9 @@ enum SelfTest {
                 check("Texte « \(name) »\(suffix) : loin du bord", near == 0, "\(near) points trop près")
             }
         }
+        // The question is there whole, on both sides: as many words as it was given.
+        let whole = Words.height(Words.tied(L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…") + " — Voulez-vous vraiment supprimer ces 3 él…"))
+        check("La plus longue question tient dans la capsule, sans défiler", whole < Words.limit, "\(Int(whole)) points")
         DispatchQueue.main.sync { let a = Activity.shared; a.failed = false; a.phase = .live; a.dropChoices(); a.begin(); a.phase = .live }
     }
 
@@ -1309,6 +1318,145 @@ enum SelfTest {
         closed.close()
         check("Une demande écartée ne part pas", !closed.wait(until: Date().addingTimeInterval(1)), "refusée")
         report["routing"] = ["cases": cases.count, "fast": fast]
+        consentTrial()
+    }
+
+    /// What waits for a yes, what counts as one, and what has to be the same after it.
+    private static func consentTrial() {
+        line("")
+        line("Un oui avant de payer ou de supprimer")
+        let deletion = "Je supprime « Rapport.pdf » ?"
+        for (code, list) in [
+            ("fr", ["Oui", "Oui !", "Ouais", "OK", "D'accord", "Vas-y", "Oui, vas-y", "Go", "Je confirme", "Bien sûr", "Fais-le", "Supprime-le", "Oui, supprime Rapport.pdf",
+                    "Oui, supprime le fichier", "Oui, s'il te plaît", "Oui merci", "Allez-y", "Tu peux y aller", "Tu peux", "Je veux bien", "Oui, c'est bon", "Oui, c'est ça", "Euh oui"]),
+            ("en", ["Yes", "Yep", "Sure", "Of course", "Go ahead", "Yes, do it", "Yes please", "Please do", "Yes, I'm sure", "Delete it", "Yes, delete the file", "You can", "Confirm"]),
+            ("es", ["Sí", "Vale", "Claro que sí", "Adelante", "Sí, bórralo", "Hazlo", "De acuerdo", "Sí, por favor", "Puedes"]),
+            ("de", ["Ja", "Ja, bitte", "Klar", "Mach das", "Gerne", "Mach ruhig", "Lösch es", "Ja, die Datei", "Natürlich", "Einverstanden"])] {
+            let missed = list.filter { !FastPath.isYes($0, to: deletion, language: code) }
+            check("Un oui est un oui (\(code))", missed.isEmpty, missed.isEmpty ? "\(list.count) façons" : missed.joined(separator: " | "))
+        }
+        let not = ["", "Merci", "Super", "Top", "Parfait", "Gracias", "C'est bon", "Continue", "Pourquoi pas", "Euh", "Oui ?", "OK ?", "Oui mais pas celui-là", "Non", "Non oui", "Oui non",
+                   "Supprime", "Supprime Rapport.pdf", "Rapport.pdf", "Oui, supprime aussi le dossier de Paul", "Oui et envoie-le à Paul", "Attends, oui", "Ouvre Notes", "Si", "Si tu veux",
+                   "Yes but wait", "Don't", "Ja, aber nicht jetzt"].filter { FastPath.isYes($0, to: deletion, language: "fr") }
+        check("Rien d'autre n'est un oui", not.isEmpty, not.joined(separator: " | "))
+        check("Une phrase qui contient un oui se reconnaît", ["Je clique sur « OK » ?", "Je supprime « OK.txt » ?", "Are you sure?"].allSatisfy { FastPath.holdsYes($0, language: "fr") }
+              && ![deletion, "Je clique sur « Oklahoma » ?", "Je paie « 45 € » ?", ""].contains { FastPath.holdsYes($0, language: "fr") }, "")
+        check("« Oui et envoie-le à Paul » laisse la question", FastPath.opensWithYes("Oui et envoie-le à Paul", language: "fr") && !FastPath.opensWithYes("Ouvre Notes", language: "fr"), "")
+        let stops = ["Arrête l'agent", "Stoppe mon agent", "Stop my agent", "Para el agente", "Stopp den Agenten", "Stop", "Arrête", "Non, stop"].filter { !FastPath.stopsAgent($0) }
+        let spared = ["Agent", "Annule", "Annuler", "Cancel", "Abbrechen", "Non, annule", "Non", "Arrête l'agent et ouvre Notes", "Demande à l'agent d'arrêter la musique"].filter(FastPath.stopsAgent)
+        check("« Stop » arrête aussi l'agent, « annule » non", stops.isEmpty && spared.isEmpty, (stops + spared).joined(separator: " | "))
+
+        // The rails' list comes from the plugin; here, the words that wait.
+        Settings.shared.applyGuard(["confirm_words": ["envoyer", "send", "senden", "publier"] + Consent.payWords + Consent.deleteWords + Consent.amountWords + Consent.formWords])
+        let guardian = SafetyGuard()
+        typealias Named = Consent.Named
+        func front(_ window: [Named], _ title: String = "") -> Front {
+            let roles = ["texte": "AXStaticText", "bouton": "AXButton", "ligne": "AXRow", "champ": "AXTextField"]
+            return Front(app: 1, title: title, controls: window.enumerated().map { ScreenControl(id: $0, role: roles[$1.kind] ?? "AXImage", label: $1.name, frame: CGRect(x: 0, y: $0 * 40, width: 80, height: 20)) })
+        }
+        func needs(_ label: String?, _ kind: String = "bouton", _ window: [Named] = [], title: String = "", waits: Bool? = nil, intent: String = "none", keys: String = "", web: Bool = false) -> String {
+            Consent.needs(label.map { [(kind, $0)] } ?? [], waits: waits ?? (label.flatMap(guardian.confirmWord) != nil), intent: intent, keys: keys, front: { front(window, title) }, web: web)
+        }
+        func all(_ name: String, _ cases: [(String, String, String)]) {
+            let wrong = cases.filter { $0.1 != $0.2 }
+            check(name, wrong.isEmpty, wrong.isEmpty ? "\(cases.count) cas" : wrong.map { "\($0.0) : « \($0.1) » au lieu de « \($0.2) »" }.joined(separator: " | "))
+        }
+        all("Un paiement ou une suppression demande un oui", [
+            "Supprimer", "Supprimer…", "Delete", "Effacer tout", "Mettre à la corbeille", "Move to Trash", "Eliminar", "Mover a la papelera", "Löschen", "In den Papierkorb",
+            "Mettre à la poubelle", "Move to Bin", "In den Mülleimer", "Tirar a la basura", "Supprimer le moyen de paiement"].map { ($0, needs($0), "delete") }
+            + ["Payer", "Pay now", "Acheter", "Place order", "Pagar ahora", "Realizar pedido", "Jetzt zahlen", "Zahlungspflichtig bestellen", "Zur Kasse gehen", "Virement"].map { ($0, needs($0), "pay") })
+        all("Un envoi ou un formulaire garde ses trois secondes", ["Envoyer", "Send", "Senden", "Publier", "Confirmer", "Valider", "Submit", "Transférer", "Régler la facture"].map { ($0, needs($0), "") })
+        all("Ce que le modèle annonce compte aussi", [("OK", needs("OK", waits: true, intent: "delete"), "delete"), ("rien", needs(nil, waits: true, intent: "pay"), "pay"),
+            ("envoi", needs("OK", waits: true, intent: "send"), ""), ("Supprimer annoncé paiement", needs("Supprimer", intent: "pay"), "delete")])
+        all("Le dernier bouton d'un formulaire, à côté d'un montant à payer", [
+            ("45 dans le bouton", needs("Valider 45,00 €"), "pay"), ("$12.50", needs("Confirm $12.50"), "pay"), ("30 EUR", needs("Transferir 30 EUR"), "pay"),
+            ("Régler", needs("Régler", "bouton", [("texte", "Total : 45 €")]), "pay"), ("Montant", needs("Confirmer", "bouton", [("texte", "Montant"), ("texte", "1 234,56 €")]), "pay"),
+            ("Gesamt", needs("Bestätigen", "bouton", [("texte", "Gesamt"), ("texte", "9,90 €")]), "pay"), ("sans total", needs("Valider", "bouton", [("texte", "45 €")]), ""),
+            ("sans montant", needs("Valider", "bouton", [("texte", "Total : 45")]), ""), ("Envoyer", needs("Envoyer", "bouton", [("texte", "Total : 45 €")]), "")])
+        all("Un nom qui en parle seulement n'en est pas un", [
+            ("menu", needs("Supprimer", "menu"), "delete"), ("image", needs("Corbeille", "image"), "delete"), ("icône sans nom", needs("Corbeille", ""), "delete"),
+            ("lien qui supprime", needs("Supprimer le fichier", "lien"), "delete"), ("lien Pay now", needs("Pay now", "lien"), "pay"), ("ligne d'un menu", needs("Supprimer", "ligne"), "delete"),
+            ("lien Corbeille", needs("Corbeille", "lien"), ""), ("mode d'emploi", needs("Comment supprimer un compte", "lien"), ""), ("Payment methods", needs("Payment methods", "lien"), ""),
+            ("mail", needs("Paiement reçu de Paul", "ligne"), ""), ("dossier", needs("Corbeille", "ligne"), ""), ("champ", needs("Supprimer", "champ"), ""), ("onglet", needs("Paiement", "onglet"), "")])
+        let cancel: Named = ("bouton", "Annuler")
+        let dialogs: [(String, [Named], String, String)] = [
+            ("Supprimer le fichier", [cancel], "OK", "delete"), ("Supprimer le fichier", [("bouton", "Non")], "Oui", "delete"),
+            ("", [("texte", "Voulez-vous vraiment supprimer ces 3 éléments ?")], "Continuer", "delete"), ("", [("texte", "Are you sure you want to delete this?")], "Continue", "delete"),
+            ("", [("texte", "¿Seguro que quieres eliminar este archivo?")], "Aceptar", "delete"), ("", [("texte", "Möchten Sie die Datei wirklich löschen?")], "Weiter", "delete"),
+            ("", [("texte", "Vous allez payer 45 €"), cancel], "Continuer", "pay"), ("Mise en page", [cancel, ("bouton", "Supprimer les espaces")], "OK", ""),
+            ("", [("texte", "Le fichier a été supprimé.")], "OK", ""), ("", [("texte", "Voulez-vous vraiment quitter ?"), cancel], "OK", ""), ("Supprimer le fichier", [cancel], "Annuler", "")]
+        all("Le texte d'une boîte de dialogue dit ce que fait son OK", dialogs.map { title, window, label, kind in
+            ("\(title) \(window.first!.name) \(label)", needs(label, "bouton", window + [("bouton", label)], title: title), kind) })
+        all("Entrée presse ce bouton-là", dialogs.filter { $0.2 != "Annuler" }.map { title, window, label, kind in
+            ("\(title) \(window.first!.name)", needs(nil, "", window + [("bouton", label)], title: title, waits: false, keys: "return"), kind) })
+        all("Les raccourcis qui suppriment", ["cmd+delete", "cmd+backspace", "shift+delete", "ctrl+d", "alt+ctrl+delete"].map { ($0, needs(nil, waits: true, keys: $0), "delete") }
+            + ["cmd+return", "ctrl+return", "alt+s", "cmd+shift+d"].map { ($0, needs(nil, waits: true, keys: $0), "") } + [("dans un navigateur", needs(nil, waits: true, keys: "ctrl+d", web: true), "")])
+
+        // The question itself.
+        func question(_ under: [Named], _ window: [Named] = [], called: String = "", keys: String = "", typed: String = "", about: String = "", kind: String = "delete") -> String {
+            let (text, control) = Consent.question(kind, under: under, called: called, keys: keys, typed: typed, about: about, front: front(window + under))
+            return text + (control.isEmpty ? "" : " — " + control)
+        }
+        all("La question nomme la chose", [
+            ("ce que dit le modèle", question([("bouton", "Supprimer")], about: "Rapport.pdf"), L("Je supprime « %@ » ?", "Rapport.pdf") + " — Supprimer"),
+            ("rien de dit", question([("bouton", "Supprimer")]), L("Je clique sur « %@ » ?", "Supprimer")),
+            ("le bouton d'abord", question([("bouton", "Supprimer Devis.pdf")], about: "Rapport.pdf"), L("Je clique sur « %@ » ?", "Supprimer Devis.pdf")),
+            ("une ligne", question([("ligne", "Rapport.pdf")]), L("Je supprime « %@ » ?", "Rapport.pdf")), ("une icône", question([], called: "Corbeille"), L("Je clique sur « %@ » ?", "Corbeille")),
+            ("un montant", question([("bouton", "Payer 45 €")], kind: "pay"), L("Je clique sur « %@ » ?", "Payer 45 €")),
+            ("montant affiché", question([("bouton", "Payer")], [("texte", "Total : 45,00 €")], about: "billet, 45 €", kind: "pay"), L("Je paie « %@ » ?", "billet, 45 €") + " — Payer"),
+            ("montant absent de l'écran", question([("bouton", "Payer")], [("texte", "Total : 450 €")], about: "billet, 45 €", kind: "pay"), L("Je lance le paiement ?") + " — Payer"),
+            ("un raccourci", question([], keys: "⌘⌫"), L("J'appuie sur %@ pour supprimer ?", "⌘⌫")), ("un raccourci nommé", question([], keys: "⌘⌫", about: "Rapport.pdf"), L("Je supprime « %@ » ?", "Rapport.pdf") + " — ⌘⌫"),
+            ("une boîte", question([("bouton", "OK")], [("texte", "Voulez-vous vraiment supprimer ces 3 éléments ?")]), L("Je clique sur « %@ » ?", "OK") + " — Voulez-vous vraiment supprimer ces 3 él…"),
+            ("un texte à payer", question([], typed: "45", kind: "pay"), L("Je lance le paiement ?") + " — 45"),
+            ("un nom trop long", question([("bouton", "Supprimer")], about: "un nom de fichier vraiment beaucoup trop long.pdf"), L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…") + " — Supprimer")])
+
+        // After the yes.
+        func spot(_ id: Int, _ role: String, _ label: String, _ x: Int, _ y: Int, _ w: Int = 30) -> ScreenControl { ScreenControl(id: id, role: role, label: label, frame: CGRect(x: x, y: y, width: w, height: 30)) }
+        let bin = spot(1, "AXButton", "Supprimer", 900, 10), report = spot(2, "AXStaticText", "Rapport.pdf", 10, 60, 400), quote = spot(3, "AXStaticText", "Devis.pdf", 10, 100, 400)
+        let rows = Front(app: 1, title: "Documents", controls: [bin, report, quote])
+        func still(_ target: ScreenControl?, _ before: Front, touched: Bool = false, _ change: (inout Front) -> Void) -> Bool {
+            var now = before; change(&now)
+            return Consent.same(target, before: before, now: now, touched: touched).yes
+        }
+        check("Après le oui, le même bouton est retrouvé, même renuméroté", still(bin, rows) { $0.controls = [spot(4, "AXButton", "Supprimer", 902, 11), report, quote] }, "")
+        let line1 = spot(4, "AXButton", "Supprimer", 900, 60), line2 = spot(5, "AXButton", "Supprimer", 900, 100)
+        let lines = Front(app: 1, title: "Documents", controls: [report, line1, quote, line2])
+        var over = lines; over.under = [("bouton", "Supprimer"), ("ligne", "Rapport.pdf")]
+        let changes: [(String, Bool)] = [
+            ("une autre ligne dessous", still(line1, lines) { $0.controls = [spot(6, "AXStaticText", "Devis.pdf", 10, 60, 400), line1, spot(7, "AXStaticText", "Rapport.pdf", 10, 100, 400), line2] }),
+            ("autre chose sous le point", still(nil, over) { $0.under = [("bouton", "Supprimer"), ("ligne", "Devis.pdf")] }),
+            ("disparu", still(bin, rows) { $0.controls.removeFirst() }), ("ailleurs", still(bin, rows) { $0.controls[0] = spot(1, "AXButton", "Supprimer", 500, 10) }),
+            ("un de plus", still(bin, rows) { $0.controls.append(spot(9, "AXButton", "Supprimer", 950, 10)) }), ("autre dossier", still(bin, rows) { $0.title = "Photos" }),
+            ("autre app", still(bin, rows) { $0.app = 2 }), ("un nom qui ne dit rien, une fenêtre changée", still(bin, rows) { $0.controls.removeLast() }),
+            ("un clic ailleurs entre-temps", still(bin, rows, touched: true) { _ in }), ("un raccourci, autre dossier", still(nil, rows) { $0.title = "Photos" })]
+        let wrong = changes.filter(\.1).map(\.0)
+        check("Après le oui, rien n'est fait si l'écran a changé", wrong.isEmpty, wrong.joined(separator: " | "))
+        let named = spot(1, "AXButton", "Supprimer Rapport.pdf", 900, 10)
+        check("Un bouton qui nomme la chose supporte le reste", still(named, Front(app: 1, controls: [named, quote]), touched: true) { $0.controls.removeLast() }, "")
+        let ticking = Front(app: 1, title: "(3) Documents", controls: rows.controls + [spot(8, "AXStaticText", "14:05", 0, 480), spot(9, "AXStaticText", "45 %", 60, 480)])
+        check("Une horloge ou un compteur n'est pas un autre écran", still(bin, ticking) { $0.title = "(4) Documents"; $0.controls[3] = spot(8, "AXStaticText", "14:06", 0, 480); $0.controls[4] = spot(9, "AXStaticText", "46 %", 60, 480) }, "")
+
+        // The guard: refused before anything is asked, asked for what is declared in the user's own words.
+        func verdict(_ tool: String, _ args: [String: Any], _ target: ScreenControl? = nil) -> String {
+            switch guardian.check(tool: tool, args: args, at: nil, target: target, front: { rows }) {
+            case .allow: return "va"
+            case .block: return "refusé"
+            case .confirm: return "3 s"
+            case .ask(let text, let control): return text + (control.isEmpty ? "" : " — " + control)
+            }
+        }
+        all("Le garde-fou demande, attend ou refuse", [
+            ("Supprimer", verdict("click", ["label": "Supprimer", "about": "Rapport.pdf"], bin), L("Je supprime « %@ » ?", "Rapport.pdf") + " — Supprimer"),
+            ("clic droit, qui ouvre un menu", verdict("click", ["label": "Supprimer", "button": "right"], bin), "3 s"), ("Envoyer", verdict("click", ["label": "Envoyer"]), "3 s"),
+            ("carte bancaire dans un champ Payer", verdict("type_text", ["label": "Payer", "text": "4111 1111 1111 1111", "submit": true]), "refusé"),
+            ("banque dans un champ Envoyer", verdict("type_text", ["label": "Envoyer", "text": "https://www.paypal.com/"]), "refusé"),
+            ("payer, tapé", verdict("type_text", ["label": "Montant", "text": "45", "submit": true, "intent": "pay"]), L("Je lance le paiement ?") + " — 45"),
+            ("löschen", verdict("click", ["label": "X", "intent": "löschen"]), L("Je clique sur « %@ » ?", "X")), ("enviar", verdict("click", ["label": "X", "intent": "enviar"]), "3 s"),
+            ("comprar", verdict("click", ["label": "X", "intent": "comprar"]), L("Je lance le paiement ?") + " — X"), ("none", verdict("click", ["label": "X", "intent": "none"]), "va"),
+            ("à valider", verdict("click", ["label": "Devis à valider"]), "va"), ("ich bin", verdict("click", ["label": "Ich bin dabei"]), "va")])
+        check("Un bouton sans nom d'une barre d'outils attend, pas un point d'une page",
+              Consent.namelessButton(["AXButton", "AXGroup", "AXToolbar", "AXWindow"]) && Consent.namelessButton(["AXImage", "AXSheet"]) && !Consent.namelessButton(["AXButton", "AXWebArea", "AXToolbar"])
+              && !Consent.namelessButton(["AXGroup", "AXToolbar"]) && !Consent.namelessButton(["AXButton", "AXGroup", "AXWindow"]), "")
     }
 
     /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,
@@ -1829,6 +1977,289 @@ enum SelfTest {
 
         session.testEnd()
         report["session"] = timings
+        yesTrial(fakeBrain: fakeBrain)
+    }
+
+    /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.
+    private static func yesTrial(fakeBrain: String) {
+        line("")
+        line("Un oui avant de payer ou de supprimer (session simulée)")
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        session.dryRun = true
+        Trace.enabled = false
+        let lock = NSLock()
+        var spoken: [String] = []
+        session.testSpoken = { text, _ in lock.lock(); spoken.append(text); lock.unlock() }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return spoken }
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit { if done() { return true }; usleep(20_000) }
+            return done()
+        }
+        func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
+        func live() -> Bool {
+            guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { return false }
+            session.testTicket(#"{"ok": true, "engine": "gemini", "token": "t", "ws_url": "w", "approvals": "manual"}"#)
+            return true
+        }
+        guard live() else { check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))"); return }
+        let refused = L("Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?")
+        let changed = L("L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?")
+        let look = L("Regarde l'écran : je le fais ?")
+        let pay = "Cherche la commande à payer", bin = "Cherche le rapport à supprimer"
+        var turn = 0, count = 0, from = 0
+        func acted() -> [String] { Array(session.testActions.dropFirst(count)) }
+        func heard() -> [String] { Array(said().dropFirst(from)) }
+        /// Asks for it, and waits for the question: its number, or 0.
+        @discardableResult func ask(_ words: String) -> Int {
+            pause(0.5)
+            turn += 1; count = session.testActions.count; from = said().count
+            session.testHear(words)
+            pause(0.9)
+            session.testDelegate("y\(turn)")
+            return until(3) { session.testAsking != nil } ? session.testAsking?.number ?? 0 : 0
+        }
+        /// The voice reads the question; from a second later, words answer it.
+        func read() { session.testVoice(session.testAsking?.text ?? "rien"); pause(1.2) }
+        func over() { main { session.testEscape() }; _ = until(1) { session.testAsking == nil }; pause(4.6) }
+
+        // 1. It waits, whatever the mouse does, and one yes does it once.
+        var number = ask(pay)
+        let text = session.testAsking?.text ?? "aucune question"
+        session.testTakeover(changed: false)
+        pause(4)
+        let waiting = session.testAsking?.number == number && acted().isEmpty
+        let page = DispatchQueue.main.sync { Activity.shared.snapshot()["countdown"] as? [String: Any] ?? [:] }
+        check("Un paiement attend un oui, pas trois secondes, et bouger la souris ne l'annule pas",
+              number != 0 && waiting && text == L("Je clique sur « %@ » ?", "Payer 45 €"), "« \(text) », \(acted())")
+        check("La voix lit la question, la page Hermes la montre", heard().first == text && page["ask"] as? Int == number && page["text"] as? String == text, "\(heard()), \(page)")
+        read()
+        session.testHear("Oui, vas-y")
+        session.testDelegate("y1b")
+        let went = until(2) { !acted().isEmpty }
+        pause(3)
+        check("« Oui, vas-y » le fait, une fois", went && acted() == ["click «Payer 45 €»"] && heard().filter { $0.hasPrefix("Fait") }.count == 1, "\(acted()), \(heard())")
+        pause(4.6)
+
+        ask(pay); read()
+        session.testHear("Oui")
+        pause(1)
+        session.testHear("Vas-y")
+        session.testDelegate("y-again")
+        pause(3.5)
+        check("« Oui… vas-y » n'est pas une nouvelle demande", acted() == ["click «Payer 45 €»"] && !heard().contains { $0.lowercased().contains("vas-y") }, "\(acted()), \(heard())")
+        pause(4.6)
+
+        // 2. Words from before the question answer nothing.
+        ask(pay)
+        session.testVoice(session.testAsking?.text ?? "")
+        session.testHear("Oui")
+        pause(1.5)
+        let early = session.testAsking != nil && acted().isEmpty
+        session.testHear("Oui")
+        check("Un oui dit avant la question ne compte pas, le suivant oui", early && until(2) { !acted().isEmpty }, "\(acted())")
+        pause(4.6)
+
+        // 3. Silence is a no, said once.
+        session.testAskSeconds = 2
+        ask(pay)
+        pause(4)
+        check("Sans réponse, rien n'est fait, et c'est dit une fois", acted().isEmpty && heard().filter { $0 == refused }.count == 1, "\(acted()), \(heard())")
+        session.testAskSeconds = 60
+        pause(3)
+
+        // 4. A refusal, at once; other words are a request; more than a yes leaves the question.
+        ask(pay); read()
+        session.testHear("Non")
+        check("« Non » l'arrête aussitôt", until(0.5) { session.testAsking == nil } && acted().isEmpty, "\(acted())")
+        pause(4.6)
+        ask(pay); read()
+        session.testHear("Ouvre plutôt Notes")
+        let other = until(3) { !acted().isEmpty }
+        pause(1)
+        check("Une autre demande remplace la question", other && !acted().contains { $0.contains("Payer") } && session.testAsking == nil, "\(acted())")
+        pause(4.6)
+        ask(pay); read()
+        session.testHear("Oui et envoie-le à Paul")
+        pause(1.5)
+        check("« Oui et envoie-le à Paul » n'est ni un oui ni un non", session.testAsking != nil && acted().isEmpty, "\(acted())")
+        // 5. The voice says a yes itself: whose was it?
+        session.testVoice(" Oui, je le fais.")
+        pause(1.6)
+        session.testHear("Oui")
+        pause(1)
+        check("La voix a dit oui elle-même : la question est relue", session.testAsking != nil && acted().isEmpty && heard().last == look, "\(acted()), \(heard())")
+        session.testVoice(look)
+        pause(1.6)
+        session.testHear("Oui")
+        check("Le oui d'après compte", until(2) { !acted().isEmpty }, "\(acted())")
+        pause(4.6)
+
+        // 6. The buttons and the field.
+        number = ask(pay)
+        main { session.testYes(number) }
+        main { session.testYes(number + 1) }
+        pause(0.6)
+        let still = session.testAsking != nil && acted().isEmpty
+        main { session.testYes(number) }
+        check("Le bouton Oui compte pour sa question, pas dans sa première demi-seconde", still && until(2) { !acted().isEmpty }, "\(acted())")
+        pause(4.6)
+        number = ask(pay)
+        main { session.testType("oui") }
+        pause(0.5)
+        let before = session.testAsking != nil && acted().isEmpty
+        main { session.testType("Oui", asked: number) }
+        check("Un oui tapé compte s'il a été commencé après la question", before && until(2) { !acted().isEmpty }, "\(acted())")
+        pause(4.6)
+        ask(pay)
+        main { session.ask("oui") }
+        pause(1.5)
+        check("Une demande venue d'un lien n'est jamais un oui", number != 0 && session.testAsking == nil && !acted().contains { $0.contains("Payer") }, "\(acted())")
+        pause(3)
+        ask(pay)
+        main { session.testNo() }
+        check("Le bouton Non l'arrête", until(0.5) { session.testAsking == nil } && acted().isEmpty, "\(acted())")
+        pause(4.6)
+
+        // 7. After the yes: refused in time, another screen, a click elsewhere, one step for one yes.
+        let button = ScreenControl(id: 1, role: "AXButton", label: "Payer 45 €", frame: CGRect(x: 0, y: 0, width: 80, height: 30))
+        let clean = { session.testFront = Front(app: 1, title: "Documents") }
+        clean(); number = ask(bin)
+        let named = session.testAsking?.text
+        pause(0.6); session.testFront.title = "Photos"
+        main { session.testYes(number) }
+        pause(0.4)
+        session.testHear("Non, attends")
+        pause(2)
+        check("Un refus juste après le oui l'arrête encore", number != 0 && acted().isEmpty && !heard().contains(changed), "\(acted()), \(heard())")
+        check("Une suppression nomme la chose", named == L("Je supprime « %@ » ?", "Rapport.pdf"), named ?? "aucune question")
+        pause(3)
+        clean(); number = ask(bin); pause(0.6); session.testFront.title = "Photos"
+        main { session.testYes(number) }
+        check("L'écran a changé : rien n'est fait, et c'est dit", until(4) { heard().contains(changed) } && acted().isEmpty, "\(acted()), \(heard())")
+        pause(4.6)
+        clean(); number = ask(bin); pause(0.6); session.testTakeover(changed: true); pause(0.3)
+        let kept = session.testAsking != nil
+        main { session.testYes(number) }
+        check("Un clic ailleurs laisse la question ; « Supprimer » tout court ne se fait plus", kept && until(4) { heard().contains(changed) } && acted().isEmpty, "\(acted()), \(heard())")
+        pause(4.6)
+        session.testFront = Front(app: 1, title: "Boutique", controls: [button])
+        number = ask(pay); pause(0.6); session.testTakeover(changed: true); pause(0.3)
+        main { session.testYes(number) }
+        check("« Payer 45 € » dit lui-même ce qu'il fait : il se fait", until(3) { !acted().isEmpty }, "\(acted()), \(heard())")
+        pause(4.6)
+        clean(); number = ask("Cherche deux rapports à supprimer"); pause(0.6)
+        main { session.testYes(number) }
+        let second = until(3) { (session.testAsking?.number ?? number) != number }
+        check("Un oui vaut pour une seule suppression", second && acted() == ["click «Supprimer»"], "\(acted())")
+        over()
+        ask(bin); read()
+        session.testHear("Supprime-le")
+        session.testDelegate("y-late")
+        let once = until(2.5) { !acted().isEmpty }
+        pause(3)
+        check("« Supprime-le » est la réponse, pas une nouvelle demande", once && acted() == ["click «Supprimer»"] && session.testAsking == nil, "\(acted()), \(heard())")
+        pause(4.6)
+
+        // 8. The three seconds of a send: a yes lets them go on, and is no order to press Return.
+        count = session.testActions.count
+        session.testHear("Cherche le mot pour Paul")
+        pause(0.9)
+        session.testDelegate("y-send")
+        _ = until(3) { session.testCounting() }
+        let counted = Date()
+        session.testHear("Confirme")
+        let left = until(6) { !acted().isEmpty }
+        let after = Date().timeIntervalSince(counted)
+        pause(1.5)
+        check("« Confirme » laisse partir l'envoi, sans appuyer sur Entrée", left && after < 3.8 && acted() == ["click «Envoyer»"], String(format: "%.1f s, ", after) + "\(acted())")
+        pause(3)
+
+        // 9. The agent in the background.
+        func agent() -> Bool { DispatchQueue.main.sync { Activity.shared.agent } }
+        func handOver() -> Bool { pause(0.5); from = said().count; turn += 1; session.testHear("Cherche la veille avec l'agent"); pause(0.9); session.testDelegate("y\(turn)"); _ = until(3) { agent() }; pause(3); return agent() }
+        let stopped = "Ton agent est arrêté."
+        let works = handOver()
+        main { session.testNo() }
+        main { session.testEscape() }
+        pause(1)
+        check("« Annuler », ou Échap pour une autre app, laisse l'agent travailler", works && agent() && !heard().contains(stopped), "\(heard())")
+        main { session.testPressStop() }
+        check("Le bouton stop arrête l'agent, pas la séance", until(2) { heard().contains(stopped) } && session.phase == .live && !agent(), "\(heard()), \(session.phase)")
+        pause(4)
+        _ = handOver()
+        count = session.testActions.count
+        session.testHear("Cherche le long rapport")
+        pause(1.2)
+        session.testHear("Arrête l'agent")
+        let ended = until(2.5) { heard().contains(stopped) }
+        _ = until(4) { acted().count > 1 }
+        check("« Arrête l'agent » n'arrête que lui", ended && acted() == ["click «A»", "click «B»"], "\(acted()), \(heard())")
+        pause(4.6)
+        _ = handOver()
+        session.testHear("Stop")
+        check("« Stop » l'arrête aussi", until(2) { heard().contains(stopped) }, "\(heard())")
+        pause(3)
+        main { session.testPressStop() }
+        pause(0.5)
+        check("Plus rien ne tourne : le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
+        // 10. An errand of a Hermes conversation: it says that it waits, and that it did not get its yes.
+        func errand(_ end: @escaping () -> Void) -> (asking: Bool, done: [String: Any]) {
+            var id = ""
+            main { id = session.errand("Cherche le rapport à supprimer")["id"] as? String ?? "" }
+            _ = until(4) { session.testAsking != nil }
+            let asking = DispatchQueue.main.sync { session.errandResult(id) }["asking"] as? Bool == true
+            end()
+            var out: [String: Any] = [:]
+            _ = until(5) { out = DispatchQueue.main.sync { session.errandResult(id) }; return out["done"] as? Bool == true }
+            return (asking, out)
+        }
+        clean(); _ = live(); session.testAskSeconds = 2; count = session.testActions.count
+        let silent = errand {}
+        check("Une tâche confiée par Hermes dit qu'elle attend, puis qu'elle n'a pas eu son oui",
+              silent.asking && silent.done["ended"] as? Bool == true && silent.done["text"] as? String == refused && acted().isEmpty, "\(silent)")
+        session.testAskSeconds = 60
+        let dropped = errand { main { session.testEscape() } }
+        check("Arrêtée par Échap, elle est rendue aussitôt", dropped.asking && dropped.done["done"] as? Bool == true && dropped.done["ended"] as? Bool == true, "\(dropped)")
+
+        // 11. The Gemini voice: it withdraws its call when the user speaks, and only their words count.
+        var sent: [String] = []
+        session.testGemini { message in
+            guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
+            lock.lock(); sent.append(String(decoding: data, as: UTF8.self)); lock.unlock()
+        }
+        func told(_ part: String) -> Bool { lock.lock(); defer { lock.unlock() }; return sent.contains { $0.contains(part) } }
+        let call: [String: Any] = ["id": "g1", "name": "click", "args": ["label": "Payer 45 €", "intent": "payer"]]
+        count = session.testActions.count
+        session.testToolCalls([call])
+        let up = until(3) { session.testAsking != nil }
+        let exact = until(1) { told("Say exactly this, nothing else: \(session.testAsking?.text ?? "?")") }
+        read()
+        pause(1.5)
+        session.testWithdraw(["g1"])
+        session.testGeminiHears("Oui")
+        session.testToolCalls([["id": "g2", "name": "click", "args": ["label": "Payer 45 €"]]])
+        let paid = until(3) { !acted().isEmpty }
+        let outcome = until(4) { told("done, after the user's yes") }
+        pause(1)
+        check("Avec Gemini, la question est lue mot pour mot, et le oui la fait une fois, même si l'appel est retiré",
+              up && exact && paid && outcome && acted() == ["click «Payer 45 €»"] && told("Do not ask for it again") && !told("\"id\":\"g1\""), "\(up) \(exact) \(outcome) \(acted())")
+        lock.lock(); sent = []; lock.unlock()
+        count = session.testActions.count
+        session.testToolCalls([["id": "g3", "name": "click", "args": ["label": "Payer 45 €"]]])
+        _ = until(3) { session.testAsking != nil }
+        main { session.testType("Ouvre plutôt Notes") }
+        check("Avec Gemini, une autre demande tapée remplace la question", until(1) { session.testAsking == nil } && told("Ouvre plutôt Notes") && acted().isEmpty, "\(acted())")
+        pause(1)
+        session.testAskSeconds = 1
+        session.testToolCalls([["id": "g4", "name": "click", "args": ["label": "Payer 45 €"]]])
+        check("Avec Gemini, sans réponse, la phrase est donnée telle quelle", until(5) { told("Say exactly this to the user, then stop: \(refused)") } && acted().isEmpty, "\(acted())")
+        session.testAskSeconds = 60
+        session.testGemini(sent: nil)
+        session.testEnd()
     }
 
     /// `--selftest --find Calculatrice Réglages …`: what open_app would open for each name.

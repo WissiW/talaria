@@ -8,6 +8,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
 - "juin": Hermes's approvals, off at the start, are said to be back on;
+- "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
+- "veille": handed to the Hermes agent, which works until it is told to stop;
 - anything else: one action, then "Fait".
 """
 import json
@@ -36,8 +38,8 @@ def later(seconds, task_id, message):
     threading.Thread(target=go, daemon=True).start()
 
 
-def act(task_id, label, n):
-    return {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "click", "args": {"label": label}}}
+def act(task_id, label, n, **args):
+    return {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "click", "args": {"label": label, **args}}}
 
 
 def start(task):
@@ -73,6 +75,17 @@ def start(task):
                 send(act(task_id, "B", 3))
                 send({"type": "actions_end", "id": task_id})
         threading.Thread(target=trip, daemon=True).start()
+    elif "payer" in text:
+        later(0.4, task_id, act(task_id, "Payer 45 €", 1))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
+    elif "supprimer" in text:
+        later(0.4, task_id, act(task_id, "Supprimer", 1, intent="delete", about="Rapport.pdf"))
+        if "deux" in text:
+            later(0.42, task_id, act(task_id, "Supprimer", 2, intent="delete", about="Devis.pdf"))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
+    elif "veille" in text:
+        later(0.4, task_id, {"type": "tool", "id": task_id, "name": "ask_agent", "about": text, "chars": 0})
+        later(0.5, task_id, {"type": "done", "id": task_id, "text": "Ton agent s'en occupe."})
     elif "le mot" in text:   # a send, which waits for its countdown
         later(0.4, task_id, act(task_id, "Envoyer", 1))
         later(0.45, task_id, {"type": "actions_end", "id": task_id})
@@ -96,6 +109,10 @@ def start(task):
 
 def finish(results):
     task_id = results["id"]
+    ended = next((r["result"]["ended"] for r in results.get("results") or [] if (r.get("result") or {}).get("ended")), "")
+    if ended:   # it needed a yes and did not get it: said as it is
+        send({"type": "done", "id": task_id, "text": ended, "ended": True})
+        return
     states = ",".join("ok" if (r.get("result") or {}).get("ok") else "non" for r in results.get("results") or [])
     note = "oui" if results.get("note") else "non"
     text = plans.get(task_id, "")
@@ -122,5 +139,7 @@ for raw in sys.stdin:
         plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
     elif kind == "note":
         notes.append(str(message.get("text")))
+    elif kind == "stop_agent":
+        send({"type": "announce", "failed": True, "text": "Ton agent est arrêté."})
     elif kind == "quit":
         break

@@ -111,6 +111,33 @@ test('a reaction while it works is not a new request', () => {
   assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0)
 })
 
+test('« oui » right after its own question is the answer, in any language; later, or after a statement, a reaction', () => {
+  const said = (r, words, delegation) => { r.session.onUserText(words); r.session.onDelegation(delegation); r.tick(700) }
+  const tasks = r => r.sent.filter(m => m.type === 'task')
+  for (const [question, yes] of [['Je m’arrête là : la tâche demande trop d’étapes. Tu veux que je continue ?', 'Oui'],
+    ['Do you want me to send it?', 'yes'], ['¿Quieres que siga?', 'Sí'], ['Soll ich weitermachen?', 'Ja']]) {
+    const r = rig()
+    live(r)
+    working(r, 'Range mes factures')
+    r.session.onBrain({ type: 'done', id: 'del-w', text: question })
+    r.tick(5000)
+    said(r, yes, 'del-2')
+    assert.equal(tasks(r).length, 2, question)
+    assert.equal(tasks(r).at(-1).text, yes)
+    assert.deepEqual(r.spoken.map(x => x[0]), [question], 'no « okay » on top')
+  }
+  for (const [answer, wait] of [['Tu veux que je continue ?', 31000], ['C’est rangé.', 5000]]) {
+    const r = rig()
+    live(r)
+    working(r, 'Range mes factures')
+    r.session.onBrain({ type: 'done', id: 'del-w', text: answer })
+    r.tick(wait)
+    said(r, 'Oui', 'del-2')
+    assert.equal(tasks(r).length, 1, answer)
+    assert.deepEqual(r.spoken.at(-1), [L('okay'), 'del-2'])
+  }
+})
+
 test('new words while it works replace the request', () => {
   const r = rig()
   live(r)

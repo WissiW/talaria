@@ -778,8 +778,9 @@ class Brain:
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
-        self._remember(text, "(trop d'étapes)")
-        send({"type": "done", "id": task_id, "text": spoken("too_long")})
+        asked = spoken("too_long")
+        self._remember(text, asked)  # « oui » comes next: it must know to what
+        send({"type": "done", "id": task_id, "text": asked})
 
     @staticmethod
     def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],

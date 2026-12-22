@@ -8,6 +8,7 @@ const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
+const ANSWER_MS = 30000      // « oui » this soon after its own question is the answer, not small talk (as on the Mac)
 const MAX_ITEMS = 400
 // The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
 // the reading time of the Mac app (closeTurn).
@@ -45,6 +46,7 @@ class Session {
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
     this.errands = {}        // id → { done, text, steps, failed? }
+    this.lastSaid = { text: '', at: 0 }  // how the last request ended
     this.typedCount = 0
     this.errandCount = 0
     this.countdown = null
@@ -400,7 +402,8 @@ class Session {
     }
     if (!words) { this.voice.speak(L('unheard'), delegation); return }
     if (isStop(words)) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
-    if (isAcknowledgement(words)) { this.voice.speak(L('okay'), delegation); return }
+    const asked = !this.choices.length && isQuestion(this.lastSaid.text) && this.clock() - this.lastSaid.at < ANSWER_MS
+    if (isAcknowledgement(words) && !asked) { this.voice.speak(L('okay'), delegation); return }
     if (this.active) this.cancelTask(this.active)
     this.voiceFor[delegation] = delegation
     this.sendTask(delegation, words)
@@ -502,6 +505,7 @@ class Session {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
     if (choices.length) { this.choices = choices; this.question = clean(text) }
+    this.lastSaid = { text, at: this.clock() }
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)

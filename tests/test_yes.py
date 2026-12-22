@@ -439,3 +439,71 @@ def test_the_model_can_name_what_it_deletes_or_pays():
     assert "`about`" in live.SYSTEM_INSTRUCTION
     step = {"tool": "press_keys", "intent": "delete", "about": "Rapport.pdf", "args": {"keys": "cmd+delete"}}
     assert brain._step(step, {"press_keys"})[1] == {"keys": "cmd+delete", "intent": "delete", "about": "Rapport.pdf"}
+
+
+# ── Losses that wait for nothing ─────────────────────────────────────────────
+
+BUTTON = (10, 60, 200, 30)
+
+
+@pytest.mark.parametrize("label", ["Ne pas enregistrer", "Don’t Save", "Nicht speichern", "Nicht sichern", "No guardar",
+                                   "Tous les utilisateurs disposant du lien", "Anyone with the link", "Cualquier persona con el enlace",
+                                   "Cualquier usuario que tenga el enlace", "Jeder, der über den Link verfügt", "Alle mit dem Link"])
+def test_work_lost_or_opened_to_whoever_has_the_link_waits_three_seconds(label):
+    desk = Desk([(1, "Button", label, BUTTON)], app="Writer", title="Lettre")
+    assert desk.run(("click", {"element": 1, "label": label}))[0]["ok"] and len(desk.counts) == 1 and not desk.questions
+
+
+@pytest.mark.parametrize("label", ["Enregistrer", "Partager", "Copier le lien", "Save", "Restreint", "Fermer"])
+def test_the_buttons_beside_them_wait_for_nothing(label):
+    desk = Desk([(1, "Button", label, BUTTON)], app="Writer", title="Lettre")
+    assert desk.run(("click", {"element": 1, "label": label}))[0]["ok"] and not desk.counts + desk.questions
+
+
+LINE = (1, "ListItem", "Rapport.pdf", BUTTON)
+
+
+@pytest.mark.parametrize("app, title", [("explorer.exe", "Documents"), ("Explorateur de fichiers", "Documents"), ("org.gnome.Nautilus", "Documents"), ("Files", "Documents"),
+                                        ("Outlook", "Boîte de réception - Outlook"), ("thunderbird.exe", "Courrier entrant"), ("Photos", "Photos"),
+                                        ("chrome", "Mon Drive - Google Drive - Google Chrome"), ("msedge", "Courrier - Marie - Outlook - Personnel - Microsoft\u200b Edge")])
+def test_the_delete_key_on_a_file_a_mail_or_a_photo_waits_for_a_yes(app, title):
+    for before in ([], [("click", {"element": 1, "label": "Rapport.pdf"})]):
+        desk = Desk([LINE], app=app, title=title)
+        desk.run(*before, ("press_keys", {"keys": "delete", "about": "Rapport.pdf"}))
+        assert [q["text"] for q in desk.questions] == ["Je supprime « Rapport.pdf » ?"] and not [c for c in desk.calls if c["action"] == "key"]
+
+
+@pytest.mark.parametrize("app, title, controls, steps", [
+    ("olk.exe", "Nouveau message - Outlook", [(1, "Edit", "Corps du message", BUTTON)], []),
+    ("thunderbird.exe", "Rédaction : (sans objet)", [(1, "Edit", "Corps", BUTTON)], []),
+    ("explorer.exe", "Documents", [LINE], [("press_keys", {"keys": "f2"}), ("press_keys", {"keys": "ctrl+a"})]),
+    ("Outlook", "Boîte de réception - Outlook", [LINE, (2, "Edit", "Rechercher", BUTTON)], [("click", {"element": 2, "label": "Rechercher"})]),
+    ("Outlook", "Boîte de réception - Outlook", [LINE, (2, "Edit", "Réponse", BUTTON)], [("type_text", {"element": 2, "label": "Réponse", "text": "Bonjour"})]),
+    ("Excel", "Budget.xlsx - Excel", [LINE], []), ("Writer", "Lettre", [LINE], []), ("chrome", "Agenda - Google Chrome", [LINE], []),
+])
+def test_the_delete_key_in_a_text_or_a_cell_waits_for_nothing(app, title, controls, steps):
+    desk = Desk(controls, app=app, title=title)
+    assert desk.run(*steps, ("press_keys", {"keys": "delete"}))[-1]["ok"] and not desk.questions + desk.counts
+
+
+SHOP = [(1, "Edit", "Votre message au vendeur", BUTTON), (2, "Button", "Acheter 120,00 €", (10, 140, 200, 30)), (3, "Edit", "Quantité", (10, 200, 200, 30)),
+        (4, "Edit", "Rechercher un article", (10, 240, 200, 30))]
+
+
+@pytest.mark.parametrize("controls", [SHOP, [*SHOP[:1], (2, "Button", "Payer", BUTTON), *SHOP[2:], (5, "Text", "Total : 45,00 €", BUTTON)]])
+def test_on_a_page_that_pays_return_is_not_pressed_and_the_model_is_told_to_click(controls):
+    for steps in ([("type_text", {"element": 1, "label": "Votre message au vendeur", "text": "Bonjour", "submit": True})],
+                  [("type_text", {"element": 3, "label": "Quantité", "text": "2"}), ("press_keys", {"keys": "return"})]):
+        desk = Desk(controls, app="chrome", title="Vélo - Petites annonces - Google Chrome")
+        out = desk.run(*steps)[-1]
+        assert out["ok"] is False and "click the button" in out["error"] and not desk.questions + desk.counts
+        assert [c["action"] for c in desk.calls if c["action"] in ("type", "key")] == ["type"]
+    assert Desk(controls, app="chrome", title="Vélo - Google Chrome").run(("press_keys", {"keys": "shift+return"}))[0]["ok"]   # a new line
+    desk = Desk(controls, app="chrome", title="Vélo - Petites annonces - Google Chrome")
+    assert desk.run(("type_text", {"element": 4, "label": "Rechercher un article", "text": "vélo", "submit": True}))[0]["ok"]
+
+
+def test_a_page_that_only_shows_a_price_or_an_app_takes_its_return():
+    for app, title, button in (("chrome", "Vélo - Google Chrome", "Voir l'offre à 120 €"), ("chrome", "Vélo - Google Chrome", "Acheter"), ("Caisse", "Caisse", "Payer 45 €")):
+        desk = Desk([SHOP[0], (2, "Button", button, BUTTON)], app=app, title=title)
+        assert desk.run(("type_text", {"element": 1, "label": SHOP[0][2], "text": "Bonjour", "submit": True}))[0]["ok"], button

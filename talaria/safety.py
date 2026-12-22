@@ -113,6 +113,10 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
     "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "mülleimer", "veröffentlichen", "posten",
     *FORM_WORDS,
+    # Work lost for good, and a document opened to whoever has its link.
+    "ne pas enregistrer", "don't save", "nicht speichern", "nicht sichern", "no guardar",
+    "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
+    "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
     # Accepting something that binds. "Accept" alone is every cookie banner: never here.
     "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
     "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
@@ -180,6 +184,11 @@ CONFIRM_KEYS: frozenset[str] = frozenset({
     "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
     "ctrl+delete", "alt+ctrl+delete", "shift+delete", "ctrl+d", "alt+s", "ctrl+shift+d",
 })
+
+# Where Delete alone puts away the file, the mail or the photo selected: these apps, and these sites.
+ERASES = (r"^(?:file |windows[ -])?explor|^(?:files?|fichiers|archivos|dateien)$|nautilus|gnome files|^nemo\b|^dolphin|^thunar|^pcmanfm|^caja\b|^finder|outlook|^olk\b|thunderbird"
+          r"|^(?:mail|courrier|correo)\b|^evolution|^geary|^kmail|\bphotos?\b|^shotwell|^digikam|google drive|onedrive|dropbox")
+_ERASES_RE = re.compile(ERASES)
 
 DELETE_KEYS: frozenset[str] = CONFIRM_KEYS - {"cmd+return", "cmd+shift+d", "ctrl+return", "alt+s", "ctrl+shift+d"}
 # In a browser these take a word out of a text, or keep a page.
@@ -571,15 +580,18 @@ def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "
 
 
 def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
-            window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "") -> str:
+            window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "", writing: bool = True) -> str:
     """"pay" or "delete" when the user has to say yes first, "" when it runs or its few seconds are enough.
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
-    ``waits``: it already waits for a countdown."""
+    ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
     names, window, combo = list(names), list(window), canon_keys(keys)
     agrees = combo in ("return", "space") or any(
         kind != "champ" and _plain(label).split(" ")[0] in {_plain(word) for word in ANSWER_WORDS} for kind, label in names)
     if agrees and (asked := dialog_asks(window, title, app)[0]):
         return asked
+    if combo == "delete" and not writing and any(kind in ("ligne", "image") for kind, _ in window) and any(
+            _ERASES_RE.search(_fold(place)) for place in (_page_title(app, title) or [app])[-2:]):
+        return "delete"
     if not waits:
         return ""
     if combo in DELETE_KEYS and not (combo in TEXT_KEYS and on_web(app, title)):
@@ -593,6 +605,16 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
                 _match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS):
             return "pay"
     return intent if intent in ("pay", "delete") else ""
+
+
+def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
+    """The button of the page in front that pays an amount, "" when there is none: Return in a field could be that button."""
+    if not on_web(app, title):
+        return ""
+    window = list(window)
+    texts = [title, *(label for _, label in window)]
+    total = any(amounts(text) for text in texts) and any(_match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS)
+    return next((label for kind, label in window if kind == "bouton" and _does(kind, label, PAY_WORDS) and (total or amounts(label))), "")
 
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))

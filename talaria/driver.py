@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_editor, is_terminal,
-                     names_a_thing, on_web, receives, risky, site_in_front, yes_for)
+                     names_a_thing, on_web, pays_here, receives, risky, site_in_front, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -573,6 +573,7 @@ class Driver:
         self._touched = 0.0          # when the user last touched the computer
         self._acted: list[float] = []   # when Talaria did, in this request: the system may count it as a touch
         self._field = ""             # the last thing clicked: where the next text goes
+        self._writing = False        # the keys go in a text
         self._lines: dict[str, list[tuple[str, str]]] = {}   # per app that runs what is typed: the line under way, whose words
         self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
         self._ran: set[str] = set()  # the lines that went through: a terminal still shows them
@@ -967,7 +968,7 @@ class Driver:
         waits = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
         keys = str(cu.get("keys") or "")
         needs = yes_for(self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(),
-                        title=self.screen.title, app=self.screen.app)
+                        title=self.screen.title, app=self.screen.app, writing=self._writing)
         if not needs and (not waits or self._asked):
             return None
         if cancelled():  # stopped just before: nothing to announce
@@ -988,7 +989,7 @@ class Driver:
         """`idle`: seconds since the computer was last touched, as the companion reads it. `errand`: a request begins."""
         now = self.clock()
         if errand is not None:
-            self.errand, self._acted = errand, []
+            self.errand, self._acted, self._field, self._writing = errand, [], "", False
             self._touched = now if not isinstance(idle, (int, float)) else now - idle
         elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
             self._touched = max(self._touched, now - idle)
@@ -1115,6 +1116,13 @@ class Driver:
             return _say("ask_pay_any"), dialog or name
         return _say("ask_keys" if keys else "ask_click", name=name or "?"), dialog
 
+    def _not_there(self) -> Optional[dict[str, Any]]:
+        """On a page with a button that pays an amount, Return could be that button."""
+        if self.approvals == "off" or not (button := pays_here(self._window(), self.screen.title, self.screen.app)):
+            return None
+        return {"ok": False, "error": f"Return was not pressed: on this page it could be “{_short(button)}”, which pays. Nothing was sent; what was typed is there. "
+                                      "Look at the page and click the button you mean."}
+
     def _runs(self, control: Optional[Control] = None) -> str:
         """What a line that ends does in the app that has the keyboard: "terminal", it runs; "editor", it may; else ""."""
         app, title = self.screen.app, self.screen.title
@@ -1210,7 +1218,7 @@ class Driver:
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
             out = self.call(cu)
-            self._field = control.label if control else called
+            self._field, self._writing = control.label if control else called, control is not None and kind(control.role) == "champ"
             self.show({"type": "overlay", "name": "cursor_click", "args": {}})
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
@@ -1246,6 +1254,7 @@ class Driver:
                 self._command(where, cancelled)
             elif where and text:
                 self._write(text, _mark(args).get("from", ""), where, cancelled, ends=submit or "\n" in text or "\r" in text)
+            self._writing = True
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             app, title = self.screen.app, self.screen.title
@@ -1263,6 +1272,8 @@ class Driver:
                 enter = {"action": "key", "keys": "return"}
                 # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
                 searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
+                if not searches and (told := self._not_there()):
+                    return {**told, "typed": len(text)}
                 if not searches and (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
                     return refused
                 out = self.call(enter)
@@ -1280,7 +1291,8 @@ class Driver:
                 self._ask(_say("ask_agent"), order, cancelled, long=True)
             return {"ok": True}
         if name in ("press_keys", "open_app", "open_url"):
-            self._field = ""
+            field, self._field = self._field, ""
+            self._writing = self._writing and name == "press_keys"
         if name == "press_keys":
             asked = str(args.get("keys") or "")
             if self.platform != "darwin" and _RUN_BOX_RE.search(asked):
@@ -1291,6 +1303,10 @@ class Driver:
                     or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
             where, ends = self._runs(), ends_line(cu["keys"])
+            if ends and "shift" not in cu["keys"] and not _SEARCH_FIELD_RE.search(fold(field)) and (told := self._not_there()):
+                return told
+            if ends or cu["keys"] in ("f2", "escape"):
+                self._writing = cu["keys"] == "f2"   # renames a file
             if canon_keys(cu["keys"]) in _PASTE_KEYS:
                 self._paste_there(args, cancelled)
             elif _CLIP_KEYS_RE.search(cu["keys"]):

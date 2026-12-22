@@ -12,9 +12,13 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
+                  A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
+    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
+                  with `ask`, a question: silence is a no
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
                   {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
+                  {"type": "yes", "ask"}  (Windows, Linux) the user said yes to the question of that number
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard"} once, at start
@@ -343,6 +347,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
                         "A Hermes tool (web_search…) is called on its own, outside act.")
+    if step.get("about") and "about" not in args:
+        args["about"] = step["about"]
     return tool, _declared(args, step.get("intent")), ""
 
 
@@ -632,6 +638,22 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "Your agent could not finish. Ask me again and I will start it over.",
                      "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
                      "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
+    # The question before a payment or a deletion. No sentence here holds a word that counts as a yes (companion/lib/words.js):
+    # the voice says them while the microphone listens.
+    "ask_delete": {"fr": "Je supprime « {name} » ?", "en": "Shall I delete “{name}”?", "es": "¿Borro «{name}»?", "de": "Soll ich „{name}“ löschen?"},
+    "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
+    "ask_pay_any": {"fr": "Je lance le paiement ?", "en": "Shall I make the payment?", "es": "¿Hago el pago?", "de": "Soll ich die Zahlung auslösen?"},
+    "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
+    "ask_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
+                 "de": "Soll ich zum Löschen {name} drücken?"},
+    "no_yes": {"fr": "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?",
+               "en": "You didn't answer, so I left it alone. Do you still want it?",
+               "es": "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?",
+               "de": "Du hast nicht geantwortet, also habe ich nichts gemacht. Willst du es noch?"},
+    "moved": {"fr": "L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?",
+              "en": "The screen changed in the meantime, so I did nothing. Shall I try again?",
+              "es": "La pantalla ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
+              "de": "Der Bildschirm hat sich inzwischen geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -862,6 +884,10 @@ class Brain:
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
             results.update(invalid)
+            if (ended := next((r["ended"] for r in results.values() if isinstance(r, dict) and r.get("ended")), "")):
+                self._remember(text, ended)   # no yes: said once, and not one more step of the model
+                send({"type": "done", "id": task_id, "text": ended})
+                return
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
@@ -1410,6 +1436,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "hold":
                 if driver is not None:
                     driver.hold()
+            elif kind == "yes":
+                if driver is not None and isinstance(message.get("ask"), int):
+                    driver.yes(message["ask"])
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":
@@ -1474,6 +1503,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                       "ok": False, "skipped": True})
         if task_id in cancelled:
             return None
+        if any((r.get("result") or {}).get("ended") for r in results):   # said as it is: nobody looks at the screen
+            return {"results": results}
         if task_id in quick:
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):

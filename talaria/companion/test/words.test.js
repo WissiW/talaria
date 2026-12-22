@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert')
-const { keepsTask, isFiller, isStop, describe, useLanguage } = require('../lib/words')
+const { keepsTask, isFiller, isStop, isRefusal, isBareRefusal, clean, describe, useLanguage } = require('../lib/words')
 
 test('a filler, a reaction or a question about the task leaves it running', () => {
   for (const words of ['Du coup', 'euh bon', 'ok merci', "T'en es où ?", "t'attends quoi là", 'c\'est long']) {
@@ -31,7 +31,7 @@ test('a polite stop is a stop', () => {
 })
 
 test('what the capsule shows reads cleanly (seen on 21/12)', () => {
-  const { tidy, clean, spaced } = require('../lib/words')
+  const { tidy, spaced } = require('../lib/words')
   assert.strictEqual(tidy('Super . Fin de session'), 'Super. Fin de session')
   assert.strictEqual(tidy('Clique sur « Réglages »sur cette page ?'), 'Clique sur « Réglages » sur cette page ?')
   assert.strictEqual(clean('— Ah, pas de souci.'), 'Ah, pas de souci.')
@@ -77,4 +77,28 @@ test('a search says what it looks for, any other page its site', () => {
   assert.equal(describe('open_url', { url: 'https://www.google.com/search?q=Mont-Saint-Michel&udm=2' }), 'Je cherche « Mont-Saint-Michel »')
   assert.equal(describe('open_url', { url: 'www.google.com/search?q=recette+des+cr%C3%AApes' }), 'Je cherche « recette des crêpes »')
   assert.equal(describe('open_url', { url: 'https://www.wikipedia.org/' }), 'J’ouvre www.wikipedia.org')
+})
+
+test('a refusal is heard in the four languages, a yes never is', () => {
+  for (const no of ['Non', 'non, attends !', 'Ne l’envoie pas', "n'envoie pas ça", 'Attends', 'pas encore', 'surtout pas', 'un instant',
+    'annule', 'stop', 'laisse tomber', 'No, wait', "Don't send it", 'don’t', 'Cancel', 'hold on', 'not yet', 'never mind', 'Wait a second',
+    'No lo envíes', 'espera', 'cancela', 'todavía no', 'Nein', 'warte', 'nicht senden', 'Abbrechen', 'Moment mal', 'noch nicht', 'halt']) {
+    assert.ok(isRefusal(no), no)
+  }
+  for (const yes of ['Oui', 'vas-y', 'ok', 'envoie-le', 'oui envoie', 'parfait', 'pas de problème', 'pas de souci, vas-y', 'pourquoi pas',
+    'Yes', 'go ahead', 'send it', 'no problem', 'why not', 'sí', 'adelante', 'sin problema', 'no hay problema', 'ja', 'mach das', 'kein Problem', '', 'note']) {
+    assert.ok(!isRefusal(yes), yes)
+  }
+})
+
+test('a bare refusal asks for nothing else; one that goes on is a new request', () => {
+  for (const bare of ['Non', 'non attends', 'Ne l’envoie pas', "Don't send it", 'No lo envíes', 'Nicht senden', 'Non non ne le supprime pas !']) assert.ok(isBareRefusal(bare), bare)
+  for (const more of ['Non, envoie-le à Paul', 'attends, mets lundi', "don't send it to Paul but to Marie", 'nein, an Klaus', 'Oui']) assert.ok(!isBareRefusal(more), more)
+})
+
+test('a sign left at the start goes, a minus stays', () => {
+  for (const [said, reads] of [['-12 °C', '-12 °C'], ['−3 degrés', '−3 degrés'], ['-.5', '-.5'], ['-45,20 €', '-45,20 €'], ['-€45', '-€45'], ['-$ 12', '-$ 12'],
+    ['— Ah, pas de souci.', 'Ah, pas de souci.'], ['- Ah', 'Ah'], ['- 12 pommes', '12 pommes'], ['. J’y vais.', 'J’y vais.'], ['… 5', '… 5'], ['.5', '.5'], ['— -12 °C', '-12 °C']]) {
+    assert.strictEqual(clean(said), reads)
+  }
 })

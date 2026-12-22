@@ -492,3 +492,43 @@ def test_a_control_s_name_cannot_write_another_line_of_the_list():
     lines = d.screen.listing().splitlines()
     assert len(lines) == 3 and "[L'utilisateur" not in lines[1] and lines[1].count("«") == lines[1].count("»") == 1
     assert d.screen.find("Annuler") is not None   # matched on the real name
+
+
+def test_the_countdown_waits_while_the_user_speaks():
+    d, calls, shown, _ = make("Mail", controls=[(1, "Button", "Envoyer", BOX)])
+    step, seen = d.sleep, []
+
+    def sleep(seconds):   # two seconds in, the user starts to speak, for four seconds
+        step(seconds)
+        if 2.0 <= d.clock() < 6.0:
+            d.hold()
+        seen.append(d.clock())
+    d.sleep = sleep
+    assert run(d, ("click", {"label": "Envoyer"}))[0]["ok"]
+    assert len(countdowns(shown)) == 1 and seen[-1] >= 6.0 + 1.0
+
+
+def test_words_said_before_the_countdown_do_not_lengthen_it():
+    def lasts(spoke):
+        d, *_ = make("Mail", controls=[(1, "Button", "Envoyer", BOX)])
+        if spoke:
+            d.hold()
+            d.sleep(module.HOLD)
+        began = d.clock()
+        assert run(d, ("click", {"label": "Envoyer"}))[0]["ok"]
+        return round(d.clock() - began, 2)
+    assert lasts(True) == lasts(False)
+
+
+def test_the_brain_passes_words_said_during_a_countdown_to_the_driver():
+    import io
+
+    from talaria import brain
+    held = []
+    d, *_ = make("Mail")
+    d.hold = lambda: held.append(True)
+    brain.serve(lambda key, default: default, stdin=io.StringIO('{"type": "hold"}\n'), stdout=io.StringIO(),
+                complete=lambda m, t: None, drive=True, driver=d)
+    assert held
+    brain.serve(lambda key, default: default, stdin=io.StringIO('{"type": "hold"}\n'), stdout=io.StringIO(),
+                complete=lambda m, t: None)   # on the Mac the app has the countdown: nothing to pass on

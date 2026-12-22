@@ -114,9 +114,11 @@ function tidy (heard) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run. */
+/** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run. The minus of a
+ * number stays ("-12 °C", "-€45"), and the point of ".5". */
 function clean (said) {
-  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^[.,;:—–\-\s]+/u, '')
+  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim()
+    .replace(/^(?:[,;:—–\s]|-(?!\p{Sc}?\s?[.,]?\d)|-(?=\s)|\.(?!\d))+/u, '')
 }
 
 /** "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space. */
@@ -166,6 +168,33 @@ function isQuestion (text) {
 function isStop (words) {
   const { list } = unwrap(words)
   return list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
+}
+
+/** Said while something is about to be sent, paid, deleted or published: any of these stops it (four languages). */
+const REFUSALS = new Set([...STOPS, 'non', 'pas', 'attends', 'attend', 'attendez', 'laisse', 'jamais', 'moment', 'instant', 'seconde',
+  'no', 'not', 'don', 'dont', 'nope', 'cancel', 'wait', 'hold', 'never', 'second',
+  'espera', 'esperate', 'cancela', 'cancelar', 'anula', 'nunca', 'momento', 'segundo', 'todavia',
+  'nein', 'nicht', 'nichts', 'warte', 'warten', 'abbrechen', 'abbruch', 'nie', 'lass', 'sekunde'])
+/** They hold one of those words and mean yes. */
+const NOT_REFUSALS = ['pas de probleme', 'pas de souci', 'pourquoi pas', 'no problem', 'no worries', 'why not', 'no hay problema',
+  'sin problema', 'por que no', 'kein problem', 'warum nicht']
+/** What may stand around a refusal without asking for anything else (« ne l'envoie pas », « don't send it »). */
+const AROUND_REFUSAL = new Set([...STOP_FILLER, 'ne', 'n', 'l', 'le', 'la', 'les', 'un', 'une', 'surtout', 'encore', 'tomber', 'du',
+  'envoie', 'envoies', 'envoyer', 'paie', 'paye', 'payer', 'supprime', 'supprimer', 'efface', 'effacer', 'publie', 'publier', 'fais', 'faire',
+  'it', 'that', 'this', 'a', 'on', 'yet', 'mind', 'do', 'please', 'send', 'pay', 'delete', 'publish', 'post',
+  'lo', 'los', 'las', 'eso', 'esto', 'envies', 'enviar', 'pagues', 'pagar', 'borres', 'borrar', 'publiques', 'publicar', 'hagas', 'por', 'favor',
+  'es', 'das', 'noch', 'mal', 'bitte', 'einen', 'senden', 'sende', 'bezahlen', 'loschen', 'veroffentlichen', 'machen', 'mach'])
+
+/** « Non », « ne l'envoie pas », « don't send it », « warte »: during the countdown, it stops the send at once. */
+function isRefusal (words) {
+  let text = ' ' + fold(words) + ' '
+  for (const yes of NOT_REFUSALS) text = text.replace(' ' + yes + ' ', ' ')
+  return text.split(' ').some(w => REFUSALS.has(w))
+}
+
+/** A refusal and nothing else: no request in it. « Non, envoie-le à Paul » is one. */
+function isBareRefusal (words) {
+  return isRefusal(words) && fold(words).split(' ').every(w => REFUSALS.has(w) || AROUND_REFUSAL.has(w))
 }
 
 /** Verbs that start an order: « ouvre… », « open… », « abre… », « öffne… ». After a polite opener the infinitive
@@ -309,5 +338,5 @@ function asCards (choices) {
   return choices.length <= 3 && choices.every(c => c.title.length <= 30 && c.detail.length <= (choices.length === 3 ? 56 : 80))
 }
 
-module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isImperative, keepsTask, isFiller, WORDS,
+module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, WORDS,
   pickChoice, isNoChoice, cleanChoices, asCards, isQuestion }

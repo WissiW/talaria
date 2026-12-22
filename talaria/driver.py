@@ -32,6 +32,7 @@ CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, n
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
+HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
@@ -485,6 +486,7 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self._held: Optional[float] = None   # when the user last spoke during a countdown
         self._asked = False          # this step has had its countdown: its second half does not wait again
         self._clip = threading.Lock()
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
@@ -720,6 +722,10 @@ class Driver:
                 break
         return out
 
+    def hold(self) -> None:
+        """The user is speaking: a countdown that runs waits for their words, which may correct what leaves."""
+        self._held = self.clock()
+
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
                called: str = "", policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         """Refuses, or waits for the countdown. `called`: the control's name in the model's words, for one with no
@@ -735,11 +741,15 @@ class Driver:
                 raise Stopped()
             self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
-            end = self.clock() + COUNTDOWN
-            while self.clock() < end:
+            left, before = COUNTDOWN, self.clock()
+            while left > 0:
                 if cancelled():
                     raise Stopped()
                 self.sleep(0.1)
+                now = self.clock()
+                if self._held is None or now - self._held >= HOLD:
+                    left -= now - before
+                before = now
         return None
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:

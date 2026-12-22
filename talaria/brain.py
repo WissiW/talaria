@@ -14,6 +14,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
+                  {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard"} once, at start
@@ -1407,6 +1408,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "more":
                 more_id = str(message.get("id") or "")
                 brain.more[more_id] = f"{brain.more.get(more_id, '')} {str(message.get('text') or '')[:500]}".strip()
+            elif kind == "hold":
+                if driver is not None:
+                    driver.hold()
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":

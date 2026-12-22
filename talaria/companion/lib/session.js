@@ -3,10 +3,12 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
+const HOLD_MS = 1500         // a countdown waits this long after the user's last words (HOLD in driver.py)
+const REFUSED_MS = 6000      // the voice hands over a refusal this soon after it stopped a send
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
 const ANSWER_MS = 30000      // « oui » this soon after its own question is the answer, not small talk (as on the Mac)
 const MAX_ITEMS = 400
@@ -48,6 +50,7 @@ class Session {
     this.utterance = ''
     this.waiting = ''        // typed while connecting: sent once live
     this.lastWords = 0
+    this.refusedAt = -Infinity
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
     this.errands = {}        // id → { done, text, steps, failed? }
@@ -360,6 +363,11 @@ class Session {
     const item = this.last('you', this.turn)
     if (item) item.text = tidy(this.utterance)
     if (isStop(this.utterance) && this.active) this.cancelCurrent({ said: true })  // the words stay, for the voice to answer them
+    else if (this.active && this.countdown) {  // about to send: a refusal stops it, other words hold it until they are understood
+      this.countdown.said += delta
+      if (isRefusal(this.countdown.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }
+      else if (!isAcknowledgement(this.countdown.said)) this.brain.send({ type: 'hold' })
+    }
     this.changed()
   }
 
@@ -409,7 +417,8 @@ class Session {
       return
     }
     if (!words) { this.voice.speak(L('unheard'), delegation); return }
-    if (isStop(words)) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
+    const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // the send it stopped is all it meant
+    if (isStop(words) || refused) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
     const asked = !this.choices.length && isQuestion(this.lastSaid.text) && this.clock() - this.lastSaid.at < ANSWER_MS
     if (isAcknowledgement(words) && !asked) { this.voice.speak(L('okay'), delegation); return }
     if (this.active) this.cancelTask(this.active)
@@ -605,11 +614,12 @@ class Session {
       case 'countdown': {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
-        this.countdown = { text: String(message.text || ''), left: total, total }
+        this.countdown = { text: String(message.text || ''), left: total, total, said: '' }
         this.mode = 'confirm'
         this.ui.escape(true)
         const tick = () => {
           if (!this.countdown) return
+          if (this.countdown.said && !isAcknowledgement(this.countdown.said) && this.clock() - this.lastWords < HOLD_MS) { this.later(tick, 1000); return }
           this.countdown.left = Math.max(0, this.countdown.left - 1)
           if (this.countdown.left <= 0) { this.countdown = null; if (this.mode === 'confirm') this.mode = 'acting' } else this.later(tick, 1000)
           this.changed()

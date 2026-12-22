@@ -1060,3 +1060,84 @@ test('approvals changed in Hermes while the brain runs: the page shows the mode 
   r.session.onBrain({ type: 'approvals', mode: 'manual' })
   assert.equal(r.session.snapshot().brain.approvals, 'manual')
 })
+
+/** A request about to send something: its three seconds run. */
+function sending (r) {
+  r.session.ask('Envoie le mail à Paul')
+  const id = r.session.active
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Envoyer' })
+  return id
+}
+
+test('any refusal said during the countdown stops the send at once', () => {
+  for (const no of ['Non, attends !', "Ne l'envoie pas", 'Cancel', 'No, wait', "Don't send it", 'Nein', 'Espera']) {
+    const r = rig()
+    live(r)
+    const id = sending(r)
+    r.session.onUserText(no)
+    assert.deepEqual(r.sent.at(-1), { type: 'cancel', id }, no)
+    assert.equal(r.session.snapshot().countdown, undefined, no)
+  }
+})
+
+test('a refusal that comes word by word counts too, and earlier words do not', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Envoie-le à Paul, pas à Marie')
+  const id = sending(r)
+  r.session.onUserText(', merci')
+  assert.equal(r.session.active, id, 'the « pas » came before the countdown')
+  r.session.onUserText(' ne')
+  r.session.onUserText(" l'envoie")
+  r.session.onUserText(' pas')
+  assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
+})
+
+test('a yes during the countdown lets it run; outside a countdown a « non » waits for the whole sentence, as before', () => {
+  const r = rig()
+  live(r)
+  const id = sending(r)
+  r.session.onUserText('Oui, vas-y')
+  assert.equal(r.session.active, id)
+  assert.ok(!r.sent.some(m => m.type === 'cancel'))
+  const s = rig()
+  live(s)
+  s.session.ask('Cherche les factures')
+  s.session.onUserText('Non, plutôt')
+  assert.ok(!s.sent.some(m => m.type === 'cancel'))
+})
+
+test('other words hold the countdown while they are said: the send never beats a correction', () => {
+  const r = rig()
+  live(r)
+  sending(r)
+  r.tick(1000)
+  r.tick(1000)
+  assert.equal(r.session.snapshot().countdown.left, 1)
+  r.session.onUserText("c'est pour Marie")
+  assert.deepEqual(r.sent.at(-1), { type: 'hold' })
+  r.tick(1000)
+  assert.equal(r.session.snapshot().countdown.left, 1)
+  r.tick(3000)
+  assert.equal(r.session.snapshot().countdown, undefined)
+})
+
+test('after a refusal: a bare one gets « okay », one that goes on is a new request', () => {
+  const r = rig()
+  live(r)
+  sending(r)
+  r.session.onUserText("Ne l'envoie pas")
+  r.tick(1000)
+  r.sent.length = 0
+  r.session.onDelegation('d1')
+  assert.ok(!r.sent.some(m => m.type === 'task'))
+  assert.deepEqual(r.spoken.at(-1), [L('okay'), 'd1'])
+  const s = rig()
+  live(s)
+  sending(s)
+  s.session.onUserText('Non, envoie-le à Marie')
+  s.tick(1000)
+  s.session.onDelegation('d2')
+  assert.equal(s.sent.at(-1).type, 'task')
+  assert.match(s.sent.at(-1).text, /Marie/)
+})

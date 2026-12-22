@@ -369,6 +369,7 @@ struct PillView: View {
                     }
                     .padding(6)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 29, style: .continuous))  // words sliding in or out never show beside the glass
                 .modifier(Glass(alert: alert))
                 .background(GeometryReader { box in
                     Color.clear

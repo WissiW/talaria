@@ -131,7 +131,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - No Internet, or no access to GPT-Live with your key: said as such, in your language.
 - Mac: an app older than its plugin says so during the session, and on the Talaria page.
 - Mac: with the Gemini voice, a task handed by Hermes is refused at once instead of being lost.
-- A sentence that starts with a negative number keeps its minus sign: "-12 °C" read "12 °C".
+- A sentence that starts with a negative number keeps its minus sign: "-12 °C" read "12 °C" (#13, WissiW).
+- Windows with the display scaled (150 %, for example): clicks and the cursor land in the right place even when the window in
+  front is narrow or empty (#14, WissiW).
 - Mac: seven sentences that stayed in French for everyone, the update notice among them, are in your language.
 - When Hermes has changed too much for this version, Talaria asks you to update it. The Talaria page says when the app is
   closed, when its shortcut is already taken, and when Hermes's tools are off, with the command to run.

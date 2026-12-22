@@ -147,3 +147,29 @@ function sphere () {
     next: () => frames.splice(0).forEach(fn => fn(time += 16)) }
 }
 
+test('the sphere draws nothing while the capsule is hidden, and moves again once it is shown', () => {
+  const orb = sphere()
+  orb.next()
+  orb.next()
+  assert.equal(orb.frames.length, 0, 'hidden: no more pictures')
+  orb.show(true)
+  orb.wake()
+  orb.wake()
+  assert.equal(orb.frames.length, 1, 'one loop, not two')
+  const before = orb.count.drawn
+  for (let i = 0; i < 5; i++) orb.next()
+  assert.equal(orb.count.drawn, before + 5)
+  orb.show(false)
+  orb.next()
+  assert.equal(orb.frames.length, 0)
+})
+
+test('the graphics card lost, then back: the sphere is set up again', () => {
+  const orb = sphere()
+  let kept = false
+  assert.ok(orb.on.webglcontextlost, 'nobody listens: the sphere never comes back')
+  orb.on.webglcontextlost({ preventDefault: () => { kept = true } })
+  assert.ok(kept, 'else the card never gives the canvas back')
+  orb.on.webglcontextrestored()
+  assert.equal(orb.count.setUps, 2)
+})

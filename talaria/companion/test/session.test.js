@@ -937,6 +937,22 @@ test('on Linux the timer of a first error does not close the next one', () => {
   r.tick(2600); assert.equal(r.ui.shown, false)
 })
 
+test('the capsule wakes its sphere when it is shown, and its field closes with the session', () => {
+  const r = rig()
+  const page = capsulePage()
+  page.give(r.session)
+  assert.deepEqual(page.sent, [])
+  live(r)
+  page.give(r.session)
+  assert.ok(page.sent.some(([what]) => what === 'sphere'), 'else it stays still')
+  page.elements.keyboard.fire('click')
+  assert.equal(page.elements.input.hidden, false)
+  r.session.stop()
+  page.give(r.session)
+  assert.equal(page.elements.input.hidden, true, 'the next session shows its words')
+  assert.ok(page.sent.some(([channel, on]) => channel === 'ui:keyboard' && on === false))
+})
+
 test('an error that comes while the next request is being said does not hide its answer', () => {
   const r = rig(); live(r)
   const task = working(r, 'Cherche le quota du jour')

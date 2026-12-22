@@ -108,3 +108,31 @@ def test_a_line_break_typed_into_a_chat_is_asked_like_a_return():
         assert POLICY.check_computer_use(args, target_app="WhatsApp")[0] == "approve"
         assert POLICY.check_computer_use(args, target_app="Notes") is None
     assert POLICY.check_computer_use({"action": "type", "text": "Bonjour"}, target_app="WhatsApp") is None
+
+
+@pytest.mark.parametrize("label", [
+    # German and Spanish, for the groups French and English already had
+    "Senden", "Nachricht absenden", "Abschicken", "Löschen", "In den Papierkorb", "Bezahlen", "Jetzt zahlen",
+    "Zahlungspflichtig bestellen", "Kaufen", "Zur Kasse gehen", "Überweisen", "Veröffentlichen",
+    "Enviar", "Eliminar", "Borrar todo", "Mover a la papelera", "Pagar ahora", "Transferir", "Comprar", "Realizar pedido",
+    "Finalizar compra", "Publicar",
+    # confirm and submit, in the four languages
+    "Confirmer", "Confirmer la réservation", "Valider", "Soumettre", "Confirm", "Submit form", "Confirmar", "Bestätigen",
+    "Antrag einreichen",
+    # accepting terms, an offer, an invitation or a contract
+    "J’accepte les conditions générales", "Accepter l’offre", "Accepter l'invitation", "Accepter le contrat",
+    "J'accepte les CGU", "I agree to the Terms", "I accept the terms and conditions", "Accept offer", "Accept invitation", "Accept the contract",
+    "Acepto los términos y condiciones", "Aceptar la oferta", "Aceptar invitación", "Aceptar el contrato",
+    "AGB akzeptieren", "Ich akzeptiere die Nutzungsbedingungen", "Angebot annehmen", "Einladung annehmen", "Vertrag annehmen",
+])
+def test_the_same_buttons_are_asked_in_the_four_languages(label):
+    assert click(label) is not None and click(label)[0] == "approve"
+
+
+@pytest.mark.parametrize("label", [
+    "Tout accepter", "Accepter", "Accepter les cookies", "J'accepte", "Accept all", "Accept", "Accept cookies", "Allow",
+    "Aceptar", "Aceptar todo", "Alle akzeptieren", "Akzeptieren", "Zustimmen", "OK",
+    "Gesendet", "Enviados", "Zahlen", "Mis pedidos", "Posteingang", "Confirmation", "Bestätigungen", "Validation", "Termine",
+])
+def test_cookie_banners_and_ordinary_names_never_wait(label):
+    assert click(label) is None

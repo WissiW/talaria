@@ -670,3 +670,17 @@ def test_a_stop_while_the_window_settles_asks_the_model_nothing_more():
     out = drive(Stopping(), complete, {"type": "task", "id": "t1", "text": "Écris"})
     assert [m["id"] for _, m in out if m["type"] == "done"] == ["t2"]
     assert len(asked) == 2 and asked[1].startswith("Et là ?")
+
+
+def test_the_controls_and_the_picture_are_taken_together():
+    import time
+
+    def slow(answer):
+        def give(*_):
+            time.sleep(0.3)
+            return answer
+        return give
+    d = Driver(slow(SUMMARY), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
+    start = time.monotonic()
+    seen = d.look()
+    assert time.monotonic() - start < 0.5 and seen["image"] == "AA==" and "Écrire" in seen["elements"]

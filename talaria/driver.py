@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import webbrowser
@@ -545,6 +546,16 @@ class Driver:
                      and self._ax_fresh_target == self.target and bool(self.screen.controls)
                      and self.clock() - self._ax_fresh_at < 0.5)
         self._ax_fresh_target = None
+        shot: dict[str, Any] = {}
+
+        def picture() -> None:
+            try:
+                shot.update(self.snap() or {})  # type: ignore[misc]
+            except Exception:  # noqa: BLE001 - the controls are enough to go on
+                pass
+        taking = threading.Thread(target=picture, daemon=True) if with_image and self.snap is not None else None
+        if taking is not None:  # while the controls are read: neither waits for the other
+            taking.start()
         if not can_reuse:
             try:
                 raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
@@ -564,11 +575,8 @@ class Driver:
         else:
             self.typed = []
             self.screen.image = ""   # the picture from before the actions never stands in for a new one
-        if with_image and self.snap is not None:
-            try:
-                shot = self.snap() or {}
-            except Exception:
-                shot = {}
+        if taking is not None:
+            taking.join()
             if shot.get("image"):
                 self._last_shot = shot
                 self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")

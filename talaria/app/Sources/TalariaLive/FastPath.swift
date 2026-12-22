@@ -139,9 +139,10 @@ enum FastPath {
     /// « Clique pas sur Envoyer », « ouvre plus Safari »: told not to. « Clique sur Ne pas enregistrer » names a button.
     private static let toldNotTo = "^(ouvre|lance|demarre|clique|appuie) (surtout|pas|jamais|plus|rien)( |$)"
     /// Said after the name, the user is changing their mind: « Ouvre Notes, non, plutôt Safari ».
-    private static let secondThoughts: Set<String> = [
-        "non", "no", "nein", "never", "plutot", "instead", "lieber", "mejor", "attends", "attend", "attendez", "wait", "warte",
-        "espera", "pardon", "sorry", "enfin", "finalement", "actually", "laisse", "annule", "arrete", "stop", "cancel"]
+    /// « Messages non lus » and « Mot de passe oublié » are names.
+    private static let secondThoughts = " (non(?! lue?s?\\b)|no|nein|never|plutot|instead|lieber|mejor|attends|attend|attendez|wait"
+        + "|warte|espera|pardon|sorry|enfin|finalement|actually|laisse|annule|arrete|stop|cancel|oups|oops|attention|oublie ca"
+        + "|en fait|je veux dire|un instant|i mean|or rather|hold on|forget it)\\b"
 
     private static let ownName = "\u{1}"
 
@@ -275,7 +276,7 @@ enum FastPath {
             let unfinished: Set<String> = ["la", "le", "les", "l", "un", "une", "de", "du", "des", "sur", "a", "au", "aux",
                                            "mon", "ma", "mes", "ton", "ta", "tes", "ce", "cet", "cette", "the"]
             if unfinished.contains(name) || name.count < 2 { return nil }
-            if name.split(separator: " ").dropFirst().contains(where: { secondThoughts.contains(String($0)) }) { return nil }
+            if name.range(of: secondThoughts, options: .regularExpression) != nil { return nil }
             return name.split(separator: " ").count > 8 ? nil : name
         }
         return nil

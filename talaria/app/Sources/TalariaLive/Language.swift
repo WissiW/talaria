@@ -119,6 +119,39 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("skipped", "omitido", "übersprungen"),
     "raté":
         ("failed", "fallido", "fehlgeschlagen"),
+    "La voix ne passe pas sur ce réseau.":
+        ("The voice cannot get through on this network.", "La voz no pasa por esta red.", "Die Stimme kommt in diesem Netz nicht durch."),
+    "En attendant, écris-moi ta demande.":
+        ("Meanwhile, type your request.", "Mientras tanto, escríbeme lo que necesitas.", "Schreib mir so lange deine Anfrage."),
+    "Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.":
+        ("I cannot use the microphone: allow it in System Settings → Privacy & Security → Microphone.",
+         "No tengo acceso al micrófono: permítelo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.",
+         "Ich habe keinen Zugriff auf das Mikrofon: Erlaube es in Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon."),
+    "Clique sur + sous la liste.": ("Click + under the list.", "Haz clic en + debajo de la lista.", "Klicke unter der Liste auf +."),
+    "Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis glisse son icône dans la fenêtre.":
+        ("Pick Talaria Live. Not there? “Choose App…”, then drag its icon into the window.",
+         "Elige Talaria Live. ¿No aparece? «Seleccionar app…» y arrastra su icono a la ventana.",
+         "Wähle Talaria Live. Nicht dabei? „App auswählen …“, dann zieh das Symbol in das Fenster."),
+    "« Ignorer les protections système », puis confirme.":
+        ("“Override System Protections”, then confirm.", "«Anular protecciones del sistema» y confirma.", "„Schutzfunktionen des Systems umgehen“, dann bestätigen."),
+    "Active Talaria Live dans la liste. Elle n'y est pas ? Glisse son icône dedans.":
+        ("Turn on Talaria Live in the list. Not there? Drag its icon into it.", "Activa Talaria Live en la lista. ¿No aparece? Arrastra su icono a ella.",
+         "Aktiviere Talaria Live in der Liste. Nicht dabei? Zieh das Symbol hinein."),
+    "Active Talaria Live dans la liste. Elle n'y est pas ? Clique sur +, puis glisse son icône.":
+        ("Turn on Talaria Live in the list. Not there? Click +, then drag its icon.", "Activa Talaria Live en la lista. ¿No aparece? Haz clic en + y arrastra su icono.",
+         "Aktiviere Talaria Live in der Liste. Nicht dabei? Klicke auf + und zieh das Symbol hinein."),
+    "Confirme avec ton mot de passe ou Touch ID.": ("Confirm with your password or Touch ID.", "Confirma con tu contraseña o Touch ID.", "Bestätige mit Passwort oder Touch ID."),
+    "macOS propose de la rouvrir : accepte.": ("macOS offers to reopen it: accept.", "macOS propone volver a abrirla: acepta.", "macOS bietet an, sie neu zu öffnen: Stimme zu."),
+    "Pour cliquer et écrire à ta place, il lui faut une autorisation de macOS. Je te montre où.":
+        ("To click and type for you, it needs a macOS permission. Here is where.", "Para hacer clic y escribir por ti, necesita un permiso de macOS. Te muestro dónde.",
+         "Um für dich zu klicken und zu tippen, braucht sie eine Erlaubnis von macOS. Ich zeige dir, wo."),
+    "Ouvrir les Réglages": ("Open System Settings", "Abrir Ajustes", "Einstellungen öffnen"),
+    "Glisse-moi": ("Drag me", "Arrástrame", "Zieh mich"),
+    "Tu peux lui parler : ⌃ Espace.": ("You can talk to it: ⌃ Space.", "Ya puedes hablarle: ⌃ Espacio.", "Du kannst mit ihr sprechen: ⌃ Leertaste."),
+    "Talaria a besoin de ton accord": ("Talaria needs your permission", "Talaria necesita tu permiso", "Talaria braucht deine Erlaubnis"),
+    "Laisser Talaria agir": ("Let Talaria act", "Dejar actuar a Talaria", "Talaria handeln lassen"),
+    "Laisser Talaria voir l'écran": ("Let Talaria see the screen", "Dejar que Talaria vea la pantalla", "Talaria den Bildschirm sehen lassen"),
+    "C'est bon !": ("All set!", "¡Listo!", "Geschafft!"),
     "Bonjour !":
         ("Hello!", "¡Hola!", "Hallo!"),
     "Je m'en occupe…":

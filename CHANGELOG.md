@@ -6,6 +6,14 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Opening a session plays a soft sound at once, before the voice is connected, then Talaria says hello. You can talk
   over it. An errand handed by Hermes stays silent.
+- No voice, no problem: on a network that lets no call through (a train, an office), without a microphone, or when the
+  voice drops, the session goes on in writing instead of ending on an error. Talaria says so within 10 seconds, opens
+  its field and writes its answers; the microphone button tries the voice again. Same on Windows and Linux.
+- Mac: help with macOS's permissions. Since macOS 27.3 an app no longer shows up by itself in the list that lets it click
+  and type ("System & App Protection Override"). A small card now opens beside System Settings, says what to do there on
+  your version of macOS, and holds Talaria's icon, ready to be dragged. It moves on by itself once the permission is given.
+- Mac: Talaria Live has its own icon.
+- Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
 
 ## 0.17.0 — 2026-12-22
 

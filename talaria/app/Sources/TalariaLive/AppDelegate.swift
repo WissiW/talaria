@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.onPhaseChange = { [weak self] phase in
             self?.statusItem?.button?.image = Wing.image(active: phase != .idle)
             self?.rebuildMenu()
+            // Without it nothing on screen can be done: said when a session opens, not found out later.
+            if phase == .connecting && !AXIsProcessTrusted() { AccessGuide.shared.help(invite: true) }
         }
         let data = Settings.shared.data
         hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] in
@@ -36,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Activity.shared.guided = data.guided
         rebuildMenu()
         Permissions.askAll()
+        // Since 27.3 macOS no longer asks for the first of them by itself.
+        if #available(macOS 27.3, *) { AccessGuide.shared.help(invite: !AXIsProcessTrusted()) } else { AccessGuide.shared.help(invite: false) }
         session.prewarm()
         // Asleep, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
@@ -143,6 +147,14 @@ enum Permissions {
     /// The page of System Settings where that permission is.
     static func open(_ which: String) {
         askAll()
+        switch which {
+        case "accessibility" where !AXIsProcessTrusted(): AccessGuide.shared.openSettings(.act)
+        case "screen" where !CGPreflightScreenCaptureAccess(): AccessGuide.shared.openSettings(.see)
+        default: page(which)
+        }
+    }
+
+    static func page(_ which: String) {
         let pages = ["screen": "Privacy_ScreenCapture", "accessibility": "Privacy_Accessibility", "microphone": "Privacy_Microphone"]
         guard let page = pages[which], let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(page)") else { return }
         NSWorkspace.shared.open(url)
@@ -153,9 +165,6 @@ enum Permissions {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         let trusted = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        if showSettings && !trusted,
-           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        if showSettings && !trusted { AccessGuide.shared.openSettings(.act) }
     }
 }

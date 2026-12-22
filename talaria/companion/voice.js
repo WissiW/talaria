@@ -115,7 +115,7 @@ const Voice = (() => {
       }
       send('voice:offer', mine.localDescription.sdp)
     } catch (e) {
-      if (!stale()) send('voice:error', String((e && e.message) || e))
+      if (!stale()) send('voice:error', /^Not(Allowed|Found|Readable)Error$/.test((e && e.name) || '') ? 'no-mic' : String((e && e.message) || e))
     }
   }
 

@@ -174,6 +174,9 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// The field opens by itself (no voice to talk to); the keys stay with the app in front until it is clicked.
+    func write() { DispatchQueue.main.async { self.layout.typing = true } }
+
     /// A request typed in the capsule's field.
     private func submitted(_ text: String) {
         layout.typing = false  // sent: the field closes, the capsule can fold again
@@ -335,7 +338,7 @@ final class KeyablePanel: NSPanel {
 
 /// For the self-test's images only: nothing that needs the system to draw it.
 private struct FlatKey: EnvironmentKey { static let defaultValue = false }
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var flat: Bool { get { self[FlatKey.self] } set { self[FlatKey.self] = newValue } }
 }
 
@@ -863,7 +866,7 @@ private struct Rim: View {
     }
 }
 
-private struct Glass: ViewModifier {
+struct Glass: ViewModifier {
     let alert: Bool
     var radius: CGFloat = 29
     @Environment(\.flat) private var flat

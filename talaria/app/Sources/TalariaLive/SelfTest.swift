@@ -342,7 +342,8 @@ enum SelfTest {
             ("plan long", { $0.dropChoices(); $0.asked("x"); $0.working("q"); $0.planned("q", (1...6).map { "\($0) \(String(repeating: "une étape au nom trop long ", count: 3))" }, why: sentence)
                 $0.stageBegins(2, of: "q"); $0.action = "Je clique sur « \(String(repeating: "Un bouton au nom très long ", count: 4))»" }),
             ("plan et longue réponse", { $0.action = ""; $0.worked("q"); $0.finishPlan("q"); $0.says(String(repeating: sentence, count: 12)) }),
-            ("fin de séance", { $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
+            ("sans voix", { $0.dropChoices(); $0.micOn = false; $0.says(L("La voix ne passe pas sur ce réseau.") + " " + L("En attendant, écris-moi ta demande.")) }),
+            ("fin de séance", { $0.micOn = true; $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
             ("erreur longue", { $0.failed = true; $0.status = "Le micro est indisponible : aucun micro n'a été trouvé sur ce Mac, branche-en un puis relance Talaria." }),
         ]
         // What the voice says is what is written, also while the brain still thinks.
@@ -446,6 +447,14 @@ enum SelfTest {
             }
         }
         textTrial(pill, photos: photos)
+        let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
+        check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
+        for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),
+                                     ("aide ecran", .steps(.see), 3), ("aide fin", .done, 3)] {
+            let data = DispatchQueue.main.sync { MainActor.assumeIsolated { AccessGuide.testPhoto(stage, major: 27, minor: minor) } }
+            check("Carte des autorisations dessinée : \(name)", (data?.count ?? 0) > 4_000, "\(data?.count ?? 0) octets")
+            if let photos { try? data?.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name).png")) }
+        }
         // 0.16.0: what the mouse and the keyboard opened does not outlive the request, nor the session.
         let layout = DispatchQueue.main.sync { pill.testLayout() }
         DispatchQueue.main.sync { layout.typing = true; pill.testSubmit("Ouvre Notes") }
@@ -1204,8 +1213,37 @@ enum SelfTest {
               && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
     }
 
+    /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
+    private static func accessTrial() {
+        line("")
+        line("Aide aux autorisations de macOS")
+        let steps = { (need: Access, major: Int, minor: Int) in
+            AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
+        let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
+        check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
+              now.count == 3 && now[0].contains("+") && now[1].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+        check("Avant : glisser dans la liste", before.count == 2 && before[0].contains("liste") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
+        check("L'écran se demande après les gestes", AccessGuide.next(act: false, see: false) == .act && AccessGuide.next(act: true, see: false) == .see
+              && AccessGuide.next(act: true, see: true) == nil, "")
+        let app = URL(fileURLWithPath: "/Applications/Talaria Live.app"), board = NSPasteboard.withUniqueName()
+        board.writeObjects([AccessGuide.payload(app)])
+        let dropped = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        check("L'icône glissée est l'app elle-même", dropped?.first?.path == app.path, "\(dropped ?? [])")
+        board.releaseGlobally()
+        let card = CGSize(width: 270, height: 300), screen = CGRect(x: 0, y: 0, width: 1440, height: 870)
+        for (what, settings) in [("à droite", CGRect(x: 100, y: 200, width: 885, height: 620)), ("à gauche", CGRect(x: 500, y: 200, width: 885, height: 620)),
+                                 ("plein écran", CGRect(x: 0, y: 0, width: 1440, height: 870)), ("en bas", CGRect(x: 300, y: -200, width: 885, height: 620))] {
+            let spot = CGRect(origin: AccessGuide.place(card, beside: settings, in: screen), size: card)
+            let list = CGRect(x: settings.minX + 290, y: settings.minY, width: settings.width - 290, height: settings.height)
+            check("La carte reste à l'écran, hors de la liste : \(what)", screen.contains(spot) && !spot.intersects(list), "\(spot)")
+        }
+        let icon = Bundle.main.image(forResource: "Talaria")
+        check("L'app a son icône", icon != nil && Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String == "Talaria", "\(icon?.size ?? .zero)")
+    }
+
     private static func routing() {
         planCases()
+        accessTrial()
         line("")
         line("Attendre l'utilisateur")
         for (what, needs, input, typing, expected) in [
@@ -1697,6 +1735,52 @@ enum SelfTest {
         check("Un stop range le plan aussitôt", !before28.isEmpty && plan().isEmpty, "\(before28) / \(plan())")
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
+        // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("La voix ne passe pas sur ce réseau.")
+        pause(0.3)
+        func capsuleNow() -> (words: String, mode: Activity.Mode, sphere: Bool, field: Bool) {
+            DispatchQueue.main.sync { (Activity.shared.words.text, Activity.shared.mode, Activity.shared.restsAsSphere, session.testFieldOpen()) }
+        }
+        let lost = capsuleNow()
+        check("Sans la voix, la séance continue à l'écrit, champ ouvert",
+              session.phase == .live && lost.words.contains("réseau") && lost.words.contains("écris-moi") && lost.mode == .muted && lost.field,
+              "\(session.phase), \(lost)")
+        before = session.testActions.count
+        let spokenBefore = allSaid()
+        DispatchQueue.main.sync { session.ask("Cherche les factures de mai") }
+        pause(3)
+        let answered = capsuleNow()
+        check("À l'écrit, la demande est faite et la réponse se lit",
+              session.testActions.count > before && answered.words.contains("Fait") && allSaid() == spokenBefore, "\(answered.words)")
+        session.testVoiceFails("Encore la même panne.")
+        pause(0.2)
+        check("Une panne déjà dite ne revient pas", !capsuleNow().words.contains("même panne"), capsuleNow().words)
+        DispatchQueue.main.sync { session.testVoiceBack() }
+        pause(0.2)
+        check("La voix revenue, le micro écoute de nouveau", capsuleNow().mode == .listening, "\(capsuleNow().mode)")
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true, provider: "nous")
+        pause(0.3)
+        check("Voix et cerveau sur le même quota épuisé : la séance se ferme et le dit",
+              session.phase == .idle && DispatchQueue.main.sync { Activity.shared.failed }, "\(session.phase)")
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true, provider: "openai")
+        pause(0.3)
+        check("Voix sans quota, cerveau ailleurs : on continue à l'écrit", session.phase == .live, "\(session.phase)")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        // Another model picked on the Hermes page without starting the app again: the quota is no longer the brain's.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting(); session.testProvider("nous"); session.testKept(["provider": "claude-subscription"]) }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true)
+        pause(0.3)
+        check("Un modèle changé en route compte aussi", session.phase == .live, "\(session.phase)")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

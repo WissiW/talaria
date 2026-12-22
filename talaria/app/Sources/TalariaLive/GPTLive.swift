@@ -35,6 +35,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
 
     func load() {
         dispatchPrecondition(condition: .onQueue(.main))
+        if view != nil { tearDown() }  // the call before, still closing
         closing = false
         ready = false
         let configuration = WKWebViewConfiguration()
@@ -58,7 +59,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
             guard self.view != nil, !self.closing else { return }
             self.closing = true
             self.send(["type": "session.close"])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.tearDown() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if self.closing { self.tearDown() } }
         }
     }
 
@@ -279,7 +280,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
           });
         });
         post({type: 'offer', sdp: pc.localDescription.sdp});
-      } catch (e) { post({type: 'error', message: String((e && e.message) || e)}); }
+      } catch (e) { post({type: 'error', message: /^Not(Allowed|Found|Readable)Error$/.test((e && e.name) || '') ? 'no-mic' : String((e && e.message) || e)}); }
     }
     async function answerCall(sdp) {
       try { await pc.setRemoteDescription({type: 'answer', sdp: sdp}); }

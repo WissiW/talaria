@@ -59,7 +59,7 @@ Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on 
 
 | System | Talaria Live | Notes |
 |---|---|---|
-| macOS 14 or later | Native Swift app, built on your Mac | Built with Apple's command line tools, installed on the way if missing. macOS asks for Screen Recording, Accessibility and Microphone, and again after each update: every build is signed for your Mac alone, so no other program can pass itself off as Talaria to inherit them. |
+| macOS 14 or later | Native Swift app, built on your Mac | Built with Apple's command line tools, installed on the way if missing. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings, with the app's icon to drag there. Every build is signed for your Mac alone, so no other program can pass itself off as Talaria to inherit them. |
 | Windows 10 or later | Electron app | Electron is downloaded and its checksum verified. Gestures go through Hermes `computer_use`, whose driver Hermes installs on the way. |
 | Linux (X11, Wayland) | Electron app | Same as Windows. |
 
@@ -140,7 +140,7 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Talaria gives Hermes's `computer_use` an approval answer for that session (`set_approval_callback`), so clicks and typing do not wait on a prompt nobody sees. Hermes's hard blocks and `approvals.deny` rules still apply first; Talaria's countdown still guards sends, payments and deletions. | That session only |
 | **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
-| **macOS permissions** | Screen Recording, Accessibility and Microphone, asked by macOS. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment and tax sites. | macOS privacy settings |
+| **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment and tax sites. | macOS privacy settings |
 
 ## Develop
 

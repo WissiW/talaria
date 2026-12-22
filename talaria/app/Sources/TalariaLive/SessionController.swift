@@ -439,22 +439,23 @@ final class SessionController {
         }
     }
     private var forgottenCheck: Timer?
+    private static var unheard: String { L("Je n'ai pas bien entendu, tu peux répéter ?") }
 
     /// A session left open ends by itself, as if you had closed it: two minutes in which Talaria has said and done
     /// nothing. Words heard do not count, or a television would keep it open for ever; but it waits for a pause in them,
-    /// five minutes in all at most, so as never to cut you off. Main thread.
+    /// five minutes in all at most, so as never to cut you off. Choices on screen, or a question that ended the last
+    /// request, also have five minutes to be answered. Main thread.
     private func forgotten() -> Bool {
         let activity = Activity.shared, now = Date()
         talk.lock(); let busy = activeTask != nil || toolsRunning || agentUntil > now, outcome = lastOutcome; talk.unlock()
-        // The last request ended on a question, and nothing was said since. One the voice asks by itself (« Autre chose ? »)
-        // is not waited for: the session would never end.
-        let asks = Activity.isQuestion(outcome.text) && outcome.at > max(activity.lastHeard, startedAt)
-        if busy || asks || activity.busy || activity.waits || written || pill.writing {
+        if busy || activity.busy || activity.speaking || activity.countdown != nil || written || pill.writing {
             activity.actedAt = now  // the two minutes start once that is over
             return false
         }
+        // Not a question the voice asks by itself (« Autre chose ? »), nor the one after a noise.
+        let asks = Activity.isQuestion(outcome.text) && outcome.text != Self.unheard && outcome.at > max(activity.lastHeard, startedAt)
         let silence = now.timeIntervalSince(activity.actedAt)
-        return silence >= 120 && (now.timeIntervalSince(activity.lastHeard) >= 5 || silence >= 300)
+        return silence >= 300 || (silence >= 120 && !asks && activity.choices.isEmpty && now.timeIntervalSince(activity.lastHeard) >= 5)
     }
 
     /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said
@@ -1117,7 +1118,7 @@ final class SessionController {
             }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
-                self.finish(id, text: recent ? outcome.text : L("Je n'ai pas bien entendu, tu peux répéter ?"))
+                self.finish(id, text: recent ? outcome.text : Self.unheard)
                 return
             }
             let (request, picked) = self.answering(words)  // the voice handed over the answer to choices on screen

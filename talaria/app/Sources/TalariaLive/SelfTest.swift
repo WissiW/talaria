@@ -2528,12 +2528,14 @@ enum SelfTest {
         change { $0.countdown = ("J'envoie", 2, 3) }
         keeps("compte à rebours")
         change { $0.countdown = nil; $0.offer("Lequel ?", [Choice(id: 1, title: "Un", detail: "", icon: nil), Choice(id: 2, title: "Deux", detail: "", icon: nil)]) }
-        keeps("choix")
+        keeps("choix", 200)
+        let unpicked = session.testForgotten(after: 301)
         change { $0.dropChoices() }
         DispatchQueue.main.sync { session.ask("Pose-moi une question") }
         until { DispatchQueue.main.sync { Activity.shared.items.last?.text == "Je l'envoie maintenant ?" } }
         pause(0.5)
-        keeps("question")
+        keeps("question", 200)
+        let unanswered = session.testForgotten(after: 301)
         change { $0.heard("Non merci") }
         keeps("on parle encore", 200)
         let endless = session.testForgotten(after: 301)
@@ -2547,8 +2549,14 @@ enum SelfTest {
         keeps("agent au travail")
         until { lock.lock(); defer { lock.unlock() }; return spoken.last?.text == "Ton rapport est prêt." }
         let quiet = (session.testForgotten(after: 119), session.testForgotten(after: 121))
+        pause(5)  // long after the last answer, a noise the voice took for a request
+        session.testDelegate("bruit")
+        let noise = waitFor("bruit", 4)
+        let noisy = session.testForgotten(after: 121)
         check("Une séance où il se passe quelque chose n'est pas oubliée", kept.count == 8, kept.joined(separator: ", "))
         check("« Autre chose ? », demandé par la voix, ne la garde pas ouverte", polite, "")
+        check("Une question ou des choix sans réponse la gardent cinq minutes, pas plus", unanswered && unpicked, "301 s : question \(unanswered), choix \(unpicked)")
+        check("« Tu peux répéter ? » après un bruit ne la garde pas ouverte", noise == L("Je n'ai pas bien entendu, tu peux répéter ?") && noisy, "\(noise ?? "rien dit"), 121 s : \(noisy)")
         check("Oubliée après deux minutes, cinq si la télé parle", !quiet.0 && quiet.1 && endless, "119 s : \(quiet.0), 121 s : \(quiet.1), 301 s de télé : \(endless)")
         change { $0.actedAt = Date(timeIntervalSinceNow: -121) }
         pause(6)

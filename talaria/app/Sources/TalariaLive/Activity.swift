@@ -328,9 +328,6 @@ final class Activity: ObservableObject {
         return end.hasSuffix("?") || end.hasSuffix("？")
     }
 
-    /// Talaria is speaking, about to send something, or has shown choices.
-    var waits: Bool { speaking || countdown != nil || !choices.isEmpty }
-
     /// First words of a new turn replace the previous turn's.
     func openTurnIfNeeded() {
         guard pendingClear else { return }

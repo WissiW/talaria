@@ -17,14 +17,16 @@ POINT = [
     "Plutôt en anglais", "Mets-le au passé", "Réécris ce paragraphe", "Reformule", "Résume", "Résume-moi ce texte", "corrige les fautes", "Vouvoie-la",
     "Enlève la dernière phrase", "C'est trop long", "Réduis ce passage", "Dis-le en deux phrases", "Que veut dire ce mot ?", "Fais plus simple",
     "Raccourcis ça et envoie-le", "lis ce que j'ai sélectionné", "Améliore le texte", "Développe un peu", "Fais-en une liste", "Trouve un synonyme", "Tu peux le raccourcir ?", "Mets cela au propre",
+    "Plus sympa", "Plus amical", "Moins agressif", "Abrège", "Rallonge un peu",
     # en
+    "Correct it", "Explain this to me", "Read this out loud", "Turn this into bullet points", "Make this sound better",
     "Shorten this", "Shorten it", "Fix the typos", "Translate it into French", "Make it shorter", "more polite", "Rewrite this paragraph", "What does this mean?",
     "Summarize", "Proofread the selected text", "Put it in the past tense", "less formal please", "Say it in two sentences", "Rephrase that", "Improve it", "Turn this into a list", "What is this?",
     # es
-    "Acorta esto", "Más corto", "Tradúcelo al inglés", "Corrige la ortografía", "Reescribe este párrafo", "¿Qué significa eso?", "más educado", "Resúmelo", "en una frase",
+    "Acorta esto", "Más corto", "Tradúcelo al inglés", "Corrige la ortografía", "Reescribe este párrafo", "¿Qué significa eso?", "más educado", "Resúmelo", "en una frase", "Mejora este correo", "Más amistoso",
     # de
     "Kürze das", "Kürzer", "Mach das kürzer", "Übersetz das ins Englische", "Korrigier den Absatz", "Formulier das höflicher", "Was heißt das?", "Fass den Text zusammen", "auf Englisch bitte",
-    "Schreib das um", "Kannst du es kürzen?", "Kürz das mal",
+    "Schreib das um", "Kannst du es kürzen?", "Kürz das mal", "Weniger förmlich", "Kürzen bitte",
 ]
 NOT = [
     "Ouvre Notes", "Quelle heure est-il ?", "Baisse le son", "Monte le volume", "Éteins l'écran", "Envoie un message à Léa", "Ouvre l'app Raccourcis", "Ouvre Raccourcis",
@@ -194,6 +196,60 @@ RIGHT = [
     ("We met on Tuesday, March 12, and it was fine.", "We met on Tuesday 12/03 and it was fine."),
     ("On se voit à Londres avec Julie.", "We meet in London with Julie."),
     ("Le prix est de 900 € HT avec la livraison.", "Avec la livraison, le prix est de 900 € hors taxes."),
+    # Half hours and quarters, with their hour: « halb acht » is 7:30
+    ("Der Zug fährt um halb acht.", "The train leaves at 7:30."),
+    ("Wir essen um halb eins.", "On mange à 12 h 30."),
+    ("We meet at half past seven.", "On se voit à 19 h 30."),
+    ("Le cours est à dix heures moins le quart.", "The class is at 9:45."),
+    ("Nos vemos a las ocho y media.", "Wir sehen uns um halb neun."),
+    ("Das Treffen ist um Viertel nach acht.", "La reunión es a las 8:15."),
+    ("On déjeune à midi et demi.", "We have lunch at 12:30."),
+    ("Le trajet dure deux heures et demie.", "The trip takes two and a half hours."),
+    ("Deux heures et demie de route.", "A two and a half hour drive."),
+    ("Die Fahrt dauert anderthalb Stunden.", "El viaje dura una hora y media."),
+    ("La réunion dure 1h30.", "The meeting lasts an hour and a half."),
+    ("J'arrive dans 30 minutes.", "J'arrive dans une demi-heure."),
+    ("J'arrive dans 15 minutes.", "I'll be there in a quarter of an hour."),
+    ("Paiement sous 15 jours.", "Payment within two weeks."),
+    # The day first, but in English one cannot know
+    ("Le bail commence le 05/06/2027.", "The lease starts on June 5, 2027."),
+    ("Le bail commence le 05/06/2027.", "The lease starts on 06/05/2027."),
+    ("The lease starts on 05/06/2027.", "Le bail commence le 6 mai 2027."),
+    ("The lease starts on 05-06-2027.", "Le bail commence le 6 mai 2027."),
+    ("Der Urlaub ist vom 3. bis 7.5.2027.", "Les congés sont du 3 au 7 mai 2027."),
+    ("Je suis là entre le 3 et le 7 mai.", "Je suis là du 3 mai au 7."),
+    ("Congés : 3-7/05/2027.", "Time off: May 3 to 7, 2027."),
+    ("Rendez-vous le trois avril.", "See you on April 3."),
+    ("Le 3, le 5 et le 9 mai.", "On May 3, 5 and 9."),
+    ("Le lundi 3 et le mardi 4 mai.", "On Monday, May 3 and Tuesday, May 4."),
+    ("Le 12 mars, 3 personnes viendront.", "On March 12, 3 people will come."),
+    ("Atelier jeudi 12 mars, 25 places.", "Workshop on Thursday, March 12, 25 seats."),
+    ("Termin Di 14.30 Uhr.", "RDV mardi à 14 h 30."),
+    ("Prendre 0,125 mg par jour.", "Take 0.125 mg per day."),
+    ("The shop is open Mon-Fri, 9am-6pm.", "La boutique est ouverte du lundi au vendredi, de 9 h à 18 h."),
+    ("Ouvert du lun. au ven. de 9h à 18h.", "Open Monday to Friday, 9am to 6pm."),
+    ("Das Büro ist Mo-Fr 9-17 Uhr offen.", "The office is open Mon to Fri, 9 to 5."),
+    ("Open Mon, Wed and Fri.", "Ouvert lundi, mercredi et vendredi."),
+    ("Can you do 5pm? So 5 pm it is.", "Tu peux à 17 h ? Va pour 17 h."),
+    ("Réunion le 3 mai de 14 h à 16 h.", "Meeting on May 3, 2–4 pm."),
+    ("Réunion le 3 mai de 14 h à 15 h 30.", "Meeting on May 3, 2 to 3:30 pm."),
+    ("Réunion le 3 mai à 17 h.", "Meeting on May 3 - 5 pm."),
+    ("Room 12 may be free.", "La salle 12 est peut-être libre."),
+    ("Items 3 and 5 may arrive late.", "Les articles 3 et 5 arriveront peut-être en retard."),
+    ("The meeting is on 12 may.", "La réunion est le 12 mai."),
+    ("C'est noté.De mon côté, tout va bien.", "C'est noté. De mon côté, tout va bien."),
+    ("Das ist gut.Es passt mir.", "Das ist gut. Es passt mir."),
+    ("Hi John,\n\nThank you for your email. We would like to meet on Tuesday.\n\nBest Regards,\nAnna", "Hi John,\n\nThanks for your email. We'd like to meet on Tuesday.\n\nBest wishes,\nAnna"),
+    ("Hi John, Thanks for your quick reply. I will call you on Monday.", "Hi John, thank you for your quick reply. I will call you on Monday."),
+    ("Bonjour Paul, Je reviens vers vous au sujet du devis.", "Bonjour Paul, au sujet du devis."),
+    ("Please send me the file. Thank You very much for the help!", "Please send me the file. Many thanks for the help!"),
+    ("Le menu est à 12€50.", "Le menu est à 12,50 €."),
+    ("Le café est à 3 euros 50.", "Coffee is €3.50."),
+    ("Réglez les 900 euros 15 jours avant.", "Pay the €900 15 days before."),
+    ("Llama al 612 34 56 78.", "Appelle le +34 612 34 56 78."),
+    ("Llama al 612 345 678.", "Appelle le +34 612 34 56 78."),
+    ("Call 555-123-4567.", "Call (555) 123-4567."),
+    ("Appelle le +32 470 12 34 56.", "Bel 0470 12 34 56."),
     ("Rendez-vous le 14 mai.", "Rendez-vous le 14 mai."),
     ("", ""),
 ]
@@ -245,6 +301,36 @@ WRONG = [
     ("Écris à claire@exemple.fr.", "Écris à claire@exemple.com.", [("claire@exemple.fr", "claire@exemple.com")]),
     ("Vu avec M. Petit et l'équipe d'Anna.", "Vu avec l'équipe.", [("Petit", ""), ("Anna", "")]),
     ("La facture F2026-118 est prête.", "La facture F2026-181 est prête.", [("118", "181")]),
+    # Another half hour in the text hides nothing
+    ("Le rendez-vous est à 14 h 30 et dure une heure et demie.", "Le rendez-vous dure une heure et demie.", [("14 h 30", "")]),
+    ("Le train part à 7 h 30 et le trajet dure deux heures et demie.", "Le train part à 9 h 30 et le trajet dure deux heures et demie.", [("7 h 30", "9 h 30")]),
+    ("Rendez-vous à 14 h 30, une page et demie.", "Rendez-vous, une page et demie.", [("14 h 30", "")]),
+    ("Der Zug fährt um halb acht.", "The train leaves at 8:30.", [("halb acht", "8:30")]),
+    ("We meet at half past seven.", "On se voit à 8 h 30.", [("half past seven", "8 h 30")]),
+    ("We meet at quarter past six.", "On se voit à 9 h 15.", [("quarter past six", "9 h 15")]),
+    # The day and the month changed places, and only one reading was possible
+    ("Der Vertrag endet am 05.06.2027.", "The contract ends on May 6, 2027.", [("05.06.2027", "May 6")]),
+    ("Le bail commence le 05/06/2027.", "The lease starts on May 6, 2027.", [("05/06/2027", "May 6")]),
+    ("Le bail commence le 05/06/2027.", "Le bail commence le 6 mai 2027.", [("05/06/2027", "6 mai")]),
+    ("Échéance : 05/06/2027.", "Échéance : 06/05/2027.", [("05/06/2027", "06/05/2027")]),
+    # A day is not found again in an hour, a number or another date
+    ("Rendez-vous le 14 mai à 14 h, relance le 20 mai.", "Rendez-vous à 14 h, relance le 20 mai.", [("14 mai", "")]),
+    ("Payez avant le 3 mars, relance le 5 avril.", "Pay before March 5, reminder April 3.", [("", "March 5"), ("", "April 3"), ("3 mars", ""), ("5 avril", "")]),
+    ("Visite le 3 mai pour 3 personnes, réponse avant le 10 mai.", "Visite pour 3 personnes, réponse avant le 10 mai.", [("3 mai", "")]),
+    # Nor a name at the start of another word
+    ("Can you ask Tom to call me tomorrow about the keys?", "Can you call me tomorrow about the keys?", [("Tom", "")]),
+    ("Vu avec Marc pour le marché de Noël.", "Vu pour le marché de Noël.", [("Marc", "")]),
+    ("Je dois voir Sophie et Paul demain.", "Je dois voir Sophie et Pauline demain.", [("Paul", "")]),
+    # 0,125 is not 125
+    ("Prendre 0,125 mg par jour.", "Take 125 mg per day.", [("0,125", "125")]),
+    ("Le taux est de 0,125 %.", "The rate is 125%.", [("0,125 %", "125%")]),
+    ("Le prix est de 0,2516 € par page.", "The price is €2,516 per page.", [("0,2516 €", "€2,516")]),
+    # Days in short, with their hour or their date
+    ("Meeting Tue 5pm.", "Meeting Thu 5pm.", [("Tue", "Thu")]),
+    ("RDV mar. 3 mars à 18 h.", "Appointment on Wed, March 3 at 6 pm.", [("mar", "Wed")]),
+    ("Open Mon-Fri.", "Ouvert du lundi au jeudi.", [("Mon-Fri", "jeudi")]),
+    ("Le menu est à 12€50.", "Le menu est à 12,80 €.", [("12€50", "12,80 €")]),
+    ("Llama al 612 34 56 78.", "Appelle le 612 34 56 87.", [("612 34 56 78", "612 34 56 87")]),
 ]
 
 
@@ -281,6 +367,30 @@ def test_signs_nobody_sees_change_nothing():
     ("Le devis de 900 € est prêt.", "The quote of $900 is ready.", "en anglais, et garde les 900 €", [("900 €", "$900")]),
     ("Le devis est prêt le 3 avril.", "The quote is ready on March 3.", "en anglais, et garde le 3 avril", [("3 avril", "March 3")]),
     ("Le devis de 900 € est prêt.", "Le devis de 950 $ est prêt.", "mets 950 euros", [("900 €", "950 $")]),
+    # What they asked to take out is not missing
+    ("On se voit avec Marc demain à la gare.", "On se voit avec Paul demain à la gare.", "remplace Marc par Paul", []),
+    ("Vu avec Léa Durand et Marc.", "Vu avec Marc.", "enlève Léa", []),
+    ("I met Anna at the office.", "I met Emma at the office.", "it's Emma, not Anna", []),
+    ("Le devis est de 900 €, livraison comprise.", "Le devis comprend la livraison.", "enlève les 900 €", []),
+    ("Rendez-vous le 3 mai à 14 h.", "Rendez-vous le 3 mai.", "enlève 14 h", []),
+    ("Der Termin ist am 3. Mai um 14 Uhr.", "Der Termin ist am 3. Mai.", "lösch die 14 Uhr", []),
+    ("On se voit avec Marc demain à la gare.", "On se voit avec Paul demain à la gare.", "mets Paul à la place de Marc", []),
+    ("On se voit avec Marc demain à la gare.", "On se voit avec Paul demain à la gare.", "change Marc en Paul", []),
+    ("Le devis de 1 250,50 € est prêt.", "Le devis est prêt.", "enlève les 1 250,50 €", []),
+    # But that, and nothing else
+    ("Le devis de 900 € est prêt.", "Le devis est prêt.", "raccourcis ça sans perdre les 900 €", [("900 €", "")]),
+    ("Le devis de 900 € est prêt.", "Le devis est prêt.", "n'arrondis pas les 900 €", [("900 €", "")]),
+    ("Le devis de 900 € est prêt.", "Le devis est prêt.", "change le ton, c'est bien 900 €", [("900 €", "")]),
+    ("The quote of $900 is ready.", "The quote is ready.", "make it quite clear that it is $900", [("$900", "")]),
+    ("Vu avec Marc le 3 mai, puis avec Léa.", "Vu avec Léa.", "enlève le 3 mai et n'oublie pas Marc", [("3 mai", ""), ("Marc", "")]),
+    ("Le devis de 900 € est prêt, à 14 h 30.", "Le devis est prêt.", "enlève les 900 €", [("14 h 30", "")]),
+    ("Le devis de 900 € est prêt, à 14 h 30.", "Le devis est prêt.", "enlève les 900 € mais garde 14 h 30", [("900 €", ""), ("14 h 30", "")]),   # which is which is not read
+    ("Le devis de 900 € est prêt.", "Le devis est prêt.", "n'enlève pas les 900 €", [("900 €", "")]),
+    ("Le devis de 900 € est prêt.", "Le devis est prêt, hors taxe.", "précise que les 900 € sont hors taxe", [("900 €", "")]),
+    # The end of a range is theirs, its start is not
+    ("Absent du 3 au 7 mai.", "Absent du 3 au 9 mai.", "mets jusqu'au 9 mai", []),
+    ("Absent du 3 au 7 mai.", "Absent du 4 au 9 mai.", "mets jusqu'au 9 mai", [("3 au 7 mai", "4 au 9 mai")]),
+    ("Ouvert de 9 à 17 h.", "Ouvert de 10 à 18 h.", "mets jusqu'à 18 h", [("9 à 17 h", "10 à 18 h")]),
 ])
 def test_a_figure_they_said_is_theirs_and_what_they_asked_to_keep_is_not_forgotten(old, new, said, want):
     assert told(old, new, said) == want
@@ -300,6 +410,16 @@ def test_a_figure_they_said_is_theirs_and_what_they_asked_to_keep_is_not_forgott
     ("Livraison sous 24 h.", "Delivery within a day.", "", [("24", "")]),
     ("They sell at 2.50 each.", "Ils se vendent 2,50 pièce.", "", [("", "2,50")]),   # « at 2.30 » is mostly an hour
     ("Es dauert 1,5 Stunden.", "Cela dure 1 h 30.", "", [("", "1 h 30")]),
+    ("Le film dure 90 minutes.", "Le film dure 1 h 30.", "", [("", "1 h 30")]),
+    ("On se voit à huit heures vingt.", "We meet at 8:20.", "", [("", "8:20")]),
+    # A day or a month with a typing mistake, corrected.
+    ("On se voit mecredi.", "On se voit mercredi.", "", [("", "mercredi")]),
+    ("See you on Febuary 3.", "See you on February 3.", "", [("", "February 3")]),
+    ("Rendez-vous avec Mme Dupon et moi.", "Rendez-vous avec Mme Dupont et moi.", "", [("Dupon", "")]),
+    # A phone number in groups that no pattern knows.
+    ("Tel. 91 234 56 78.", "Tél. +34 91 234 56 78.", "", [("", "+34 91 234 56 78")]),
+    # What they asked to take out without naming it.
+    ("Rendez-vous le 3 mai à 14 h.", "Rendez-vous le 3 mai.", "enlève l'heure", [("14 h", "")]),
     # What they asked for in words that hold no digit.
     ("Le prix est de 900 €.", "Le prix est de 950 €.", "mets neuf cent cinquante", [("900 €", "950 €")]),
 ])
@@ -322,6 +442,11 @@ def test_what_is_told_for_nothing(old, new, said, want):
     ("Marc viendra avec les cartons.", "Il viendra avec les cartons."),         # a name that opens a sentence: any word has its capital there
     ("Vu avec la SNCF pour le contrat.", "Vu pour le contrat."),                # a name in capitals reads like TVA or PDF
     ("Rendez-vous à 14 h, prévois 2 à 4 pages.", "Rendez-vous, prévois 2 à 4 pages."),   # another number stands where an hour could
+    ("Le 3 mai au 3 rue des Lilas, réponse le 10 mai.", "Au 3 rue des Lilas, réponse le 10 mai."),   # or where a day could
+    ("30 cartons arrivent dans une demi-heure.", "Les cartons arrivent dans une demi-heure."),   # or is the length of time that is said
+    ("Échéance : 05/06/2027.", "Échéance : 6 mai 2027."),                       # no little word says which language, so which comes first
+    ("Ajouter 1,250 kg de sucre.", "Ajouter 1250 kg de sucre."),                # three digits after the sign are thousands, but after 0
+    ("Vu avec Claire, la facture est claire.", "Vu : la facture est claire."),  # a name that is also a word of the text
 ])
 def test_what_is_not_seen(old, new):
     """Each costs a MISS: saying nothing never means that all is right."""
@@ -336,7 +461,7 @@ def test_what_they_asked_to_add_can_hide_what_went():
 # ── Long texts ───────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("piece", ["Le 3 mai à 14 h 30, Marc doit 1 250,50 € (15 %) à Léa Durand : claire@exemple.fr. ", "1 ", "12 et ", "1.", "1,1 ", "a.", "a", "a-", "Ab ", "0 1", "+33 ", "+33 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 ", "3 a 4 ",
-                                   "mai ", "9:", "\n1. ", " ", "€", "10 mil ", "(0)", "en a "])
+                                   "mai ", "9:", "\n1. ", " ", "€", "10 mil ", "(0)", "en a ", "612 34 56 ", "555-123-", "mon-", "3 mai et ", "half past ", "une heure ", "enlève ", "pas ", "Bonjour "])
 def test_a_long_text_answers_at_once(piece):
     """4,000 signs is what is read, and a translation of it can be twice as long."""
     old, new = (piece * 4000)[:4000], (piece * 8000)[:8000]

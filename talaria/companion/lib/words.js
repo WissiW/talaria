@@ -9,7 +9,7 @@ const WORDS = {
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', brainError: 'Le cerveau de Talaria : %s',
     voiceLost: 'Connexion à la voix perdue.', brainTimeout: 'Hermes met trop de temps à démarrer. Réessaie dans un instant.', reconnecting: 'Reconnexion…', voiceClosed: 'La session vocale s’est terminée.',
     noHermes: 'Hermes est introuvable. Réinstalle Talaria depuis sa page dans Hermes.',
-    muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler',
+    muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler', yes: 'Oui', no: 'Non', look: 'Regarde l’écran : je le fais ?',
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
     open: 'J’ouvre %s', search: 'Je cherche « %s »', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
     choiceHint: 'Dis son numéro ou son nom, ou clique.', scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends'
@@ -21,7 +21,7 @@ const WORDS = {
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', brainError: 'Talaria’s brain: %s',
     voiceLost: 'Voice connection lost.', brainTimeout: 'Hermes is taking too long to start. Try again in a moment.', reconnecting: 'Reconnecting…', voiceClosed: 'The voice session ended.',
     noHermes: 'Hermes was not found. Reinstall Talaria from its page in Hermes.',
-    muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel',
+    muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel', yes: 'Yes', no: 'No', look: 'Look at the screen: shall I?',
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
     open: 'Opening %s', search: 'Searching for “%s”', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
     choiceHint: 'Say its number or its name, or click.', scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting'
@@ -33,7 +33,7 @@ const WORDS = {
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', brainError: 'El cerebro de Talaria: %s',
     voiceLost: 'Conexión de voz perdida.', brainTimeout: 'Hermes tarda demasiado en arrancar. Vuelve a intentarlo en un momento.', reconnecting: 'Reconectando…', voiceClosed: 'La sesión de voz ha terminado.',
     noHermes: 'No se encuentra Hermes. Reinstala Talaria desde su página en Hermes.',
-    muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar',
+    muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar', yes: 'Sí', no: 'No', look: 'Mira la pantalla: ¿lo hago?',
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
     open: 'Abro %s', search: 'Busco «%s»', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
     choiceHint: 'Di su número o su nombre, o haz clic.', scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero'
@@ -45,7 +45,7 @@ const WORDS = {
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', brainError: 'Talarias Gehirn: %s',
     voiceLost: 'Sprachverbindung verloren.', brainTimeout: 'Hermes braucht zu lange zum Starten. Versuche es gleich noch einmal.', reconnecting: 'Verbindung wird erneuert…', voiceClosed: 'Die Sprachsitzung ist beendet.',
     noHermes: 'Hermes wurde nicht gefunden. Installiere Talaria über seine Seite in Hermes neu.',
-    muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen',
+    muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen', yes: 'Ja', no: 'Nein', look: 'Schau auf den Bildschirm: Soll ich das machen?',
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
     open: 'Ich öffne %s', search: 'Ich suche nach „%s“', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
     choiceHint: 'Sag die Nummer oder den Namen, oder klick.', scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte'
@@ -197,6 +197,60 @@ function isBareRefusal (words) {
   return isRefusal(words) && fold(words).split(' ').every(w => REFUSALS.has(w) || AROUND_REFUSAL.has(w))
 }
 
+/** What is only withdrawn, never everything that runs: during a countdown these are a no. */
+const UNDO = new Set(['annule', 'annuler', 'cancel', 'cancela', 'abbrechen'])
+const AGENT = new Set(['l', 'mon', 'ton', 'agent', 'the', 'my', 'your', 'el', 'mi', 'agente', 'den', 'dem', 'meinen', 'agenten'])
+
+/** « Stop », « arrête »: everything that runs, the agent in the background too. « Annule » is not one. */
+function stopsAll (words) { return isStop(words) && fold(words).split(' ').some(w => STOPS.has(w) && !UNDO.has(w)) }
+
+/** « Arrête l'agent », « stop my agent »: said while one runs. */
+function stopsAgent (words) { return stopsAll(fold(words).split(' ').filter(w => !AGENT.has(w)).join(' ')) }
+
+/** What says yes to a payment or a deletion, and lets a send go on. The Mac app holds the same list. */
+const YES = ['oui', 'ouais', 'ok', 'okay', 'd accord', 'daccord', 'vas y', 'allez y', 'go', 'confirme', 'je confirme', 'valide', 'je valide',
+  'bien sur', 'fais le', 'supprime le', 'supprime la', 'supprime les', 'efface le', 'efface la', 'efface les', 'paie le', 'paie la', 'paye le',
+  'paye la', 'tu peux', 'tu peux y aller', 'c est ca', 'je veux bien',
+  'yes', 'yeah', 'yep', 'sure', 'of course', 'go ahead', 'go for it', 'do it', 'confirm', 'i confirm', 'confirmed', 'delete it', 'delete them',
+  'pay it', 'you can', 'please do', 'i m sure',
+  'si', 'vale', 'claro', 'claro que si', 'por supuesto', 'adelante', 'de acuerdo', 'confirmo', 'confirma', 'hazlo', 'borralo', 'borrala',
+  'eliminalo', 'eliminala', 'pagalo', 'puedes',
+  'ja', 'jawohl', 'klar', 'naturlich', 'einverstanden', 'bestatige', 'ich bestatige', 'bestatigen', 'mach', 'mach das', 'mach es', 'mach ruhig',
+  'losch es', 'losche es', 'bezahl es', 'gerne']
+/** What may stand beside a yes, and is none by itself. */
+const BESIDE_YES = ['merci', 's il te plait', 'stp', 'please', 'thanks', 'thank you', 'por favor', 'gracias', 'bitte', 'danke', 'talaria', 'bon', 'alors',
+  'euh', 'c est bon', 'supprime', 'efface', 'paie', 'paye', 'delete', 'pay', 'borra', 'elimina', 'paga', 'losch', 'losche', 'bezahl',
+  'le', 'la', 'les', 'l', 'y', 'it', 'that', 'the', 'lo', 'el', 'es', 'das', 'den', 'die', 'fichier', 'file', 'datei', 'archivo', 'mail', 'message']
+
+/** The words without these phrases, the longest first; null when none was there. « Si » is a yes in Spanish only. */
+function without (text, phrases) {
+  let left = ` ${text} `
+  let found = false
+  for (const phrase of [...phrases].sort((a, b) => b.length - a.length)) {
+    if (phrase === 'si' && language !== 'es') continue
+    while (left.includes(` ${phrase} `)) { left = left.replace(` ${phrase} `, ' | '); found = true }
+  }
+  return found ? left : null
+}
+
+/** A real yes to `question`: short and whole, nothing else in it but a politeness or the question's own words. */
+function isYes (words, question = '') {
+  if (isRefusal(words) || isQuestion(words)) return false
+  const rest = without(fold(words), YES)
+  if (rest === null) return false
+  const about = new Set(fold(question).split(' '))
+  return (without(rest.trim(), BESIDE_YES) || rest).split(' ').every(w => !w || w === '|' || about.has(w))
+}
+
+/** One of those is somewhere in the sentence: said by the voice, the microphone could take it for the user's. */
+function holdsYes (text) { return without(fold(text), YES) !== null }
+
+/** « Oui, et envoie-le à Paul »: a yes with something else behind it. Not one, and not a no either. */
+function opensWithYes (words) {
+  const text = ` ${fold(words)} `
+  return !isRefusal(words) && YES.some(yes => (yes !== 'si' || language === 'es') && text.startsWith(` ${yes} `))
+}
+
 /** Verbs that start an order: « ouvre… », « open… », « abre… », « öffne… ». After a polite opener the infinitive
  * counts too, wherever it stands (« tu peux ouvrir Notes ? », « kannst du Notes öffnen? »). */
 const ORDERS = new Set(['ouvre', 'ferme', 'quitte', 'clique', 'appuie', 'tape', 'ecris', 'saisis', 'va', 'vas', 'cherche',
@@ -338,5 +392,5 @@ function asCards (choices) {
   return choices.length <= 3 && choices.every(c => c.title.length <= 30 && c.detail.length <= (choices.length === 3 ? 56 : 80))
 }
 
-module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, WORDS,
+module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, stopsAll, stopsAgent, WORDS,
   pickChoice, isNoChoice, cleanChoices, asCards, isQuestion }

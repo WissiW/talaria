@@ -13,6 +13,7 @@ const closeButton = document.getElementById('close')
 let shownChoices = ''
 let state = { mode: 'idle' }
 let typing = false
+let begunFor = null  // the question that was up when the words in the field were begun, 0 for none
 
 const HINT = { fr: 'Échap pour annuler', en: 'Esc to cancel', es: 'Esc para cancelar', de: 'Esc zum Abbrechen' }
 const PLACEHOLDER = { fr: 'Écris à Talaria…', en: 'Write to Talaria…', es: 'Escribe a Talaria…', de: 'Schreib Talaria…' }
@@ -104,8 +105,15 @@ function render () {
   micButton.setAttribute('aria-pressed', state.mic === false ? 'true' : 'false')
   if (state.brain && /^#[0-9a-f]{6}$/i.test(state.brain.color || '')) document.documentElement.style.setProperty('--accent', state.brain.color)
   if (state.countdown) {
+    const { ask, control, text } = state.countdown
     confirmBox.hidden = false
-    document.getElementById('confirm-text').textContent = state.countdown.text
+    document.getElementById('confirm-text').textContent = control ? `${text} — ${control}` : text
+    document.getElementById('confirm-hint').hidden = Boolean(ask)
+    for (const answer of ['yes', 'no']) {
+      const button = document.getElementById('confirm-' + answer)
+      button.hidden = !ask
+      button.textContent = state.countdown[answer] || ''
+    }
     document.getElementById('confirm-left').textContent = state.countdown.left + ' s'
   } else {
     confirmBox.hidden = true
@@ -149,12 +157,17 @@ window.talaria.on('chime', () => {
 
 window.talaria.on('state', next => { state = next; render() })
 
-for (const area of [pill, cardsBox]) {
+for (const area of [pill, cardsBox, confirmBox]) {
   area.addEventListener('mouseenter', () => window.talaria.send('ui:hover', true))
   area.addEventListener('mouseleave', () => { if (!typing) window.talaria.send('ui:hover', false) })
 }
 micButton.addEventListener('click', () => window.talaria.send('ui:mic'))
 closeButton.addEventListener('click', () => window.talaria.send('ui:stop'))
+// Yes takes a real click: Return or Space on a button comes as a click with no count.
+document.getElementById('confirm-yes').addEventListener('click', event => {
+  if (event.detail && state.countdown && state.countdown.ask) window.talaria.send('ui:yes', state.countdown.ask)
+})
+document.getElementById('confirm-no').addEventListener('click', () => window.talaria.send('ui:cancel'))
 document.getElementById('keyboard').addEventListener('click', () => setTyping(!typing))
 
 /** The field takes the place of the words; without a voice it is always there, under them. */
@@ -173,10 +186,15 @@ function setTyping (on) {
 }
 
 input.addEventListener('mousedown', () => { if (!typing) setTyping(true) })  // open by itself: the keyboard comes with your click
+input.addEventListener('input', () => {
+  if (!input.value) begunFor = null
+  else if (begunFor === null) begunFor = (state.countdown && state.countdown.ask) || 0
+})
 input.addEventListener('keydown', event => {
   if (event.key === 'Enter' && input.value.trim()) {
-    window.talaria.send('ui:ask', input.value.trim())
+    window.talaria.send('ui:ask', { text: input.value.trim(), ask: begunFor || 0 })
     input.value = ''
+    begunFor = null
     setTyping(false)
   } else if (event.key === 'Escape') {
     setTyping(false)

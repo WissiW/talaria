@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const IN = new Set(['state', 'chime', 'voice:start', 'voice:answer', 'voice:close', 'voice:speak', 'voice:note', 'voice:mute', 'overlay',
   'gemini:start', 'gemini:respond', 'gemini:speak', 'gemini:note', 'gemini:mute', 'gemini:close'])
-const OUT = new Set(['voice:offer', 'voice:event', 'voice:error', 'voice:closed', 'voice:reconnecting', 'ui:ask', 'ui:mic', 'ui:stop', 'ui:cancel', 'ui:keyboard', 'ui:hover', 'ui:choice'])
+const OUT = new Set(['voice:offer', 'voice:event', 'voice:error', 'voice:closed', 'voice:reconnecting', 'ui:ask', 'ui:mic', 'ui:stop', 'ui:cancel', 'ui:yes', 'ui:keyboard', 'ui:hover', 'ui:choice'])
 
 contextBridge.exposeInMainWorld('talaria', {
   on: (channel, listener) => { if (IN.has(channel)) ipcRenderer.on(channel, (event, payload) => listener(payload)) },

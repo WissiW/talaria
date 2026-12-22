@@ -17,6 +17,7 @@ const LOCALES = {
     hideSteps: "Hide",
     stepFailed: "did not work",
     inSeconds: "in {n} s, or Esc",
+    inCapsule: "Answer in the capsule: yes or no.",
     orType: "Or type",
     guidedSub: "To follow its moves by eye. It works more slowly.",
     accessTitle: "macOS access",
@@ -124,6 +125,7 @@ const LOCALES = {
     hideSteps: "Masquer",
     stepFailed: "n'a pas marché",
     inSeconds: "dans {n} s, ou Échap",
+    inCapsule: "Réponds dans la capsule : oui ou non.",
     orType: "Ou écris-lui",
     guidedSub: "Pour suivre ses gestes des yeux. Elle va moins vite.",
     accessTitle: "Accès macOS",
@@ -231,6 +233,7 @@ const LOCALES = {
     hideSteps: "Ocultar",
     stepFailed: "no funcionó",
     inSeconds: "en {n} s, o Esc",
+    inCapsule: "Responde en la cápsula: sí o no.",
     orType: "O escribe",
     guidedSub: "Para seguir sus gestos con la vista. Va más despacio.",
     accessTitle: "Acceso de macOS",
@@ -366,6 +369,7 @@ const LOCALES = {
     hideSteps: "Ausblenden",
     stepFailed: "hat nicht geklappt",
     inSeconds: "in {n} s, oder Esc",
+    inCapsule: "Antworte in der Kapsel: ja oder nein.",
     orType: "Oder schreib",
     guidedSub: "Damit du ihren Bewegungen folgen kannst. Sie arbeitet langsamer.",
     accessTitle: "macOS-Zugriff",
@@ -981,7 +985,7 @@ function Stage({ state, t }) {
       sub ? jsx('p', { className: 'tal-soft', children: sub }) : null,
       steps ? jsx(Steps, { steps, t }, id) : null,
       cancel ? jsx('button', { className: 'tal-go', 'data-warm': '', type: 'button', onClick: () => command('cancel'), children: t('cancel') }) : null,
-      cancel ? jsx('p', { className: 'tal-hint', children: state.countdown ? t('inSeconds').replace('{n}', state.countdown.left) : '' }) : null
+      cancel ? jsx('p', { className: 'tal-hint', children: state.countdown?.ask ? t('inCapsule') : state.countdown ? t('inSeconds').replace('{n}', state.countdown.left) : '' }) : null
     ]
   })
 }

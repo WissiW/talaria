@@ -11,6 +11,7 @@ function rig (options = {}) {
   const spoken = []
   const saved = []
   const journals = []
+  const notes = []
   const responses = []
   const tokens = []
   const voiceUsed = {}
@@ -20,7 +21,7 @@ function rig (options = {}) {
     brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
     voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
       respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
-      speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
+      speak: (text, delegation) => spoken.push([text, delegation]), note: text => notes.push(text), mute: () => {} },
     ui: { changed: () => ui.changes++, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
@@ -38,7 +39,7 @@ function rig (options = {}) {
       timers.shift()[1]()
     }
   }
-  return { session, sent, spoken, saved, journals, ui, tick, responses, tokens, voiceUsed, at: () => now }
+  return { session, sent, spoken, saved, journals, notes, ui, tick, responses, tokens, voiceUsed, at: () => now }
 }
 
 function live (r) {
@@ -679,7 +680,7 @@ function capsulePage () {
     document, navigator: { language: 'fr' }, setTimeout: fn => fn()
   })
   document.getElementById('input').hidden = true  // as in capsule.html
-  return { elements, sent, give: session => handlers.state(JSON.parse(JSON.stringify(session.snapshot()))) }
+  return { document, elements, sent, give: session => handlers.state(JSON.parse(JSON.stringify(session.snapshot()))) }
 }
 
 /** The sentence it shows for the session's state. */
@@ -706,7 +707,7 @@ test('without a voice, the field is open under the words that say so, and your k
   assert.deepEqual(page.sent.pop(), ['ui:keyboard', true])
   input.value = 'Ouvre Notes'
   input.fire('keydown', { key: 'Enter' })
-  assert.ok(page.sent.some(message => message[0] === 'ui:ask' && message[1] === 'Ouvre Notes'))
+  assert.ok(page.sent.some(message => message[0] === 'ui:ask' && message[1].text === 'Ouvre Notes'))
   assert.ok(page.sent.some(message => message[0] === 'ui:keyboard' && message[1] === false), 'the keys go back to the app Talaria acts in')
   assert.ok(!input.hidden && !line.hidden, 'ready for the next one, the answer above')
 
@@ -1140,4 +1141,355 @@ test('after a refusal: a bare one gets « okay », one that goes on is a new req
   s.session.onDelegation('d2')
   assert.equal(s.sent.at(-1).type, 'task')
   assert.match(s.sent.at(-1).text, /Marie/)
+})
+
+// ── A payment or a deletion: a real yes ──────────────────────────────────────
+
+const DELETION = 'Je supprime « Rapport.pdf » ?'
+const yeses = r => r.sent.filter(m => m.type === 'yes')
+const cancels = r => r.sent.filter(m => m.type === 'cancel')
+const stops = r => r.sent.filter(m => m.type === 'stop_agent')
+
+/** A request about to delete something: the question is on screen, and the voice has read it. */
+function questioned (r, { text = DELETION, ask = 7, read = true, extra = {} } = {}) {
+  if (!r.session.active) r.session.ask('Supprime le rapport')
+  r.sent.length = r.spoken.length = 0
+  r.session.onBrain({ type: 'countdown', ask, seconds: 60, text, ...extra })
+  if (read) { r.session.onVoiceText(text); r.tick(3500) }
+  return r.session.active
+}
+function asking (options) { const r = rig(); live(r); return { r, id: questioned(r, options) } }
+
+test('the question is said by the voice, shown for a minute, and only a yes sends a yes', () => {
+  const { r } = asking({ read: false, extra: { control: 'Supprimer' } })
+  assert.deepEqual(r.spoken, [[DELETION, null]])
+  assert.match(r.notes.at(-1), /Do not answer it, do not delegate it/)
+  const { countdown } = r.session.snapshot()
+  assert.deepEqual({ ...countdown }, { text: DELETION, left: 60, total: 60, ask: 7, control: 'Supprimer', yes: L('yes'), no: L('no') })
+  r.session.onVoiceText(DELETION)
+  r.tick(3500)
+  assert.equal(yeses(r).length, 0)
+  r.session.onUserText('Oui, vas-y')
+  r.tick(700)
+  assert.deepEqual(yeses(r), [{ type: 'yes', ask: 7 }])
+  assert.equal(r.session.snapshot().countdown, undefined)
+  r.tick(70000)
+  assert.equal(yeses(r).length, 1, 'once')
+})
+
+test('no answer is not a yes: the question stays until the brain ends it', () => {
+  const { r, id } = asking()
+  r.tick(80000)
+  assert.equal(yeses(r).length, 0)
+  assert.ok(r.session.snapshot().countdown, 'the brain counts, and waits while words are said')
+  r.session.onBrain({ type: 'result', id, call_id: 'x', ok: false })
+  assert.equal(r.session.snapshot().countdown, undefined)
+})
+
+test('words from before the question, or from the voice, never say yes', () => {
+  const early = asking({ read: false }).r
+  early.session.onUserText('Oui')
+  early.tick(300)
+  early.session.onUserText(' oui, vas-y')   // the same breath
+  early.tick(3000)
+  assert.equal(yeses(early).length, 0, 'the voice has not read the question yet')
+  assert.ok(early.session.snapshot().countdown, 'and they refuse nothing')
+  const echo = rig()
+  live(echo)
+  questioned(echo, { text: 'Je supprime « Oui.pdf » ?', read: false })
+  echo.session.onVoiceText('Je supprime Oui.pdf')
+  echo.tick(1100)
+  echo.session.onUserText('Je supprime oui pdf')
+  echo.tick(700)
+  assert.equal(yeses(echo).length, 0)
+  assert.ok(echo.session.snapshot().countdown)
+  const silent = asking({ read: false }).r   // a voice that never read it
+  silent.tick(4100)
+  silent.session.onUserText('Oui')
+  silent.tick(700)
+  assert.equal(yeses(silent).length, 1)
+})
+
+test('a name that holds a yes is not read aloud: the voice points at the screen', () => {
+  const { r } = asking({ text: 'Je clique sur « OK » ?', read: false })
+  assert.deepEqual(r.spoken, [[L('look'), null]])
+  assert.equal(r.session.snapshot().countdown.text, 'Je clique sur « OK » ?')
+})
+
+test('a yes heard after the voice itself said one does not count: it asks again, and that one can be answered', () => {
+  const { r } = asking({ read: false })
+  r.session.onVoiceText('OK, je supprime le rapport, tu es sûr ?')
+  r.tick(5000)
+  r.session.onUserText('Oui')
+  r.tick(700)
+  assert.equal(yeses(r).length, 0)
+  assert.deepEqual(r.spoken.at(-1), [L('look'), null])
+  r.session.onVoiceText(L('look'))
+  r.tick(4000)
+  r.session.onUserText('Oui')
+  r.tick(700)
+  assert.equal(yeses(r).length, 1)
+})
+
+test('a no, a correction or a stop ends the question; the words that ask for something else are a new request', () => {
+  const refused = asking()
+  refused.r.session.onUserText('Non')
+  assert.deepEqual(refused.r.sent.at(-1), { type: 'cancel', id: refused.id }, 'at once')
+  refused.r.tick(700)
+  refused.r.session.onDelegation('d1')
+  assert.deepEqual(refused.r.spoken.at(-1), [L('okay'), 'd1'])
+  const other = asking()
+  other.r.session.onUserText('Ouvre plutôt Notes')
+  assert.ok(!cancels(other.r).length && other.r.sent.at(-1).type === 'hold', 'until the words have settled')
+  other.r.session.onDelegation('d2')
+  other.r.tick(1000)
+  assert.deepEqual(cancels(other.r), [{ type: 'cancel', id: other.id }])
+  assert.equal(other.r.sent.at(-1).text, 'Ouvre plutôt Notes')
+  const late = asking()
+  late.r.session.onUserText('Oui')
+  late.r.tick(300)
+  late.r.session.onUserText('... non, attends')
+  late.r.tick(700)
+  assert.ok(!yeses(late.r).length && cancels(late.r).length === 1)
+})
+
+test('a no said right after the yes still stops it, as long as the step is not over', () => {
+  const { r, id } = asking()
+  r.session.onUserText('Oui')
+  r.tick(700)
+  r.session.onUserText(' non non attends')
+  assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
+  const over = asking()
+  over.r.session.onUserText('Oui')
+  over.r.tick(700)
+  over.r.session.onBrain({ type: 'result', id: over.id, call_id: 'x', ok: true })
+  over.r.session.onUserText(' non')
+  assert.equal(cancels(over.r).length, 0)
+})
+
+test('thanks, a hum or a yes with more behind it leave the question up', () => {
+  for (const words of ['Merci', 'Euh', 'Super', 'Oui, supprime aussi le dossier de Paul']) {
+    const { r } = asking()
+    r.session.onUserText(words)
+    r.session.onDelegation('d1')
+    r.tick(1000)
+    assert.ok(!yeses(r).length && !cancels(r).length && r.session.snapshot().countdown, words)
+    assert.ok(!r.sent.some(m => m.type === 'task'), words)
+  }
+})
+
+test('the yes is not a request of its own, whatever the voice hands over', () => {
+  const { r, id } = asking()
+  r.session.onUserText('Oui')
+  r.session.onDelegation('d1')
+  r.tick(700)
+  assert.equal(yeses(r).length, 1)
+  r.session.onDelegation('d2')
+  r.tick(6000)
+  assert.ok(!r.sent.some(m => m.type === 'task') && r.session.active === id && r.spoken.length === 1, 'nothing said but the question')
+  r.session.onBrain({ type: 'done', id, text: 'C’est supprimé.' })
+  assert.deepEqual(r.spoken.at(-1), ['C’est supprimé.', 'd2'])
+})
+
+test('Gemini asking for it is never the yes: its words are the model\'s', () => {
+  const { r, id } = asking()
+  r.session.onGeminiCall('g1', 'do', { request: 'Oui, supprime le rapport' })
+  r.tick(5000)
+  assert.ok(!yeses(r).length && !cancels(r).length && r.session.active === id)
+  assert.equal(r.responses.at(-1)[0], 'g1')
+  // The user's own words do; and the call that comes with them, or a little after, is not a second deletion.
+  r.session.onUserText('Oui')
+  r.session.onGeminiCall('g2', 'do', { request: 'Supprime le rapport' })
+  r.tick(700)
+  r.tick(100)
+  r.session.onGeminiCall('g3', 'do', { request: 'Supprime le rapport' })
+  assert.ok(yeses(r).length === 1 && !cancels(r).length && !r.sent.some(m => m.type === 'task'))
+  assert.deepEqual(r.responses.slice(-2).map(a => a[0]), ['g2', 'g3'])
+  const other = asking()
+  other.r.session.onUserText('Ouvre plutôt Notes')
+  other.r.session.onGeminiCall('g4', 'do', { request: 'Ouvre Notes' })
+  other.r.tick(700)
+  other.r.tick(100)
+  assert.ok(cancels(other.r).length === 1 && other.r.sent.at(-1).text === 'Ouvre Notes')
+})
+
+test('the button says yes to the question it was shown for, and not in its first half second', () => {
+  const { r, id } = asking({ read: false })
+  r.session.yes(7)
+  assert.equal(yeses(r).length, 0, 'a click meant for what was there before')
+  r.tick(600)
+  r.session.yes(6)
+  assert.equal(yeses(r).length, 0)
+  r.session.yes(7)
+  r.session.yes(7)
+  assert.deepEqual(yeses(r), [{ type: 'yes', ask: 7 }])
+  assert.equal(r.session.active, id)
+  const no = asking({ read: false })
+  no.r.session.cancelCurrent()
+  assert.deepEqual(cancels(no.r), [{ type: 'cancel', id: no.id }])
+  assert.ok(no.r.session.items.some(item => item.text === L('stopped')))
+})
+
+test('typed in the capsule, a yes counts when it was begun after the question; from anywhere else it never does', () => {
+  const typed = asking({ read: false }).r
+  typed.session.ask('oui', { mine: true })
+  assert.ok(!yeses(typed).length && typed.session.snapshot().countdown, 'begun before the question')
+  typed.session.ask('oui', { mine: true, ask: 7 })
+  assert.equal(yeses(typed).length, 1)
+  const link = asking({ read: false })
+  link.r.session.ask('oui')
+  assert.ok(!yeses(link.r).length && cancels(link.r).length === 1, 'the control link, a Hermes page: words as before')
+  const errand = asking({ read: false })
+  errand.r.session.errand('oui')
+  assert.ok(!yeses(errand.r).length && cancels(errand.r).length === 1)
+  const no = asking({ read: false })
+  no.r.session.ask('non', { mine: true, ask: 7 })
+  assert.ok(cancels(no.r).length === 1 && !no.r.sent.some(m => m.type === 'task'))
+  const other = asking({ read: false })
+  other.r.session.ask('Ouvre Notes', { mine: true, ask: 7 })
+  assert.ok(cancels(other.r).length === 1 && other.r.sent.at(-1).text === 'Ouvre Notes')
+  const thanks = asking({ read: false })
+  thanks.r.session.ask('merci', { mine: true, ask: 7 })
+  assert.ok(!cancels(thanks.r).length && thanks.r.session.snapshot().countdown)
+})
+
+test('the same yes lets the three seconds go on, said or typed, without making them shorter', () => {
+  for (const words of ['Oui, vas-y', 'Go', "D'accord", 'Merci']) {
+    const r = rig()
+    live(r)
+    const id = sending(r)
+    r.session.onUserText(words)
+    r.tick(1000)
+    assert.ok(!r.sent.some(m => ['hold', 'cancel', 'yes'].includes(m.type)), words)
+    assert.equal(r.session.snapshot().countdown.left, 2, words)
+    r.session.ask(words, { mine: true })
+    r.session.onDelegation('d1')
+    r.session.onUserText('')
+    assert.ok(r.session.active === id && r.sent.filter(m => m.type === 'task').length === 1, words + ': no request of its own')
+    const g = rig()
+    live(g)
+    const other = sending(g)
+    g.session.onUserText(words)
+    g.session.onGeminiCall('g1', 'do', { request: 'Envoie le mail' })
+    assert.ok(words === 'Merci' || g.session.active === other, words)
+  }
+})
+
+test('while a question is up every word holds it, a yes too', () => {
+  const { r } = asking()
+  r.session.onUserText('Oui')
+  assert.deepEqual(r.sent.at(-1), { type: 'hold' })
+})
+
+test('a second question does not run on the clock of the first', () => {
+  const { r } = asking({ read: false })
+  r.tick(600)
+  r.session.yes(7)
+  questioned(r, { ask: 8, read: false })
+  for (let i = 0; i < 5; i++) r.tick(1000)
+  assert.equal(r.session.snapshot().countdown.left, 55)
+})
+
+test('no question is read aloud in writing, or for a Hermes conversation, which is told one is up', () => {
+  const quiet = rig()
+  quiet.session.errand('Supprime le rapport')
+  quiet.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  const id = quiet.session.active
+  questioned(quiet, { read: false })
+  assert.equal(quiet.spoken.length, 0)
+  assert.equal(quiet.session.errandResult(id).asking, true)
+  quiet.session.onBrain({ type: 'done', id, text: 'Je n’ai pas eu ton accord…', ended: true })
+  const result = quiet.session.errandResult(id)
+  assert.ok(result.done && result.ended && !result.asking)
+  const written = rig()
+  live(written)
+  written.session.voiceFailed('Pas de voix ici.')
+  written.spoken.length = 0
+  questioned(written, { read: false })
+  assert.equal(written.spoken.length, 0)
+})
+
+test('a request says which session it comes from', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Ouvre Notes')
+  assert.equal(r.sent.at(-1).session, r.session.sessionId)
+})
+
+test('« oui » after « tu veux toujours ? » is a new request', () => {
+  const { r, id } = asking()
+  r.session.onBrain({ type: 'done', id, text: 'Je n’ai pas eu ton accord, alors je ne l’ai pas fait. Tu veux toujours que je le fasse ?', ended: true })
+  r.tick(5000)
+  r.session.onUserText('Oui')
+  r.session.onDelegation('d9')
+  r.tick(700)
+  assert.equal(r.sent.at(-1).type, 'task')
+  assert.equal(yeses(r).length, 0)
+})
+
+test('the capsule puts yes and no beside the question, and only a real click on yes says it', () => {
+  const { r } = asking({ read: false, extra: { control: 'Supprimer' } })
+  const page = capsulePage()
+  const el = id => page.document.getElementById(id)
+  page.give(r.session)
+  assert.ok(el('confirm-text').textContent.includes('Rapport.pdf') && el('confirm-text').textContent.includes('Supprimer'))
+  assert.deepEqual([el('confirm-yes').textContent, el('confirm-no').textContent], [L('yes'), L('no')])
+  assert.ok(!el('confirm-yes').hidden && !el('confirm-no').hidden && el('confirm-hint').hidden)
+  el('confirm-yes').fire('click', { detail: 0 })   // Return or Space on the button: the keyboard is the user's app's
+  assert.ok(!page.sent.some(([channel]) => channel === 'ui:yes'))
+  el('confirm-yes').fire('click', { detail: 1 })
+  assert.deepEqual(page.sent.at(-1), ['ui:yes', 7])
+  el('confirm-no').fire('click', { detail: 1 })
+  assert.equal(page.sent.at(-1)[0], 'ui:cancel')
+  el('confirm').fire('mouseenter')
+  assert.deepEqual(page.sent.at(-1), ['ui:hover', true], 'else the click goes through the capsule')
+  const s = rig()
+  live(s)
+  sending(s)
+  page.give(s.session)
+  assert.ok(el('confirm-yes').hidden && el('confirm-no').hidden && !el('confirm-hint').hidden, 'three seconds: as before')
+})
+
+test('words typed in the capsule say which question was up when they were begun', () => {
+  const r = rig()
+  live(r)
+  const page = capsulePage()
+  const { input } = page.elements
+  page.give(r.session)
+  input.value = 'o'
+  input.fire('input')
+  questioned(r, { read: false })
+  page.give(r.session)
+  input.value = 'oui'
+  input.fire('input')
+  input.fire('keydown', { key: 'Enter' })
+  assert.deepEqual(page.sent.find(([channel]) => channel === 'ui:ask'), ['ui:ask', { text: 'oui', ask: 0 }])
+  page.sent.length = 0
+  input.value = 'oui'
+  input.fire('input')
+  input.fire('keydown', { key: 'Enter' })
+  assert.deepEqual(page.sent.find(([channel]) => channel === 'ui:ask'), ['ui:ask', { text: 'oui', ask: 7 }])
+})
+
+test('Gemini is given the question to read word for word, the rest in its own words', async () => {
+  const sent = []
+  const env = loadRenderer('gemini.js', { getUserMedia: async () => fakeStream() })
+  env.handlers['gemini:start']({ ticket: { ws_url: 'wss://example.test', token: 't', model: 'm' }, mic: true })
+  await new Promise(resolve => setImmediate(resolve))
+  env.sockets.forEach(socket => { socket.send = text => sent.push(text) })
+  env.handlers['gemini:speak']({ text: DELETION, exact: true })
+  env.handlers['gemini:speak']({ text: 'C’est fait.' })
+  assert.match(sent[0], /Say exactly this, nothing else: Je supprime/)
+  assert.match(sent[1], /briefly: C’est fait/)
+})
+
+test('the app lets the capsule say yes, and gives it to the session', () => {
+  const fs = require('fs')
+  const path = require('path')
+  const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8')
+  assert.match(read('preload.js'), /const OUT = [^\n]*'ui:yes'/)
+  assert.match(read('main.js'), /'ui:yes', \(event, ask\) => session\.yes\(ask\)/)
+  assert.match(read('main.js'), /session\.ask\(text, \{ mine: true, ask \}\)/)
+  assert.match(read('main.js'), /case 'say'[^]*?session\.ask\(text\)\n/)
+  for (const id of ['confirm-yes', 'confirm-no']) assert.match(read('capsule.html'), new RegExp(`<button id="${id}" type="button" tabindex="-1"`))
 })

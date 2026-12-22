@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert')
-const { keepsTask, isFiller, isStop, isRefusal, isBareRefusal, clean, describe, useLanguage } = require('../lib/words')
+const { keepsTask, isFiller, isStop, isRefusal, isBareRefusal, clean, describe, useLanguage, WORDS } = require('../lib/words')
 
 test('a filler, a reaction or a question about the task leaves it running', () => {
   for (const words of ['Du coup', 'euh bon', 'ok merci', "T'en es où ?", "t'attends quoi là", 'c\'est long']) {
@@ -114,4 +114,63 @@ test('the Mac refuses on the very same words', () => {
     assert.ok(list(js, here).length > 5, here)
     assert.deepEqual(list(swift, there), list(js, here), there)
   }
+})
+
+const { isYes, holdsYes, opensWithYes, stopsAll, stopsAgent } = require('../lib/words')
+const QUESTION = 'Je supprime « Rapport.pdf » ?'
+
+test('a yes to a payment or a deletion: short, whole, in the four languages', () => {
+  const yes = {
+    fr: ['Oui', 'Oui !', 'Ouais', 'OK', "D'accord", 'Vas-y', 'Oui, vas-y', 'Go', 'Je confirme', 'Bien sûr', 'Fais-le', 'Supprime-le', 'Oui, supprime Rapport.pdf',
+      'Oui, supprime le fichier', "Oui, s'il te plaît", 'Oui merci', 'Allez-y', 'Tu peux y aller', 'Tu peux', 'Je veux bien', "Oui, c'est bon", "Oui, c'est ça", 'Euh oui'],
+    en: ['Yes', 'Yep', 'Sure', 'Of course', 'Go ahead', 'Yes, do it', 'Yes please', 'Please do', "Yes, I'm sure", 'Delete it', 'Yes, delete the file', 'You can', 'Confirm'],
+    es: ['Sí', 'Vale', 'Claro que sí', 'Adelante', 'Sí, bórralo', 'Hazlo', 'De acuerdo', 'Sí, por favor', 'Puedes'],
+    de: ['Ja', 'Ja, bitte', 'Klar', 'Mach das', 'Gerne', 'Mach ruhig', 'Lösch es', 'Ja, die Datei', 'Natürlich', 'Einverstanden']
+  }
+  for (const [code, list] of Object.entries(yes)) {
+    useLanguage(code)
+    for (const words of list) assert.equal(isYes(words, QUESTION), true, `${code}: ${words}`)
+  }
+  useLanguage('fr')
+})
+
+test('anything else is not a yes', () => {
+  useLanguage('fr')
+  for (const words of ['', 'Merci', 'Super', 'Top', 'Parfait', 'Gracias', "C'est bon", 'Continue', 'Pourquoi pas', 'Euh', 'Oui ?', 'OK ?', 'Oui mais pas celui-là',
+    'Non', 'Non oui', 'Oui non', 'Supprime', 'Supprime Rapport.pdf', 'Rapport.pdf', 'Oui, supprime aussi le dossier de Paul', 'Oui et envoie-le à Paul', 'Attends, oui',
+    'Ouvre Notes', 'Si', 'Si tu veux', 'Yes but wait', "Don't", 'Ja, aber nicht jetzt']) {
+    assert.equal(isYes(words, QUESTION), false, words)
+  }
+})
+
+test('a sentence that holds a yes, or begins with one, is told from one that does not', () => {
+  for (const text of ['Je clique sur « OK » ?', 'Je supprime « OK.txt » ?', 'Are you sure?', 'Oui, je le fais ?']) assert.equal(holdsYes(text), true, text)
+  for (const text of [QUESTION, 'Je clique sur « Oklahoma » ?', 'Je paie « 45 € » ?', '']) assert.equal(holdsYes(text), false, text)
+  assert.equal(opensWithYes('Oui et envoie-le à Paul'), true)
+  assert.equal(opensWithYes('Ouvre Notes'), false)
+})
+
+test('a stop stops everything, « annule » only what is being asked, and the agent can be named', () => {
+  for (const words of ['Stop', 'Arrête', 'Non, stop', 'Para', 'Stopp']) assert.equal(stopsAll(words), true, words)
+  for (const words of ['Annule', 'Annuler', 'Cancel', 'Cancela', 'Abbrechen', 'Non, annule', 'Non']) assert.equal(stopsAll(words), false, words)
+  for (const words of ["Arrête l'agent", 'Stoppe mon agent', 'Stop my agent', 'Para el agente', 'Stopp den Agenten', 'Stop']) assert.equal(stopsAgent(words), true, words)
+  for (const words of ['Agent', "Arrête l'agent et ouvre Notes", "Demande à l'agent d'arrêter la musique"]) assert.equal(stopsAgent(words), false, words)
+})
+
+test('no sentence Talaria says itself around a question holds a yes', () => {
+  const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
+  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped']
+  const texts = Object.values(WORDS).map(w => w.look)
+  for (const key of wanted) {
+    const row = new RegExp(`"${key}": \\{([^]*?)\\},?\\n`).exec(spoken)
+    assert.ok(row, key)
+    const found = [...row[1].matchAll(/"(?:fr|en|es|de)": "((?:[^"\\\\]|\\\\.)*)"/g)].map(m => m[1])
+    assert.equal(found.length, 4, key)
+    texts.push(...found)
+  }
+  for (const code of ['fr', 'es']) {
+    useLanguage(code)
+    for (const text of texts) assert.equal(holdsYes(text.replace(/\{name\}/g, 'X')), false, text)
+  }
+  useLanguage('fr')
 })

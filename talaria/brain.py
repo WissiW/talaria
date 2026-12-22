@@ -658,6 +658,7 @@ SPOKEN: dict[str, dict[str, str]] = {
               "en": "The screen changed in the meantime, so I did nothing. Shall I try again?",
               "es": "La pantalla ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
               "de": "Der Bildschirm hat sich inzwischen geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"},
+    "agent_stopped": {"fr": "J'ai arrêté ton agent.", "en": "I stopped your agent.", "es": "He detenido a tu agente.", "de": "Ich habe deinen Agenten gestoppt."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",

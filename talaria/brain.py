@@ -510,6 +510,21 @@ class Unavailable(RuntimeError):
         self.said = said
 
 
+def _no_client(model: str, provider: str) -> Unavailable:
+    """Hermes gives no client: a limit it already knows is reached, no network to renew the sign-in, or no account."""
+    detail = f"no access to the model {model} through {provider} in Hermes"
+    if provider == "nous":
+        try:
+            from agent.nous_rate_guard import nous_rate_limit_remaining as left  # noqa: PLC0415
+            if left() or left(anonymous=True):
+                return Unavailable(spoken("busy"), f"usage_window: {detail}")  # said as any used-up quota
+        except Exception:
+            pass
+    if not live_rtc._online():
+        return Unavailable(live_rtc._no_internet("")["error"], detail)
+    return Unavailable(spoken("no_access", model=model.split("/")[-1]), detail)
+
+
 # How providers say that the model itself is the problem (it sees no images, takes no tools, is gone or not in the
 # plan): saying the request another way changes nothing.
 _WRONG_MODEL = re.compile(r"supports? (image|vision|multimodal)|(image|vision|multimodal)\w*( \w+)? (is|are) not supported"
@@ -1012,8 +1027,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                                       "uses (agent.auxiliary_client)") from exc
             made, resolved = resolver(provider, model=model, is_vision=True)
             if made is None:
-                raise Unavailable(spoken("no_access", model=model.split("/")[-1]),
-                                  f"no access to the model {model} through {provider} in Hermes")
+                raise _no_client(model, provider)
             state.update(client=made, name=resolved or model, at=time.monotonic())
         return state["client"], state["name"]
 

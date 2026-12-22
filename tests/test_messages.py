@@ -5,7 +5,7 @@ import json
 import sys
 import threading
 import urllib.error
-from types import SimpleNamespace as NS
+from types import ModuleType, SimpleNamespace as NS
 
 import pytest
 
@@ -26,6 +26,11 @@ def failing(exc):
     return complete
 
 
+@pytest.fixture(autouse=True)
+def _connected(monkeypatch):
+    monkeypatch.setattr(live_rtc, "_online", lambda: True)
+
+
 def error_of(complete, **kw):
     sent = []
     brain.Brain(complete, stream=None, **kw).run({"id": "t1", "text": "Fais"}, sent.append, lambda i: None)
@@ -39,6 +44,32 @@ def test_a_model_signed_out_is_never_a_request_to_rephrase(monkeypatch, lang):
     assert said["error"] != brain.spoken("refused")
     assert said["error"] == brain.spoken("no_access", model="gpt-5.4-mini")
     assert "openai-codex" in said["detail"]   # which account: for the trace
+
+
+def no_client(monkeypatch, remaining=None):
+    """Hermes gives no client for the model; `remaining`: the seconds left on the limit it wrote down for itself."""
+    guard = ModuleType("agent.nous_rate_guard")
+    guard.nous_rate_limit_remaining = lambda **k: remaining
+    monkeypatch.setitem(sys.modules, "agent", ModuleType("agent"))
+    monkeypatch.setitem(sys.modules, "agent.nous_rate_guard", guard)
+    return lambda *a, **k: (None, None)
+
+
+def test_a_quota_hermes_already_knows_is_used_up_never_reads_as_signed_out(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    none = no_client(monkeypatch, remaining=1800.0)
+    said = error_of(brain.hermes_complete("openai/gpt-5.4-mini", "nous", resolve=none), provider="nous")
+    assert "has no access" not in said["error"]
+    assert said.get("quota") and "Hermes quota" in said["error"]
+    other = error_of(brain.hermes_complete("gpt-5.4", "openai-codex", resolve=none), provider="openai-codex")
+    assert other["error"] == brain.spoken("no_access", model="gpt-5.4")   # that limit is not ChatGPT's
+
+
+def test_without_internet_the_brain_does_not_blame_the_account(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    monkeypatch.setattr(live_rtc, "_online", lambda: False)
+    said = error_of(brain.hermes_complete("m", "nous", resolve=no_client(monkeypatch)))
+    assert said["error"].startswith("No Internet connection")
 
 
 def test_once_the_account_is_connected_the_next_request_still_streams():
@@ -158,3 +189,44 @@ def test_the_voice_on_an_openai_key_never_blames_the_hermes_quota():
     said = exchange(post, NS(source="api_key", kind="api_key"))
     assert "Hermes quota" not in said["error"] and "OpenAI" in said["error"] and "insufficient_quota" not in said["error"]
     assert not said.get("quota")   # the model that acts may well answer: the session goes on in writing
+
+
+# ── No Internet (a train) ──────────────────────────────────────────────────
+
+OFFLINE = {"fr": "Pas de connexion Internet", "en": "No Internet connection", "es": "Sin conexión a Internet",
+           "de": "Keine Internetverbindung"}
+NOUS = NS(source="nous", kind="nous")
+
+
+def unreachable(cred, body, timeout):
+    raise urllib.error.URLError(OSError(8, "nodename nor servname provided, or not known"))
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_without_internet_the_voice_says_so(monkeypatch, lang):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    said = exchange(unreachable, NOUS)
+    assert "injoignable" not in said["error"] and "urlopen" not in said["error"]
+    assert said["error"].startswith(OFFLINE[lang]) and "nodename" in said["detail"]
+
+
+def test_a_voice_refused_is_not_a_missing_connection(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+
+    def post(cred, body, timeout):
+        if cred.kind == "nous":
+            unreachable(cred, body, timeout)
+        raise urllib.error.HTTPError("https://x", 503, "", None, io.BytesIO(b'{"error": {"code": "overloaded"}}'))
+    said = exchange(post, NOUS, NS(source="api_key", kind="api_key"))
+    assert "Internet" not in said["error"] and "GPT-Live" in said["error"]
+    assert "overloaded" not in said["error"] and "503" not in said["error"]   # for the trace only
+    assert "overloaded" in said["detail"] and "nodename" in said["detail"]
+
+
+@pytest.mark.parametrize("online", (True, False))
+def test_no_credential_blames_the_account_only_with_a_connection(monkeypatch, online):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    said = live_rtc.exchange("v=0\r\n", lambda key, default: default, online=lambda: online,
+                             credentials=lambda order: ([], "GPT-Live could not verify your Nous login: sign in again."))
+    assert ("sign in again" in said["error"]) is online and not said["error"].endswith("..")
+    assert said["error"].startswith(OFFLINE["en"]) is not online

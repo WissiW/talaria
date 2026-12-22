@@ -152,6 +152,7 @@ function start () {
   brain = new Brain(brainCommand, {
     onMessage: message => {
       if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${JSON.stringify((message.call || {}).args || {}).slice(0, 200)}`)
+      if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${String(message.detail).slice(0, 300)}`)
       if (message.type === 'done') log(`FIN ${message.id} : « ${message.text} »`)
       session.onBrain(message)
     },

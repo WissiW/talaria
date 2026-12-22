@@ -90,8 +90,11 @@ def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
     """LiveCredentials in the order asked, from Hermes's GPT-Live module; and why none, if none."""
     try:
         from speech.voice import live as hermes_live  # noqa: PLC0415 - Hermes's own credential owner
-    except Exception as exc:  # pragma: no cover - outside Hermes
-        return [], f"Hermes GPT-Live indisponible ({exc.__class__.__name__})"
+    except Exception:  # pragma: no cover - outside Hermes
+        return [], tr("cette version de Hermes n'a pas GPT-Live, mets Hermes à jour",
+                      "this version of Hermes has no GPT-Live, update Hermes",
+                      "esta versión de Hermes no tiene GPT-Live, actualiza Hermes",
+                      "diese Version von Hermes hat kein GPT-Live, aktualisiere Hermes")
     found: list[Any] = []
     reasons: list[str] = []
     for kind in order:
@@ -237,9 +240,28 @@ def _post_session(cred: Any, body: dict[str, Any], timeout: float) -> dict[str, 
         return json.loads(resp.read(_SDP_LIMIT + 65536).decode("utf-8"))
 
 
+def _online() -> bool:
+    """Whether anything answers at Hermes's own portal, where the sign-in was just checked."""
+    try:
+        urllib.request.urlopen("https://portal.nousresearch.com", timeout=4).close()
+    except urllib.error.HTTPError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _no_internet(detail: str) -> dict[str, Any]:
+    return {"ok": False, "detail": detail,
+            "error": tr("Pas de connexion Internet. Vérifie-la, puis réessaie.", "No Internet connection. Check it, then try again.",
+                        "Sin conexión a Internet. Compruébala y vuelve a intentarlo.",
+                        "Keine Internetverbindung. Prüfe sie und versuch es noch einmal.")}
+
+
 def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
              post: Optional[Callable[[Any, dict[str, Any], float], dict[str, Any]]] = None,
-             credentials: Optional[Callable[[tuple[str, ...]], tuple[list[Any], str]]] = None) -> dict[str, Any]:
+             credentials: Optional[Callable[[tuple[str, ...]], tuple[list[Any], str]]] = None,
+             online: Callable[[], bool] = _online) -> dict[str, Any]:
     """The app's WebRTC offer in, the Live session's answer out (never a credential)."""
     # SDP lines end with CRLF, the last one included: the parser reads a stripped offer as truncated.
     offer = (offer_sdp or "").lstrip()
@@ -251,13 +273,16 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
     order = AUTH_CHOICES.get(auth, AUTH_CHOICES["nous"])
     creds, why = (credentials or _hermes_credentials)(order)
     if not creds:
+        if not online():  # the sign-in could not be checked: nothing is wrong with the account
+            return _no_internet(why)
         return {"ok": False, "error": tr("Aucun accès GPT-Live dans Hermes", "No GPT-Live access in Hermes",
                                          "Sin acceso a GPT-Live en Hermes", "Kein GPT-Live-Zugang in Hermes")
-                + ": " + (why or tr("aucun identifiant", "no credentials", "ninguna credencial", "keine Zugangsdaten")) + "."}
+                + ": " + (why or tr("aucun identifiant", "no credentials", "ninguna credencial", "keine Zugangsdaten")).rstrip(".") + "."}
     post = post or _post_session
     model = str(setting("rtc_model", DEFAULT_LIVE_MODEL) or DEFAULT_LIVE_MODEL)
     models = [model] + ([FALLBACK_LIVE_MODEL] if model == DEFAULT_LIVE_MODEL else [])
-    errors: list[str] = []
+    errors: list[str] = []   # for the trace
+    answered = False         # someone was reached: the connection works
     for cred in creds:
         for live_model in models:
             session = build_session(model=live_model, voice=str(setting("rtc_voice", DEFAULT_VOICE) or ""))
@@ -265,6 +290,7 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                 answer = post(cred, {"session": session, "transport": {"type": "webrtc", "sdp": offer}},
                               REQUEST_TIMEOUT_S)
             except urllib.error.HTTPError as exc:
+                answered = True
                 try:
                     detail = exc.read(8192).decode("utf-8", "replace")
                 except OSError:
@@ -278,22 +304,27 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                 if exc.code in (400, 404) and "model" in detail.lower() and live_model != models[-1]:
                     continue
                 break
-            except Exception as exc:  # network
-                errors.append(f"{cred.source} : injoignable ({_scrub(exc)})")
+            except Exception as exc:
+                answered = answered or not isinstance(exc, OSError)  # OSError: no name, no route, a timeout
+                errors.append(f"{cred.source} : {_scrub(exc)}")
                 break
+            answered = True
             sdp = str(((answer or {}).get("transport") or {}).get("sdp") or "")
             session_id = str(((answer or {}).get("session") or {}).get("id") or "")
             if not sdp.startswith("v=0"):
-                errors.append(f"{cred.source}: " + tr("pas de réponse WebRTC", "no WebRTC answer", "sin respuesta WebRTC",
-                                                         "keine WebRTC-Antwort"))
+                errors.append(f"{cred.source} : no WebRTC answer")
                 break
             result = {"ok": True, "engine": "gpt-live", "sdp": sdp, "session_id": session_id, "model": live_model,
                       "via": cred.source, "protocol": "live"}
             if getattr(cred, "kind", "") == "nous" and session_id:
                 result["release_id"] = session_id
             return result
-    return {"ok": False, "error": tr("GPT-Live a refusé la session", "GPT-Live refused the session",
-                                     "GPT-Live ha rechazado la sesión", "GPT-Live hat die Sitzung abgelehnt") + ": " + " | ".join(errors)}
+    if not answered:
+        return _no_internet(" | ".join(errors))
+    return {"ok": False, "detail": " | ".join(errors),
+            "error": tr("GPT-Live a refusé la session : réessaie dans un instant.", "GPT-Live refused the session: try again in a moment.",
+                        "GPT-Live ha rechazado la sesión: vuelve a intentarlo en un momento.",
+                        "GPT-Live hat die Sitzung abgelehnt: Versuch es gleich noch einmal.") + " " + _INSTEAD[_lang()]["voice"]}
 
 
 def close(release_id: str) -> dict[str, Any]:

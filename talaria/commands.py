@@ -334,10 +334,17 @@ def install_companion(*, open_after: bool = True, out: Callable[[str], None] = p
                "bad_checksum": tr("le fichier téléchargé ne correspond pas à la version attendue, il a été supprimé",
                                   "the downloaded file does not match the expected version; it was deleted"),
                "download": tr("le téléchargement a échoué", "the download failed") + " (" + detail + ")",
+               "still_open": tr("Talaria Live est encore ouverte et ne se ferme pas : redémarre ton ordinateur, puis réessaie",
+                                "Talaria Live is still open and does not close: restart your computer, then try again",
+                                "Talaria Live sigue abierta y no se cierra: reinicia el ordenador y vuelve a intentarlo",
+                                "Talaria Live ist noch offen und schließt sich nicht: Starte deinen Computer neu und versuch es noch einmal"),
                "missing_sources": tr("les fichiers de l'app manquent dans le plugin", "the app's files are missing from the plugin"),
                }.get(str(done.get("error")), str(done.get("error")))
         out(tr("Échec : ", "Failed: ") + why + ".")
         return 1
+    if done.get("restarted"):
+        out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version."))
+        return 0
     out(tr("Talaria Live est installée dans ", "Talaria Live is installed in ") + str(done.get("home"))
         + tr(". Raccourci : Ctrl+Espace.", ". Shortcut: Ctrl+Space."))
     return 0

@@ -34,7 +34,7 @@ session into your Hermes history.
 - **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
-- **Asks before it matters.** Sends, payments and deletions wait for your yes; banking and password apps are off limits.
+- **A pause before it matters.** Before a send, a payment or a deletion it recognises, Talaria shows what it is about to do and waits three seconds: press Esc or say "stop" to cancel, otherwise it goes ahead. Banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
@@ -113,7 +113,8 @@ Pick the colour of the sphere and the capsule, or let it follow your theme.
 
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
-- **Your approvals rule.** Sends, payments and deletions ask for your yes, following your Hermes approval setting.
+- **Your approvals rule.** Before a send, a payment or a deletion, a three-second countdown shows what is about to happen,
+  and the action goes ahead unless you cancel it. With approvals off in Hermes, there is no countdown.
   Starting a Talaria session is your yes to drive the desktop for that session: on Windows and Linux, Talaria answers
   Hermes's per-click `computer_use` prompt itself (as on the Mac, where it uses its own hands), and its countdown
   still stands before any send, payment, deletion or publication.
@@ -182,7 +183,7 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 | `model_tools.get_tool_definitions` | Schemas of web search and memory, so the brain can call them (`ctx.inventory()` gives names only) | The brain works without those tools |
 | `tools.calls.handle_function_call` | Batches go through Hermes's full tool path (hooks, approvals) | Falls back to the public `ctx.dispatch_tool` |
 | `tools.context.is_interrupted` | Stop pressed in Hermes stops a batch | Stop from the capsule still works |
-| `hermes_cli.config.load_config` | Reads Hermes's approval mode, which Talaria follows | Talaria asks before sensitive gestures |
+| `hermes_cli.config.load_config` | Reads Hermes's approval mode, which Talaria follows | Talaria counts down before sensitive gestures |
 | `agent.models_dev.get_model_capabilities` | Offers only models that see images | Every model is offered |
 | `speech.voice.live`, `speech.voice.gemini_live`, `agent.account_usage_nous`, `hermes_cli.urllib_security` | Live voice on the user's own Hermes accounts and quota | Live voice is unavailable; typing still works |
 | `persistence_assembly`, `persistence.conversation.*` | Writes the session into a Hermes conversation | The session is not journaled |

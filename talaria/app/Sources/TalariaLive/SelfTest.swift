@@ -346,7 +346,7 @@ enum SelfTest {
             ("question", { $0.asking = (1, "Supprimer"); $0.countdown = (L("Je supprime « %@ » ?", "Rapport.pdf"), 52, 60) }),
             ("question longue", { $0.asking = (2, "Voulez-vous vraiment supprimer ces 3 él…"); $0.countdown = (L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…"), 52, 60) }),
             ("question sans espace", { $0.asking = (3, "Supprimer_definitivement_les_fichiers_c…"); $0.countdown = (L("Je paie « %@ » ?", "facture_du_mois_de_novembre_2026_versio…"), 52, 60) }),
-            ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("J'appuie sur %@ pour supprimer ?", "⌘⌫"), 8, 60) }),
+            ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("Je supprime ce qui est sélectionné ?"), 8, 60) }),
             ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
             ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
             ("sans voix", { $0.dropChoices(); $0.micOn = false; $0.says(L("La voix ne passe pas sur ce réseau.") + " " + L("En attendant, écris-moi ta demande.")) }),
@@ -1343,18 +1343,36 @@ enum SelfTest {
         let deletion = "Je supprime « Rapport.pdf » ?"
         for (code, list) in [
             ("fr", ["Oui", "Oui !", "Ouais", "OK", "D'accord", "Vas-y", "Oui, vas-y", "Go", "Je confirme", "Bien sûr", "Fais-le", "Supprime-le", "Oui, supprime Rapport.pdf",
-                    "Oui, supprime le fichier", "Oui, s'il te plaît", "Oui merci", "Allez-y", "Tu peux y aller", "Tu peux", "Je veux bien", "Oui, c'est bon", "Oui, c'est ça", "Euh oui"]),
-            ("en", ["Yes", "Yep", "Sure", "Of course", "Go ahead", "Yes, do it", "Yes please", "Please do", "Yes, I'm sure", "Delete it", "Yes, delete the file", "You can", "Confirm"]),
-            ("es", ["Sí", "Vale", "Claro que sí", "Adelante", "Sí, bórralo", "Hazlo", "De acuerdo", "Sí, por favor", "Puedes"]),
-            ("de", ["Ja", "Ja, bitte", "Klar", "Mach das", "Gerne", "Mach ruhig", "Lösch es", "Ja, die Datei", "Natürlich", "Einverstanden"])] {
-            let missed = list.filter { !FastPath.isYes($0, to: deletion, language: code) }
+                    "Oui, supprime le fichier", "Oui, s'il te plaît", "Oui merci", "Allez-y", "Tu peux y aller", "Tu peux", "Je veux bien", "Oui, c'est bon", "Oui, c'est ça", "Euh oui",
+                    "Ben oui", "Mais oui", "Hum, oui", "Allez, vas-y", "Ah oui", "Absolument", "Oui, tu peux le supprimer", "Tu peux supprimer", "Du coup oui"]),
+            ("en", ["Yes", "Yep", "Sure", "Of course", "Go ahead", "Yes, do it", "Yes please", "Please do", "Yes, I'm sure", "Delete it", "Yes, delete the file", "You can", "Confirm",
+                    "Absolutely", "All right", "Um, yes", "Yes, you can delete it"]),
+            ("es", ["Sí", "Vale", "Claro que sí", "Adelante", "Sí, bórralo", "Hazlo", "De acuerdo", "Sí, por favor", "Puedes", "Pues sí", "Desde luego", "Sí, puedes borrarlo"]),
+            ("de", ["Ja", "Ja, bitte", "Klar", "Mach das", "Gerne", "Mach ruhig", "Lösch es", "Ja, die Datei", "Natürlich", "Einverstanden", "Na klar", "Genau", "Aber ja",
+                    "Ja, du kannst es löschen"])] {
+            let missed = list.filter { !FastPath.isYes($0, to: deletion, kind: "delete", language: code) }
             check("Un oui est un oui (\(code))", missed.isEmpty, missed.isEmpty ? "\(list.count) façons" : missed.joined(separator: " | "))
         }
         let not = ["", "Merci", "Super", "Top", "Parfait", "Gracias", "C'est bon", "Continue", "Pourquoi pas", "Euh", "Oui ?", "OK ?", "Oui mais pas celui-là", "Non", "Non oui", "Oui non",
                    "Supprime", "Supprime Rapport.pdf", "Rapport.pdf", "Oui, supprime aussi le dossier de Paul", "Oui et envoie-le à Paul", "Attends, oui", "Ouvre Notes", "Si", "Si tu veux",
-                   "Yes but wait", "Don't", "Ja, aber nicht jetzt"].filter { FastPath.isYes($0, to: deletion, language: "fr") }
+                   "Yes but wait", "Don't", "Ja, aber nicht jetzt", "Oui mais", "Mais"].filter { FastPath.isYes($0, to: deletion, kind: "delete", language: "fr") }
         check("Rien d'autre n'est un oui", not.isEmpty, not.joined(separator: " | "))
-        check("Une phrase qui contient un oui se reconnaît", ["Je clique sur « OK » ?", "Je supprime « OK.txt » ?", "Are you sure?"].allSatisfy { FastPath.holdsYes($0, language: "fr") }
+        let payment = "Je paie « 45 € » ?"
+        for (code, deletes, pays) in [
+            ("fr", ["Supprime-le", "Efface-le", "OK supprime", "Oui, supprime-le", "Supprime"], ["Paie-le", "Paye-la", "OK paie", "Oui, tu peux payer", "Achète-le"]),
+            ("en", ["Delete it", "Yes, delete it", "Delete them"], ["Pay it", "Yes, pay", "Buy it"]), ("es", ["Bórralo", "Sí, elimínalo"], ["Págalo", "Sí, paga"]),
+            ("de", ["Lösch es", "Ja, lösche es"], ["Bezahl es", "Ja, bezahlen"])] {
+            let crossed = (deletes.map { ($0, payment, "pay") } + pays.map { ($0, deletion, "delete") }).filter { words, question, kind in
+                FastPath.isYes(words, to: question, kind: kind, language: code) || FastPath.leavesQuestion(words, to: question, kind: kind, language: code) }.map(\.0)
+            let own = FastPath.isYes(deletes[0], to: deletion, kind: "delete", language: code) && FastPath.isYes(pays[0], to: payment, kind: "pay", language: code)
+            check("« Supprime-le » n'est pas un oui à un paiement, ni l'inverse (\(code))", crossed.isEmpty && own, crossed.joined(separator: " | "))
+        }
+        let lost = [("Supprime", deletion, "delete"), ("C'est bon", deletion, "delete"), ("Supprime Rapport.pdf", deletion, "delete"), ("Oui mais", deletion, "delete"), ("Delete", deletion, "delete"),
+                    ("Lösche", deletion, "delete"), ("Paie", payment, "pay"), ("Pay", payment, "pay"), ("Lance le paiement", "Je lance le paiement ?", "pay"), ("Enfin oui", payment, "pay"), ("Euh", payment, "pay")]
+            .filter { FastPath.isYes($0, to: $1, kind: $2, language: "fr") || !FastPath.leavesQuestion($0, to: $1, kind: $2, language: "fr") }.map(\.0)
+        let kept = ["Ouvre Notes", "Supprime le dossier de Paul", "Non", "Annule", "Plutôt demain"].filter { FastPath.leavesQuestion($0, to: deletion, kind: "delete", language: "fr") }
+        check("Le verbe de la question laisse la question, une demande non", lost.isEmpty && kept.isEmpty, (lost + kept).joined(separator: " | "))
+        check("Une phrase qui contient un oui se reconnaît", ["Je clique sur « OK » ?", "Je supprime « OK.txt » ?", "Are you sure?", "Je supprime « la photo du mariage » ?", "Je paie « la facture » ?"].allSatisfy { FastPath.holdsYes($0, language: "fr") }
               && ![deletion, "Je clique sur « Oklahoma » ?", "Je paie « 45 € » ?", ""].contains { FastPath.holdsYes($0, language: "fr") }, "")
         check("« Oui et envoie-le à Paul » laisse la question", FastPath.opensWithYes("Oui et envoie-le à Paul", language: "fr") && !FastPath.opensWithYes("Ouvre Notes", language: "fr"), "")
         let stops = ["Arrête l'agent", "Stoppe mon agent", "Stop my agent", "Para el agente", "Stopp den Agenten", "Stop", "Arrête", "Non, stop"].filter { !FastPath.stopsAgent($0) }
@@ -1378,9 +1396,11 @@ enum SelfTest {
         }
         all("Un paiement ou une suppression demande un oui", [
             "Supprimer", "Supprimer…", "Delete", "Effacer tout", "Mettre à la corbeille", "Move to Trash", "Eliminar", "Mover a la papelera", "Löschen", "In den Papierkorb",
-            "Mettre à la poubelle", "Move to Bin", "In den Mülleimer", "Tirar a la basura", "Supprimer le moyen de paiement"].map { ($0, needs($0), "delete") }
+            "Mettre à la poubelle", "Move to Bin", "Bin", "Bin (3)", "Empty Bin", "Move to the bin", "Recycle Bin", "In den Mülleimer", "Tirar a la basura", "Supprimer le moyen de paiement"].map { ($0, needs($0), "delete") }
             + ["Payer", "Pay now", "Acheter", "Place order", "Pagar ahora", "Realizar pedido", "Jetzt zahlen", "Zahlungspflichtig bestellen", "Zur Kasse gehen", "Virement"].map { ($0, needs($0), "pay") })
         all("Un envoi ou un formulaire garde ses trois secondes", ["Envoyer", "Send", "Senden", "Publier", "Confirmer", "Valider", "Submit", "Transférer", "Régler la facture"].map { ($0, needs($0), "") })
+        all("« Bin », en allemand, n'est pas une corbeille", ["Bin gleich da", "Bin dabei!", "Tom – Bin gleich da", "bin zu Hause", "Wo bin ich?", "Ja, bin da", "Ich bin einverstanden"].map {
+            ($0, needs($0) + (guardian.confirmWord(in: $0) ?? ""), "") })
         all("Ce que le modèle annonce compte aussi", [("OK", needs("OK", waits: true, intent: "delete"), "delete"), ("rien", needs(nil, waits: true, intent: "pay"), "pay"),
             ("envoi", needs("OK", waits: true, intent: "send"), ""), ("Supprimer annoncé paiement", needs("Supprimer", intent: "pay"), "delete")])
         all("Le dernier bouton d'un formulaire, à côté d'un montant à payer", [
@@ -1404,6 +1424,31 @@ enum SelfTest {
             ("\(title) \(window.first!.name) \(label)", needs(label, "bouton", window + [("bouton", label)], title: title), kind) })
         all("Entrée presse ce bouton-là", dialogs.filter { $0.2 != "Annuler" }.map { title, window, label, kind in
             ("\(title) \(window.first!.name)", needs(nil, "", window + [("bouton", label)], title: title, waits: false, keys: "return"), kind) })
+        // A page, or an app's own window, mostly speaks of deleting: only its own dialog, the way out beside the words, asks.
+        let page = "Projets - Google Chrome", forGood: [Named] = [("texte", "Supprimer définitivement ce projet ?"), cancel]
+        let many = [Named](repeating: ("ligne", "Fichier"), count: 30), links = [Named](repeating: ("lien", "Article"), count: 8)
+        let wide: [(String, [Named], String, String)] = [
+            (page, forGood, "Continuer", "delete"), (page, forGood, "OK", "delete"), (page, forGood, "Confirmer", "delete"),
+            (page, [("texte", "Delete this project? This cannot be undone."), ("bouton", "Cancel")], "Continue", "delete"),
+            (page, [("texte", "Delete project"), ("texte", "This action cannot be undone."), ("bouton", "Cancel")], "Continue", "delete"),
+            (page, [("texte", "¿Eliminar este proyecto?"), ("bouton", "Cancelar")], "Aceptar", "delete"),
+            (page, [("texte", "Dieses Projekt wird endgültig gelöscht."), ("bouton", "Abbrechen")], "Weiter", "delete"),
+            (page, [("texte", "Voulez-vous vraiment supprimer ce projet ?"), cancel], "Oui", "delete"),
+            ("Documents", many + [("texte", "Voulez-vous vraiment supprimer « Projet » ?"), cancel], "OK", "delete"),
+            ("", [("texte", "Are you sure you want to pay $45?"), ("bouton", "No")], "Yes", "pay")]
+        // What went at once before still does.
+        let everyday: [(String, [Named], String, String)] = [
+            (page, [("texte", "Comment supprimer mon compte ?"), ("texte", "Réponse")], "OK", ""), (page, [("texte", "Comment supprimer mon compte ?")] + links + [cancel], "OK", ""),
+            (page, [("texte", "Sicher bezahlen mit PayPal"), ("texte", "Wir verwenden Cookies")], "OK", ""), (page, [("texte", "Sicher bezahlen mit PayPal"), ("texte", "Warenkorb")], "Weiter einkaufen", ""),
+            ("Schuhe", [("texte", "Sicher bezahlen mit PayPal"), ("champ", "Postleitzahl")], "Weiter", ""),
+            ("", [("texte", "Are you sure you want to sign out? You will need your password in order to come back."), ("bouton", "No")], "Yes", ""),
+            ("", [("texte", "Êtes-vous sûr de vouloir quitter ? Un transfert est en cours"), ("bouton", "Non")], "Oui", "")]
+        for (name, cases) in [("Dans une page ou une grande fenêtre, sa boîte de dialogue demande un oui", wide), ("Un clic ou une touche de tous les jours ne demande rien", everyday)] {
+            all(name, cases.flatMap { title, window, label, kind in
+                [("\(window.first!.name) \(label)", needs(label, "bouton", window + [("bouton", label)], title: title, web: title == page), kind)]
+                + ["return", "space"].map { ("\(window.first!.name) \($0)", needs(nil, "", window + [("bouton", label)], title: title, waits: false, keys: $0, web: title == page), kind) }
+            })
+        }
         all("Les raccourcis qui suppriment", ["cmd+delete", "cmd+backspace", "shift+delete", "ctrl+d", "alt+ctrl+delete"].map { ($0, needs(nil, waits: true, keys: $0), "delete") }
             + ["cmd+return", "ctrl+return", "alt+s", "cmd+shift+d"].map { ($0, needs(nil, waits: true, keys: $0), "") } + [("dans un navigateur", needs(nil, waits: true, keys: "ctrl+d", web: true), "")])
 
@@ -1420,7 +1465,15 @@ enum SelfTest {
             ("un montant", question([("bouton", "Payer 45 €")], kind: "pay"), L("Je clique sur « %@ » ?", "Payer 45 €")),
             ("montant affiché", question([("bouton", "Payer")], [("texte", "Total : 45,00 €")], about: "billet, 45 €", kind: "pay"), L("Je paie « %@ » ?", "billet, 45 €") + " — Payer"),
             ("montant absent de l'écran", question([("bouton", "Payer")], [("texte", "Total : 450 €")], about: "billet, 45 €", kind: "pay"), L("Je lance le paiement ?") + " — Payer"),
-            ("un raccourci", question([], keys: "⌘⌫"), L("J'appuie sur %@ pour supprimer ?", "⌘⌫")), ("un raccourci nommé", question([], keys: "⌘⌫", about: "Rapport.pdf"), L("Je supprime « %@ » ?", "Rapport.pdf") + " — ⌘⌫"),
+            ("montant sans sa monnaie", question([("bouton", "Payer")], [("texte", "Total : 450 €")], about: "billet, 45", kind: "pay"), L("Je lance le paiement ?") + " — Payer"),
+            ("montant avec ses centimes", question([("bouton", "Payer")], [("texte", "Total : 450 €")], about: "billet, 45,00", kind: "pay"), L("Je lance le paiement ?") + " — Payer"),
+            ("la livraison n'est pas le total", question([("bouton", "Payer")], [("texte", "Total : 450 €"), ("texte", "Livraison 45 €")], about: "billet, 45 €", kind: "pay"), L("Je lance le paiement ?") + " — Payer"),
+            ("le total sans sa monnaie", question([("bouton", "Payer")], [("texte", "Total : 450 €"), ("texte", "Livraison 45 €")], about: "billet, 450", kind: "pay"), L("Je paie « %@ » ?", "billet, 450") + " — Payer"),
+            ("quelle photo", question([("bouton", "Supprimer la photo")], about: "Mariage.jpg"), L("Je supprime « %@ » ?", "Mariage.jpg") + " — Supprimer la photo"),
+            ("la photo, sans plus", question([("bouton", "Supprimer la photo")]), L("Je clique sur « %@ » ?", "Supprimer la photo")),
+            ("tout", question([("bouton", "Supprimer tout")], about: "Rapport.pdf"), L("Je clique sur « %@ » ?", "Supprimer tout")),
+            ("le nom est dans le bouton", question([("bouton", "Supprimer Projet Alpha")], about: "Projet Alpha"), L("Je clique sur « %@ » ?", "Supprimer Projet Alpha")),
+            ("un raccourci", question([], keys: "⌘⌫"), L("Je supprime ce qui est sélectionné ?") + " — ⌘⌫"), ("un raccourci nommé", question([], keys: "⌘⌫", about: "Rapport.pdf"), L("Je supprime « %@ » ?", "Rapport.pdf") + " — ⌘⌫"),
             ("une boîte", question([("bouton", "OK")], [("texte", "Voulez-vous vraiment supprimer ces 3 éléments ?")]), L("Je clique sur « %@ » ?", "OK") + " — Voulez-vous vraiment supprimer ces 3 él…"),
             ("un texte à payer", question([], typed: "45", kind: "pay"), L("Je lance le paiement ?") + " — 45"),
             ("un nom trop long", question([("bouton", "Supprimer")], about: "un nom de fichier vraiment beaucoup trop long.pdf"), L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…") + " — Supprimer")])
@@ -1429,9 +1482,9 @@ enum SelfTest {
         func spot(_ id: Int, _ role: String, _ label: String, _ x: Int, _ y: Int, _ w: Int = 30) -> ScreenControl { ScreenControl(id: id, role: role, label: label, frame: CGRect(x: x, y: y, width: w, height: 30)) }
         let bin = spot(1, "AXButton", "Supprimer", 900, 10), report = spot(2, "AXStaticText", "Rapport.pdf", 10, 60, 400), quote = spot(3, "AXStaticText", "Devis.pdf", 10, 100, 400)
         let rows = Front(app: 1, title: "Documents", controls: [bin, report, quote])
-        func still(_ target: ScreenControl?, _ before: Front, touched: Bool = false, _ change: (inout Front) -> Void) -> Bool {
+        func still(_ target: ScreenControl?, _ before: Front, hand: Consent.Hand = .away, about: String = "", _ change: (inout Front) -> Void) -> Bool {
             var now = before; change(&now)
-            return Consent.same(target, before: before, now: now, touched: touched).yes
+            return Consent.same(target, before: before, now: now, hand: hand, about: about).yes
         }
         check("Après le oui, le même bouton est retrouvé, même renuméroté", still(bin, rows) { $0.controls = [spot(4, "AXButton", "Supprimer", 902, 11), report, quote] }, "")
         let line1 = spot(4, "AXButton", "Supprimer", 900, 60), line2 = spot(5, "AXButton", "Supprimer", 900, 100)
@@ -1443,11 +1496,33 @@ enum SelfTest {
             ("disparu", still(bin, rows) { $0.controls.removeFirst() }), ("ailleurs", still(bin, rows) { $0.controls[0] = spot(1, "AXButton", "Supprimer", 500, 10) }),
             ("un de plus", still(bin, rows) { $0.controls.append(spot(9, "AXButton", "Supprimer", 950, 10)) }), ("autre dossier", still(bin, rows) { $0.title = "Photos" }),
             ("autre app", still(bin, rows) { $0.app = 2 }), ("un nom qui ne dit rien, une fenêtre changée", still(bin, rows) { $0.controls.removeLast() }),
-            ("un clic ailleurs entre-temps", still(bin, rows, touched: true) { _ in }), ("un raccourci, autre dossier", still(nil, rows) { $0.title = "Photos" })]
+            ("un clic ailleurs entre-temps", still(bin, rows, hand: .used) { _ in }), ("un clic ailleurs, la chose dite", still(bin, rows, hand: .used, about: "Rapport.pdf") { _ in }), ("un raccourci, autre dossier", still(nil, rows) { $0.title = "Photos" })]
         let wrong = changes.filter(\.1).map(\.0)
         check("Après le oui, rien n'est fait si l'écran a changé", wrong.isEmpty, wrong.joined(separator: " | "))
         let named = spot(1, "AXButton", "Supprimer Rapport.pdf", 900, 10)
-        check("Un bouton qui nomme la chose supporte le reste", still(named, Front(app: 1, controls: [named, quote]), touched: true) { $0.controls.removeLast() }, "")
+        check("Un bouton qui nomme la chose supporte le reste", still(named, Front(app: 1, controls: [named, quote]), hand: .used) { $0.controls.removeLast() }, "")
+        // « Supprimer la photo » is the same on the next photo.
+        let next = ["Supprimer la photo", "Delete event", "Supprimer la ligne", "Supprimer tout", "Supprimer cette facture"].flatMap { label in
+            ["Mariage.jpg", "la photo du mariage", ""].filter { about in
+                let remove = spot(1, "AXButton", label, 900, 10), viewer = Front(app: 1, title: "Photos", controls: [remove, spot(2, "AXStaticText", "Mariage.jpg", 10, 300)])
+                return still(remove, viewer, about: about) { $0.controls[1] = spot(2, "AXStaticText", "Contrat.jpg", 10, 300) } || still(remove, viewer, hand: .used, about: about) { _ in }
+            }.map { "\(label), « \($0) »" }
+        }
+        check("« Supprimer la photo » ne supprime pas la photo suivante", next.isEmpty, next.joined(separator: " | "))
+        // A notice, « écrit… »: what names the thing, the rows and the amounts are what counts.
+        let mails = Front(app: 1, title: "Réception", controls: [bin, spot(2, "AXStaticText", "Réunion de jeudi", 10, 60, 400), spot(3, "AXStaticText", "en ligne", 10, 100)])
+        let notice = spot(9, "AXStaticText", "Conversation placée dans la corbeille", 300, 400)
+        func mail(_ hand: Consent.Hand = .away, _ change: (inout Front) -> Void) -> Bool { still(bin, mails, hand: hand, about: "Réunion de jeudi", change) }
+        check("Un avis qui passe n'annule pas le oui", mail { $0.controls.removeLast() } && mail { $0.controls += [notice, spot(10, "AXButton", "Annuler", 520, 400)] }
+              && mail { $0.controls[2] = spot(3, "AXStaticText", "écrit…", 10, 100) }, "")
+        let bill = Front(app: 1, controls: [spot(1, "AXButton", "Payer", 900, 10), spot(2, "AXStaticText", "Billet de train", 10, 60), spot(3, "AXStaticText", "Total : 45 €", 10, 100)])
+        let moved = [("un autre mail", mail { $0.controls[1] = spot(2, "AXStaticText", "Dentiste", 10, 60, 400) }), ("une ligne de plus", mail { $0.controls.append(spot(9, "AXRow", "Dentiste", 10, 200)) }),
+                     ("une case de plus", mail { $0.controls.append(spot(9, "AXCheckBox", "Tout sélectionner", 10, 200)) }), ("une autre boîte", mail { $0.title = "Envoyés" }),
+                     ("un avis, sans savoir quoi", still(bin, mails) { $0.controls.append(notice) }), ("défilé, le mail n'est plus là", mail(.scrolled) { $0.controls.remove(at: 1) }),
+                     ("un autre total", still(bill.controls[0], bill, about: "Billet de train") { $0.controls[2] = spot(3, "AXStaticText", "Total : 450 €", 10, 100) }),
+                     ("un autre total, défilé", still(bill.controls[0], bill, hand: .scrolled, about: "Billet de train") { $0.controls[2] = spot(3, "AXStaticText", "Total : 450 €", 10, 100) })].filter(\.1).map(\.0)
+        check("Ce qui dit de quoi il s'agit ne doit pas avoir changé", moved.isEmpty, moved.joined(separator: " | "))
+        check("Faire défiler pour vérifier n'annule pas le oui", mail(.scrolled) { $0.controls.append(spot(9, "AXRow", "Dentiste", 10, 200)) } && still(bin, rows, hand: .scrolled) { _ in }, "")
         let ticking = Front(app: 1, title: "(3) Documents", controls: rows.controls + [spot(8, "AXStaticText", "14:05", 0, 480), spot(9, "AXStaticText", "45 %", 60, 480)])
         check("Une horloge ou un compteur n'est pas un autre écran", still(bin, ticking) { $0.title = "(4) Documents"; $0.controls[3] = spot(8, "AXStaticText", "14:06", 0, 480); $0.controls[4] = spot(9, "AXStaticText", "46 %", 60, 480) }, "")
 
@@ -1457,12 +1532,13 @@ enum SelfTest {
             case .allow: return "va"
             case .block: return "refusé"
             case .confirm: return "3 s"
-            case .ask(let text, let control): return text + (control.isEmpty ? "" : " — " + control)
+            case .ask(let text, let control, _): return text + (control.isEmpty ? "" : " — " + control)
             }
         }
         all("Le garde-fou demande, attend ou refuse", [
             ("Supprimer", verdict("click", ["label": "Supprimer", "about": "Rapport.pdf"], bin), L("Je supprime « %@ » ?", "Rapport.pdf") + " — Supprimer"),
-            ("clic droit, qui ouvre un menu", verdict("click", ["label": "Supprimer", "button": "right"], bin), "3 s"), ("Envoyer", verdict("click", ["label": "Envoyer"]), "3 s"),
+            ("clic droit, qui ouvre un menu", verdict("click", ["label": "Supprimer", "button": "right"], bin), "3 s"),
+            ("clic droit annoncé", verdict("click", ["label": "Rapport.pdf", "button": "right", "intent": "delete", "about": "Rapport.pdf"], bin), "3 s"), ("Envoyer", verdict("click", ["label": "Envoyer"]), "3 s"),
             ("carte bancaire dans un champ Payer", verdict("type_text", ["label": "Payer", "text": "4111 1111 1111 1111", "submit": true]), "refusé"),
             ("banque dans un champ Envoyer", verdict("type_text", ["label": "Envoyer", "text": "https://www.paypal.com/"]), "refusé"),
             ("payer, tapé", verdict("type_text", ["label": "Montant", "text": "45", "submit": true, "intent": "pay"]), L("Je lance le paiement ?") + " — 45"),
@@ -2063,7 +2139,7 @@ enum SelfTest {
         ask(pay); read()
         session.testHear("Oui")
         pause(1)
-        session.testHear("Vas-y")
+        session.testHear("Vas-y, paie-le")
         session.testDelegate("y-again")
         pause(3.5)
         check("« Oui… vas-y » n'est pas une nouvelle demande", acted() == ["click «Payer 45 €»"] && !heard().contains { $0.lowercased().contains("vas-y") }, "\(acted()), \(heard())")
@@ -2077,6 +2153,24 @@ enum SelfTest {
         let early = session.testAsking != nil && acted().isEmpty
         session.testHear("Oui")
         check("Un oui dit avant la question ne compte pas, le suivant oui", early && until(2) { !acted().isEmpty }, "\(acted())")
+        pause(4.6)
+        ask(pay)
+        session.testHear("Oui")
+        let again = until(4) { heard().last == look } && acted().isEmpty
+        session.testVoice(look)
+        pause(1.2)
+        session.testHear("Oui")
+        check("Un oui dit trop tôt, puis rien : la question est relue", again && until(2) { !acted().isEmpty }, "\(acted()), \(heard())")
+        pause(4.6)
+        ask(pay)
+        session.testVoice(session.testAsking?.text ?? "")
+        for wait in [0.7, 0.6, 0.8] { pause(wait); session.testHear("Oui ") }
+        check("Redire oui ne le fait pas ignorer plus longtemps", until(1.5) { !acted().isEmpty }, "\(acted()), \(heard())")
+        pause(4.6)
+        ask(pay)
+        pause(1.8)
+        session.testHear("Oui")
+        check("La question lue à l'écran, sans attendre la voix : le oui compte", until(1.5) { !acted().isEmpty }, "\(acted()), \(heard())")
         pause(4.6)
 
         // 3. Silence is a no, said once.
@@ -2099,6 +2193,12 @@ enum SelfTest {
         check("Une autre demande remplace la question", other && !acted().contains { $0.contains("Payer") } && session.testAsking == nil, "\(acted())")
         pause(4.6)
         ask(pay); read()
+        session.testHear("Supprime-le")
+        let closed = until(2) { session.testAsking == nil }
+        pause(1.5)
+        check("« Supprime-le » ne paie pas", closed && !acted().contains { $0.contains("Payer") }, "\(acted()), \(heard())")
+        pause(4.6)
+        ask(pay); read()
         session.testHear("Oui et envoie-le à Paul")
         pause(1.5)
         check("« Oui et envoie-le à Paul » n'est ni un oui ni un non", session.testAsking != nil && acted().isEmpty, "\(acted())")
@@ -2109,9 +2209,11 @@ enum SelfTest {
         pause(1)
         check("La voix a dit oui elle-même : la question est relue", session.testAsking != nil && acted().isEmpty && heard().last == look, "\(acted()), \(heard())")
         session.testVoice(look)
-        pause(1.6)
-        session.testHear("Oui")
-        check("Le oui d'après compte", until(2) { !acted().isEmpty }, "\(acted())")
+        pause(0.9)
+        session.testVoice(" ")   // still speaking: « Fais-le » is made of its own words
+        pause(0.3)
+        session.testHear("Fais-le")
+        check("Le oui d'après compte, même avec les mots de la voix", until(2) { !acted().isEmpty }, "\(acted())")
         pause(4.6)
 
         // 6. The buttons and the field.
@@ -2133,7 +2235,11 @@ enum SelfTest {
         ask(pay)
         main { session.ask("oui") }
         pause(1.5)
-        check("Une demande venue d'un lien n'est jamais un oui", number != 0 && session.testAsking == nil && !acted().contains { $0.contains("Payer") }, "\(acted())")
+        let stays = session.testAsking != nil && acted().isEmpty
+        main { session.ask("non") }
+        let turned = until(1) { session.testAsking == nil }
+        pause(1.5)
+        check("Un oui venu d'un lien ou de la page de Hermes laisse la question, un non l'arrête", stays && turned && acted().isEmpty && !heard().contains { $0.hasPrefix("Fait") }, "\(acted()), \(heard())")
         pause(3)
         ask(pay)
         main { session.testNo() }
@@ -2162,6 +2268,10 @@ enum SelfTest {
         main { session.testYes(number) }
         check("Un clic ailleurs laisse la question ; « Supprimer » tout court ne se fait plus", kept && until(4) { heard().contains(changed) } && acted().isEmpty, "\(acted()), \(heard())")
         pause(4.6)
+        clean(); number = ask(bin); pause(0.6); session.testTakeover(changed: true, scrolled: true); pause(0.3)
+        main { session.testYes(number) }
+        check("Faire défiler pour vérifier n'empêche pas le oui", until(3) { !acted().isEmpty }, "\(acted()), \(heard())")
+        pause(4.6)
         session.testFront = Front(app: 1, title: "Boutique", controls: [button])
         number = ask(pay); pause(0.6); session.testTakeover(changed: true); pause(0.3)
         main { session.testYes(number) }
@@ -2179,6 +2289,21 @@ enum SelfTest {
         pause(3)
         check("« Supprime-le » est la réponse, pas une nouvelle demande", once && acted() == ["click «Supprimer»"] && session.testAsking == nil, "\(acted()), \(heard())")
         pause(4.6)
+
+        // A yes to what Talaria asks next is no second half of the first: heard by the app, then handed over by the voice alone.
+        let further = "C'est supprimé. Je vide aussi la corbeille ?"
+        for alone in [false, true] {
+            ask(bin + ", puis la corbeille"); read()
+            session.testHear("Oui")
+            session.testDelegate("y-first\(alone)")
+            let asked = until(4) { heard().contains(further) }
+            pause(0.5)
+            session.testHear("Oui")
+            if !alone { pause(0.9) }   // else it is handed over before the app has made anything of it
+            session.testDelegate("y-next\(alone)")
+            check("Un oui à la question suivante est une demande" + (alone ? ", remise par la voix" : ""), asked && until(4) { heard().contains { $0.hasPrefix("Fait : Oui") } }, "\(heard())")
+            pause(4.6)
+        }
 
         // 8. The three seconds of a send: a yes lets them go on, and is no order to press Return.
         count = session.testActions.count
@@ -2219,6 +2344,15 @@ enum SelfTest {
         session.testHear("Stop")
         check("« Stop » l'arrête aussi", until(2) { heard().contains(stopped) }, "\(heard())")
         pause(3)
+        // The task may have been starting one, not known here yet.
+        for (how, stop) in [("le bouton", { main { session.testPressStop() } }), ("la voix", { session.testHear("Stop") }), ("le clavier", { main { session.testType("Stop") } })] as [(String, () -> Void)] {
+            pause(1.5); from = said().count
+            session.testHear("Cherche le long dossier pour l'agent")
+            pause(1.2)
+            stop()
+            check("Un stop pendant une tâche arrête l'agent qu'elle lançait (\(how))", until(2) { heard().contains(stopped) }, "\(heard())")
+            pause(3)
+        }
         main { session.testPressStop() }
         pause(0.5)
         check("Plus rien ne tourne : le stop ferme la séance", session.phase == .idle, "\(session.phase)")

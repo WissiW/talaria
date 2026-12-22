@@ -9,7 +9,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
 - "juin": Hermes's approvals, off at the start, are said to be back on;
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
-- "veille": handed to the Hermes agent, which works until it is told to stop;
+- "puis la corbeille": once done, asks « Je vide aussi la corbeille ? »;
+- "veille": handed to the Hermes agent, which works until it is told to stop; "agent": it hands it over, or is about to;
 - anything else: one action, then "Fait".
 """
 import json
@@ -22,6 +23,7 @@ remembered = []
 notes = []
 cancelled = set()
 plans = {}
+handed = []
 
 
 def send(message):
@@ -45,6 +47,8 @@ def act(task_id, label, n, **args):
 def start(task):
     task_id, text = task["id"], task.get("text", "")
     plans[task_id] = text
+    if "agent" in text:
+        handed.append(task_id)
     if "raté" in text:
         later(0.2, task_id, {"type": "announce", "failed": True, "task": text, "text": "Ton agent n'a pas pu finir.", "detail": "boom"})
     if "juin" in text:   # the approvals were turned back on in Hermes meanwhile
@@ -116,6 +120,9 @@ def finish(results):
     states = ",".join("ok" if (r.get("result") or {}).get("ok") else "non" for r in results.get("results") or [])
     note = "oui" if results.get("note") else "non"
     text = plans.get(task_id, "")
+    if "puis la corbeille" in text:
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": "C'est supprimé. Je vide aussi la corbeille ?"})
+        return
     later(0.2, task_id, {"type": "done", "id": task_id,
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 
@@ -139,7 +146,8 @@ for raw in sys.stdin:
         plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
     elif kind == "note":
         notes.append(str(message.get("text")))
-    elif kind == "stop_agent":
+    elif kind == "stop_agent" and handed:   # says nothing with no agent to stop, as the real one
+        handed.clear()
         send({"type": "announce", "failed": True, "text": "Ton agent est arrêté."})
     elif kind == "quit":
         break

@@ -332,7 +332,7 @@ enum Verdict {
     case allow
     case block(String)
     case confirm(String)  // what is about to happen, for the countdown banner
-    case ask(String, control: String)  // the question the user says yes to first, and the control's own name beside it
+    case ask(String, control: String, kind: String)  // the question the user says yes to first, the control's own name beside it; "pay" or "delete"
 }
 
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
@@ -501,7 +501,7 @@ final class SafetyGuard {
             guard !needs.isEmpty else { return nil }
             let (text, control) = Consent.question(needs, under: under, called: called, keys: keys.isEmpty ? "" : Activity.keys(keys), typed: typed,
                                                    about: about, front: look(), web: web)
-            return .ask(text, control: control)
+            return .ask(text, control: control, kind: needs)
         }
         /// What a click lands on: the control aimed at, and what is really under the point.
         func landed() -> (names: [Consent.Named], roles: [String]) {
@@ -512,7 +512,7 @@ final class SafetyGuard {
         case "click":
             let read = point.map(Inspector.label(at:)) ?? "", word = confirmWord(in: [called, read].joined(separator: " "))
             let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it
-            if let ask = asked(right ? [] : under.names, waits: declared != nil || !right && word != nil, called: right ? "" : called) { return ask }
+            if !right, let ask = asked(under.names, waits: declared != nil || word != nil, called: called) { return ask }
             if let declared { return .confirm(L(declared, shortLabel(args))) }
             if let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
             if target == nil, read.isEmpty, Consent.namelessButton(under.roles) {

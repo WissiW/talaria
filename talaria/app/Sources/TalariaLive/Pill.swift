@@ -641,7 +641,7 @@ struct Words: View {
 // MARK: The plan
 
 /// The stages of the request: what is done, what is under way (and why, when it is not obvious), what is left.
-private struct StageList: View {
+struct StageList: View {
     let stages: [Plan.Stage]
     let why: String
 
@@ -662,13 +662,19 @@ private struct StageList: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(stage.text), \(name(stage.state))")
+                .accessibilityLabel(StageList.spoken(stage, why: why))
+                .accessibilityAddTraits(.isStaticText)
             }
         }
         .frame(maxWidth: 400, alignment: .leading)
     }
 
-    private func name(_ state: Plan.State) -> String {
+    /// What VoiceOver reads of a stage: all that is written there, and its sign in words.
+    static func spoken(_ stage: Plan.Stage, why: String) -> String {
+        "\(stage.text), \(name(stage.state))" + (stage.state == .doing && !why.isEmpty ? ". \(why)" : "")
+    }
+
+    private static func name(_ state: Plan.State) -> String {
         switch state {
         case .todo: return L("à venir")
         case .doing: return L("en cours")

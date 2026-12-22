@@ -1264,6 +1264,10 @@ enum SelfTest {
         p.update("b", ["Un", "Deux", "Trois"])
         check("Arrêtée : ni faite ni ratée ; une autre demande repart de zéro", stopped == "todo todo todo" && unknown == "doing todo todo"
               && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
+        p.update("c", abc, why: "Le plus récent."); p.begins(1)
+        let read = p.stages.map { StageList.spoken($0, why: p.why) }
+        check("VoiceOver lit la raison de l'étape en cours", read == ["Ouvrir Mail, en cours. Le plus récent.", "Trouver le billet, à venir", "Noter le prix, à venir"],
+              read.joined(separator: " | "))
         let outcome = SessionController.stageOutcome
         check("Un geste réussi coche, un geste raté non", outcome(["ok": true], ["label": "OK"]) == true && outcome(["ok": false, "error": "x"], [:]) == false
               && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false], ["_try": true]) == nil, "")

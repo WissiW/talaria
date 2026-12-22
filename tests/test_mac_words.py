@@ -53,7 +53,8 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
     here = {name: set(re.findall(TEXT, body)) for name, body in re.findall(r"let (\w+)(?:: Set<String>)? = \[(.*?)\]", swift, re.S)}
     for name, words in (("formWords", safety.FORM_WORDS), ("payWords", safety.PAY_WORDS), ("deleteWords", safety.DELETE_WORDS), ("placeWords", safety.PLACE_WORDS),
                         ("amountWords", safety.AMOUNT_WORDS), ("totalWords", safety.TOTAL_WORDS), ("answerWords", safety.ANSWER_WORDS), ("noWords", safety.NO_WORDS),
-                        ("littleWords", safety.LITTLE_WORDS), ("deleteKeys", safety.DELETE_KEYS), ("textKeys", safety.TEXT_KEYS)):
+                        ("littleWords", safety.LITTLE_WORDS), ("deleteKeys", safety.DELETE_KEYS), ("textKeys", safety.TEXT_KEYS),
+                        ("orderWords", safety.ORDER_WORDS), ("binNames", safety.BIN_NAMES)):
         form = set(safety.FORM_WORDS) if name in ("amountWords", "answerWords") else set()   # added in the code there
         assert here[name] == set(words) - form, name
     # The questions are the ones the brain asks on Windows and Linux.

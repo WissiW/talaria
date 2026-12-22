@@ -42,11 +42,26 @@ struct Rules {
     }
 }
 
+/// What the brain alone knows of a gesture (safety.mark).
+struct Mark {
+    let from: Judge.Whose          // of what is typed, or asked of the agent: the user said it, the screen wrote it, or neither
+    let to, show, site: String     // strangers' e-mail addresses; an address to be shown, and its site
+    let asked, carries: Bool       // they asked for that very thing; something that was read leaves with the address
+
+    init(_ args: [String: Any]) {
+        let mark = args["_mark"] as? [String: Any] ?? [:], text = { (key: String) in mark[key] as? String ?? "" }
+        from = Judge.Whose(rawValue: text("from")) ?? .model
+        (to, show, site) = (text("to"), text("show"), text("site"))
+        (asked, carries) = (mark["asked"] as? Bool ?? false, mark["carries"] as? Bool ?? false)
+    }
+}
+
 /// What the text about to be typed does where it goes: the rules of safety.py. A long one takes time: never on the main thread.
 enum Judge {
     /// What a line that ends does there: it runs, it may, or it does not.
     enum Place { case terminal, editor, none }
-
+    /// "paste": copied, and not asked for; "danger", "shown": declared so by the model.
+    enum Whose: String { case model = "", user, screen, paste, danger, shown }
     private static let longCommand = 20_000, shownName = 40
     private static var rules: Rules { Settings.shared.rules }
 

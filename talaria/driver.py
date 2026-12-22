@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_code_editor,
-                     is_editor, is_terminal, names_a_thing, on_web, only_addresses, pays_here, receives, risky, site_in_front, yes_for)
+                     is_bin, is_editor, is_terminal, names_a_thing, on_web, only_addresses, pays_here, receives, risky, site_in_front, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -1227,6 +1227,24 @@ class Driver:
         return {"ok": False, "error": f"Return was not pressed: on this page it could be “{_short(button)}”, which pays. Nothing was sent; what was typed is there. "
                                       "Look at the page and click the button you mean."}
 
+    def _bin_at(self, start: list[int], end: list[int]) -> str:
+        """The name of the bin that something dragged from `start` is let go on, "" for anywhere else and inside the bin's own window."""
+        there = [c for c in self.screen.controls_at(end) if is_bin(c.label)]
+        return there[0].label if there and not any(is_bin(c.label) for c in self.screen.controls_at(start)) else ""
+
+    def _throw_away(self, start: list[int], end: list[int], cancelled: Callable[[], bool]) -> None:
+        """Something dropped on the bin is deleted: asked first, then the same thing on the same bin."""
+        self._look_again()   # the plan's own steps may have moved things since the brain looked
+        if not (into := self._bin_at(start, end)):
+            raise Ended("moved")
+        cu = {"coordinate": start}
+        before, under, self._asked = self.screen, self._under(cu), "yes"
+        what = next((c.label for c in under if c.label), "")
+        self._ask(_say("ask_delete", name=_short(what)) if what else _say("ask_selected"), _short(into), cancelled)
+        self._find_again(before, under, cu, cancelled)
+        if self._bin_at(start, end) != into:
+            raise Ended("moved")
+
     def _agree_here(self, question: str, cancelled: Callable[[], bool], long: bool = False) -> None:
         """A yes to what goes into the window in front."""
         self._ask(question, "", cancelled, long)
@@ -1534,6 +1552,8 @@ class Driver:
             end = self.screen.to_native(args.get("to_x"), args.get("to_y"))
             if start is None or end is None:
                 return {"ok": False, "error": "Positions missing."}
+            if self.approvals != "off" and self._bin_at(start, end):
+                self._throw_away(start, end, cancelled)
             self._glide(None, args)
             self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})
             if self._runs() == "terminal":   # a text let go there is typed on the line

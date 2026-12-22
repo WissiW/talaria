@@ -159,6 +159,29 @@ PLACE_WORDS: tuple[str, ...] = (
 )
 # These pay only beside an amount.
 AMOUNT_WORDS: tuple[str, ...] = (*FORM_WORDS, "régler", "transfer", "transférer", "transferir")
+# A shop's last button, that no word above names. Only a button's: a link or a menu called so opens the shop's page.
+ORDER_WORDS: tuple[str, ...] = (
+    "place your order", "place my order", "place the order", "order now", "submit order", "submit your order", "submit my order",
+    "complete order", "complete your order", "complete my order", "confirm order", "confirm your order", "confirm my order",
+    "passer commande", "passer ma commande", "passer votre commande", "finaliser la commande", "finaliser ma commande",
+    "finaliser votre commande", "finaliser l'achat", "finaliser mon achat", "finaliser votre achat", "valider la commande",
+    "valider ma commande", "valider votre commande", "confirmer la commande", "confirmer ma commande", "confirmer votre commande",
+    "terminer la commande", "terminer ma commande",
+    "realizar mi pedido", "realizar tu pedido", "realizar su pedido", "hacer el pedido", "hacer mi pedido", "tramitar el pedido",
+    "tramitar mi pedido", "finalizar mi pedido", "finalizar tu pedido", "finalizar su pedido", "finalizar mi compra", "finalizar tu compra",
+    "finalizar su compra", "confirmar pedido", "confirmar el pedido", "confirmar mi pedido", "confirmar compra", "confirmar la compra",
+    "confirmar mi compra", "completar pedido", "completar el pedido", "completar mi pedido", "completar compra", "completar la compra",
+    "pedir ahora", "pide ahora", "compra ahora",
+    "bestellung abschicken", "bestellung absenden", "bestellung senden", "bestellung bestätigen", "kauf bestätigen",
+    "einkauf abschließen", "bestellvorgang abschließen",
+)
+# The bin, by its whole name: where something let go on it is deleted.
+BIN_NAMES: tuple[str, ...] = (
+    "corbeille", "poubelle", "éléments supprimés", "messages supprimés", "suppressions récentes",
+    "trash", "bin", "recycle bin", "deleted items", "deleted messages", "recently deleted",
+    "papelera", "papelera de reciclaje", "basura", "elementos eliminados", "mensajes eliminados", "eliminado",
+    "papierkorb", "mülleimer", "gelöschte elemente", "gelöschte objekte", "zuletzt gelöscht",
+)
 TOTAL_WORDS: tuple[str, ...] = ("total", "montant", "à payer", "amount", "due", "importe", "a pagar", "gesamt", "summe",
                                 "betrag", "zu zahlen")
 # The first word of a dialog's button that only agrees: the dialog's own text says to what.
@@ -654,6 +677,15 @@ def _does(kind: str, label: str, words: Iterable[str]) -> bool:
     return kind in ("ligne", "texte") and _plain(text) in verbs
 
 
+def _orders(kind: str, label: str) -> bool:
+    return kind in ("bouton", "contrôle", "") and _does(kind, label, ORDER_WORDS)
+
+
+def is_bin(name: str) -> bool:
+    """« Corbeille », « Corbeille, 12 messages », "Trash (3)"; not « Corbeille.txt »."""
+    return re.split(r"\s*[,(\[–—]|\s+-\s|\s+\d", _fold(name))[0] in _BINS
+
+
 def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "") -> tuple[str, str]:
     """What the dialog in front asks to agree to: ("delete" or "pay", its words), or ("", "")."""
     window = list(window)
@@ -682,6 +714,8 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     if combo == "delete" and not writing and any(kind in ("ligne", "image") for kind, _ in window) and any(
             _ERASES_RE.search(_fold(place)) for place in (_page_title(app, title) or [app])[-2:]):
         return "delete"
+    if any(_orders(kind, label) for kind, label in names):
+        return "pay"
     if not waits:
         return ""
     if combo in DELETE_KEYS and not (combo in TEXT_KEYS and on_web(app, title)):
@@ -704,10 +738,11 @@ def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
     window = list(window)
     texts = [title, *(label for _, label in window)]
     total = any(amounts(text) for text in texts) and any(_match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS)
-    return next((label for kind, label in window if kind == "bouton" and (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS)), "")
+    return next((label for kind, label in window if kind == "bouton" and (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS + ORDER_WORDS)), "")
 
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
+_BINS = frozenset(map(_fold, BIN_NAMES))
 
 
 @dataclass(frozen=True)

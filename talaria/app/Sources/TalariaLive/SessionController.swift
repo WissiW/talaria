@@ -1268,7 +1268,10 @@ final class SessionController {
         return brainInfo != nil
     }
 
-    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
+    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post; actuator.onCursor = nil }
+    /// One gesture of a plan, by those hands.
+    func testRun(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
+    func testHere(_ here: SafetyGuard.Here?) { safety.testHere = here }
     func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
@@ -1544,7 +1547,7 @@ final class SessionController {
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
                 result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], generation: generation)
             case .keys(let keys, _):
-                result = self.run("press_keys", ["keys": keys], generation: generation)
+                result = self.run("press_keys", ["keys": keys, "_mark": ["asked": true]], generation: generation)  // their own words
             case .back, .forward:
                 let names = command == .back ? ["Précédent", "Retour", "Back", "Reculer", "Go back"]
                     : ["Suivant", "Avancer", "Forward", "Go forward"]
@@ -2236,6 +2239,13 @@ final class SessionController {
         return key == "tab" || (parts.count == 1 && ["return", "enter"].contains(key))
     }
 
+    /// Whether the window may show something else after this gesture: not after a text, an arrow or a letter.
+    private static func changes(_ name: String, _ args: [String: Any]) -> Bool {
+        guard name == "press_keys" else { return name != "read" && (name != "type_text" || args["submit"] as? Bool == true) }
+        let keys = SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "")
+        return keys.contains("+") || ["return", "space", "escape"].contains(keys)
+    }
+
     /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in the field that has the
     /// keyboard now, even if it was seen before (a reply window that opened late took its place); not there, nothing is sent
     /// and the brain looks at the screen.
@@ -2424,7 +2434,11 @@ final class SessionController {
             return yes
         }
 
-        switch safety.check(tool: name, args: args, at: point, aimed: aimed, target: target, front: { before = before ?? front(); return before! }) {
+        var end: CGPoint?
+        if name == "drag", let tx = number(args["to_x"]), let ty = number(args["to_y"]) { end = screen.point(x: tx, y: ty) }
+        defer { if Self.changes(name, args) { elements.outdate() } }
+        switch safety.check(tool: name, args: args, at: point, aimed: aimed, target: target, to: end,
+                            front: { before = before ?? front(); return before! }, page: elements.known) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
@@ -2453,9 +2467,22 @@ final class SessionController {
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
             if let no = consent(text, control: control, needsMouse: !plain, same: same) { return no }
+            if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
             agreed = true
             button = pressable()
             if name == "click" { pill.letThrough(true) }
+        case .hold(let button):
+            if approvals == "off" {
+                Trace.log("SANS ACCORD (validations Hermes coupées) : Entrée peut être « \(button) »")
+                if name != "type_text", let wait = unsent() { return wait }
+                sends = true
+                break
+            }
+            let why = "Return was not pressed: on this page it could be “\(Consent.short(button))”, which pays. Nothing was sent; what was typed is there. "
+                + "Look at the page and click the button you mean."
+            guard name == "type_text" else { return ["ok": false, "error": why] }
+            let out = perform(name, args.merging(["submit": false, "intent": "none"]) { $1 }, generation: started)
+            return (out["ok"] as? Bool) == true ? out.merging(["ok": false, "error": why]) { $1 } : out
         case .allow:
             break
         }
@@ -2565,10 +2592,10 @@ final class SessionController {
             actuator.scroll(at: point, direction: (args["direction"] as? String) ?? "down", amount: Int(number(args["amount"]) ?? 5))
             return ["ok": true]
         case "drag":
-            guard let point, let tx = number(args["to_x"]), let ty = number(args["to_y"]) else {
+            guard let point, let end else {
                 return ["ok": false, "error": "x, y, to_x and to_y are required."]
             }
-            actuator.drag(from: point, to: screen.point(x: tx, y: ty))
+            actuator.drag(from: point, to: end)
             return ["ok": true]
         case "open_app":
             return openApp((args["name"] as? String) ?? "")

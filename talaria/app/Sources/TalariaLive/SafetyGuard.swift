@@ -234,6 +234,60 @@ enum Inspector {
     }
 
     static var testField: (() -> String?)?  // self-test: what the field that has the keyboard holds
+    static var testWriting: Bool?
+    static var testFocus: (() -> (name: String, roles: [String])?)?
+
+    private static func focused() -> AXUIElement? {
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(value, to: AXUIElement.self)
+    }
+
+    /// Whether a text is being written: Delete takes a letter out of it. Not in a list, nor in a page as a whole, nor where nothing tells.
+    static func writes() -> Bool {
+        if let testWriting { return testWriting }
+        if testField != nil { return true }
+        guard let element = focused() else { return false }
+        if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(string(element, kAXRoleAttribute) ?? "") { return true }
+        var settable: DarwinBoolean = false
+        AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable)
+        return settable.boolValue && string(element, kAXValueAttribute) != nil   // a slider holds a number
+    }
+
+    /// The control that has the keyboard: its name, and the roles from it up to its window; nil when it cannot be read.
+    static func focus() -> (name: String, roles: [String])? {
+        if let testFocus { return testFocus() }
+        guard let element = focused() else { return nil }
+        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+        return (own.compactMap { string(element, $0) }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? "", roles(from: element))
+    }
+
+    private static func roles(from element: AXUIElement) -> [String] {
+        var node = element, roles: [String] = []
+        for _ in 0..<40 {
+            let role = string(node, kAXRoleAttribute) ?? ""
+            roles += [role] + (string(node, kAXSubroleAttribute).map { [$0] } ?? [])
+            var parent: CFTypeRef?
+            guard !["AXWindow", "AXApplication"].contains(role), AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            node = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return roles
+    }
+
+    /// The Dock's bin at this point, by the name it has there: `names(at:)` looks behind the Dock.
+    static func dockBin(at point: CGPoint) -> String? {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+        let app = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element,
+              string(element, kAXSubroleAttribute) == "AXTrashDockItem" else { return nil }
+        return string(element, kAXTitleAttribute) ?? "Trash"
+    }
 
     /// The text in the control that has the keyboard (a field, a text area), or nil when it cannot be read
     /// (a password field, an app that does not say).
@@ -379,6 +433,7 @@ enum Verdict {
     case block(String)
     case confirm(String)  // what is about to happen, for the countdown banner
     case ask(String, control: String)  // the question the user says yes to first, and the control's own name beside it
+    case hold(String)     // Return could be this button, which pays: not pressed, the brain is told to click the one it means
 }
 
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
@@ -599,9 +654,47 @@ final class SafetyGuard {
         }
         return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
     }
+
+    /// What is in front, by the names the rules know: the app's, and for a browser its page's.
+    struct Here { var app: [String]; var web = false; var url: String?; var title = "" }
+    var testHere: Here?
     var testChat: Bool?  // self-test: a chat is in front, or not
 
-    private var frontIsMessaging: Bool {
+    var here: Here {
+        if let testHere { return testHere }
+        let app = Inspector.frontApp(), page = app.map(currentPage(of:))
+        return Here(app: Judge.names(of: app), web: page?.browser ?? false, url: page?.url, title: Inspector.frontWindowTitle())
+    }
+
+    /// Delete alone erases what is selected there: a mail, a photo, a file.
+    private func erasesHere() -> Bool {
+        let here = here
+        return (here.web ? Self.titleParts(here.title).suffix(2) : here.app[...]).contains { Settings.shared.rules.erases.found(in: fold($0)) }
+    }
+
+    /// The button that Return could be, in the page in front: one that pays an amount. `field`: where it is pressed, by its name and
+    /// its roles up to the window; nil when nothing tells, and it may be anywhere in the page.
+    private func paid(in field: (name: String, roles: [String])?, _ page: () -> Front) -> String? {
+        let here = here
+        guard here.web else { return nil }
+        if let field {
+            // It looks for something, ends a line of a long text, or is in the browser's own bar.
+            if field.roles.contains("AXSearchField") || field.roles.first == "AXTextArea" || Judge.looksFor(field.name) { return nil }
+            if field.roles.contains("AXWindow"), !field.roles.contains("AXWebArea") { return nil }
+        }
+        return Consent.paysHere(page().window, title: here.title)
+    }
+
+    /// The bin that something dragged from `start` is let go on, by its name; nil anywhere else, and inside the bin's own window.
+    func bin(from start: CGPoint?, to end: CGPoint?, in window: Front) -> String? {
+        func named(_ point: CGPoint) -> [String] {
+            window.controls.filter { $0.frame.contains(point) }.map(\.label) + Inspector.names(at: point).names.map(\.name)
+        }
+        guard let start, let end, let bin = named(end).first(where: Consent.isBin) ?? Inspector.dockBin(at: end) else { return nil }
+        return named(start).contains(where: Consent.isBin) ? nil : bin
+    }
+
+    var frontIsMessaging: Bool {
         if let testChat { return testChat }
         guard let app = Inspector.frontApp() else { return false }
         if settings.messagingApps.contains(app.bundleIdentifier ?? "") { return true }
@@ -610,9 +703,9 @@ final class SafetyGuard {
     }
 
     /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
-    /// `front`: the window, read only when it decides.
+    /// `front`: the window, read only when it decides; `to`: where something dragged is let go; `page`: the window as it was last read.
     func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil, target: ScreenControl? = nil,
-               front: () -> Front = { Front() }) -> Verdict {
+               to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }) -> Verdict {
         if let protected = frontIsProtected() {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
@@ -642,6 +735,13 @@ final class SafetyGuard {
                                                    about: about, front: look(), web: web)
             return .ask(text, control: control)
         }
+        /// Return where it could be the button that pays: only when they ask for it, and say yes. Decided first, before any countdown.
+        func held(in field: (name: String, roles: [String])?) -> Verdict? {
+            guard let button = paid(in: field, page) else { return nil }
+            guard Mark(args).asked else { return .hold(button) }
+            _ = front()   // what they say yes to
+            return .ask(L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", Consent.short(button)), control: "")
+        }
         /// What a click lands on: the control aimed at, and what is really under the point.
         func landed() -> (names: [Consent.Named], roles: [String]) {
             let under = point.map(Inspector.names(at:)) ?? (names: [], roles: [])
@@ -667,8 +767,13 @@ final class SafetyGuard {
             }
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
+            let under = landed()
+            if (args["submit"] as? Bool) == true {
+                let aimed = own.map { (name: $0.name, roles: [$0.role] + under.roles) } ?? (point == nil ? Inspector.focus() : (called, under.roles))
+                if let held = held(in: aimed) { return held }
+            }
             if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : text) { return ask }
-            if point != nil || !called.isEmpty, let ask = asked(landed().names, waits: word != nil, called: called) { return ask }
+            if point != nil || !called.isEmpty, let ask = asked(under.names, waits: word != nil, called: called) { return ask }
             if (args["submit"] as? Bool) == true, let ask = asked([], waits: false, keys: "return") { return ask }
             if declared == nil, let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
@@ -677,11 +782,24 @@ final class SafetyGuard {
             if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
+            if Judge.endsLine(combo), !combo.contains("shift"), let held = held(in: Inspector.focus()) { return held }
+            if combo == "delete", !Inspector.writes(), erasesHere() {
+                _ = front()
+                // An amount of the model's own is not said.
+                return .ask(about.isEmpty || !Consent.amounts(about).isEmpty ? L("Je supprime ce qui est sélectionné ?") : L("Je supprime « %@ » ?", Consent.short(about)), control: "")
+            }
             let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }
             if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
             if combo == "return" && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+        case "drag":
+            if let into = bin(from: point, to: to, in: page()) {
+                let seen = front(), size = { (control: ScreenControl) in control.frame.width * control.frame.height }
+                let names = seen.controls.filter { point.map($0.frame.contains) ?? false }.sorted { size($0) < size($1) }.map(\.label) + seen.under.map(\.name)
+                let thing = names.first { !$0.isEmpty && $0 != ElementMap.unnamed }
+                return .ask(thing.map { L("Je supprime « %@ » ?", Consent.short($0)) } ?? L("Je supprime ce qui est sélectionné ?"), control: Consent.short(into))
+            }
         case "open_url":
             if let domain = blockedDomain(in: (args["url"] as? String) ?? "") {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))

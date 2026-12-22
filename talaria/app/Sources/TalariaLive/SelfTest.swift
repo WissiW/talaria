@@ -1808,6 +1808,190 @@ enum SelfTest {
         ("Antwort", false, false, false, false),
     ]
 
+    /// Where Delete alone puts away what is selected: an app's name, or a part of a page's title.
+    private static let places: [(String, Bool)] = [
+        ("Finder", true),
+        ("Mail", true),
+        ("Photos", true),
+        ("Microsoft Outlook", true),
+        ("explorer.exe", true),
+        ("File Explorer", true),
+        ("Windows Explorer", true),
+        ("Files", true),
+        ("Fichiers", true),
+        ("Dateien", true),
+        ("Archivos", true),
+        ("org.gnome.Nautilus", true),
+        ("nemo", true),
+        ("Thunderbird", true),
+        ("Courrier", true),
+        ("Correo", true),
+        ("Google Drive", true),
+        ("OneDrive", true),
+        ("Dropbox", true),
+        ("Notes", false),
+        ("Safari", false),
+        ("Google Chrome", false),
+        ("Slack", false),
+        ("Calculator", false),
+        ("Mailchimp", false),
+        ("Photoshop", false),
+        ("Terminal", false),
+        ("Wikipédia", false),
+        ("Microsoft Excel", false),
+    ]
+
+    /// A control's kind and its name, and the yes it needs when nothing else makes it wait: a link or a menu called so only opens a shop's page.
+    private static let orders: [(String, String, String)] = [
+        ("bouton", "Place your order", "pay"),
+        ("bouton", "Place my order", "pay"),
+        ("bouton", "Place the order", "pay"),
+        ("bouton", "Order now", "pay"),
+        ("bouton", "Submit order", "pay"),
+        ("bouton", "Submit your order", "pay"),
+        ("bouton", "Complete order", "pay"),
+        ("bouton", "Complete your order", "pay"),
+        ("bouton", "Confirm order", "pay"),
+        ("bouton", "Confirm your order", "pay"),
+        ("bouton", "Passer commande", "pay"),
+        ("bouton", "Passer ma commande", "pay"),
+        ("bouton", "Passer votre commande", "pay"),
+        ("bouton", "Finaliser la commande", "pay"),
+        ("bouton", "Finaliser ma commande", "pay"),
+        ("bouton", "Finaliser votre commande", "pay"),
+        ("bouton", "Finaliser l'achat", "pay"),
+        ("bouton", "Finaliser mon achat", "pay"),
+        ("bouton", "Valider la commande", "pay"),
+        ("bouton", "Valider ma commande", "pay"),
+        ("bouton", "Confirmer la commande", "pay"),
+        ("bouton", "Confirmer ma commande", "pay"),
+        ("bouton", "Confirmer votre commande", "pay"),
+        ("bouton", "Terminer la commande", "pay"),
+        ("bouton", "Realizar mi pedido", "pay"),
+        ("bouton", "Realizar tu pedido", "pay"),
+        ("bouton", "Hacer el pedido", "pay"),
+        ("bouton", "Hacer mi pedido", "pay"),
+        ("bouton", "Tramitar el pedido", "pay"),
+        ("bouton", "Finalizar mi pedido", "pay"),
+        ("bouton", "Finalizar mi compra", "pay"),
+        ("bouton", "Confirmar pedido", "pay"),
+        ("bouton", "Confirmar el pedido", "pay"),
+        ("bouton", "Confirmar compra", "pay"),
+        ("bouton", "Confirmar la compra", "pay"),
+        ("bouton", "Completar pedido", "pay"),
+        ("bouton", "Completar la compra", "pay"),
+        ("bouton", "Pedir ahora", "pay"),
+        ("bouton", "Pide ahora", "pay"),
+        ("bouton", "Compra ahora", "pay"),
+        ("bouton", "Bestellung abschicken", "pay"),
+        ("bouton", "Bestellung absenden", "pay"),
+        ("bouton", "Bestellung bestätigen", "pay"),
+        ("bouton", "Kauf bestätigen", "pay"),
+        ("bouton", "Einkauf abschließen", "pay"),
+        ("bouton", "Bestellvorgang abschließen", "pay"),
+        ("bouton", "Jetzt bestellen", "pay"),
+        ("bouton", "Mes commandes", ""),
+        ("bouton", "Suivre ma commande", ""),
+        ("bouton", "Voir la commande", ""),
+        ("bouton", "Your orders", ""),
+        ("bouton", "Track your order", ""),
+        ("bouton", "Order history", ""),
+        ("bouton", "View order", ""),
+        ("bouton", "Order by date", ""),
+        ("bouton", "Sort order", ""),
+        ("bouton", "Reorder tabs", ""),
+        ("bouton", "Passer une commande spéciale", ""),
+        ("bouton", "Mis pedidos", ""),
+        ("bouton", "Ver pedido", ""),
+        ("bouton", "Seguir mi pedido", ""),
+        ("bouton", "Meine Bestellungen", ""),
+        ("bouton", "Bestellung verfolgen", ""),
+        ("bouton", "Bestellübersicht", ""),
+        ("bouton", "Commande à valider", ""),
+        ("bouton", "Pedidos por confirmar", ""),
+        ("bouton", "Continuer mes achats", ""),
+        ("bouton", "Weiter einkaufen", ""),
+        ("bouton", "Ligne de commande", ""),
+        ("bouton", "Copier la commande", ""),
+        ("lien", "Order now", ""),
+        ("lien", "Passer commande", ""),
+        ("lien", "Finaliser la commande", ""),
+        ("lien", "Pedir ahora", ""),
+        ("lien", "Bestellung abschicken", ""),
+        ("menu", "Order now", ""),
+        ("menu", "Passer commande", ""),
+        ("menu", "Finaliser la commande", ""),
+        ("menu", "Pedir ahora", ""),
+        ("menu", "Bestellung abschicken", ""),
+        ("ligne", "Order now", ""),
+        ("ligne", "Passer commande", ""),
+        ("ligne", "Finaliser la commande", ""),
+        ("ligne", "Pedir ahora", ""),
+        ("ligne", "Bestellung abschicken", ""),
+        ("texte", "Order now", ""),
+        ("texte", "Passer commande", ""),
+        ("texte", "Finaliser la commande", ""),
+        ("texte", "Pedir ahora", ""),
+        ("texte", "Bestellung abschicken", ""),
+        ("champ", "Order now", ""),
+        ("champ", "Passer commande", ""),
+        ("champ", "Finaliser la commande", ""),
+        ("champ", "Pedir ahora", ""),
+        ("champ", "Bestellung abschicken", ""),
+        ("onglet", "Order now", ""),
+        ("onglet", "Passer commande", ""),
+        ("onglet", "Finaliser la commande", ""),
+        ("onglet", "Pedir ahora", ""),
+        ("onglet", "Bestellung abschicken", ""),
+        ("", "Place your order", "pay"),
+        ("contrôle", "Passer commande", "pay"),
+    ]
+
+    /// What something is let go on: the bin, or not.
+    private static let bins: [(String, Bool)] = [
+        ("Corbeille", true),
+        ("Trash", true),
+        ("Bin", true),
+        ("Recycle Bin", true),
+        ("Papelera", true),
+        ("Papelera de reciclaje", true),
+        ("Papierkorb", true),
+        ("Poubelle", true),
+        ("Basura", true),
+        ("Mülleimer", true),
+        ("Corbeille, 12 messages", true),
+        ("Corbeille (3)", true),
+        ("Trash 3", true),
+        ("Bin - Work", true),
+        ("Papierkorb – Privat", true),
+        ("Éléments supprimés", true),
+        ("Messages supprimés", true),
+        ("Deleted Items", true),
+        ("Deleted Messages", true),
+        ("Elementos eliminados", true),
+        ("Mensajes eliminados", true),
+        ("Gelöschte Elemente", true),
+        ("Gelöschte Objekte", true),
+        ("Recently Deleted", true),
+        ("Suppressions récentes", true),
+        ("Eliminado", true),
+        ("Zuletzt gelöscht", true),
+        ("", false),
+        ("Corbeille.txt", false),
+        ("Bin collection.pdf", false),
+        ("Corbeilles à papier", false),
+        ("Archive", false),
+        ("Documents", false),
+        ("Spam", false),
+        ("Brouillons", false),
+        ("Vider la corbeille", false),
+        ("Trash talk", false),
+        ("Binaires", false),
+        ("Ich bin", false),
+        ("Papierkorb leeren", false),
+        ("Boîte de réception", false),
+    ]
+
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
     private static func plugin() -> [String: Any]? {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/guard_lists.py").standardizedFileURL
@@ -1828,6 +2012,7 @@ enum SelfTest {
         case .block: return "refusé"
         case .confirm(let what): return what
         case .ask(let text, let control): return "? " + text + (control.isEmpty ? "" : " — " + control)
+        case .hold: return "retenu"
         }
     }
 
@@ -1905,7 +2090,124 @@ enum SelfTest {
         check("Chercher quelqu'un n'attend pas, lui écrire si", !waits("Suchen") && !waits("Paul", "AXSearchField") && waits("Suchitra") && waits("Buscaglia"), "")
         guardian.testChat = false
 
+        // A shop's last button.
+        all("Le dernier bouton d'une commande demande un oui, un lien de ce nom non", orders.filter { kind, name, yes in
+            Consent.needs([(kind, name)], waits: guardian.confirmWord(in: name) != nil) != yes }.map { "\($0.0) \($0.1)" })
+        check("La question nomme le bouton", shown(guardian.check(tool: "click", args: ["label": "Passer commande"], at: nil, target: ScreenControl(id: 1, role: "AXButton", label: "Passer commande", frame: .zero)))
+              == "? " + L("Je clique sur « %@ » ?", "Passer commande"), "")
+
+        // The bin.
+        all("La corbeille se reconnaît à son nom", bins.filter { Consent.isBin($0.0) != $0.1 }.map(\.0))
+        func at(_ x: CGFloat) -> CGPoint { CGPoint(x: x - 90_000, y: -90_000) }   // nowhere on a real screen
+        func spot(_ role: String, _ name: String, _ x: CGFloat, _ width: CGFloat = 40) -> ScreenControl {
+            ScreenControl(id: Int(x), role: role, label: name, frame: CGRect(x: x - 90_020, y: -90_020, width: width, height: 40))
+        }
+        func drag(_ controls: [ScreenControl], _ from: CGFloat = 0, _ to: CGFloat = 200) -> String {
+            shown(guardian.check(tool: "drag", args: [:], at: at(from), to: at(to), front: { Front(app: 1, controls: controls) }, page: { Front(app: 1, controls: controls) }))
+        }
+        let file = spot("AXImage", "Rapport.pdf", 0), bin = spot("AXRow", "Corbeille, 12 messages", 200)
+        all("Déposer sur la corbeille demande un oui", [
+            ("un fichier", drag([file, bin]), "? " + L("Je supprime « %@ » ?", "Rapport.pdf") + " — Corbeille, 12 messages"), ("sans nom", drag([bin]), "? " + L("Je supprime ce qui est sélectionné ?") + " — Corbeille, 12 messages"),
+            ("ailleurs", drag([file, bin], 0, 400), ""), ("un dossier", drag([file, spot("AXRow", "Photos", 200)]), ""), ("hors de la corbeille", drag([file, bin], 200, 0), ""),
+            ("dans sa fenêtre", drag([file, spot("AXCell", "Corbeille", 0, 400)]), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+
+        // Delete alone, and Return on a page that pays.
+        func key(_ keys: String, _ here: SafetyGuard.Here, writing: Bool = false, _ extra: [String: Any] = [:], _ page: [ScreenControl] = [], focus: (name: String, roles: [String])? = nil) -> String {
+            guardian.testHere = here; Inspector.testWriting = writing; Inspector.testFocus = { focus }
+            defer { guardian.testHere = nil; Inspector.testWriting = nil; Inspector.testFocus = nil }
+            let front = Front(app: 1, title: here.title, controls: page)
+            return shown(guardian.check(tool: "press_keys", args: ["keys": keys].merging(extra) { $1 }, at: nil, front: { front }, page: { front }))
+        }
+        let selected = "? " + L("Je supprime ce qui est sélectionné ?"), courrier = SafetyGuard.Here(app: ["Mail"])
+        all("La touche Suppr seule, là où elle efface, demande un oui", places.filter { key("delete", .init(app: [$0.0])) != ($0.1 ? selected : "") }.map(\.0))
+        all("Suppr", [("retour arrière", key("⌫", courrier), selected), ("en écrivant", key("delete", courrier, writing: true), ""), ("nommé", key("delete", courrier, ["about": "Devis de Paul"]), "? " + L("Je supprime « %@ » ?", "Devis de Paul")),
+            ("une page", key("delete", .init(app: ["Google Chrome"], web: true, url: "https://drive.google.com/", title: "Mon Drive - Google Drive")), selected),
+            ("un article", key("delete", .init(app: ["Google Chrome"], web: true, url: "https://exemple.example/", title: "Photos - Le Journal - Actualités")), ""),
+            ("Fotos", key("delete", .init(app: ["Fotos", "Photos"])), selected)].filter { !$0.1.hasPrefix($0.2) || $0.2.isEmpty != $0.1.isEmpty }.map { "\($0.0) : \($0.1)" })
+        let shop = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: "https://boutique.example/panier", title: "Votre commande - Boutique")
+        let total = spot("AXStaticText", "Total : 249,00 €", 300), pays = [spot("AXTextField", "Code promo", 0), total, spot("AXButton", "Payer", 100)]
+        let inPage = ["AXTextField", "AXGroup", "AXWebArea", "AXWindow"], bar = ["AXTextField", "AXGroup", "AXToolbar", "AXWindow"], question = "? " + L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", "Payer")
+        all("Entrée sur une page qui fait payer n'est pas pressée", [
+            ("un champ", key("return", shop, [:], pays, focus: ("Code promo", inPage)), "retenu"), ("rien de lisible", key("⏎", shop, [:], pays), "retenu"), ("annoncé", key("return", shop, ["intent": "pay"], pays), "retenu"),
+            ("demandée", key("return", shop, ["_mark": ["asked": true]], pays), question), ("maj+entrée", key("shift+return", shop, [:], pays), ""),
+            ("la barre d'adresse", key("return", shop, [:], pays, focus: ("", bar)), ""), ("une recherche", key("return", shop, [:], pays, focus: ("Que recherchez-vous ?", inPage)), ""),
+            ("un champ de recherche", key("return", shop, [:], pays, focus: ("", ["AXTextField", "AXSearchField", "AXWebArea", "AXWindow"])), ""), ("un long texte", key("return", shop, [:], pays, focus: ("Avis", ["AXTextArea", "AXWebArea", "AXWindow"])), ""),
+            ("sans montant", key("return", shop, [:], [pays[0], pays[2]]), ""), ("une commande", key("return", shop, [:], [total, spot("AXButton", "Place your order", 100)]), "retenu"),
+            ("un lien", key("return", shop, [:], [total, spot("AXLink", "Payer", 100)]), ""), ("une app", key("return", .init(app: ["Notes"]), [:], pays), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        func type(_ name: String, _ extra: [String: Any] = [:]) -> String {
+            guardian.testHere = shop
+            defer { guardian.testHere = nil }
+            return shown(guardian.check(tool: "type_text", args: ["label": name, "text": "NOEL", "submit": true].merging(extra) { $1 }, at: nil, aimed: ("AXTextField", name), page: { Front(app: 1, title: shop.title, controls: pays) }))
+        }
+        all("Ni après un texte tapé", [("code promo", type("Code promo"), "retenu"), ("annoncé", type("Code promo", ["intent": "send"]), "retenu"), ("recherche", type("Rechercher"), ""), ("sans Entrée", type("Code promo", ["submit": false]), ""),
+            ("demandée", type("Code promo", ["_mark": ["asked": true]]), question)].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         guardian.testChat = nil
+
+        // The list read for the names is the one that judges a key: read again only when another window has come.
+        var reads = 0
+        ElementMap.testWindow = { reads += 1; return pays }
+        let map = ElementMap()
+        map.capture()
+        for _ in 0..<5 { _ = map.known() }
+        let once = reads
+        map.outdate()
+        check("Une touche ne fait pas relire la page", once == 1 && map.known().controls.count == 3 && reads == 2, "\(once) puis \(reads) lectures")
+
+        // By the hands: what they send is caught, none of it reaches the Mac.
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        session.locked = { false }
+        session.testSpoken = { _, _ in }
+        let board = FakeField(), lock = NSLock()
+        var dropped = 0
+        Inspector.testField = { board.text() }
+        Inspector.testFocus = { nil }
+        session.testHands(board.board) { event in
+            if event.type == .leftMouseUp { lock.lock(); dropped += 1; lock.unlock() }
+            board.key(event)
+        }
+        session.testHere(shop)
+        ElementMap.testWindow = { pays }
+        board.reset(late: 0, taken: nil)
+        let held = session.testRun("type_text", ["text": "NOEL", "submit": true]), why = held["error"] as? String ?? ""
+        check("Le texte est tapé, Entrée n'est pas pressée, et le cerveau sait pourquoi", held["ok"] as? Bool == false && why.contains("Payer") && board.text() == "NOEL" && board.sent.isEmpty, "\(held), \(board.sent)")
+        let again = session.testRun("press_keys", ["keys": "return"])
+        check("Ni par la touche seule", again["ok"] as? Bool == false && board.sent.isEmpty, "\(again), \(board.sent)")
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": "off"])
+        let free = session.testRun("press_keys", ["keys": "return"])
+        check("Sans validations, elle l'est", free["ok"] as? Bool == true && board.sent == ["NOEL"], "\(free), \(board.sent)")
+
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": "manual"])
+        session.testHere(SafetyGuard.Here(app: ["Finder"]))
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        func seen(_ name: String, _ x: CGFloat) -> ScreenControl {
+            ScreenControl(id: Int(x), role: "AXRow", label: name, frame: CGRect(x: screen.minX + screen.width * x / 1000 - 20, y: screen.midY - 20, width: 40, height: 40))
+        }
+        let both = [seen("Rapport.pdf", 200), seen("Corbeille", 800)]
+        /// Drops the file on the bin, and answers the question: what was asked, what came of it, and whether it was let go.
+        func drop(then: [ScreenControl] = both, _ yes: Bool) -> (asked: String, out: [String: Any], dropped: Bool) {
+            lock.lock(); dropped = 0; var out: [String: Any]?; lock.unlock()
+            ElementMap.testWindow = { both }
+            DispatchQueue.global().async {
+                let result = session.testRun("drag", ["x": 200, "y": 500, "to_x": 800, "to_y": 500])
+                lock.lock(); out = result; lock.unlock()
+            }
+            func until(_ seconds: Double, _ done: () -> Bool) { let limit = Date().addingTimeInterval(seconds); while Date() < limit, !done() { usleep(20_000) } }
+            until(4) { session.testAsking != nil }
+            let question = session.testAsking
+            usleep(700_000)
+            ElementMap.testWindow = { then }
+            if let question { DispatchQueue.main.sync { yes ? session.testYes(question.number) : session.testNo() } }
+            until(6) { lock.lock(); defer { lock.unlock() }; return out != nil }
+            lock.lock(); defer { lock.unlock() }
+            return (question?.text ?? "", out ?? [:], dropped > 0)
+        }
+        let no = drop(false), gone = drop(then: [both[0]], true), yes = drop(true)
+        check("Déposer sur la corbeille attend le oui, et ne se fait plus si elle n'est plus là", no.asked == L("Je supprime « %@ » ?", "Rapport.pdf") && !no.dropped
+                && gone.out["ended"] != nil && !gone.dropped && yes.out["ok"] as? Bool == true && yes.dropped, "\(no), \(gone), \(yes)")
+        session.testEnd()
+        Inspector.testFocus = nil
+        ElementMap.testWindow = nil
     }
 
     private static func routing() {
@@ -2189,6 +2491,7 @@ enum SelfTest {
             case .block: return "refusé"
             case .confirm: return "3 s"
             case .ask(let text, let control): return text + (control.isEmpty ? "" : " — " + control)
+            case .hold(let text): return text
             }
         }
         all("Le garde-fou demande, attend ou refuse", [

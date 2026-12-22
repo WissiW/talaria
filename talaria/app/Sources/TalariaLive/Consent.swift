@@ -38,6 +38,29 @@ enum Consent {
     ]
     /// These, and the form words, pay only beside an amount.
     static let amountWords = ["régler", "transfer", "transférer", "transferir"]
+    /// A shop's last button, that no word above names. Only a button's: a link or a menu called so opens the shop's page.
+    static let orderWords = [
+        "place your order", "place my order", "place the order", "order now", "submit order", "submit your order", "submit my order",
+        "complete order", "complete your order", "complete my order", "confirm order", "confirm your order", "confirm my order",
+        "passer commande", "passer ma commande", "passer votre commande", "finaliser la commande", "finaliser ma commande",
+        "finaliser votre commande", "finaliser l'achat", "finaliser mon achat", "finaliser votre achat", "valider la commande",
+        "valider ma commande", "valider votre commande", "confirmer la commande", "confirmer ma commande",
+        "confirmer votre commande", "terminer la commande", "terminer ma commande", "realizar mi pedido", "realizar tu pedido",
+        "realizar su pedido", "hacer el pedido", "hacer mi pedido", "tramitar el pedido", "tramitar mi pedido",
+        "finalizar mi pedido", "finalizar tu pedido", "finalizar su pedido", "finalizar mi compra", "finalizar tu compra",
+        "finalizar su compra", "confirmar pedido", "confirmar el pedido", "confirmar mi pedido", "confirmar compra",
+        "confirmar la compra", "confirmar mi compra", "completar pedido", "completar el pedido", "completar mi pedido",
+        "completar compra", "completar la compra", "pedir ahora", "pide ahora", "compra ahora", "bestellung abschicken",
+        "bestellung absenden", "bestellung senden", "bestellung bestätigen", "kauf bestätigen", "einkauf abschließen",
+        "bestellvorgang abschließen",
+    ]
+    /// The bin, by its whole name: where something let go on it is deleted.
+    static let binNames = [
+        "corbeille", "poubelle", "éléments supprimés", "messages supprimés", "suppressions récentes", "trash", "bin", "recycle bin",
+        "deleted items", "deleted messages", "recently deleted", "papelera", "papelera de reciclaje", "basura",
+        "elementos eliminados", "mensajes eliminados", "eliminado", "papierkorb", "mülleimer", "gelöschte elemente",
+        "gelöschte objekte", "zuletzt gelöscht",
+    ]
     static let totalWords = ["total", "montant", "à payer", "amount", "due", "importe", "a pagar", "gesamt", "summe",
                              "betrag", "zu zahlen"]
     /// These, and the form words: the first word of a dialog's button that only agrees; the dialog's own text says to what.
@@ -126,6 +149,28 @@ enum Consent {
         return ["ligne", "texte"].contains(control.kind) && verbs.contains(plain(text))
     }
 
+    private static func orders(_ control: Named) -> Bool {
+        ["bouton", "contrôle", ""].contains(control.kind) && does(control, orderWords)
+    }
+
+    private static let bins = Set(binNames.map(fold))
+
+    /// « Corbeille », « Corbeille, 12 messages », "Trash (3)"; not « Corbeille.txt ».
+    static func isBin(_ name: String) -> Bool {
+        let name = fold(name).trimmingCharacters(in: .whitespacesAndNewlines)
+        let end = name.range(of: "\\s*[,(\\[–—]|\\s+-\\s|\\s+\\d", options: .regularExpression)?.lowerBound ?? name.endIndex
+        return bins.contains(String(name[..<end]))
+    }
+
+    /// The button of a page that pays an amount, if there is one: Return in a field could be that button.
+    static func paysHere(_ window: [Named], title: String) -> String? {
+        let texts = [title] + window.map(\.name)
+        let total = texts.contains { !amounts($0).isEmpty } && texts.contains { text in totalWords.contains { holds(text, $0) } }
+        return window.first {
+            $0.kind == "bouton" && (total || !amounts($0.name).isEmpty) && does($0, payWords + amountWords + formWords + orderWords)
+        }?.name
+    }
+
     /// What the dialog in front asks to agree to: "delete" or "pay", and its words; or nothing.
     static func dialogAsks(_ window: [Named], title: String = "", web: Bool = false) -> (kind: String, words: String) {
         let said = [title] + window.filter { ["texte", "contrôle", "image"].contains($0.kind) }.map(\.name)
@@ -155,6 +200,7 @@ enum Consent {
             let seen = front(), asked = dialogAsks(seen.window, title: seen.title, web: web).kind
             if !asked.isEmpty { return asked }
         }
+        if names.contains(where: orders) { return "pay" }
         guard waits else { return "" }
         if deleteKeys.contains(keys), !(textKeys.contains(keys) && (web || typing)) { return "delete" }
         if names.contains(where: { does($0, deleteWords) }) { return "delete" }

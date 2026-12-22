@@ -25,3 +25,7 @@ def test_a_field_is_known_by_its_name():
         name = hands.fold(label)
         return [safety.receives(label), hands._SEARCH_FIELD_RE.search(name) is not None, hands._looks_for(label), hands._MESSAGE_BOX_RE.search(name) is not None]
     assert [(row[0], found(row[0])) for row in table("fields") if found(row[0]) != row[1:]] == []
+
+
+def test_where_the_delete_key_puts_something_away():
+    assert [place for place, erases in table("places") if (safety._ERASES_RE.search(safety._fold(place)) is not None) is not erases] == []

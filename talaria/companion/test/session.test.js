@@ -654,6 +654,41 @@ test('stop during a task cancels the task and keeps the session', () => {
   assert.equal(r.session.phase, 'idle')
 })
 
+test('Esc or the stop button on a spoken request says it stopped, on the capsule', () => {
+  for (const stop of [r => r.session.cancelCurrent(), r => r.session.pressStop()]) {
+    const r = rig({ folds: false }); live(r)
+    working(r, 'Ouvre Mail et écris à Paul')
+    r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c0', name: 'open_app', args: { name: 'Mail' } } })
+    r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c1', name: 'type_text', args: { text: 'Bonjour' } } })
+    r.session.onUserText('ok')  // a word meanwhile changes nothing
+    stop(r)
+    assert.equal(r.session.items.at(-1).text, L('stopped'))
+    assert.deepEqual(r.spoken, [])
+  }
+})
+
+test('« stop » said aloud stops at once, and the voice says okay: it did hear', () => {
+  const r = rig(); live(r)
+  working(r, 'Ouvre Mail')
+  r.session.onUserText('Stop')
+  assert.equal(r.session.active, null)
+  r.session.onDelegation('del-2')
+  r.tick(5000)
+  assert.deepEqual(r.spoken, [[L('okay'), 'del-2']])
+})
+
+test('stopped with Esc, Gemini says it: nothing is written on top', async () => {
+  const g = rig()
+  g.session.start()
+  g.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
+  await Promise.resolve(); await Promise.resolve()
+  g.session.onVoiceReady()
+  g.session.onGeminiCall('call-1', 'do', { request: 'Ouvre Mail' })
+  g.session.cancelCurrent()
+  assert.deepEqual(g.responses, [['call-1', 'do', L('stopped')]])
+  assert.ok(!g.session.items.some(i => i.text === L('stopped')))
+})
+
 test('an error that ends the session stays until closed', () => {
   const r = rig(); live(r)
   r.session.fail('Connexion perdue.')

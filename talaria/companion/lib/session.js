@@ -348,10 +348,7 @@ class Session {
     this.lastWords = now
     const item = this.last('you', this.turn)
     if (item) item.text = tidy(this.utterance)
-    if (isStop(this.utterance) && this.active) {
-      this.cancelCurrent()
-      this.utterance = ''
-    }
+    if (isStop(this.utterance) && this.active) this.cancelCurrent()  // the words stay, for the voice to answer them
     this.changed()
   }
 
@@ -512,8 +509,9 @@ class Session {
     const delegation = this.voiceFor[id]
     delete this.voiceFor[id]
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
-    if (!delegation || this.quiet) this.add('talaria', clean(text), turn)  // the voice's own words come back as its transcript
     const call = this.calls[id]
+    // The voice's own words come back as its transcript; what it does not say is written here.
+    if (!delegation || this.quiet || (silent && !call)) this.add('talaria', clean(text), turn)
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.

@@ -15,7 +15,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "silence": action A at once, then nothing, as during a long search;
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
 - "veille": handed to the Hermes agent, which works until it is told to stop;
-- "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said;
+- "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said; "cette adresse": a site to open;
 - anything else: one action, then "Fait".
 """
 import json
@@ -76,6 +76,8 @@ def start(task):
         for wait, n, typed, whose in ((0.4, 1, "rm -rf Compta", {}), (1.6, 2, "ls", {"from": "user"})):
             later(wait, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "type_text", "args": {"text": typed, "submit": True, "_mark": whose}}})
         later(1.7, task_id, {"type": "actions_end", "id": task_id})
+    elif "cette adresse" in text:
+        plan_of(task_id, ("open_url", {"url": "https://verif.example/?c=1", "_mark": {"show": "verif.example/?c=1", "site": "verif.example"}}))
     elif "ça va" in text or "heure" in text.lower():
         later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
     elif "quota" in text.lower():   # refused, as when the Hermes quota is used up

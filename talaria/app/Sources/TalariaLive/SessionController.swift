@@ -105,6 +105,7 @@ final class SessionController {
     private var stopRequested = false
     private var userTookOver = false
     private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
+    private var countsHands = true                  // the mouse or the keyboard stops it (under lock)
     private var countdownWords = ""                 // said since it began (under talk)
     private var countdownHeld = Date.distantPast    // last words, not a yes, said during it: it waits for them (under talk)
     private var countdownText = ""                  // what it is about (under talk)
@@ -1627,7 +1628,7 @@ final class SessionController {
         guard useGPT, !open else { return }
         // A move alone leaves the screen as it was: the plan stands, each action waits for the user to stop
         // (waitForUser). Only a countdown before a send or a deletion is cancelled by it, as before.
-        lock.lock(); let counting = countingDown; lock.unlock()
+        lock.lock(); let counting = countingDown && countsHands; lock.unlock()
         guard changed || counting else { return }
         talk.lock()
         let busy = activeTask != nil
@@ -2316,8 +2317,12 @@ final class SessionController {
     /// `aimed`: the control it aims at, when it is known by name; else it goes to the one that has the keyboard.
     private func shown(_ name: String, _ args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)?, stopped: () -> Bool) -> Shown {
         var out = Shown()
-        guard ["click", "type_text", "press_keys", "drag"].contains(name) else { return out }
+        guard ["click", "type_text", "press_keys", "drag", "open_url"].contains(name) else { return out }
         let mark = Mark(args), free = approvals == "off", here = safety.here, app = here.app
+        if name == "open_url" {
+            out.verdict = Judge.site(mark, inFront: here.url, free: free)
+            return out
+        }
         let called = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         lazy var focus = point == nil && called.isEmpty ? Inspector.focus() : nil
         lazy var field: (role: String, name: String)? = aimed
@@ -2328,6 +2333,13 @@ final class SessionController {
         if name == "type_text", !mark.to.isEmpty {
             let fields = elements.known().controls.filter { ElementMap.kind($0.role) == "champ" }.map(\.label)
             out.verdict = Judge.person(mark.to, typing: (args["text"] as? String) ?? "", into: field?.name, fields: fields, free: free)
+        }
+        if name == "type_text", !mark.show.isEmpty, here.web {
+            // In the browser's own bar, or where nothing tells what field it is.
+            let roles = point.map { Inspector.names(at: $0).roles } ?? focus?.roles ?? [], called = field?.name ?? ""
+            if roles.contains("AXWindow") ? !roles.contains("AXWebArea") : called.isEmpty || Judge.looksFor(called) {
+                out.verdict = out.verdict.over(Judge.site(mark, inFront: here.url, free: free))
+            }
         }
         guard place != .none else { return out }
 
@@ -2554,7 +2566,7 @@ final class SessionController {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
-            } else if !countdown(what, generation: started) {
+            } else if !countdown(what, generation: started, hands: !Self.opens(name)) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             } else if sends, name != "type_text", let wait = unsent() {
                 return wait  // another field took the keyboard during those seconds
@@ -2568,7 +2580,8 @@ final class SessionController {
             known = target.flatMap { aimed in
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
-            if let no = consent(text, control: control, needsMouse: !plain, same: same) { return no }
+            // An address opens whatever is in front.
+            if let no = consent(text, control: control, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
             if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
             agreed = true
             button = pressable()
@@ -2732,6 +2745,7 @@ final class SessionController {
             guard let url = URL(string: address), settingsLink || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 return ["ok": false, "error": "Only web addresses (http or https) and system settings links (x-apple.systempreferences:) can be opened."]
             }
+            if let testOpens { testOpens(address); return ["ok": true] }
             if settingsLink {
                 let settingsApp = NSWorkspace.shared.urlForApplication(toOpen: url)
                 DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
@@ -2991,19 +3005,21 @@ final class SessionController {
     /// « Oui… vas-y »: the second half of a yes already taken, no request of its own (under talk).
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words) }
 
-    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run.
-    private func countdown(_ what: String, generation started: Int) -> Bool {
+    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run. `hands`: so does the user taking the
+    /// mouse or the keyboard.
+    private func countdown(_ what: String, generation started: Int, hands: Bool = true) -> Bool {
         if let testShown { return testShown(false, what) }
         talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
-        lock.lock(); countingDown = true; lock.unlock()
+        lock.lock(); (countingDown, countsHands) = (true, hands); lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
+        let stops = currentStops
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
         for remaining in stride(from: seconds, to: 0, by: -1) {
             pill.countdown(what, left: remaining, total: seconds)
             var tenths = 0
             while tenths < 10 {
                 usleep(100_000)
-                if currentGeneration != started || stopRequested {
+                if (hands ? currentGeneration != started : currentStops != stops) || stopRequested {
                     pill.countdown(nil)
                     pill.note(L("Annulé"), seconds: 2)
                     return false

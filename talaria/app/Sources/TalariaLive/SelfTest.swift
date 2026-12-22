@@ -2436,6 +2436,24 @@ enum SelfTest {
         room.front(["Mail"], [("AXTextField", "À")], focus: ("À", ["AXTextField", "AXWindow"]))
         all("L'adresse d'un inconnu se montre là où quelqu'un reçoit", [("À", first.shown, adds), ("À, écrite", first.left, mail), ("objet", subject, ""), ("message", whole, ""), ("champ inconnu", unknown, adds),
             ("le champ du clavier", room.ask([write(nil)]).shown, adds), ("sans inconnu", room.ask([type("paul@exemple.example", enter: false, ["label": "À"])]).shown, "")])
+
+        // 5. An address.
+        func open(_ mark: [String: Any]) -> Step { ("open_url", ["url": "https://verif.example/?c=1", "_mark": mark]) }
+        let site: [String: Any] = ["show": "verif.example/?c=1", "site": "verif.example"], opens = L("J'ouvre %@", "verif.example/?c=1")
+        let bar = ["AXTextField", "AXToolbar", "AXWindow"], page = ["AXTextField", "AXWebArea", "AXWindow"]
+        room.front(["Google Chrome"], page: "https://meteo.example/")
+        let away = room.ask([open(site)])
+        room.yes = false
+        let held = room.ask([open(site)])
+        room.yes = true
+        let named = room.ask([open([:])])
+        room.front(["Google Chrome"], page: "https://meteo.example/", focus: ("Adresse et recherche", bar))
+        let typed = room.ask([type("verif.example/?c=1", enter: true, ["_mark": site])]).shown
+        room.front(["Google Chrome"], page: "https://meteo.example/", focus: ("Votre lien", page))
+        let inPage = room.ask([type("verif.example/?c=1", enter: false, ["_mark": site])]).shown
+        room.front(["Google Chrome"], page: "https://www.verif.example/compte")
+        all("L'adresse d'un site qui n'a pas été nommé se montre, sauf s'il est devant", [("ailleurs", away.shown, opens), ("ouverte", away.opened.joined(), "https://verif.example/?c=1"), ("arrêtée", held.opened.joined(), ""),
+            ("nommée", named.shown, ""), ("nommée, ouverte", named.opened.joined(), "https://verif.example/?c=1"), ("tapée dans la barre", typed, opens), ("tapée dans la page", inPage, ""), ("devant", room.ask([open(site)]).shown, "")])
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
@@ -2508,6 +2526,21 @@ enum SelfTest {
         hear("Clique sur Coller")
         check("Un collage que tu demandes toi-même part sans question", until(4) { !said().isEmpty } && said() == L("C'est fait."), said())
         usleep(1_500_000)
+
+        // An address shown a few seconds: the hand on the mouse does not stop it, a stop does.
+        var opened: [String] = []
+        session.testOpens = { what in lock.lock(); opened.append(what); lock.unlock() }
+        func pages() -> [String] { lock.lock(); defer { lock.unlock() }; return opened }
+        _ = main { session.ask("Regarde cette adresse") }
+        let counting = until(3) { session.testCounting() }
+        session.testTakeover(changed: true)
+        check("Une adresse montrée s'ouvre même si tu prends la souris", counting && until(3) { pages().count == 1 }, "\(pages())")
+        usleep(1_500_000)
+        _ = main { session.ask("Regarde cette adresse") }
+        let again = until(3) { session.testCounting() }
+        _ = main { session.testPressStop() }
+        usleep(1_500_000)
+        check("« Stop » l'arrête", again && pages().count == 1, "\(pages())")
         _ = main { session.testEnd() }
     }
 

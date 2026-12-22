@@ -68,6 +68,12 @@ final class Pill: NSObject, NSWindowDelegate {
         side(panel)
     }
 
+    /// Its screen was removed or made smaller: back to where a new session would put it. Main thread.
+    func comeBack() {
+        guard let panel, onScreen, !Pill.keeps(NSPoint(x: panel.frame.midX, y: panel.frame.minY), on: NSScreen.screens.map(\.visibleFrame)) else { return }
+        place(panel)
+    }
+
     /// The screen the sphere is on: the panel, much larger, can be mostly on the one above.
     private func area(_ panel: NSPanel) -> NSRect? {
         let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)

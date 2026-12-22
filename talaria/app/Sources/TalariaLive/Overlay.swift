@@ -9,22 +9,36 @@ final class Overlay {
 
     func show() {
         DispatchQueue.main.async {
-            if self.window == nil {
-                guard let screen = NSScreen.screens.first else { return }
-                let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-                window.isOpaque = false
-                window.backgroundColor = .clear
-                window.hasShadow = false
-                window.ignoresMouseEvents = true
-                window.level = .screenSaver
-                window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-                window.contentView = self.view
-                self.view.frame = NSRect(origin: .zero, size: screen.frame.size)
-                self.window = window
-            }
+            self.build()
+            self.fit()
             self.window?.orderFrontRegardless()
         }
     }
+
+    private func build() {
+        guard window == nil, let screen = NSScreen.screens.first else { return }
+        let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.level = .screenSaver
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+        view.frame = NSRect(origin: .zero, size: screen.frame.size)
+        self.window = window
+    }
+
+    /// As large as the screen is now: it may have been changed for another since. Main thread.
+    func fit() {
+        guard let window, let screen = NSScreen.screens.first, window.frame != screen.frame else { return }
+        window.setFrame(screen.frame, display: false)
+        view.clearShapes()  // what they showed is elsewhere now
+    }
+
+    /// Self-test: the window, never shown, left at the size of another screen.
+    func testLeave(at frame: NSRect) { build(); window?.setFrame(frame, display: false) }
+    var testFrames: [NSRect] { [window?.frame, view.frame].compactMap { $0 } }
 
     func hide() {
         DispatchQueue.main.async {

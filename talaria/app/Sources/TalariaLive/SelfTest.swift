@@ -582,6 +582,15 @@ enum SelfTest {
             check(inside ? "Après un clic de Talaria, la souris restée dessus la garde ouverte" : "Après un clic de Talaria, la souris partie la replie",
                   DispatchQueue.main.sync { layout.hover == inside && layout.clicked == inside && layout.glass.width > 50 }, "\(DispatchQueue.main.sync { layout.glass })")
         }
+        // Its screen removed, the capsule comes back on one that is there.
+        let (at, back) = DispatchQueue.main.sync { () -> (NSPoint, Bool) in
+            pill.testMove(to: NSPoint(x: 90_000, y: 90_000))
+            pill.comeBack()
+            let at = pill.testPoint(inGlass: true)
+            if offscreen { pill.testMove(to: NSPoint(x: 2 - Pill.size.width, y: 200)) }
+            return (at, NSScreen.screens.contains { $0.frame.contains(at) })
+        }
+        check("Son écran débranché, la capsule revient sur celui qui reste", back, "\(at)")
         // A sphere pushed against the edge of the screen keeps its place from one session to the next.
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         check("Une sphère contre le bord garde sa place",
@@ -1964,6 +1973,24 @@ enum SelfTest {
         session.testPicture(0.3)
         let tried = answer("Clique sur introuvable")
         check("Après un essai direct du Mac, celle d'avant ne part pas", tried.contains("photo=non, mot=oui"), tried)
+
+        // 35. A screen plugged in or removed in the middle of a plan: what aimed at the old ones is dropped. The brightness is not that.
+        let desk = DispatchQueue.main.sync { NSScreen.screens.first?.frame ?? .zero }
+        DispatchQueue.main.sync { session.testOverlay().testLeave(at: NSRect(x: 0, y: 0, width: 640, height: 400)) }
+        for (what, changed, request, expected) in [("Une luminosité qui change n'arrête pas le plan", false, "Cherche le long bilan", "actions=ok,ok | note=non"),
+                                                   ("Un écran branché arrête le plan, refait sur le nouvel écran", true, "Cherche le long devis", "actions=ok,non | note=oui")] {
+            before = session.testActions.count
+            DispatchQueue.main.sync { session.ask(request) }
+            until { session.testActions.count > before }
+            DispatchQueue.main.sync {
+                if changed { session.screens = { ["un autre écran"] } }
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            }
+            let end = reply(to: request)
+            check(what, end.contains(expected), end)
+        }
+        let fitted = DispatchQueue.main.sync { session.testOverlay().testFrames }
+        check("Les dessins suivent la taille de l'écran", fitted.count == 2 && fitted.allSatisfy { $0.size == desk.size }, "\(fitted.map(\.size)), écran \(desk.size)")
 
         // 38. Left open and forgotten: it ends by itself, two minutes after Talaria's last word or act; never on somebody.
         func change(_ work: @escaping (Activity) -> Void) { DispatchQueue.main.sync { work(Activity.shared) } }

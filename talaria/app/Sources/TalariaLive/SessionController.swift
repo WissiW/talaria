@@ -124,6 +124,31 @@ final class SessionController {
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(nobodyThere), name: .init("com.apple.screenIsLocked"),
                                                             object: nil, suspensionBehavior: .deliverImmediately)
+        knownScreens = screens()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// The screens there are, and where; the self-test puts its own.
+    var screens: () -> [String] = { NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[.init("NSScreenNumber")] ?? "")" } }
+    private var knownScreens: [String] = []
+
+    /// A screen plugged in, removed or resized: what is planned aims at the old ones. macOS also says it for a change of
+    /// brightness, and several times in a row.
+    @objc private func screensChanged() {
+        DispatchQueue.main.async {
+            let now = self.screens()
+            guard now != self.knownScreens else { return }
+            self.knownScreens = now
+            guard self.phase != .idle else { return }
+            if self.useGPT { self.takeover(changed: true) } else { self.cancelAll(byTakeover: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard self.knownScreens == now, self.phase != .idle else { return }
+                Trace.log("ÉCRANS : \(now.joined(separator: " | "))")
+                self.overlay.fit()
+                self.pill.comeBack()
+                if self.mediaRunning { self.screen.stop(); self.watchScreen() }
+            }
+        }
     }
 
     @objc private func nobodyThere() {
@@ -1173,6 +1198,7 @@ final class SessionController {
     /// The user's hand moves the mouse, then comes an action that needs it.
     func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
     func testShowCapsule() { pill.show() }
+    func testOverlay() -> Overlay { overlay }
     func testFail(_ message: String) { fail(message) }
     func testCapsuleVisible() -> Bool { pill.testVisible() }
     func testCloseCapsule() { pill.hide() }

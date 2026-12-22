@@ -1741,6 +1741,37 @@ enum SelfTest {
         pause(0.5)
         check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
 
+        // 27. A reply typed then sent in one plan, its text seen in no field: it is not sent. Sent by the next plan, once
+        // the brain has looked, it goes. The keys are caught: nothing reaches the Mac.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
+        session.testKept(["approvals": "off"])  // no countdown to wait for
+        var pressed: [Int64] = []
+        session.testHands { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
+        session.dryRun = false
+        func returns(_ request: String, _ delegation: String) -> (sent: Bool, typed: Bool, said: String) {
+            lock.lock(); pressed = []; lock.unlock()
+            session.testHear(request)
+            pause(0.9)
+            session.testDelegate(delegation)
+            let answer = waitFor(delegation, 8) ?? "rien dit"
+            lock.lock(); let keys = pressed; lock.unlock()
+            pause(4.5)
+            return (keys.contains(36), keys.contains { $0 != 36 }, answer)
+        }
+        let reply = returns("Réponds à Paul que c'est d'accord", "d27")
+        check("Un texte retrouvé nulle part n'est pas envoyé dans le même plan", reply.typed && !reply.sent && reply.said.contains("actions=ok,non"), "\(reply)")
+        let once = returns("Réponds à Paul en une fois", "d27b")
+        check("Ni par la frappe qui valide elle-même", once.typed && !once.sent && once.said.contains("actions=non"), "\(once)")
+        let after = returns("Envoie la réponse à Paul", "d27c")
+        check("Le plan suivant, écran regardé, envoie", after.sent && after.said.contains("actions=ok"), "\(after)")
+        let search = returns("Tape la recherche", "d27d")
+        let chat = Settings.shared.data.messagingApps.contains(Inspector.frontApp()?.bundleIdentifier ?? "")
+        check("Une recherche se valide toujours d'un coup", search.sent && search.said.contains("actions=ok"), "\(search)", counts: !chat)
+        session.dryRun = true  // the keys stay caught to the end
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
             DispatchQueue.main.sync { session.testShowCapsule() }

@@ -68,6 +68,7 @@ final class SessionController {
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
+    private var unseen: [(text: String, before: String?)] = []  // typed in this turn, not found back in its field (actions queue only)
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -1066,6 +1067,7 @@ final class SessionController {
         return brainInfo != nil
     }
 
+    func testHands(_ post: @escaping (CGEvent) -> Void) { actuator.testPost = post }
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
@@ -1284,6 +1286,7 @@ final class SessionController {
         working(id)
         actions.async {
             let generation = self.currentGeneration
+            self.unseen = []
             guard self.isActive(id), !self.stopRequested else { return }
             if self.safety.frontIsProtected() != nil {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
@@ -1632,6 +1635,7 @@ final class SessionController {
                 self.turnSlow = false
                 self.turnGeneration = generation
                 self.turnStops = stops
+                self.unseen = []
             }
             let callID = (call["call_id"] as? String) ?? ""
             let name = (call["name"] as? String) ?? ""
@@ -1675,7 +1679,7 @@ final class SessionController {
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
-            if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
+            if SessionController.acting.contains(name), (result["ok"] as? Bool) == true || result["skipped"] != nil {
                 self.turnActed = true
                 // open_app already waits for its window to stand still (waitInFront): only a page load needs longer.
                 if name == "open_url" { self.turnSlow = true }
@@ -1831,6 +1835,7 @@ final class SessionController {
         actions.async {
             defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
             self.turnActed = false
+            self.unseen = []
             var failed = false
             var responses: [[String: Any]] = []
             var acted = false
@@ -1853,7 +1858,7 @@ final class SessionController {
                 }
                 let response = self.run(name, args, generation: startGeneration)
                 failed = (response["ok"] as? Bool) != true
-                if SessionController.acting.contains(name), (response["ok"] as? Bool) == true {
+                if SessionController.acting.contains(name), !failed || response["skipped"] != nil {
                     acted = true
                     self.turnActed = true
                     if name == "open_app" || name == "open_url" { slow = true }
@@ -1896,13 +1901,33 @@ final class SessionController {
             let ok = (result["ok"] as? Bool) == true
             Activity.main {
                 $0.action = ""
-                // A shortcut that did not work is not a step: the brain does it right after.
-                if name != "wait", ok || args["_try"] == nil { $0.add("action", Activity.describe(name, args, result), ok: ok) }
+                // A shortcut that did not work is not a step: the brain does it right after. Nor is a send that waits.
+                if name != "wait", ok || (args["_try"] == nil && result["skipped"] == nil) { $0.add("action", Activity.describe(name, args, result), ok: ok) }
             }
             Trace.log("\(ok ? "OK   " : "ÉCHEC") \(name) \(Trace.describe(args)) → \(Trace.describe(result)) "
                       + "[\(Inspector.frontApp()?.localizedName ?? "?"), \(Int(Date().timeIntervalSince(began) * 1000)) ms]")
         }
         return result
+    }
+
+    /// Whether `text` is in the field that has the keyboard, waiting up to `seconds`: a slow app shows it a little late.
+    private func landed(_ text: String, before: String?, within seconds: Double) -> Bool {
+        let limit = Date().addingTimeInterval(seconds)
+        while true {
+            let field = Inspector.focusedText()
+            if Inspector.landed(text, in: field, before: before) { return true }
+            if field == nil || Date() >= limit || stopRequested { return false }
+            usleep(60_000)
+        }
+    }
+
+    /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in its field
+    /// first; not there (a reply window that opened late), nothing is sent and the brain looks at the screen.
+    private func unsent() -> [String: Any]? {
+        if let last = unseen.last, landed(last.text, before: last.before, within: 0.6) { unseen.removeLast() }
+        guard !unseen.isEmpty else { return nil }
+        return ["ok": false, "skipped": true, "error": "Not sent: the text typed was not found back in its field. Look at the "
+                                                     + "new screenshot: if it is there, send it now; if not, type it again first."]
     }
 
     /// Self-test: one real action, through the same path as the brain's.
@@ -2044,11 +2069,14 @@ final class SessionController {
         func withMouse() -> [String: Any] { perform(name, args.merging(["_mouse": true]) { $1 }, generation: started) }
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
+        var sends = false
         switch safety.check(tool: name, args: args, at: point) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let what):
+            sends = true
+            if name != "type_text", let wait = unsent() { return wait }
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
@@ -2139,9 +2167,14 @@ final class SessionController {
             }
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)
-            let landed = Inspector.landed(text, in: Inspector.focusedText(), before: prior)
-            if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
-            return ["ok": true, "landed": landed]
+            // A paste shows a little later than keys.
+            let seen = landed(text, before: prior, within: text.contains(where: \.isNewline) ? 0.6 : 0)
+            if !seen, text.contains(where: { !$0.isWhitespace }) { unseen.append((text, prior)) }
+            if (args["submit"] as? Bool) == true {
+                if sends, let wait = unsent() { return wait }
+                _ = actuator.press("return")
+            }
+            return ["ok": true, "landed": seen]
         case "press_keys":
             settleIfJustOpened()
             if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }

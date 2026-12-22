@@ -15,7 +15,7 @@ body[data-shown] .pill { opacity: 1; transform: none; }
 @property --turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 @keyframes turn { to { --turn: 360deg; } }
 .pill { position: relative; }
-.pill::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none; opacity: .9;
+.pill::after { content: ""; position: absolute; inset: 0; border-radius: 30px; padding: 1.5px; pointer-events: none; opacity: .9;
   background: conic-gradient(from var(--turn), #ff7399, #ffb86b, #faed85, #73edad, #61c7ff, #ad8cff, #ff7399);
   -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: turn 12s linear infinite; }
 .pill[data-mode="confirm"]::after, .pill[data-mode="error"]::after { background: #ffa06e; }

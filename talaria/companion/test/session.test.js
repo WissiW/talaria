@@ -2168,6 +2168,18 @@ test('« Annule » just after a gesture is for the gesture: the brain puts the s
   assert.deepEqual(g.responses.at(-1), ['g-2', 'stop', 'Done. Say nothing.'])
 })
 
+test('« Annule » after another request is for that request, never for the gesture before it', () => {
+  const r = rig(); live(r)
+  gesture(r, 'Baisse le son')
+  const task = working(r, 'Écris un mail à Paul')
+  r.tick(2000)
+  r.session.onUserText('Annule')
+  r.session.onDelegation('dlg-annule')
+  r.tick(700)
+  assert.deepEqual(r.sent.filter(m => m.type === 'task').map(m => m.text), ['Baisse le son', task.text])
+  assert.equal(r.spoken.at(-1)[0], L('okay'))
+})
+
 test('just after a gesture, the brain is told when the words are clearly another request', () => {
   const r = rig(); live(r)
   assert.equal('own' in gesture(r, 'Coupe le son'), false)

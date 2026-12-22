@@ -27,6 +27,7 @@ ROUNDING = 7      # points: an output rounds to its own steps
 class Level(NamedTuple):
     points: Optional[float]   # None: this output has no volume (a DisplayPort screen)
     muted: Optional[bool]     # None: it has no mute
+    output: Any = None        # which one it is
 
     @property
     def heard(self) -> float:
@@ -46,12 +47,12 @@ class Sound:
 
     def __init__(self, device: Any, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
         self.device, self.sleep, self.clock = device, sleep, clock
-        self.own = OWN   # the user's own level: the last one above 0
+        self.own: dict[Any, float] = {}   # the user's own level on each output: the last one above 0
 
     def look(self) -> Level:
         level = self.device.read()
         if round(level.points or 0):
-            self.own = level.points
+            self.own[level.output] = level.points
         return level
 
     def do(self, gesture: dict[str, Any], free: bool = True, instead_of: Optional[Moved] = None, heard: Optional[float] = None) -> Moved:
@@ -59,13 +60,13 @@ class Sound:
         stops RAISE points above `heard`, by default what is heard before it. Raises when the volume cannot be read: nothing was touched."""
         now = self.look()
         if now.points is None:
-            return Moved("cannot", now, now)
+            return as_it_is(now)
         start = instead_of.before if instead_of and _same(now, instead_of.now) else now
         silent, by = not round(start.heard), gesture.get("by", 0)
         if gesture.get("act") == "mute":
             return self._go(now, start._replace(muted=True) if start.muted is not None else Level(0.0, None), start)
         if gesture.get("act") == "unmute" or silent and by > 0:   # « plus fort » in silence: the sound back, at the user's own level
-            return self._go(now, _aloud(start, start.points if round(start.points) else self.own), start)
+            return self._go(now, _aloud(start, start.points if round(start.points) else self.own.get(now.output, OWN)), start)
         if "to" in gesture:
             to = float(gesture["to"])
             want = _aloud(start, to) if to else start._replace(points=to)
@@ -82,13 +83,13 @@ class Sound:
     def back(self, done: Moved) -> Moved:
         """The level before it, unless the user has moved the volume since."""
         now = self.look()
-        return self._go(now, done.before, now) if _same(now, done.now) else Moved("same", now, now)
+        return self._go(now, done.before, now) if _same(now, done.now) else as_it_is(now)
 
     def finish(self, cut: Moved) -> Moved:
         """The rest of a raise that was cut, unless the user has moved the volume since."""
         now = self.look()
         if cut.goal is None or not _same(now, cut.now):
-            return Moved("same", now, now)
+            return as_it_is(now)
         return self._go(now, now._replace(points=cut.goal), cut.before, True)
 
     def _go(self, now: Level, want: Level, before: Level, near: bool = False, goal: Optional[float] = None) -> Moved:
@@ -96,7 +97,7 @@ class Sound:
         points = want.points if abs(want.points - now.points) >= 0.5 else None
         muted = want.muted if want.muted != now.muted else None
         if points is None and muted is None:
-            return Moved("same", now, now)
+            return Moved("same", before, now, goal)   # a correction may find it there already, and « non » still goes back
         was = now
         try:
             if muted:
@@ -119,9 +120,14 @@ class Sound:
         return Moved("done" if turned and (moved or near and close) else "failed", before, now, goal)
 
 
+def as_it_is(now: Level) -> Moved:
+    """Nothing to do."""
+    return Moved("cannot" if now.points is None else "same", now, now)
+
+
 def _same(now: Level, then: Level) -> bool:
-    """Still as that gesture left it."""
-    return None not in (now.points, then.points) and abs(now.points - then.points) < 1 and now.muted == then.muted
+    """Still as that gesture left it, on the same output."""
+    return None not in (now.points, then.points) and abs(now.points - then.points) < 1 and (now.muted, now.output) == (then.muted, then.output)
 
 
 def _aloud(level: Level, points: float) -> Level:
@@ -173,7 +179,7 @@ class Mac:
     def read(self) -> Level:
         output = self._output()
         return Level(100 * self._get(output, self._at("vmvc"), ctypes.c_float()) if self._has(output, "vmvc") else None,
-                     bool(self._get(output, self._at("mute"), ctypes.c_uint32())) if self._has(output, "mute") else None)
+                     bool(self._get(output, self._at("mute"), ctypes.c_uint32())) if self._has(output, "mute") else None, output)
 
     def set(self, points: float) -> None:
         self._put("vmvc", ctypes.c_float(points / 100))
@@ -197,7 +203,8 @@ def _call(thing: ctypes.c_void_p, place: int, *args: Any) -> None:
 
 class Windows:
     """IAudioEndpointVolume, whose levels are those of the system's own slider. Places and ids as in Microsoft's own bindings
-    (github.com/microsoft/windows-rs, Win32/Media/Audio); places 0 to 2 are those of every object, 2 gives it back."""
+    (github.com/microsoft/windows-rs, Win32/Media/Audio); places 0 to 2 are those of every object, 2 gives it back.
+    The output's name is ours to free (learn.microsoft.com, IMMDevice::GetId)."""
     DEVICES, IID_DEVICES = _id("bcde0395-e52f-467c-8e3d-c4579291692e"), _id("a95664d2-9614-4f35-a746-de8db63617e6")
     IID_VOLUME, ANYWHERE = _id("5cdf2c82-841e-4546-9722-0cf74078229a"), 23   # CLSCTX_ALL
 
@@ -208,12 +215,14 @@ class Windows:
             pointer = ctypes.c_void_p
             self.ole.CoInitializeEx.argtypes = [pointer, ctypes.c_uint32]
             self.ole.CoCreateInstance.argtypes = [pointer, pointer, ctypes.c_uint32, pointer, pointer]
+            self.ole.CoTaskMemFree.argtypes, self.ole.CoTaskMemFree.restype = [pointer], None
 
-    def _volume(self, *calls: tuple[Any, ...]) -> None:
+    def _volume(self, *calls: tuple[Any, ...]) -> str:
+        """Makes these calls, and says on which output."""
         if not getattr(self.told, "yes", False):   # each thread says once that it will use such objects
             self.ole.CoInitializeEx(None, 0)
             self.told.yes = True
-        devices, output, volume = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        devices, output, volume, name = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
         try:
             if (status := self.ole.CoCreateInstance(self.DEVICES, None, self.ANYWHERE, self.IID_DEVICES, ctypes.byref(devices))) < 0:
                 raise OSError(f"Windows sound: {status & 0xFFFFFFFF:#x}")
@@ -221,15 +230,19 @@ class Windows:
             _call(output, 3, self.IID_VOLUME, ctypes.c_uint32(self.ANYWHERE), None, ctypes.byref(volume))   # Activate
             for call in calls:
                 _call(volume, *call)
+            _call(output, 5, ctypes.byref(name))   # GetId
+            return ctypes.wstring_at(name.value)
         finally:
+            if name:
+                self.ole.CoTaskMemFree(name)
             for thing in (volume, output, devices):
                 if thing:
                     _call(thing, 2)
 
     def read(self) -> Level:
         level, muted = ctypes.c_float(), ctypes.c_int32()
-        self._volume((9, ctypes.byref(level)), (15, ctypes.byref(muted)))   # GetMasterVolumeLevelScalar, GetMute
-        return Level(100 * level.value, bool(muted.value))
+        output = self._volume((9, ctypes.byref(level)), (15, ctypes.byref(muted)))   # GetMasterVolumeLevelScalar, GetMute
+        return Level(100 * level.value, bool(muted.value), output)
 
     def set(self, points: float) -> None:
         self._volume((7, ctypes.c_float(points / 100), None))   # SetMasterVolumeLevelScalar
@@ -257,7 +270,11 @@ class Linux:
         found = re.match(r"Volume: (\d+\.\d+)( \[MUTED\])?", said)
         if not found:
             raise OSError(f"wpctl: {said.strip()[:200]}")
-        return Level(100 * float(found[1]), bool(found[2]))
+        try:
+            name = re.search(r'node\.name = "(.+)"', self._wpctl("inspect"))
+        except OSError:
+            name = None
+        return Level(100 * float(found[1]), bool(found[2]), name and name[1])
 
     def set(self, points: float) -> None:
         self._wpctl("set-volume", f"{min(points, 100) / 100:.2f}")

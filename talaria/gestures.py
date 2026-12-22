@@ -35,22 +35,22 @@ NEAR, AGAIN = 2.5, 10.0                  # seconds during which later words, or 
 #   never: patterns of what looks like a gesture and is not (« stell den Ton ein »: adjust it)
 T: dict[str, dict[str, Any]] = {
     "fr": dict(
-        before="salut|bonjour|bonsoir|coucou|hello|hey|he|ok|okay|d accord|mais|bon|ben|bah|alors|allez|vas y|voila|du coup|super|parfait|top|genial|tiens",
-        polite="talaria|stp|svp|s il te plait|s il vous plait|merci|merci beaucoup|euh|heu|hum|juste|maintenant|tout de suite|vite|vite fait|me|m|moi|pour moi",
+        before="salut|bonjour|bonsoir|coucou|hello|hey|he|eh|oh|ah|oups|allo|ok|okay|d accord|mais|bon|bien|ben|bah|alors|allez|vas y|voila|du coup|super|parfait|nickel|top|genial|tiens",
+        polite="talaria|stp|svp|s il te plait|s il vous plait|merci|merci beaucoup|merci bien|euh|heu|hum|juste|maintenant|tout de suite|vite|vite fait|me|m|moi|pour moi",
         asks="est ce que tu peux|est ce que tu pourrais|tu peux|tu pourrais|peux tu|pourrais tu|vous pouvez|vous pourriez|pouvez vous|pourriez vous|je veux que tu|je voudrais que tu"
              "|j aimerais que tu|j aimerais bien que tu|tu veux bien|merci de",
-        hears="tu me|tu m|on peut|on pourrait", art="le|la|l|les",
+        hears="tu me|tu m|on peut|on pourrait|tu baisses|tu montes|tu coupes", art="le|la|l|les",
         verb=dict(
-            down="baisse|baisses|baissez|baisser|diminue|diminuer|reduis|reduire|descends|descendre|rebaisse|rebaisser", up="monte|montes|montez|monter|augmente|augmentes|augmentez|augmenter|hausse|remonte|remonter",
-            off="coupe|coupes|coupez|couper|eteins|eteint|eteindre|desactive|desactiver", stop="arrete|arretes|arretez|arreter|stoppe|stopper|stop", on="reactive|reactiver|retablis|allume|allumer|rallume|rallumer|active|activer",
+            down="baisse|baisse cette|baisses|tu baisses|baissez|baisser|diminue|diminuer|reduis|reduire|descends|descendre|rebaisse|rebaisser", up="monte|monte cette|montes|tu montes|montez|monter|augmente|augmentes|augmentez|augmenter|hausse|remonte|remonter",
+            off="coupe|coupe cette|coupes|tu coupes|coupez|couper|eteins|eteint|eteindre|desactive|desactiver", stop="arrete|arrete cette|arretes|arretez|arreter|stoppe|stopper|stop", on="reactive|reactiver|retablis|allume|allumer|rallume|rallumer|active|activer",
             back="remets|remet|remettez|remettes|remettre", set="mets|met|mettez|mettes|mettre|regle|regler|passe|passer", play="relance|relancer", resume="reprends|reprendre|continue|continuer",
             go="passe a|passe au|passer a|passer au|reviens a|reviens au|revenir a|retourne a|retourne au", change="change de|changer de", skip="zappe|zappe cette|zapper"),
-        free=dict(quiet="moins fort|moins forte", loud="plus fort|plus forte", low="plus bas|plus basse", high="plus haut", mute="en sourdine|en mode muet", pause="en pause|sur pause|pause",
+        free=dict(quiet="moins fort|moins forte|trop fort baisse|c est trop fort baisse", loud="plus fort|plus forte", low="plus bas|plus basse", high="plus haut", mute="en sourdine|en mode muet", pause="en pause|sur pause|pause",
                   next="suivant|suivante|prochaine", prev="precedent|precedente"),
         late=dict(next="d apres", prev="d avant"),
         things=dict(sound="son|volume|volume sonore", music="musique", song="chanson|morceau", track="titre|piste"),
         here="de l ordinateur|de mon ordinateur|sur l ordinateur|du mac|de mon mac|sur le mac|du pc|de mon pc|de la musique|du systeme|systeme",
-        small="un peu|un petit peu|un tout petit peu|un poil|legerement|un cran|d un cran", small_more="un peu plus|encore un peu|encore un peu plus", big="beaucoup|bien|vachement|nettement",
+        small="un peu|un petit peu|un tout petit peu|un poil|legerement|un cran|d un cran", small_more="un peu plus|encore un peu|encore un peu plus", big="beaucoup|vachement|nettement",
         full="a fond|au maximum|au max|maximum|max", half="a la moitie|a moitie", to="a|sur|jusqu a", by="de",
         state=dict(be="est", it_is="c est|il est|elle est", down="trop fort|trop forte|vraiment trop fort|super fort|trop haut|trop eleve", down_small="un peu fort|un peu forte|un peu trop fort|un peu trop forte",
                    down_big="beaucoup trop fort|beaucoup trop forte", up="trop bas|trop basse|trop faible|pas assez fort", up_small="un peu bas|un peu basse|un peu faible|un peu trop bas"),
@@ -58,10 +58,10 @@ T: dict[str, dict[str, Any]] = {
         open="ouvre|ouvres|ouvrez|ouvrir|rouvre|rouvrir", start="lance|lances|lancez|lancer|demarre|demarres|demarrer", goes="va sur|vas sur|aller sur|va dans|vas dans|aller dans|emmene moi sur|emmene moi dans",
         settings="reglages|parametres|reglages systeme|parametres systeme|preferences systeme"),
     "en": dict(
-        before="hi|hello|hey|hey there|good morning|ok|okay|alright|all right|but|so|well|great|cool|nice",
-        polite="talaria|thanks|thank you|please|um|uh|er|just|now|right now|for me|real quick",
+        before="hi|hello|hey|hey there|good morning|oh|oops|ok|okay|alright|all right|but|so|well|great|cool|nice|perfect",
+        polite="talaria|thanks|thanks a lot|thanks so much|thank you|thank you so much|thank you very much|please|um|uh|er|just|now|right now|for me|real quick",
         asks="can you|could you|would you|will you|can we|could we|can we have|could we have|i want you to|i d like you to", hears="", art="the",
-        verb=dict(down="lower|decrease|reduce", up="raise|increase", mute="mute", on="unmute", off="kill|cut|shut", set="set|turn|put|make|switch|bring|crank", pause="pause", stop="stop",
+        verb=dict(down="lower|decrease|reduce", up="raise|increase", mute="mute", on="unmute", off="kill|cut|shut", set="set|turn|turn that|put|make|switch|bring|crank", pause="pause", stop="stop",
                   play="play the", resume="resume|continue", go="play|go to|go back to|skip to|jump to|give me", prev="go back a|go back one", skip="skip|skip this|skip that"),
         free=dict(down="down", up="up", quiet="quieter|turn it down|turn it back down", loud="louder|turn it up|turn it back up|crank it up", high="higher", off="off|all the way off", on="on", pause="on pause", next="next", prev="previous"),
         late=dict(back="back on", up="back up", down="back down|lower"),
@@ -74,26 +74,26 @@ T: dict[str, dict[str, Any]] = {
         more="more|even|even more", once_more="again|once more", never="(?:set|make) (?:.* )?up|(?:put|bring) up|up to (?:eleven|11)",
         open="open|open up|launch|fire up|pull up", start="start", goes="go to|go into|take me to", settings="settings|system settings|system preferences"),
     "es": dict(
-        before="hola|buenas|buenos dias|buenas tardes|oye|ok|okay|vale|pero|bueno|pues|genial|perfecto|venga",
+        before="hola|buenas|buenos dias|buenas tardes|oye|ay|ok|okay|vale|pero|bueno|pues|genial|perfecto|venga",
         polite="talaria|por favor|porfa|gracias|muchas gracias|eh|em|ahora|ahora mismo|me|para mi",
         asks="puedes|podrias|puede|podria|quiero que|quisiera que|me gustaria que", hears="bajas|subes|quitas|pones|paras|pausas|abres", art="el|la|los|las",
-        verb=dict(down="baja|bajas|bajes|bajame|bajar|bajarme|reduce|reducir|disminuye|disminuir|bajale al", up="sube|subes|subas|subeme|subir|subirme|aumenta|aumentar|subele al",
-                  off="quita|quitame|quitas|quites|quitar|corta|cortar|apaga|apagar", mute="silencia|silenciar", halt="para|parame|paras|parar", stop="deten|detener", pause="pausa|pausas|pausar", on="reactiva|reactivar|activa|activar",
+        verb=dict(down="baja|bajas|bajes|bajame|bajar|bajarme|reduce|reducir|disminuye|disminuir|bajale al|bajale el", up="sube|subes|subas|subeme|subir|subirme|aumenta|aumentar|subele al|subele el",
+                  off="quita|quitale el|quitame|quitas|quites|quitar|corta|cortar|apaga|apagar", mute="silencia|silenciar", halt="para|parame|paras|parar", stop="deten|detener", pause="pausa|pausas|pausar", on="reactiva|reactivar|activa|activar",
                   set="pon|pones|pongas|ponme|poner|ponerme|ajusta|ajustar|deja", back="vuelve a poner|volver a poner|pon otra vez|devuelveme", resume="reanuda|reanudar|sigue con|continua|continuar|continua con",
                   go="pasa a|pasar a|ve a|vuelve a|volver a|salta a", change="cambia de|cambiar de|pasa de", skip="salta|saltar|salta esta|saltar esta|saltate esta"),
         free=dict(low="mas bajo|mas baja", high="mas alto|mas alta|mas fuerte", loud="mas volumen", quiet="menos volumen", pause="en pausa", next="siguiente|proxima", prev="anterior"), late={},
-        things=dict(sound="volumen|sonido", music="musica", song="cancion"),
+        things=dict(sound="volumen|sonido|volumen en", music="musica", song="cancion"),
         here="del ordenador|de mi ordenador|en el ordenador|del mac|de mi mac|del pc|del portatil|de la computadora|de mi computadora|de la musica|del sistema",
         small="un poco|un poquito|ligeramente", small_more="un poco mas|un poquito mas", big="mucho|bastante",
         full="al maximo|a tope|maximo", half="a la mitad", to="a|al|hasta|hasta el|a un", by="un|en un",
         state=dict(be="esta", it_is="", down="muy alto|muy alta|demasiado alto|demasiado alta|muy fuerte|demasiado fuerte", down_small="un poco alto|un poco alta|un poco fuerte",
                    up="muy bajo|muy baja|demasiado bajo|demasiado baja", up_small="un poco bajo|un poco baja"),
-        more="mas|aun mas|todavia mas", once_more="otra vez|de nuevo",
+        more="mas|aun mas|todavia mas", once_more="otra vez|de nuevo", never="a las",
         open="abre|abres|abras|abreme|abrir|abrirme|lanza|lanzar", start="inicia|iniciar", goes="ve a|entra en|ir a|llevame a", settings="ajustes|configuracion|ajustes del sistema|preferencias del sistema"),
     "de": dict(
-        before="hallo|hi|hey|guten morgen|guten tag|ok|okay|aber|gut|also|super|perfekt|so",
-        polite="talaria|danke|vielen dank|ah|ahm|bitte|mal|jetzt|sofort|schnell|mir|fur mich",
-        asks="kannst du|konntest du|konnen sie|konnten sie|wurdest du", hears="machst du|drehst du|stellst du|schaltest du|offnest du", art="den|die|das|der|dem", it="es",
+        before="hallo|hi|hey|ey|ach|oh|guten morgen|guten tag|ok|okay|aber|gut|also|super|perfekt|so",
+        polite="talaria|danke|vielen dank|danke schon|danke sehr|doch|ah|ahm|bitte|mal|jetzt|sofort|schnell|mir|fur mich",
+        asks="kannst du|konntest du|konnen sie|konnten sie|wurdest du", hears="machst du|drehst du|stellst du|schaltest du|offnest du", art="den|die|das|der|dem", it="es|s",
         verb=dict(down="verringere|reduziere|senke", up="erhohe", set="mach|mache|stell|stelle|dreh|drehe|schalt|schalte|setz|setze|machst du|drehst du|stellst du|schaltest du", pause="pausiere", stop="stoppe",
                   hold="halt|halte", go="spiel|spiele|geh zu|geh zum|zuruck zu|zuruck zum|zum", skip="uberspring|uberspringe"),
         free=dict(set="machen|stellen|drehen|schalten|setzen", down="runter|herunter|runterdrehen|herunterdrehen|verringern|reduzieren|senken", up="hoch|hochdrehen|erhohen", quiet="leiser", loud="lauter",
@@ -106,7 +106,7 @@ T: dict[str, dict[str, Any]] = {
         full="auf maximum|volle", half="auf die halfte|halbe", to="auf|bis auf", by="um",
         state=dict(be="ist", it_is="es ist|das ist", down="zu laut|mir zu laut|sehr laut", down_small="etwas zu laut|ein bisschen zu laut|ein bisschen laut|etwas laut", down_big="viel zu laut",
                    up="zu leise|nicht laut genug", up_small="etwas zu leise|ein bisschen zu leise|ein bisschen leise|etwas leise"),
-        more="noch|mehr|noch mehr", once_more="nochmal|noch mal|noch einmal|wieder", never="mach\\w*(?: du)?(?: mal)? pause|(?:stell|dreh|setz)\\w* .*ein(?! (?:klein|bisschen|wenig|stuck))",
+        more="noch|mehr|noch mehr", once_more="nochmal|noch mal|noch einmal|wieder", never="mach\\w*(?: (?!auf )\\w+){0,3} pause|(?<!auf )pause machen|(?:stell|dreh|setz)\\w* .*ein(?! (?:klein|bisschen|wenig|stuck))",
         open="offne|offnen|offnest du|aufmachen", start="starte|starten", goes="geh auf|geh zu|geh in|geh mal auf", settings="einstellungen|systemeinstellungen"),
 }
 PERCENT = "pour cent|pourcent|percent|per cent|por ciento|prozent"
@@ -125,9 +125,14 @@ SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com
          "deezer": "https://www.deezer.com", "spotify": "https://open.spotify.com", "whatsapp": "https://web.whatsapp.com", "twitch": "https://www.twitch.tv",
          "x": "https://x.com", "twitter": "https://x.com"}
 
-# Later words, in any language: a no that corrects, a no that puts back, a yes (it answers something else), a link.
-NO = "non|no|nope|nein|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
-UNDO = ("non|no|nope|nein|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
+# Later words, in any language: a no that corrects, a no that puts back, what is one just after a no, what approves, a yes (it answers
+# something else), a link.
+NO = "non|nan|no|nope|nah|nein|nee|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
+UNDO = ("non|nan|no|nope|nah|nein|nee|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
+STOP = "arrete|arrete ca|stoppe|stop|stop it|stop that|stopp|halt|para"
+GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|bien mieux|beaucoup mieux|c est parfait|ca va|ca suffit|comme ca"
+        "|that s good|that s fine|that s better|that s much better|that s perfect|that s enough|much better|better"
+        "|asi|asi esta bien|esta bien|muy bien|ya esta|mejor|mucho mejor|passt|das passt|das reicht|so ist gut|so ist es gut|sehr gut|besser|viel besser")
 YES = "oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|venga|ja|klar|genau|bien sur"
 JOIN = "et|puis|et puis|ensuite|and|then|and then|y|luego|y luego|und|dann|und dann"
 
@@ -228,15 +233,19 @@ def _trim(text: str, start: str, end: str = "") -> str:
 def _request(raw: str, code: str) -> bool:
     """« Plus fort ? » asks what happened; « tu peux monter le son ? » asks for it."""
     t = T[code]
-    if t["hears"] and _has(fold(raw), t["hears"]) and "?" not in raw:
+    if t["hears"] and "?" not in raw and _has(fold(raw), t["hears"]) and not _has(fold(raw), t["asks"]):
         return False
     return all(_has(part, t["asks"] + "|" + t["hears"]) or all(kind in _NOTHING for kind, _, _ in _tags(part, code) or [("", "", "")]) for part in map(fold, raw.split("?")[:-1]) if part)
+
+
+def _never(text: str, code: str) -> bool:
+    return bool(re.search(rf"\b(?:{T[code].get('never', '$^')})\b", text))
 
 
 def _in(raw: str, code: str, about: str = "", foreign: bool = False) -> Optional[Gesture]:
     """What a sentence asks for in this language. `about`: what it speaks of when it names nothing."""
     text = fold(raw)
-    if not text or len(text.split()) > 30 or re.search(rf"\b(?:{T[code].get('never', '$^')})\b", text) or not _request(raw, code):
+    if not text or len(text.split()) > 30 or _never(text, code) or not _request(raw, code):
         return None
     tags = _tags(text, code)
     if tags is None:
@@ -309,7 +318,7 @@ def _meaning(tags: list[Tag], code: str, about: str = "") -> Optional[Gesture]:
             if other - {"back"}:
                 return None
             if number:
-                return None if step else _to_a_number(number[0], number[1], way, percent)
+                return None if step else _to_a_number(number[0], number[1], way, percent, code)
             if level is not None:   # « baisse le son à moitié »: to 50, or half of it?
                 return None if way < 0 else {"do": "sound", "to": level}
             return {"do": "sound", "by": way * STEP[step]} if way else None
@@ -331,8 +340,9 @@ def _meaning(tags: list[Tag], code: str, about: str = "") -> Optional[Gesture]:
     return {"do": "music", "act": act, "named": True} if act else None
 
 
-def _to_a_number(how: str, n: int, way: int, percent: bool) -> Optional[Gesture]:
-    if n > 100 or 0 < n <= 10 and not percent:   # out of ten, or a title
+def _to_a_number(how: str, n: int, way: int, percent: bool, code: str) -> Optional[Gesture]:
+    hour = how == "to" or how == "by" and code == "de"   # « at eleven », « um elf »
+    if n > 100 or 0 < n <= (12 if hour else 10) and not percent:   # out of ten, a title, a time
         return None
     if how == "by":
         return {"do": "sound", "by": way * n, "exact": True} if way and way * n > -50 else None   # « by fifty percent »: half of it, or silence?
@@ -411,7 +421,7 @@ def parse(text: Any, language: str = "fr") -> Optional[Gesture]:
 def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr", since: float = 0.0, near: float = NEAR) -> tuple[str, Optional[Gesture]]:
     """What words that come `since` seconds after a gesture do to it. `first`: the sentence that began it; `gesture`: the last one done.
 
-    "nothing": politeness; "again", "change" and "new" come with the gesture to do now ("change": from the value before);
+    "nothing": politeness, or they approve; "again", "change" and "new" come with the gesture to do now ("change": from the value before);
     "undo": put back what it changed; "rest": they change its meaning, or they are another request; "": they have nothing to do
     with it (a yes to a question, too late): as if there had been no gesture."""
     if fold(new).startswith(fold(first) + " "):   # the sentence again from its start: only its end is new
@@ -425,7 +435,7 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     t, close = T[code], since <= near
     around = "|".join((t["before"], t["polite"]))
     left = _trim(fold(new), "|".join((JOIN.replace("|y|", "|"), around, YES)), t["polite"])
-    if not left:
+    if not left or "?" not in new and not _trim(fold(new), "|".join((GOOD, around, YES))):   # « merci », « c'est mieux »
         return ("" if _has(fold(new), YES) or not close else "nothing"), None
     if "?" not in new:
         again = _once_more(gesture, left, code, close and not own)
@@ -437,13 +447,18 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
         return "undo", None
     said = _trim(left, "|".join((NO, around)), "|".join((NO, t["polite"])))
     corrected, encore = said != left, _has(said, t["more"] + "|" + t["once_more"])
+    if corrected and said and not _trim(said, STOP):   # « non, arrête ! » wants the sound back, not silence
+        return "undo", None
     whole = None if "?" in new or encore or not said else _read(f"{first} {said}", code)[0]
     if whole and whole["do"] == gesture["do"] == "sound":
         if whole != gesture:
+            end = all(kind in _NOTHING or kind in ("percent", "here", "things") for kind, _, _ in _tags(said, code) or [("", "", "")])
+            if end and whole == _read(first, code)[0]:   # « à 30 », « non, 40 », « pour cent »: the end of what was corrected
+                return "nothing", None
             return "change", whole
         if not corrected:
             return "nothing", None
-    if gesture["do"] == "sound" and "?" not in new:
+    if gesture["do"] == "sound" and "?" not in new and not _never(said, code):
         change = _other_number(gesture, said, code, corrected) or (_in(said, code, about="sound") if corrected else None)
         if change and change["do"] == "sound":
             return "change", change
@@ -494,4 +509,4 @@ def _other_number(gesture: Gesture, words: str, code: str, corrected: bool) -> O
             return None
     how = kinds[0] if kinds[0] in ("to", "by") else "to" if "to" in gesture else ""
     way = 0 if "by" not in gesture else 1 if gesture["by"] > 0 else -1
-    return _to_a_number(how, n, way, "percent" in kinds) if how else None
+    return _to_a_number(how, n, way, "percent" in kinds, code) if how else None

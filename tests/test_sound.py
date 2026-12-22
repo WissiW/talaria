@@ -13,8 +13,9 @@ class Device:
     """`step`: it rounds to that; `stuck`: it takes the order and does nothing; `late`: so many readings before it shows."""
 
     def __init__(self, points=50.0, muted=False, step=0.0, stuck=False, late=0):
+        self.output = "speakers"
         self.points, self.muted, self.step, self.stuck, self.late = points, muted, step, stuck, late
-        self.shown, self.waits, self.orders = Level(points, muted), 0, []
+        self.shown, self.waits, self.orders = Level(points, muted, self.output), 0, []
 
     def _now(self, order):
         self.orders.append(order)
@@ -24,7 +25,7 @@ class Device:
         if self.waits:
             self.waits -= 1
             return self.shown
-        self.shown = Level(self.points, self.muted)
+        self.shown = Level(self.points, self.muted, self.output)
         return self.shown
 
     def set(self, points):
@@ -79,6 +80,7 @@ def test_an_output_without_a_volume():
 def test_it_is_read_again_and_nothing_is_claimed_that_did_not_move():
     assert do("baisse le son", Device(50, stuck=True)).kind == "failed"
     assert do("coupe le son", Device(50, stuck=True)).kind == "failed"
+    assert do("baisse un peu le son", Device(50, stuck=True)).kind == "failed"       # near what was asked, and yet it did not move
     assert ends(do("baisse le son", Device(50, late=5))) == ("done", 38, False)      # a headset that takes its time
     assert do("baisse le son", Device(50, late=50)).kind == "failed"                 # 300 ms at most
     assert ends(do("baisse le son", Device(50, step=6.25))) == ("done", 38, False)   # 37.5: the value read, not the one asked
@@ -134,6 +136,39 @@ def test_a_raise_nobody_confirmed_stops_25_points_higher_and_is_finished_later()
     assert ends(muted) == ("done", 25, False) and muted.goal == 50
 
 
+def test_a_cut_raise_corrected_upwards_still_goes_to_its_end():
+    device = Device(10)
+    hands = on(device)
+    first = hands.do({"do": "sound", "to": 50}, free=False)                       # « à cinquante »
+    second = hands.do({"do": "sound", "to": 55}, free=False, instead_of=first)    # « …cinq »: it is at 35 already
+    assert ends(second) == ("same", 35, False) and second.goal == 55
+    assert ends(hands.finish(second)) == ("done", 55, False)
+    first = hands.do({"do": "sound", "to": 100}, free=False)
+    assert ends(hands.back(hands.do({"do": "sound", "to": 90}, free=False, instead_of=first))) == ("done", 55, False)
+
+
+def test_the_level_of_one_output_is_never_given_to_another():
+    device = Device(80, None)
+    hands = on(device)
+    hands.look()
+    device.output, device.points = "earbuds", 0
+    assert ends(hands.do({"do": "sound", "by": 6}, free=False)) == ("done", 30, None)   # their own level is not known
+    device.points = 20
+    hands.do({"do": "sound", "act": "mute"})
+    device.output, device.points = "speakers", 100
+    half = hands.do({"do": "sound", "to": 50})
+    device.output, device.points = "earbuds", 0
+    assert ends(hands.do({"do": "sound", "act": "unmute"})) == ("done", 20, None)       # known now
+    device.points = 50
+    assert ends(hands.back(half)) == ("same", 50, None)
+    device.output, device.points = "speakers", 5
+    cut = hands.do({"do": "sound", "to": 50}, free=False)
+    device.output = "earbuds"
+    assert ends(hands.finish(cut)) == ("same", 30, None)
+    device.points = None
+    assert hands.back(cut).kind == hands.finish(cut).kind == "cannot"
+
+
 def test_a_raise_is_not_finished_over_what_the_user_did_since():
     device = Device(5)
     hands = on(device)
@@ -161,6 +196,9 @@ def test_no_puts_it_back_unless_the_user_moved_it():
     done = hands.do({"do": "sound", "by": -12})
     device.points = 45
     assert ends(hands.back(done)) == ("same", 45, False)
+    done = hands.do({"do": "sound", "by": -12})
+    device.muted = True   # the mute key: « non » is no reason to be heard again
+    assert ends(hands.back(done)) == ("same", 33, True)
 
 
 def test_a_correction_counts_from_before():
@@ -222,29 +260,32 @@ class CoreAudio:
 def test_the_mac_reads_and_sets_the_output_that_plays_now():
     audio = CoreAudio(vmvc=0.4, mute=0)
     mac = sound.Mac(audio)
-    assert mac.read() == Level(pytest.approx(40, abs=0.01), False)
+    assert mac.read() == Level(pytest.approx(40, abs=0.01), False, 80)
     mac.set(28)
     mac.mute(True)
-    assert mac.read() == Level(pytest.approx(28, abs=0.01), True) and audio.has["mute"] == 1
-    assert sound.Mac(CoreAudio()).read() == Level(None, None)   # a DisplayPort screen
-    assert sound.Mac(CoreAudio(fixed=("vmvc",), vmvc=1.0)).read() == Level(None, None)
+    assert mac.read() == Level(pytest.approx(28, abs=0.01), True, 80) and audio.has["mute"] == 1
+    assert sound.Mac(CoreAudio()).read() == Level(None, None, 80)   # a DisplayPort screen
+    assert sound.Mac(CoreAudio(fixed=("vmvc",), vmvc=1.0)).read() == Level(None, None, 80)
     audio.default = 103   # another output, meanwhile
-    assert mac.read() == Level(None, None)
+    assert mac.read() == Level(None, None, 103)
     with pytest.raises(OSError):
         mac.set(50)
 
 
 def test_linux_speaks_to_wpctl_without_a_shell():
-    calls, answer = [], {"out": "Volume: 0.40\n", "code": 0}
+    calls, answer = [], {"out": "Volume: 0.40\n", "code": 0, "name": '  * node.name = "alsa_output.usb"\n'}
 
     def run(argv, **how):
+        if argv[1] == "inspect":   # which output it is: an older wpctl may not say
+            return NS(returncode=not answer["name"], stdout=f'id 47, type PipeWire:Interface:Node\n    node.nick = "USB"\n{answer["name"]}', stderr="")
         calls.append(argv)
         assert how["stdin"] == subprocess.DEVNULL and how["env"]["LC_ALL"] == "C" and how["timeout"] == 1 and not how.get("shell")
         return NS(returncode=answer["code"], stdout=answer["out"], stderr="no server")
     wpctl = sound.Linux(run)
-    assert wpctl.read() == Level(40.0, False)
+    assert wpctl.read() == Level(40.0, False, "alsa_output.usb")
+    answer["name"] = ""
     answer["out"] = "Volume: 0.40 [MUTED]\n"
-    assert wpctl.read() == Level(40.0, True)
+    assert wpctl.read() == Level(40.0, True, None)
     wpctl.set(28.4)
     wpctl.mute(True)
     wpctl.mute(False)
@@ -296,7 +337,8 @@ def test_windows_calls_the_right_methods_of_the_default_output_and_gives_everyth
             return 1   # S_FALSE is no failure
         return F(ctypes.c_int32, P, kind, P)(write)
     volume = thing("volume", m7=take(ctypes.c_float, "level"), m9=tell(ctypes.c_float, "level"), m14=take(ctypes.c_int32, "mute"), m15=tell(ctypes.c_int32, "mute"))
-    output = thing("output", m3=F(ctypes.c_int32, P, P, ctypes.c_uint32, P, P)(
+    name = ctypes.create_unicode_buffer("{0.0.0}.{speakers}")
+    output = thing("output", m5=F(ctypes.c_int32, P, P)(lambda this, where: give(where, ctypes.addressof(name))), m3=F(ctypes.c_int32, P, P, ctypes.c_uint32, P, P)(
         lambda this, iid, where, extra, out: seen.append(ctypes.string_at(iid, 16).hex()) or give(out, volume)))
     enumerator = thing("enumerator", m4=F(ctypes.c_int32, P, ctypes.c_int32, ctypes.c_int32, P)(
         lambda this, flow, role, out: seen.append((flow, role)) or give(out, output)))
@@ -311,16 +353,19 @@ def test_windows_calls_the_right_methods_of_the_default_output_and_gives_everyth
         def CoCreateInstance(self, cls, outer, where, iid, out):
             seen.append(bytes(cls).hex() + bytes(iid).hex())
             return give(ctypes.cast(out, P), enumerator)
+
+        def CoTaskMemFree(self, where):
+            seen.append("release name" if where.value == ctypes.addressof(name) else "?")
     ole = Ole()
     hands = sound.Windows(ole)
-    assert hands.read() == Level(pytest.approx(40, abs=0.01), False)
+    assert hands.read() == Level(pytest.approx(40, abs=0.01), False, "{0.0.0}.{speakers}")
     ids = [part for part in seen if isinstance(part, str) and not part.startswith("release")]
     assert ids == ["9503debc2fe57c468e3dc4579291692e" "d26456a91496354fa746de8db63617e6", "822cdf5c1e844645" "97220cf74078229a"]
     assert (0, 1) in seen   # what plays, for films and music
-    assert seen[-3:] == ["release volume", "release output", "release enumerator"]
+    assert seen.count("release name") == 1 and seen[-3:] == ["release volume", "release output", "release enumerator"]
     hands.set(28)
     hands.mute(True)
-    assert hands.read() == Level(pytest.approx(28, abs=0.01), True) and ole.starts == 1   # once for this thread
+    assert hands.read() == Level(pytest.approx(28, abs=0.01), True, "{0.0.0}.{speakers}") and ole.starts == 1   # once for this thread
 
 
 def test_the_try_puts_the_volume_back_and_prints_the_four_values(monkeypatch, capsys):

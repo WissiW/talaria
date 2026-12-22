@@ -173,6 +173,50 @@ def test_a_raise_that_was_cut_is_finished_when_the_voice_hands_over_that_sentenc
     assert mac.do(4, free=True) == told(4, "Son : 100 %", 60, 100)          # typed
 
 
+def test_a_level_said_in_two_pieces_is_reached_in_the_end(app):
+    device = Device(10)
+    mac = app(device)
+    mac.ask(1, "mets le son à cinquante")
+    assert mac.do(1) == told(1, "Son : 35 %", 10, 35, cut=True)
+    assert mac.ask(2, "mets le son à cinquante-cinq")["then"] == "change"
+    assert mac.do(2) == told(2, "Son : 35 %", 10, 35, "same", cut=True)
+    assert mac.do(2, free=True) == told(2, "Son : 55 %", 10, 55)
+    assert mac.ask(3, "non")["then"] == "undo"
+    assert mac.do(3, undo=True) == told(3, "Son : 10 %", 55, 10)   # a no after the end of a raise puts back all of it
+
+
+def test_what_was_so_already_is_told_as_it_is(app):
+    for words, device, show in [("plus fort", Device(100), "Son : 100 %"), ("coupe le son", Device(40, muted=True), "Son de l'ordinateur coupé")]:
+        mac = app(device)
+        mac.ask(1, words)
+        said = mac.do(1)
+        assert (said["kind"], said["show"], said["say"]) == ("same", show, "")
+
+
+def test_the_full_stop_that_comes_after_a_sentence_is_not_a_second_order(app):
+    device = Device(50)
+    mac = app(device)
+    mac.ask(1, "Baisse le son")
+    mac.do(1)
+    assert mac.ask(2, "Baisse le son.") == {"type": "gesture", "n": 2, "gesture": None, "then": "nothing"}
+    assert mac.ask(3, "Baisse le son encore")["then"] == "again"
+    mac.do(3)
+    assert mac.ask(4, "Baisse le son encore.")["then"] == "nothing"
+    assert mac.ask(5, "Baisse le son encore, encore")["then"] == "again"
+    assert mac.ask(6, "Baisse le son")["then"] == "new"   # said once more
+
+
+def test_no_on_an_output_without_a_volume(app):
+    device = Device(50)
+    mac = app(device)
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    device.points = device.muted = None   # the screen, now
+    assert mac.ask(2, "non")["then"] == "undo"
+    said = mac.do(2, undo=True)
+    assert said["kind"] == "cannot" and said["show"] == said["say"] == brain.spoken("sound_cannot")
+
+
 def test_what_did_not_work_is_said_and_no_later_word_speaks_of_it(app, monkeypatch):
     monkeypatch.setattr("talaria.sound.READ_BACK", 0.05)
     mac = app(Device(None, None))
@@ -216,6 +260,38 @@ def test_the_reader_never_waits_for_the_sound(app):
     device.open.set()
     assert mac.wait("gesture_said") == told(1, "Son : 38 %", 50, 38)
     assert mac.wait("gesture_said") == told(2, "Son : 44 %", 50, 44)
+
+
+def test_orders_given_while_the_sound_does_not_answer_are_not_all_done_when_it_does(app, monkeypatch):
+    monkeypatch.setattr(brain, "SOUND_WAIT", 0.4)
+    device = Slow(20)
+    mac = app(device)
+    for n in (1, 2, 3):
+        mac.ask(n, "monte le son")
+        mac.send("gesture_do", n=n, free=False)
+        assert device.ordered.wait(2)
+    assert sorted((m["n"], m["kind"], m["say"]) for m in (mac.wait("gesture_said") for _ in range(3))) == [(n, "failed", "Le son n'a pas bougé.") for n in (1, 2, 3)]
+    device.open.set()
+    mac.ask(4, "baisse le son")
+    assert mac.do(4)["kind"] == "done"
+    assert device.orders == [32, 20]   # the one already on its way, and the one after
+    assert not any(m["type"] == "gesture_said" and m["n"] < 4 and m["kind"] != "failed" for m in mac.told)   # told once each
+
+
+def test_an_order_is_dropped_with_the_one_it_waited_for(app, monkeypatch):
+    monkeypatch.setattr(brain, "SOUND_WAIT", 0.5)
+    device = Slow(20)
+    mac = app(device)
+    mac.ask(1, "monte le son")
+    mac.send("gesture_do", n=1, free=False)
+    assert device.ordered.wait(2)
+    time.sleep(0.35)
+    mac.ask(2, "monte le son")
+    mac.send("gesture_do", n=2, free=False)
+    assert mac.wait("gesture_said")["n"] == 1
+    device.open.set()   # it answers again before the second one has waited its time
+    assert mac.wait("gesture_said") == {"type": "gesture_said", "n": 2, "kind": "failed", "show": "Le son n'a pas bougé.", "say": "Le son n'a pas bougé."}
+    assert device.orders == [32]
 
 
 def test_a_gesture_leaves_a_running_task_alone_and_is_in_the_history_after_it(app):
@@ -315,6 +391,31 @@ def test_set_sound_that_did_not_work_is_said_and_not_tried_again(app):
     assert end["text"] == "À combien ?" and json.loads(mac.seen[1][-1]["content"])["ok"] is False
 
 
+def test_what_was_opened_beside_a_sound_that_did_not_move_does_not_claim_both(app):
+    plan = reply("", call("set_sound", by=-12, more=True), call("open_app", 2, name="Notes"), call("finish", 3, text="Notes est ouvert et le son est baissé."))
+    for device, end in [(Device(None, None), "Notes est ouvert, mais pas de réglage du son ici."), (Device(50), "Notes est ouvert et le son est baissé.")]:
+        mac = app(device, [plan, reply("", call("finish", 4, text="Notes est ouvert, mais pas de réglage du son ici."))])
+        mac.ask(1, "x")
+        mac.send("task", id="t1", text="ouvre Notes et baisse le son")
+        mac.wait("actions")
+        mac.send("results", id="t1", results=[{"call_id": "c2", "result": {"ok": True}}])
+        assert mac.wait("done")["text"] == end
+    assert len(mac.seen) == 1
+
+
+def test_words_that_come_while_the_model_sets_the_sound_are_not_lost(app):
+    device = Slow(50)
+    mac = app(device, [reply("", call("set_sound", by=-12)), reply("", call("finish", 2, text="Et il est midi."))])
+    mac.ask(1, "x")
+    mac.send("task", id="t1", text="c'est vraiment trop fort chez moi")
+    assert device.ordered.wait(2)
+    mac.send("more", id="t1", text="et quelle heure est-il ?")
+    mac.ask(2, "x")   # it has read that
+    device.open.set()
+    assert mac.wait("done")["text"] == "Et il est midi."
+    assert "quelle heure est-il" in json.dumps(mac.seen[1], ensure_ascii=False)
+
+
 def test_a_closing_sentence_beside_a_set_sound_that_made_no_sense_is_answered_too(app):
     mac = app(Device(50), [reply("", call("set_sound"), call("finish", 2, text="C'est moins fort.")), reply("À combien ?", call("finish", 3, text="À combien ?"))])
     mac.ask(1, "x")
@@ -330,6 +431,15 @@ def test_on_the_mac_a_spoken_request_raises_25_points_at_most_whatever_the_model
     mac = app(Device(10), [reply("", call("set_sound", to=100))])
     mac.ask(1, "x")
     assert mac.task("typed-1", "plus fort que ça")["text"] == "Son : 100 %"
+    mac = app(Device(10), [reply("", call("set_sound", to=100))] * 2)
+    mac.ask(1, "x")
+    assert [mac.task(id, "plus fort que ça")["text"] for id in ("spec-1", "spec-2")] == ["Son : 35 %", "Son : 60 %"]   # each request has its own
+
+
+def test_an_errand_of_the_agent_raises_25_points_at_most_too(app):
+    pc = app(Device(10), [reply("", call("set_sound", to=100))] * 2, Hands())
+    assert pc.task("hermes-1", "plus fort que ça", errand=True)["text"] == "Son : 35 %"
+    assert pc.task("d1", "plus fort que ça")["text"] == "Son : 100 %"
 
 
 # ── Windows and Linux: when the voice hands over ─────────────────────────────
@@ -390,6 +500,19 @@ def test_there_another_request_leaves_the_sound_where_it_is(app):
     assert pc.task("c1", "non")["text"] == "D'accord." and round(device.points) == 40   # of the last request, no longer of the sound
 
 
+def test_there_the_words_after_a_sound_the_model_set_speak_of_it_too(app):
+    device = Device(50)
+    pc = app(device, [reply("", call("set_sound", by=-6), call("set_sound", 2, by=-6)), reply("", call("set_sound", by=-12)),
+                      reply("", call("set_sound", by=-12, more=True)), reply("Lequel ?", call("finish", 2, text="Lequel ?")), reply("D'accord.")], Hands())
+    assert pc.task("d1", "c'est vraiment trop fort chez moi")["quiet"]
+    assert pc.task("d2", "annule") == {"type": "done", "id": "d2", "text": "Son : 50 %", "quiet": True}
+    pc.task("d3", "c'est vraiment trop fort chez moi")
+    assert pc.task("d4", "encore un peu")["text"] == "Son : 32 %"
+    assert pc.task("d5", "non")["text"] == "Son : 38 %" and len(pc.seen) == 2
+    pc.task("d6", "moins de bruit, et ouvre le fichier de Paul")
+    assert pc.task("d7", "non")["text"] == "D'accord." and round(device.points) == 26   # it answers the question
+
+
 def test_there_a_failure_is_said_and_a_sound_out_of_reach_goes_to_the_model(app, monkeypatch):
     monkeypatch.setattr("talaria.sound.READ_BACK", 0.05)
     pc = app(Device(50, stuck=True), [], Hands())
@@ -417,7 +540,7 @@ def test_there_nothing_changes_until_a_tester_has_seen_it_work(app, monkeypatch)
 
 
 def test_the_sentences_are_there_in_four_languages(monkeypatch):
-    for key in ("sound", "sound_off", "sound_same", "sound_failed", "sound_cannot"):
+    for key in ("sound", "sound_off", "sound_failed", "sound_cannot"):
         assert set(brain.SPOKEN[key]) == {"fr", "en", "es", "de"}
     monkeypatch.setenv("TALARIA_LANG", "de")
     assert brain.spoken("sound", n="38") == "Ton: 38 %"

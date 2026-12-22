@@ -648,7 +648,7 @@ class Session {
 
   // ── Requests ──────────────────────────────────────────────────────────────
 
-  afterGesture () { return !this.active && this.clock() - this.quietAt < GESTURE_MS }
+  afterGesture () { return this.clock() - this.quietAt < GESTURE_MS }
 
   /** « Annule », just after a gesture: the brain puts the sound back. « Stop » is for Talaria, as ever. */
   undoes (words) { return this.afterGesture() && isStop(words) && !stopsAll(words) }
@@ -658,6 +658,7 @@ class Session {
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     const words = said === undefined ? text : said
     const own = this.afterGesture() ? { own: isImperative(words) || isQuestion(words) } : {}  // or the end of that sentence (« ce soir »)
+    this.quietAt = -Infinity  // « annule » is for this request now
     this.active = id
     this.problem = ''  // even one told while this request was being said
     if (typed) {

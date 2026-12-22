@@ -43,8 +43,9 @@ def same(got, want):
 # The sentences promised to the user: each one is understood, exactly.
 PROMISED = {
     "fr": [
-        (DOWN, "baisse le son|OK, merci. Mais baisse le son|baisse encore le son|mets le son plus bas|moins fort|le son est trop fort|baisse la musique|Moins fort s'il te plaît"),
-        (UP, "plus fort|le son est trop bas|monte le son"),
+        (DOWN, "baisse le son|OK, merci. Mais baisse le son|baisse encore le son|mets le son plus bas|moins fort|le son est trop fort|baisse la musique|Moins fort s'il te plaît"
+               "|Eh, baisse le son|Oh, baisse le son|Tu baisses le son ?|C'est trop fort, baisse"),
+        (UP, "plus fort|le son est trop bas|monte le son|Bien, monte le son|Merci bien, monte le son"),
         (A_BIT_DOWN, "Salut, tu peux baisser un peu le son s'il te plaît ?|encore un peu moins fort"), (by(-25), "baisse beaucoup le son"),
         (just(-30), "baisse le son de 30"), (just(-10), "Baisse le son de 10 %"), (just(20), "monte le volume de vingt"),
         (to(30), "mets le son à 30 %|volume 30|Mets le volume à trente pour cent|mets le son à... euh, trente"), (to(35), "mets le son à trente-cinq"),
@@ -55,28 +56,28 @@ PROMISED = {
         (app("photos", True), "ouvre les photos"), (app("app store"), "ouvre App Store"), (app("super notes"), "ouvre Super Notes"), (app("word"), "ouvre Word"),
         (page(), "salut, tu peux ouvrir les réglages s'il te plaît ?|ouvre-moi les réglages|va dans les réglages|ouvre les réglages de l'ordinateur"), (page("sound"), "ouvre les réglages du son"),
         (site("youtube"), "ouvre YouTube"), (site("gmail"), "va sur Gmail"),
-        (PAUSE, "mets la musique en pause|arrête la musique|coupe la musique"), (JUST_PAUSE, "pause|mets pause|mets en pause"), (PLAY, "remets la musique|lance la musique"),
+        (PAUSE, "mets la musique en pause|arrête la musique|coupe la musique|Coupe cette musique"), (JUST_PAUSE, "pause|mets pause|mets en pause"), (PLAY, "remets la musique|lance la musique"),
         (NEXT, "chanson suivante|musique suivante|passe à la chanson suivante|change de chanson"), (PREVIOUS, "titre précédent"),
     ],
     "en": [
-        (DOWN, "turn the volume down|turn it down|the volume is too loud"), (UP, "louder|turn it up"), (A_BIT_UP, "Can you turn the sound up a bit?"), (A_BIT_DOWN, "Could you turn it down a bit?"),
+        (DOWN, "turn the volume down|turn it down|the volume is too loud|Oh, turn it down"), (UP, "louder|turn it up|Thanks a lot, turn it up"), (A_BIT_UP, "Can you turn the sound up a bit?"), (A_BIT_DOWN, "Could you turn it down a bit?"),
         (to(40), "set the volume to 40"), (to(50), "volume at half"), (to(35), "set the volume to thirty-five percent"), (just(-20), "Turn the volume down by 20 percent"),
         (MUTE, "mute the sound"), (BACK, "turn the sound back on|unmute the sound"),
         (app("notes"), "open the Notes app|open Notes"), (app("good notes"), "open Good Notes"), (page("wifi"), "open the Wi-Fi settings"), (page(), "Hi, could you open the settings please"),
-        (site("netflix"), "go to Netflix"), (PAUSE, "pause the music|Turn off the music"), (PLAY, "resume the music"), (NEXT, "next song|skip this song|play the next song"), (PREVIOUS, "previous song"),
+        (site("netflix"), "go to Netflix"), (PAUSE, "pause the music|Turn off the music|Turn that music off"), (PLAY, "resume the music"), (NEXT, "next song|skip this song|play the next song"), (PREVIOUS, "previous song"),
     ],
     "es": [
-        (DOWN, "baja el volumen|el volumen está muy alto"), (A_BIT_DOWN, "Hola, ¿puedes bajar un poco el volumen, por favor?"), (UP, "sube el volumen"),
-        (to(20), "pon el volumen al 20 por ciento"), (to(45), "pon el volumen al cuarenta y cinco"), (MUTE, "quita el sonido"), (BACK, "vuelve a poner el sonido"),
+        (DOWN, "baja el volumen|el volumen está muy alto|Bájale el volumen"), (A_BIT_DOWN, "Hola, ¿puedes bajar un poco el volumen, por favor?"), (UP, "sube el volumen|Súbele el volumen"),
+        (to(20), "pon el volumen al 20 por ciento"), (to(45), "pon el volumen al cuarenta y cinco"), (to(30), "Pon el volumen en 30"), (MUTE, "quita el sonido|Quítale el volumen"), (BACK, "vuelve a poner el sonido"),
         (app("safari"), "abre Safari"), (app("notas"), "¿puedes abrir la aplicación de Notas?"), (page("bluetooth"), "abre los ajustes de Bluetooth"), (site("youtube"), "abre YouTube"),
         (PAUSE, "pausa la música"), (NEXT, "siguiente canción"), (PREVIOUS, "canción anterior"),
     ],
     "de": [
-        (DOWN, "mach leiser|Mach den Ton leiser|der Ton ist zu laut"), (UP, "Ton lauter|lauter"), (A_BIT_UP, "Mach die Musik ein bisschen lauter"),
+        (DOWN, "mach leiser|Mach den Ton leiser|der Ton ist zu laut|Mach's leiser|Ach, mach leiser|Mach doch mal leiser"), (UP, "Ton lauter|lauter"), (A_BIT_UP, "Mach die Musik ein bisschen lauter"),
         (to(30), "Lautstärke auf dreißig|Kannst du bitte die Lautstärke auf 30 Prozent stellen?"), (to(35), "stell den Ton auf fünfunddreißig"),
         (MUTE, "Ton aus|mach den Ton aus"), (BACK, "Ton wieder an"), (app("notizen"), "öffne Notizen|Kannst du bitte Notizen öffnen?"), (app("safari"), "mach Safari auf"),
         (page(), "öffne die Systemeinstellungen"), (page("wifi"), "öffne die WLAN-Einstellungen"), (page("sound"), "Kannst du die Toneinstellungen öffnen?"),
-        (site("google maps"), "öffne Google Maps"), (PAUSE, "mach die Musik aus|halt die Musik an"), (PLAY, "spiel die Musik weiter"), (NEXT, "nächstes Lied"), (PREVIOUS, "vorheriges Lied"),
+        (site("google maps"), "öffne Google Maps"), (PAUSE, "mach die Musik aus|halt die Musik an|mach die Musik auf Pause|Kannst du die Musik auf Pause machen?"), (PLAY, "spiel die Musik weiter"), (NEXT, "nächstes Lied"), (PREVIOUS, "vorheriges Lied"),
     ],
 }
 
@@ -178,6 +179,9 @@ lower the volume by 50 percent|turn the volume all the way|put the volume back|t
 Baja la página|Más tarde baja el volumen|El volumen baja solo|No bajes el volumen|bajas el volumen|Súbelo|Bájalo un poco|más alto|más bajo|Habla más bajo|para|Para la reunión|Silencia el micrófono|siguiente tema|sin sonido
 pon música|la música|abre una nota nueva|no abras Notas|abre el enlace|si baja el volumen|sube el archivo|¿Más volumen?
 Mach das Fenster leiser|Der Ton ist aus|Mach die Tür auf|Mach weiter|Mach das Video leiser als die Musik|Stell den Wecker auf 30|Mach Pause|Mach mal Pause|Mach eine Pause|Sprich leiser|Leiser bitte sprechen|weiter|mach auf
+Mach jetzt Pause|Mach bitte Pause|Mach schnell Pause|Mach bitte mal Pause|Machst du jetzt Pause?|Kannst du mal Pause machen?|Kannst du Pause machen?|Pause machen
+turn the volume down at eleven|crank the volume to eleven|Baja el volumen a las once|Baja el volumen a las doce|baja el volumen a las 20|sube el volumen a las doce|baja el volumen en 30
+dreh um elf den Ton leiser|Kannst du um zwölf die Lautstärke runterdrehen?|Tu coupes le son|Turn that song off|coupe cette vidéo
 Mach Musik an|anhalten|stell den Ton ein|stell den Ton um|Das ist zu laut|Musik aus dem Film|Ton aus dem Video|Öffne Notizen nicht|öffne die Notizen vom Meeting|letztes Lied|Nächste Seite|Schalte das Mikrofon stumm|nicht so laut|mach die Musik nicht aus|Lautstärke 5
 """
 # Nor these, for a user of that language only.
@@ -292,6 +296,19 @@ LATER = [
     ("fr", "baisse le son", "monte", "rest", None), ("fr", "mets le son à 30", "encore", "rest", None), ("fr", "coupe le son", "encore", "rest", None), ("fr", "mets la musique en pause", "encore", "rest", None),
     ("fr", "chanson suivante", "la suivante", "rest", None), ("fr", "chanson suivante", "non, celle d'avant", "rest", None), ("fr", "ouvre Notes", "et crée une note", "rest", None),
     ("fr", "ouvre YouTube", "et cherche un film", "rest", None), ("fr", "ouvre Google", "Chrome", "rest", None), ("fr", "mets le son à 30", "non, 5", "rest", None), ("fr", "baisse le son", "un peu ?", "rest", None),
+    # Thanks, and what approves: the sound stays as it is.
+    *[(lang, first, new, "nothing", None) for lang, first, news in [
+        ("fr", "monte le son", "merci bien|bien|c'est bon, merci|c'est mieux|c'est bien mieux|nickel|ça va|ça suffit|voilà, comme ça|allô"),
+        ("en", "turn it up", "thanks a lot|thank you so much|thank you very much|perfect|much better|that's better|that's good, thanks|that's enough"),
+        ("es", "sube el volumen", "mucho mejor|así está bien|ya está|muy bien, gracias"), ("de", "mach lauter", "viel besser|danke schön|danke sehr|das reicht|passt|so ist gut")]
+      for new in news.split("|")],
+    ("fr", "baisse le son", "c'est bon ?", "rest", None), ("fr", "baisse le son", "allô oui", "", None),
+    # A no with a stop is a no, never silence.
+    ("fr", "monte le son", "non, arrête !", "undo", None), ("en", "turn it up", "no, stop", "undo", None), ("en", "turn it up", "wait, stop", "undo", None), ("de", "mach lauter", "nein, stopp", "undo", None),
+    ("es", "sube el volumen", "no, para", "undo", None), ("fr", "monte le son", "non, coupe", "change", MUTE), ("fr", "monte le son", "arrête", "rest", None),
+    ("fr", "baisse le son", "nan", "undo", None), ("en", "turn it down", "nah", "undo", None), ("de", "mach leiser", "nee", "undo", None),
+    # A time of day is no level.
+    ("en", "turn it down", "at eleven", "rest", None), ("es", "baja el volumen", "a las 20", "rest", None), ("de", "mach leiser", "um elf", "rest", None),
     # The words again from the start, with more behind them: only what is new counts.
     ("fr", "baisse le son", "baisse le son un peu", "change", A_BIT_DOWN), ("fr", "mets le son à 30", "mets le son à 30 %", "nothing", None), ("fr", "plus fort", "plus fort encore", "again", UP),
     ("fr", "baisse le son", "Baisse le son de la vidéo", "rest", None), ("fr", "baisse le son", "baisse le son", "new", DOWN),
@@ -328,6 +345,14 @@ def test_a_change_then_again():
     """« Baisse le son », « un peu », « encore »: the brain keeps the first words and the last gesture."""
     then, now = later("baisse le son", DOWN, "un peu", "fr")
     assert later("baisse le son", now, "encore", "fr") == ("again", A_BIT_DOWN)
+
+
+@pytest.mark.parametrize("lang,first,now,new", [
+    ("fr", "mets le son à 30", to(40), "pour cent"), ("fr", "mets le son à vingt", to(25), "pour cent"), ("fr", "baisse le son", A_BIT_DOWN, "de l'ordinateur"),
+    ("en", "set the volume to 30", to(40), "percent"), ("es", "pon el volumen al 30", to(40), "por ciento"), ("de", "stell den Ton auf 30", to(40), "Prozent")])
+def test_the_end_of_the_sentence_does_not_bring_back_what_was_corrected(lang, first, now, new):
+    assert later(first, now, new, lang) == ("nothing", None)
+    assert later("mets le son à trente", to(40), "non, trente", "fr") == ("change", to(30))   # this one asks for it
 
 
 def test_words_with_a_verb_of_their_own_are_another_request():

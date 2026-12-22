@@ -1155,6 +1155,7 @@ final class SessionController {
     }
 
     func testHear(_ words: String) { voice.onUserText?(words) }
+    func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testPressStop() { pressStop() }
@@ -1489,13 +1490,13 @@ final class SessionController {
 
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
+        let asked = Date()
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
             working(id)
             pill.setState(L("Je m'en occupe…"))
         }
         attend(id)
-        talk.lock(); let age = Date().timeIntervalSince(latestFrameAt); talk.unlock()
         let reading = readControls()
         let behindBox = Box<String?>(nil)
         let behindRead = DispatchSemaphore(value: 0)
@@ -1503,14 +1504,19 @@ final class SessionController {
             behindBox.value = self.backgroundControls(named: text)
             behindRead.signal()
         }
-        if age > 1.5 { screen.captureNowAndWait() }  // else the one taken while the user spoke
+        // The one taken while the user spoke will do, unless the Mac has tried something itself since (`note`).
+        let frame = picture(since: note == nil ? asked.addingTimeInterval(-1.5) : asked)
         _ = reading.wait(timeout: .now() + 0.6)
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
-        talk.lock(); let frame = latestFrame; talk.unlock()
         var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
         if let behind { task["background"] = behind }
-        if let frame { task["image"] = frame.base64EncodedString() }
+        if let frame {
+            task["image"] = frame.base64EncodedString()
+        } else if safety.frontIsProtected() == nil {  // hidden on purpose: the context says so
+            task["note"] = "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
+                + "N'invente rien de ce qu'il montre.]"
+        }
         let list = controlList()
         if !list.isEmpty { task["elements"] = list }
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
@@ -1521,6 +1527,14 @@ final class SessionController {
         requestedAt = Date()
         brain.send(task)
         Trace.log("DEMANDE \(id) : « \(text) » (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
+    }
+
+    /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
+    private func picture(since: Date) -> Data? {
+        func fresh() -> Data? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame : nil }
+        if let frame = fresh() { return frame }
+        screen.captureNowAndWait()
+        return fresh()
     }
 
     /// The instant answer to a request, before the model has said a word: a Talaria ripple under the pointer, then a
@@ -1872,6 +1886,7 @@ final class SessionController {
             Activity.main { $0.thinking = L("Je vérifie…") }
             // The controls of the screen the picture shows: read once it has settled.
             let early = self.turnActed ? nil : self.readControls()
+            let looked = Date()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
                 Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
@@ -1880,7 +1895,7 @@ final class SessionController {
             }
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
-            self.talk.lock(); let frame = self.latestFrame; self.talk.unlock()
+            let frame = self.picture(since: looked)
             var reply: [String: Any] = ["type": "results", "id": id, "results": results]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "

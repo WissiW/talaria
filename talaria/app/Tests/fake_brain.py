@@ -5,6 +5,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
 - "raté" in the request: the Hermes agent could not finish what it was handed;
 - "Confie le rapport": handed to the Hermes agent, which answers 4 s later;
+- "photo" or "introuvable": whether a picture and a note came with the request, and a picture with the results;
 - "Pose-moi": the answer is a question;
 - "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
@@ -52,6 +53,8 @@ def start(task):
     if text.startswith("Confie le rapport"):
         send({"type": "tool", "id": task_id, "name": "ask_agent", "about": "", "chars": 10})
         later(4, task_id, {"type": "announce", "task": text, "text": "Ton rapport est prêt."})
+    if "photo" in text or "introuvable" in text:
+        plans[task_id] += f" | photo={'oui' if task.get('image') else 'non'}, mot={'oui' if task.get('note') else 'non'}"
     if "juin" in text:   # the approvals were turned back on in Hermes meanwhile
         send({"type": "approvals", "mode": "manual"})
     if text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
@@ -119,6 +122,8 @@ def finish(results):
         text += " | lu=" + ", ".join((r.get("result") or {}).get("value") or "rien" for r in results["results"] if r["call_id"] != "c2")
     if "qui change" in text:   # the controls of the screen sent back after the action
         text += " | écran=" + " / ".join(re.findall("«(.*?)»", results.get("elements") or ""))
+    if "photo" in text or "introuvable" in text:
+        text += f", après={'oui' if results.get('image') else 'non'}"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,

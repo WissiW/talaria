@@ -80,6 +80,9 @@ final class ScreenStreamer {
     /// A frame now, sent even if unchanged; waits for it (up to a second) so the model's next decision
     /// sees the result of the action it just took.
     func captureNowAndWait() {
+        // One already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead.
+        let limit = Date().addingTimeInterval(1)
+        while queue.sync(execute: { busy }), Date() < limit { usleep(10_000) }
         let done = DispatchSemaphore(value: 0)
         queue.async { [weak self] in
             guard let self else { done.signal(); return }
@@ -88,6 +91,8 @@ final class ScreenStreamer {
         _ = done.wait(timeout: .now() + 1.0)
     }
 
+    /// Self-test: another capture is under way.
+    func testBusy(_ on: Bool) { queue.sync { busy = on } }
     /// Self-test: a screen that takes this long to settle.
     static var testSettle: Double?
 

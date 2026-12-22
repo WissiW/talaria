@@ -1237,6 +1237,13 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        let streamer = ScreenStreamer()
+        streamer.testBusy(true)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { streamer.testBusy(false) }
+        let shotAt = Date()
+        streamer.captureNowAndWait()
+        check("Une photo demandée pendant qu'une autre se prend vient après elle", Date().timeIntervalSince(shotAt) > 0.25,
+              String(format: "%.0f ms", Date().timeIntervalSince(shotAt) * 1000))
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         line("")
         line("Aiguillage des demandes (sans modèle)")
@@ -1862,6 +1869,7 @@ enum SelfTest {
             pause(0.5)
         }
 
+        // 34. What the brain is shown is the screen of now, or nothing.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { Activity.shared.begin(); session.testCloseField() }  // as a real session starts: no error, no field
         /// Waits for it, up to 8 s.
@@ -1875,6 +1883,16 @@ enum SelfTest {
             return text
         }
         func answer(_ request: String) -> String { DispatchQueue.main.sync { session.ask(request) }; return reply(to: request) }
+        session.testPicture(60)
+        let old = answer("Cherche la photo du mois")
+        check("Une photo d'il y a une minute n'est jamais envoyée pour l'écran de maintenant", old.contains("photo=non, mot=oui, après=non"), old)
+        session.testPicture(0.3)
+        let recent = answer("Cherche la photo du jour")
+        check("Celle prise pendant la demande part, et ne ressert pas après les gestes", recent.contains("photo=oui, mot=non, après=non"), recent)
+        session.testPicture(0.3)
+        let tried = answer("Clique sur introuvable")
+        check("Après un essai direct du Mac, celle d'avant ne part pas", tried.contains("photo=non, mot=oui"), tried)
+
         // 38. Left open and forgotten: it ends by itself, two minutes after Talaria's last word or act; never on somebody.
         func change(_ work: @escaping (Activity) -> Void) { DispatchQueue.main.sync { work(Activity.shared) } }
         var kept: [String] = []

@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -16,6 +16,7 @@ const ECHO_MS = 1500         // the voice's own words come back through the micr
 const CLICK_MS = 500         // a click this soon was meant for what was there before
 const AGREED_MS = 6000       // what the voice hands over this soon after a yes is that yes
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
+const GESTURE_MS = 10000     // words this soon after a gesture done without the model may speak of it (AGAIN in gestures.py)
 const ANSWER_MS = 30000      // « oui » this soon after its own question is the answer, not small talk (as on the Mac)
 // A forgotten session ends by itself, with the same numbers as on the Mac: Talaria has said and done nothing for 2 min.
 // Somebody still talking is not cut off, until 5 min: a television never stops.
@@ -68,6 +69,7 @@ class Session {
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
     this.errands = {}        // id → { done, text, steps, failed? }
     this.lastSaid = { text: '', at: 0 }  // how the last request ended
+    this.quietAt = -Infinity             // when a gesture was last done without a word (« Son : 38 % »)
     this.typedCount = 0
     this.errandCount = 0
     this.countdown = null
@@ -419,7 +421,7 @@ class Session {
   /** Gemini Live handed a request to its hands (`do`) or asked to stop. Each call is answered with the outcome. */
   onGeminiCall (id, name, args = {}, opened = this.clock()) {
     if (this.phase !== 'live' || !id) return
-    if (name === 'stop') {
+    if (name === 'stop' && !this.undoes(this.utterance)) {
       if (this.meansAgent(this.utterance)) this.stopAgent()
       this.cancelCurrent()
       this.voice.respond(id, name, L('stopped'))
@@ -450,7 +452,7 @@ class Session {
     }
     const said = this.utterance.trim()  // the request is the model's own wording: only this is the user's
     this.utterance = ''
-    if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
+    if (!['do', 'stop'].includes(name) || !words) { this.voice.respond(id, name, L('unheard')); return }
     if (this.active) this.cancelTask(this.active)
     if (!this.last('you', this.turn)) { this.turn += 1; this.problem = ''; this.add('you', words) }
     this.calls[id] = name
@@ -631,7 +633,7 @@ class Session {
     }
     if (!words) { this.voice.speak(L(this.clock() - this.agreed.at < AGREED_MS ? 'okay' : 'unheard'), delegation); return }
     const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // the send it stopped is all it meant
-    if (isStop(words) || refused) {
+    if ((isStop(words) || refused) && !this.undoes(words)) {
       this.cancelCurrent()
       if (stopsAll(words)) this.stopAgent()
       this.voice.speak(L('okay'), delegation)
@@ -646,9 +648,16 @@ class Session {
 
   // ── Requests ──────────────────────────────────────────────────────────────
 
+  afterGesture () { return !this.active && this.clock() - this.quietAt < GESTURE_MS }
+
+  /** « Annule », just after a gesture: the brain puts the sound back. « Stop » is for Talaria, as ever. */
+  undoes (words) { return this.afterGesture() && isStop(words) && !stopsAll(words) }
+
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
   sendTask (id, text, { typed = false, errand = false, said } = {}) {
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
+    const words = said === undefined ? text : said
+    const own = this.afterGesture() ? { own: isImperative(words) || isQuestion(words) } : {}  // or the end of that sentence (« ce soir »)
     this.active = id
     this.problem = ''  // even one told while this request was being said
     if (typed) {
@@ -658,7 +667,7 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(said === undefined ? {} : { said }), ...(errand ? { errand, idle: this.ui.idle() } : {}) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
     this.changed()
   }
 
@@ -768,11 +777,12 @@ class Session {
     this.finish(id, L('stopped'), { silent: true, said })
   }
 
-  finish (id, text, { silent = false, said = false, choices = [] } = {}) {
+  /** `mute`: a gesture whose effect is heard or seen. Its text is written and never said; a question that waited still waits. */
+  finish (id, text, { silent = false, said = false, mute = false, choices = [] } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
     if (choices.length) { this.choices = choices; this.question = clean(text) }
-    this.lastSaid = { text, at: this.clock() }
+    if (mute) this.quietAt = this.clock(); else this.lastSaid = { text, at: this.clock() }
     this.doneAt = this.clock()
     if (this.active === id) this.active = null
     this.countdown = null
@@ -782,12 +792,13 @@ class Session {
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
-    if (!said && (!delegation || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn).written = text
-    if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
+    if (!said && (!delegation || mute || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn).written = text
+    if (call) { delete this.calls[id]; this.voice.respond(id, call, mute ? 'Done. Say nothing.' : text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
       if (listed) this.voice.note(`Choices shown on screen, not said:\n${listed}\nThe user's answer is a request.`, delegation || null)
-      this.voice.speak(text, delegation || null)
+      if (mute) this.voice.note('Done. Say nothing.', delegation || null)
+      else this.voice.speak(text, delegation || null)
     }
     if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
     if (this.quiet && this.phase === 'live') {
@@ -915,7 +926,7 @@ class Session {
         }
         if (message.ended && this.errands[id]) this.errands[id].unanswered = true
         this.finish(id, kind === 'done' ? String(message.text || L('done')) : this.problem,
-          { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
+          { mute: kind === 'done' && message.quiet === true, choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
       case 'fatal':
         this.brainInfo = null

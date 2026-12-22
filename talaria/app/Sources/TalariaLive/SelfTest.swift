@@ -2473,16 +2473,23 @@ enum SelfTest {
         let tried = answer("Clique sur introuvable")
         check("Après un essai direct du Mac, celle d'avant ne part pas", tried.contains("photo=non, mot=oui"), tried)
 
-        // 35. A screen plugged in or removed in the middle of a plan: what aimed at the old ones is dropped. The brightness is not that.
+        // 35. A screen plugged in or removed in the middle of a plan: what aimed at the old ones is dropped, and the brain is
+        // shown the new one, not what was there just before. The brightness is not that.
+        ScreenStreamer.testStart = 0.3
+        DispatchQueue.main.sync { session.testVoiceBack() }  // the capture starts
+        pause(0.6)
+        let seen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil  // the capsule cannot be drawn there
+        if seen { DispatchQueue.main.sync { session.testShowCapsule() }; pause(0.1) }
         let desk = DispatchQueue.main.sync { NSScreen.screens.first?.frame ?? .zero }
         DispatchQueue.main.sync { session.testOverlay().testLeave(at: NSRect(x: 0, y: 0, width: 640, height: 400)) }
-        for (what, changed, request, expected) in [("Une luminosité qui change n'arrête pas le plan", false, "Cherche le long bilan", "actions=ok,ok | note=non"),
-                                                   ("Un écran branché arrête le plan, refait sur le nouvel écran", true, "Cherche le long devis", "actions=ok,non | note=oui")] {
+        for (what, changed, request, expected) in [("Une luminosité qui change n'arrête pas le plan", false, "Cherche la photo du long bilan", "après=écran 1 | actions=ok,ok | note=non"),
+                                                   ("Un écran branché arrête le plan, refait sur le nouvel écran", true, "Cherche la photo du long devis", "après=écran 2 | actions=ok,non | note=oui")] {
             before = session.testActions.count
             DispatchQueue.main.sync { session.ask(request) }
             until { session.testActions.count > before }
+            pause(1.2)  // just before the plan's last action
             DispatchQueue.main.sync {
-                if changed { session.screens = { ["un autre écran"] } }
+                if changed { session.screens = { ["un autre écran"] }; session.testMoveCapsule(to: NSPoint(x: 90_000, y: 90_000)) }
                 NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
             }
             let end = outcome(of: request)
@@ -2490,6 +2497,25 @@ enum SelfTest {
         }
         let fitted = DispatchQueue.main.sync { session.testOverlay().testFrames }
         check("Les dessins suivent la taille de l'écran", fitted.count == 2 && fitted.allSatisfy { $0.size == desk.size }, "\(fitted.map(\.size)), écran \(desk.size)")
+
+        if seen {
+            let (place, back) = DispatchQueue.main.sync { () -> (NSPoint, Bool) in
+                let place = session.testCapsulePlace()
+                return (place, NSScreen.screens.contains { $0.frame.contains(place) })
+            }
+            check("La capsule revient d'un écran débranché", back, "\(place)")
+            DispatchQueue.main.sync { session.testCloseCapsule() }
+        }
+        let recoloured = DispatchQueue.main.sync { () -> [NSRect] in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800)), color = Activity.shared.brain["color"]
+            defer { Activity.shared.brain["color"] = color }
+            session.testOverlay().testDraw(in: view)
+            view.asked = []
+            Activity.shared.brain["effort"] = "low"  // another setting: nothing to draw
+            Activity.shared.brain["color"] = "#d0452b"
+            return view.asked
+        }
+        check("Une autre couleur redessine tout ce qui est à l'écran, une fois", recoloured.map(\.size) == [NSSize(width: 1200, height: 800)], "\(recoloured)")
 
         // 36. Typed with no target: never into an app that came forward by itself since the look.
         for (request, fronts, expected) in [("Écris bonjour", [100, 200], []), ("Écris bonjour encore", [100, 100], ["type_text"]),
@@ -2565,8 +2591,16 @@ enum SelfTest {
         if session.phase != .idle { DispatchQueue.main.sync { session.stop(reason: "Arrêté.") } }
         pause(0.5)
 
-        // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
-        if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
+        if seen {
+            // 39. A task from Hermes with no session open: the brain gets the screen, though the capture has only just started.
+            let id = DispatchQueue.main.sync { session.errand("Cherche la photo de mai")["id"] as? String ?? "" }
+            var text = ""
+            until { if text.isEmpty { text = session.errandResult(id)["text"] as? String ?? "" }; return !text.isEmpty }
+            check("Une tâche de Hermes, séance fermée, part avec l'écran", text.contains("photo=oui, mot=non"), text)
+            DispatchQueue.main.sync { session.stop(reason: "Arrêté.") }
+            pause(0.5)
+
+            // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
             DispatchQueue.main.sync { session.testShowCapsule() }
             pause(0.5)
             DispatchQueue.main.sync { session.testFail("Connexion perdue.") }

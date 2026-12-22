@@ -23,7 +23,23 @@ final class ScreenStreamer {
     private var shownID: CGDirectDisplayID = 0
     private var widest = 1568
 
+    /// Self-test: starting takes this long, then gives a picture of its own; no screen is read.
+    static var testStart: Double?
+    private var testStarts = 0
+    private var testPicture: Data?
+
+    /// The capture is about to start, for the first time or on other screens: a picture asked for meanwhile waits for it.
+    func willStart() { stop(); queue.async { self.starting = true } }
+    private var starting = false
+
     func start(interval: Double, maxWidth: Int) async throws {
+        defer { queue.async { self.starting = false } }
+        if let seconds = Self.testStart {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            testStarts += 1
+            testPicture = Data("écran \(testStarts)".utf8)
+            return
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         // The screen the user is working on: the one under the mouse (the main one otherwise).
         let mouse = CGEvent(source: nil)?.location ?? .zero
@@ -61,7 +77,7 @@ final class ScreenStreamer {
 
     /// With two screens, the one the work is on: the window in front, when it moved to the other screen.
     private func followFrontWindow() {
-        guard displays.count > 1, let frame = Inspector.frontWindowFrame() else { return }
+        guard !starting, displays.count > 1, let frame = Inspector.frontWindowFrame() else { return }
         let middle = CGPoint(x: frame.midX, y: frame.midY)
         guard let display = displays.first(where: { CGDisplayBounds($0.displayID).contains(middle) }),
               display.displayID != shownID else { return }
@@ -73,6 +89,7 @@ final class ScreenStreamer {
         timer?.cancel()
         timer = nil
         filter = nil
+        testPicture = nil
         lastSignature = 0
         hiddenAnnounced = false
     }
@@ -81,8 +98,8 @@ final class ScreenStreamer {
     /// sees the result of the action it just took.
     func captureNowAndWait() {
         // One already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead.
-        let limit = Date().addingTimeInterval(1)
-        while queue.sync(execute: { busy }), Date() < limit { usleep(10_000) }
+        let limit = Date().addingTimeInterval(1.5)
+        while queue.sync(execute: { busy || starting }), Date() < limit { usleep(10_000) }
         let done = DispatchSemaphore(value: 0)
         queue.async { [weak self] in
             guard let self else { done.signal(); return }
@@ -134,7 +151,7 @@ final class ScreenStreamer {
             previous = thumb
             usleep(40_000)
         }
-        if let still, let jpeg = Self.jpeg(still) {
+        if let still, filter === self.filter, let jpeg = Self.jpeg(still) {  // else the screens changed meanwhile
             queue.sync {
                 self.lastSignature = Self.signature(jpeg)
                 self.lastSent = Date()
@@ -214,6 +231,7 @@ final class ScreenStreamer {
 
     /// Runs on `queue`.
     private func capture(force: Bool, completion: (() -> Void)?) {
+        if let testPicture { onFrame?(testPicture); completion?(); return }
         guard let filter, !busy else { completion?(); return }
         if let mayShow, !mayShow() {
             if !hiddenAnnounced {

@@ -5,7 +5,7 @@ import SwiftUI  // Wing.feathers, the sphere's own wing
 /// it. Clicks pass through. Words and the countdown before a send are in the capsule (Pill).
 final class Overlay {
     private var window: NSWindow?
-    private let view = OverlayView()
+    private var view = OverlayView()
 
     func show() {
         DispatchQueue.main.async {
@@ -36,9 +36,13 @@ final class Overlay {
         view.clearShapes()  // what they showed is elsewhere now
     }
 
+    /// All of it once more, in the colour of now. Main thread.
+    func redraw() { view.needsDisplay = true }
+
     /// Self-test: the window, never shown, left at the size of another screen.
     func testLeave(at frame: NSRect) { build(); window?.setFrame(frame, display: false) }
     var testFrames: [NSRect] { [window?.frame, view.frame].compactMap { $0 } }
+    func testDraw(in view: OverlayView) { self.view = view }
 
     func hide() {
         DispatchQueue.main.async {

@@ -58,7 +58,12 @@ final class Activity: ObservableObject {
     private var answerUntil = Date.distantPast
     private var sayingTurn = 0
     /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
-    var brain: [String: Any] = [:] { willSet { objectWillChange.send() } }
+    var brain: [String: Any] = [:] {
+        willSet { objectWillChange.send() }
+        didSet { if brain["color"] as? String != oldValue["color"] as? String { onColor?() } }
+    }
+    /// Another colour: what is already drawn on the screen takes it.
+    var onColor: (() -> Void)?
     @Published var choosing = false
     @Published var choiceError = ""
     /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.

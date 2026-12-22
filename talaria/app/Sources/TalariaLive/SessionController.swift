@@ -131,6 +131,7 @@ final class SessionController {
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(nobodyThere), name: .init("com.apple.screenIsLocked"),
                                                             object: nil, suspensionBehavior: .deliverImmediately)
+        Activity.shared.onColor = { [weak self] in self?.overlay.redraw() }
         knownScreens = screens()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -148,12 +149,15 @@ final class SessionController {
             self.knownScreens = now
             guard self.phase != .idle else { return }
             if self.useGPT { self.takeover(changed: true) } else { self.cancelAll(byTakeover: true) }
+            // The plan made again waits for the new screens to be read: its picture and its positions are theirs.
+            if self.mediaRunning { self.screen.willStart() }
+            self.talk.lock(); self.latestFrame = nil; self.talk.unlock()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 guard self.knownScreens == now, self.phase != .idle else { return }
                 Trace.log("ÉCRANS : \(now.joined(separator: " | "))")
                 self.overlay.fit()
                 self.pill.comeBack()
-                if self.mediaRunning { self.screen.stop(); self.watchScreen() }
+                if self.mediaRunning { self.watchScreen() }
             }
         }
     }
@@ -395,6 +399,7 @@ final class SessionController {
         let data = Settings.shared.data
         // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
         let interval = useGPT ? 3600 : data.frameInterval
+        screen.willStart()
         Task {
             do {
                 try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
@@ -412,7 +417,7 @@ final class SessionController {
 
     /// Runs on the main thread. A resumed session keeps the mic and frames it already has.
     private func goLive() {
-        if !mediaRunning && !dryRun {
+        if !mediaRunning && (!dryRun || ScreenStreamer.testStart != nil) {
             controlsTold = ""
             if !useGPT && !testFeed {  // GPT-Live hears and speaks through its own WebRTC call
                 do {
@@ -423,7 +428,7 @@ final class SessionController {
                 }
             }
             monitor.takeoverDistance = CGFloat(Settings.shared.data.takeoverDistance)
-            monitor.start()
+            if !dryRun { monitor.start() }
             mediaRunning = true
             watchScreen()
         }
@@ -1241,6 +1246,8 @@ final class SessionController {
     func testFail(_ message: String) { fail(message) }
     func testCapsuleVisible() -> Bool { pill.testVisible() }
     func testCloseCapsule() { pill.hide() }
+    func testMoveCapsule(to point: NSPoint) { pill.testMove(to: point) }
+    func testCapsulePlace() -> NSPoint { pill.testPoint(inGlass: true) }
     func testEnd() {
         stopRequested = true
         brain.stop()

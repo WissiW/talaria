@@ -5,7 +5,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
 - "raté" in the request: the Hermes agent could not finish what it was handed;
 - "Confie le rapport": handed to the Hermes agent, which answers 4 s later;
-- "photo" or "introuvable": whether a picture and a note came with the request, and a picture with the results;
+- "photo" or "introuvable": whether a picture and a note came with the request, and what picture came with the results;
 - "Pose-moi": the answer is a question;
 - "Écris bonjour": typed with no target, after opening Notes when the request names it ("deux temps": a turn for each);
 - "quota" in the request: refused, as when the Hermes quota is used up;
@@ -19,6 +19,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "silence": action A at once, then nothing, as during a long search;
 - anything else: one action, then "Fait".
 """
+import base64
 import json
 import re
 import sys
@@ -169,7 +170,7 @@ def finish(results):
         send({"type": "actions_end", "id": task_id})
         return
     if "photo" in text or "introuvable" in text:
-        text += f", après={'oui' if results.get('image') else 'non'}"
+        text += f", après={base64.b64decode(results.get('image') or '').decode(errors='replace') or 'non'}"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,

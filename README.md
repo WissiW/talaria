@@ -88,7 +88,8 @@ Talaria Live from the list with −, then add it back with +.
    (On Linux the capsule does not fold, and an error that ends the session closes by itself.)
 2. **It looks.** Talaria reads the screen and the controls of the window in front.
 3. **It plans.** Your Hermes model plans the whole task and sends it back as a single batch of gestures.
-4. **It acts and checks.** Each gesture waits for what it targets, and the result is looked at before the answer.
+4. **It acts and checks.** Each gesture waits for what it targets. When one fails, or leaves a doubt, Talaria looks at the
+   screen again before it answers.
 5. **It tells you.** One short sentence, spoken or written, and the session lands in your Hermes history.
 
 ### Inside Hermes

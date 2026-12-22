@@ -91,14 +91,34 @@ def test_a_hermes_whose_client_is_asked_another_way_asks_for_an_update_too(error
     assert said["error"] == brain.spoken("hermes_changed") and str(error) in said["detail"]
 
 
+def hermes_voice(monkeypatch, **functions):
+    """Hermes's GPT-Live module, with these functions only."""
+    voice = ModuleType("speech.voice")
+    voice.live = ModuleType("speech.voice.live")
+    vars(voice.live).update(functions)
+    monkeypatch.setitem(sys.modules, "speech", ModuleType("speech"))
+    monkeypatch.setitem(sys.modules, "speech.voice", voice)
+    return live_rtc.exchange("v=0\r\n", lambda key, default: default)
+
+
+def test_a_sign_in_that_could_not_be_read_blames_neither_hermes_nor_talaria(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+
+    class ConnectError(Exception):   # httpx's: not an OSError
+        pass
+
+    def login(read_only):
+        raise ConnectError("no route")
+    said = hermes_voice(monkeypatch, _nous_login=login)
+    assert "ConnectError" not in said["error"] and "update" not in said["error"] and "ConnectError" in said["detail"]
+    monkeypatch.setattr(live_rtc, "_online", lambda: False)
+    assert hermes_voice(monkeypatch, _nous_login=login)["error"].startswith(OFFLINE["en"])
+
+
 @pytest.mark.parametrize("lang", LANGS)
 def test_a_hermes_whose_voice_changed_asks_for_an_update(monkeypatch, lang):
     monkeypatch.setenv("TALARIA_LANG", lang)
-    voice = ModuleType("speech.voice")
-    voice.live = ModuleType("speech.voice.live")   # no `_nous_login` in it any more
-    monkeypatch.setitem(sys.modules, "speech", ModuleType("speech"))
-    monkeypatch.setitem(sys.modules, "speech.voice", voice)
-    said = live_rtc.exchange("v=0\r\n", lambda key, default: default)
+    said = hermes_voice(monkeypatch)   # no `_nous_login` in it any more
     assert "AttributeError" not in said["error"] and "_nous_login" not in said["error"]
     assert brain.spoken("hermes_changed") in said["error"]
     assert "_nous_login" in said["detail"]

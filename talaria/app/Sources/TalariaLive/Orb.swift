@@ -8,11 +8,11 @@ struct Orb: View {
     @State private var motion = Motion()
 
     /// Moves forward at a speed that follows the mode, so that changing mode never makes the lights jump.
-    private final class Motion {
+    final class Motion {
         var phase = 0.0, energy = 0.0, warm = 0.0, grey = 0.0
         private var last = 0.0
-        func step(_ now: Double, speed: Double, energy target: Double, warm hot: Bool, grey dull: Bool) {
-            if last == 0 { warm = hot ? 1 : 0; grey = dull ? 1 : 0 }
+        func step(_ now: Double, speed: Double, energy target: Double, warm hot: Bool, grey dull: Bool, still: Bool) {
+            if last == 0 || still { warm = hot ? 1 : 0; grey = dull ? 1 : 0 }
             let elapsed = last == 0 ? 0 : min(0.1, now - last)
             last = now
             phase += elapsed * speed
@@ -65,7 +65,7 @@ struct Orb: View {
         let level = mode == .listening ? activity.micLevel : mode == .speaking ? activity.voiceLevel : 0
         let speed = working ? 2.0 : mode == .speaking ? 1.7 : mode == .listening ? 1.05 : 0.6
         motion.step(now, speed: speed, energy: min(1, level * 5), warm: mode == .confirm || mode == .error,
-                    grey: mode == .muted || mode == .paused || mode == .idle)
+                    grey: mode == .muted || mode == .paused || mode == .idle, still: still)  // less motion: the clock stands, the colour changes at once
         let t = motion.phase, energy = motion.energy
         func tone(_ cool: RGB, _ hot: RGB) -> RGB {
             let c = cool.mix(hot, motion.warm)

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import ScreenCaptureKit  // SCStreamError
 
 /// One Talaria Live session: Gemini Live hears you and watches the screen, and its tool calls drive the
 /// Mac through the Actuator, behind the SafetyGuard.
@@ -79,11 +80,16 @@ final class SessionController {
     private var turnStops = 0
     private var turnID = ""
     private var turnInterrupted = false
-    private var requestedAt = Date.distantPast         // when the brain was last asked (actions queue only)
+    private var requestedAt = Date.distantPast {       // when the brain was last asked (actions queue only)
+        didSet { seenPID = frontPID() }
+    }
+    private var seenPID: pid_t?                        // the app in front then
+    var frontPID: () -> pid_t? = { Inspector.frontApp()?.processIdentifier }
     private let safety = SafetyGuard()
     // Gemini Live: the numbered controls go with the frames, when nobody is talking and nothing runs.
     private var controlsTold = ""
     private var toolsRunning = false
+    private var agentUntil = Date.distantPast   // the Hermes agent works on what it was handed, until then at most (under talk)
     private var heardAt = Date.distantPast
     private var heardText = ""
     private var saidText = ""
@@ -151,6 +157,35 @@ final class SessionController {
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(nobodyThere), name: .init("com.apple.screenIsLocked"),
                                                             object: nil, suspensionBehavior: .deliverImmediately)
+        Activity.shared.onColor = { [weak self] in self?.overlay.redraw() }
+        knownScreens = screens()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// The screens there are, and where; the self-test puts its own.
+    var screens: () -> [String] = { NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[.init("NSScreenNumber")] ?? "")" } }
+    private var knownScreens: [String] = []
+
+    /// A screen plugged in, removed or resized: what is planned aims at the old ones. macOS also says it for a change of
+    /// brightness, and several times in a row.
+    @objc private func screensChanged() {
+        DispatchQueue.main.async {
+            let now = self.screens()
+            guard now != self.knownScreens else { return }
+            self.knownScreens = now
+            guard self.phase != .idle else { return }
+            if self.useGPT { self.takeover(changed: true) } else { self.cancelAll(byTakeover: true) }
+            // The plan made again waits for the new screens to be read: its picture and its positions are theirs.
+            if self.mediaRunning { self.screen.willStart() }
+            self.talk.lock(); self.latestFrame = nil; self.talk.unlock()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard self.knownScreens == now, self.phase != .idle else { return }
+                Trace.log("ÉCRANS : \(now.joined(separator: " | "))")
+                self.overlay.fit()
+                self.pill.comeBack()
+                if self.mediaRunning { self.watchScreen() }
+            }
+        }
     }
 
     @objc private func nobodyThere() {
@@ -172,6 +207,7 @@ final class SessionController {
     func testMicOn() -> Bool { micOn }
     func testVoiceMuted() -> Bool { voice.muted }
     func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
+    func testNoRoute() { voice.onError?(GPTLive.noRoute) }
     func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
         if let provider { testProvider(provider) }
         voiceFailed(reason, quota: quota)
@@ -185,6 +221,15 @@ final class SessionController {
     func testTyping() -> Bool { pill.testTyping() }
     func testTakeKeys() -> Bool { pill.testTakeKeys() }
     func testCloseField() { pill.testLayout().typing = false }
+    func testOpenField() { pill.testLayout().typing = true }
+    /// So long after Talaria's last word or act: is the session taken for a forgotten one?
+    func testForgotten(after seconds: TimeInterval) -> Bool {
+        DispatchQueue.main.sync {
+            defer { Activity.shared.actedAt = Date() }
+            Activity.shared.actedAt = Date(timeIntervalSinceNow: -seconds)
+            return forgotten()
+        }
+    }
     func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
 
@@ -237,6 +282,7 @@ final class SessionController {
     private func callVoice() {
         attempt += 1
         voiceTrying = true
+        if dryRun { testCalls += 1; return }
         // 25 s: past that nobody is still waiting; the trace says which step never came.
         giveUpVoice(after: 25)
         voice.withMicrophone = true
@@ -375,9 +421,29 @@ final class SessionController {
         DispatchQueue.main.async { self.monitor.stop() }
     }
 
+    private func watchScreen() {
+        let data = Settings.shared.data
+        // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
+        let interval = useGPT ? 3600 : data.frameInterval
+        screen.willStart()
+        Task {
+            do {
+                try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
+            } catch {
+                self.fail(Self.unshared(error, allowed: CGPreflightScreenCaptureAccess()))
+            }
+        }
+    }
+
+    /// Why the screen cannot be seen: the permission only when it is the permission. A screen that sleeps, or none, says so.
+    static func unshared(_ error: Error, allowed: Bool) -> String {
+        if allowed, (error as? SCStreamError)?.code != .userDeclined { return error.localizedDescription }
+        return L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran.")
+    }
+
     /// Runs on the main thread. A resumed session keeps the mic and frames it already has.
     private func goLive() {
-        if !mediaRunning && !dryRun {
+        if !mediaRunning && (!dryRun || ScreenStreamer.testStart != nil) {
             controlsTold = ""
             if !useGPT && !testFeed {  // GPT-Live hears and speaks through its own WebRTC call
                 do {
@@ -388,22 +454,39 @@ final class SessionController {
                 }
             }
             monitor.takeoverDistance = CGFloat(Settings.shared.data.takeoverDistance)
-            monitor.start()
+            if !dryRun { monitor.start() }
             mediaRunning = true
-            let data = Settings.shared.data
-            // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
-            let interval = useGPT ? 3600 : data.frameInterval
-            Task {
-                do {
-                    try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
-                } catch {
-                    self.fail(L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran."))
-                }
-            }
+            watchScreen()
         }
         phase = .live
         rest()
         DispatchQueue.main.async { self.tellUpdate() }  // once the capsule has begun: beginning clears its note
+        guard forgottenCheck == nil else { return }
+        forgottenCheck = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
+            guard let self, self.phase != .idle else { timer.invalidate(); self?.forgottenCheck = nil; return }
+            guard self.phase == .live, self.forgotten() else { return }
+            Trace.log("OUBLIÉE : plus rien dit ni fait, la séance se ferme")
+            self.stop(reason: L("Terminé."))
+        }
+    }
+    private var forgottenCheck: Timer?
+    private static var unheard: String { L("Je n'ai pas bien entendu, tu peux répéter ?") }
+
+    /// A session left open ends by itself, as if you had closed it: two minutes in which Talaria has said and done
+    /// nothing. Words heard do not count, or a television would keep it open for ever; but it waits for a pause in them,
+    /// five minutes in all at most, so as never to cut you off. Choices on screen, or a question that ended the last
+    /// request, also have five minutes to be answered. Main thread.
+    private func forgotten() -> Bool {
+        let activity = Activity.shared, now = Date()
+        talk.lock(); let busy = activeTask != nil || toolsRunning || agentUntil > now, outcome = lastOutcome; talk.unlock()
+        if busy || activity.busy || activity.speaking || activity.countdown != nil || written || pill.writing {
+            activity.actedAt = now  // the two minutes start once that is over
+            return false
+        }
+        // Not a question the voice asks by itself (« Autre chose ? »), nor the one after a noise.
+        let asks = Activity.isQuestion(outcome.text) && outcome.text != Self.unheard && outcome.at > max(activity.lastHeard, startedAt)
+        let silence = now.timeIntervalSince(activity.actedAt)
+        return silence >= 300 || (silence >= 120 && !asks && activity.choices.isEmpty && now.timeIntervalSince(activity.lastHeard) >= 5)
     }
 
     /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said
@@ -535,7 +618,7 @@ final class SessionController {
 
     /// The agent works in the background, or no longer does.
     private func agent(_ runs: Bool) {
-        talk.lock(); agentRuns = runs; talk.unlock()
+        talk.lock(); agentRuns = runs; agentUntil = runs ? Date().addingTimeInterval(900) : .distantPast; talk.unlock()  // AGENT_TIMEOUT_S in brain.py
         Activity.main { $0.agent = runs }
     }
 
@@ -943,6 +1026,14 @@ final class SessionController {
         voice.onError = { [weak self] message in
             NSLog("Talaria Live: GPT-Live: \(message)")
             guard let self, self.voiceTrying else { return }
+            // Just woken, its network is not back yet: called again each second, 8 s after the opening at most.
+            if message == GPTLive.noRoute, self.phase == .connecting, Date().timeIntervalSince(self.startedAt) < 8 {
+                let mine = self.attempt
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if mine == self.attempt, self.voiceTrying, !self.stopRequested { self.callVoice() }
+                }
+                return
+            }
             self.voiceFailed(message == "no-mic" ? L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")
                              : message.hasSuffix(".") ? message : "GPT-Live : \(message)")
         }
@@ -964,6 +1055,7 @@ final class SessionController {
         pill.unhost()
         talk.lock()
         activeTask = nil
+        agentUntil = .distantPast
         utterance = ""
         latestFrame = nil
         specWords = [:]; claims = []; claimStarted = [:]; voiceFor = [:]; heldResult = [:]; fastLate = [:]; utteranceOwner = nil
@@ -1149,7 +1241,7 @@ final class SessionController {
             }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
-                self.finish(id, text: recent ? outcome.text : L("Je n'ai pas bien entendu, tu peux répéter ?"))
+                self.finish(id, text: recent ? outcome.text : Self.unheard)
                 return
             }
             if self.agentWorks, FastPath.stopsAgent(words) {
@@ -1244,6 +1336,7 @@ final class SessionController {
         get { talk.lock(); defer { talk.unlock() }; return done.front }
         set { talk.lock(); done.front = newValue; talk.unlock() }
     }
+    var testCalls = 0  // times the voice was called
 
     private func say(_ text: String, delegation: String?) {
         if written || quiet { pill.appendTalaria(text + " ") } else if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
@@ -1288,6 +1381,7 @@ final class SessionController {
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
+    func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
@@ -1295,9 +1389,12 @@ final class SessionController {
     /// The user's hand moves the mouse, then comes an action that needs it.
     func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
     func testShowCapsule() { pill.show() }
+    func testOverlay() -> Overlay { overlay }
     func testFail(_ message: String) { fail(message) }
     func testCapsuleVisible() -> Bool { pill.testVisible() }
     func testCloseCapsule() { pill.hide() }
+    func testMoveCapsule(to point: NSPoint) { pill.testMove(to: point) }
+    func testCapsulePlace() -> NSPoint { pill.testPoint(inGlass: true) }
     func testEnd() {
         stopRequested = true
         brain.stop()
@@ -1646,13 +1743,13 @@ final class SessionController {
 
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
+        let asked = Date()
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
             working(id)
             pill.setState(L("Je m'en occupe…"))
         }
         attend(id)
-        talk.lock(); let age = Date().timeIntervalSince(latestFrameAt); talk.unlock()
         let reading = readControls()
         let behindBox = Box<String?>(nil)
         let behindRead = DispatchSemaphore(value: 0)
@@ -1660,14 +1757,19 @@ final class SessionController {
             behindBox.value = self.backgroundControls(named: text)
             behindRead.signal()
         }
-        if age > 1.5 { screen.captureNowAndWait() }  // else the one taken while the user spoke
+        // The one taken while the user spoke will do, unless the Mac has tried something itself since (`note`).
+        let frame = picture(since: note == nil ? asked.addingTimeInterval(-1.5) : asked)
         _ = reading.wait(timeout: .now() + 0.6)
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
-        talk.lock(); let frame = latestFrame; talk.unlock()
         var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
         if let behind { task["background"] = behind }
-        if let frame { task["image"] = frame.base64EncodedString() }
+        if let frame {
+            task["image"] = frame.base64EncodedString()
+        } else if safety.frontIsProtected() == nil {  // hidden on purpose: the context says so
+            task["note"] = "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
+                + "N'invente rien de ce qu'il montre.]"
+        }
         let list = controlList()
         if !list.isEmpty { task["elements"] = list }
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
@@ -1678,6 +1780,14 @@ final class SessionController {
         requestedAt = Date()
         brain.send(task)
         Trace.log("DEMANDE \(id) : « \(text) » (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
+    }
+
+    /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
+    private func picture(since: Date) -> Data? {
+        func fresh() -> Data? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame : nil }
+        if let frame = fresh() { return frame }
+        screen.captureNowAndWait()
+        return fresh()
     }
 
     /// The instant answer to a request, before the model has said a word: a Talaria ripple under the pointer, then a
@@ -1933,6 +2043,12 @@ final class SessionController {
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
                 return
             }
+            // With no target, it goes to the app in front: not to one that came there by itself since the brain was asked.
+            if ["type_text", "press_keys"].contains(name), !self.turnActed, args["element"] == nil, args["label"] == nil, args["x"] == nil,
+               self.frontPID() != self.seenPID {
+                self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": "Nothing typed: another app came to the front. Look at the new screenshot."]])
+                return
+            }
             let result = self.run(name, args, generation: self.turnGeneration)
             if (result["took_over"] as? Bool) == true {
                 self.turnInterrupted = true  // replanned once they let go
@@ -2030,12 +2146,14 @@ final class SessionController {
             }
             if quick && !interrupted && Self.allOK(results) {
                 guard !self.stopRequested, self.isActive(id) else { return }
+                self.seenPID = self.frontPID()  // the one this turn opened, if it did
                 self.brain.send(["type": "results", "id": id, "results": results])
                 return
             }
             Activity.main { $0.thinking = L("Je vérifie…") }
             // The controls of the screen the picture shows: read once it has settled.
             let early = self.turnActed ? nil : self.readControls()
+            let looked = Date()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
                 Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
@@ -2044,7 +2162,7 @@ final class SessionController {
             }
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
-            self.talk.lock(); let frame = self.latestFrame; self.talk.unlock()
+            let frame = self.picture(since: looked)
             var reply: [String: Any] = ["type": "results", "id": id, "results": results]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "

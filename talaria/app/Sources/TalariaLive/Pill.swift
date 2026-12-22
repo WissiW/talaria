@@ -72,6 +72,12 @@ final class Pill: NSObject, NSWindowDelegate {
         side(panel)
     }
 
+    /// Its screen was removed or made smaller: back to where a new session would put it. Main thread.
+    func comeBack() {
+        guard let panel, onScreen, !Pill.keeps(NSPoint(x: panel.frame.midX, y: panel.frame.minY), on: NSScreen.screens.map(\.visibleFrame)) else { return }
+        place(panel)
+    }
+
     /// The screen the sphere is on: the panel, much larger, can be mostly on the one above.
     private func area(_ panel: NSPanel) -> NSRect? {
         let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)
@@ -190,6 +196,9 @@ final class Pill: NSObject, NSWindowDelegate {
     func write(takeKeys: Bool) {
         DispatchQueue.main.async { self.layout.takesKeys = takeKeys; self.layout.typing = true }
     }
+
+    /// The field is open: you are writing.
+    var writing: Bool { layout.typing }
 
     /// A request typed in the capsule's field.
     private func submitted(_ text: String, _ asked: Int) {

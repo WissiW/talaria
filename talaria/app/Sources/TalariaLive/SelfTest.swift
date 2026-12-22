@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import ApplicationServices
 import AVFoundation
+import ScreenCaptureKit
 
 /// `TalariaLive --selftest [--live]`: checks what can be checked without a person, through the app's
 /// own code. Never clicks, types or asks for a permission.
@@ -325,6 +326,14 @@ enum SelfTest {
         check("La demande suivante l'efface", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
         set { $0.problem = "Quota Hermes du jour épuisé."; $0.working("suivante") }  // it came while the next request was being said
         check("Une erreur en retard ne cache pas la demande suivante", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
+        // A forgotten session is told by Talaria's last word or act: a television in the room is not one.
+        func moves(_ work: @escaping (Activity) -> Void) -> Bool {
+            set { $0.actedAt = .distantPast; work($0) }
+            return DispatchQueue.main.sync { Date().timeIntervalSince(Activity.shared.actedAt) < 5 }
+        }
+        let acts = [moves { $0.says("Voilà.") }, moves { $0.add("action", "J'ouvre Notes") }, moves { $0.begin() }]
+        let hears = moves { $0.heard("et maintenant, la météo") }
+        check("Ce que Talaria dit ou fait compte, pas les mots entendus", acts.allSatisfy { $0 } && !hears, "\(acts), entendu : \(hears)")
         set { $0.worked("suivante", answering: false); $0.begin(); $0.phase = .live }
         set { $0.heard("Ouvre Notes"); $0.says("Notes, c'est ça ?"); $0.working("q"); $0.add("action", "J'ouvre Notes"); $0.worked("q", answering: false) }
         Thread.sleep(forTimeInterval: 2.5 + 4.2)
@@ -391,6 +400,71 @@ enum SelfTest {
         }
         for (name, data) in pictures { try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png")) }
         check("marque de Talaria dessinée", pictures.count == 2 && pictures.allSatisfy { $0.1.count > 2000 }, "\(pictures.map { $0.1.count })")
+        // Only what moves is drawn again: 4 s of a glide over a box, a click, a ring that goes away, the mark that fades out.
+        let (wrong, whole, widest, last) = DispatchQueue.main.sync { () -> ([Int], Int, CGFloat, Int) in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+            var now = Date(timeIntervalSinceReferenceDate: 1_000), wrong: [Int] = [], times = 0, widest: CGFloat = 0
+            view.clock = { now }
+            let kept = view.blank(), whole = view.blank()
+            view.add(.box(CGPoint(x: 300, y: 300), CGPoint(x: 700, y: 500), "ici"), seconds: nil)
+            view.add(.ring(CGPoint(x: 430, y: 420), "là"), seconds: 1.5)
+            for step in 0..<240 {
+                now += 1.0 / 60
+                if step < 60 { view.cursor = CGPoint(x: 300 + 3 * CGFloat(step), y: 320 + 2 * CGFloat(step)) }
+                if step == 60 { view.add(.pulse(CGPoint(x: 440, y: 430), now), seconds: 0.6) }
+                if step == 90 { view.cursor = nil }
+                view.tick()
+                if view.asked.contains(view.bounds) { times += 1 }
+                for area in view.asked where area != view.bounds { widest = max(widest, area.width * area.height / (1200 * 800)) }
+                view.paint(kept, view.asked)
+                view.asked = []
+                view.paint(whole, [view.bounds])
+                let (a, b, size) = (kept.bitmapData!, whole.bitmapData!, kept.bytesPerRow * kept.pixelsHigh)
+                // Two levels out of 255 are the drawing's rounding under a clip, not a difference.
+                if memcmp(a, b, size) != 0, (0..<size).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 2 }) { wrong.append(step) }
+            }
+            return (wrong, times, widest, view.shapes.count)
+        }
+        check("Redessinée par morceaux, l'image est la même qu'en entier", wrong.isEmpty && last == 1, "\(wrong.count) image(s) différente(s) sur 240 \(wrong.prefix(5)), \(last) dessin resté")
+        check("La marque ne redessine que son coin", whole <= 4 && widest > 0 && widest < 0.1,
+              String(format: "%d fois l'écran entier sur 240, sinon %.1f %% au plus", whole, widest * 100))
+        let still = DispatchQueue.main.sync { () -> Painted in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+            view.add(.box(CGPoint(x: 300, y: 300), CGPoint(x: 700, y: 500), nil), seconds: nil)
+            return view
+        }
+        Thread.sleep(forTimeInterval: 1)
+        let asked = DispatchQueue.main.sync { () -> Int in
+            defer { still.add(.box(CGPoint(x: 10, y: 10), CGPoint(x: 70, y: 50), nil), seconds: 1) }
+            return still.asked.count
+        }
+        check("Un cadre immobile n'est plus redessiné", asked <= 2, "\(asked) fois en 1 s")
+        Thread.sleep(forTimeInterval: 1.4)
+        let left = DispatchQueue.main.sync { still.shapes.count }
+        check("Un cadre à durée limitée s'en va seul", left == 1, "\(left) cadre(s) après 1,4 s")
+    }
+
+    /// The overlay without a window: what it asks to have drawn again, and a picture kept as a window keeps it.
+    private final class Painted: OverlayView {
+        var asked: [NSRect] = []
+        override var needsDisplay: Bool { get { false } set { if newValue { asked.append(bounds) } } }
+        override func setNeedsDisplay(_ area: NSRect) { asked.append(area) }
+
+        func blank() -> NSBitmapImageRep {
+            NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width), pixelsHigh: Int(bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
+                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        }
+
+        /// As AppKit does: one drawing for all that was asked, nothing changed outside of it.
+        func paint(_ picture: NSBitmapImageRep, _ areas: [NSRect]) {
+            let area = areas.reduce(NSRect.null) { $0.union($1) }.intersection(bounds)
+            guard !area.isEmpty else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+            NSGraphicsContext.current?.cgContext.clip(to: area)
+            draw(area)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     /// Every text the capsule can hold, short, long or unbreakable: none comes near the edge of the glass.
@@ -600,6 +674,15 @@ enum SelfTest {
             check(inside ? "Après un clic de Talaria, la souris restée dessus la garde ouverte" : "Après un clic de Talaria, la souris partie la replie",
                   DispatchQueue.main.sync { layout.hover == inside && layout.clicked == inside && layout.glass.width > 50 }, "\(DispatchQueue.main.sync { layout.glass })")
         }
+        // Its screen removed, the capsule comes back on one that is there.
+        let (at, there) = DispatchQueue.main.sync { () -> (NSPoint, Bool) in
+            pill.testMove(to: NSPoint(x: 90_000, y: 90_000))
+            pill.comeBack()
+            let at = pill.testPoint(inGlass: true)
+            if offscreen { pill.testMove(to: NSPoint(x: 2 - Pill.size.width, y: 200)) }
+            return (at, NSScreen.screens.contains { $0.frame.contains(at) })
+        }
+        check("Son écran débranché, la capsule revient sur celui qui reste", there, "\(at)")
         // A sphere pushed against the edge of the screen keeps its place from one session to the next.
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         check("Une sphère contre le bord garde sa place",
@@ -1559,6 +1642,27 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        // A screen that sleeps is not a permission refused.
+        let asleep = L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria."), refused = L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran.")
+        let declined = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+        let whys = [SessionController.unshared(TalariaError(asleep), allowed: true), SessionController.unshared(TalariaError(asleep), allowed: false),
+                    SessionController.unshared(declined, allowed: true)]
+        check("« Partage d'écran refusé » seulement quand il est refusé", whys == [asleep, refused, refused], "\(whys.map { $0.prefix(30) })")
+        let streamer = ScreenStreamer()
+        streamer.testBusy(true)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { streamer.testBusy(false) }
+        let shotAt = Date()
+        streamer.captureNowAndWait()
+        check("Une photo demandée pendant qu'une autre se prend vient après elle", Date().timeIntervalSince(shotAt) > 0.25,
+              String(format: "%.0f ms", Date().timeIntervalSince(shotAt) * 1000))
+        // Less motion: the clock stands still, and the sphere turns copper all the same before a send.
+        let warmth = [true, false].map { still -> Double in
+            let motion = Orb.Motion()
+            motion.step(1, speed: 1, energy: 0, warm: false, grey: false, still: still)
+            motion.step(still ? 1 : 1.02, speed: 1, energy: 0, warm: true, grey: false, still: still)
+            return motion.warm
+        }
+        check("Avec moins d'animations, la sphère devient cuivre avant un envoi", warmth[0] == 1 && warmth[1] > 0 && warmth[1] < 1, "\(warmth)")
         nameTrial()
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         handsTrial()
@@ -2532,8 +2636,158 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
 
-        // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
-        if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
+        // 34. What the brain is shown is the screen of now, or nothing.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { Activity.shared.begin(); session.testCloseField() }  // as a real session starts: no error, no field
+        /// Waits for it, up to 8 s.
+        func until(_ ready: () -> Bool) { for _ in 0..<160 where !ready() { pause(0.05) } }
+        func outcome(of request: String) -> String {
+            var text = "rien"
+            until {
+                text = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+                return text.contains("Fait : \(request) ")
+            }
+            return text
+        }
+        func answer(_ request: String) -> String { DispatchQueue.main.sync { session.ask(request) }; return outcome(of: request) }
+        session.testPicture(60)
+        let old = answer("Cherche la photo du mois")
+        check("Une photo d'il y a une minute n'est jamais envoyée pour l'écran de maintenant", old.contains("photo=non, mot=oui, après=non"), old)
+        session.testPicture(0.3)
+        let recent = answer("Cherche la photo du jour")
+        check("Celle prise pendant la demande part, et ne ressert pas après les gestes", recent.contains("photo=oui, mot=non, après=non"), recent)
+        session.testPicture(0.3)
+        let tried = answer("Clique sur introuvable")
+        check("Après un essai direct du Mac, celle d'avant ne part pas", tried.contains("photo=non, mot=oui"), tried)
+
+        // 35. A screen plugged in or removed in the middle of a plan: what aimed at the old ones is dropped, and the brain is
+        // shown the new one, not what was there just before. The brightness is not that.
+        ScreenStreamer.testStart = 0.3
+        DispatchQueue.main.sync { session.testVoiceBack() }  // the capture starts
+        pause(0.6)
+        let seen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil  // the capsule cannot be drawn there
+        if seen { DispatchQueue.main.sync { session.testShowCapsule() }; pause(0.1) }
+        let desk = DispatchQueue.main.sync { NSScreen.screens.first?.frame ?? .zero }
+        DispatchQueue.main.sync { session.testOverlay().testLeave(at: NSRect(x: 0, y: 0, width: 640, height: 400)) }
+        for (what, changed, request, expected) in [("Une luminosité qui change n'arrête pas le plan", false, "Cherche la photo du long bilan", "après=écran 1 | actions=ok,ok | note=non"),
+                                                   ("Un écran branché arrête le plan, refait sur le nouvel écran", true, "Cherche la photo du long devis", "après=écran 2 | actions=ok,non | note=oui")] {
+            before = session.testActions.count
+            DispatchQueue.main.sync { session.ask(request) }
+            until { session.testActions.count > before }
+            pause(1.2)  // just before the plan's last action
+            DispatchQueue.main.sync {
+                if changed { session.screens = { ["un autre écran"] }; session.testMoveCapsule(to: NSPoint(x: 90_000, y: 90_000)) }
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            }
+            let end = outcome(of: request)
+            check(what, end.contains(expected), end)
+        }
+        let fitted = DispatchQueue.main.sync { session.testOverlay().testFrames }
+        check("Les dessins suivent la taille de l'écran", fitted.count == 2 && fitted.allSatisfy { $0.size == desk.size }, "\(fitted.map(\.size)), écran \(desk.size)")
+
+        if seen {
+            let (place, back) = DispatchQueue.main.sync { () -> (NSPoint, Bool) in
+                let place = session.testCapsulePlace()
+                return (place, NSScreen.screens.contains { $0.frame.contains(place) })
+            }
+            check("La capsule revient d'un écran débranché", back, "\(place)")
+            DispatchQueue.main.sync { session.testCloseCapsule() }
+        }
+        let recoloured = DispatchQueue.main.sync { () -> [NSRect] in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800)), color = Activity.shared.brain["color"]
+            defer { Activity.shared.brain["color"] = color }
+            session.testOverlay().testDraw(in: view)
+            view.asked = []
+            Activity.shared.brain["effort"] = "low"  // another setting: nothing to draw
+            Activity.shared.brain["color"] = "#d0452b"
+            return view.asked
+        }
+        check("Une autre couleur redessine tout ce qui est à l'écran, une fois", recoloured.map(\.size) == [NSSize(width: 1200, height: 800)], "\(recoloured)")
+
+        // 36. Typed with no target: never into an app that came forward by itself since the look.
+        for (request, fronts, expected) in [("Écris bonjour", [100, 200], []), ("Écris bonjour encore", [100, 100], ["type_text"]),
+                                            ("Écris bonjour dans Notes", [100, 200], ["open_app Notes", "type_text"]),
+                                            ("Écris bonjour dans Notes en deux temps", [100, 200], ["open_app Notes", "type_text"])] as [(String, [pid_t], [String])] {
+            var looks = 0
+            session.frontPID = { looks += 1; return fronts[min(looks, fronts.count) - 1] }
+            before = session.testActions.count
+            _ = answer(request)
+            let typed = Array(session.testActions.dropFirst(before))
+            check("« \(request) », \(fronts[0] == fronts[1] ? "même app" : "une autre app devant")", typed == expected, "\(typed)")
+        }
+        session.frontPID = { nil }
+
+        // 37. Just woken, the network not back yet: the voice is called again, 8 s at most, then the session goes on in writing.
+        DispatchQueue.main.sync { session.testConnecting(); session.testOpened(0, touched: 0); session.testNoRoute() }
+        let calls = session.testCalls
+        pause(1.4)
+        check("Sans réseau au réveil, la voix est rappelée", session.phase == .connecting && session.testCalls == calls + 1 && !capsuleNow().field,
+              "\(session.phase), \(session.testCalls - calls) appel(s), \(capsuleNow())")
+        DispatchQueue.main.sync { session.testConnecting(); session.testOpened(9, touched: 9); session.testNoRoute() }
+        pause(0.5)
+        check("Après 8 s, on passe à l'écrit", session.phase == .live && capsuleNow().field, "\(session.phase), \(capsuleNow())")
+
+        // 38. Left open and forgotten: it ends by itself, two minutes after Talaria's last word or act; never on somebody.
+        func change(_ work: @escaping (Activity) -> Void) { DispatchQueue.main.sync { work(Activity.shared) } }
+        var kept: [String] = []
+        func keeps(_ what: String, _ seconds: Double = 1_000) { if !session.testForgotten(after: seconds) { kept.append(what) } }
+        DispatchQueue.main.sync { session.testCloseField() }
+        keeps("à l'écrit")
+        DispatchQueue.main.sync { session.testVoiceBack() }
+        pause(0.3)
+        DispatchQueue.main.sync { session.testOpenField() }
+        keeps("champ ouvert")
+        DispatchQueue.main.sync { session.testCloseField() }
+        change { $0.countdown = ("J'envoie", 2, 3) }
+        keeps("compte à rebours")
+        change { $0.countdown = nil; $0.offer("Lequel ?", [Choice(id: 1, title: "Un", detail: "", icon: nil), Choice(id: 2, title: "Deux", detail: "", icon: nil)]) }
+        keeps("choix", 200)
+        let unpicked = session.testForgotten(after: 301)
+        change { $0.dropChoices() }
+        DispatchQueue.main.sync { session.ask("Pose-moi une question") }
+        until { DispatchQueue.main.sync { Activity.shared.items.last?.text == "Je l'envoie maintenant ?" } }
+        pause(0.5)
+        keeps("question", 200)
+        let unanswered = session.testForgotten(after: 301)
+        change { $0.heard("Non merci") }
+        keeps("on parle encore", 200)
+        let endless = session.testForgotten(after: 301)
+        change { $0.says("D'accord. Autre chose ?") }
+        let polite = session.testForgotten(after: 301)
+        DispatchQueue.main.sync { session.ask("Cherche le long bilan") }
+        pause(0.8)
+        keeps("demande en cours")
+        _ = outcome(of: "Cherche le long bilan")
+        _ = answer("Confie le rapport à l'agent")
+        keeps("agent au travail")
+        until { lock.lock(); defer { lock.unlock() }; return spoken.last?.text == "Ton rapport est prêt." }
+        let quiet = (session.testForgotten(after: 119), session.testForgotten(after: 121))
+        pause(5)  // long after the last answer, a noise the voice took for a request
+        session.testDelegate("bruit")
+        let noise = waitFor("bruit", 4)
+        let noisy = session.testForgotten(after: 121)
+        check("Une séance où il se passe quelque chose n'est pas oubliée", kept.count == 8, kept.joined(separator: ", "))
+        check("« Autre chose ? », demandé par la voix, ne la garde pas ouverte", polite, "")
+        check("Une question ou des choix sans réponse la gardent cinq minutes, pas plus", unanswered && unpicked, "301 s : question \(unanswered), choix \(unpicked)")
+        check("« Tu peux répéter ? » après un bruit ne la garde pas ouverte", noise == L("Je n'ai pas bien entendu, tu peux répéter ?") && noisy, "\(noise ?? "rien dit"), 121 s : \(noisy)")
+        check("Oubliée après deux minutes, cinq si la télé parle", !quiet.0 && quiet.1 && endless, "119 s : \(quiet.0), 121 s : \(quiet.1), 301 s de télé : \(endless)")
+        change { $0.actedAt = Date(timeIntervalSinceNow: -121) }
+        pause(6)
+        check("Oubliée, elle se ferme seule, sans erreur",
+              session.phase == .idle && DispatchQueue.main.sync { !Activity.shared.failed && Activity.shared.status == L("Terminé.") }, "\(session.phase), \(DispatchQueue.main.sync { Activity.shared.status })")
+        if session.phase != .idle { DispatchQueue.main.sync { session.stop(reason: "Arrêté.") } }
+        pause(0.5)
+
+        if seen {
+            // 39. A task from Hermes with no session open: the brain gets the screen, though the capture has only just started.
+            let id = DispatchQueue.main.sync { session.errand("Cherche la photo de mai")["id"] as? String ?? "" }
+            var text = ""
+            until { if text.isEmpty { text = session.errandResult(id)["text"] as? String ?? "" }; return !text.isEmpty }
+            check("Une tâche de Hermes, séance fermée, part avec l'écran", text.contains("photo=oui, mot=non"), text)
+            DispatchQueue.main.sync { session.stop(reason: "Arrêté.") }
+            pause(0.5)
+
+            // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
             DispatchQueue.main.sync { session.testShowCapsule() }
             pause(0.5)
             DispatchQueue.main.sync { session.testFail("Connexion perdue.") }

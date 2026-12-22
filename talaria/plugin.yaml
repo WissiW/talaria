@@ -43,7 +43,7 @@ config_schema:
     type: str
     default: low
     label: "Talaria brain effort"
-    description: "How long the brain thinks before acting, in Hermes's words (none, minimal, low, medium, high; empty: the model's default). Set from the model menu of Talaria's page. Hermes's own agent keeps its own setting."
+    description: "How long the brain thinks before acting, in Hermes's words (none, minimal, low, medium, high, xhigh; empty: low). Set from Talaria's page. Hermes's own agent keeps its own setting."
   color:
     type: str
     default: ""

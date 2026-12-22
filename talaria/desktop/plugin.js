@@ -22,7 +22,9 @@ const LOCALES = {
     accessTitle: "macOS access",
     accessibilityWhy: "To click and type",
     approvalsNow: "Now: {m}",
-    brainSub: "Thinking effort: {e}",
+    brainSub: "It looks at the screen and decides each step",
+    effortLabel: "Thinking effort",
+    effortSub: "Higher is more careful, and slower",
     changeInHermes: "Change in Hermes",
     colorRow: "Colour",
     colorSub: "The sphere, here and in the capsule",
@@ -130,7 +132,9 @@ const LOCALES = {
     accessTitle: "Accès macOS",
     accessibilityWhy: "Pour cliquer et écrire",
     approvalsNow: "Actuellement : {m}",
-    brainSub: "Effort de réflexion : {e}",
+    brainSub: "Il regarde l’écran et décide de chaque étape",
+    effortLabel: "Effort de réflexion",
+    effortSub: "Plus élevé : plus attentive, mais plus lente",
     changeInHermes: "Changer dans Hermes",
     colorRow: "Couleur",
     colorSub: "La sphère, ici et dans la capsule",
@@ -238,7 +242,9 @@ const LOCALES = {
     accessTitle: "Acceso de macOS",
     accessibilityWhy: "Para hacer clic y escribir",
     approvalsNow: "Ahora: {m}",
-    brainSub: "Esfuerzo de razonamiento: {e}",
+    brainSub: "Mira la pantalla y decide cada paso",
+    effortLabel: "Esfuerzo de razonamiento",
+    effortSub: "Cuanto más alto, más cuidadosa y más lenta",
     changeInHermes: "Cambiar en Hermes",
     colorRow: "Color",
     colorSub: "La esfera, aquí y en la cápsula",
@@ -374,7 +380,9 @@ const LOCALES = {
     accessTitle: "macOS-Zugriff",
     accessibilityWhy: "Zum Klicken und Tippen",
     approvalsNow: "Derzeit: {m}",
-    brainSub: "Denkaufwand: {e}",
+    brainSub: "Es sieht den Bildschirm und entscheidet jeden Schritt",
+    effortLabel: "Denkaufwand",
+    effortSub: "Je höher, desto sorgfältiger und langsamer",
     changeInHermes: "In Hermes ändern",
     colorRow: "Farbe",
     colorSub: "Die Kugel, hier und in der Kapsel",
@@ -712,7 +720,7 @@ async function thisComputer() {
 
 /**
  * Hermes's own list of models, for this computer. Only the models that cannot look at a screen are left out, and
- * the thinking and speed options, which Talaria does not use.
+ * the thinking and speed options: Talaria has one effort for every model, on its own line, and no speed.
  */
 async function models(method, params = {}) {
   const { profile: _profile, session_id: _session, ...rest } = params
@@ -1044,6 +1052,8 @@ function Home({ state, t, open }) {
 }
 
 const VOICES = [['gpt-live', 'GPT-Live'], ['gemini', 'Gemini Live']]
+/** Hermes's words for the thinking effort, those the app takes. */
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
 /** What it runs on, in one quiet line: the voice, then the model that sees and acts (Hermes's own list). */
 function Foot({ state, t, open }) {
@@ -1066,16 +1076,14 @@ function Foot({ state, t, open }) {
       host.notify({ kind: 'error', message: t('failed') })
     }
   }
-  // Hermes's own model menu, with its effort submenu: the effort is Talaria's own setting, not the conversation's.
+  // Hermes's own model menu, for the model only: the effort has its own line below, one for Talaria whatever the model.
   const controller = {
     allowSpeed: false,
-    applyPreset() {}, // no per-model presets: one effort for Talaria, whatever the model
+    applyPreset() {},
     current: { effort: now.effort ?? '', fast: false, model: now.model || '', provider: now.provider || '' },
     presetFor: () => ({}),
     select: (model, provider) => void choose('brain', `${provider} ${model}`, { model, provider }),
-    setOptions: patch => {
-      if (patch?.effort !== undefined) void choose('effort', patch.effort || 'default', { effort: patch.effort })
-    }
+    setOptions() {}
   }
   const picker = (id, name, label, width, content) =>
     DropdownMenu
@@ -1087,7 +1095,7 @@ function Foot({ state, t, open }) {
           ]
         })
       : jsx('span', { className: 'tal-q', title: name, children: label })
-  const effortName = now.effort ? t('effort_' + now.effort) : t('effort_default')
+  const effortName = level => { const word = t('effort_' + (level || 'default')); return word.charAt(0).toUpperCase() + word.slice(1) }
   return jsxs('div', {
     className: 'tal-rows',
     children: [
@@ -1104,9 +1112,20 @@ function Foot({ state, t, open }) {
           }))
         : null }),
       now.engine !== 'gemini'
-        ? jsx(Row, { title: t('brainLabel'), sub: t('brainSub').replace('{e}', effortName), children: ModelCatalogMenu
+        ? jsx(Row, { title: t('brainLabel'), sub: t('brainSub'), children: ModelCatalogMenu
             ? picker('brain', t('brainLabel'), busy ? t('choosing') : now.model?.split('/').pop() || t('pick'), 'w-72 p-0', jsx(ModelMenuCloseContext.Provider, { value: () => setMenu(''), children: jsx(ModelCatalogMenu, { controller, request: models, sessionId: 'talaria' }) }))
             : jsx('span', { className: 'tal-q', children: now.model?.split('/').pop() || '' }) })
+        : null,
+      now.engine !== 'gemini' && now.effort !== undefined
+        ? jsx(Row, { title: t('effortLabel'), sub: t('effortSub'), children: picker('effort', t('effortLabel'), effortName(now.effort), 'w-60 p-1', EFFORTS.map(level => {
+            const on = now.effort === level
+            return jsxs('button', {
+              type: 'button', 'aria-pressed': on,
+              className: 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-(--chrome-action-hover)',
+              onClick: () => (on ? setMenu('') : void choose('effort', level, { effort: level })),
+              children: [jsx('span', { style: { flex: 1 }, children: effortName(level) }), on ? jsx(Codicon, { name: 'check', size: '0.9rem' }) : null]
+            }, level)
+          })) })
         : null,
       jsx(Row, { title: t('colorRow'), sub: t('colorSub'), children: jsx('div', { className: 'tal-swatches', role: 'radiogroup', 'aria-label': t('colorRow'), children: COLORS.map(([id, value]) => jsx('button', {
         type: 'button', role: 'radio', 'aria-checked': (now.color || '') === value, 'aria-label': t('color_' + id), title: t('color_' + id),

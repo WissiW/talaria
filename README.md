@@ -105,7 +105,7 @@ Talaria Live from the list with −, then add it back with +.
 
 Talaria is only as good as the model behind it. The model decides what to do on screen: a strong one plans a whole
 task in one go and gets it right; a lighter one takes more steps. Pick yours on the Talaria page in Hermes, along with
-its thinking effort (`none` to `high`).
+its thinking effort (`none` to `xhigh`, on its own line of the page's settings).
 
 Out of the box, the brain (GPT-5.4 mini) and the voice (GPT-Live) run on your Hermes subscription, within its
 included usage. The brain can run on any other model your Hermes reaches: an API key, or a ChatGPT subscription

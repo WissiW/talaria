@@ -622,6 +622,8 @@ class Brain:
         today = time.strftime("%A %d %B %Y, %H:%M")
         lead = f"{text}\n\n[Context: {today}. {context} {notes} Answer in the language of the request above.]".strip()
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
+        if task.get("note"):  # the screen is hidden, or could not be read
+            first.append({"type": "text", "text": str(task["note"])[:500]})
         if task.get("elements"):
             first.append({"type": "text", "text": str(task["elements"])})
         if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply

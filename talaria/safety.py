@@ -33,6 +33,18 @@ DEFAULT_BLOCKED_DOMAINS: tuple[str, ...] = (
     "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
 )
 
+# Names of these sites as their pages' titles write them, where the domain does not say it (the Mac app's list).
+BLOCKED_TITLES: tuple[str, ...] = (
+    "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
+    "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
+)
+_COMMON_WORDS = frozenset({"wise", "shine", "sg"})   # sites named with an ordinary word: only a title's whole part counts
+# A mail, a search, a document or an article about a bank is not the bank.
+_ELSEWHERE_RE = re.compile(
+    r"\b(?:gmail|outlook|hotmail|yahoo|proton ?mail|webmail|wikipedia|youtube|bing|duckduckgo|ecosia|qwant"
+    r"|google (?:search|suche|docs|sheets|slides|drive)|(?:recherche|buscar con) google)\b"
+    r"|^(?:search|recherche|buscar|suche)$")
+
 # A click on a control whose label contains one of these is confirmed by the human first.
 DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "envoyer", "envoi", "send",
@@ -94,8 +106,12 @@ def _squeeze(text: str) -> str:
     return "".join(ch for ch in _fold(text) if ch.isalnum())
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _fold(text)).strip()
+
+
 def _is_browser(name: str) -> bool:
-    return _BROWSER_RE.search(re.sub(r"[^a-z0-9]+", " ", _fold(name)).strip()) is not None
+    return _BROWSER_RE.search(_plain(name)) is not None
 
 
 def _page_title(app: str, title: str) -> Optional[list[str]]:
@@ -105,7 +121,8 @@ def _page_title(app: str, title: str) -> Optional[list[str]]:
     own = next((i for i in range(len(parts) - 1, 0, -1) if _is_browser(parts[i])), None)
     if own is None and not _is_browser(app):
         return None
-    return [re.sub(r"^\(\d+\)\s*", "", p.strip()) for p in parts[:own]]   # "(3) WhatsApp": three unread
+    # "(3) WhatsApp": three unread; "PayPal and 2 more pages": Edge counts the other tabs
+    return [re.sub(r"^\(\d+\)\s*|\s+(?:and|et|und|y)\s+\d+\s+\w+\s+\w+$", "", p.strip()) for p in parts[:own]]
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -226,6 +243,26 @@ class Policy:
                 return hit
         return None
 
+    def page_blocked(self, app: Optional[str], title: Optional[str]) -> Optional[str]:
+        """The protected site a browser shows, read in its window's title: computer_use does not give the address."""
+        parts = _page_title(app or "", title or "")
+        if not parts or any(_ELSEWHERE_RE.search(_plain(part)) for part in parts):
+            return None
+        if (domain := self.blocked_domain_in(" ".join(parts))) is not None:
+            return domain
+        whole = _fold(" ".join(parts))
+        if (name := next((n for n in BLOCKED_TITLES if _match_word(whole, n)), None)) is not None:
+            return name
+        # A site signs its pages at the end of the title; Edge writes the profile's name after it.
+        site = parts[-2:] if "edge" in _fold(f"{app} {title}") else parts[-1:]
+        for domain in self.blocked_domains:
+            name = domain.rsplit(".", 1)[0]
+            if any(_squeeze(part) in (_squeeze(domain), _squeeze(name)) for part in parts):
+                return domain
+            if name not in _COMMON_WORDS and any(_match_word(_fold(part), name) for part in site):
+                return domain
+        return None
+
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
@@ -237,8 +274,9 @@ class Policy:
 
     # ── decisions ───────────────────────────────────────────────────────────
     def check_computer_use(self, args: dict[str, Any], *, target_app: Optional[str] = None,
-                           label_for: Any = None, labels_at: Any = None) -> Verdict:
-        """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands);
+                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None) -> Verdict:
+        """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands),
+        ``target_title`` its window's title;
         ``label_for(index)`` returns that capture's label for an element index, or None;
         ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there."""
         action = str(args.get("action") or "").strip().lower()
@@ -249,6 +287,9 @@ class Policy:
         if action in INPUT_ACTIONS and target_app and self.app_blocked(target_app):
             return ("block", f"Talaria: input to {target_app} is off limits (password or banking app). "
                              "Tell the user to do this part themselves.")
+        if action in INPUT_ACTIONS and (site := self.page_blocked(target_app, target_title)) is not None:
+            return ("block", f"Talaria: the page in front is {site}, a blocked site (bank, payment or tax portal). "
+                             "The user handles it themselves.")
         if action == "type" or action == "set_value":
             text = str(args.get("text") if action == "type" else args.get("value") or "")
             if (kind := contains_payment_secret(text)) is not None:

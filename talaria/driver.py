@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 from .safety import Policy
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
+HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
@@ -128,6 +129,7 @@ class Screen:
     mime: str = "image/png"
     controls: dict[int, Control] = field(default_factory=dict)
     extent: Optional[tuple[float, float]] = None   # what 0-1000 spans, in element coordinates (the whole screen)
+    hidden: bool = False    # a protected app or page is in front: neither its controls nor its picture are kept
 
     def area(self) -> Optional[tuple[float, float]]:
         if self.extent:
@@ -481,14 +483,22 @@ class Driver:
         return self.raw_call(args)
 
     # What the brain sees
+    def _seen(self, raw: Any) -> Screen:
+        """A capture, emptied when a password app or a bank's page is in front: what is on it never leaves here."""
+        screen = parse_capture(raw)
+        if self.policy.app_blocked(screen.app) or self.policy.page_blocked(screen.app, screen.title):
+            screen.hidden, screen.controls, screen.image = True, {}, ""
+        return screen
+
     def _controls_now(self) -> Optional[str]:
         try:
             raw = self.call({"action": "capture", "mode": "ax", **({"app": self.target} if self.target else {})})
-            fresh = parse_capture(raw)
+            fresh = self._seen(raw)
             # computer_use numbers the controls of its latest capture: an element number sent from an older one
             # would hit another control. The labels are kept in step, and a number is checked against its label.
             if fresh.controls:
                 fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
+            if fresh.controls or fresh.hidden:
                 self.screen = fresh
             return fresh.listing()
         except Exception:
@@ -563,20 +573,22 @@ class Driver:
         if not can_reuse:
             try:
                 raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
-                self.screen = parse_capture(raw)
+                self.screen = self._seen(raw)
                 self.typed = []
-                if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
+                if not self.target and not self.screen.hidden and (is_overlay(self.screen.app) or not self.screen.controls):
                     # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
                     if (behind := front_window_app(self.call)) and behind != self.screen.app:
                         raw = self.call({"action": "capture", "mode": mode, "app": behind})
-                        self.screen = parse_capture(raw)
-                if not self.screen.controls and not self.screen.image:
+                        self.screen = self._seen(raw)
+                if self.screen.hidden:
+                    note = HIDDEN
+                elif not self.screen.controls and not self.screen.image:
                     text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
                     note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
             except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
                 self.screen = Screen()
                 note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
-        if with_image and self.snap is not None:
+        if with_image and self.snap is not None and not self.screen.hidden:
             try:
                 shot = self.snap() or {}
             except Exception:
@@ -678,7 +690,7 @@ class Driver:
                 _copy(copied)
 
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
-        verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None,
+        verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
@@ -693,6 +705,11 @@ class Driver:
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
+        if name in ("click", "type_text", "press_keys", "scroll", "drag"):
+            if self.screen.hidden:  # it may have gone since: an address opened, another app in front
+                self._look(with_image=False)
+            if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
+                return refused
         intent = str(args.get("intent") or "none")
         if name == "click":
             control, point = self._target(args)
@@ -781,7 +798,7 @@ class Driver:
                 deadline = self.clock() + APP_WAIT
                 while True:
                     self._look(with_image=False)
-                    if self.screen.controls or self.clock() >= deadline:
+                    if self.screen.controls or self.screen.hidden or self.clock() >= deadline:
                         break
                     self.sleep(0.15)
                 if self.snap is not None and self.screen.controls:

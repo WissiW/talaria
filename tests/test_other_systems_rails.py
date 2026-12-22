@@ -112,3 +112,75 @@ def test_the_windows_clipboard_is_read_as_utf8_without_flashing_a_console(monkey
     monkeypatch.setattr(module.subprocess, "run", fake_run)
     assert module._clipboard() == "café €\nligne 2"
     assert seen[0][1]["creationflags"] == 0x08000000 and "UTF8Encoding" in seen[0][0][-1]
+
+
+# ── A protected app or page in front ─────────────────────────────────────────
+
+NEXT = [(1, "Button", "Continuer", BOX), (2, "Text", "hunter2-Correct-Horse", (10, 60, 80, 30))]
+
+
+@pytest.mark.parametrize("app,title", [
+    ("chrome", "PayPal: Résumé - Google Chrome"),
+    ("chrome", "Connectez-vous à votre compte PayPal - Google Chrome"),
+    ("chrome.exe", "Mon espace - impots.gouv.fr - Google Chrome - Camille"),
+    ("msedge", "Connectez-vous à votre compte PayPal et 2 autres pages - Personnel - Microsoft\u200b Edge"),
+    ("msedge", "Wise and 3 more pages - Profile 1 - Microsoft\u200b Edge"),
+    ("firefox", "Espace client | LCL — Mozilla Firefox"),
+    ("firefox", "Accès aux comptes : Caisse d’Epargne Île-de-France — Mozilla Firefox"),
+    ("", "Accueil - Banque Populaire Rives de Paris - Brave"),
+    ("chromium-browser", "Qonto | Transactions"),
+    ("Bitwarden", "Bitwarden"), ("KeePassXC.exe", "coffre.kdbx - KeePassXC"),
+])
+def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(app, title):
+    snaps = []
+    d, calls, shown, seen = make(app, title, NEXT, snap=lambda: snaps.append(1) or {"image": "AAAA"})
+    assert seen["image"] == "" and seen["elements"] == "" and "écran masqué" in seen["note"] and not snaps
+    for step in [("click", {"element": 1, "label": "Continuer"}), ("click", {"label": "", "x": 5, "y": 5}),
+                 ("type_text", {"text": "x"}), ("press_keys", {"keys": "tab"}), ("scroll", {"direction": "down"}),
+                 ("drag", {"x": 1, "y": 1, "to_x": 5, "to_y": 5})]:
+        assert run(d, step)[0].get("refused"), step
+    assert "hunter2" not in json.dumps(run(d, ("read", {})))
+    assert {c["action"] for c in calls} <= {"capture", "list_windows"}
+
+
+@pytest.mark.parametrize("app,title", [
+    ("chrome", "Votre reçu PayPal - camille@example.com - Gmail - Google Chrome"),
+    ("chrome", "Be wise about money - YouTube - Google Chrome"),
+    ("chrome", "paypal - Recherche Google - Google Chrome"),
+    ("msedge", "paypal - Recherche - Personnel - Microsoft\u200b Edge"),
+    ("firefox", "PayPal — Wikipédia — Mozilla Firefox"),
+    ("firefox", "PayPal annonce ses résultats - Le Journal — Mozilla Firefox"),
+    ("chrome", "Virement Qonto - Google Docs - Google Chrome"),
+    ("chrome", "Votre relevé Crédit Agricole - camille@example.com - Gmail - Google Chrome"),
+    ("chrome", "Be wise about money"), ("Word", "PayPal - Word"), ("Thunderbird", "PayPal: votre reçu"),
+])
+def test_a_mail_a_search_or_a_page_about_a_bank_stays_open_to_talaria(app, title):
+    d, calls, shown, seen = make(app, title, NEXT)
+    assert seen["image"] and "Continuer" in seen["elements"] and "note" not in seen
+    assert run(d, ("click", {"element": 1, "label": "Continuer"}))[0]["ok"]
+
+
+def test_a_site_the_user_added_is_hidden_too():
+    policy = Policy.from_settings(lambda key, default: ["mabanque.example"] if key == "extra_blocked_domains" else default)
+    assert policy.page_blocked("firefox", "Mes comptes - MaBanque") == "mabanque.example"
+
+
+def test_once_the_protected_page_has_gone_the_plan_goes_on():
+    d, calls, *_ = make("chrome", "PayPal: Résumé - Google Chrome", NEXT)
+    other, *_ = make("chrome", "Agenda - Google Chrome", NEXT)
+    d.raw_call = other.raw_call
+    assert run(d, ("open_url", {"url": "https://example.com"}), ("click", {"label": "Continuer"}))[1]["ok"]
+
+
+def test_a_shell_layer_over_a_password_app_does_not_uncover_it():
+    replies = {"": ("ClickToDo.exe", ""), "Bitwarden": ("Bitwarden", "Bitwarden")}
+
+    def hands(args):
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"app_name": "Bitwarden", "title": "Bitwarden"}]})
+        app, title = replies[args.get("app", "")]
+        return json.dumps({"app": app, "window_title": title, "width": 100, "height": 100,
+                           "elements": [{"index": 1, "role": "Text", "label": "hunter2", "bounds": [0, 0, 9, 9]}]})
+    d = Driver(hands, Policy(), platform="win32", snap=lambda: {"image": "AAAA"})
+    seen = d.look()
+    assert not seen["image"] and "hunter2" not in seen["elements"]

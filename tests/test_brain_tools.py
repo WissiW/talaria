@@ -526,3 +526,14 @@ def test_a_plain_answer_has_no_choices():
     sent = []
     Brain(complete, stream=None).run({"id": "t1", "text": "Salut"}, sent.append, lambda i: None)
     assert "choices" not in sent[-1]
+
+
+def test_a_note_about_the_first_look_reaches_the_model():
+    seen = []
+
+    def complete(messages, tools):
+        seen.append(messages)
+        return message("Un site protégé est devant.")
+    task = {"id": "t", "text": "clique sur Continuer", "note": "Une app ou un site protégé est au premier plan (écran masqué)."}
+    Brain(complete).run(task, lambda m: None, lambda i: None)
+    assert "écran masqué" in json.dumps(seen[0][-1], ensure_ascii=False)

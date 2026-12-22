@@ -1211,6 +1211,12 @@ enum SelfTest {
         p.update("b", ["Un", "Deux", "Trois"])
         check("Arrêtée : ni faite ni ratée ; une autre demande repart de zéro", stopped == "todo todo todo" && unknown == "doing todo todo"
               && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
+        let outcome = SessionController.stageOutcome
+        check("Un geste réussi coche, un geste raté non", outcome(["ok": true], ["label": "OK"]) == true && outcome(["ok": false, "error": "x"], [:]) == false
+              && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false], ["_try": true]) == nil, "")
+        check("Un interrupteur qui n'a pas bougé ne coche pas son étape", outcome(["ok": true, "clicked": "Réduire les animations", "unchanged": true], [:]) == nil, "")
+        check("Un clic tombé sur autre chose que le nom demandé non plus", outcome(["ok": true, "under_cursor": "Annuler"], ["label": "Envoyer"]) == nil
+              && outcome(["ok": true, "under_cursor": "Annuler"], ["x": 10, "y": 20]) == true, "")
     }
 
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.

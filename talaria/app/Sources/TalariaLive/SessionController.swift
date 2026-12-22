@@ -1681,10 +1681,8 @@ final class SessionController {
                 if name == "click" { self.uncount(args) }
             }
             if part != nil {
-                // Stopped by the user, or a shortcut the brain does another way right after: neither done nor failed.
-                let ok = (result["ok"] as? Bool) == true
-                let open = !ok && ((result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || args["_try"] != nil)
-                Activity.main { $0.stageEnded(open ? nil : ok, of: id) }
+                let outcome = Self.stageOutcome(result, args)
+                Activity.main { $0.stageEnded(outcome, of: id) }
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
@@ -1695,6 +1693,17 @@ final class SessionController {
             }
             self.turnResults.append(["call_id": callID, "result": result])
         }
+    }
+
+    /// What an action says of its stage: done, failed, or neither (nil).
+    static func stageOutcome(_ result: [String: Any], _ args: [String: Any]) -> Bool? {
+        guard (result["ok"] as? Bool) == true else {
+            // Stopped by the user, or a shortcut the brain does another way right after.
+            return (result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || args["_try"] != nil ? nil : false
+        }
+        // A switch that did not change, or something else than the control it named: not proven, so no tick yet.
+        let missed = result["under_cursor"] != nil && !((args["label"] as? String) ?? "").isEmpty
+        return result["unchanged"] != nil || missed ? nil : true
     }
 
     /// A model that is lost clicks the same thing again and again. A switch is clicked once per request, anything

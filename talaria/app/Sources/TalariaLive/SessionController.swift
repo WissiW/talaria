@@ -828,6 +828,7 @@ final class SessionController {
     private func voiceOpened(_ message: [String: Any]) {
         let release = message["release_id"] as? String
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
+            if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(detail.prefix(300))") }
             voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)
             return
         }
@@ -1569,11 +1570,12 @@ final class SessionController {
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
-            Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \(text.prefix(160)) »")
+            let failed = (message["failed"] as? Bool) == true
+            Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \((message["detail"] as? String ?? text).prefix(300)) »")
             guard !text.isEmpty else { return }
             DispatchQueue.main.async {
                 guard self.phase == .live, !self.stopRequested else { return }  // its own Hermes conversation keeps it
-                Activity.main { $0.add("action", L("Ton agent a fini")) }
+                if !failed { Activity.main { $0.add("action", L("Ton agent a fini")) } }
                 self.say(text, delegation: nil)
             }
         case "fatal":

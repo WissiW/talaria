@@ -63,8 +63,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Okay.", "Vale.", "Okay."),
     "Le moteur audio s'est arrêté.":
         ("The audio engine stopped.", "El motor de audio se ha detenido.", "Die Audio-Engine wurde beendet."),
-    "Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance.":
-        ("No network route for the voice. Allow Talaria Live for Microphone and Local Network (System Settings → Privacy & Security), then start again.", "No hay ruta de red para la voz. Permite a Talaria Live el Micrófono y la Red local (Ajustes del Sistema → Privacidad y seguridad) y vuelve a empezar.", "Keine Netzwerkroute für die Stimme. Erlaube Talaria Live Mikrofon und lokales Netzwerk (Systemeinstellungen → Datenschutz & Sicherheit) und starte neu."),
+    "La voix n'a pas de réseau. Vérifie ta connexion Internet. Si elle marche, autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance.":
+        ("The voice has no network. Check your Internet connection. If it works, allow Talaria Live for Microphone and Local Network (System Settings → Privacy & Security), then start again.", "La voz no tiene red. Comprueba tu conexión a Internet. Si funciona, permite a Talaria Live el Micrófono y la Red local (Ajustes del Sistema → Privacidad y seguridad) y vuelve a empezar.", "Die Stimme hat kein Netz. Prüfe deine Internetverbindung. Wenn sie funktioniert, erlaube Talaria Live Mikrofon und lokales Netzwerk (Systemeinstellungen → Datenschutz & Sicherheit) und starte neu."),
     "Connexion GPT-Live perdue.":
         ("GPT-Live connection lost.", "Conexión con GPT-Live perdida.", "GPT-Live-Verbindung verloren."),
     "Connexion GPT-Live fermée.":

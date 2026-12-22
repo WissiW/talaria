@@ -1212,6 +1212,7 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         line("")
         line("Aiguillage des demandes (sans modèle)")
         let cases: [(String, FastCommand?, Bool)] = [
@@ -1689,6 +1690,12 @@ enum SelfTest {
         let answered = capsuleNow()
         check("À l'écrit, la demande est faite et la réponse se lit",
               session.testActions.count > before && answered.words.contains("Fait") && allSaid() == spokenBefore, "\(answered.words)")
+        // 29. A task handed to the Hermes agent fails: said as it is, never under « Ton agent a fini ».
+        DispatchQueue.main.sync { session.ask("Confie le dossier raté à l'agent") }
+        pause(3)
+        let told = DispatchQueue.main.sync { Activity.shared.items.map(\.text) }
+        check("Un travail raté par l'agent n'est pas annoncé fini",
+              told.contains { $0.contains("n'a pas pu finir") } && !told.contains(L("Ton agent a fini")), told.suffix(4).joined(separator: " | "))
         session.testVoiceFails("Encore la même panne.")
         pause(0.2)
         check("Une panne déjà dite ne revient pas", !capsuleNow().words.contains("même panne"), capsuleNow().words)

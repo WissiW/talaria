@@ -107,6 +107,11 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         }
     }
 
+    /// No connection, or macOS keeps the app off the network: the page cannot tell which.
+    static var noRoute: String {
+        L("La voix n'a pas de réseau. Vérifie ta connexion Internet. Si elle marche, autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance.")
+    }
+
     // MARK: WebKit
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -128,9 +133,9 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         switch kind {
         case "offer":
             guard let sdp = body["sdp"] as? String else { return }
-            // No route at all: macOS kept the page off the network. Say which permission, instead of hanging.
+            // No route at all: say so at once, instead of hanging.
             if !sdp.contains("a=candidate:") {
-                onError?(L("Aucune route réseau pour la voix. Autorise Talaria Live pour le Micro et le Réseau local (Réglages Système → Confidentialité et sécurité), puis relance."))
+                onError?(GPTLive.noRoute)
                 return
             }
             onOffer?(sdp)

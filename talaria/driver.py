@@ -24,11 +24,11 @@ import time
 import unicodedata
 import webbrowser
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_code_editor,
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_code_editor,
                      is_editor, is_terminal, may_say, names_a_thing, on_web, only_addresses, pays_here, receives, risky, says_enough,
                      site_in_front, things, yes_for)
 
@@ -474,6 +474,26 @@ def _cached_apps(platform: str) -> dict[str, str]:
     if fresh:
         _APP_CACHE[platform] = fresh
     return fresh
+
+
+def app_called(name: str, platform: str) -> str:
+    """What the person wrote, when it is the exact name of an installed app: « Fichiers », never what merely looks like one."""
+    name = re.sub(r"\.(exe|lnk|desktop)$", "", name.strip(), flags=re.I)
+    return name if platform != "darwin" and name and fold(name) in _cached_apps(platform) else ""
+
+
+def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platform) -> Policy:
+    """The rails, with the person's lists as they are now. An app is in front under its own name (nautilus), not always the menu's
+    (« Fichiers ») they gave: its id says it, or the end of its windows' titles."""
+    policy = Policy.from_settings(setting)
+    own = policy.blocked_apps[len(DEFAULT_BLOCKED_APPS):]
+    if platform == "darwin" or not own:
+        return policy
+    names = []
+    for name in own:
+        file = re.split(r"[\\/]", _cached_apps(platform).get(fold(name), "").split("!")[0])[-1]   # C:\\…\\Foo.exe, org.gnome.Nautilus, Vendor.App_hash!App
+        names += [part for part in (file, re.sub(r"\.exe$|_\w+$", "", file, flags=re.I).split(".")[-1]) if len(part) > 2]
+    return replace(policy, blocked_apps=policy.blocked_apps + tuple(names), signed=frozenset(own))
 
 
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,

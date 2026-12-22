@@ -323,6 +323,31 @@ def hosts_in(text: str) -> list[str]:
     return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(_USERINFO_RE.sub(r"\1", text or ""))]
 
 
+def _pasted(text: str) -> str:
+    """The host of the address someone pastes or types; "" when it is not one, whole."""
+    text = text.strip().lower()
+    if "@" in text and "://" not in text:
+        return ""   # an e-mail address
+    host = re.sub(r"^.*@|:\d+$", "", re.split(r"[/?#]", re.sub(r"^https?://", "", text))[0]).strip(".")
+    try:
+        host = host.encode("idna").decode()   # as a browser gives it
+    except UnicodeError:
+        return ""
+    return host if hosts_in(host) == [host] else ""
+
+
+def bare_domain(kept: str) -> str:
+    """A site of the user's list: « https://www.mabanque.fr/login », pasted in Hermes's settings, used to protect nothing."""
+    return re.sub(r"^www\.(?=[^.]+\.)", "", _pasted(kept) or kept.strip().lower().lstrip("."))
+
+
+def site_of(text: str) -> str:
+    """The whole site of a pasted address (espace-client.mabanque.fr/login: mabanque.fr); "" when it is none, or nobody's:
+    with « co.uk » or « github.io », every site that ends so would be closed."""
+    host = _pasted(text)
+    return _site(host) if host and _site("x." + host) == _site(host) else ""
+
+
 def _match_word(label: str, word: str) -> bool:
     folded_word = _fold(word)
     if not folded_word:
@@ -826,6 +851,7 @@ class Policy:
     blocked_apps: tuple[str, ...] = DEFAULT_BLOCKED_APPS
     blocked_domains: tuple[str, ...] = DEFAULT_BLOCKED_DOMAINS
     confirm_words: tuple[str, ...] = DEFAULT_CONFIRM_WORDS
+    signed: frozenset[str] = frozenset()   # the person's own apps, as their windows' titles end: « Sans titre - Bloc-notes »
     _apps_folded: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -841,7 +867,7 @@ class Policy:
 
         domains = as_tuple(get("blocked_domains", [])) + as_tuple(get("extra_blocked_domains", []))
         return cls(blocked_apps=DEFAULT_BLOCKED_APPS + as_tuple(get("blocked_apps", [])),
-                   blocked_domains=DEFAULT_BLOCKED_DOMAINS + tuple(d.lower().lstrip(".") for d in domains),
+                   blocked_domains=DEFAULT_BLOCKED_DOMAINS + tuple(map(bare_domain, domains)),
                    confirm_words=DEFAULT_CONFIRM_WORDS + as_tuple(get("confirm_words", [])))
 
     def for_field(self) -> "Policy":
@@ -894,6 +920,8 @@ class Policy:
 
     def page_blocked(self, app: Optional[str], title: Optional[str]) -> Optional[str]:
         """The protected site a browser shows, read in its window's title: computer_use does not give the address."""
+        if self.signed and _squeeze(own := _CUT_RE.split(title or "")[-1]) in map(_squeeze, self.signed):
+            return own.strip()
         parts = _page_title(app or "", title or "")
         if not parts or any(_ELSEWHERE_RE.search(_plain(part)) for part in parts):
             return None

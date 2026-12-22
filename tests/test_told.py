@@ -54,7 +54,7 @@ def test_the_brain_is_told_what_is_true_of_it_and_keeps_every_limit(system):
     kept = [line for line in live.SYSTEM_INSTRUCTION.splitlines() if line.startswith(("- Set `intent`", "- If a note says the screen is hidden", "- If they ask to be shown"))]
     assert len(kept) == 3 and all(brain.for_platform(line, system) in rules for line in kept)
     assert rules.count(NEVER) == 1 and NEVER in live.SYSTEM_INSTRUCTION
-    assert rules.endswith("The user's own instructions:\nTutoie-moi.")
+    assert rules.index("Tutoie-moi.") < rules.index("Your rules:") < rules.index("Who you are")   # theirs first: ours have the last word
 
 
 @pytest.mark.parametrize("system", ["darwin", "win32", "linux"])

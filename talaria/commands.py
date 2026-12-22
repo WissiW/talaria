@@ -115,6 +115,7 @@ def setup_cli(subparser: Any) -> None:
     pick.add_argument("--journal", default="", choices=["", "on", "one", "off"],
                       help="Écrire les sessions dans Hermes : une discussion par session (on), toutes dans une seule (one)")
     pick.add_argument("--color", default="", help="#rrggbb, or theme for the theme's color")
+    pick.add_argument("--stdin", action="store_true", help="Read the choice as JSON on stdin: what a person typed is never an argument")
     think = sub.add_parser("brain", help="Talaria Live's brain for the app (JSON lines on stdin and stdout)")
     think.add_argument("--drive", action="store_true", help="The brain acts on screen itself (Windows, Linux)")
     look = sub.add_parser("screen", help="What Talaria sees on screen on Windows and Linux, and a trial of gestures (JSON)")
@@ -145,9 +146,49 @@ def engine(setting: Callable[[str, Any], Any]) -> str:
     return value if value in ENGINES else default
 
 
+# Where each service keeps the voice one hears, and the one it starts with.
+HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE), "gemini": ("live_voice", live.DEFAULT_VOICE)}
+
+
+def voices(service: str, heard: str) -> list[str]:
+    """The service's voices in Hermes's own list, the starting one first; the present one alone when Hermes does not say."""
+    try:
+        if service == "gemini":
+            from speech.voice.gemini_live import GEMINI_LIVE_VOICES as names  # noqa: PLC0415
+        else:
+            from speech.voice.live import GPT_LIVE_VOICES as names  # noqa: PLC0415
+    except Exception:
+        return [heard]
+    return sorted(names, key=lambda name: name != HEARD[service][1])
+
+
+# What the person added to the rails, by kind; ours are never among them.
+THEIRS = {"site": ("blocked_domains", "extra_blocked_domains"), "app": ("blocked_apps",)}
+
+
+def _theirs(setting: Callable[[str, Any], Any], key: str) -> list[str]:
+    value = setting(key, [])
+    return [str(entry).strip() for entry in ([value] if isinstance(value, str) else value or []) if str(entry).strip()]
+
+
+def _shown(kind: str, entry: str) -> str:
+    return safety.bare_domain(entry) if kind == "site" else entry
+
+
+def protected(setting: Callable[[str, Any], Any]) -> list[dict[str, str]]:
+    found = [(kind, _shown(kind, entry)) for kind, keys in THEIRS.items() for key in keys for entry in _theirs(setting, key)]
+    return [{"kind": kind, "name": name} for kind, name in dict.fromkeys(found)]
+
+
 def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
-    """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start."""
-    return {"engine": engine(setting), "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
+    """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start. ``heard``: the voice of the
+    service in use; ``heard_start``: the one it starts with. ``protected``: the sites and apps the person added."""
+    service = engine(setting)
+    key, start = HEARD[service]
+    heard = str(setting(key, start) or start)
+    return {"heard": heard, "heard_start": start, "voices": voices(service, heard),
+            "rules": str(setting("live_instructions", "") or "").strip(), "protected": protected(setting),
+            "engine": service, "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
             "effort": str(setting("brain_effort", brain.DEFAULT_EFFORT) or brain.DEFAULT_EFFORT),
             "journal": bool(setting("journal", True)),
@@ -183,7 +224,8 @@ def sees(provider: str, model: str) -> Optional[bool]:
 
 
 def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any], None]], *, voice: str = "",
-           provider: str = "", model: str = "", effort: str = "", journal: str = "", color: str = "") -> dict[str, Any]:
+           provider: str = "", model: str = "", effort: str = "", journal: str = "", color: str = "", heard: str = "",
+           rules: Optional[str] = None, protect: str = "", app: str = "", unprotect: str = "") -> dict[str, Any]:
     """`hermes talaria choose`: keeps the voice, or the model that looks at the screen, in Talaria's own settings."""
     if save is None:
         return {"ok": False, "error": tr("Cette version de Hermes ne garde pas les réglages des plugins.", "This Hermes version does not keep plugin settings.")}
@@ -211,6 +253,21 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
             save("journal_one", one)
         chosen = {"journal": on, **({"journal_one": one} if on else {})}
         return {"ok": True, **choices(lambda key, default: chosen[key] if key in chosen else setting(key, default))}
+    if heard:
+        service = engine(setting)
+        key = HEARD[service][0]
+        if heard not in voices(service, str(setting(key, "") or HEARD[service][1])):
+            return {"ok": False, "error": tr("Voix inconnue", "Unknown voice", "Voz desconocida", "Unbekannte Stimme") + f" : {heard}"}
+        return _keep(setting, save, {key: heard})
+    if rules is not None:
+        rules = rules.strip()
+        if len(rules) > max(RULES_CHARS, len(str(setting("live_instructions", "") or "").strip())):   # one kept longer can be shortened
+            return {"ok": False, "error": tr("500 caractères au plus.", "500 characters at most.", "500 caracteres como máximo.", "Höchstens 500 Zeichen.")}
+        return _keep(setting, save, {"live_instructions": rules})
+    if protect or app:
+        return _protect(setting, save, protect, app)
+    if unprotect:
+        return _unprotect(setting, save, unprotect)
     if not provider or not model:
         return {"ok": False, "error": tr("Il faut un fournisseur et un modèle.", "A provider and a model are needed.")}
     if sees(provider, model) is False:
@@ -219,6 +276,56 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
     save("brain_model", model)
     chosen = {"brain_provider": provider, "brain_model": model}
     return {"ok": True, **choices(lambda key, default: chosen.get(key) or setting(key, default))}
+
+
+RULES_CHARS = 500
+
+
+def _keep(setting: Callable[[str, Any], Any], save: Callable[[str, Any], None], chosen: dict[str, Any]) -> dict[str, Any]:
+    """What is shown as kept is, once Hermes has: `save` raises when it refuses."""
+    for key, value in chosen.items():
+        save(key, value)
+    return {"ok": True, **choices(lambda key, default: chosen[key] if key in chosen else setting(key, default))}
+
+
+def _with_rails(setting: Callable[[str, Any], Any], save: Callable[[str, Any], None], chosen: dict[str, Any]) -> dict[str, Any]:
+    done = _keep(setting, save, chosen)
+    return {**done, "guard": _guard(lambda key, default: chosen[key] if key in chosen else setting(key, default))}   # for the Mac app
+
+
+def _protect(setting: Callable[[str, Any], Any], save: Callable[[str, Any], None], text: str, app: str) -> dict[str, Any]:
+    """Adds one site or app to the person's own. ``app``: the installed app of that very name, found by the Mac app. A name that is
+    neither is refused: « Banque du Lac » would be shown here and protect nothing."""
+    from .driver import app_called  # noqa: PLC0415 - Windows, Linux
+    policy = Policy.from_settings(setting)
+    app = app or app_called(text, sys.platform)
+    site = "" if app else safety.site_of(text)
+    if policy.app_blocked(app or text, running=True) or site and policy.host_blocked(site):
+        return {"ok": False, "error": tr("Déjà protégé.", "Already protected.", "Ya está protegido.", "Schon geschützt.")}
+    if not app and not site:
+        return {"ok": False, "error": tr("Pour un site, colle son adresse, par exemple mabanque.fr.", "For a site, paste its address, for example mybank.com.",
+                                         "Para un sitio, pega su dirección, por ejemplo mibanco.es.", "Für eine Website füge die Adresse ein, zum Beispiel meinebank.de.")}
+    key = THEIRS["app" if app else "site"][0]
+    return _with_rails(setting, save, {key: [*_theirs(setting, key), app or site]})
+
+
+def _unprotect(setting: Callable[[str, Any], Any], save: Callable[[str, Any], None], line: str) -> dict[str, Any]:
+    """« site mabanque.fr » or « app Notes », as the page has it from `protected`: only what the person added can go."""
+    kind, _, name = line.partition(" ")
+    lists = {key: _theirs(setting, key) for key in THEIRS.get(kind, ())}
+    left = {key: [entry for entry in entries if _shown(kind, entry) != name] for key, entries in lists.items()}
+    changed = {key: entries for key, entries in left.items() if entries != lists[key]}
+    if not changed:
+        return {"ok": False, "error": tr("Il n'est plus dans ta liste.", "It is no longer in your list.", "Ya no está en tu lista.", "Es steht nicht mehr in deiner Liste.")}
+    return _with_rails(setting, save, changed)
+
+
+# What the app sends for a choice, the same on the brain's line and on the input of `hermes talaria choose --stdin`.
+CHOICE = ("voice", "provider", "model", "effort", "journal", "color", "heard", "protect", "app", "unprotect")
+
+
+def choice(message: dict[str, Any]) -> dict[str, Any]:
+    return {**{key: str(message.get(key) or "") for key in CHOICE}, **({"rules": str(message["rules"] or "")} if "rules" in message else {})}
 
 
 def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands: str = "app",
@@ -320,7 +427,17 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     running = ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
     was_open = run(running) == 0
     if was_open:
-        run(["/usr/bin/osascript", "-e", 'tell application id "app.talaria.live" to quit'])
+        told = False
+        while ((link.ask({"cmd": "state"}) or {}).get("state") or {}).get("phase", "idle") != "idle":   # never in the middle of a session
+            if not told:
+                out(tr("Talaria est en train de servir : la nouvelle version s'ouvrira dès que tu l'auras fermée.",
+                       "Talaria is in use: the new version opens as soon as you close it.",
+                       "Talaria se está usando: la nueva versión se abrirá en cuanto la cierres.",
+                       "Talaria wird gerade benutzt: Die neue Version öffnet sich, sobald du sie schließt."))
+                told = True
+            pause(1.0)
+        if not (link.ask({"cmd": "quit"}) or {}).get("ok"):   # an app from before 0.18: macOS may ask whether Hermes may close it
+            run(["/usr/bin/osascript", "-e", 'tell application id "app.talaria.live" to quit'])
         for _ in range(60):  # closing its session and its brain can take more than 10 s
             if run(running) != 0:
                 break
@@ -367,15 +484,14 @@ def install_companion(*, open_after: bool = True, out: Callable[[str], None] = p
         out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version."))
         return 0
     out(tr("Talaria Live est installée dans ", "Talaria Live is installed in ") + str(done.get("home"))
-        + tr(". Raccourci : Ctrl+Espace.", ". Shortcut: Ctrl+Space."))
+        + ("." if done.get("hotkey") else tr(". Raccourci : Ctrl+Espace.", ". Shortcut: Ctrl+Space.")))   # the keys they chose are on the page
     return 0
 
 
 def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optional[Callable[..., Any]],
                out: Callable[[str], None] = print) -> int:
     """`hermes talaria screen`: the driver's view of the screen, for a check on Windows or Linux."""
-    from .driver import Driver  # noqa: PLC0415
-    from .safety import Policy  # noqa: PLC0415
+    from .driver import Driver, their_policy  # noqa: PLC0415
 
     if dispatch is None:
         out(json.dumps({"ok": False, "error": tr("Hermes ne donne pas accès à ses outils ici.", "Hermes gives no access to its tools here.")}))
@@ -388,7 +504,7 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
     from .driver import answer_desktop_approvals  # noqa: PLC0415
 
     answer_desktop_approvals()
-    driver = Driver(lambda a: dispatch("computer_use", a), Policy.from_settings(setting), approvals=approvals_mode())
+    driver = Driver(lambda a: dispatch("computer_use", a), their_policy(setting), approvals=approvals_mode())
     started = time.monotonic()
     first = driver.look()
     report: dict[str, Any] = {"ok": bool(first.get("elements") or first.get("image")), "app": driver.screen.app,
@@ -417,6 +533,15 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
     if command == "token":
         out(json.dumps(token_payload(setting, resume=getattr(args, "resume", "") or "",
                                      hands=getattr(args, "hands", "app") or "app")))
+        return 0
+    if command == "choose" and getattr(args, "stdin", False):
+        source = stdin or sys.stdin
+        try:   # bytes: Windows would read the person's accents in its own code page
+            asked = json.loads(source.buffer.read().decode("utf-8") if hasattr(source, "buffer") else source.read())
+            done = choose(setting, save, **choice(asked))
+        except Exception as exc:  # noqa: BLE001 - the app reads one JSON line, whatever happens
+            done = {"ok": False, "error": live_rtc._scrub(exc)}
+        out(json.dumps(done))
         return 0
     if command == "choose":
         out(json.dumps(choose(setting, save, voice=args.voice, provider=args.provider, model=args.model,

@@ -182,8 +182,11 @@ def autostart(platform: str = sys.platform, *, enable: bool = True,
 
 def _quit(ask: Callable[[dict[str, Any]], Any], sleep: Callable[[float], None]) -> tuple[bool, bool]:
     """(was running, is closed now). Left open, the app keeps the old version and its brain until the session ends."""
-    if ask({"cmd": "state"}) is None:
+    if (now := ask({"cmd": "state"})) is None:
         return False, True
+    while now and (now.get("state") or {}).get("phase", "idle") != "idle":   # never in the middle of a session
+        sleep(1.0)
+        now = ask({"cmd": "state"})
     ask({"cmd": "quit"})
     for _ in range(40):
         sleep(0.25)
@@ -261,7 +264,8 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
         autostart(platform, run=run)
     if start or was_open:
         launch(platform, popen=popen)
-    return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base), "restarted": was_open}
+    return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base), "restarted": was_open,
+            "hotkey": str(current.get("hotkey") or "")}
 
 
 def remove(platform: str = sys.platform, run: Callable[..., Any] = subprocess.run) -> None:

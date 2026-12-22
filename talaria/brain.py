@@ -83,7 +83,7 @@ EFFORTS = {"": "", "none": "none", "minimal": "minimal", "low": "low", "medium":
            "fast": "minimal", "balanced": "low", "thorough": "medium"}   # the last three: Talaria's first words
 DEFAULT_EFFORT = "low"   # benchmark of 2026-12-20 on gpt-6-luna: minimal loops on the calendar (33-44 s), low 11 s, medium 16 s
 
-BRAIN_RULES = """Who you are, if the user asks: you are Talaria, a Hermes plugin that gives their Hermes agent hands on the computer, driven by voice. They press Control + Space in any app (or call it from a Hermes conversation), a small capsule with a winged sphere appears, and you look at the screen, click, type and say what you did. The thinking is Hermes's own: its model, its memory, its approvals (its safety mode decides what needs a yes). Every session is kept in their Hermes history. Its colour and voice are chosen on the Talaria page in Hermes. It runs on macOS, Windows and Linux. Answer such questions from this, plainly, without saying you do not know the plugin.
+BRAIN_RULES = """Who you are, if the user asks: you are Talaria, a Hermes plugin that gives their Hermes agent hands on the computer, driven by voice. They press its shortcut (Control + Space, unless they chose others) in any app (or call it from a Hermes conversation), a small capsule with a winged sphere appears, and you look at the screen, click, type and say what you did. The thinking is Hermes's own: its model, its memory, its approvals (its safety mode decides what needs a yes). Every session is kept in their Hermes history. Its colour and voice are chosen on the Talaria page in Hermes. It runs on macOS, Windows and Linux. Answer such questions from this, plainly, without saying you do not know the plugin.
 
 You are the backend of a live voice session on the user's Mac. The voice model hands you the \
 user's request; you act with the tools and finally answer in one short sentence that the voice says aloud (in \
@@ -204,7 +204,7 @@ def for_platform(text: str, platform: str = sys.platform) -> str:
 
 
 def instructions(extra: str = "", platform: str = sys.platform) -> str:
-    return for_platform(BRAIN_RULES + live.brain_instruction(extra), platform)
+    return live.manner(extra) + for_platform(BRAIN_RULES + live.brain_instruction(), platform)
 
 
 _ROUND = str.maketrans("[]", "()")
@@ -966,10 +966,9 @@ class Brain:
         self.complete = complete
         self.provider = provider    # whose limit it is when the model says there is nothing left
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
-        about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
-        self.rules = instructions(extra_instructions) + about
-        self.system = {"role": "system", "content": self.rules.replace(SOUND_RULE, "")}
+        self.about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
         self.set_sound: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None
+        self.speak(extra_instructions)
         self.sound_only: Callable[[], None] = lambda: None   # told when a request ends on it alone
         self.run_tool = run_tool
         self.local = {t["function"]["name"] for t in hermes_tools or []} if run_tool else set()
@@ -998,6 +997,11 @@ class Brain:
         self.served = 0                             # how much of `said`, from its start, has had what it asked to remember
         self.known = ""                             # what the user's own notes say (profile_memory)
         self.marks = False                          # the hands of this request know what a mark is
+
+    def speak(self, manner: str) -> None:
+        """How the user wants to be spoken to, from the next request on."""
+        self.manner, self.rules = manner, instructions(manner) + self.about
+        self.system = {"role": "system", "content": self.rules if self.set_sound else self.rules.replace(SOUND_RULE, "")}
 
     def offer_sound(self, run: Callable[[dict[str, Any]], dict[str, Any]], alone: Callable[[], None]) -> None:
         """`set_sound`, from now on: once it is known that it works here and that the app can be told a thing without saying it."""
@@ -2189,6 +2193,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         brain.answers.put(message)
 
     from . import commands  # noqa: PLC0415 - commands imports this module
+    from .driver import their_policy  # noqa: PLC0415
 
     model = str(setting("brain_model", DEFAULT_MODEL) or DEFAULT_MODEL)
     provider = str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
@@ -2216,12 +2221,11 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         return 1
     if drive and driver is None and dispatch:
         from .driver import Driver, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
-        from .safety import Policy  # noqa: PLC0415
 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
             return 1
-        driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
+        driver = Driver(lambda args: dispatch("computer_use", args), their_policy(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
         if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
             driver.new_session()
@@ -2323,9 +2327,11 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
 
     def choose_here(message: dict[str, Any]) -> None:
-        fields = {k: str(message.get(k) or "") for k in ("voice", "provider", "model", "effort", "journal", "color")}
+        fields = commands.choice(message)
         try:
             result = commands.choose(setting, save, **fields)
+            if driver is not None and "guard" in result:   # a protection just added counts at once, in the middle of a task too
+                driver.policy = their_policy(setting)
         except Exception as exc:  # noqa: BLE001 - reported to the app, which falls back on `hermes talaria choose`
             result = {"ok": False, "error": live_rtc._scrub(exc)}
         if result.get("ok") and (fields["model"] or fields["effort"]) and complete is None:
@@ -2407,13 +2413,15 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if swap.get("complete") is not None:
             brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
             brain.stream = getattr(brain.complete, "stream", None)
+        if (manner := str(setting("live_instructions", "") or "")) != brain.manner:
+            brain.speak(manner)
         # Hermes's approvals can be turned back on while this process lives (days, on Windows and Linux).
         if (mode := commands.approvals_mode()) != approvals:
             approvals = mode
             send({"type": "approvals", "mode": mode})
         if driver is not None:
             driver.approvals = mode
-            driver.policy = safety.Policy.from_settings(setting)   # the user's lists of now
+            driver.policy = their_policy(setting)   # the user's lists of now
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:
                     driver.new_session()

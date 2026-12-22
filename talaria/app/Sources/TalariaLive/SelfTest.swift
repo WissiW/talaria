@@ -205,6 +205,12 @@ enum SelfTest {
                   && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
                   && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
               "paypal.com, FR76… merci, 4111.1111…")
+        let refused = { (field: String, text: String) -> Bool in
+            if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
+        check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",
+              refused("Payment card number", "4111 1111 1111 1111") && refused("IBAN du virement", "FR7630006000011234567890189")
+                  && refused("Paiement", "https://www.paypal.com/") && !refused("Paiement", "24 euros"),
+              "Payment card number, IBAN du virement, Paiement")
         check("Garde-fous : un clic « dans » Envoyer est confirmé",
               { if case .confirm = guardian.check(tool: "type_text", args: ["label": "Envoyer", "text": "x"], at: nil) { return true }; return false }()
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),

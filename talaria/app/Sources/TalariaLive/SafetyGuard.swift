@@ -467,16 +467,17 @@ final class SafetyGuard {
             if let word = confirmWord(in: label) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
-            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
+            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed.
             let field = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
-            if declared == nil, let word = confirmWord(in: field) {
-                return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
-            }
+            // What is never typed is refused first, whatever the field is called (« Payment card number »).
             if let secret = SafetyGuard.paymentSecret(in: text) {
                 return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
             }
             if let domain = blockedDomain(in: text) {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
+            }
+            if declared == nil, let word = confirmWord(in: field) {
+                return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
             }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
             if (args["submit"] as? Bool) == true && frontIsMessaging { return .confirm(L("J'envoie le message")) }

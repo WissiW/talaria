@@ -1089,19 +1089,21 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             text = str(exc).lower()
-            if status == 400 and "cache" in text and state["cache"] and kwargs.get("messages") is not plain:
-                state["cache"] = False  # this route refuses the marker: never send it again
+            # Hermes's Claude subscription client checks the request itself and raises a ValueError before sending it.
+            refused = status == 400 or status is None and isinstance(exc, ValueError)
+            if refused and ("cache" in text or "system content" in text) and state["cache"] and kwargs.get("messages") is not plain:
+                state["cache"] = False  # this route refuses the marker, or a text in parts: never send it again
                 kwargs["messages"] = plain
                 return create(made, name, **kwargs)
-            if status == 400 and "tool_choice" in text.replace(" ", "_") and kwargs.get("tool_choice") != "auto":
+            if refused and "tool_choice" in text.replace(" ", "_") and kwargs.get("tool_choice") != "auto":
                 state["require"] = False  # this route refuses a required tool (Claude while it thinks): never again
                 kwargs["tool_choice"] = "auto"
                 return create(made, name, **kwargs)
-            if status == 400 and "parallel" in text and state["parallel"]:
+            if refused and "parallel" in text and state["parallel"]:
                 state["parallel"] = False  # this provider refuses it: never send it again
                 kwargs.pop("parallel_tool_calls", None)
                 return create(made, name, **kwargs)
-            if status == 400 and state["effort"] and "reason" in text:
+            if refused and state["effort"] and "reason" in text:
                 state["effort"] = ""  # this model takes no reasoning effort: never send it again
                 return made.chat.completions.create(model=name, **kwargs)
             raise

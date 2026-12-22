@@ -51,3 +51,24 @@ def test_a_refusal_drops_the_marker_for_good():
     complete = brain.hermes_complete("claude-x", resolve=lambda *a, **k: (made, "claude-x"))
     complete(messages(), []); complete(messages(), [])
     assert [isinstance(c["messages"][0]["content"], list) for c in calls] == [True, False, False]
+
+
+def test_hermes_own_claude_subscription_client_refuses_before_sending_and_is_asked_again_its_way():
+    """It takes the system text as one string and no required tool, and says so with a plain ValueError: no HTTP status."""
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        if not isinstance(kw["messages"][0]["content"], str):
+            raise ValueError("System content must be text")
+        if kw.get("tool_choice", "auto") != "auto":
+            raise ValueError("Only n=1 and tool_choice=auto are supported")
+        return NS(choices=[NS(message=NS(content="ok", tool_calls=[]))])
+    made = NS(chat=NS(completions=NS(create=create)), models=NS(list=lambda: None))
+    complete = brain.hermes_complete("claude-x", resolve=lambda *a, **k: (made, "claude-x"))
+    tools = [{"type": "function", "function": {"name": "act", "parameters": {}}}]
+    assert complete(messages(" x"), tools, "required").content == "ok"
+    assert calls[-1]["messages"] == messages(" x")
+    first = len(calls)
+    assert complete(messages(), tools, "required").content == "ok"
+    assert len(calls) == first + 1, "learned once: the next request goes straight through"

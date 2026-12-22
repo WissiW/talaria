@@ -62,6 +62,15 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Talaria knows what your Hermes agent answered: "open it" works on your next request.
 - When a page, a list of controls or an answer is too long to be read whole, the model now knows that something is missing.
 - In a Hermes conversation, live mode uses what you have connected first, then hands Talaria the whole errand.
+- Opening an app or a site, or typing a text, when that is all you asked: Talaria says it is done as soon as it has
+  checked it, without going back to the model first.
+- "No" or "that's not it" no longer undoes things on its own: Talaria says what it changed and asks whether to put it
+  back. "Undo" or "put it back" still does it at once.
+- Talaria no longer says a text is written when there was no text to write.
+- When the connection drops in the middle of an answer, Talaria no longer takes the first step for the whole request: it
+  looks at the screen and goes on.
+- Windows and Linux: Talaria watches for the window it opens instead of waiting a fixed time. When it sees that none came
+  to the front, it looks at the screen before saying anything.
 
 **A page cannot give orders**
 

@@ -4,6 +4,7 @@
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const { L } = require('./words')
 
 function lastJSON (output) {
   const lines = String(output || '').split('\n').reverse()
@@ -56,13 +57,16 @@ class Brain {
   start () {
     if (this.child) return
     this.stopping = false
+    // Told once start() is over: whoever asked for the brain is then ready to hear it.
+    const refused = reason => setImmediate(() => this.onExit(reason))
     let child
     try {
       const [file, ...args] = Array.isArray(this.hermes) ? this.hermes : [this.hermes, 'talaria', 'brain', '--drive']
+      if (path.isAbsolute(file) && !fs.existsSync(file)) { refused(L('noHermes')); return }  // a .cmd runs in a shell: no ENOENT
       const env = Array.isArray(this.hermes) ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env
       child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env, ...hidden(file) })
     } catch (e) {
-      this.onExit(String(e.message || e))
+      refused(L('brainError', String(e.message || e)))
       return
     }
     this.child = child
@@ -84,10 +88,14 @@ class Brain {
       if (this.child !== child) return
       this.child = null
       this.buffer = ''
-      if (!this.stopping) this.onExit(reason || errors.trim().split('\n').pop() || 'arrêt')
+      if (this.stopping) return
+      if (errors.trim()) this.log('brain stderr: ' + errors.trim())
+      this.onExit(reason)
     }
-    child.on('error', e => gone(String(e.message || e)))
-    child.on('exit', code => gone(code ? `code ${code}` : ''))
+    const ended = code => gone(L('brainError', errors.trim().split('\n').pop().slice(0, 200) || (code ? `code ${code}` : L('stopped'))))
+    child.on('error', e => gone(e.code === 'ENOENT' ? L('noHermes') : L('brainError', String(e.message || e))))
+    child.on('close', ended)  // its last words are read by then
+    child.on('exit', code => setTimeout(ended, 500, code))  // unless something it started still holds its output
   }
 
   send (message) {

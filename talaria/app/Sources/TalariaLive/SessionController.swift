@@ -74,6 +74,14 @@ final class SessionController {
     private var lines = Lines()
     private var openedHere = false   // Talaria opened an app in this request: a paste they spoke of may have been for elsewhere
     private var begun = ""
+    private var errandRuns = false   // the request under way comes from Hermes
+    private var touchedAt = Date.distantPast   // the last time somebody was at this Mac, as far as is known; not Talaria's own gestures
+    private static let absent: TimeInterval = 120
+    /// Seconds since anything reached the Mac, Talaria's own gestures too; nil when it cannot be told.
+    var idle: () -> TimeInterval? = {
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return seconds.isFinite && seconds >= 0 ? seconds : nil
+    }
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -1276,9 +1284,9 @@ final class SessionController {
     /// One gesture of a plan, by those hands.
     func testRun(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
     /// A new request; `kept`: what waits in a terminal is still there.
-    func testRequest(kept: Bool = false) {
-        if !kept { lines = Lines() }
-        begin(UUID().uuidString)
+    func testRequest(errand: Bool = false, kept: Bool = false) {
+        if !kept { (lines, touchedAt) = (Lines(), .distantPast) }
+        begin(UUID().uuidString, errand: errand)
     }
     /// What is shown before a step (a question or not), answered at once.
     var testShown: ((_ asks: Bool, _ text: String) -> Bool)?
@@ -1662,16 +1670,35 @@ final class SessionController {
     }
 
     /// A request begins (actions queue).
-    private func begin(_ id: String) {
+    private func begin(_ id: String, errand: Bool = false) {
         guard id != begun else { return }   // the brain goes on with one the Mac began
         begun = id
+        errandRuns = errand
         openedHere = false
         lines.begin()
+        look()
+    }
+
+    /// When somebody last touched the Mac.
+    private func look() {
+        touchedAt = max(touchedAt, monitor.lastUserInput)
+        if let idle = idle() {
+            let at = Date().addingTimeInterval(-idle)
+            if abs(at.timeIntervalSince(actuator.postedAt)) > 1 { touchedAt = max(touchedAt, at) }
+        }
+    }
+
+    /// An errand, and nobody at the Mac for two minutes: silence is not an agreement.
+    private var alone: Bool {
+        guard errandRuns else { return false }
+        look()
+        return Date().timeIntervalSince(touchedAt) >= Self.absent
     }
 
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
-        begin(id)
+        talk.lock(); let errand = errands[id] != nil; talk.unlock()
+        begin(id, errand: errand)
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
             working(id)
@@ -2320,7 +2347,7 @@ final class SessionController {
         guard ["click", "type_text", "press_keys", "drag", "open_url"].contains(name) else { return out }
         let mark = Mark(args), free = approvals == "off", here = safety.here, app = here.app
         if name == "open_url" {
-            out.verdict = Judge.site(mark, inFront: here.url, free: free)
+            out.verdict = Judge.site(mark, inFront: here.url, alone: alone, free: free)
             return out
         }
         let called = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2338,7 +2365,7 @@ final class SessionController {
             // In the browser's own bar, or where nothing tells what field it is.
             let roles = point.map { Inspector.names(at: $0).roles } ?? focus?.roles ?? [], called = field?.name ?? ""
             if roles.contains("AXWindow") ? !roles.contains("AXWebArea") : called.isEmpty || Judge.looksFor(called) {
-                out.verdict = out.verdict.over(Judge.site(mark, inFront: here.url, free: free))
+                out.verdict = out.verdict.over(Judge.site(mark, inFront: here.url, alone: alone, free: free))
             }
         }
         guard place != .none else { return out }
@@ -2348,12 +2375,12 @@ final class SessionController {
         let declared = ["", "none"].contains(word) ? [] : [Judge.Piece("", Consent.declared(word).isEmpty ? .shown : .danger)]
         func judge(_ line: [Judge.Piece]) {
             guard !lines.isAgreed(app, line) else { return }
-            out.verdict = Judge.line(line, in: place, ran: lines.ran, free: free, programAsks: { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }).over(out.verdict)
+            out.verdict = Judge.line(line, in: place, ran: lines.ran, alone: alone, free: free, programAsks: { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }).over(out.verdict)
         }
         func paste() {
             actuator.settleClipboard(stopped: stopped)
             let text = actuator.board.string(forType: .string) ?? "", line = Lines.text(lines[app]) + text
-            let (verdict, after) = Judge.paste(text, on: lines[app], in: place, code: Judge.isCode(app), asked: mark.asked, opened: openedHere, ran: lines.ran, free: free)
+            let (verdict, after) = Judge.paste(text, on: lines[app], in: place, code: Judge.isCode(app), asked: mark.asked, opened: openedHere, ran: lines.ran, alone: alone, free: free)
             (out.verdict, out.copied) = (verdict, text)
             out.goes = { self.lines.put(app, after, agreed: verdict.shows ? line : nil) }
         }
@@ -2391,6 +2418,14 @@ final class SessionController {
             if place == .terminal { out.goes = { self.lines.press("drag", in: app, place) } }
         }
         return out
+    }
+
+    /// A send that nobody is there to see, as a question.
+    private func asks(_ name: String, _ args: [String: Any], _ called: String) -> String {
+        let text = (args["text"] as? String) ?? ""
+        if name == "type_text", !text.isEmpty { return L("J'envoie « %@ » ?", Consent.short(text)) }
+        if name == "click" { return L("Je clique sur « %@ » ?", called.isEmpty ? "?" : Consent.short(called)) }
+        return L("J'appuie sur %@ pour envoyer ?", Activity.keys(name == "press_keys" ? SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") : "return"))
     }
 
     private func perform(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
@@ -2569,7 +2604,12 @@ final class SessionController {
                                  front: { before = before ?? front(); return before! }, page: elements.known)
         switch rails { case .confirm, .ask: sends = true; default: break }
         if case .ask = own.verdict { before = before ?? front() }   // what they say yes to
-        switch own.verdict.over(rails) {
+        var verdict = own.verdict.over(rails)
+        if sends, case .confirm = verdict, alone {   // nobody would see those seconds go by
+            before = before ?? front()
+            verdict = .ask(asks(name, args, target?.label ?? snapped?.label ?? label), control: "")
+        }
+        switch verdict {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]

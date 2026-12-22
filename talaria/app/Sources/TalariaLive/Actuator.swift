@@ -20,9 +20,12 @@ final class Actuator {
 
     func position() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
+    private(set) var postedAt = Date.distantPast   // the last gesture sent: it counts as a touch for macOS, not for us
+
     private func post(_ event: CGEvent?) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+        postedAt = Date()
         if let testPost { testPost(event); return }
         event.post(tap: .cghidEventTap)
     }

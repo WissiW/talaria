@@ -2321,6 +2321,7 @@ enum SelfTest {
             session.locked = { false }
             session.testSpoken = { _, _ in }
             session.testGemini(sent: nil)
+            session.idle = { 0 }
             Inspector.testField = { [field] in field.text() }
             field.reset(late: 0, taken: nil)
             session.testHands(field.board) { [weak self] event in
@@ -2359,10 +2360,10 @@ enum SelfTest {
         /// The steps of a new request, up to the first that fails: what was shown of them, what was sent by a Return, clicked or opened, and
         /// what came of the last. `kept`: the lines of the ones before are still there.
         @discardableResult
-        func ask(_ steps: [(name: String, args: [String: Any])], kept: Bool = false) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
+        func ask(_ steps: [(name: String, args: [String: Any])], kept: Bool = false, errand: Bool = false) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
             lock.lock(); (shown, clicks, opened) = ([], 0, []); lock.unlock()
             field.reset(late: 0, taken: nil)
-            session.testRequest(kept: kept)
+            session.testRequest(errand: errand, kept: kept)
             var out: [String: Any] = [:]
             for step in steps {
                 out = session.testRun(step.name, step.args.merging(["_mouse": true]) { $1 })
@@ -2499,6 +2500,20 @@ enum SelfTest {
             ("refusé", "\(refused.out["ended"] != nil)", "true"), ("arrêté", "\(stopped.out["cancelled"] as? Bool == true)", "true"), ("lu, sans validations", "\(trap.out["ended"] != nil) \(trap.shown)", "true "),
             ("sans validations", "\(free.out["ok"] as? Bool == true) \(free.shown)", "true "), ("demandé, sans validations", "\(read.out["ok"] as? Bool == true)", "true"),
             ("son nom dans la capsule", Activity.describe("ask_agent", ["task": order]), L("Je confie ça à ton agent"))])
+
+        // 7. Nobody there: an errand from Hermes, and two minutes without a touch.
+        room.front(["Slack"], chat: true, [("AXButton", "Envoyer")])
+        func errand(_ idle: TimeInterval?, _ step: Step, errand: Bool = true) -> String { room.session.idle = { idle }; return room.ask([step], errand: errand).shown }
+        let sends = L("J'envoie le message"), send: Step = ("click", ["label": "Envoyer"])
+        _ = errand(900, press("a"))   // from now on, the last touch is Talaria's own
+        let own = errand(0, press("return"))
+        all("Sans personne depuis deux minutes, un envoi confié par Hermes attend un oui", [
+            ("une touche", errand(900, press("return")), "? " + L("J'appuie sur %@ pour envoyer ?", "↩")), ("un texte", errand(900, type("Bonjour Paul")), "? " + L("J'envoie « %@ » ?", "Bonjour Paul")),
+            ("un bouton", errand(900, send), "? " + L("Je clique sur « %@ » ?", "Envoyer")), ("illisible", errand(nil, press("return")), "? " + L("J'appuie sur %@ pour envoyer ?", "↩")),
+            ("les gestes de Talaria ne sont pas une présence", own, "? " + L("J'appuie sur %@ pour envoyer ?", "↩")), ("ta demande", errand(900, press("return"), errand: false), sends)])
+        usleep(1_200_000)
+        check("Quelqu'un a touché le Mac : l'envoi compte trois secondes", errand(0, press("return")) == sends, "")
+        room.session.idle = { 0 }
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {

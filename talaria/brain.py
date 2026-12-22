@@ -888,6 +888,7 @@ class Brain:
         self.notes: list[str] = []
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
         self.cancelled: set[str] = set()            # requests the app withdrew (shared with `serve`)
+        self.answers: "queue.SimpleQueue[dict[str, Any]]" = queue.SimpleQueue()   # of their agent, as they are told to them (the same)
         # For safety.mark: the user's own words in this request; all that was read on the screen and on pages; the same
         # without their own terminal and code editor; what Talaria typed itself: all of it, since the last Return, in this field.
         self.said = self.seen = self.asks = ""
@@ -1379,15 +1380,19 @@ class Brain:
         self.said, self.served = str(request)[:300], 0
         self._remember(_cut(str(request), 300), _cut(str(outcome), 300))
 
-    def agent_said(self, message: dict[str, Any]) -> None:
-        """What their agent answered, told to the user meanwhile, so that « ouvre-le » has a meaning. It read pages and mail: this
-        is seen, never said by the user, and a yes after it answers nothing Talaria asked."""
-        answer = str(message.get("text") or "") + (_missing(message["missing"]) if message.get("missing") else "")
-        self._see(answer)
-        self._remember(_outside("ask_agent", "The user's agent has answered, and they were told", f"Asked: {message.get('task')}\nAnswer: {answer}"), "")
-        self.last = ("", "")
+    def agent_said(self) -> None:
+        """What their agent answered, told to the user as it came, so that « ouvre-le » has a meaning. It read pages and mail: this
+        is seen, never said by the user, and a yes after it answers nothing Talaria asked before."""
+        while not self.answers.empty():
+            message = self.answers.get()
+            answer = str(message.get("text") or "") + (_missing(message["missing"]) if message.get("missing") else "")
+            self._see(answer)
+            self._file(_outside("ask_agent", "The user's agent has answered, and they were told", f"Asked: {message.get('task')}\nAnswer: {answer}"), "")
+            self.last = ("", "")
 
     def _remember(self, request: str, outcome: str) -> None:
+        """The end of a request. What the agent answered meanwhile was heard before it: a yes is for the last question."""
+        self.agent_said()
         self.last = (self.said, outcome.split("\n")[0])   # a question's choices are written under it
         self.served, self.saved = len(self.said) if self.saved else self.served, False
         self._file(request, outcome)
@@ -1810,11 +1815,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
             stdout.flush()
 
-    answers: "queue.SimpleQueue[dict[str, Any]]" = queue.SimpleQueue()   # of their agent, for the brain once a request is over
-
     def announce(message: dict[str, Any]) -> None:
-        answers.put(message)
         send(message)
+        brain.answers.put(message)
 
     from . import commands  # noqa: PLC0415 - commands imports this module
 
@@ -2014,8 +2017,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         task = tasks.get()
         if task is None:
             return 0
-        while not answers.empty():
-            brain.agent_said(answers.get())
+        brain.agent_said()
         if task.get("type") == "remember":
             brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""))
             continue

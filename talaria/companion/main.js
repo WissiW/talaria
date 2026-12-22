@@ -187,6 +187,7 @@ function start () {
   ipcMain.on('ui:cancel', () => session.cancelCurrent())
   ipcMain.on('ui:choice', (event, number) => { log(`CHOIX cliqué : ${Number(number)}`); session.takeChoice(Number(number)) })
   ipcMain.on('ui:keyboard', (event, on) => {
+    session.typing = Boolean(on)
     capsule.setFocusable(Boolean(on))
     if (on) capsule.focus()
   })

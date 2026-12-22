@@ -96,6 +96,7 @@ function renderChoices (choices) {
 function render () {
   document.body.toggleAttribute('data-shown', state.phase && state.phase !== 'idle' || state.mode === 'error')
   pill.dataset.mode = state.mode
+  if (typing && state.phase === 'idle') setTyping(false)  // the field closes with its session
   placeField()
   pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
   const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : 'session']

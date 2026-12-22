@@ -675,7 +675,7 @@ function capsulePage () {
   const sent = []
   const document = { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() }
   require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'capsule.js'), 'utf8'), {
-    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send (...message) { sent.push(message) } }, TalariaOrb: { animate () {} } },
+    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send (...message) { sent.push(message) } }, TalariaOrb: { animate: () => () => sent.push(['sphere']) } },
     document, navigator: { language: 'fr' }, setTimeout: fn => fn()
   })
   document.getElementById('input').hidden = true  // as in capsule.html
@@ -1032,6 +1032,90 @@ test('no microphone, no route, a call that drops: in writing too, told once', ()
     r.session.stop()
     assert.equal(r.session.mic, true)
   }
+})
+
+const pass = (r, seconds, each = () => {}) => { for (; seconds > 0; seconds--) { each(); r.tick(1000) } }
+
+test('a forgotten session ends by itself two minutes after Talaria\'s last word or act, as when you close it', () => {
+  const r = rig(); live(r)
+  pass(r, 100)
+  const task = working(r, 'Ouvre Notes')
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Notes est ouvert.' })
+  r.session.onVoiceText('Notes est ouvert.')
+  pass(r, 118)
+  assert.equal(r.session.phase, 'live')
+  pass(r, 8)
+  assert.equal(r.session.phase, 'idle')
+  assert.equal(r.session.snapshot().mode, 'idle', 'no error left on screen')
+  assert.equal(r.ui.shown, false)
+  assert.deepEqual(r.journals, [r.saved.at(-1).id], 'kept as usual')
+
+  r.session.start()  // the next one has its own two minutes
+  r.session.onVoiceReady()
+  pass(r, 115)
+  assert.equal(r.session.phase, 'live')
+})
+
+test('words heard hold a forgotten session until a pause, five minutes in all at most', () => {
+  const talk = r => r.session.onUserText('mot ')
+  const pause = rig(); live(pause)
+  pass(pause, 200, () => talk(pause))
+  assert.equal(pause.session.phase, 'live', 'nobody is cut off in the middle of a sentence')
+  pass(pause, 12)
+  assert.equal(pause.session.phase, 'idle')
+
+  const television = rig(); live(television)
+  pass(television, 290, () => talk(television))
+  assert.equal(television.session.phase, 'live')
+  pass(television, 20, () => talk(television))
+  assert.equal(television.session.phase, 'idle')
+})
+
+test('a session where something is under way or waited for is never a forgotten one', () => {
+  const held = {
+    'a request': r => working(r, 'Cherche un train'),
+    'an errand': r => r.session.errand('Cherche un train'),
+    'a question': r => { const { id } = working(r, 'Écris à Paul'); r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' }); r.session.onVoiceText('Quel Paul ?') },
+    choices: r => { const { id } = working(r, 'Écris à Paul'); r.session.onBrain({ type: 'done', id, text: 'Lequel ?', choices: [{ title: 'Paul A.' }, { title: 'Paul B.' }] }); r.session.onVoiceText('Je te laisse choisir.') },
+    'the field open': r => { r.session.typing = true },
+    writing: r => r.session.voiceFailed('Pas de voix ici.')
+  }
+  for (const [what, open] of Object.entries(held)) {
+    const r = rig(); live(r)
+    open(r)
+    pass(r, 900)
+    assert.equal(r.session.phase, 'live', what)
+  }
+})
+
+test('the Hermes agent works in the background: the session stays for its answer, 15 minutes at most', () => {
+  const handed = r => {
+    const { id } = working(r, 'Demande le rapport')
+    r.session.onBrain({ type: 'tool', id, name: 'ask_agent', about: '', chars: 80 })
+    r.session.onBrain({ type: 'done', id, text: 'Ton agent s’en occupe.' })
+  }
+  const r = rig(); live(r)
+  handed(r)
+  pass(r, 800)
+  assert.equal(r.session.phase, 'live')
+  r.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  pass(r, 115)
+  assert.equal(r.session.phase, 'live')
+  pass(r, 15)
+  assert.equal(r.session.phase, 'idle')
+
+  const lost = rig(); live(lost)  // an answer that never comes
+  handed(lost)
+  pass(lost, 1100)
+  assert.equal(lost.session.phase, 'idle')
+
+  const away = rig(); live(away)  // closed meanwhile: the answer is not told, and the next session is a usual one
+  handed(away)
+  away.session.stop()
+  away.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  live(away)
+  pass(away, 130)
+  assert.equal(away.session.phase, 'idle')
 })
 
 test('the voice out of quota: in writing when the model is elsewhere, else the session ends and says so', () => {

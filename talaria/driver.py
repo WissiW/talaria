@@ -28,7 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, dialog_asks, names_a_thing, on_web, yes_for
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_editor, is_terminal,
+                     names_a_thing, on_web, risky, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -39,14 +40,16 @@ COUNTDOWN = 3.0           # seconds before a send or a publication runs (approva
 ASK = 60.0                # seconds a payment or a deletion waits for a yes; none said, it is not done
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
+SHOWN_COMMAND = 80        # characters of a command
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
-# There ctrl+v is not a paste, or asks first; a line break only runs the command, which is what was asked.
-_TERMINAL_RE = re.compile(r"(?i)termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
-                          r"|gnome\.console|guake|yakuake|mintty|conemu|putty|powershell|pwsh|^(?:cmd|foot|tabby|hyper)(?:\.exe)?$")
 _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
 _CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
+_PASTE_KEYS = frozenset({"ctrl+v", "ctrl+shift+v", "shift+insert", "cmd+v"})
+_PASTE_RE = re.compile(r"^(?:coller|paste|pegar|einfugen)\b")   # a menu's item, once folded
+# The box that runs any command, however its keys are written: Win+R, Alt+F2. Not cmd+r, which is ctrl+r here.
+_RUN_BOX_RE = re.compile(r"(?i)^\W*(?:(?:[lr]?win(?:dows)?(?:\W?key)?|super|⊞)\W+r|(?:alt|option|opt)\W+f2)\W*$")
 # A search field's name, once folded: its start only, a channel can be called « recherche ».
 _SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche|search|busca|busqueda|such)")
 # How long what a gesture opens may take to show and hold still, and after how long with nothing moved nothing will: a
@@ -487,6 +490,20 @@ def _short(text: str) -> str:
     return text if len(text) <= SHOWN_NAME else text[:SHOWN_NAME - 1].rstrip() + "…"
 
 
+def _start(command: str, danger: str) -> str:
+    """The start of a command; when it is cut, what makes it dangerous too: that part hides behind a long one."""
+    shown, danger = _shown(command), _short(danger)
+    if len(shown) <= SHOWN_COMMAND:
+        return shown
+    head = shown[:SHOWN_COMMAND].rstrip()
+    return f"{head}…" if not danger or danger in head else f"{head[:SHOWN_COMMAND - SHOWN_NAME].rstrip()}… {danger}"
+
+
+def _mark(args: dict[str, Any]) -> dict[str, Any]:
+    """What the brain alone knows of this gesture (safety.mark)."""
+    return args.get("_mark") or {}
+
+
 # A clock, a percentage, a duration or a counter in brackets moves by itself.
 _MOVES_RE = re.compile(r"(?i)\(\d+\)|\d+\s?%|\b\d{1,2}\s?[:h]\s?\d{2}(?::\d{2})?\b|\b\d+\s?(?:s|sec|min|mn|h|hours?|heures?|horas?|std)\b")
 
@@ -551,6 +568,9 @@ class Driver:
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
         self._ax_fresh_at = 0.0
+        self._lines: dict[str, list[tuple[str, str]]] = {}   # per app that runs what is typed: the line under way, whose words
+        self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
+        self._ran: set[str] = set()  # the lines that went through: a terminal still shows them
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
@@ -872,6 +892,15 @@ class Driver:
             if _clipboard() == self._pasted[0]:   # else the user has copied something meanwhile
                 _copy(copied)
 
+    def _own_clipboard(self, cancelled: Callable[[], bool]) -> None:
+        """Talaria's own paste has just gone: a copy or a paste asked now is about what the user had copied."""
+        if self._copied is None:
+            return
+        self.sleep(max(0.0, self._pasted[1] + CLIP_HOLD - self.clock()))
+        self._give_back(self._pastes)
+        if cancelled():
+            raise Stopped()
+
     def _type_lines(self, text: str) -> Any:
         """Typed line by line with shift+return in between: a new line in a mail and in a web chat alike."""
         out: Any = {"ok": True}
@@ -1054,6 +1083,73 @@ class Driver:
             return _say("ask_pay_any"), dialog or name
         return _say("ask_keys" if keys else "ask_click", name=name or "?"), dialog
 
+    def _runs(self, control: Optional[Control] = None) -> str:
+        """What a line that ends does in the app that has the keyboard: "terminal", it runs; "editor", it may; else ""."""
+        app, title = self.screen.app, self.screen.title
+        if control is not None and kind(control.role) == "champ" and len(control.label) <= SHOWN_NAME and _SEARCH_FIELD_RE.search(fold(control.label)):
+            return ""
+        if is_terminal(app):   # whatever its title says: a program writes it
+            return "terminal"
+        return "editor" if is_editor(app) and not on_web(app, title) and not self.policy.in_chat(app, title) else ""
+
+    def _command(self, where: str, cancelled: Callable[[], bool], *, pasted: Optional[str] = None) -> None:
+        """Before the line under way runs, or something is pasted on it: nothing when the user said it; a few seconds when
+        the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for."""
+        parts = self._lines.get(self.screen.app, [])
+        line = "".join(text for text, _ in parts)
+        if line == self._agreed or not line.strip() and pasted is None:
+            return
+        whose = {who for _, who in parts}
+        read = where == "terminal" and "screen" in whose and line.strip() not in self._ran
+        danger = risky(line)
+        if self.approvals == "off":
+            if read or "paste" in whose:
+                raise Ended("unsaid_command" if read else "unsaid_paste")
+            return
+        if danger or read or "paste" in whose:
+            if pasted is None:
+                self._ask(_say("ask_run" if where == "terminal" else "ask_type", name=_start(line, danger)), "", cancelled)
+            elif pasted.strip():
+                count = len(pasted.strip().splitlines())
+                self._ask(_say("ask_paste", name=_start(pasted, risky(pasted)), lines=_say("lines", n=str(count)) if count > 1 else ""), "", cancelled)
+            else:
+                self._ask(_say("ask_paste_any"), "", cancelled)
+            self._find_again(self.screen, [], {}, cancelled)
+            self._asked = "yes"
+        elif pasted is not None:   # judged with the rest of the line, when it runs
+            return
+        elif where == "terminal" and whose != {"user"}:
+            self._count(_say("run", name=_start(line, "")), COUNTDOWN, cancelled)
+            self._asked = "count"
+        self._agreed = line
+
+    def _write(self, text: str, whose: str, where: str, cancelled: Callable[[], bool], *, ends: bool = False, paste: bool = False) -> None:
+        """What is about to be put on the line; judged first when that runs it, and taken back when it is not agreed to."""
+        parts = self._lines.setdefault(self.screen.app, [])
+        parts.append((text, whose))
+        try:
+            if ends or paste:
+                self._command(where, cancelled, pasted=text if paste else None)
+        except BaseException:
+            parts.pop()
+            raise
+
+    def _ended(self, text: str = "", ran: bool = True) -> None:
+        """The line ran, or was dropped; what was typed after its end begins the next one."""
+        parts = self._lines.pop(self.screen.app, [])
+        self._agreed = None
+        if ran:
+            self._ran.add("".join(part for part, _ in parts).strip())
+        if text:
+            self._lines[self.screen.app] = [(text, parts[-1][1])]
+
+    def _paste_there(self, args: dict[str, Any], cancelled: Callable[[], bool]) -> None:
+        """A paste, by its keys or its menu."""
+        self._own_clipboard(cancelled)
+        if (where := self._runs()):
+            whose = "user" if _mark(args).get("from") == "user" else "paste" if where == "terminal" else ""
+            self._write(_clipboard() or "", whose, where, cancelled, paste=where == "terminal")
+
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
         self._asked, self._about = "", _short(args.get("about") or "")
@@ -1076,6 +1172,8 @@ class Driver:
             if (refused := self._guard(cu, intent, (control.label if control else "") or called, cancelled, called)):
                 return refused
             control = self.screen.controls.get(cu["element"]) if control else None   # looked at again after a yes
+            if _PASTE_RE.search(fold(control.label if control else called)):
+                self._paste_there(args, cancelled)
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
@@ -1106,11 +1204,16 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
+            where = self._runs(control)
+            if where and submit and not text:
+                self._command(where, cancelled)
+            elif where and text:
+                self._write(text, _mark(args).get("from", ""), where, cancelled, ends=submit or "\n" in text or "\r" in text)
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             app, title = self.screen.app, self.screen.title
             lines = "\n" in text or "\r" in text
-            out = self._paste(text) if (args.get("paste") or lines) and not _TERMINAL_RE.search(app) else None
+            out = self._paste(text) if (args.get("paste") or lines) and not is_terminal(app) else None
             if out is None and lines and self.policy.in_chat(app, title):   # typed, on one line, that nothing sends
                 out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
             elif out is None and lines and on_web(app, title) and not _WEB_SHEET_RE.search(title):   # any site may be a chat
@@ -1126,21 +1229,30 @@ class Driver:
                 if not searches and (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
                     return refused
                 out = self.call(enter)
+            if where and (submit or lines):
+                self._ended("" if submit else re.split(r"[\r\n]", text)[-1])
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "press_keys":
             asked = str(args.get("keys") or "")
+            if self.platform != "darwin" and _RUN_BOX_RE.search(asked):
+                return {"ok": False, "refused": True, "error": "Talaria never opens the box that runs commands: use open_app to open an application."}
             cu = {"action": "key", "keys": keys_for(asked, self.platform)}
             # Judged as asked (the brain speaks Mac shortcuts) and as sent (Ctrl on Windows and Linux).
             if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
                     or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
-            if self._copied is not None and _CLIP_KEYS_RE.search(cu["keys"]):
-                # Talaria's own paste has just gone: these keys are about what the user had copied.
-                self.sleep(max(0.0, self._pasted[1] + CLIP_HOLD - self.clock()))
-                self._give_back(self._pastes)
-                if cancelled():
-                    raise Stopped()
+            where, ends = self._runs(), ends_line(cu["keys"])
+            if canon_keys(cu["keys"]) in _PASTE_KEYS:
+                self._paste_there(args, cancelled)
+            elif _CLIP_KEYS_RE.search(cu["keys"]):
+                self._own_clipboard(cancelled)
+            if where and ends:
+                self._command(where, cancelled)
+            elif where and len(cu["keys"]) == 1:
+                self._write(cu["keys"], "", where, cancelled)
             out = self.call(cu)
+            if where and (ends or cu["keys"] == "ctrl+c"):
+                self._ended(ran=ends)
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
         if name == "scroll":
             control, point = self._target(args, wait=False)

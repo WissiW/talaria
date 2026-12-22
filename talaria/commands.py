@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import brain, live, live_rtc
+from . import brain, live, live_rtc, safety
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -130,7 +130,8 @@ def setup_cli(subparser: Any) -> None:
 def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     policy = Policy.from_settings(setting)
     return {"blocked_apps": list(policy.blocked_apps), "blocked_domains": list(policy.blocked_domains),
-            "confirm_words": list(policy.confirm_words)}
+            "confirm_words": list(policy.confirm_words),
+            "terminals": safety.TERMINALS, "editors": safety.EDITORS, "risky": list(safety.RISKY)}
 
 
 ENGINES = ("gpt-live", "gemini")

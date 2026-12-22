@@ -158,6 +158,12 @@ def canon_keys(keys: str) -> str:
     mods = sorted({p for p in parts if p in _MODIFIERS})
     return "+".join(mods + [p for p in parts if p not in _MODIFIERS])
 
+def ends_line(keys: str) -> bool:
+    """These keys are a Return, whatever is held with it: in a terminal, the line runs."""
+    combo = canon_keys(keys)
+    return combo.split("+")[-1] in ("return", "kpenter", "numpadenter") or combo in ("ctrl+j", "ctrl+m")
+
+
 INPUT_ACTIONS: frozenset[str] = frozenset({
     "click", "double_click", "right_click", "middle_click", "drag", "scroll", "type", "key", "set_value",
 })
@@ -261,6 +267,95 @@ def _match_word(label: str, word: str) -> bool:
     if not folded_word:
         return False
     return re.search(r"(?<![a-z0-9])" + re.escape(folded_word) + r"(?![a-z0-9])", label) is not None
+
+
+# ── What the user said, and what the screen or a page wrote ──────────────────
+# Only the brain knows what was said and what was read; only the hands know which app is in front. mark() tells the first
+# to the second, on the gesture itself. The Mac app gets the lists below with the others (commands._guard): plain regular
+# expressions, read without case.
+
+# Apps where a line that ends is a command that runs.
+TERMINALS = (r"termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|iterm|\bwarp\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
+             r"|gnome\.console|guake|yakuake|mintty|conemu|putty|powershell|pwsh|conhost|openconsole|^(?:cmd|foot|tabby|hyper|wt)(?:\.exe)?$")
+# Apps where it may be one, and mostly is not: a code editor, another computer's screen, the file explorer's address bar.
+# "": the app in front could not be read.
+EDITORS = (r"^$|^code(?:\.exe| - insiders|-oss|-insiders)?$|visual studio|vscod|codium|\bcursor\b|windsurf|\bzed\b|sublime|jetbrains|intellij|\bidea(?:64)?\b"
+           r"|pycharm|webstorm|phpstorm|rubymine|goland|clion|\brider(?:64)?\b|android studio|studio64|xcode|emacs|\bg?n?vim\b|neovide|rstudio|eclipse"
+           r"|mstsc|msrdc|remote desktop|bureau à distance|escritorio remoto|remotedesktop|anydesk|teamviewer|parsec|rustdesk|remmina|\bvnc|vncviewer"
+           r"|virtualbox|vmware|vmconnect|hyper-v|parallels|\butm\b|\bqemu|virt-(?:viewer|manager)|citrix|nomachine|screen sharing|partage d.écran"
+           r"|^(?:file )?explorer(?:\.exe)?$")
+# Where a program's name can stand: at the start of a line, after ; & | ( or sudo, find's -exec, sh -c; its folder before it.
+_AT = (r"(?:^|[\n;&|(`{]|\b(?:sudo|doas|xargs|env|nohup|then|do)\s+(?:-\S+\s+(?:\w+\s+)??|\w+=\S+\s+)*|-exec(?:dir)?\s+|\s(?:-c|/c|/k|-command)\s+[\"'])"
+       r"\s*\\?(?:[^\s;&|\"'`()]*[/\\])?")
+_GETS = r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
+# What erases or formats, sends a file out, runs what was just downloaded, or hides what it runs.
+RISKY: tuple[str, ...] = (
+    _AT + r"(?:(?:rm|rmdir|unlink|shred|srm|rimraf|del|erase|rd|remove-item|clear-content|mkfs\S*|wipefs|diskpart|mshta|regsvr32|rundll32|bitsadmin|scp|sftp)"
+          r"(?:\.exe)?\s+\S|format(?:\.com)?\s+\w:|dd\s.*\bof=|diskutil\s+(?:erase|partition|zero|secure))",
+    r"\bfind\b.*\s-delete\b|\brsync\b.*(?:--delete|\s[\w.@-]{2,}:)|\bdrop\s+(?:table|database|schema)\s|\bdelete\s+from\s+\S+\s*(?:where\b|;|$)|\btruncate\s+table\s",
+    r"\bgit\b.*\b(?:push\b.*\s(?:--force\S*|-f)(?:\s|$)|reset\s+--hard|clean\s+-\w*f|stash\s+(?:drop|clear))|\b(?:kubectl\s+delete|terraform\s+destroy|gh\s+repo\s+delete)\b"
+    r"|\bdocker\s+(?:system|volume)\s+(?:prune|rm)\b|\breg\s+(?:add|delete|import)\s|\b(?:npm|yarn|pnpm|cargo)\s+publish\b|\btwine\s+upload\b",
+    r"\bcurl\b.*\s(?:-T|--upload-file)\s|\bcurl\b.*\s(?:-d|-F|--data\S*|--form\S*)[\s=]*[\"']?(?:[\w-]+=)?@|\|\s*nc(?:at)?\s|\bnc(?:at)?\s.*<|\bgh\s+gist\s+create|\brclone\s+(?:copy|sync|move)"
+    r"|\baws\s+s3\s+(?:cp|sync|mv|rm)",
+    _GETS + r".*(?:\$\(|`)|(?:\$\(|`|<\()\s*" + _GETS + r"|" + _GETS + r"[\s\S]*?(?:;|&&|\n)\s*(?:sudo\s+)?(?:chmod\s|(?:ba|z)?sh\s|python[\d.]*\s|node\s|open\s|start\s|\./|[~/]\S*/)"
+    r"|\bnpx\s+(?:-y|--yes)\b|\b(?:pnpm|yarn)\s+dlx\b|\b(?:bunx|uvx)\s|\bpipx\s+run\b",
+    r"\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:[^\s|]*/)?(?:(?:(?:ba|z|da|k|fi)?sh|iex|invoke-expression|osascript|powershell|pwsh|cmd)(?:\.exe)?\b|(?:python[\d.]*|perl|ruby|node|php)\s*(?:$|-(?:\s|$)|[;&|\n)]))"
+    r"|\biex\s*[(\"$]|invoke-expression\s|\b(?:powershell|pwsh)(?:\.exe)?\b.*\s[-/](?:e|ec|enc\w*|w|windowstyle)\s",
+    r"\b(?:python[\d.]*|perl|ruby|node|php)\b.*\s-[cer]\b.*(?:rmtree|remove|unlink|rmdir|rmSync|urlopen|urlretrieve|exec\(|system|subprocess)"
+    r"|\bcertutil\b.*[-/](?:urlcache|decode|encode)|\bmsiexec\b.*https?:|\bosascript\b.*(?:delete|do shell script)",
+    r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|authorized_keys|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
+    r"|\bcrontab\s+(?!-l)\S|\blaunchctl\s+(?:load|bootstrap|submit)\b|\bschtasks\s.*/create\b",
+)
+_TERMINAL_RE, _EDITOR_RE = re.compile(TERMINALS, re.I), re.compile(EDITORS, re.I)
+_RISKY_RES = [re.compile(pattern, re.I | re.M) for pattern in RISKY]
+_PASTES_RE = re.compile(r"\bcoll(?:e|er|ez)\b|\bpaste\b|\bpeg(?:a|ar|ue|alo|arlo)\b|\bfug\w* .*\bein\b|\beinfug")
+
+
+def is_terminal(app: str) -> bool:
+    return _TERMINAL_RE.search(app or "") is not None
+
+
+def is_editor(app: str) -> bool:
+    return _EDITOR_RE.search(app or "") is not None
+
+
+def risky(command: str) -> str:
+    """What makes a command one to have agreed to, from there to its end; "" for npm test, git push, ls…"""
+    return next((command[found.start():].lstrip(" ;&|(\n") for pattern in _RISKY_RES if (found := pattern.search(command))), "")
+
+
+def _told(text: str, said: str) -> bool:
+    """The user said these very words, however the voice cut them (« n p m test », « le bon coin »)."""
+    letters = _squeeze(text)
+    return 0 < len(letters) <= 200 and re.search(r"\b" + " ?".join(letters) + r"\b", _plain(said)) is not None
+
+
+def _read(text: str, said: str, seen: str) -> bool:
+    """A command or an order that the screen or a page wrote and the user did not say: one of its parts starts with the
+    same three words there (the first by its stem: « demandez-lui de supprimer… », « Supprime… »)."""
+    there = _plain(seen)
+    for part in re.split(r"[\n;|&]+|[.,:]\s|\s(?:puis|et|then|and|luego|y|dann|und)\s", text):
+        words = re.sub(r"^sudo ", "", _plain(part)).split()[:3]
+        if len(words) > 1 and re.search(rf"\b{words[0][:4]}\w* {' '.join(words[1:])}\b", there) and not _told(" ".join(words), said):
+            return True
+    return False
+
+
+def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", "")) -> dict[str, str]:
+    """What the hands cannot know of a gesture. ``said``: the user's words in this request; ``seen``: all that was read on
+    the screen and on pages; ``before``: what was typed on the same line until now, and what had been seen when it began.
+    "from": "user", they said that text (or asked for a paste); "screen", it was read there and they did not say it;
+    absent, the model wrote it."""
+    if name == "type_text":
+        text = str(args.get("text") or "")
+        signs = set(text.strip()) & set("\n;|&<>`$")
+        if _told(text, said) and signs <= set(said):
+            return {"from": "user"}
+        line, then = before
+        return {"from": "screen"} if _read(text, said, seen) or line and _read(line + text, said, then) else {}
+    if name in ("press_keys", "click"):
+        return {"from": "user"} if _PASTES_RE.search(_fold(said)) else {}
+    return {}
 
 
 # ── A payment or a deletion: the user says yes first ─────────────────────────

@@ -1613,12 +1613,14 @@ enum SelfTest {
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
-        DispatchQueue.main.sync { session.testShowCapsule() }
-        pause(0.5)
-        DispatchQueue.main.sync { session.testFail("Connexion perdue.") }
-        pause(7)
-        check("Une erreur qui ferme la séance reste à l'écran", DispatchQueue.main.sync { session.testCapsuleVisible() }, "")
-        DispatchQueue.main.sync { session.testCloseCapsule() }
+        if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
+            DispatchQueue.main.sync { session.testShowCapsule() }
+            pause(0.5)
+            DispatchQueue.main.sync { session.testFail("Connexion perdue.") }
+            pause(7)
+            check("Une erreur qui ferme la séance reste à l'écran", DispatchQueue.main.sync { session.testCapsuleVisible() }, "")
+            DispatchQueue.main.sync { session.testCloseCapsule() }
+        }
 
         session.testEnd()
         report["session"] = timings

@@ -98,7 +98,7 @@ Talaria Live from the list with −, then add it back with +.
 | You type or say | What happens |
 |---|---|
 | “Book the 4 pm slot and tell Sarah” | Your agent hands the errand to Talaria (`talaria_do`) and keeps the answer in the conversation |
-| `/talaria on` | Live mode: the agent acts on the screen directly, with the fast multi-step `talaria_batch` tool |
+| `/talaria on` | Live mode: the agent acts at once. It uses what you have connected first, then hands Talaria the whole errand |
 | `/talaria guide on` | Guided mode: one action at a time, with a pause, so you can follow along |
 | `hermes talaria setup` | Shows what Talaria needs turned on in Hermes |
 

@@ -442,7 +442,7 @@ _OFFERS_MEMORY_RE = re.compile(r"\bretien\w*|\bretenir\b|\bsouv(?:en|ien)\w*|\bm
                                r"|\brecuerd\w*|\brecordar\w*|\bacuerd\w*|\bolvid\w*|\bmerke\w*|\bgedachtnis\b|\berinner\w*|\bverg(?:ess|iss)\w*|\bbehalt\w*")
 # A yes and nothing else: « OK, résume cette page » is the next request.
 _ONLY_YES = frozenset("oui ouais ok okay d accord vas y bien sur volontiers merci s il te plait stp je veux fais le la ca c est parfait yes yeah yep sure go ahead please do it that thanks "
-                      "thank you of course si vale claro por favor gracias hazlo ja klar gerne mach das es danke bitte".split())
+                      "thank you of course confie demande lui si vale claro por favor gracias hazlo ja klar gerne mach das es danke bitte".split())
 
 
 def _clauses(text: str) -> str:
@@ -451,7 +451,8 @@ def _clauses(text: str) -> str:
 
 
 def _agreed(offer: "re.Pattern[str]", question: str, answer: str) -> bool:
-    return question.rstrip().endswith("?") and offer.search(_plain(question)) is not None and _AGREES_RE.search(_plain(answer)) is not None
+    words = _plain(answer)
+    return question.rstrip().endswith("?") and offer.search(_plain(question)) is not None and _AGREES_RE.search(words) is not None and _ONLY_YES.issuperset(words.split())
 
 
 def agent_offered(question: str, answer: str) -> bool:
@@ -461,7 +462,7 @@ def agent_offered(question: str, answer: str) -> bool:
 
 def memory_offered(question: str, answer: str) -> bool:
     """Talaria offered to remember it, or to forget it, and they said yes."""
-    return _agreed(_OFFERS_MEMORY_RE, question, answer) and _ONLY_YES.issuperset(_plain(answer).split())
+    return _agreed(_OFFERS_MEMORY_RE, question, answer)
 
 
 def may_remember(args: dict[str, Any], said: str) -> bool:

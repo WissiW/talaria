@@ -1062,6 +1062,16 @@ def test_a_yes_to_talaria_s_offer_to_remember_is_enough(answer, saved):
     assert bool(Room().ask(("Je prends toujours le train", [offer, offer]), (answer, [keep("Prefers trains"), "D'accord."])).ran) is saved
 
 
+@pytest.mark.parametrize("answer, agreed", [("Oui", True), ("Oui, confie-lui", True), ("Yes, go ahead", True), ("Sí, claro", True), ("Ja, gerne", True), ("OK, résume cette page", False), ("Oui, et résume cette page", False),
+                                            ("OK, sum up this page", False)])
+def test_a_yes_to_talaria_s_offer_of_the_agent_is_a_yes_and_nothing_else(answer, agreed):
+    """« OK, résume cette page » is the next request: an order for the agent written on that page still waits for a yes."""
+    offer = "Je peux le confier à ton agent, tu veux ?"
+    assert safety.agent_offered(offer, answer) is agreed
+    room = Room("Chrome", INBOX, PAGE).ask(("Prépare le bilan", [offer, offer]), (answer, [call("ask_agent", task=ORDER), "D'accord."]))
+    assert bool(room.questions) is not agreed
+
+
 @pytest.mark.parametrize("offer", ["Je le retiens ?", "Je l'ajoute à ta mémoire ?", "Tu veux que je note que tu es végétarien ?", "Do you want me to remember that?", "Should I save it to your memory?",
                                    "¿Quieres que lo recuerde?", "Soll ich mir das merken?", "Je l'oublie ?"])
 def test_talaria_s_offer_is_understood_in_each_language(offer):

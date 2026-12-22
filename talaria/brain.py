@@ -980,9 +980,8 @@ class Brain:
             self.front = (said_front[1], said_front[2]) if said_front else ("", "")
         self.page, self.field = self.front, ""
         before, ended = self.last
-        self.offered = bool(self.said) and safety.agent_offered(ended, self.said)
         own = self.said
-        self.keep = safety.memory_offered(ended, own)
+        self.offered, self.keep = safety.agent_offered(ended, own), safety.memory_offered(ended, own)
         if self.said and ended.rstrip().endswith("?"):   # the answer to a question goes with what it was about
             self.said = f"{before}\n{self.said}".strip()
         else:
@@ -1013,7 +1012,7 @@ class Brain:
             if rest:
                 text = f"{text} {rest}"
                 self.said, own = f"{self.said} {rest}".strip(), f"{own} {rest}"
-                self.keep = safety.memory_offered(ended, own)
+                self.offered, self.keep = safety.agent_offered(ended, own), safety.memory_offered(ended, own)
                 said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
                 last = turn[-1]
                 if step == 0 or len(turn) == 1:

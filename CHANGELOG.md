@@ -48,6 +48,21 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
 
+**Nothing half done**
+
+- When a model's answer is cut short or the connection drops, nothing half-written is typed, half a sentence is never read
+  out, and Talaria goes on from what is on the screen.
+- A long task no longer stops because the model slipped a few times along the way. When the model refuses a request, Talaria
+  says so once, and your next request is not refused because of it.
+- More forgiving with local servers and strict providers. A thinking effort the model does not know is lowered instead of
+  ending the request.
+- Your memory is yours: a page or a mail that says "remember that…" cannot write in it or delete from it. Only you can, by
+  asking, or by saying yes when Talaria offers. When something was not saved, Talaria does not say it was.
+- "OK, sum up this page", after Talaria offered to hand something to your agent, is your next request, not a yes.
+- Talaria knows what your Hermes agent answered: "open it" works on your next request.
+- When a page, a list of controls or an answer is too long to be read whole, the model now knows that something is missing.
+- In a Hermes conversation, live mode uses what you have connected first, then hands Talaria the whole errand.
+
 **A page cannot give orders**
 
 - Windows and Linux: what a web page or a mail tells Talaria to do does not count as your words, by a side door either: a

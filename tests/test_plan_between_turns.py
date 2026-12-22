@@ -28,8 +28,8 @@ def p(part, step):
     return {"part": part, **step}
 
 
-def act(plan, steps, say="C'est noté.", **more):
-    return "act", {"plan": plan, "steps": steps, **({"look": True} if more.pop("look", False) else {"say": say}), **more}
+def act(plan, steps, say="C'est noté.", look=False, **why):
+    return "act", {"plan": plan, **why, "steps": steps, **({"look": True} if look else {"say": say})}
 
 
 def drive(replies, streamed, on=None, answer=None):
@@ -190,3 +190,68 @@ def test_going_back_to_an_earlier_stage_does_not_reopen_the_later_ones(streamed)
 def test_the_rules_say_that_the_sentence_ends_the_request():
     rule = next(line for line in brain.BRAIN_RULES.replace("\\\n", "").splitlines() if "call `act` ONCE" in line)
     assert "ends the request" in rule and "remains" in rule
+
+
+def corrected(*when):
+    """The user corrects the request when the first message of one of these types leaves."""
+    left = [True]
+
+    def on(b, message):
+        if message["type"] in when and left:
+            left.clear()
+            b.more["t1"] = "non, ouvre juste Mail"
+    return on
+
+
+@both
+@pytest.mark.parametrize("when", [("actions", "actions_end"), ("plan",)])
+def test_a_corrected_request_that_needs_no_plan_drops_it(streamed, when):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), act([], [OPEN], say="Mail est ouvert.")], streamed, corrected(*when))
+    assert replay(sent)["end"] == "" and said(sent) == ["Mail est ouvert."] and len(asked) == 2
+    assert "part" not in actions(sent)[-1]
+    sent, _, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "D'accord, j'arrête là."})], streamed, corrected(*when))
+    assert replay(sent)["end"] == "" and said(sent) == ["D'accord, j'arrête là."]
+
+
+@both
+def test_a_corrected_request_that_still_needs_its_plan_keeps_its_ticks(streamed):
+    longer = [*PLAN, "Fermer Mail"]
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), act(longer, [p(2, CLICK), p(3, KEYS), p(4, KEYS)])], streamed,
+                           corrected("actions", "actions_end"))
+    assert replay(sent)["end"] == "done done done done" and "réécris-le en entier" in heard(asked[1][-1])
+    assert not [m for m in sent if m["type"] == "plan" and not m["items"]]
+
+
+def test_a_reply_that_breaks_after_its_plan_leaves_no_plan_behind():
+    sent = []
+
+    def stream(messages, tools, *_):
+        raw = json.dumps({"plan": PLAN, "steps": [p(1, OPEN)]})
+        call = NS(id="a1", function=NS(name="act", arguments=raw[:raw.index("[{") + 1]))
+        yield ("partial", call)
+        raise ConnectionError("cut")
+
+    def complete(messages, tools, *_):
+        name, args = act([], [OPEN], say="Mail est ouvert.")
+        return NS(content="", tool_calls=[NS(id="a2", function=NS(name=name, arguments=json.dumps(args)))])
+    brain.Brain(complete, stream=stream).run({"id": "t1", "text": "Ouvre Mail"}, sent.append,
+                                             lambda _id: {"results": [{"call_id": "a2.0", "result": {"ok": True}}], "elements": ""})
+    assert [m["type"] for m in sent if m["type"] == "plan"] and replay(sent)["end"] == ""
+
+
+def test_a_plan_written_after_its_steps_is_not_shown_unticked():
+    late = "act", {"steps": [p(1, OPEN), p(2, CLICK), p(3, KEYS)], "say": "C'est noté.", "plan": PLAN}
+    assert replay(drive([late], True)[0])["end"] == ""
+    late = "act", {"steps": [p(1, OPEN)], "say": "Mail est ouvert.", "plan": PLAN}   # nor is its promise believed
+    sent, asked, _ = drive([late, act([], [p(2, CLICK), p(3, KEYS)])], True)
+    assert replay(sent)["end"] == "" and said(sent) == ["C'est noté."]
+
+
+@both
+def test_long_words_end_on_a_word(streamed):
+    why = "Trois billets correspondent au même voyage, je prends celui dont la date est la plus récente."
+    long = "Rechercher le justificatif du voyage à Strasbourg dans la boîte"
+    sent, _, _ = drive([act([long, *PLAN[1:]], [p(1, OPEN), p(2, CLICK), p(3, KEYS)], why=why)], streamed)
+    told = next(m for m in sent if m["type"] == "plan")
+    assert told["why"].endswith("la plus…") and told["items"][0].endswith("dans la…")
+    assert "90 characters" in brain.ACT["function"]["parameters"]["properties"]["why"]["description"]

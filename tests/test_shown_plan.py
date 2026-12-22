@@ -75,11 +75,6 @@ def test_the_plan_goes_once_before_the_first_action():
         assert [c["part"] for c in calls] == [1, 1, 3]
 
 
-def test_a_plan_written_after_its_steps_still_goes():
-    sent = run({"steps": STEPS, "say": "Fait.", "plan": PLAN}, True)
-    assert [m["items"] for m in sent if m["type"] == "plan"] == [PLAN]
-
-
 def test_a_short_plan_is_never_sent():
     for streamed in (True, False):
         assert not [m for m in run({"plan": PLAN[:2], "steps": STEPS, "say": "Fait."}, streamed) if m["type"] == "plan"]

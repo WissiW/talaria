@@ -558,8 +558,9 @@ class Session {
         break
       case 'plan': {
         const items = Array.isArray(message.items) ? message.items.filter(x => typeof x === 'string' && x.trim()) : []
-        if (id !== this.active || items.length < 3) break
-        this.plan.update(id, items, String(message.why || ''))
+        if (id !== this.active) break
+        if (!items.length) this.plan.clear()  // the request changed and needs none
+        else if (items.length >= 3) this.plan.update(id, items, String(message.why || ''))
         this.changed()
         break
       }

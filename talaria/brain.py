@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 from . import live, live_rtc
-from .i18n import tr
+from .i18n import short, tr
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -248,7 +248,7 @@ URGED = 2   # after that many reminders with nothing further done, the model is 
 def _stages(raw: Any) -> list[str]:
     """The stages an act's `plan` names, cleaned. One named twice (back to the same app) stays twice: the model numbers
     them as it wrote them."""
-    texts = [" ".join(item.split())[:60] for item in (raw if isinstance(raw, list) else []) if isinstance(item, str)]
+    texts = [short(item, 60) for item in (raw if isinstance(raw, list) else []) if isinstance(item, str)]
     return [text for text in texts if text][:MAX_PLAN]
 
 
@@ -297,7 +297,7 @@ def _replanned(raw: Any, shown: Shown) -> Shown:
 
 def _why(args: dict[str, Any]) -> dict[str, str]:
     """The reason an act gives for a choice, for the app."""
-    why = " ".join(args["why"].split())[:90] if isinstance(args.get("why"), str) else ""
+    why = short(args["why"], 90) if isinstance(args.get("why"), str) else ""
     return {"why": why} if why else {}
 
 
@@ -378,7 +378,7 @@ ACT = {"type": "function", "function": {
         "plan": {"type": "array", "items": {"type": "string"}, "description":
                  "Written first. [] for a short request, or to keep the plan already sent. For one that takes 3 stages or more: "
                  "the whole of it as 3 to 6 stages the user reads while you work"},
-        "why": {"type": "string", "description": "Rarely: one short sentence when a choice you made is not obvious"},
+        "why": {"type": "string", "description": "Rarely: one short sentence, 90 characters at most, when a choice you made is not obvious"},
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "part": {"type": "integer", "description": "With a plan: the number of the stage this step serves, from 1"},
             "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
@@ -722,6 +722,7 @@ class Brain:
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
         self.cancelled: set[str] = set()            # requests the app withdrew (shared with `serve`)
         self.shown = Shown()                        # the plan of the request under way
+        self.stale = False                          # that plan is for a request since corrected, or a reply that broke
         self.further = False                        # the model's last reply acts on a later stage than those before it
 
     @staticmethod
@@ -754,7 +755,7 @@ class Brain:
         context = str(task.get("context") or "").strip()
         notes = "\n".join(self.notes[-4:])
         self.notes.clear()
-        self.shown = Shown()
+        self.shown, self.stale = Shown(), False
         today = time.strftime("%A %d %B %Y, %H:%M")
         lead = f"{text}\n\n[Context: {today}. {context} {notes} Answer in the language of the request above.]".strip()
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
@@ -792,7 +793,9 @@ class Brain:
             rest = self.more.pop(task_id, "")
             if rest:
                 text = f"{text} {rest}"
-                said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
+                said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris." + \
+                    (" Si elle demande encore un plan, réécris-le en entier.]" if self.shown.items else "]")
+                self.stale = bool(self.shown.items)
                 last = turn[-1]
                 if step == 0 or len(turn) == 1:
                     first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
@@ -809,6 +812,8 @@ class Brain:
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send, choice)
                 choice = "auto"  # required for that one answer only
+                if self.stale:   # it says or does something else, with no plan
+                    self._plan({}, task_id, send)
             except _Amended:
                 continue
             except _Withdrawn:
@@ -979,11 +984,15 @@ class Brain:
             out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
         return out
 
-    def _plan(self, args: dict[str, Any], task_id: str, send: Callable[[dict[str, Any]], None]) -> None:
+    def _plan(self, args: dict[str, Any], task_id: str, send: Callable[[dict[str, Any]], None], late: bool = False) -> None:
         """The plan an act brings, told to the app before the act's own actions."""
-        self.shown = _replanned(args.get("plan"), self.shown)
-        if self.shown.items and _stages(args.get("plan")):
+        before, self.shown = self.shown, _replanned(args.get("plan"), self.shown)
+        if self.stale and self.shown is before:   # the request changed and nothing was planned again
+            self.shown = Shown()
+            send({"type": "plan", "id": task_id, "items": []})
+        elif self.shown.items and _stages(args.get("plan")) and (before.items or not late):
             send({"type": "plan", "id": task_id, "items": self.shown.items, **_why(args)})
+        self.stale = False
 
     def _acted(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Notes the stages these actions serve, once their act is whole: its steps are all numbered from before it."""
@@ -1005,6 +1014,7 @@ class Brain:
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {})})
         if self.stream is not None:
+            planned = self.shown
             calls: list[dict[str, Any]] = []
             partial: dict[str, dict[str, Any]] = {}
             heads: dict[str, dict[str, Any]] = {}  # what each act says before its steps: its plan, taken once
@@ -1029,6 +1039,8 @@ class Brain:
                         if item.id not in heads and (head := _written_plan(item.function.arguments)) is not None:
                             heads[item.id] = head
                             self._plan(head, task_id, send)
+                        elif steps and self.stale:   # its steps leave with no plan written before them
+                            self._plan({}, task_id, send)
                         shown = self.shown
                         parts = _parts(steps, len(shown.items), shown.last, shown.lead) if shown.items else []
                         origin["args"] = {**heads.get(item.id, {}), "steps": steps}
@@ -1047,7 +1059,8 @@ class Brain:
                         early = {c["call_id"]: c for c in calls}
                         whole = _wire(item, len(calls))
                         if whole["name"] == "act" and whole["call_id"] not in heads:
-                            self._plan(whole["args"], task_id, send)
+                            # Written after its own actions, it would show them undone: kept, not shown.
+                            self._plan(whole["args"], task_id, send, late=any(c["call_id"].startswith(whole["call_id"] + ".") for c in calls))
                         for wire in self._acted(_expand(whole, self.screen_tools, self.shown)):
                             if wire["call_id"] in early:  # already sent while it was written: now the whole act
                                 early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
@@ -1068,6 +1081,7 @@ class Brain:
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
+                self.stale = self.stale or self.shown is not planned   # a plan the next reply knows nothing of
         reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
         timing(getattr(reply, "_talaria_usage", None))
         calls = []

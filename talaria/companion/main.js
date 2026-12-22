@@ -33,6 +33,20 @@ function config () {
   try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')) } catch (e) { return {} }
 }
 
+/** Keeps a setting of this app. Not over a file that cannot be read: it says where Hermes is. */
+function keep (chosen) {
+  try {
+    const now = fs.existsSync(CONFIG) ? JSON.parse(fs.readFileSync(CONFIG, 'utf8')) : {}
+    fs.mkdirSync(path.dirname(CONFIG), { recursive: true })
+    fs.writeFileSync(CONFIG + '.tmp', JSON.stringify({ ...now, ...chosen }, null, 2))
+    fs.renameSync(CONFIG + '.tmp', CONFIG)
+    return true
+  } catch (e) { return false }
+}
+
+const SHORTCUTS = { 'ctrl+space': 'Control+Space', 'ctrl+alt+space': 'Control+Alt+Space', 'ctrl+shift+space': 'Control+Shift+Space' }
+const idOf = keys => Object.keys(SHORTCUTS).find(id => SHORTCUTS[id] === keys) || keys   // one written by hand in the file stays as it is
+
 let capsule = null
 let overlay = null
 let session = null
@@ -167,7 +181,7 @@ function start () {
     screen.on(change, () => { if (!quitting) { place(); ui.changed() } })
   }
   const tools = {
-    choose: args => run(hermes, ['talaria', 'choose', ...args]),
+    choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input }),
     journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
     rtcClose: id => { run(hermes, ['talaria', 'rtc-close', id], { timeout: 25000 }) },
     token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000 })
@@ -220,6 +234,18 @@ function start () {
   })
   ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 
+  /** The new keys are taken before the old ones go: refused, nothing changes. */
+  const takeShortcut = id => {
+    const keys = SHORTCUTS[id]
+    if (!session.shortcuts.includes(id)) return 'unknown_choice'
+    if (session.shortcut === keys) return ''
+    if (!globalShortcut.register(keys, () => session.toggle())) return 'taken'
+    if (!keep({ hotkey: keys })) { globalShortcut.unregister(keys); return 'not_kept' }
+    if (session.shortcut) globalShortcut.unregister(session.shortcut)
+    Object.assign(session, { shortcut: keys, keys: id })
+    return ''
+  }
+
   link = new Link(async (command, request) => {
     switch (command) {
       case 'state': break
@@ -234,13 +260,37 @@ function start () {
         session.ask(text)
         break
       }
-      case 'choose': await session.choose(String(request.which || ''), String(request.text || '')); break
+      case 'choose': {
+        const refused = await session.choose(String(request.which || ''), String(request.text || ''))
+        if (refused) return { ok: false, error: refused, state: session.snapshot() }
+        break
+      }
+      case 'hello': {
+        const which = String(request.which || '')
+        if (!['on', 'off'].includes(which)) return { ok: false, error: 'unknown_choice' }
+        if (!keep({ hello: which === 'on' })) return { ok: false, error: 'not_kept', state: session.snapshot() }
+        session.hello = which === 'on'
+        session.changed()
+        break
+      }
+      case 'shortcut': {
+        const refused = takeShortcut(String(request.which || ''))
+        if (refused) return { ok: false, error: refused, state: session.snapshot() }
+        session.changed()
+        break
+      }
       case 'history': return { ok: true, sessions: history.list() }
       case 'conversation': {
         const found = history.read(String(request.which || ''))
         return found ? { ok: true, session: found } : { ok: false, error: 'not_found' }
       }
-      case 'forget': history.forget(String(request.which || '')); return { ok: true, sessions: history.list() }
+      case 'forget': {
+        const which = String(request.which || '')
+        if (session.phase !== 'idle') return { ok: false, error: 'in_session', state: session.snapshot() }
+        history.forget(which)
+        if (which === 'all' || which === String(session.sessionId)) { session.items = []; session.changed() }
+        return { ok: true, sessions: history.list() }
+      }
       case 'errand': return session.errand(String(request.text || ''))
       case 'errand_result': return session.errandResult(String(request.which || ''))
       case 'errand_cancel': session.cancelErrand(String(request.which || '')); return { ok: true }
@@ -249,16 +299,21 @@ function start () {
     }
     return { ok: true, state: session.snapshot() }
   }, { log })
+  session.hello = config().hello !== false
+  // Under Wayland the desktop asks the person itself which keys it gives.
+  const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY))
+  session.shortcuts = wayland ? [] : Object.keys(SHORTCUTS)
+  session.keys = idOf(config().hotkey || 'Control+Space')
   link.start(() => session.snapshot())
 
   const shortcut = SELFTEST ? '' : config().hotkey || 'Control+Space'
   session.shortcut = shortcut
   if (shortcut && !globalShortcut.register(shortcut, () => session.toggle())) {
-    log(`RACCOURCI ${shortcut} indisponible (déjà pris)`)
+    log('RACCOURCI indisponible (déjà pris)')
     session.shortcut = null
     link.publish()  // the page says so
   }
-  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${session.shortcut || 'aucun'}`)
+  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${session.shortcut ? 'en place' : 'aucun'}`)
   if (SELFTEST) selftest(SELFTEST).then(code => app.exit(code), e => { log('AUTO-TEST ' + e.stack); app.exit(2) })
   else if (!background) setTimeout(() => session.toggle(), 600)
 }

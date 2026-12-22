@@ -77,7 +77,12 @@ class Session {
     this.agentRuns = false        // the Hermes agent is on a task in the background (ask_agent)
     this.agentStopAt = -Infinity
     this.choosing = false
+    this.choice = ''         // the last one asked on the page: its error goes beside it
     this.choiceError = ''
+    this.hello = true        // the sound and the hello when it is called
+    this.keys = 'ctrl+space'
+    this.shortcuts = []      // the ones offered on this computer
+    this.voiceNote = ''
     this.startedAt = null
     this.sessionId = 0
     this.speakingUntil = 0
@@ -121,7 +126,8 @@ class Session {
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
-    if (!quiet) this.ui.chime()  // heard at once: the connection takes a second or two
+    this.voiceNote = ''
+    if (!quiet && this.hello) this.ui.chime()  // heard at once: the connection takes a second or two
     if (!this.brain.running()) this.brain.start()
     if (quiet) {
       this.goLive()
@@ -381,15 +387,19 @@ class Session {
 
   onVoiceReady () {
     this.voiceTrying = false
+    const note = this.voiceNote
+    this.voiceNote = ''
     if (this.writing) {  // back, with the microphone button
       this.writing = false
+      if (note) this.add('talaria', note)
       if (!this.active) { this.mode = this.rest(); this.status = L('ready') }
       this.changed()
       return
     }
     if (this.phase !== 'connecting') return
     this.goLive()
-    this.voice.speak(L('hello'), null)
+    if (this.hello) this.voice.speak([L('hello'), note].filter(Boolean).join(' '), null)
+    else if (note) { this.add('talaria', note); this.changed() }
   }
 
   /** A brief drop of the voice: « Reconnexion… » as long as it lasts, whatever ends meanwhile. */
@@ -819,7 +829,7 @@ class Session {
         this.brainInfo = message
         this.agentRuns = false
         this.agentUntil = 0
-        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
+        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive', 'heard', 'heard_start', 'voices', 'rules', 'protected']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
         if (this.pendingOffer) { this.offer(this.pendingOffer); this.pendingOffer = null }
@@ -835,6 +845,7 @@ class Session {
         if (!message.ok || !message.sdp) { this.voiceFailed(message.error || 'GPT-Live', { quota: Boolean(message.quota) }); break }
         if (this.phase === 'idle' || !this.voiceTrying) { if (message.release_id) this.hermes.rtcClose(message.release_id); break }
         this.releaseId = message.release_id || null
+        this.voiceNote = message.note || ''
         this.voice.answer(message.sdp)
         break
       case 'snap':
@@ -952,27 +963,36 @@ class Session {
 
   // ── Settings chosen on the page ───────────────────────────────────────────
 
+  /** Undefined once asked: the state says what became of it. Else why nothing was asked. */
   async choose (which, value) {
     const parts = String(value || '').split(' ')
     let args = null
+    let input
     if (which === 'voice' && ['gpt-live', 'gemini'].includes(value)) args = ['--voice', value]
     else if (which === 'brain' && parts.length === 2 && !parts[0].startsWith('-')) args = ['--provider=' + parts[0], '--model=' + parts[1]]
     else if (which === 'effort' && ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)) args = ['--effort', value]
     else if (which === 'journal' && ['on', 'one', 'off'].includes(value)) args = ['--journal', value]
     else if (which === 'color' && (value === 'theme' || /^#[0-9a-fA-F]{6}$/.test(value))) args = ['--color', value]
-    if (!args) return
-    if (which === 'color') return this.pickColor(value)
-    if (this.choosing) return
-    this.choosing = true
+    else if (['heard', 'rules', 'protect', 'unprotect'].includes(which)) {  // what a person typed is never an argument
+      args = ['--stdin']
+      input = JSON.stringify({ [which]: value })
+    }
+    if (!args) return 'unknown_choice'
+    // A protection is added at any time, and nothing that holds during a session is taken away in the middle of it.
+    if (this.phase !== 'idle' && (which === 'unprotect' || which === 'rules')) return 'in_session'
+    if (which !== 'color' && this.choosing) return 'busy'
+    this.choice = which
     this.choiceError = ''
+    if (which === 'color') return this.pickColor(value)
+    this.choosing = true
     this.changed()
     const fields = which === 'brain' ? { provider: parts[0], model: parts[1] } : { [which]: value }
-    const answer = await this.saveChoice(fields, args)
+    const answer = await this.saveChoice(fields, args, input)
     this.choosing = false
     if (!answer || !answer.ok) {
       this.choiceError = (answer && answer.error) || L('choiceLost')
     } else {
-      const { ok, ...chosen } = answer
+      const { ok, guard, ...chosen } = answer  // the rails whole are the Mac app's
       this.about = { ...this.about, ...chosen }
       // The running brain takes a new model or effort itself; only the voice needs a fresh one.
       if (this.phase === 'idle' && which === 'voice') {
@@ -986,8 +1006,8 @@ class Session {
 
   /** Keeps a setting through the brain already running (Hermes loaded: about 10 ms), else, or after 5 s without an
    * answer (a brain from before this version), through `hermes talaria choose`. */
-  async saveChoice (fields, args) {
-    const viaHermes = async () => { try { return await this.hermes.choose(args) } catch (e) { return null } }
+  async saveChoice (fields, args, input) {
+    const viaHermes = async () => { try { return await this.hermes.choose(...(input ? [args, input] : [args])) } catch (e) { return null } }
     if (!this.brainInfo || !this.brain.running()) return viaHermes()
     this.chooseRef = (this.chooseRef || 0) + 1
     const ref = this.chooseRef
@@ -995,7 +1015,7 @@ class Session {
     const answer = await new Promise(resolve => {
       this.chooseWaiters.set(ref, resolve)
       this.brain.send({ type: 'choose', ref, ...fields })
-      this.later(() => { if (this.chooseWaiters.delete(ref)) resolve(undefined) }, 5000)
+      this.later(() => { if (this.chooseWaiters.delete(ref)) resolve(undefined) }, 'protect' in fields ? 30000 : 5000)  // it may have to list the installed apps
     })
     return answer === undefined ? viaHermes() : answer
   }
@@ -1030,8 +1050,8 @@ class Session {
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
-      problem: this.problem,
-      items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
+      problem: this.problem, hello: this.hello, keys: this.keys, shortcuts: this.shortcuts,
+      items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: this.shownCountdown() } : {})

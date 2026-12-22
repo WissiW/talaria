@@ -9,17 +9,21 @@ const Module = require('module')
 const os = require('os')
 const path = require('path')
 const vm = require('vm')
+const { History } = require('../lib/hermes')
 
 const MAIN = path.join(__dirname, '..', 'main.js')
 const settled = () => new Promise(resolve => setImmediate(resolve))
 
 /** main.js started on a false desktop; `platform` as if on that system. The clock is the test's own. */
-async function launch (t, { alone = true, platform = process.platform } = {}) {
+async function launch (t, { alone = true, platform = process.platform, config = null, taken = () => false } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const here = Object.getOwnPropertyDescriptor(process, 'platform')
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'talaria-'))
   t.after(() => { Object.defineProperty(process, 'platform', here); fs.rmSync(folder, { recursive: true }) })
   Object.defineProperty(process, 'platform', { ...here, value: platform })
+  const file = path.join(folder, 'companion', 'companion.json')
+  fs.mkdirSync(path.dirname(file))
+  if (config) fs.writeFileSync(file, JSON.stringify(config))
 
   const windows = []
   class BrowserWindow extends EventEmitter {
@@ -54,8 +58,9 @@ async function launch (t, { alone = true, platform = process.platform } = {}) {
   const screen = Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }) })
   const idle = { state: 'active' }
+  const held = {}   // the keys this program has
   const electron = { app, BrowserWindow, screen, ipcMain: new EventEmitter(),
-    globalShortcut: { register: () => true, unregister () {}, unregisterAll () {} },
+    globalShortcut: { register: (keys, press) => !taken(keys) && Boolean(held[keys] = press), unregister: keys => { delete held[keys] }, unregisterAll () {} },
     desktopCapturer: { getSources: async () => [] },
     powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => idle.state, getSystemIdleTime: () => 0 }),
     session: { defaultSession: { setPermissionRequestHandler () {}, setPermissionCheckHandler () {} } } }
@@ -65,7 +70,7 @@ async function launch (t, { alone = true, platform = process.platform } = {}) {
     electron,
     './lib/hermes': {
       Brain: class { constructor (command, told) { brain.tell = told.onMessage } start () {} stop () {} running () { return true } send (m) { brain.sent.push(m) } },
-      History: class { save () {} list () { return [] } }, run: async () => null },
+      History: class extends History { constructor () { super(path.join(folder, 'history')) } }, run: async () => null },
     './lib/link': { supportDir: () => folder,
       Link: class { constructor (handle) { link.ask = handle } start () { link.started++ } stop () { link.stopped++ } publish () {} } }
   }
@@ -75,7 +80,7 @@ async function launch (t, { alone = true, platform = process.platform } = {}) {
   try { delete require.cache[MAIN]; require(MAIN) } finally { Module._load = load; process.argv.pop() }
   await settled()
   const state = async () => (await link.ask('state', {})).state
-  return { windows, capsule: windows[0], overlay: windows[1], electron, desk, idle, link, brain, state,
+  return { folder, held, kept: () => JSON.parse(fs.readFileSync(file, 'utf8')), file, windows, capsule: windows[0], overlay: windows[1], electron, desk, idle, link, brain, state,
     pass: seconds => { for (; seconds > 0; seconds--) t.mock.timers.tick(1000) },
     errand: () => link.ask('errand', { text: 'Ouvre Notes' }),
     async talk () {  // a session with its voice
@@ -239,4 +244,95 @@ test('the graphics card lost, then back: the sphere is set up again', () => {
   assert.ok(kept, 'else the card never gives the canvas back')
   orb.on.webglcontextrestored()
   assert.equal(orb.count.setUps, 2)
+})
+
+// ── What the page sets, kept by this app ────────────────────────────────────
+
+test('another shortcut: the new one is taken before the old one goes, and it is still there after a restart', async t => {
+  const app = await launch(t, { platform: 'win32', config: { hermes: 'C:\\hermes.exe' } })
+  let state = await app.state()
+  assert.deepEqual([state.keys, state.shortcuts], ['ctrl+space', ['ctrl+space', 'ctrl+alt+space', 'ctrl+shift+space']])
+  const done = await app.link.ask('shortcut', { which: 'ctrl+alt+space' })
+  assert.deepEqual([done.ok, done.state.keys, done.state.shortcut], [true, 'ctrl+alt+space', 'Control+Alt+Space'])
+  assert.deepEqual(Object.keys(app.held), ['Control+Alt+Space'])
+  assert.deepEqual(app.kept(), { hermes: 'C:\\hermes.exe', hotkey: 'Control+Alt+Space' })
+  for (const which of ['', 'a', 'Control+Space', 'option+space']) assert.equal((await app.link.ask('shortcut', { which })).ok, false)
+  state = await app.state()
+  assert.equal(state.keys, 'ctrl+alt+space')
+})
+
+test('keys that another app has are refused, and the old ones stay', async t => {
+  const app = await launch(t, { platform: 'win32', config: { hermes: 'h' }, taken: keys => keys === 'Control+Shift+Space' })
+  const done = await app.link.ask('shortcut', { which: 'ctrl+shift+space' })
+  assert.deepEqual([done.ok, done.error, done.state.keys, done.state.shortcut], [false, 'taken', 'ctrl+space', 'Control+Space'])
+  assert.deepEqual([Object.keys(app.held), app.kept()], [['Control+Space'], { hermes: 'h' }])
+})
+
+test('when the first ones are taken, the page knows which they are and another choice works', async t => {
+  const app = await launch(t, { platform: 'linux', config: { hermes: 'h' }, taken: keys => keys === 'Control+Space' })
+  let state = await app.state()
+  assert.deepEqual([state.keys, state.shortcut], ['ctrl+space', null])
+  state = (await app.link.ask('shortcut', { which: 'ctrl+alt+space' })).state
+  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['ctrl+alt+space', 'Control+Alt+Space', ['Control+Alt+Space']])
+})
+
+test('a choice this computer cannot keep is not said to be kept', async t => {
+  const app = await launch(t, { platform: 'win32' })
+  fs.writeFileSync(app.file, '{"hermes": "h"')   // cut short: writing over it would lose where Hermes is
+  const keys = await app.link.ask('shortcut', { which: 'ctrl+alt+space' })
+  assert.deepEqual([keys.ok, keys.error, keys.state.keys, Object.keys(app.held)], [false, 'not_kept', 'ctrl+space', ['Control+Space']])
+  const hello = await app.link.ask('hello', { which: 'off' })
+  assert.deepEqual([hello.ok, hello.error, hello.state.hello], [false, 'not_kept', true])
+})
+
+test('under Wayland no shortcut is offered: the desktop decides there', async t => {
+  const before = process.env.XDG_SESSION_TYPE
+  process.env.XDG_SESSION_TYPE = 'wayland'
+  t.after(() => { if (before === undefined) delete process.env.XDG_SESSION_TYPE; else process.env.XDG_SESSION_TYPE = before })
+  const app = await launch(t, { platform: 'linux', config: { hermes: 'h' } })
+  assert.deepEqual((await app.state()).shortcuts, [])
+  assert.equal((await app.link.ask('shortcut', { which: 'ctrl+alt+space' })).ok, false)
+})
+
+test('« Quand tu l’appelles » is kept, and counts at the next call', async t => {
+  const app = await launch(t, { config: { hermes: 'h' } })
+  const done = await app.link.ask('hello', { which: 'off' })
+  assert.deepEqual([done.ok, done.state.hello, app.kept()], [true, false, { hermes: 'h', hello: false }])
+  await app.link.ask('start', {})
+  assert.equal(app.capsule.sent.some(([channel]) => channel === 'chime'), false)
+  await app.link.ask('stop', {})
+  assert.equal((await app.link.ask('hello', { which: 'perhaps' })).ok, false)
+  assert.equal((await app.link.ask('hello', { which: 'on' })).state.hello, true)
+})
+
+test('kept silent, it opens silent', async t => {
+  const app = await launch(t, { config: { hermes: 'h', hello: false, hotkey: 'Control+Shift+Space' } })
+  const state = await app.state()
+  assert.deepEqual([state.hello, state.keys, Object.keys(app.held)], [false, 'ctrl+shift+space', ['Control+Shift+Space']])
+})
+
+test('erasing takes the words everywhere on this computer, and not during a session', async t => {
+  const app = await launch(t, { config: { hermes: 'h' } })
+  const history = path.join(app.folder, 'history')
+  const all = () => [...fs.readdirSync(history).sort(), ...fs.readdirSync(app.folder).filter(n => n.startsWith('trace')).sort()]
+  const fill = () => {
+    fs.mkdirSync(history, { recursive: true })
+    for (const id of ['1001', '1002']) {
+      fs.writeFileSync(path.join(history, id + '.json'), JSON.stringify({ id, at: 1, items: [{ kind: 'you', text: 'Ouvre Notes' }] }))
+      fs.writeFileSync(path.join(history, id + '.journal'), '{}')
+    }
+    for (const name of ['trace.log', 'trace.log.1']) fs.writeFileSync(path.join(app.folder, name), 'DEMANDE écrite : « Ouvre Notes »')
+  }
+  fill()
+  await app.errand()
+  assert.equal((await app.link.ask('forget', { which: 'all' })).error, 'in_session')
+  assert.equal(fs.existsSync(path.join(history, '1001.json')), true)
+  await app.link.ask('stop', {})
+  fill()
+  let done = await app.link.ask('forget', { which: '1001' })
+  assert.deepEqual(done.sessions.filter(s => ['1001', '1002'].includes(s.id)).map(s => s.id), ['1002'])
+  assert.equal(all().some(name => name.startsWith('1001') || name.startsWith('trace')), false, all().join(' '))
+  fill()
+  done = await app.link.ask('forget', { which: 'all' })
+  assert.deepEqual([done.ok, done.sessions, all(), (await app.state()).items], [true, [], [], []])
 })

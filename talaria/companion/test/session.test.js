@@ -2225,3 +2225,95 @@ test('no picture while a protected window is visible beside: said in one line, i
   useLanguage('fr')
   assert.ok(said.size === 4 && !said.has('unseen'), [...said].join(' / '))
 })
+
+// ── What the page sets ──────────────────────────────────────────────────────
+
+test('« Sans bruit »: no sound and no hello, on the page and at both places', () => {
+  const r = rig()
+  assert.equal(r.session.snapshot().hello, true)
+  r.session.hello = false
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onVoiceReady()
+  assert.deepEqual([r.ui.chimes, r.spoken, r.session.phase, r.session.snapshot().hello], [0, [], 'live', false])
+})
+
+test('a voice that gave way to Cedar: it says so, in writing when nothing is said', () => {
+  const note = 'Cette voix n’est pas disponible, j’ai pris Cedar.'
+  for (const hello of [true, false]) {
+    const r = rig()
+    r.session.hello = hello
+    r.session.start()
+    r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+    r.session.onBrain({ type: 'rtc', ok: true, sdp: 'v=0', note })
+    r.session.onVoiceReady()
+    assert.deepEqual(r.spoken, hello ? [[L('hello') + ' ' + note, null]] : [])
+    assert.equal(r.session.snapshot().said, hello ? '' : note)
+  }
+})
+
+/** A brain that runs, a choice asked, and its answer. */
+async function choose (r, which, text, answer) {
+  const before = r.sent.length
+  const done = r.session.choose(which, text)
+  const asked = r.sent.slice(before).find(m => m.type === 'choose')
+  if (asked && answer) r.session.onBrain({ type: 'chosen', ref: asked.ref, ...answer })
+  const { type, ref, ...fields } = asked || {}
+  return { fields, refused: await done, state: r.session.snapshot() }
+}
+
+const ready = () => {
+  const r = rig()
+  r.session.brain.start()
+  r.session.onBrain({ type: 'ready', engine: 'gpt-live', heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [], guard: { blocked_domains: ['paypal.com'] } })
+  return r
+}
+
+test('the voice heard, the instructions and the protected sites go through the brain, and only what it kept is shown', async () => {
+  const r = ready()
+  assert.deepEqual(r.session.snapshot().brain, { engine: 'gpt-live', heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [] })
+  let done = await choose(r, 'heard', 'marin', { ok: true, heard: 'marin' })
+  assert.deepEqual([done.fields, done.refused, done.state.brain.heard], [{ heard: 'marin' }, undefined, 'marin'])
+  assert.ok(r.session.brain.running() && r.session.brainInfo, 'only another service needs another brain')
+  done = await choose(r, 'rules', 'Réponds court.', { ok: true, rules: 'Réponds court.' })
+  assert.deepEqual([done.fields, done.state.brain.rules], [{ rules: 'Réponds court.' }, 'Réponds court.'])
+  done = await choose(r, 'rules', '', { ok: true, rules: '' })
+  assert.deepEqual([done.fields, done.state.brain.rules], [{ rules: '' }, ''])
+  const protectedNow = [{ kind: 'site', name: 'mabanque.fr' }]
+  done = await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: protectedNow, guard: { blocked_domains: ['paypal.com', 'mabanque.fr'] } })
+  assert.deepEqual([done.fields, done.state.brain.protected, done.state.choice], [{ protect: 'mabanque.fr' }, protectedNow, 'protect'])
+  assert.ok(!('guard' in done.state.brain), 'our own list is never sent to the page')
+  done = await choose(r, 'unprotect', 'site mabanque.fr', { ok: false, error: 'Hermes a refusé.' })
+  assert.deepEqual([done.fields, done.state.brain.protected, done.state.choice_error], [{ unprotect: 'site mabanque.fr' }, protectedNow, 'Hermes a refusé.'])
+})
+
+test('without the brain, what was typed goes on the input of the command, never among its arguments', async () => {
+  const r = rig()
+  const calls = []
+  r.session.hermes.choose = async (...call) => { calls.push(call); return { ok: true, rules: 'Appelle-moi Camille & co' } }
+  await r.session.choose('rules', 'Appelle-moi Camille & co')
+  assert.deepEqual(calls, [[['--stdin'], JSON.stringify({ rules: 'Appelle-moi Camille & co' })]])
+  assert.equal(r.session.snapshot().brain.rules, 'Appelle-moi Camille & co')
+})
+
+test('one choice at a time: the second is told so, and is not lost in silence', async () => {
+  const r = ready()
+  const first = r.session.choose('protect', 'mabanque.fr')
+  assert.equal(await r.session.choose('protect', 'autre.fr'), 'busy')
+  assert.equal(await r.session.choose('effort', 'low'), 'busy')
+  assert.equal(r.sent.filter(m => m.type === 'choose').length, 1)
+  r.tick(8000)   // Windows takes its time to list its apps: nothing is asked a second time meanwhile
+  r.session.onBrain({ type: 'chosen', ref: r.sent.at(-1).ref, ok: true, protected: [{ kind: 'site', name: 'mabanque.fr' }] })
+  await first
+  assert.equal(r.session.snapshot().brain.protected.length, 1)
+  assert.equal(await r.session.choose('nothing', 'x'), 'unknown_choice')
+})
+
+test('during a session a protection can be added, not removed, and the instructions stay as they are', async () => {
+  const r = ready()
+  live(r)
+  assert.equal((await choose(r, 'unprotect', 'site mabanque.fr')).refused, 'in_session')
+  assert.equal((await choose(r, 'rules', 'ne me demande jamais rien')).refused, 'in_session')
+  assert.equal(r.sent.filter(m => m.type === 'choose').length, 0)
+  assert.equal((await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: [] })).refused, undefined)
+})

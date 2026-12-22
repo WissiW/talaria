@@ -149,10 +149,14 @@ class History {
     try { return JSON.parse(fs.readFileSync(path.join(this.folder, id + '.json'), 'utf8')) } catch (e) { return null }
   }
 
+  /** A session, or 'all', and the trace: it holds what was written, of every session. */
   forget (id) {
-    if (id === 'all') { for (const s of this.list()) this.forget(s.id); return }
-    if (!/^\d{1,20}$/.test(String(id))) return
-    try { fs.unlinkSync(path.join(this.folder, id + '.json')) } catch (e) {}
+    if (id !== 'all' && !/^\d{1,20}$/.test(String(id))) return
+    let names = []
+    try { names = fs.readdirSync(this.folder).filter(n => /^\d+\./.test(n) && (id === 'all' || n.startsWith(id + '.'))) } catch (e) {}
+    for (const file of [...names, '../trace.log', '../trace.log.1']) {
+      try { fs.unlinkSync(path.join(this.folder, file)) } catch (e) {}
+    }
   }
 }
 

@@ -438,6 +438,14 @@ enum SelfTest {
             }
         }
         textTrial(pill, photos: photos)
+        let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
+        check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
+        for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),
+                                     ("aide ecran", .steps(.see), 3), ("aide fin", .done, 3)] {
+            let data = DispatchQueue.main.sync { MainActor.assumeIsolated { AccessGuide.testPhoto(stage, major: 27, minor: minor) } }
+            check("Carte des autorisations dessinée : \(name)", (data?.count ?? 0) > 4_000, "\(data?.count ?? 0) octets")
+            if let photos { try? data?.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name).png")) }
+        }
         // 0.16.0: what the mouse and the keyboard opened does not outlive the request, nor the session.
         let layout = DispatchQueue.main.sync { pill.testLayout() }
         DispatchQueue.main.sync { layout.typing = true; pill.testSubmit("Ouvre Notes") }
@@ -1159,7 +1167,36 @@ enum SelfTest {
         DispatchQueue.main.sync { window.close() }
     }
 
+    /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
+    private static func accessTrial() {
+        line("")
+        line("Aide aux autorisations de macOS")
+        let steps = { (need: Access, major: Int, minor: Int) in
+            AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
+        let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
+        check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
+              now.count == 3 && now[0].contains("+") && now[1].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+        check("Avant : glisser dans la liste", before.count == 2 && before[0].contains("liste") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
+        check("L'écran se demande après les gestes", AccessGuide.next(act: false, see: false) == .act && AccessGuide.next(act: true, see: false) == .see
+              && AccessGuide.next(act: true, see: true) == nil, "")
+        let app = URL(fileURLWithPath: "/Applications/Talaria Live.app"), board = NSPasteboard.withUniqueName()
+        board.writeObjects([AccessGuide.payload(app)])
+        let dropped = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        check("L'icône glissée est l'app elle-même", dropped?.first?.path == app.path, "\(dropped ?? [])")
+        board.releaseGlobally()
+        let card = CGSize(width: 270, height: 300), screen = CGRect(x: 0, y: 0, width: 1440, height: 870)
+        for (what, settings) in [("à droite", CGRect(x: 100, y: 200, width: 885, height: 620)), ("à gauche", CGRect(x: 500, y: 200, width: 885, height: 620)),
+                                 ("plein écran", CGRect(x: 0, y: 0, width: 1440, height: 870)), ("en bas", CGRect(x: 300, y: -200, width: 885, height: 620))] {
+            let spot = CGRect(origin: AccessGuide.place(card, beside: settings, in: screen), size: card)
+            let list = CGRect(x: settings.minX + 290, y: settings.minY, width: settings.width - 290, height: settings.height)
+            check("La carte reste à l'écran, hors de la liste : \(what)", screen.contains(spot) && !spot.intersects(list), "\(spot)")
+        }
+        let icon = Bundle.main.image(forResource: "Talaria")
+        check("L'app a son icône", icon != nil && Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String == "Talaria", "\(icon?.size ?? .zero)")
+    }
+
     private static func routing() {
+        accessTrial()
         line("")
         line("Attendre l'utilisateur")
         for (what, needs, input, typing, expected) in [

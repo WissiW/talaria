@@ -37,6 +37,7 @@ mkdir -p "$DEST"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TalariaLive"
+cp "$HERE/Talaria.icns" "$APP/Contents/Resources/Talaria.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDisplayName</key><string>Talaria Live</string>
   <key>CFBundleIdentifier</key><string>app.talaria.live</string>
   <key>CFBundleExecutable</key><string>TalariaLive</string>
+  <key>CFBundleIconFile</key><string>Talaria</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.17.1</string>
   <key>CFBundleVersion</key><string>30</string>
@@ -91,6 +93,8 @@ fi
 say "✓ Talaria Live est installée : $APP" "✓ Talaria Live is installed: $APP"
 say "  Au premier lancement, autorise-la dans Réglages Système → Confidentialité et sécurité :" \
     "  On first launch, allow it in System Settings → Privacy & Security:"
-say "  Enregistrement de l'écran, Accessibilité et Micro. Puis Contrôle-Espace pour démarrer." \
-    "  Screen Recording, Accessibility and Microphone. Then Control-Space to start."
+say "  Enregistrement de l'écran, Accessibilité (« Ignorer les protections du système et des apps » depuis macOS 27.3) et Micro." \
+    "  Screen Recording, Accessibility (“System & App Protection Override” since macOS 27.3) and Microphone."
+say "  Une petite fenêtre t'y guide, avec l'icône à glisser. Puis Contrôle-Espace pour démarrer." \
+    "  A small card guides you there, with the icon to drag. Then Control-Space to start."
 say "  Vérification : \"$APP/Contents/MacOS/TalariaLive\" --selftest" "  Check: \"$APP/Contents/MacOS/TalariaLive\" --selftest"

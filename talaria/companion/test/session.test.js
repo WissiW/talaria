@@ -639,6 +639,35 @@ test('voice.js: closing while getUserMedia is pending stops every late track and
   assert.equal(streamB.tracks[0].stopped, 1)
 })
 
+test('the headset taken off: said, in writing meanwhile, and the microphone button brings the voice back', async () => {
+  for (const [file, open, close] of [['voice.js', env => env.handlers['voice:start']({ mic: true }), 'voice:close'],
+    ['gemini.js', env => env.handlers['gemini:start']({ ticket: { ws_url: 'wss://example.test', token: 'tok', model: 'm' }, mic: true }), 'gemini:close']]) {
+    const stream = fakeStream()
+    const env = loadRenderer(file, { getUserMedia: async () => stream })
+    const lost = () => env.sent.filter(([channel]) => channel === 'voice:closed')
+    open(env)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(typeof stream.tracks[0].onended, 'function', file + ': nobody hears the microphone go')
+    stream.tracks[0].onended()
+    assert.equal(lost().length, 1, file)
+
+    const r = rig(); live(r)
+    r.session.onVoiceClosed(lost()[0][1])
+    assert.equal(r.session.snapshot().writing, true)
+    assert.ok(r.session.snapshot().said.includes(L('micGone')), r.session.snapshot().said)
+    r.session.toggleMic()
+    r.session.onVoiceReady()
+    assert.equal(r.session.snapshot().mode, 'listening')
+
+    env.handlers[close]()
+    stream.tracks[0].onended()
+    assert.equal(lost().length, 1, file + ': closed on purpose, nothing to say')
+  }
+  const said = new Set(['fr', 'en', 'es', 'de'].map(language => { useLanguage(language); return L('micGone') }))
+  useLanguage('fr')
+  assert.equal(said.size, 4)
+})
+
 test('gemini.js: closing while getUserMedia is pending stops every late track and never opens a socket', async () => {
   const pending = []
   const env = loadRenderer('gemini.js', { getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) })

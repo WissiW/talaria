@@ -354,7 +354,9 @@ class Session {
     this.changed()
   }
 
-  onVoiceClosed (message) { this.voiceFailed(this.voiceTrying ? L('voiceNoWay') : message || L('voiceClosed')) }
+  onVoiceClosed (message) {
+    this.voiceFailed(message === 'mic-gone' ? L('micGone') : this.voiceTrying ? L('voiceNoWay') : message || L('voiceClosed'))
+  }
 
   onVoiceError (message) {
     if (!this.voiceTrying) return

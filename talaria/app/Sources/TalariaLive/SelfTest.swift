@@ -1254,6 +1254,9 @@ enum SelfTest {
               "\(failed) / \(states(p))")
         p = Plan(); p.update("a", abc); p.begins(2); p.ended(true); p.finish()
         check("Une étape sautée porte son propre signe", states(p) == "skipped done todo", states(p))
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(nil)
+        p.update("a", abc); p.begins(3); p.ended(true); p.finish()
+        check("Une étape faite sans preuve n'est ni cochée ni sautée", states(p) == "done todo done", states(p))
         p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(true)
         p.update("a", ["Mail est ouvert", " trouver  le BILLET ", "Ouvrir Numbers", "Noter le prix"])
         let reworded = p.stages.map(\.text) == ["Ouvrir Mail", "Trouver le billet", "Ouvrir Numbers", "Noter le prix"] && states(p) == "done doing todo todo"
@@ -1283,6 +1286,8 @@ enum SelfTest {
         check("Un geste réussi coche, un geste raté non", outcome(["ok": true], ["label": "OK"]) == true && outcome(["ok": false, "error": "x"], [:]) == false
               && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false], ["_try": true]) == nil, "")
         check("Un interrupteur qui n'a pas bougé ne coche pas son étape", outcome(["ok": true, "clicked": "Réduire les animations", "unchanged": true], [:]) == nil, "")
+        check("Une lecture qui n'a rien trouvé non plus", outcome(["ok": true, "changed": [String](), "found": false], [:]) == nil
+              && outcome(["ok": true, "changed": ["42 €"], "value": "42 €"], [:]) == true, "")
         check("Un clic tombé sur autre chose que le nom demandé non plus", outcome(["ok": true, "under_cursor": "Annuler"], ["label": "Envoyer"]) == nil
               && outcome(["ok": true, "under_cursor": "Annuler"], ["x": 10, "y": 20]) == true, "")
     }

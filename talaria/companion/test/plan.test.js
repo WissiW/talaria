@@ -41,6 +41,15 @@ test('a stage jumped over at the start of a turn is skipped, never ticked', () =
   assert.equal(states(p), 'skipped done todo', 'what was never started is not ticked either')
 })
 
+test('a stage acted on without proof is neither ticked nor skipped', () => {
+  const p = new Plan()
+  p.update('a', ABC)
+  p.begins(1); p.ended(true); p.begins(2); p.ended(null)
+  p.update('a', ABC)
+  p.begins(3); p.ended(true); p.finish()
+  assert.equal(states(p), 'done todo done')
+})
+
 test('a new plan for the same request: done stages stay, reworded or left out', () => {
   const p = new Plan()
   p.update('a', ABC)

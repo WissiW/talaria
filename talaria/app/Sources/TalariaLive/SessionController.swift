@@ -1701,7 +1701,8 @@ final class SessionController {
             // Stopped by the user, or a shortcut the brain does another way right after.
             return (result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || args["_try"] != nil ? nil : false
         }
-        // A switch that did not change, or something else than the control it named: not proven, so no tick yet.
+        // A switch that did not change, something else than the control it named, or nothing found to read: not proven,
+        // so no tick yet.
         let missed = result["under_cursor"] != nil && !((args["label"] as? String) ?? "").isEmpty
         return result["unchanged"] != nil || missed ? nil : true
     }

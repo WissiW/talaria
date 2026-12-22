@@ -11,7 +11,7 @@ class Plan {
 
   clear () {
     this.request = ''
-    this.stages = []     // { text, state: 'todo' | 'doing' | 'done' | 'skipped' | 'failed' }
+    this.stages = []     // { text, state: 'todo' | 'doing' | 'done' | 'skipped' | 'failed', tried: an action ran for it }
     this.why = ''        // under the stage it came with, gone when the next one starts
     this.reason = ''     // the same, before an action has started that stage
     this.numbered = []   // the stage behind each number the brain uses
@@ -53,6 +53,7 @@ class Plan {
     this.current = stage
     this.worked = null
     stage.state = 'doing'
+    stage.tried = true
   }
 
   /** It ended: true, false, or null when the user stopped it. */
@@ -77,7 +78,7 @@ class Plan {
   skipBefore (stage) {
     for (const s of this.stages) {
       if (s === stage) break
-      if (s.state === 'todo') s.state = 'skipped'
+      if (s.state === 'todo' && !s.tried) s.state = 'skipped'
     }
   }
 }

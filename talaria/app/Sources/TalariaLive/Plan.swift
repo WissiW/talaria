@@ -8,6 +8,7 @@ struct Plan: Equatable {
         let id: Int
         let text: String
         var state = State.todo
+        var tried = false  // an action ran for it
         var settled: Bool { state == .done || state == .skipped }
     }
 
@@ -60,7 +61,7 @@ struct Plan: Equatable {
         if current != id { settle() }
         current = id
         worked = nil
-        if let now = at(id) { stages[now].state = .doing }
+        if let now = at(id) { stages[now].state = .doing; stages[now].tried = true }
     }
 
     /// It ended; nil when the user stopped it.
@@ -85,7 +86,7 @@ struct Plan: Equatable {
     private mutating func skip(before id: Int) {
         for index in stages.indices {
             if stages[index].id == id { break }
-            if stages[index].state == .todo { stages[index].state = .skipped }
+            if stages[index].state == .todo, !stages[index].tried { stages[index].state = .skipped }
         }
     }
 }

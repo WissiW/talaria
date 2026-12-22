@@ -13,6 +13,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The sphere is alive: it breathes, its feathers beat, and it swells with your voice and its own, with waves around it
   on the Mac. It stays still when the system asks for less motion.
 - A thin rainbow turns slowly around the capsule's glass, as on a soap bubble; copper when it is about to act.
+- The words keep their distance from the edge of the glass whatever their length, no longer wrap again when the mouse
+  brings the buttons, and never part a number from its unit.
+- Windows and Linux: a long answer is shown whole, on several lines, instead of being cut after the first.
 
 ## 0.16.0 — 2026-12-21
 

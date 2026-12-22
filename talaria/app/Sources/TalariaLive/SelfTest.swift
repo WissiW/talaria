@@ -321,6 +321,68 @@ enum SelfTest {
         check("marque de Talaria dessinée", pictures.count == 2 && pictures.allSatisfy { $0.1.count > 2000 }, "\(pictures.map { $0.1.count })")
     }
 
+    /// Every text the capsule can hold, short, long or unbreakable: none comes near the edge of the glass.
+    private static func textTrial(_ pill: Pill, photos: String?) {
+        let say: (String) -> (Activity) -> Void = { text in { $0.dropChoices(); $0.failed = false; $0.countdown = nil; $0.phase = .live; $0.micOn = true
+            $0.action = ""; $0.begin(); $0.asked("x"); $0.says(text) } }
+        let sentence = "Ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour. "
+        let address = "https://www.exemple.fr/" + String(repeating: "chemin-sans-espace-", count: 8)
+        let long = [["title": String(repeating: "Un titre bien trop long ", count: 4), "detail": String(repeating: "et un détail qui ne finit pas ", count: 5)],
+                    ["title": "Court"], ["title": address, "detail": address], ["title": "Quatre", "detail": "x"]]
+        let states: [(String, (Activity) -> Void)] = [
+            ("mot", say("Oui.")), ("ligne", say("Ton appel avec Sarah est demain à 16 h.")), ("ligne pleine", say("Ton appel avec Sarah est demain à 16 h, voilà.")),
+            ("deux lignes", say(sentence)), ("cinq lignes", say(String(repeating: sentence, count: 3))),
+            ("juste sous la limite", say(String(repeating: sentence, count: 5))), ("très long", say(String(repeating: sentence, count: 12))),
+            ("adresse", say(address)), ("lignes", say("Trois tailles :\n- S : 38 à 40\n- M : 41 à 43\n- L : 44 à 46")), ("emoji", say("Bravo 🎉👩‍👩‍👧‍👦 c'est envoyé 🚀")),
+            ("tes mots longs", { $0.asked(String(repeating: sentence, count: 4)) }),
+            ("action longue", { $0.working("t"); $0.action = "Je clique sur « \(String(repeating: "Un bouton au nom très long ", count: 4))»" }),
+            ("compte à rebours long", { $0.action = ""; $0.countdown = ("J'envoie : « \(sentence)\(sentence)»", 2, 3) }),
+            ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
+            ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
+            ("fin de séance", { $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
+            ("erreur longue", { $0.failed = true; $0.status = "Le micro est indisponible : aucun micro n'a été trouvé sur ce Mac, branche-en un puis relance Talaria." }),
+        ]
+        check("Un nombre garde son unité", Words.tied("à 16 h, lequel ? « Oui »") == "à 16\u{a0}h, lequel\u{a0}? «\u{a0}Oui\u{a0}»", "")
+        let last = Words.latest(Words.tied(String(repeating: sentence, count: 4)).trimmingCharacters(in: .whitespaces))
+        check("De tes mots, les derniers, sur deux lignes", last.hasPrefix("… ") && last.hasSuffix("mise à jour.") && Words.height(last) <= 42
+              && Words.latest("Ouvre Notes") == "Ouvre Notes", last)
+        for (name, work) in states {
+            DispatchQueue.main.sync { work(Activity.shared) }
+            Thread.sleep(forTimeInterval: 0.1)
+            for (suffix, left, hover, typing) in [("", false, false, false), (" gauche", true, false, false), (" survol", false, true, false), (" saisie", false, true, true)] {
+                guard let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto(opensLeft: left, hover: hover, typing: typing) } }) else { continue }
+                if let photos { try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("texte \(name)\(suffix).png")) }
+                let near = crowding(data)
+                check("Texte « \(name) »\(suffix) : loin du bord", near == 0, "\(near) points trop près")
+            }
+        }
+        DispatchQueue.main.sync { let a = Activity.shared; a.failed = false; a.phase = .live; a.dropChoices(); a.begin(); a.phase = .live }
+    }
+
+    /// Bright pixels (letters, never the sphere or the glass) between 5 and 14 points from the edge of the capsule.
+    private static func crowding(_ png: Data) -> Int {
+        guard let image = NSBitmapImageRep(data: png)?.cgImage, let bytes = image.dataProvider?.data as Data? else { return -1 }
+        let w = image.width, h = image.height, row = image.bytesPerRow
+        func alpha(_ x: Int, _ y: Int) -> Bool { bytes[y * row + x * 4 + 3] > 200 }
+        let middle = w / 2  // the sphere's centre: always in the capsule, the lowest glass on that column
+        guard let bottom = (0..<h).last(where: { alpha(middle, $0) }) else { return -1 }
+        var top = bottom; while top > 0, alpha(middle, top - 1) { top -= 1 }
+        let line = bottom - 58  // where the sides are straight
+        var left = middle; while left > 0, alpha(left - 1, line) { left -= 1 }
+        var right = middle; while right < w - 1, alpha(right + 1, line) { right += 1 }
+        let r = 58.0, cx = Double(left + right) / 2, cy = Double(top + bottom) / 2
+        let hx = Double(right - left) / 2 - r, hy = Double(bottom - top) / 2 - r
+        var near = 0
+        for y in top...bottom { for x in left...right {
+            let dx = abs(Double(x) - cx) - hx, dy = abs(Double(y) - cy) - hy
+            let depth = r - (hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0))
+            guard depth > 10, depth < 28, abs(x - middle) > 60 else { continue }
+            let i = y * row + x * 4, red = Int(bytes[i]), green = Int(bytes[i + 1]), blue = Int(bytes[i + 2])
+            if min(red, green, blue) > 140, max(red, green, blue) - min(red, green, blue) < 40 { near += 1 }
+        } }
+        return near
+    }
+
     private static func capsuleTrial(offscreen: Bool, photos: String?) {
         let pill = Pill()
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
@@ -365,6 +427,7 @@ enum SelfTest {
                 try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name) gauche.png"))
             }
         }
+        textTrial(pill, photos: photos)
         // 0.16.0: what the mouse and the keyboard opened does not outlive the request, nor the session.
         let layout = DispatchQueue.main.sync { pill.testLayout() }
         DispatchQueue.main.sync { layout.typing = true; pill.testSubmit("Ouvre Notes") }

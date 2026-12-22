@@ -33,9 +33,22 @@ window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   level: typeof Voice !== 'undefined' && Voice.level ? Voice.level() : 0
 }))
 
+// A number keeps its unit, and a French sign its word: never cut between two lines (as on the Mac).
+const tied = text => text.replace(/(\d) (?=(?:h|min|s|km|m|cm|kg|g|°C|Go|Mo|ko)(?![\p{L}\d])|[€%])/gu, '$1\u00a0')
+  .replace(/« /g, '«\u00a0').replace(/ (?=[?!:;»])/g, '\u00a0')
+
 function show (text, kind) {
+  text = tied(text)
+  if (line.textContent === text && line.dataset.kind === kind) return
   line.textContent = text
   line.dataset.kind = kind
+  while (kind === 'you' && line.scrollHeight > line.clientHeight + 2 && text.includes(' ')) {  // of your words, the latest
+    text = text.replace(/^(… )?\S+\s+/, '')
+    line.textContent = '… ' + text
+  }
+  const long = kind !== 'action' && line.scrollHeight > line.clientHeight + 2
+  line.toggleAttribute('data-long', long)
+  line.scrollTop = long ? line.scrollHeight : 0
 }
 
 function choiceButton (choice, number, kind) {

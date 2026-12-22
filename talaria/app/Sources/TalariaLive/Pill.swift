@@ -216,9 +216,11 @@ final class Pill: NSObject, NSWindowDelegate {
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
-    @MainActor func testPhoto(opensLeft: Bool = false) -> Data? {
+    @MainActor func testPhoto(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> Data? {
         let side = PillLayout()
         side.opensLeft = opensLeft
+        side.hover = hover
+        side.typing = typing
         let view = PillView(activity: activity, layout: side, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
@@ -383,12 +385,17 @@ struct PillView: View {
 
     var body: some View {
         let words = activity.words
-        let long = words.reply && Words.height(words.text) > Words.limit
+        let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
+        let long = words.reply && Words.height(text) > Words.limit
+        let lines = words.yours ? 2 : words.reply ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
         let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
+        // Something wider below: the sphere and the buttons stay at the two ends of their row.
+        let wide = !choices.isEmpty || layout.typing && live
+        let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
             if left { Spacer(minLength: 0) } else { Spacer().frame(width: Pill.size.width / 2 - 29) }
@@ -399,30 +406,33 @@ struct PillView: View {
                         .padding(.bottom, 10)
                         .transition(.opacity.combined(with: .offset(y: 12)))
                 }
-                Hug(width: 470) {
+                Hug(width: 505) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: long ? .top : .center, spacing: 10) {
                             if left && !sphere {
                                 controls.padding(.leading, 6)
-                                if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
+                                if wide { Spacer(minLength: 0) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
                             }
                             Orb(activity: activity).frame(width: 46, height: 46)
                             if !left && !sphere {
-                                if !words.text.isEmpty { Words(text: words.text, soft: words.yours, long: long) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
+                                if wide { Spacer(minLength: 0) }
                                 controls.padding(.trailing, 6)
                             }
                         }
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
-                                .padding(.leading, left ? 4 : 46)
+                                .padding(.leading, left ? 10 : 46)
+                                .padding(.trailing, left ? 0 : 6)
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {
                             Text(L("Dis son numéro ou son nom, ou clique."))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.55))
-                                .padding(.leading, left ? 14 : 56)
-                                .padding(.bottom, 6)
+                                .padding(.leading, left ? 20 : 56)
+                                .padding(.bottom, 10)
                         }
                         if layout.typing && live {
                             TextField(L("Écris ta demande"), text: $draft)
@@ -533,15 +543,30 @@ private struct Hug: Layout {
 }
 
 /// The one thing to read right now. A long answer scrolls, its latest words in view.
-private struct Words: View {
+struct Words: View {
     let text: String
     let soft: Bool
     let long: Bool
+    let lines: Int?
 
     @Environment(\.flat) private var flat
 
     static let limit: CGFloat = 190
-    private static let width: CGFloat = 340
+    /// The same with or without the buttons the mouse brings: the words never move under it.
+    private static let width: CGFloat = 320
+
+    /// A number keeps its unit, and a French sign its word: « 16 h », « Lequel ? » are never cut between two lines.
+    static func tied(_ text: String) -> String {
+        text.replacingOccurrences(of: "(?<=\\d) (?=(?:h|min|s|€|%|km|m|cm|kg|g|°C|Go|Mo|ko)\\b|[€%])|(?<=«) | (?=[?!:;»])", with: "\u{a0}", options: .regularExpression)
+    }
+
+    /// The end of what is being said, whole words, on two lines at most.
+    static func latest(_ text: String) -> String {
+        guard height(text) > 42 else { return text }
+        var words = text.split(separator: " ")
+        while words.count > 1, height("… " + words.joined(separator: " ")) > 42 { words.removeFirst() }
+        return "… " + words.joined(separator: " ")
+    }
 
     static func height(_ text: String) -> CGFloat {
         let style = NSMutableParagraphStyle()
@@ -552,17 +577,21 @@ private struct Words: View {
 
     var body: some View {
         if long && flat {
-            label.frame(width: Words.width, height: Words.limit, alignment: .bottom).clipped().padding(.vertical, 8)
+            label.frame(width: Words.width, height: Words.limit, alignment: .bottom).mask(fade).padding(.vertical, 10)
         } else if long {
             ScrollView { label.frame(maxWidth: .infinity, alignment: .leading) }
                 .defaultScrollAnchor(.bottom)
                 .scrollIndicators(.never)
                 .frame(width: Words.width, height: Words.limit)
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
-                .padding(.vertical, 8)
+                .mask(fade)
+                .padding(.vertical, 10)
         } else {
-            label.padding(.vertical, 7).padding(.trailing, 4)
+            Hug(width: Words.width) { label }.padding(.vertical, 10)
         }
+    }
+
+    private var fade: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
     }
 
     private var label: some View {
@@ -570,8 +599,7 @@ private struct Words: View {
             .font(.system(size: 14))
             .lineSpacing(3)
             .foregroundStyle(.white.opacity(soft ? 0.66 : 0.96))
-            .lineLimit(soft ? 2 : nil)
-            .truncationMode(.head)
+            .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .contentTransition(.opacity)
     }

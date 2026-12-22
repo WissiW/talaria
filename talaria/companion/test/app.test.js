@@ -86,6 +86,13 @@ async function launch (t, { alone = true, platform = process.platform } = {}) {
     } }
 }
 
+test('a second copy never starts: the first one keeps its link', async t => {
+  const second = await launch(t, { alone: false })
+  assert.equal(second.link.started, 0, 'it would take the first one\'s link over')
+  assert.equal(second.windows.length, 0)
+  second.electron.app.emit('will-quit')
+})
+
 test('asleep or locked: the session ends, a request under way with it', async t => {
   const r = await launch(t, { platform: 'win32' })
   for (const event of ['suspend', 'lock-screen']) {

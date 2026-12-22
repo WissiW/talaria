@@ -19,7 +19,8 @@ const selftestArg = process.argv.find(a => a.startsWith('--selftest='))
 const SELFTEST = selftestArg ? selftestArg.slice('--selftest='.length) : ''
 
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')  // Wayland: the desktop's own shortcut portal
-if (!app.requestSingleInstanceLock()) {
+const alone = app.requestSingleInstanceLock()
+if (!alone) {
   app.quit()
 } else {
   app.on('second-instance', (event, argv) => { if (!argv.includes('--background') && session) session.toggle() })
@@ -280,12 +281,19 @@ async function selftest (folder) {
   check('overlay drawing', ink > 0, String(ink))
   const shot = await snap()
   check('screenshot', Boolean(shot.image), shot.image ? `${shot.width}x${shot.height}` : 'none (no screen access here)')
+  // A second copy, started and gone: the first one still answers.
+  const second = require('child_process').spawn(process.execPath, [...process.argv.slice(1).filter(a => !a.startsWith('--selftest=')), '--background'], { stdio: 'ignore' })
+  const left = await Promise.race([new Promise(resolve => second.on('exit', () => resolve(true))), wait(20000)])
+  if (!left) second.kill()
+  const answer = await talk({ cmd: 'state' }).catch(e => ({ error: e.message }))
+  check('second copy', left && answer.ok, left ? answer.error : 'still there after 20 s')
   report.ok = Object.entries(report.checks).every(([name, c]) => c.ok || name === 'screenshot')
   fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1))
   return report.ok ? 0 : 1
 }
 
-app.whenReady().then(() => {
+// A second copy may still get this far before it quits: it must not take over the first one's link and shortcut.
+if (alone) app.whenReady().then(() => {
   webSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(permission === 'media'))
   webSession.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'media')
   start()

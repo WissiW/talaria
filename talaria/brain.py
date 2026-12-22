@@ -14,6 +14,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
+                  "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
+                  before it says so; true when one did; left out when that cannot be known
     brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
                   with `ask`, a question: silence is a no
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}

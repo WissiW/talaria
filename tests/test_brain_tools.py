@@ -703,6 +703,7 @@ def test_without_its_sentence_the_model_looks_first(say):
 
 @pytest.mark.parametrize("result,more,why", [
     ({"ok": False, "error": "introuvable"}, {}, "not every action succeeded"),
+    ({"ok": True, "seen": False}, {}, "no window of it"),
     (OK, {"answer": {"note": "écran masqué"}}, "look at the screen"),
     (OK, {"before": lambda b: b.notes.append("[L'utilisateur a dit pendant la tâche : « et Mail »]")}, "said more"),
     (OK, {"before": lambda b: b.more.update(t1="et Mail")}, "said more")])
@@ -766,3 +767,10 @@ def test_a_sentence_written_with_another_gesture_is_never_said():
     step = {"tool": "open_app", "args": {**NOTES, "say": OPENED}}   # copied into a step: the plan has its own
     text, turns, sent, _ = ends([call(1, "act", {"steps": [step], "say": ""})], {"c1.0": OK})
     assert (text, turns) == (LOOKED, 2)
+
+
+def test_a_plan_whose_app_did_not_come_in_front_is_not_said_done():
+    plan = call(1, "act", {"steps": [{"tool": "open_app", "args": NOTES}], "say": OPENED})
+    text, turns, _, asked = ends([plan], {"c1.0": {"ok": True, "seen": False}})
+    assert (text, turns) == (LOOKED, 2) and "no window of it" in answers(asked)["c1"]["say"]["why"]
+    assert ends([plan], {"c1.0": {"ok": True, "seen": True}})[:2] == ends([plan], {"c1.0": OK})[:2] == (OPENED, 1)   # an app that says nothing of it: as before

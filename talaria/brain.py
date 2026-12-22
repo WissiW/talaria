@@ -611,11 +611,12 @@ def _closing(calls: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
 
 
 def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
-    """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere)."""
+    """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere, an app of which no
+    window came in front). Hands that do not send `seen` cannot tell: nothing more is asked of them."""
     for c in calls:
         r = results.get(c["call_id"])
         if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor") \
-                or r.get("unchanged"):
+                or r.get("unchanged") or r.get("seen") is False:
             return False
     return True
 
@@ -1288,6 +1289,8 @@ class Brain:
                 not_said["why"] = "a tool called beside these actions failed: read its answer, and do not say it is done"
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
+            elif any(isinstance(r, dict) and r.get("ok") is True and r.get("seen") is False for r in results.values()):
+                not_said["why"] = "it was asked to open, but no window of it was seen in front: look at the screen before saying it is open"
             turn.extend(self._replies(planned, results, finish, not_said))
             follow = [{"type": "text", "text": "Écran après ces actions." if answer.get("image") or answer.get("elements")
                        else "Pas de nouvelle capture de l'écran après ces actions."}]

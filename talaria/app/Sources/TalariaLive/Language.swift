@@ -309,20 +309,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("%@ is a protected site (bank, payment or taxes).", "%@ es un sitio protegido (banco, pagos o impuestos).", "%@ ist eine geschützte Website (Bank, Zahlung oder Steuern)."),
     "Le quota de ta clé Gemini est atteint. Attends qu'il se renouvelle, ou vérifie la facturation sur aistudio.google.com.":
         ("Your Gemini key has reached its quota. Wait for it to renew, or check billing at aistudio.google.com.", "Tu clave de Gemini ha alcanzado su cuota. Espera a que se renueve o revisa la facturación en aistudio.google.com.", "Das Kontingent deines Gemini-Schlüssels ist erreicht. Warte, bis es sich erneuert, oder prüfe die Abrechnung auf aistudio.google.com."),
-    "Mac en veille":
-        ("Mac asleep", "Mac en reposo", "Mac im Ruhezustand"),
-    "La voix ne répond pas. Vérifie ta connexion, puis réessaie.":
-        ("The voice is not answering. Check your connection, then try again.", "La voz no responde. Comprueba tu conexión e inténtalo de nuevo.", "Die Stimme antwortet nicht. Prüfe deine Verbindung und versuch es noch einmal."),
-    "Arrêté avant la fin.":
-        ("Stopped before the end.", "Detenido antes de terminar.", "Vor dem Ende gestoppt."),
-    "Terminé.":
-        ("Finished.", "Terminado.", "Fertig."),
-    "Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).":
-        ("Talaria has been updated: run “hermes talaria app” to update the app (%@ → %@).", "Talaria se ha actualizado: ejecuta «hermes talaria app» para actualizar la app (%@ → %@).", "Talaria wurde aktualisiert: Führe „hermes talaria app“ aus, um die App zu aktualisieren (%@ → %@)."),
-    "Ton agent a fini":
-        ("Your agent is done", "Tu agente ha terminado", "Dein Agent ist fertig"),
-    "Je vérifie…":
-        ("Checking…", "Lo compruebo…", "Ich prüfe es…"),
     "Oui":
         ("Yes", "Sí", "Ja"),
     "Non":

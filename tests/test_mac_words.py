@@ -35,6 +35,14 @@ def test_every_sentence_of_the_mac_app_is_in_the_four_languages():
     assert sorted({f"{name}: {text}" for name, text in [*used(), *shown_by_name()] if text not in known}) == []
 
 
+def test_a_sentence_is_translated_once():
+    """The same key twice stops the app at its first word; the compiler says nothing."""
+    table = (SOURCES / "Language.swift").read_text(encoding="utf-8").split("private let words", 1)[1]
+    keys = re.findall(rf"^\s*{TEXT}\s*:\s*\(", table, re.M)
+    assert set(keys) >= set(rows()) and len(keys) > 100
+    assert [key for key in set(keys) if keys.count(key) > 1] == []
+
+
 def test_a_translation_keeps_the_blanks_of_its_sentence():
     assert [french for french, others in rows().items() if any(o.count("%@") != french.count("%@") or not o for o in others)] == []
 

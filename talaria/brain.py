@@ -1309,7 +1309,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     """A completion function on Hermes's own provider client (credentials resolved and kept by Hermes).
     Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal.
     `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
-    without."""
+    with low, then without."""
     state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True,
                              "cache": True, "require": True}
 
@@ -1354,9 +1354,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 state["parallel"] = False  # this provider refuses it: never send it again
                 kwargs.pop("parallel_tool_calls", None)
                 return create(made, name, **kwargs)
-            if refused and state["effort"] and "reason" in text:
-                state["effort"] = ""  # this model takes no reasoning effort: never send it again
-                return made.chat.completions.create(model=name, **kwargs)
+            if refused and state["effort"] and any(word in text for word in ("reason", "effort", "thinking")):
+                # Not a level of this model: its lowest one, for without any it takes its own, often its slowest. Then none.
+                state["effort"] = "low" if state["effort"] != "low" else ""
+                return create(made, name, **kwargs)
             raise
 
     def client(fresh: bool = False) -> tuple[Any, str]:

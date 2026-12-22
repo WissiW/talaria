@@ -258,3 +258,21 @@ def test_each_thing_a_route_refuses_is_learned_whatever_the_order():
         return whole(content="ok")
     complete = client(create, "claude-x", effort="low")
     assert complete([{"role": "system", "content": "s"}, {"role": "user", "content": "x"}], []).content == "ok"
+
+
+# ── 13. An effort that is refused ────────────────────────────────────────────
+
+@pytest.mark.parametrize("effort, takes, tried", [
+    ("minimal", ("low", "medium"), ["minimal", "low", "low"]), ("none", ("low", "medium"), ["none", "low", "low"]),
+    ("xhigh", ("low", "medium"), ["xhigh", "low", "low"]), ("minimal", (), ["minimal", "low", None, None]), ("low", (), ["low", None, None])])
+def test_an_effort_that_is_refused_goes_down_to_low_then_to_nothing(effort, takes, tried):
+    seen = []
+
+    def create(**kw):
+        seen.append(kw.get("extra_body", {}).get("reasoning", {}).get("effort"))
+        if seen[-1] and seen[-1] not in takes:
+            raise Refusal("output_config.effort: Input should be 'low', 'medium' or 'high'")   # Claude's own words: no « reason » in them
+        return whole(content="ok")
+    complete = client(create, effort=effort)
+    complete([], []); complete([], [])
+    assert seen == tried

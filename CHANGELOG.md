@@ -77,7 +77,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   your answer. Never while it works or while you type to it.
 - What you were typing on the Talaria page in Hermes is still there if the session ends meanwhile.
 - Mac: Talaria never answers from an old picture of your screen. When it cannot see the screen, it knows it, and "Screen
-  sharing refused" is said only when it is refused.
+  access refused" is said only when it is refused.
 - Mac: plug a screen in, remove it or resize it: the plan, the drawings and the capsule follow. The mark near the pointer
   redraws only its own corner instead of the whole screen.
 - Mac: called right after waking, Talaria gives the network eight seconds before it goes on in writing. If another app comes

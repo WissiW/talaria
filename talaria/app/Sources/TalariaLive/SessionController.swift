@@ -1061,6 +1061,8 @@ final class SessionController {
     func testDelegate(_ id: String) { delegated(id) }
     func testSound(_ level: Double) { voice.onLevels?(level, 0) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
+    func testInput() { monitor.testInput() }
+    func testWaitForUser() { _ = waitForUser(needsMouse: true) }
     func testPressStop() { pressStop() }
     func testShowCapsule() { pill.show() }
     func testFail(_ message: String) { fail(message) }
@@ -1361,6 +1363,8 @@ final class SessionController {
         let already = Date().timeIntervalSince(takeoverAt) < 1
         if busy { takeoverAt = Date() }
         talk.unlock()
+        // An action was waiting for the mouse, and now the screen has changed: it will not run.
+        if busy, changed, userTookOver { Activity.main { $0.takenBack = true } }
         guard busy, Self.yields(changed: changed, counting: counting, already: already) else { return }
         Trace.log("REPRISE : tu as pris la souris ou le clavier, le plan en cours est abandonné")
         cancelAll(byTakeover: true)  // a countdown or a wait for a control stops too
@@ -1704,7 +1708,7 @@ final class SessionController {
         // A switch that did not change, something else than the control it named, or nothing found to read: not proven,
         // so no tick yet.
         let missed = result["under_cursor"] != nil && !((args["label"] as? String) ?? "").isEmpty
-        return result["unchanged"] != nil || missed ? nil : true
+        return result["unchanged"] != nil || missed || (result["found"] as? Bool) == false ? nil : true
     }
 
     /// A model that is lost clicks the same thing again and again. A switch is clicked once per request, anything
@@ -1774,11 +1778,13 @@ final class SessionController {
             let interrupted = self.turnInterrupted
             self.turnInterrupted = false
             if interrupted {  // the plan is dropped; replan once the user lets go
+                Activity.main { $0.takenBack = true }
                 self.pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
                 let limit = Date().addingTimeInterval(20)
                 while self.monitor.idleSeconds < 1.2 && Date() < limit && !self.stopRequested && self.isActive(id) {
                     usleep(100_000)
                 }
+                Activity.main { $0.takenBack = false }
                 guard !self.stopRequested, self.isActive(id) else { return }
                 self.pill.setState(L("Je reprends…"))
             }
@@ -2260,6 +2266,7 @@ final class SessionController {
         let deadline = Date().addingTimeInterval(15)
         while monitor.holds(needsMouse: needsMouse) && Date() < deadline && !stopRequested { usleep(100_000) }
         userTookOver = false
+        Activity.main { $0.takenBack = false }
         if monitor.holds(needsMouse: needsMouse) {
             return ["ok": false, "error": "The user is still using the computer. Ask them before going on."]
         }

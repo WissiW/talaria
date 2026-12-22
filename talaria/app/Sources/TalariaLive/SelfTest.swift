@@ -1860,6 +1860,36 @@ enum SelfTest {
         DispatchQueue.main.sync { usleep(1_500_000); session.testPressStop() }
         pause(1)
         check("Un stop pendant l'arrivée du plan ne le ramène pas", busy32 && plan().isEmpty && !busy(), "occupée avant : \(busy32), \(plan())")
+        // 33. The user takes the request back by hand: the plan folds while they are at it, then comes back with its ticks.
+        // A mere move leaves it there.
+        func paused() -> Bool { DispatchQueue.main.sync { Activity.shared.paused } }
+        func hands(_ seconds: Double, _ each: () -> Void) { let limit = Date().addingTimeInterval(seconds); while Date() < limit { session.testInput(); each(); pause(0.05) } }
+        pause(1)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        until("doing todo todo")
+        DispatchQueue.main.sync { session.testTakeover() }
+        var during33 = Set<String>()
+        hands(3.2) { if paused() { pause(0.05); during33.insert(plan()) } }
+        while paused() { usleep(20_000) }
+        let after33 = plan()
+        check("Une demande reprise à la main range son plan, puis le ramène", during33 == [""] && after33 == "doing todo todo", "\(during33.sorted()) puis \(after33)")
+        pause(4.5)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        until("doing todo todo")
+        var moved = Set<String>(), clicked = Set<String>()
+        session.testInput()
+        let wait = DispatchGroup()
+        DispatchQueue.global().async(group: wait) { session.testWaitForUser() }
+        pause(0.2)
+        hands(0.4) { if paused() { moved.insert(plan()) } }
+        DispatchQueue.main.sync { session.testTakeover() }
+        hands(0.4) { if paused() { clicked.insert(plan()) } }
+        wait.wait()
+        pause(0.05)
+        let resumed = plan()
+        check("Un geste qui attend la souris : le plan reste, sauf si tu cliques", moved == ["doing todo todo"] && clicked == [""] && !resumed.isEmpty,
+              "bougée : \(moved.sorted()), cliquée : \(clicked.sorted()), ensuite : \(resumed)")
+        if busy() { DispatchQueue.main.sync { session.testPressStop() }; pause(1) }
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.

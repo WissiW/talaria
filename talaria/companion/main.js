@@ -45,6 +45,7 @@ let overlay = null
 let session = null
 let link = null
 let escapeOn = false
+let quitting = false
 
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
@@ -64,6 +65,19 @@ function makeWindows () {
   capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it)
   capsule.setIgnoreMouseEvents(true, { forward: true })
   capsule.loadFile(path.join(__dirname, 'capsule.html'))
+  capsule.on('close', event => {  // Alt+F4 in its field: the session ends, the window stays for the next one
+    if (quitting) return
+    event.preventDefault()
+    session.stop()
+  })
+  capsule.webContents.on('render-process-gone', () => {  // its page crashed, with the voice and the field that was open
+    if (quitting) return
+    session.typing = false
+    session.stop()
+    capsule.setFocusable(false)
+    capsule.setIgnoreMouseEvents(true, { forward: true })
+    setTimeout(() => { if (!capsule.isDestroyed()) capsule.reload() }, 1000)  // a page that crashes each time does not spin
+  })
 
   const area = screen.getPrimaryDisplay().bounds
   overlay = new BrowserWindow({
@@ -127,6 +141,11 @@ function start () {
     note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
     mute: muted => toCapsule(`${engine}:mute`, muted)
   }
+  /** The capsule and the overlay on the screen as it is now. */
+  const place = () => {
+    capsule.setBounds(capsuleBounds())
+    overlay.setBounds(screen.getPrimaryDisplay().bounds)
+  }
   const ui = {
     changed: () => {
       const state = session.snapshot()
@@ -135,12 +154,15 @@ function start () {
       if (link) link.publish()
     },
     chime: () => toCapsule('chime'),
-    show: () => { capsule.setBounds(capsuleBounds()); capsule.showInactive(); overlay.showInactive() },
+    show: () => { place(); capsule.showInactive(); overlay.showInactive() },
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
     locked: () => process.platform === 'linux' && powerMonitor.getSystemIdleState(60) === 'locked',  // no 'lock-screen' there
     escape: setEscape,
     snap
+  }
+  for (const change of ['display-metrics-changed', 'display-added', 'display-removed']) {
+    screen.on(change, () => { if (!quitting) { place(); ui.changed() } })
   }
   const tools = {
     choose: args => run(hermes, ['talaria', 'choose', ...args]),
@@ -281,6 +303,45 @@ async function selftest (folder) {
   check('overlay drawing', ink > 0, String(ink))
   const shot = await snap()
   check('screenshot', Boolean(shot.image), shot.image ? `${shot.width}x${shot.height}` : 'none (no screen access here)')
+  // Left on all day: whatever happens to its windows, the session ends and Talaria can be called again.
+  const inside = code => Promise.race([capsule.webContents.executeJavaScript(code).catch(() => null), wait(1000)])
+  const until = async (test, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await test()) return true; return false }
+  const again = async () => { session.stop(); await talk({ cmd: 'errand', text: 'Ouvre Notes' }) }
+  const ends = async (name, event) => {  // live just before, over just after
+    await again()
+    const before = session.phase
+    event()
+    check(name, before === 'live' && await until(() => session.phase === 'idle', 2000), `${before} → ${session.phase}`)
+  }
+  const whole = () => JSON.stringify(overlay.getBounds()) === JSON.stringify(screen.getPrimaryDisplay().bounds)
+  overlay.setBounds({ x: 0, y: 0, width: 640, height: 480 })
+  check('overlay out of place', await until(() => !whole()), JSON.stringify(overlay.getBounds()))
+  await again()
+  check('overlay follows the screen', await until(whole), JSON.stringify(overlay.getBounds()))
+  await ends('locked', () => powerMonitor.emit('lock-screen'))
+  check('edge at rest when hidden', await until(() => inside("document.getAnimations().every(a => a.animationName !== 'turn' || a.playState === 'paused')")))
+  await again()
+  check('edge turns when shown', await until(() => inside("matchMedia('(prefers-reduced-motion: reduce)').matches || document.getAnimations().some(a => a.animationName === 'turn' && a.playState === 'running')")))
+  await ends('capsule closed', () => capsule.close())
+  check('capsule still there', !capsule.isDestroyed())
+  // The sphere: dots of colour in its canvas, copied right after a picture. No graphics card on some test machines.
+  const lit = `new Promise(resolve => requestAnimationFrame(() => { const copy = Object.assign(document.createElement('canvas'), { width: 160, height: 160 }).getContext('2d')
+    copy.drawImage(document.getElementById('orb'), 0, 0); resolve(copy.getImageData(0, 0, 160, 160).data.some(v => v > 40)) }))`
+  if (await inside("Boolean(document.getElementById('orb').getContext('webgl'))")) {
+    await again()
+    check('sphere drawn', await until(() => inside(lit)))
+    await inside("window.card = document.getElementById('orb').getContext('webgl').getExtension('WEBGL_lose_context'); card.loseContext()")
+    check('sphere lost', await until(async () => await inside(lit) === false))
+    await inside('card.restoreContext()')
+    check('sphere back', await until(() => inside(lit)))
+  }
+  await inside('window.old = true')
+  await ends('page crashed', () => capsule.webContents.forcefullyCrashRenderer())
+  check('page back', await until(async () => await inside("document.readyState === 'complete' && !window.old") === true))
+  await again()
+  check('page alive', await until(async () => /^Vu /.test(await inside('document.getElementById("line").textContent') || '')))
+  session.stop()
+
   // A second copy, started and gone: the first one still answers.
   const second = require('child_process').spawn(process.execPath, [...process.argv.slice(1).filter(a => !a.startsWith('--selftest=')), '--background'], { stdio: 'ignore' })
   const left = await Promise.race([new Promise(resolve => second.on('exit', () => resolve(true))), wait(20000)])
@@ -302,8 +363,11 @@ if (alone) app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {})  // lives in the background, like the Mac app
+app.on('before-quit', () => {  // while its windows are still there
+  quitting = true
+  if (session) session.stop()
+})
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
-  if (session && session.phase !== 'idle') session.stop()
   if (link) link.stop()
 })

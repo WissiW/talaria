@@ -125,6 +125,49 @@ test('Linux locked during a countdown: the send does not go', async t => {
   assert.equal(r.brain.sent.at(-1).type, 'cancel')
 })
 
+test('the capsule closed (Alt+F4) ends the session, and opens again; quitting really quits', async t => {
+  const r = await launch(t)
+  await r.errand()
+  r.capsule.close()
+  assert.equal(r.capsule.destroyed, false)
+  assert.equal((await r.state()).phase, 'idle')
+  assert.equal((await r.errand()).ok, true)
+  assert.equal(r.capsule.visible, true)
+  r.electron.app.quit()  // with its session still live
+  assert.ok(r.windows.every(w => w.destroyed))
+  assert.equal(r.link.stopped, 1)
+})
+
+test('the capsule\'s page crashed: the session ends and the page is loaded again', async t => {
+  const r = await launch(t)
+  await r.talk()
+  r.electron.ipcMain.emit('ui:keyboard', {}, true)
+  r.capsule.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+  assert.equal((await r.state()).phase, 'idle')
+  r.pass(2)
+  assert.equal(r.capsule.reloads, 1)
+  await r.talk()
+  r.pass(130)
+  assert.equal((await r.state()).phase, 'idle', 'the field that was open went with the page')
+})
+
+test('another screen: the overlay and the capsule follow it, at once and at the next session', async t => {
+  const r = await launch(t)
+  const fits = () => {
+    assert.deepEqual(r.overlay.bounds, { x: 0, y: 0, ...r.desk })
+    assert.equal(r.capsule.bounds.x + r.capsule.bounds.width / 2, r.desk.width / 2)
+  }
+  Object.assign(r.desk, { width: 900, height: 600 })
+  await r.errand()
+  fits()
+  Object.assign(r.desk, { width: 3440, height: 1440 })
+  r.electron.screen.emit('display-metrics-changed')
+  fits()
+  Object.assign(r.desk, { width: 1200, height: 800 })
+  r.electron.screen.emit('display-removed')
+  fits()
+})
+
 test('you are writing in the capsule: the session waits for you', async t => {
   const r = await launch(t)
   await r.talk()

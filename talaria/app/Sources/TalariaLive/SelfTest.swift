@@ -15,6 +15,7 @@ enum SelfTest {
 
     static func main(arguments: [String]) {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        Kept.startTrial()
         Settings.shared.load()
         History.enabled = false
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
@@ -552,6 +553,20 @@ enum SelfTest {
                   && Pill.settled(NSPoint(x: -300, y: -200), in: desk) == NSPoint(x: 29, y: 0)
                   && Pill.settled(NSPoint(x: 700, y: 890), in: desk).y == 900 - Pill.size.height
                   && Pill.settled(NSPoint(x: 700, y: 100), in: desk) == NSPoint(x: 700, y: 100), "")
+        // Left against the edge, it is there again at the next session; the place you gave your own capsule has not moved.
+        DispatchQueue.main.sync { Activity.shared.countdown = nil; layout.rest() }
+        Thread.sleep(forTimeInterval: 0.6)
+        let yours = UserDefaults.standard.string(forKey: "capsulePosition"), was = DispatchQueue.main.sync { pill.testPlace() }
+        _ = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: -6000, height: 0)) }
+        Thread.sleep(forTimeInterval: 1)
+        let left = DispatchQueue.main.sync { pill.testPlace() }
+        pill.hide()
+        Thread.sleep(forTimeInterval: 0.5)
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.5)
+        let back = DispatchQueue.main.sync { pill.testPlace() }
+        check("Laissée contre le bord, elle y est encore à la séance suivante", left != was && back == left, "\(was) → \(left) → \(back)")
+        check("Un essai ne déplace pas ta capsule", UserDefaults.standard.string(forKey: "capsulePosition") == yours, "\(yours ?? "nulle part")")
         // Once the request is sent, the keyboard goes back to the app in front.
         let had = DispatchQueue.main.sync { layout.typing = true; return pill.testTakeKeys() }
         DispatchQueue.main.sync { pill.testSubmit("Ouvre Notes") }

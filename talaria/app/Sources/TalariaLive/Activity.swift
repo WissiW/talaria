@@ -66,7 +66,7 @@ final class Activity: ObservableObject {
     /// The plugin's version when it is newer than this app, which then has to be built again.
     @Published var update = ""
     /// The voice model of the latest session, for the Hermes page.
-    var model = UserDefaults.standard.string(forKey: "model") ?? "" { didSet { UserDefaults.standard.set(model, forKey: "model") } }
+    var model = Kept["model"] ?? "" { didSet { Kept["model"] = model } }
 
     // Read at each animation frame by the orb; not published, to avoid redrawing everything ten times a second.
     private(set) var micLevel = 0.0

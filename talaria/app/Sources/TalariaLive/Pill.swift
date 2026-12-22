@@ -133,7 +133,7 @@ final class Pill: NSObject, NSWindowDelegate {
         switch event.type {
         case .leftMouseDown:
             // Not from the text field at the bottom, where a drag selects words.
-            let field = layout.typing && Pill.size.height - at.y > layout.glass.maxY - 46
+            let field = layout.typing && activity.phase == .live && Pill.size.height - at.y > layout.glass.maxY - 46
             // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
             held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
         case .leftMouseDragged:

@@ -564,7 +564,12 @@ enum SelfTest {
         let byRow = DispatchQueue.main.sync { pill.testDrag(from: 0, up: 75, by: NSSize(width: 0, height: 40)) }
         let byField = DispatchQueue.main.sync { pill.testDrag(from: 60, up: 26, by: NSSize(width: 0, height: 40)) }
         check("Un plan affiché, la sphère se glisse encore et le champ non", byRow.height == 40 && byField == .zero, "\(byRow) / \(byField)")
-        DispatchQueue.main.sync { layout.typing = false; Activity.shared.worked("g", answering: false); Activity.shared.dropPlan() }
+        // The session failed with the field open: it is gone, the sphere drags the error away.
+        DispatchQueue.main.sync { let a = Activity.shared; a.dropPlan(); a.failed = true; a.status = "Le cerveau s'est arrêté"; a.phase = .idle }
+        Thread.sleep(forTimeInterval: 0.6)
+        let byError = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: 0, height: 40)) }
+        check("Une erreur arrivée pendant la saisie se glisse par la sphère", byError.height == 40, "\(byError)")
+        DispatchQueue.main.sync { layout.typing = false; let a = Activity.shared; a.failed = false; a.phase = .live; a.worked("g", answering: false) }
         // Left high on a larger screen: it opens whole on this one. The place is given to this run only.
         let defaults = UserDefaults.standard, given = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         let (area, frame) = DispatchQueue.main.sync { () -> (NSRect, NSRect) in

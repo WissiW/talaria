@@ -51,6 +51,20 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Stopped.", "Detenido.", "Beendet."),
     "Arrêté (Échap).":
         ("Stopped (Esc).", "Detenido (Esc).", "Beendet (Esc)."),
+    "Arrêté avant la fin.":
+        ("Stopped before the end.", "Detenido antes de terminar.", "Vor dem Ende gestoppt."),
+    "Terminé.":
+        ("Finished.", "Terminado.", "Fertig."),
+    "Mac en veille":
+        ("Mac asleep", "Mac en reposo", "Mac im Ruhezustand"),
+    "Je vérifie…":
+        ("Checking…", "Comprobando…", "Ich prüfe…"),
+    "Ton agent a fini":
+        ("Your agent is done", "Tu agente ha terminado", "Dein Agent ist fertig"),
+    "La voix ne répond pas. Vérifie ta connexion, puis réessaie.":
+        ("The voice is not answering. Check your connection, then try again.", "La voz no responde. Comprueba tu conexión y vuelve a intentarlo.", "Die Stimme antwortet nicht. Prüfe deine Verbindung und versuche es dann erneut."),
+    "Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).":
+        ("Talaria was updated: run “hermes talaria app” to update the app (%@ → %@).", "Talaria se ha actualizado: ejecuta «hermes talaria app» para actualizar la app (%@ → %@).", "Talaria wurde aktualisiert: Führe „hermes talaria app“ aus, um die App zu aktualisieren (%@ → %@)."),
     "Connexion…":
         ("Connecting…", "Conectando…", "Verbinden…"),
     "C'est fait.":

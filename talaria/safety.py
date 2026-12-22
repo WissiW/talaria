@@ -349,7 +349,13 @@ RISKY: tuple[str, ...] = (
     r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|authorized_keys|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
     r"|\bcrontab\s+(?!-l)\S|\blaunchctl\s+(?:load|bootstrap|submit)\b|\bschtasks\s.*/create\b",
 )
-_TERMINAL_RE, _EDITOR_RE = re.compile(TERMINALS, re.I), re.compile(EDITORS, re.I)
+# Fields that receive somebody, by their name once folded.
+RECEIVES = (r"^(?:envoyer |send |enviar |senden )?(?:a|to|an|para|cc|cci|ccn|cco|bcc)\s*[:(]?\s*$|^to recipients|destinat|\brecipients?\b|empfanger|\binvit|einlad"
+            r"|\bguests?\b|\bshare\b|\bpartag|\bfreigeb|\bteilen\b|\bcompartir\b|\b(?:add|ajouter|anadir|agregar)\b.{0,12}\b(?:people|person|group|member|membre|miembro)"
+            r"|(?:personen|mitglieder|gaste).{0,12}hinzufugen")
+_TERMINAL_RE, _EDITOR_RE, _RECEIVES_RE = re.compile(TERMINALS, re.I), re.compile(EDITORS, re.I), re.compile(RECEIVES)
+_MAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_SIGNS_SAID_RE = re.compile(r"\b(?:point|dot|punto|punkt|arobase|arroba|at|tiret|dash|hyphen|guion|minus|bindestrich)\b ?")
 _RISKY_RES = [re.compile(pattern, re.I | re.M) for pattern in RISKY]
 # The user speaks of their own agent; « un agent immobilier » is somebody else.
 _AGENT_RE = re.compile(r"\bhermes\b|(?:^|\b(?:mon|ton|l|my|your|the|mi|tu|el|al|mein\w*|dein\w*|de[rnm]) )agent(?:e|en)?\b(?! (?:immobili|commercial|d assur|de voyage|de la ))")
@@ -364,15 +370,19 @@ def is_editor(app: str) -> bool:
     return _EDITOR_RE.search(app or "") is not None
 
 
+def receives(label: str) -> bool:
+    return _RECEIVES_RE.search(_fold(label)) is not None
+
+
 def risky(command: str) -> str:
     """What makes a command one to have agreed to, from there to its end; "" for npm test, git push, ls…"""
     return next((command[found.start():].lstrip(" ;&|(\n") for pattern in _RISKY_RES if (found := pattern.search(command))), "")
 
 
 def _told(text: str, said: str) -> bool:
-    """The user said these very words, however the voice cut them (« n p m test », « le bon coin »)."""
-    letters = _squeeze(text)
-    return 0 < len(letters) <= 200 and re.search(r"\b" + " ?".join(letters) + r"\b", _plain(said)) is not None
+    """The user said these very words, however the voice cut them (« n p m test », « paul arobase exemple point com »)."""
+    letters, heard = _squeeze(text), _plain(said)
+    return 0 < len(letters) <= 200 and any(re.search(r"\b" + " ?".join(letters) + r"\b", words) for words in (heard, _SIGNS_SAID_RE.sub("", heard)))
 
 
 def _read(text: str, said: str, seen: str) -> bool:
@@ -458,19 +468,22 @@ def slips_out(url: str, said: str, seen: str) -> bool:
         len(_squeeze(piece)) > 3 and _squeeze(piece) in there for piece in unquote(tail).split("/")))
 
 
-def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", "")) -> dict[str, Any]:
+def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", ""), known: str = "") -> dict[str, Any]:
     """What the hands cannot know of a gesture. ``said``: the user's words in this request; ``seen``: all that was read on
     the screen and on pages; ``before``: what was typed on the same line until now, and what had been seen when it began.
     "from": "user", they said that text; "screen", it was read there and they did not say it; absent, the model wrote it.
+    "to": e-mail addresses in it that they neither said nor have in their notes (``known``).
     "asked": they asked for that kind of thing, a paste, or their agent. "show": the address of a site they did not name,
     to be shown a few seconds unless "site" is the one in front."""
     if name == "type_text":
         text = str(args.get("text") or "")
+        strangers = [mail for mail in _MAIL_RE.findall(text) if mail.lower() not in known.lower() and not _told(mail, said)]
+        found = {"to": ", ".join(strangers)[:200]} if strangers else {}
         signs = set(text.strip()) & set("\n;|&<>`$")
         if _told(text, said) and signs <= set(said):
-            return {"from": "user"}
+            return {**found, "from": "user"}
         line, then = before
-        return {"from": "screen"} if _read(text, said, seen) or line and _read(line + text, said, then) else {}
+        return {**found, "from": "screen"} if _read(text, said, seen) or line and _read(line + text, said, then) else found
     if name in ("press_keys", "click"):
         return {"asked": True} if _PASTES_RE.search(_fold(said)) else {}
     if name == "open_url":

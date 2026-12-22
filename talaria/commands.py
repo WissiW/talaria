@@ -131,7 +131,7 @@ def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     policy = Policy.from_settings(setting)
     return {"blocked_apps": list(policy.blocked_apps), "bank_apps": list(safety.BANK_APPS), "blocked_domains": list(policy.blocked_domains),
             "confirm_words": list(policy.confirm_words),
-            "terminals": safety.TERMINALS, "editors": safety.EDITORS, "risky": list(safety.RISKY)}
+            "terminals": safety.TERMINALS, "editors": safety.EDITORS, "receives": safety.RECEIVES, "risky": list(safety.RISKY)}
 
 
 ENGINES = ("gpt-live", "gemini")

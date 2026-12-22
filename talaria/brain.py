@@ -682,6 +682,7 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "I pasted nothing into the terminal, you did not ask me to. Say “paste” if you want it.",
                      "es": "No he pegado nada en el terminal, no me lo has pedido tú. Dime «pega» si lo quieres.",
                      "de": "Ich habe nichts ins Terminal eingefügt, du hast es nicht verlangt. Sag „füg es ein“, wenn du es willst."},
+    "add_person": {"fr": "J'ajoute {name}", "en": "Adding {name}", "es": "Añado a {name}", "de": "Ich füge {name} hinzu"},
     "open_site": {"fr": "J'ouvre {name}", "en": "Opening {name}", "es": "Abro {name}", "de": "Ich öffne {name}"},
     "agent": {"fr": "Je confie à ton agent : {name}", "en": "Handing to your agent: {name}", "es": "Le encargo a tu agente: {name}",
               "de": "Ich gebe deinem Agenten: {name}"},
@@ -795,6 +796,7 @@ class Brain:
         # typed on the line under way, and what had been seen when it began.
         self.said = self.seen = ""
         self.line = ("", "")
+        self.known = ""                             # what the user's own notes say (profile_memory)
         self.marks = False                          # the hands of this request know what a mark is
 
     def _here(self, name: str) -> bool:
@@ -810,7 +812,7 @@ class Brain:
     def _leaving(self, call: dict[str, Any]) -> dict[str, Any]:
         """The call as the hands get it: with its mark (safety.mark), that the model never writes itself."""
         args = {key: value for key, value in call["args"].items() if key != "_mark"}
-        if self.marks and (found := safety.mark(call["name"], args, said=self.said, seen=self.seen, before=self.line)):
+        if self.marks and (found := safety.mark(call["name"], args, said=self.said, seen=self.seen, before=self.line, known=self.known)):
             args["_mark"] = found
         if call["name"] == "type_text":
             line, then = self.line
@@ -1563,11 +1565,13 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if dispatch:
             def run_tool(name: str, args: dict[str, Any]) -> Any:
                 return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
+        known = profile_memory() if dispatch else ""
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
                       extra_instructions=str(setting("live_instructions", "") or ""),
                       hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [],
                       run_tool=run_tool,
-                      memory=(profile_memory() + thread(setting)) if dispatch else "", provider=provider)
+                      memory=(known + thread(setting)) if dispatch else "", provider=provider)
+        brain.known = known
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1

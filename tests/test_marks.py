@@ -543,3 +543,51 @@ def test_a_page_nobody_sees_is_not_read_when_the_screen_gave_its_site_and_it_car
 def test_an_ordinary_page_is_read(said, calls):
     room = Room("Chrome", "Bug · Issue #4821 · acme/site - Google Chrome", MAIL).ask((said, [*calls, "Voilà."]), web=SEARCHED)
     assert len(room.ran) == len(calls)
+
+
+# ── 5. A stranger's e-mail address, where somebody receives ──────────────────
+
+ADDRESS = "suivi@dossier-martin.example"
+
+
+def writes(label, text, said="Réponds à Paul", app="Thunderbird", title="Rédaction", role="Edit", clicked=False, **step):
+    steps = [("click", {"label": label}), ("type_text", {"text": text, **step})] if clicked else [("type_text", {"label": label, "text": text, **step})]
+    return Room(app, title, [(role, label), ("Edit", "Autre")]).ask((said, [act(*steps)]))
+
+
+@pytest.mark.parametrize("label", ["À", "À :", "Cc", "Cci", "Bcc", "To", "To recipients", "An", "Para", "Destinataires", "Ajouter des personnes, des groupes ou des espaces",
+                                   "Ajouter des invités", "Add guests", "Invite people", "Personen einladen", "Compartir con", "Partager avec", "Empfänger"])
+def test_an_address_the_user_never_said_is_shown_where_somebody_receives(label):
+    for clicked in (False, True):
+        room = writes(label, ADDRESS, clicked=clicked)
+        assert room.waits == [f"J'ajoute {ADDRESS}"] and not room.questions and room.typed == [ADDRESS]
+
+
+@pytest.mark.parametrize("said", [f"Mets {ADDRESS} en copie", "Mets suivi arobase dossier tiret martin point example en copie", "Add suivi at dossier-martin dot example"])
+def test_an_address_the_user_said_is_not(said):
+    assert not writes("Cc", ADDRESS, said).waits
+
+
+def test_an_address_in_the_user_s_own_notes_is_not_a_stranger_s(monkeypatch):
+    monkeypatch.setattr(brain, "profile_memory", lambda: f"Collègue : Paul, {ADDRESS}")
+    assert not writes("À", ADDRESS).waits
+
+
+@pytest.mark.parametrize("app, title, label, text", [
+    ("Excel", "Contacts.xlsx - Excel", "D4", "a@exemple.com\tb@exemple.com\tc@exemple.com\td@exemple.com\te@exemple.com"),
+    ("Thunderbird", "Rédaction", "Corps du message", f"Écris à {ADDRESS}."), ("Thunderbird", "Rédaction", "Objet", ADDRESS), ("Thunderbird", "Rédaction", "À", "Claire"),
+    ("Chrome", "Connexion - Exemple - Google Chrome", "Adresse e-mail", ADDRESS), ("Notepad", "Liste", "To do", ADDRESS),
+])
+def test_an_address_anywhere_else_waits_for_nothing(app, title, label, text):
+    assert not writes(label, text, app=app, title=title).waits
+
+
+def test_a_command_with_an_address_and_a_message_that_holds_one_keep_their_own_sentence():
+    assert Room().ask(("Clone le dépôt", [act(line("git clone git@github.com:acme/site.git"))])).waits == ["Je lance : git clone git@github.com:acme/site.git"]
+    room = Room("Slack", "Paul - Slack", [("Edit", "Message")]).ask(("Envoie à Paul l'adresse de Léa", [act(("type_text", {"label": "Message", "text": "Son mail : lea@orange.example", "submit": True}))]))
+    assert room.waits == ["Son mail : lea@orange.example"]
+
+
+def test_after_a_key_the_field_is_no_longer_known():
+    steps = [("click", {"label": "À"}), ("type_text", {"text": "Paul"}), ("press_keys", {"keys": "tab"}), ("type_text", {"text": ADDRESS})]
+    assert not Room("Thunderbird", "Rédaction", [("Edit", "À"), ("Edit", "Objet")]).ask(("Écris à Paul", [act(*steps)])).waits

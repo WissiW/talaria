@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_editor, is_terminal,
-                     names_a_thing, on_web, risky, site_in_front, yes_for)
+                     names_a_thing, on_web, receives, risky, site_in_front, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -568,6 +568,7 @@ class Driver:
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
         self._ax_fresh_at = 0.0
+        self._field = ""             # the last thing clicked: where the next text goes
         self._lines: dict[str, list[tuple[str, str]]] = {}   # per app that runs what is typed: the line under way, whose words
         self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
         self._ran: set[str] = set()  # the lines that went through: a terminal still shows them
@@ -1180,6 +1181,7 @@ class Driver:
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
             out = self.call(cu)
+            self._field = control.label if control else called
             self.show({"type": "overlay", "name": "cursor_click", "args": {}})
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
@@ -1206,6 +1208,10 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
+                self._field = control.label if control else called
+            if (stranger := _mark(args).get("to")) and receives(self._field) and self.approvals != "off" and not self._asked:
+                self._count(_say("add_person", name=str(stranger)), COUNTDOWN, cancelled)
+                self._asked = "count"
             where = self._runs(control)
             if where and submit and not text:
                 self._command(where, cancelled)
@@ -1244,6 +1250,8 @@ class Driver:
             else:
                 self._ask(_say("ask_agent"), order, cancelled, long=True)
             return {"ok": True}
+        if name in ("press_keys", "open_app", "open_url"):
+            self._field = ""
         if name == "press_keys":
             asked = str(args.get("keys") or "")
             if self.platform != "darwin" and _RUN_BOX_RE.search(asked):

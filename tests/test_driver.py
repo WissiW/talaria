@@ -672,6 +672,27 @@ def test_a_stop_while_the_window_settles_asks_the_model_nothing_more():
     assert len(asked) == 2 and asked[1].startswith("Et là ?")
 
 
+def test_a_stop_during_the_first_look_asks_the_model_nothing():
+    """The companion says the second half of a sentence as a stop and a new request, often within the first second."""
+    import time
+    asked = []
+
+    class Stopping(Hands):
+        def __call__(self, args):
+            if not self.calls:
+                self.tell({"type": "cancel", "id": "t1"})
+                self.tell({"type": "task", "id": "t2", "text": "Ouvre Notes et écris bonjour"})
+                time.sleep(0.2)
+            return super().__call__(args)
+
+    def complete(messages, tools):
+        asked.append(messages[-1]["content"][0]["text"])
+        return NS(content="Voilà.", tool_calls=[])
+    out = drive(Stopping(), complete, {"type": "task", "id": "t1", "text": "Ouvre Notes"})
+    assert [m["id"] for _, m in out if m["type"] == "done"] == ["t2"]
+    assert len(asked) == 1 and asked[0].startswith("Ouvre Notes et écris bonjour")
+
+
 def test_the_controls_and_the_picture_are_taken_together():
     import time
 

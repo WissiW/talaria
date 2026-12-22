@@ -815,6 +815,8 @@ class Brain:
              choice: str = "auto") -> tuple[list[dict[str, Any]], str, bool]:
         """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
         each is complete, so the Mac starts on the first while the model writes the next."""
+        if task_id in self.cancelled:  # stopped while the screen was read: there was no reply to cut yet
+            raise _Withdrawn()
         started = time.monotonic()
         first: list[float] = []
 

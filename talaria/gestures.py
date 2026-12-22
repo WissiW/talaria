@@ -471,10 +471,12 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     return ("" if _trim(fold(new), YES) != fold(new) else "rest"), None
 
 
-def only_please(said: Any, new: Any) -> bool:
-    """Nothing more than a « please » was added to what was said, the sentence said again from its start or not."""
-    said, new = fold(said), fold(new)
-    return not _trim(new[len(said):].strip() if f"{new} ".startswith(f"{said} ") else new, PLEASE)
+def only_please(said: Any, after: tuple[str, ...]) -> bool:
+    """Nothing more than a « please » was added to what was said: `after`, all that was heard since, each time with the sentence
+    again from its start or not."""
+    said = fold(said)
+    added = [new[len(said):] if f"{new} ".startswith(f"{said} ") else new for new in map(fold, after)]
+    return not _trim(" ".join(" ".join(added).split()), PLEASE)
 
 
 def has_verb(words: Any, language: str = "fr") -> bool:

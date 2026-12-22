@@ -190,6 +190,22 @@ def test_a_please_does_not_leave_a_raise_half_way_and_enough_does(app, monkeypat
         assert mac.do(handed, free=True)["to"] == device.points == (100 if finished else 30), handed
 
 
+@pytest.mark.parametrize("pieces,finished", [
+    (["ça suffit", "s'il te plaît"], False), (["stop", "s'il te plaît"], False), (["non", "s'il te plaît"], False), (["ça", "ça suffit", "s'il", "s'il te plaît"], False),
+    (["ça suffit", ""], False), (["mets le son à fond ça suffit", "s'il te plaît"], False), (["mets le son à fond ça suffit", "mets le son à fond ça suffit s'il te plaît"], False),
+    (["s'il te plaît", "ça suffit"], False), (["s'il", "s'il te", "s'il te plaît"], True), (["s'il te plaît", ""], True), ([""], True),
+    (["mets le son à fond.", "mets le son à fond. S'il te plaît"], True), (["s'il te plaît", "s'il te plaît"], True)])
+def test_enough_said_apart_from_the_please_still_leaves_the_raise_where_it_is(app, pieces, finished):
+    for handed in {1, max([n for n, words in enumerate(pieces, 2) if words], default=1)}:   # the first words, or the last ones
+        device = Device(5)
+        mac = app(device)
+        mac.ask(1, "mets le son à fond")
+        assert mac.do(1)["to"] == 30
+        for n, words in enumerate(pieces, 2):
+            mac.ask(n, words)
+        assert mac.do(handed, free=True)["to"] == device.points == (100 if finished else 30), handed
+
+
 def test_a_please_finishes_nothing_but_the_raise_it_follows(app):
     device = Device(5)
     mac = app(device, model=[reply("", call("set_sound", to=100))])

@@ -1527,7 +1527,8 @@ class _Done:
     def __init__(self, n: str, first: str, gesture: dict[str, Any], said: str = ""):
         self.n, self.first, self.gesture, self.said, self.at = n, first, gesture, said.strip(), time.monotonic()
         self.moved: Optional[volume.Moved] = None   # once the sound was read again
-        self.after = ("", "")   # the last words heard since, and their n
+        self.after: tuple[str, ...] = ()   # all that was heard since, a sentence that grew kept once
+        self.after_n = ""                  # and the n of the last words
         self.show = ""
 
 
@@ -1606,7 +1607,7 @@ class Direct:
     def _finish(self, last: _Done, free: bool) -> volume.Moved:
         """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » changes
         nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
-        if not free or not last.moved or last.after[0] and not gestures.only_please(last.said, last.after[1]):
+        if not free or not last.moved or not gestures.only_please(last.said, last.after):
             return self._still()
         moved = self.sound.finish(last.moved)  # type: ignore[union-attr]
         if moved.kind == "done":
@@ -1663,9 +1664,10 @@ class Direct:
         self.known = True
         text = str(message.get("text") or "")
         then, gesture = self._read(text)
-        n, last = str(message.get("n")), self.last
-        if last and last.n != n:
-            last.after = (n, text)
+        n, last, new = str(message.get("n")), self.last, gestures.fold(text)
+        if last and last.n != n and new:
+            kept = last.after[:-1] if last.after and new.startswith(last.after[-1]) else last.after
+            last.after, last.after_n = (*kept, new), n
         self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
@@ -1688,7 +1690,7 @@ class Direct:
         if message.get("undo"):
             last = self._forget()
             self._soon(lambda: self._back(last), tell)
-        elif last and last.n and (last.n == n or then == "nothing" and last.after[0] == n):
+        elif last and last.n and (last.n == n or then == "nothing" and last.after_n == n):
             self._soon(lambda: self._finish(last, free), tell)
         elif gesture and gesture["do"] == "sound":
             self.asked[n] = (text, "", None)   # done once, whatever is ordered again later

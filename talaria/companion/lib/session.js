@@ -536,6 +536,10 @@ class Session {
         this.changed()
         break
       }
+      case 'approvals':  // changed in Hermes since the brain started
+        this.about.approvals = message.mode
+        this.changed()
+        break
       case 'rtc':
         if (!message.ok || !message.sdp) { this.voiceFailed(message.error || 'GPT-Live', { quota: Boolean(message.quota) }); break }
         if (this.phase === 'idle' || !this.voiceTrying) { if (message.release_id) this.hermes.rtcClose(message.release_id); break }

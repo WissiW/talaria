@@ -725,3 +725,11 @@ test('the brain is not there either: the session ends, as before', () => {
   r.session.onVoiceError('no-route')
   assert.equal(r.session.phase, 'idle')
 })
+
+test('approvals changed in Hermes while the brain runs: the page shows the mode in force', () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '', approvals: 'off' })
+  r.session.onBrain({ type: 'approvals', mode: 'manual' })
+  assert.equal(r.session.snapshot().brain.approvals, 'manual')
+})

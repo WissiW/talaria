@@ -657,10 +657,8 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
     "ask_pay_any": {"fr": "Je lance le paiement ?", "en": "Shall I make the payment?", "es": "¿Hago el pago?", "de": "Soll ich die Zahlung auslösen?"},
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
-    "ask_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
-                 "de": "Soll ich zum Löschen {name} drücken?"},
-    "ask_selected": {"fr": "Je supprime ce qui est sélectionné ?", "en": "Shall I delete what is selected?", "es": "¿Borro lo que está seleccionado?",
-                     "de": "Soll ich das Ausgewählte löschen?"},
+    "ask_keys": {"fr": "Je supprime ce qui est sélectionné ?", "en": "Shall I delete what is selected?", "es": "¿Borro lo seleccionado?",
+                 "de": "Soll ich die Auswahl löschen?"},
     # A send during an errand of the agent's, with nobody at the computer.
     "ask_send": {"fr": "J'envoie « {name} » ?", "en": "Shall I send “{name}”?", "es": "¿Envío «{name}»?", "de": "Soll ich „{name}“ senden?"},
     "ask_send_keys": {"fr": "J'appuie sur {name} pour envoyer ?", "en": "Shall I press {name} to send?", "es": "¿Pulso {name} para enviar?",
@@ -998,14 +996,20 @@ class Brain:
             planned = [c for c in wire_calls if not self._here(c["name"]) and c["name"] != "finish"]  # INVALID kept, in order
             wire_calls = [c for c in wire_calls if not self._here(c["name"]) and c["name"] not in self.inner]
 
-            def run_tool(c: dict[str, Any]) -> str:
-                content = self._hermes(c)
+            def run_tool(c: dict[str, Any]) -> Optional[str]:
+                """None when a stop came meanwhile: an agent started after it would go on alone."""
+                content = "" if task_id in self.cancelled else self._hermes(c)
+                if task_id in self.cancelled:
+                    return None
                 args = c.get("args") if isinstance(c.get("args"), dict) else {}
                 about = args.get("query") or args.get("url") or ""
-                send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
+                if c["name"] != "ask_agent" or not content.startswith('{"ok": false'):   # refused: no agent at work to show
+                    send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
                 return content
             for c in local:
-                turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": run_tool(c)})
+                if (content := run_tool(c)) is None:
+                    break
+                turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": content})
             if task_id in self.cancelled:
                 self._remember(text, "(interrompu)")
                 return
@@ -1032,7 +1036,10 @@ class Brain:
                 return
             for c in wire_calls:   # shown by the hands, or agreed to: it starts
                 if c["name"] == "ask_agent" and (results.get(c["call_id"]) or {}).get("ok"):
-                    results[c["call_id"]] = json.loads(run_tool(c))
+                    if (content := run_tool(c)) is None:
+                        self._remember(text, "(interrompu)")
+                        return
+                    results[c["call_id"]] = json.loads(content)
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
@@ -1616,7 +1623,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         to_agent: Any = agent_runner(send) if dispatch else None
         if dispatch:
             def run_tool(name: str, args: dict[str, Any]) -> Any:
-                return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
+                if name != "ask_agent":
+                    return dispatch(name, args)
+                started = to_agent(str(args.get("task") or ""))
+                if started.get("ok") and current.get("id") in cancelled:   # stopped at that very moment
+                    to_agent.stop()
+                return started
         known = profile_memory() if dispatch else ""
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
                       extra_instructions=str(setting("live_instructions", "") or ""),

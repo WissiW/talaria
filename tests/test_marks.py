@@ -828,7 +828,7 @@ def test_what_the_model_says_a_command_does_is_not_a_second_question(text, inten
 
 def test_a_question_the_terminal_asks_itself_is_asked_once():
     room = at(shows=["Are you sure you want to delete this branch? [y/N]"], answer="yes").ask(("Dis oui", [act(line("y"))]))
-    assert room.questions == ["J'appuie sur return pour supprimer ? — Are you sure you want to delete this br…"] and not room.waits
+    assert room.questions == ["Je supprime ce qui est sélectionné ? — Are you sure you want to delete this br…"] and not room.waits
     room = at(shows=["Proceed? [Y/n]"]).ask(("Dis oui", [act(line("y"))]))
     assert room.waits == ["Dans le terminal : y"] and not room.questions
 
@@ -1113,7 +1113,7 @@ def test_after_a_search_the_delete_key_is_on_a_file():
     search = ("type_text", {"label": "Rechercher dans Documents", "text": "Compta", "submit": True})
     for app, title in (("explorer.exe", "Documents"), ("Outlook", "Courrier - Outlook")):
         room = Room(app, title, [("Edit", "Rechercher dans Documents"), ("ListItem", "Compta")]).ask(("Cherche Compta", [act(search, ("press_keys", {"keys": "down"}), ("press_keys", {"keys": "delete"}))]))
-        assert room.questions == ["Je supprime ce qui est sélectionné ?"] and ("key", "delete") not in room.done
+        assert room.questions == ["Je supprime ce qui est sélectionné ? — delete"] and ("key", "delete") not in room.done
 
 
 CART = [("Edit", "Code promo"), ("Text", "Total : 249,00 €")]

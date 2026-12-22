@@ -18,7 +18,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "formulaire": two fields, then sent; "cherche Paul": a search validated, then a reply sent; "deux lignes": then ⌘V;
 - "silence": action A at once, then nothing, as during a long search;
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
-- "veille": handed to the Hermes agent, which works until it is told to stop;
+- "puis la corbeille": once done, asks « Je vide aussi la corbeille ? »;
+- "veille": handed to the Hermes agent, which works until it is told to stop; "agent": it hands it over, or is about to;
 - anything else: one action, then "Fait".
 """
 import base64
@@ -33,6 +34,7 @@ remembered = []
 notes = []
 cancelled = set()
 plans = {}
+handed = []
 
 
 def send(message):
@@ -68,6 +70,8 @@ def plan_of(task_id, *steps):
 def start(task):
     task_id, text = task["id"], task.get("text", "")
     plans[task_id] = text
+    if "agent" in text:
+        handed.append(task_id)
     if "raté" in text:
         later(0.2, task_id, {"type": "announce", "failed": True, "task": text, "text": "Ton agent n'a pas pu finir.", "detail": "boom"})
     if text.startswith("Confie le rapport"):
@@ -193,6 +197,9 @@ def finish(results):
         text += f", après={base64.b64decode(results.get('image') or '').decode(errors='replace') or 'non'}"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
+    if "puis la corbeille" in text:
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": "C'est supprimé. Je vide aussi la corbeille ?"})
+        return
     later(0.2, task_id, {"type": "done", "id": task_id,
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 
@@ -216,7 +223,8 @@ for raw in sys.stdin:
         plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
     elif kind == "note":
         notes.append(str(message.get("text")))
-    elif kind == "stop_agent":
+    elif kind == "stop_agent" and handed:   # says nothing with no agent to stop, as the real one
+        handed.clear()
         send({"type": "announce", "failed": True, "text": "Ton agent est arrêté."})
     elif kind == "quit":
         break

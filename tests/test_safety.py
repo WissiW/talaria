@@ -222,6 +222,9 @@ def test_a_name_that_only_speaks_of_it_keeps_the_three_seconds(role, label, kind
     assert needs(label, role, waits=True, intent="delete") == (kind or "delete"), "declared, it is asked all the same"
 
 
+PAGE = "Projets - Google Chrome"
+
+
 @pytest.mark.parametrize("title,window,label,kind", [
     ("Supprimer le fichier", [("bouton", "Annuler")], "OK", "delete"),
     ("Supprimer le fichier", [("bouton", "Non")], "Oui", "delete"),
@@ -236,12 +239,33 @@ def test_a_name_that_only_speaks_of_it_keeps_the_three_seconds(role, label, kind
     ("Aide - Google Chrome", [("texte", "Supprimer un compte"), ("bouton", "Annuler")], "OK", ""),
     ("", [("texte", "Voulez-vous vraiment quitter ?"), ("bouton", "Annuler")], "OK", ""),
     ("Supprimer le fichier", [("bouton", "Annuler")], "Annuler", ""),
+    # A web page: only its own dialog, the way out beside the words.
+    (PAGE, [("texte", "Supprimer définitivement ce projet ?"), ("bouton", "Annuler")], "Continuer", "delete"),
+    (PAGE, [("texte", "Supprimer définitivement ce projet ?"), ("bouton", "Annuler")], "OK", "delete"),
+    (PAGE, [("texte", "Supprimer définitivement ce projet ?"), ("bouton", "Annuler")], "Confirmer", "delete"),
+    (PAGE, [("texte", "Delete this project? This cannot be undone."), ("bouton", "Cancel")], "Continue", "delete"),
+    (PAGE, [("texte", "Delete project"), ("texte", "This action cannot be undone."), ("bouton", "Cancel")], "Continue", "delete"),
+    (PAGE, [("texte", "¿Eliminar este proyecto?"), ("bouton", "Cancelar")], "Aceptar", "delete"),
+    (PAGE, [("texte", "Dieses Projekt wird endgültig gelöscht."), ("bouton", "Abbrechen")], "Weiter", "delete"),
+    (PAGE, [("texte", "Voulez-vous vraiment supprimer ce projet ?"), ("bouton", "Annuler")], "Oui", "delete"),
+    (PAGE, [("texte", "Comment supprimer mon compte ?"), ("texte", "Réponse")], "OK", ""),                  # it only speaks of it
+    (PAGE, [("texte", "Comment supprimer mon compte ?"), *[("lien", "Article")] * 8, ("bouton", "Annuler")], "OK", ""),
+    # A sheet over the app's own, large window.
+    ("Documents", [*[("ligne", "Fichier")] * 30, ("texte", "Voulez-vous vraiment supprimer « Projet » ?"), ("bouton", "Annuler")], "OK", "delete"),
+    # What went at once before still does.
+    ("Schuhe - Google Chrome", [("texte", "Sicher bezahlen mit PayPal"), ("texte", "Wir verwenden Cookies")], "OK", ""),
+    ("Schuhe - Google Chrome", [("texte", "Sicher bezahlen mit PayPal"), ("texte", "Warenkorb")], "Weiter einkaufen", ""),
+    ("Schuhe", [("texte", "Sicher bezahlen mit PayPal"), ("champ", "Postleitzahl")], "Weiter", ""),
+    ("", [("texte", "Are you sure you want to sign out? You will need your password in order to come back."), ("bouton", "No")], "Yes", ""),
+    ("", [("texte", "Êtes-vous sûr de vouloir quitter ? Un transfert est en cours"), ("bouton", "Non")], "Oui", ""),
+    ("", [("texte", "Are you sure you want to pay $45?"), ("bouton", "No")], "Yes", "pay"),
 ])
 def test_a_dialog_s_own_words_say_what_its_ok_does(title, window, label, kind):
     window = [*window, ("bouton", label)]
     assert needs(label, window=window, title=title) == kind
     if label != "Annuler":
         assert needs(None, waits=False, window=window, title=title, keys="Enter") == kind, "Return presses that button"
+        assert needs(None, waits=False, window=window, title=title, keys="space") == kind
 
 
 def test_the_shortcuts_that_delete_need_a_yes_but_not_the_ones_that_send():
@@ -261,9 +285,15 @@ def test_the_two_lists_hold_every_word_that_pays_or_deletes_and_only_words_that_
         assert needs(word)
 
 
-@pytest.mark.parametrize("label", ["Ich bin kein Roboter", "Ich bin einverstanden", "Binaire", "Robin", "Combine"])
+@pytest.mark.parametrize("label", ["Ich bin kein Roboter", "Ich bin einverstanden", "Binaire", "Robin", "Combine", "Bin gleich da", "Bin dabei!",
+                                   "Tom – Bin gleich da", "bin zu Hause", "Wo bin ich?", "Ja, bin da"])
 def test_the_everyday_word_for_a_bin_is_a_whole_word(label):
-    assert click(label) is None
+    assert click(label) is None and needs(label) == ""
+
+
+@pytest.mark.parametrize("label", ["Bin", "Bin…", "Bin (3)", "Move to Bin", "Empty Bin", "Move to the bin", "Recycle Bin", "Put in the Bin"])
+def test_an_english_bin_is_still_one(label):
+    assert click(label)[0] == "approve" and needs(label) == "delete"
 
 
 def test_the_amounts_a_text_holds():
@@ -298,3 +328,13 @@ def test_an_ordinary_app_is_no_terminal(app):
 def test_what_starts_any_command_may_be_a_terminal():
     from talaria.safety import is_editor
     assert all(is_editor(app) for app in ("krunner", "python.exe", "node.exe", "mstsc.exe", "", "explorer.exe", "Code.exe"))
+
+
+@pytest.mark.parametrize("label,which", [
+    ("Supprimer Rapport.pdf", True), ("Payer 45 €", True), ("Supprimer « Projet Alpha »", True), ("Delete “Alpha”", True), ("Supprimer clip.mp4", True),
+    ("Supprimer", False), ("Supprimer la photo", False), ("Delete event", False), ("Supprimer tout", False), ("Supprimer 3 éléments", False),
+    ("Supprimer l'événement", False), ("Supprimer Projet Alpha", False), ("OK", False), ("", False),
+])
+def test_only_what_no_other_thing_is_called_tells_which_one_it_is(label, which):
+    from talaria.safety import identifies
+    assert identifies(label) is which

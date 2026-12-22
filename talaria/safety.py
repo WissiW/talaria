@@ -173,13 +173,16 @@ LITTLE_WORDS: tuple[str, ...] = (
     "files", "item", "items", "email", "emails", "selected", "el", "los", "las", "al", "este", "esta", "mover", "tirar", "ahora",
     "definitivamente", "archivo", "archivos", "elemento", "elementos", "mensaje", "correo", "den", "die", "das", "der", "diese",
     "verschieben", "jetzt", "endgültig", "datei", "dateien", "element", "elemente", "nachricht",
+    "avec", "pour", "sur", "with", "from", "for", "of", "on", "con", "para", "por", "mit", "von", "für",
 )
 # What only looks like one of these buttons: something still to be done ("Factures à valider"), a cookie panel's
-# "Confirm my choices", an accounting entry ("Offene Posten"), the German "ich bin". Taken out of the folded label first; the same on the Mac.
+# "Confirm my choices", an accounting entry ("Offene Posten"), the German "bin", "am": the English one is
+# the whole name, or follows an English word. Taken out of the folded label first; the same on the Mac.
 HARMLESS = (
     r"\ba (valider|confirmer|soumettre)\b|\b(por|pendientes? de) confirmar\b|(?<!\bum )\bzu bestatigen\b|\boffene[nr]? posten\b"
     r"|\b(confirm|confirmer|valider|confirmar)( (my|your|mes|ma|vos|les|la|mis|mi|tus|las))?( cookie)? (choices|choix|selection|seleccion|preferences|preferencias|cookies)\b"
-    r"|\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\b|\bich bin\b|\bbin ich\b"
+    r"|\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\b"
+    r"|(?<!\bthe )(?<!\bto )(?<!\bempty )(?<!\brecycle )(?<!\bin )(?<!\byour )\bbin\b(?:(?=.*[^\W\d])|(?<=\w bin))"
 )
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
@@ -320,7 +323,6 @@ def hosts_in(text: str) -> list[str]:
     return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(_USERINFO_RE.sub(r"\1", text or ""))]
 
 
-# Words that only look like a button's: still to be done, a status; "ich bin", German for "I am".
 def _match_word(label: str, word: str) -> bool:
     folded_word = _fold(word)
     if not folded_word:
@@ -608,11 +610,19 @@ _PAYS_RE = re.compile(r"(?<![a-z])(?:pay|buy|purchas|order|checkout|transfer|pai
                       r"|bezahl|zahlung|kauf|bestell|uberweis)")
 # "Are you sure…", in any window. "Sur" alone is also "on".
 _SURE_RE = re.compile(r"etes[- ]vous (?:bien )?(?:sur|certain)|es[- ]tu (?:bien )?(?:sur|certain)|vraiment|are you sure|really want"
-                      r"|segur[oa] que|esta[s]? segur|realmente|sicher|wirklich")
+                      r"|segur[oa] que|esta[s]? segur|realmente|sind sie sicher|bist du sicher|wirklich")
+# Nothing brings it back.
+_FOR_GOOD_RE = re.compile(r"definitivement|irreversible|permanent|(?:can ?not|can't) be undone|definitivamente|no se puede deshacer"
+                          r"|endgultig|unwiderruflich|nicht (?:mehr )?ruckgangig")
 _MONEY = r"(?:€|\$|£|¥|(?<![a-z])(?:eur|usd|gbp|chf|euros?|dollars?)(?![a-z]))"
 _AMOUNT_RE = re.compile(rf"{_MONEY}\s?(\d[\d\s.,']*)|(\d[\d\s.,']*){_MONEY}")
+_NUMBER_RE = re.compile(r"\d[\d\s.,']*")
+# What tells one thing from the next in a button's name: a file with its extension, a name in quotes.
+_ONE_THING_RE = re.compile(r"\w\.(?=[a-z0-9]*[a-z])[a-z0-9]{2,5}(?![a-z0-9])|[\"“„«][^\"“”„«»]{2,}[\"“”»]", re.I)
+_ALL_RE = re.compile(r"\b(?:tout|tous|toutes|all|everything|todos?|todas|alles?)\b")
 _PRESSED = frozenset({"bouton", "menu", "image", "contrôle", ""})   # "": a control with no name of its own
 _SMALL_WINDOW = 20   # controls: a dialog, not the app's own window
+_DIALOG_REACH = 6    # controls: how far a dialog's buttons stand from its words
 
 
 def declared(word: str) -> str:
@@ -621,26 +631,51 @@ def declared(word: str) -> str:
     return "delete" if _DELETES_RE.search(said) else "pay" if _PAYS_RE.search(said) else ""
 
 
+def _sum(digits: str) -> float:
+    digits = re.sub(r"[\s']", "", digits).rstrip(".,")
+    cents = re.search(r"[.,](\d{1,2})$", digits)
+    whole = re.sub(r"\D", "", digits[:cents.start()] if cents else digits)
+    return float(f"{whole or 0}.{cents.group(1) if cents else 0}")
+
+
 def amounts(text: str) -> set[float]:
     """The sums of money a text holds: "1 234,50 €" is 1234.5."""
-    out = set()
-    for before, after in _AMOUNT_RE.findall(_fold(text)):
-        digits = re.sub(r"[\s']", "", before or after).rstrip(".,")
-        cents = re.search(r"[.,](\d{1,2})$", digits)
-        whole = re.sub(r"\D", "", digits[:cents.start()] if cents else digits)
-        out.add(float(f"{whole or 0}.{cents.group(1) if cents else 0}"))
-    return out
+    return {_sum(before or after) for before, after in _AMOUNT_RE.findall(_fold(text))}
 
 
-def names_a_thing(label: str) -> bool:
-    """A button's name says what it is about ("Supprimer Rapport.pdf"), or only what it does ("Supprimer le fichier")."""
-    if amounts(label):
-        return True
+def may_say(about: str, needs: str, texts: Iterable[str]) -> bool:
+    """The model's words can be in the question: they hold no amount that the screen does not show. For a payment, no other
+    number either, and it is the total when the screen has one."""
+    texts = list(texts)
+    shown = set().union(*map(amounts, texts))
+    if needs != "pay":
+        return amounts(about) <= shown
+    totals = set().union(*(amounts(text) for text in texts if any(_match_word(_fold(text), word) for word in TOTAL_WORDS)))
+    return {_sum(number) for number in _NUMBER_RE.findall(_fold(about))} <= ({max(totals)} if totals else shown)
+
+
+def things(label: str) -> set[str]:
+    """The words of a name that say what it is about, without the verbs and the little words."""
     text = f" {_plain(label)} "
     for word in sorted(map(_plain, PAY_WORDS + DELETE_WORDS + AMOUNT_WORDS + ANSWER_WORDS), key=len, reverse=True):
         text = text.replace(f" {word} ", "  ")
     little = {_plain(word) for word in LITTLE_WORDS}
-    return any(len(word) > 1 and not word.isdigit() and word not in little for word in text.split())
+    return {word for word in text.split() if len(word) > 1 and not word.isdigit() and word not in little}
+
+
+def names_a_thing(label: str) -> bool:
+    """A button's name says what it is about ("Supprimer la photo"), or only what it does ("Supprimer le fichier")."""
+    return bool(amounts(label) or things(label))
+
+
+def identifies(label: str) -> bool:
+    """A name that no other thing has: an amount, a file, a name in quotes. "Supprimer la photo" is the same on the next photo."""
+    return bool(amounts(label)) or _ONE_THING_RE.search(label) is not None
+
+
+def says_enough(label: str, about: str) -> bool:
+    """The button's own words tell the user as much as the model's."""
+    return identifies(label) or _ALL_RE.search(_plain(label)) is not None or things(about) <= things(label)
 
 
 def _does(kind: str, label: str, words: Iterable[str]) -> bool:
@@ -657,16 +692,29 @@ def _does(kind: str, label: str, words: Iterable[str]) -> bool:
 def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "") -> tuple[str, str]:
     """What the dialog in front asks to agree to: ("delete" or "pay", its words), or ("", "")."""
     window = list(window)
-    said = [title, *(label for kind, label in window if kind in ("texte", "contrôle", "image"))]
-    for text in said:
-        if _SURE_RE.search(_fold(text)) and (kind := declared(text)):
-            return kind, text
-    # A small window with a way out: a page, or an app's own window, only speaks of deleting.
-    if not on_web(app, title) and len(window) <= _SMALL_WINDOW and any(_plain(label) in NO_WORDS for _, label in window):
-        for text in said:
-            if (kind := declared(text)) == "delete" or kind == "pay" and amounts(text):
+    refuses = lambda label: _plain(label) in NO_WORDS  # noqa: E731
+    texts = ("texte", "contrôle", "image")
+    if not on_web(app, title) and len(window) <= _SMALL_WINDOW:
+        way_out = any(refuses(label) for _, label in window)
+        for text in [title, *(label for kind, label in window if kind in texts)]:
+            kind = declared(text)
+            if (kind == "delete" or kind == "pay" and amounts(text)) and (way_out or _SURE_RE.search(_fold(text))):
                 return kind, text
+        return "", ""
+    # A page, or an app's own window, mostly speaks of deleting: only a question, or a warning, with its two buttons beside it.
+    for i, (kind, text) in enumerate(window):
+        if kind not in texts or declared(text) != "delete":
+            continue
+        near = window[max(0, i - _DIALOG_REACH):i + _DIALOG_REACH + 1]
+        if (text.rstrip().endswith("?") or any(_FOR_GOOD_RE.search(_fold(label)) for _, label in near)) \
+                and any(refuses(label) for _, label in near) \
+                and any(_agrees(kind, label) or kind in _PRESSED and _does(kind, label, DELETE_WORDS) for kind, label in near if label != text):
+            return "delete", text
     return "", ""
+
+
+def _agrees(kind: str, label: str) -> bool:
+    return kind != "champ" and _plain(label).split(" ")[0] in {_plain(word) for word in ANSWER_WORDS}
 
 
 def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
@@ -675,9 +723,7 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
     ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
     names, window, combo = list(names), list(window), canon_keys(keys)
-    agrees = combo in ("return", "space") or any(
-        kind != "champ" and _plain(label).split(" ")[0] in {_plain(word) for word in ANSWER_WORDS} for kind, label in names)
-    if agrees and (asked := dialog_asks(window, title, app)[0]):
+    if (combo in ("return", "space") or any(_agrees(kind, label) for kind, label in names)) and (asked := dialog_asks(window, title, app)[0]):
         return asked
     if combo == "delete" and not writing and any(kind in ("ligne", "image") for kind, _ in window) and any(
             _ERASES_RE.search(_fold(place)) for place in (_page_title(app, title) or [app])[-2:]):

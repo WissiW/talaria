@@ -77,7 +77,8 @@ def test_a_deletion_waits_for_a_yes_then_is_done():
     desk = Desk(ROWS, answer="yes")
     assert desk.run(DELETE)[0]["ok"] and desk.calls == [{"action": "click", "element": 1}]
     question = desk.questions[0]
-    assert question == {"type": "countdown", "ask": question["ask"], "seconds": 60, "text": "Je supprime « Rapport.pdf » ?", "control": "Supprimer"}
+    assert question == {"type": "countdown", "ask": question["ask"], "seconds": 60, "kind": "delete", "text": "Je supprime « Rapport.pdf » ?",
+                        "control": "Supprimer"}
     assert not desk.counts, "one question, no countdown on top"
 
 
@@ -181,6 +182,74 @@ def test_a_button_that_names_the_thing_does_not_mind_the_rest_of_the_window():
     assert desk.run(("click", {"element": 1, "label": "Supprimer Rapport.pdf"}))[0]["ok"] and len(desk.calls) == 1
 
 
+VIEWER = [(1, "Button", "Supprimer la photo", BIN), (2, "Text", "Mariage.jpg", (10, 300, 200, 30))]
+
+
+@pytest.mark.parametrize("label", ["Supprimer la photo", "Delete photo", "Delete event", "Supprimer la ligne", "Supprimer le contact", "Supprimer tout",
+                                   "Supprimer cette facture", "Supprimer 3 éléments"])
+@pytest.mark.parametrize("about", ["Mariage.jpg", "la photo du mariage", ""])
+def test_a_button_that_says_only_what_kind_of_thing_it_deletes_is_not_enough(label, about):
+    """The viewer went on to the next one while the question was up."""
+    def next_one(desk):
+        desk.title = "Contrat.jpg"
+        desk.controls = [desk.controls[0], (2, "Text", "Contrat.jpg", (10, 300, 200, 30))]
+    step = ("click", {"element": 1, "label": label, "intent": "delete", "about": about})
+    desk = Desk([(1, "Button", label, BIN), VIEWER[1]], title="Mariage.jpg", answer="yes", change=next_one)
+    assert "ended" in desk.run(step)[0] and not desk.calls
+    desk = Desk([(1, "Button", label, BIN), VIEWER[1]], title="Photos", answer="yes",      # only a loose text tells
+                change=lambda d: (next_one(d), setattr(d, "title", "Photos")))
+    assert "ended" in desk.run(step)[0] and not desk.calls
+
+
+MAIL = [(1, "Button", "Supprimer", BIN), (2, "Text", "Réunion de jeudi", (10, 60, 400, 30)), (3, "Text", "en ligne", (10, 100, 90, 20))]
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d.controls.pop(),                                                                     # a notice goes
+    lambda d: d.controls.append((9, "Text", "Conversation placée dans la corbeille", (300, 400, 300, 30))),
+    lambda d: d.controls.extend([(9, "Text", "Conversation archivée", (300, 400, 200, 30)), (10, "Button", "Annuler", (520, 400, 60, 30))]),
+    lambda d: d.controls.__setitem__(2, (3, "Text", "écrit…", (10, 100, 90, 20))),
+])
+def test_a_notice_that_comes_or_goes_does_not_undo_the_yes(change):
+    desk = Desk(MAIL, app="Mail", title="Boîte de réception", answer="yes", after=8, change=change)
+    assert desk.run(("click", {"element": 1, "label": "Supprimer", "intent": "delete", "about": "Réunion de jeudi"}))[0]["ok"] and len(desk.calls) == 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d.controls.__setitem__(1, (2, "Text", "Dentiste", (10, 60, 400, 30))),                # another mail
+    lambda d: d.controls.append((9, "ListItem", "Dentiste", (10, 200, 400, 30))),                   # another row
+    lambda d: d.controls.append((9, "CheckBox", "Tout sélectionner", (10, 200, 30, 30))),
+    lambda d: setattr(d, "title", "Envoyés"),
+])
+def test_what_says_which_one_it_is_must_not_have_moved(change):
+    desk = Desk(MAIL, app="Mail", title="Boîte de réception", answer="yes", change=change)
+    assert "ended" in desk.run(("click", {"element": 1, "label": "Supprimer", "intent": "delete", "about": "Réunion de jeudi"}))[0] and not desk.calls
+
+
+def test_a_total_that_changed_is_another_payment():
+    desk = Desk([(1, "Button", "Payer", BIN), (2, "Text", "Billet de train", (10, 60, 400, 30)), (3, "Text", "Total : 45 €", (10, 100, 400, 30))],
+                answer="yes", change=lambda d: d.controls.__setitem__(2, (3, "Text", "Total : 450 €", (10, 100, 400, 30))))
+    assert "ended" in desk.run(("click", {"element": 1, "label": "Payer", "about": "Billet de train"}))[0] and not desk.calls
+
+
+def test_two_buttons_of_one_name_and_no_known_place_cannot_be_told_apart():
+    twice = [(1, "Button", "Supprimer", None), (2, "Button", "Supprimer", None)]
+    desk = Desk(twice, answer="yes")
+    assert "ended" in desk.run(("click", {"element": 2, "label": "Supprimer"}))[0] and not desk.calls
+
+
+def test_a_stop_while_the_window_is_read_again_after_the_yes_still_counts():
+    desk = Desk(ROWS, answer="yes")
+    hands = desk.driver.raw_call
+
+    def read(args):
+        if args["action"] == "capture" and desk.questions and desk.asked_at is None:   # answered: the look that finds it again
+            desk.gone = True
+        return hands(args)
+    desk.driver.raw_call = read
+    assert desk.run(("press_keys", {"keys": "shift+delete"}))[0]["cancelled"] and not desk.calls
+
+
 def test_a_protected_page_that_came_in_front_meanwhile_gets_nothing():
     desk = Desk(ROWS, answer="yes", change=lambda d: (setattr(d, "app", "chrome"), setattr(d, "title", "PayPal - Google Chrome")))
     assert "ended" in desk.run(DELETE)[0] and not desk.calls
@@ -210,9 +279,23 @@ def test_the_control_clicked_is_the_one_on_the_screen_when_it_is_asked():
      "Je paie « billet, 45 € » ?", "Payer"),
     ([(1, "Button", "Payer", BIN), (2, "Text", "Total : 450 €", BIN)], ("click", {"element": 1, "label": "Payer", "about": "billet, 45 €"}),
      "Je lance le paiement ?", "Payer"),                                        # an amount that is not on the screen
+    ([(1, "Button", "Payer", BIN), (2, "Text", "Total : 450 €", BIN)], ("click", {"element": 1, "label": "Payer", "about": "billet de train, 45"}),
+     "Je lance le paiement ?", "Payer"),                                        # nor one without its currency
+    ([(1, "Button", "Payer", BIN), (2, "Text", "Total : 450 €", BIN)], ("click", {"element": 1, "label": "Payer", "about": "billet, 45,00"}),
+     "Je lance le paiement ?", "Payer"),
+    ([(1, "Button", "Payer", BIN), (2, "Text", "Total : 450 €", BIN), (3, "Text", "Livraison 45 €", BIN)],
+     ("click", {"element": 1, "label": "Payer", "about": "billet, 45 €"}), "Je lance le paiement ?", "Payer"),      # on the screen, and not the total
+    ([(1, "Button", "Payer", BIN), (2, "Text", "Total : 450 €", BIN), (3, "Text", "Livraison 45 €", BIN)],
+     ("click", {"element": 1, "label": "Payer", "about": "billet, 450"}), "Je paie « billet, 450 » ?", "Payer"),
+    (VIEWER, ("click", {"element": 1, "label": "Supprimer la photo", "about": "Mariage.jpg"}), "Je supprime « Mariage.jpg » ?", "Supprimer la photo"),
+    (VIEWER, ("click", {"element": 1, "label": "Supprimer la photo"}), "Je clique sur « Supprimer la photo » ?", None),
+    ([(1, "Button", "Supprimer tout", BIN)], ("click", {"element": 1, "label": "Supprimer tout", "about": "Rapport.pdf"}),
+     "Je clique sur « Supprimer tout » ?", None),                               # it does more than the model says
+    ([(1, "Button", "Supprimer Projet Alpha", BIN)], ("click", {"element": 1, "label": "Supprimer", "about": "Projet Alpha"}),
+     "Je clique sur « Supprimer Projet Alpha » ?", None),
     ([(1, "Button", "Payer", BIN)], ("click", {"element": 1, "label": "Payer"}), "Je lance le paiement ?", "Payer"),
     (ROWS, ("press_keys", {"keys": "cmd+delete", "about": "Rapport.pdf"}), "Je supprime « Rapport.pdf » ?", "ctrl+delete"),
-    (ROWS, ("press_keys", {"keys": "cmd+delete"}), "Je supprime ce qui est sélectionné ?", None),
+    (ROWS, ("press_keys", {"keys": "cmd+delete"}), "Je supprime ce qui est sélectionné ?", "ctrl+delete"),
     ([(1, "Text", "Voulez-vous vraiment supprimer ces 3 éléments ?", BIN), (2, "Button", "OK", BIN)], ("click", {"element": 2, "label": "OK"}),
      "Je clique sur « OK » ?", "Voulez-vous vraiment supprimer ces 3 él…"),
     (ROWS, ("click", {"element": 1, "label": "Supprimer", "about": "un nom de fichier vraiment beaucoup trop long.pdf"}),
@@ -235,12 +318,22 @@ def test_a_yes_is_asked_even_after_the_three_seconds_of_the_same_step():
     # Declared a send, in a window whose text asks before deleting: Return there deletes.
     desk = Desk([(1, "Edit", "Nom", BIN), (2, "Text", "Voulez-vous vraiment supprimer ce dépôt ?", (10, 200, 300, 30))], answer="yes")
     desk.run(("type_text", {"element": 1, "label": "Nom", "text": "atelier", "submit": True, "intent": "send"}))
-    assert len(desk.counts) == 1 and [q["text"] for q in desk.questions] == ["J'appuie sur return pour supprimer ?"]
+    assert len(desk.counts) == 1 and [q["text"] for q in desk.questions] == ["Je supprime ce qui est sélectionné ?"] \
+        and desk.questions[0]["control"].startswith("Voulez-vous vraiment supprimer")
 
 
-def test_a_right_click_on_a_deletion_only_opens_its_menu():
+@pytest.mark.parametrize("intent,counts", [("none", 0), ("delete", 1)])
+def test_a_right_click_on_a_deletion_only_opens_its_menu(intent, counts):
     desk = Desk(ROWS)
+    step = ("click", {"element": 2, "label": "Rapport.pdf", "button": "right", "intent": intent, "about": "Rapport.pdf"})
+    assert desk.run(step)[0]["ok"] and not desk.questions and len(desk.counts) == counts
     assert desk.run(("click", {"element": 1, "label": "Supprimer", "button": "right"}))[0]["ok"] and not desk.questions
+
+
+def test_the_question_says_whether_it_is_a_payment_or_a_deletion():
+    desk = Desk([(1, "Button", "Payer 45 €", BIN)], answer="yes")
+    desk.run(("click", {"element": 1, "label": "Payer 45 €"}))
+    assert desk.questions[0]["kind"] == "pay"
 
 
 def test_a_click_inside_a_pane_named_after_the_bin_is_not_a_deletion():
@@ -280,7 +373,7 @@ ASK_HERMES = "Hermes demande : Talaria peut utiliser la souris et le clavier pou
 def test_hermes_s_question_is_asked_for_real_and_never_answered_for_the_user():
     desk = Asking(EXPORT)
     out = desk.run(CLICK)[0]
-    assert [q["text"] for q in desk.questions] == [ASK_HERMES] and not desk.calls
+    assert [q["text"] for q in desk.questions] == [ASK_HERMES] and not desk.calls and "kind" not in desk.questions[0]
     assert desk.answers == ["timeout"] and out["ended"].startswith("Je n'ai pas eu ton accord")
     desk = Asking(EXPORT, answer="stop")
     assert desk.run(CLICK)[0]["cancelled"] and desk.answers == ["deny"] and not desk.calls
@@ -421,7 +514,7 @@ def test_the_app_s_yes_reaches_the_driver_while_a_step_waits():
 
 
 LANGS = ("fr", "en", "es", "de")
-TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send", "ask_send_keys", "ask_selected", "ask_site", "ask_return")
+TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send", "ask_send_keys", "ask_site", "ask_return")
 
 
 @pytest.mark.parametrize("key", TEXTS)

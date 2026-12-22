@@ -125,14 +125,15 @@ SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com
          "deezer": "https://www.deezer.com", "spotify": "https://open.spotify.com", "whatsapp": "https://web.whatsapp.com", "twitch": "https://www.twitch.tv",
          "x": "https://x.com", "twitter": "https://x.com"}
 
-# Later words, in any language: a no that corrects, a no that puts back, what is one just after a no, what approves, a yes (it answers
-# something else), a link.
+# Later words, in any language: a no that corrects, a no that puts back, what is one just after a no, what approves, a please, a yes (it
+# answers something else), a link.
 NO = "non|nan|no|nope|nah|nein|nee|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
 UNDO = ("non|nan|no|nope|nah|nein|nee|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
 STOP = "arrete|arrete ca|stoppe|stop|stop it|stop that|stopp|halt|para"
 GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|bien mieux|beaucoup mieux|c est parfait|ca va|ca suffit|comme ca"
         "|that s good|that s fine|that s better|that s much better|that s perfect|that s enough|much better|better"
         "|asi|asi esta bien|esta bien|muy bien|ya esta|mejor|mucho mejor|passt|das passt|das reicht|so ist gut|so ist es gut|sehr gut|besser|viel besser")
+PLEASE = "s il te plait|s il vous plait|stp|svp|please|por favor|porfa|bitte"
 YES = "oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|venga|ja|klar|genau|bien sur"
 JOIN = "et|puis|et puis|ensuite|and|then|and then|y|luego|y luego|und|dann|und dann"
 
@@ -468,6 +469,12 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
         if whole.get("settings") and gesture.get("settings") == "":   # « ouvre les réglages », « du son »
             return "new", whole
     return ("" if _trim(fold(new), YES) != fold(new) else "rest"), None
+
+
+def only_please(said: Any, new: Any) -> bool:
+    """Nothing more than a « please » was added to what was said, the sentence said again from its start or not."""
+    said, new = fold(said), fold(new)
+    return not _trim(new[len(said):].strip() if f"{new} ".startswith(f"{said} ") else new, PLEASE)
 
 
 def has_verb(words: Any, language: str = "fr") -> bool:

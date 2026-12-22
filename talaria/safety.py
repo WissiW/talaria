@@ -849,7 +849,8 @@ class Policy:
         return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS))
 
     # ── primitives ──────────────────────────────────────────────────────────
-    def app_blocked(self, app: Optional[str]) -> bool:
+    def app_blocked(self, app: Optional[str], running: bool = False) -> bool:
+        """``running``: the full name of an app that is open, so the start of another's says nothing: Dash is not Dashlane."""
         if not app:
             return False
         folded = re.sub(r"\.(exe|app|desktop|lnk)$", "", _fold(app).strip())
@@ -865,7 +866,7 @@ class Policy:
             if folded == blocked or folded.startswith(blocked + " "):
                 return True
             name = squeeze(blocked)
-            if len(short) >= 3 and name.startswith(short):
+            if not running and len(short) >= 3 and name.startswith(short):
                 return True
             if len(name) >= 6 and "." not in blocked and name in short:
                 return True
@@ -948,7 +949,7 @@ class Policy:
         if named_app and self.app_blocked(named_app):
             return ("block", f"Talaria: {named_app} is off limits (password or banking app). "
                              "Tell the user to do this part themselves.")
-        if action in INPUT_ACTIONS and target_app and self.app_blocked(target_app):
+        if action in INPUT_ACTIONS and target_app and self.app_blocked(target_app, running=True):
             return ("block", f"Talaria: input to {target_app} is off limits (password or banking app). "
                              "Tell the user to do this part themselves.")
         if action in INPUT_ACTIONS and (site := self.page_blocked(target_app, target_title)) is not None:

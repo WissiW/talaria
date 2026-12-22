@@ -32,6 +32,8 @@ class Desk:
         self.driver.look()
 
     def hands(self, args):
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"app_name": self.app, "title": self.title}]})
         if args["action"] != "capture":
             self.calls.append(args)
             return json.dumps({"ok": True})
@@ -353,7 +355,7 @@ class Asking(Desk):
 
     def hands(self, args):
         kind = args["action"]
-        if kind != "capture" and kind not in getattr(self, "granted", {kind}):
+        if kind not in ("capture", "list_windows") and kind not in getattr(self, "granted", {kind}):
             looks = len(self.calls)
             answer = self.driver.hermes_asks(f"computer_use: {kind}", "Allow?", allow_session=self.allow_session)
             assert len(self.calls) == looks, "nothing goes to computer_use while it waits for its answer"

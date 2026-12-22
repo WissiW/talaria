@@ -150,3 +150,14 @@ test('the thinking effort has its own line, with every level the app takes, and 
     }
   }
 })
+
+test('what is missing on a Mac: the microphone is only for talking, and nothing says Talaria stops without it', async () => {
+  const { LOCALES } = await page()
+  for (const language of LANGUAGES) {
+    const words = LOCALES[language]
+    const told = await shown({ ...RUNNING, permissions: { screen: true, accessibility: true, microphone: false } }, language)
+    assert.ok(told.includes(words.permissionsSub), told.slice(0, 200))
+    assert.match(words.permissionsSub, /micr|mikrofon/i, language)
+    assert.doesNotMatch(words.permissionsSub, /three|trois|tres|drei/i, language)
+  }
+})

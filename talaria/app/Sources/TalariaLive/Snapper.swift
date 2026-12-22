@@ -184,7 +184,11 @@ enum Snapper {
     private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
                                   kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
 
+    /// Self-test: an invented window, read instead of the screen; a page's address is its value.
+    static var testTree: [AXUIElement: Values]?
+
     static func attributes(of element: AXUIElement) -> Values {
+        if let testTree { return testTree[element] ?? Values() }
         var raw: CFArray?
         var values = Values()
         guard AXUIElementCopyMultipleAttributeValues(element, fetched, AXCopyMultipleAttributeOptions(), &raw) == .success,

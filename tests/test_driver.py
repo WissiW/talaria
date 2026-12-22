@@ -27,8 +27,16 @@ class Hands:
 
     def __init__(self, summary=SUMMARY):
         self.summary, self.calls = summary, []
+        self.windows = [{"window_id": 1, "app_name": "Thunderbird", "title": "Inbox"}]
+
+    def opens(self, name, **_):
+        """An app that opens a window of its own in front, as `launch`."""
+        self.windows = [{"window_id": len(self.windows) + 1, "app_name": "Thunderbird", "title": name}, *self.windows]
+        return {"ok": True, "opened": name, "name": name}
 
     def __call__(self, args):
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": self.windows})
         self.calls.append(args)
         if args["action"] == "capture":
             return self.summary
@@ -358,8 +366,7 @@ def test_a_drawn_cursor_glides_to_each_click():
 
 def test_drive_mode_skips_the_last_look_when_the_closing_sentence_is_ready():
     hands = Hands()
-    d = Driver(hands, POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None,
-               launch=lambda name, **k: {"ok": True, "opened": name, "name": name})
+    d = Driver(hands, POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None, launch=hands.opens)
     replies = iter([NS(content="", tool_calls=[NS(id="c1", function=NS(name="open_app", arguments='{"name": "Notes"}')),
                                                NS(id="c2", function=NS(name="finish", arguments='{"text": "Notes est ouvert."}'))])])
     stdin = io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Ouvre Notes"}) + "\n")
@@ -651,7 +658,7 @@ def test_look_after_reuses_fresh_open_app_ax_scan_until_another_action_or_target
         snaps += 1
         return {"image": "AA==", "mime": "image/jpeg", "width": 2000, "height": 1000, "scale": 1}
 
-    d = driver(hands, snap=fake_snap)
+    d = driver(hands, snap=fake_snap, launch=hands.opens)
     captures_before = sum(1 for c in hands.calls if c["action"] == "capture")
     d.run([{"call_id": "a", "name": "open_app", "args": {"name": "Notepad"}}], lambda: False)
     captures_after_open = sum(1 for c in hands.calls if c["action"] == "capture")
@@ -989,7 +996,8 @@ def test_a_picture_is_never_older_than_its_controls():
 
     class Noted(Opening):
         def __call__(self, args):
-            order.append(args["action"])
+            if args["action"] != "list_windows":
+                order.append(args["action"])
             return super().__call__(args)
     pictures = iter(["avant", None])
 
@@ -1078,7 +1086,8 @@ def test_the_controls_and_the_picture_are_taken_together():
             time.sleep(0.5)
             return answer
         return give
-    d = Driver(slow(SUMMARY), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
+    controls = slow(SUMMARY)
+    d = Driver(lambda args: Hands()(args) if args["action"] == "list_windows" else controls(), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
     start = time.monotonic()
     seen = d.look()
     assert time.monotonic() - start < 0.9 and seen["image"] == "AA==" and "Écrire" in seen["elements"]

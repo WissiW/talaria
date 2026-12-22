@@ -2,7 +2,7 @@ import AppKit
 import ScreenCaptureKit
 
 /// The live view of the screen: a frame every `frameInterval` seconds (skipped when nothing changed),
-/// and a fresh one right after each action. Talaria's own windows (pill, drawings) are left out.
+/// and a fresh one right after each action. Talaria's own windows (pill, drawings) are left out, and those that Veil names.
 final class ScreenStreamer {
     var onFrame: ((Data) -> Void)?
     /// Asked before every frame: false hides the screen (a protected app or site is in front).
@@ -19,10 +19,15 @@ final class ScreenStreamer {
     private var lastSent = Date.distantPast
     private var hiddenAnnounced = false
     private var displays: [SCDisplay] = []          // the screens there are, to follow the window being worked on
-    private var ownApps: [SCRunningApplication] = []
+    // What the filter leaves out: Talaria itself, and what is protected.
+    private var leftApps: [SCRunningApplication] = []
+    private var leftWindows: [SCWindow] = []
+    private var veiled = Veil.Cover()
     private var shownID: CGDirectDisplayID = 0
     private var widest = 1568
 
+    /// Self-test: the picture that is taken when this is left out; no screen is read.
+    static var testShot: ((Veil.Cover) -> CGImage?)?
     /// Self-test: starting takes this long, then gives a picture of its own; no screen is read.
     static var testStart: Double?
     private var testStarts = 0
@@ -40,7 +45,9 @@ final class ScreenStreamer {
             testPicture = Data("écran \(testStarts)".utf8)
             return
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        if Self.testShot != nil { filter = SCContentFilter(); return }
+        // The windows that are not on the screen too: a password app that is hidden is left out before it shows.
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // The screen the user is working on: the one under the mouse (the main one otherwise).
         let mouse = CGEvent(source: nil)?.location ?? .zero
         let wanted = content.displays.first(where: { CGDisplayBounds($0.displayID).contains(mouse) })?.displayID
@@ -51,8 +58,7 @@ final class ScreenStreamer {
             }
             throw TalariaError(L("Aucun écran à partager."))
         }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        ownApps = content.applications.filter { $0.processID == ownPID }
+        leaveOut(Veil.Cover(), of: content)
         displays = content.displays
         widest = maxWidth
         show(display)
@@ -66,8 +72,39 @@ final class ScreenStreamer {
         self.timer = timer
     }
 
+    /// The display without these apps, whatever they open later, and without these windows of the others.
+    static func filter(_ display: SCDisplay, without apps: [SCRunningApplication], and windows: [SCWindow]) -> SCContentFilter {
+        let pids = Set(apps.map(\.processID))   // an excepted window of an app that is left out would be shown
+        return SCContentFilter(display: display, excludingApplications: apps,
+                               exceptingWindows: windows.filter { !pids.contains($0.owningApplication?.processID ?? 0) })
+    }
+
+    private func leaveOut(_ cover: Veil.Cover, of content: SCShareableContent) {
+        let own = ProcessInfo.processInfo.processIdentifier
+        leftApps = content.applications.filter {
+            $0.processID == own || cover.apps.contains($0.processID) || Veil.rules.protects([$0.applicationName, $0.bundleIdentifier], running: true)
+        }
+        leftWindows = content.windows.filter { cover.windows.contains($0.windowID) }
+        veiled = Veil.Cover(apps: Set(leftApps.map(\.processID)), windows: Set(leftWindows.map(\.windowID)))
+    }
+
+    /// Whether what is protected on the screen now is what the filter leaves out. If not, the filter is made again. On `queue`.
+    /// `more`: it may leave out more than that. A picture without a window that has just become ordinary shows nothing it must not.
+    private func covered(fresh: Bool, more: Bool = false) -> Bool {
+        let now = Veil.now(fresh: fresh)
+        if now.apps.isSubset(of: veiled.apps), more ? now.windows.isSubset(of: veiled.windows) : now.windows == veiled.windows { return true }
+        if Self.testShot != nil { veiled = now; filter = SCContentFilter(); return false }
+        let done = DispatchSemaphore(value: 0)
+        var content: SCShareableContent?
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { found, _ in content = found; done.signal() }
+        guard done.wait(timeout: .now() + 1) == .success, let content else { return false }
+        leaveOut(now, of: content)
+        if filter != nil, let display = displays.first(where: { $0.displayID == shownID }) { show(display) }   // nil: stopped meanwhile
+        return false
+    }
+
     private func show(_ display: SCDisplay) {
-        filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        filter = Self.filter(display, without: leftApps, and: leftWindows)
         displayBounds = CGDisplayBounds(display.displayID)
         shownID = display.displayID
         let size = ScreenStreamer.frameSize(display: CGSize(width: display.width, height: display.height), maxWidth: widest)
@@ -120,7 +157,7 @@ final class ScreenStreamer {
         if let seconds = Self.testSettle { usleep(useconds_t(seconds * 1_000_000)); return seconds }
         let started = Date()
         queue.sync { self.followFrontWindow() }   // the frame the model is about to see: the screen the work is on
-        guard let filter, mayShow?() ?? true else {
+        guard filter != nil, mayShow?() ?? true else {
             captureNowAndWait()
             return Date().timeIntervalSince(started)
         }
@@ -134,9 +171,11 @@ final class ScreenStreamer {
         var first: [UInt8]?
         var previous: [UInt8]?
         var changed = false
-        var still: CGImage?
+        var still: CGImage?, taken: SCContentFilter?
         while Date().timeIntervalSince(started) < maxWait {
-            guard let image = grab(filter) else { break }
+            taken = queue.sync { _ = self.covered(fresh: false); return self.filter }
+            // The photo before this one may show what has come up since: it does not stand in for one that failed.
+            guard let filter = taken, let image = grab(filter) else { still = nil; break }
             let thumb = Self.thumbnail(image)
             still = image
             if let first {
@@ -151,7 +190,8 @@ final class ScreenStreamer {
             previous = thumb
             usleep(40_000)
         }
-        if let still, filter === self.filter, let jpeg = Self.jpeg(still) {  // else the screens changed meanwhile
+        // Else the screens changed meanwhile, or something protected came up: another one is taken.
+        if let still, queue.sync(execute: { self.covered(fresh: true) }), taken === self.filter, mayShow?() ?? true, let jpeg = Self.jpeg(still) {
             queue.sync {
                 self.lastSignature = Self.signature(jpeg)
                 self.lastSent = Date()
@@ -195,11 +235,16 @@ final class ScreenStreamer {
         return Date().timeIntervalSince(started)
     }
 
+    private func shoot(_ filter: SCContentFilter, _ done: @escaping (CGImage?) -> Void) {
+        if let testShot = Self.testShot { let left = veiled; DispatchQueue.global().async { done(testShot(left)) }; return }
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in done(image) }
+    }
+
     /// One screenshot, waited for (up to a second).
     private func grab(_ filter: SCContentFilter) -> CGImage? {
         let done = DispatchSemaphore(value: 0)
         var result: CGImage?
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in
+        shoot(filter) { image in
             result = image
             done.signal()
         }
@@ -229,10 +274,10 @@ final class ScreenStreamer {
         return Double(total) / Double(a.count)
     }
 
-    /// Runs on `queue`.
-    private func capture(force: Bool, completion: (() -> Void)?) {
+    /// Runs on `queue`. `tries`: how many pictures were taken for nothing, something protected having come up meanwhile.
+    private func capture(force: Bool, tries: Int = 0, completion: (() -> Void)?) {
         if let testPicture { onFrame?(testPicture); completion?(); return }
-        guard let filter, !busy else { completion?(); return }
+        guard filter != nil, !busy else { completion?(); return }
         if let mayShow, !mayShow() {
             if !hiddenAnnounced {
                 hiddenAnnounced = true
@@ -246,18 +291,24 @@ final class ScreenStreamer {
         // Only a frame the model will look at moves to the other screen: between two looks, its x,y stay on the one
         // it saw.
         if force { followFrontWindow() }
+        _ = covered(fresh: false, more: tries > 0)   // a page that answers late one time in two would come and go
         guard let filter = self.filter else { busy = false; completion?(); return }
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [weak self] image, _ in
+        shoot(filter) { [weak self] image in
             guard let self else { completion?(); return }
             self.queue.async {
+                var again = false
                 defer {
                     self.busy = false
-                    completion?()
+                    if again, tries < 2 { self.capture(force: force, tries: tries + 1, completion: completion) } else { completion?() }
                 }
                 guard let image, let jpeg = Self.jpeg(image) else { return }
                 let signature = Self.signature(jpeg)
                 let stale = Date().timeIntervalSince(self.lastSent) > 6
                 if force || stale || signature != self.lastSignature {
+                    // Something protected came up while it was taken: that picture goes nowhere, another one is taken. The filter
+                    // may have been made again for it meanwhile, by a look after an action: this one was taken with the old one.
+                    again = !(self.covered(fresh: true, more: true) && filter === self.filter && self.mayShow?() ?? true)
+                    guard !again else { return }
                     self.lastSignature = signature
                     self.lastSent = Date()
                     self.onFrame?(jpeg)

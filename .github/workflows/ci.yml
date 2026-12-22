@@ -58,7 +58,8 @@ jobs:
           node-version: "22"
       - name: Logic
         working-directory: talaria/companion
-        run: node --test test/session.test.js
+        # One by one: the shell of Windows does not expand « * ».
+        run: node --test test/app.test.js test/hermes.test.js test/mac_voice.test.js test/messages.test.js test/page.test.js test/session.test.js test/words.test.js
       - name: Install (Electron, pinned and checked)
         shell: bash
         run: python -c "import json, sys; sys.path.insert(0, 'talaria'); import companion_setup as c; r = c.install('hermes', start=False); print(json.dumps(r)); sys.exit(0 if r['ok'] else 1)"

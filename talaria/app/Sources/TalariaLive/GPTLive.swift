@@ -70,7 +70,12 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         view = nil
     }
 
-    func setMuted(_ muted: Bool) { call("setMuted(\(muted))") }
+    /// Kept from one call to the next: each call is a new page, with a new microphone.
+    private(set) var muted = false
+    func setMuted(_ muted: Bool) {
+        self.muted = muted
+        call("setMuted(\(muted))")
+    }
 
     // MARK: Talking to GPT-Live
 
@@ -115,7 +120,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     // MARK: WebKit
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        call("startCall(\(withMicrophone), \(echoCancellation))")
+        call("setMuted(\(muted)); startCall(\(withMicrophone), \(echoCancellation))")
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -229,7 +234,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     static let page = """
     <!doctype html><html><head><meta charset="utf-8"></head><body><audio id="a" autoplay></audio><script>
     const post = m => window.webkit.messageHandlers.talaria.postMessage(m);
-    let pc = null, dc = null, mic = null;
+    let pc = null, dc = null, mic = null, muted = false;
     window.onerror = (msg) => post({type: 'error', message: String(msg)});
     let ctx = null, micMeter = null, voiceMeter = null;
     function meter(stream) {
@@ -266,7 +271,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         pc.onconnectionstatechange = () => post({type: 'state', state: pc.connectionState});
         if (withMic) {
           mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: aec !== false, noiseSuppression: aec !== false, autoGainControl: true}});
-          mic.getAudioTracks().forEach(t => pc.addTrack(t, mic));
+          mic.getAudioTracks().forEach(t => { t.enabled = !muted; pc.addTrack(t, mic); });
           micMeter = meter(mic);
         } else {
           pc.addTransceiver('audio', {direction: 'sendrecv'});
@@ -292,7 +297,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
       catch (e) { post({type: 'error', message: String((e && e.message) || e)}); }
     }
     function sendEvent(json) { if (dc && dc.readyState === 'open') { dc.send(json); return true; } return false; }
-    function setMuted(m) { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !m; }); }
+    function setMuted(m) { muted = m; if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !m; }); }
     function endCall() {
       try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); if (ctx) ctx.close(); } catch (e) {}
       pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null;

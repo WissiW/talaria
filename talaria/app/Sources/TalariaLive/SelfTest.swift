@@ -1311,6 +1311,7 @@ enum SelfTest {
         line("Session simulée (paroles et délégations minutées, cerveau factice, actions non exécutées)")
         var session: SessionController!
         DispatchQueue.main.sync { session = SessionController() }
+        session.locked = { false }  // these tests also run on a Mac left locked
         session.dryRun = true
         Trace.enabled = false
         let lock = NSLock()
@@ -1729,6 +1730,39 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
+        // 32. The microphone cut in one session is still cut for the next one's voice, as the capsule shows.
+        let cut = DispatchQueue.main.sync { () -> [Bool] in
+            session.toggleMic()
+            let now = session.testVoiceMuted()
+            session.stop(reason: "Arrêté.")
+            let later = session.testVoiceMuted()
+            session.toggleMic()
+            return [now, later, session.testVoiceMuted(), session.testMicOn()]
+        }
+        check("Un micro coupé le reste à la séance suivante", cut == [true, true, false, true], "\(cut)")
+
+        // 33. The screen goes dark, or another user takes the Mac, in the middle of a task: the session ends, its next action never runs.
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+            before = session.testActions.count
+            session.testHear("Cherche le long rapport du verrou")
+            pause(0.9)
+            session.testDelegate("v\(before)")
+            pause(0.8)
+            let live = session.phase == .live
+            DispatchQueue.main.sync { NSWorkspace.shared.notificationCenter.post(name: name, object: nil) }
+            pause(2.5)
+            let ran = Array(session.testActions.dropFirst(before))
+            check("Plus personne devant l'écran : la séance se ferme, le geste suivant ne part pas", live && session.phase == .idle && ran == ["click «A»"],
+                  "en cours : \(live), puis \(session.phase), \(ran.joined(separator: ", "))")
+        }
+        session.locked = { true }
+        let behind = DispatchQueue.main.sync { session.errand("Une tâche longue") }
+        check("Écran verrouillé : une tâche de Hermes ne commence pas, et dit pourquoi",
+              behind["ok"] as? Bool == false && (behind["error"] as? String)?.contains(L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.")) == true
+              && session.phase == .idle, "\(behind)")
+        session.locked = { false }
 
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])

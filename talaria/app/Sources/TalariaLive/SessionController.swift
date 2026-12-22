@@ -100,7 +100,10 @@ final class SessionController {
     private var userTookOver = false
     private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
     private var reconnecting = false
-    private var micOn = true
+    /// What the capsule shows is what both voices obey, in this session and in the next ones.
+    private var micOn = true {
+        didSet { audio.muted = !micOn; voice.setMuted(!micOn) }
+    }
     private var speaking = false
     private var mediaRunning = false
     private var startedAt = Date.distantPast
@@ -112,7 +115,22 @@ final class SessionController {
 
     init() {
         wire()
+        // Asleep, dark, locked, or another user's turn: nobody is there. The voice is paid by the second, and what is sent or
+        // clicked would leave behind the lock. The lock is told to the whole Mac, at once even to an app that is not in front.
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(nobodyThere), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(nobodyThere), name: .init("com.apple.screenIsLocked"),
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
     }
+
+    @objc private func nobodyThere() {
+        DispatchQueue.main.async { if self.phase != .idle { self.stop(reason: L("Mac en veille")) } }
+    }
+
+    /// Behind the lock the rails see the login window, not the app that would be clicked: nothing starts there.
+    var locked: () -> Bool = { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+    private static var asleep: String { L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.") }
 
     func toggle() {
         switch phase {
@@ -123,6 +141,7 @@ final class SessionController {
 
     func testMute() { micOn = false }
     func testMicOn() -> Bool { micOn }
+    func testVoiceMuted() -> Bool { voice.muted }
     func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
     func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
         if let provider { testProvider(provider) }
@@ -218,6 +237,11 @@ final class SessionController {
 
     func start(resume: String? = nil) {
         guard phase == .idle || resume != nil else { return }
+        if resume == nil, !testFeed, locked() {
+            pill.show()
+            fail(Self.asleep)
+            return
+        }
         phase = .connecting
         stopRequested = false
         attempt += 1  // a connection timer left by an earlier session must not end this one
@@ -471,8 +495,6 @@ final class SessionController {
             return
         }
         micOn.toggle()
-        audio.muted = !micOn
-        voice.setMuted(!micOn)
         pill.setMic(on: micOn)
         if phase == .live { rest() }
     }
@@ -498,6 +520,7 @@ final class SessionController {
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
         if phase == .connecting { return ["ok": false, "error": "busy"] }
+        if locked() { return ["ok": false, "error": Self.asleep] }
         errandCount += 1
         let id = "hermes-\(errandCount)"
         if phase == .idle {

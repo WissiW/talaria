@@ -47,6 +47,7 @@ enum Inspector {
 
     /// The accessibility element under a screen point, looking through Talaria's own overlay.
     static func element(at point: CGPoint) -> AXUIElement? {
+        if Veil.owner(at: point) != nil { return nil }
         var element: AXUIElement?
         // The menu bar is drawn by the system: the window list gives whatever lies behind it, so ask its app.
         if let pid = menuBarPid(at: point) ?? pidUnder(point) {
@@ -353,25 +354,7 @@ extension Inspector {
         return pageURL(in: unsafeBitCast(window, to: AXUIElement.self))
     }
 
-    /// Breadth first: the page is met before the frames inside it.
-    static func pageURL(in window: AXUIElement) -> String? {
-        let limit = Date().addingTimeInterval(0.4)
-        var level = [window]
-        for _ in 0..<18 {
-            var next: [AXUIElement] = []
-            for node in level {
-                guard Date() < limit else { return nil }
-                AXUIElementSetMessagingTimeout(node, 0.3)
-                let values = Snapper.attributes(of: node)
-                guard values.role == "AXWebArea" else { next += values.children; continue }
-                var address: CFTypeRef?
-                if AXUIElementCopyAttributeValue(node, kAXURLAttribute as CFString, &address) == .success,
-                   let url = (address as? URL)?.absoluteString ?? address as? String { return url }
-            }
-            level = next
-        }
-        return nil
-    }
+    static func pageURL(in window: AXUIElement) -> String? { Veil.read(window, until: Date().addingTimeInterval(0.4)).address }
 }
 
 enum Verdict {
@@ -384,7 +367,7 @@ enum Verdict {
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
 /// cancel with Esc; a payment or a deletion waits for their yes.
 final class SafetyGuard {
-    private var cachedPage: (at: Date, pid: Int32, url: String?, browser: Bool)?
+    private var cachedPage: (at: Date, pid: Int32, title: String, url: String?, browser: Bool)?
 
     private var settings: SettingsData { Settings.shared.data }
 
@@ -394,11 +377,16 @@ final class SafetyGuard {
         if protects([app.localizedName ?? "", app.bundleIdentifier ?? ""]) {
             return app.localizedName ?? app.bundleIdentifier ?? "app"
         }
-        let page = currentPage(of: app)
-        if let url = page.url, let domain = blockedDomain(in: url) { return domain }
-        let title = Inspector.frontWindowTitle(), folded = fold(title)
+        let title = Inspector.frontWindowTitle(), page = currentPage(of: app)
+        return guards(title: title, url: page.url, browser: page.browser)
+    }
+
+    /// What is protected in a window, by its page's address and its title.
+    func guards(title: String, url: String?, browser: Bool) -> String? {
+        if let url, let domain = blockedDomain(in: url) { return domain }
+        let folded = fold(title)
         if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && folded.contains($0) }) { return word }
-        return page.browser && page.url == nil ? protectedTitle(title) : nil
+        return browser && url == nil ? protectedTitle(title) : nil
     }
 
     private static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
@@ -457,12 +445,12 @@ final class SafetyGuard {
     }
 
     private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool) {
-        let pid = app.processIdentifier
-        if let cached = cachedPage, cached.pid == pid, Date().timeIntervalSince(cached.at) < 2 { return (cached.url, cached.browser) }
+        let pid = app.processIdentifier, title = Inspector.frontWindowTitle()   // another title is another page
+        if let cached = cachedPage, cached.pid == pid, cached.title == title, Date().timeIntervalSince(cached.at) < 2 { return (cached.url, cached.browser) }
         let told = Inspector.frontURL()
         let browser = told != nil || Inspector.browses(app.bundleURL)
         let url = told ?? (browser ? Inspector.pageURL() : nil)
-        cachedPage = (Date(), pid, url, browser)
+        cachedPage = (Date(), pid, title, url, browser)
         return (url, browser)
     }
 

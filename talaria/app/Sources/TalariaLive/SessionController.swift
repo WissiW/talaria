@@ -1872,10 +1872,10 @@ final class SessionController {
 
     /// What is in front, so the brain need not read it off the screenshot (left out when protected).
     private func contextLine() -> String {
+        let app = Inspector.frontApp()?.localizedName, title = Inspector.frontWindowTitle()   // read first: then what is checked is as recent
         if safety.frontIsProtected() != nil { return "Une app ou un site protégé est au premier plan (écran masqué)." }
         var parts: [String] = []
-        if let app = Inspector.frontApp()?.localizedName { parts.append("App au premier plan : \(app)") }
-        let title = Inspector.frontWindowTitle()
+        if let app { parts.append("App au premier plan : \(app)") }
         if !title.isEmpty { parts.append("fenêtre « \(title.prefix(80)) »") }
         return parts.joined(separator: ", ")
     }
@@ -2518,6 +2518,13 @@ final class SessionController {
         }
         if let target { point = target.center }
         if name == "scroll", point == nil { point = scrollPoint() }  // "scroll down", nowhere in particular
+        // Where a protected window is, and the pictures do not show it: neither read nor touched.
+        let end = name == "drag" ? number(args["to_x"]).flatMap { x in number(args["to_y"]).map { screen.point(x: x, y: $0) } } : nil
+        if let owner = [point, end].compactMap({ $0 }).compactMap(Veil.owner(at:)).first {
+            let reason = L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", owner)
+            pill.note(reason, seconds: 5)
+            return ["ok": false, "blocked": true, "error": reason]
+        }
         // Aim at the control the model named, not just near it.
         if name == "click", target == nil, let aim = point, !label.isEmpty, data.snapRadius > 0 {
             snapped = Snapper.snap(aim, label: label, radius: CGFloat(data.snapRadius * screen.pointsPerFramePixel))

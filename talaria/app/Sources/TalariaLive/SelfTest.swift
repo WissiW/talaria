@@ -1348,6 +1348,157 @@ enum SelfTest {
         DispatchQueue.main.sync { window.close() }
     }
 
+    /// What is protected leaves no picture and no list, in front or beside: invented windows, a made-up screen, and windows of our own.
+    private static func veilTrial() {
+        line("")
+        line("Fenêtres protégées à côté")
+        let desk = CGRect(x: 0, y: 0, width: 1400, height: 900), left = CGRect(x: 0, y: 30, width: 700, height: 800), right = CGRect(x: 700, y: 30, width: 700, height: 800)
+        func window(_ id: CGWindowID, _ pid: pid_t, _ app: String, _ title: String = "", _ frame: CGRect, layer: Int = 0) -> Veil.Window {
+            Veil.Window(id: id, pid: pid, names: [app], title: title, frame: frame, layer: layer, browser: app == "Safari")
+        }
+        func cover(_ list: [Veil.Window], _ pages: [CGWindowID: Veil.Page] = [:]) -> Veil.Cover { Veil.cover(list) { pages[$0.id] ?? Veil.Page() } }
+        let agenda = window(1, 1, "Agenda", "Agenda", left), bank = Veil.Page(address: "https://www.paypal.com/signin"), shop = Veil.Page(address: "https://example.org/")
+        var got = cover([agenda, window(2, 2, "Bitwarden", "Coffre", right), window(3, 2, "Bitwarden", "", CGRect(x: 800, y: 60, width: 300, height: 200)),
+                         window(4, 2, "Bitwarden", "", CGRect(x: 1200, y: 0, width: 24, height: 24), layer: 25), window(5, 2, "Bitwarden", "Coffre", right.offsetBy(dx: 1400, dy: 0))])
+        check("Une app de mots de passe à côté sort en entier : feuille, petite fenêtre, autre écran", got.apps == [2] && got.windows.isEmpty, "\(got.apps) \(got.windows)")
+        got = cover([agenda, window(10, 3, "Safari", "Résumé", right), window(11, 3, "Safari", "Résumé", left)], [10: bank, 11: shop])
+        check("La page d'une banque à côté sort, l'autre fenêtre du navigateur reste", got.windows == [10] && got.apps.isEmpty, "\(got.windows)")
+        got = cover([window(12, 3, "Safari", "", CGRect(x: 750, y: 100, width: 200, height: 150), layer: 101), window(13, 3, "Safari", "Enregistrer ?", CGRect(x: 900, y: 40, width: 300, height: 90)),
+                     window(14, 3, "Safari", "", CGRect(x: 50, y: 100, width: 200, height: 150), layer: 101), window(10, 3, "Safari", "Résumé", right), window(11, 3, "Safari", "Résumé", left)],
+                    [10: bank, 11: shop, 12: Veil.Page(ordinary: false), 13: Veil.Page(ordinary: false), 14: Veil.Page(ordinary: false)])
+        check("Ce qui s'ouvre au-dessus d'elle sort aussi, pas le menu de l'autre fenêtre", got.windows == [10, 12, 13], "\(got.windows.sorted())")
+        got = cover([agenda, window(20, 3, "Safari", "", right), window(21, 3, "Safari", "", left)],
+                    [20: Veil.Page(address: "safari-web-extension://0000/popup.html", name: "Bitwarden", ordinary: false),
+                     21: Veil.Page(address: "safari-web-extension://1111/popup.html", name: "Traducteur", ordinary: false)])
+        check("La petite fenêtre d'une extension de mots de passe sort, pas celle d'une autre", got.windows == [20], "\(got.windows)")
+        got = cover([agenda, window(30, 3, "Safari", "PayPal: Résumé", right), window(31, 3, "Safari", "Votre reçu PayPal - Gmail", right), window(32, 3, "Safari", "Résumé", right),
+                     window(33, 4, "Aperçu", "Relevé Banque Populaire.pdf", right), window(34, 3, "Safari", "Accueil", right)],
+                    [32: Veil.Page(typed: "paypal.com/signin"), 34: Veil.Page(late: true)])
+        check("Sans adresse : le titre, la barre d'adresse, et dans le doute la page sort", got.windows == [30, 32, 33, 34], "\(got.windows.sorted())")
+        got = cover([window(34, 3, "Safari", "Accueil", right)], [34: Veil.Page(late: true)])
+        check("La page de devant qui tarde à répondre reste", got.windows.isEmpty, "\(got.windows)")
+
+        let list = [window(40, 9, "Dock", "", desk, layer: 20), agenda, window(2, 2, "Bitwarden", "Coffre", desk)]
+        got = cover(list)
+        check("Rien n'est lu ni touché là où elle dépasse, et ce qui est devant elle reste à Talaria",
+              Veil.owner(at: CGPoint(x: 1000, y: 400), of: list, got) == "Bitwarden" && Veil.owner(at: CGPoint(x: 100, y: 400), of: list, got) == nil, "")
+
+        // The streamer on a made-up screen: red where a protected window shows in the picture that is taken, green elsewhere.
+        func flat(_ red: Bool) -> CGImage? {
+            let context = CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            context?.setFillColor(red ? CGColor(red: 1, green: 0, blue: 0, alpha: 1) : CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+            context?.fill(CGRect(x: 0, y: 0, width: 64, height: 40))
+            return context?.makeImage()
+        }
+        let guarded = NSLock()
+        var open: Set<CGWindowID> = [], shots = 0, meanwhile: (Int) -> Set<CGWindowID>? = { _ in nil }, sent: [Bool] = []
+        Veil.testNow = { guarded.withLock { Veil.Cover(windows: open) } }
+        ScreenStreamer.testShot = { left in
+            guarded.withLock {
+                shots += 1
+                if let now = meanwhile(shots) { open = now }
+                return flat(!open.isSubset(of: left.windows))
+            }
+        }
+        defer { Veil.testNow = nil; ScreenStreamer.testShot = nil }
+        let streamer = ScreenStreamer()
+        streamer.onFrame = { jpeg in
+            let color = NSBitmapImageRep(data: jpeg)?.colorAt(x: 32, y: 20)
+            guarded.withLock { sent.append((color?.redComponent ?? 1) > 0.5) }
+        }
+        let ready = DispatchSemaphore(value: 0)
+        Task { try? await streamer.start(interval: 30, maxWidth: 1280); ready.signal() }
+        ready.wait()
+        for (what, before, during, settled, expected) in [
+            ("déjà ouverte", [7], { _ in nil }, false, 1), ("déjà ouverte, écran qui se pose", [7], { _ in nil }, true, 1),
+            ("ouverte pendant la photo", [], { $0 == 1 ? [7] : nil }, false, 1), ("une autre page pendant la photo", [7], { $0 == 1 ? [7, 8] : nil }, false, 1),
+            ("ouverte pendant la dernière photo d'un écran qui se pose", [], { $0 >= 3 ? [7] : nil }, true, 1),
+            ("à chaque photo une nouvelle", [], { [CGWindowID($0)] }, false, 0),
+        ] as [(String, Set<CGWindowID>, (Int) -> Set<CGWindowID>?, Bool, Int)] {
+            guarded.withLock { open = before; shots = 0; meanwhile = during; sent = [] }
+            if settled { streamer.captureSettled(maxWait: 0.8) } else { streamer.captureNowAndWait() }
+            let (seen, count) = guarded.withLock { (sent, shots) }
+            check("Aucune image ne la montre : \(what)", !seen.contains(true) && seen.count == expected, "\(seen.count) envoyée(s), \(seen.filter { $0 }.count) la montrent, \(count) photo(s)")
+        }
+        guarded.withLock { open = []; shots = 0; meanwhile = { _ in nil }; sent = [] }
+        var without: Set<CGWindowID> = [99]
+        let shot = ScreenStreamer.testShot
+        ScreenStreamer.testShot = { without = $0.windows; return shot?($0) }
+        streamer.captureNowAndWait()
+        check("Une fenêtre qui quitte sa banque revient dans l'image", without.isEmpty, "\(without)")
+        streamer.stop()
+        Veil.testNow = nil
+
+        // An invented window of an app that is behind: a page with a button, under an address bar.
+        let node = { (number: pid_t) in AXUIElementCreateApplication(900_000 + number) }, me = NSRunningApplication.current
+        let spot = CGRect(x: 20, y: 20, width: 200, height: 100), apps = Settings.shared.data.blockedApps
+        func names(_ title: String, _ address: String, named: String = "", bar: String = "example.org") -> [String] {
+            Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: title, frame: spot, children: address.isEmpty ? [node(2)] : [node(2), node(3)]),
+                                node(2): Snapper.Values(role: "AXTextField", name: "Adresse", value: bar, frame: spot),
+                                node(3): Snapper.Values(role: "AXWebArea", name: named, value: address, frame: spot, children: [node(4)]),
+                                node(4): Snapper.Values(role: "AXButton", name: "Solde 1234", frame: spot)]
+            return ElementMap.names(of: me)
+        }
+        ElementMap.testRoot = node(1)
+        defer { ElementMap.testRoot = nil; Snapper.testTree = nil; Settings.shared.applyGuard(["blocked_apps": apps]) }
+        guard AXIsProcessTrusted(), names("Boutique", "https://example.org/") == ["Adresse", "Solde 1234"] else {
+            line("  – Listes : sautées (Accessibilité manquante)")
+            return veilPixels()
+        }
+        let hidden = [names("Résumé", "https://www.paypal.com/myaccount"), names("Mon espace - Banque Populaire", "https://example.org/"),
+                      names("Coffre", "chrome-extension://0000/popup.html", named: "Bitwarden"), names("Résumé", "", bar: "paypal.com/myaccount")]
+        check("Rien n'est lu dans une page protégée, même nommée et derrière", hidden.allSatisfy(\.isEmpty), "\(hidden)")
+        _ = names("Coffre", "chrome-extension://0000/popup.html", named: "Bitwarden")
+        let seen = Veil.read(node(1), until: Date().addingTimeInterval(1))
+        check("La page d'une fenêtre et ce que dit la barre d'adresse se lisent", seen.address == "chrome-extension://0000/popup.html" && seen.name == "Bitwarden" && seen.typed == "example.org", "\(seen)")
+        Settings.shared.applyGuard(["blocked_apps": apps + [me.localizedName ?? ""]])
+        let added = names("Boutique", "https://example.org/")
+        check("Ni dans une app que tu as ajoutée à la liste", added.isEmpty, "\(added)")
+        veilPixels()
+    }
+
+    /// The real thing: two flat windows of our own under the wallpaper, every other app left out, their rectangle alone captured.
+    private static func veilPixels() {
+        guard CGPreflightScreenCaptureAccess() else { line("  – Image réelle : sautée (autorisation manquante)"); return }
+        let locked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, !locked else { line("  – Image réelle : sautée (écran en veille ou verrouillé)"); return }
+        let windows: [NSWindow] = DispatchQueue.main.sync {
+            [(NSRect(x: 100, y: 100, width: 300, height: 200), NSColor.blue), (NSRect(x: 150, y: 150, width: 100, height: 100), .red)].enumerated().map { place, one in
+                let window = NSWindow(contentRect: one.0, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.backgroundColor = one.1
+                window.hasShadow = false
+                window.ignoresMouseEvents = true
+                window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.minimumWindow)) + 5 + place)
+                window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+                window.orderFrontRegardless()
+                return window
+            }
+        }
+        defer { DispatchQueue.main.sync { windows.forEach { $0.close() } } }
+        Thread.sleep(forTimeInterval: 0.4)
+        let done = DispatchSemaphore(value: 0), height = CGDisplayBounds(CGMainDisplayID()).height
+        var colors: [String] = []
+        Task {
+            defer { done.signal() }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+                  let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
+            let me = ProcessInfo.processInfo.processIdentifier, others = content.applications.filter { $0.processID != me }
+            let red = content.windows.filter { $0.windowID == CGWindowID(windows[1].windowNumber) }
+            let shape = SCStreamConfiguration()
+            (shape.width, shape.height, shape.showsCursor) = (300, 200, false)
+            shape.sourceRect = CGRect(x: 100, y: height - 300, width: 300, height: 200)
+            for (apps, left) in [(others, []), (others, red), (content.applications, [])] {
+                let image = try? await SCScreenshotManager.captureImage(contentFilter: ScreenStreamer.filter(display, without: apps, and: left), configuration: shape)
+                let color = image.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 100, y: 100) }
+                colors.append(color.map { $0.alphaComponent < 0.5 || max($0.redComponent, $0.blueComponent) < 0.5 ? "rien" : $0.redComponent > $0.blueComponent ? "rouge" : "bleu" } ?? "aucune")
+            }
+        }
+        _ = done.wait(timeout: .now() + 10)
+        check("Image réelle : la fenêtre laissée de côté n'y est pas, celle de derrière si ; une app entière non plus", colors == ["rouge", "bleu", "rien"], "\(colors)")
+    }
+
     /// A text field in front, filled by what the hands send. `late`: seconds before a text shows. `taken`: seconds after a
     /// text was first seen before another field, empty, takes the keyboard.
     private final class FakeField {
@@ -1666,6 +1817,7 @@ enum SelfTest {
         nameTrial()
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         handsTrial()
+        veilTrial()
         line("")
         line("Aiguillage des demandes (sans modèle)")
         let cases: [(String, FastCommand?, Bool)] = [

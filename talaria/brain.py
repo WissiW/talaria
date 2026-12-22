@@ -62,7 +62,8 @@ the language of the request itself, even when the screen, the memory or the sett
 
 Each request comes with a screenshot and, when the Mac can read it, a numbered list of the controls of the window \
 in front (number, kind, name, = what it holds if it differs, position 0-1000). After your actions you get their results, a fresh screenshot and a \
-fresh list (numbers change with each list).
+fresh list (numbers change with each list). The earlier picture is gone then: what you read in it for a later step (a \
+price, an hour), note it in `say` with look=true, which is never said.
 
 Be fast like a colleague who knows the Mac:
 - Target listed controls by `element` number AND their `label`, always both: the Mac checks one against the other.
@@ -177,6 +178,15 @@ def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
 
 
 CONTROLS_MARK = "[Contrôles de la fenêtre"
+EARLIER_SCREENS, EARLIER_CHARS = 3, 3000   # the screens before the latest whose texts are kept, and how much of each
+_LISTED = re.compile(r"\d+ (\S+) «(.*?)»(?: = «(.*)»)?(?: -?\d+,-?\d+)?$")
+
+
+def _texts(listing: str) -> list[str]:
+    """What a list of controls gives to read: the texts, rows, links and fields, not the buttons and menus."""
+    found = [m.groups() for line in listing.splitlines()[1:] if (m := _LISTED.match(line))]
+    return [held if name == "(champ)" else f"{name} = {held}" if held else name for kind, name, held in found
+            if kind not in ("bouton", "menu", "image", "onglet", "case") and (held or name != "(champ)")]
 
 
 def _wire(call: Any, index: int = 0) -> dict[str, Any]:
@@ -707,18 +717,25 @@ class Brain:
         self.further = False                        # the model's last reply acts on a later stage than those before it
 
     @staticmethod
-    def _strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Earlier screenshots out of the context: only the latest one matters, and each costs ~3k tokens."""
-        out = []
-        for message in messages:
-            content = message.get("content")
-            if isinstance(content, list):
-                texts = [p.get("text", "") for p in content if p.get("type") == "text"
-                         and not p.get("text", "").startswith(CONTROLS_MARK)]
-                if any(p.get("type") == "image_url" for p in content):
-                    texts.append("[capture d'écran retirée]")
-                message = {**message, "content": " ".join(t for t in texts if t)}
-            out.append(message)
+    def _strip_images(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The turn as the model gets it. Only the latest screen is whole: of those before, the picture goes (~3k
+        tokens each) and so do the numbers, which mean nothing any more; the texts no later screen repeats stay, so what
+        was read in one app is still there to be written in another."""
+        out, seen, rank = list(turn), set(), 0
+        for i in range(len(turn) - 1, -1, -1):
+            parts = turn[i]["content"] if isinstance(turn[i].get("content"), list) else []
+            lists = [p["text"] for p in parts if p.get("type") == "text" and p.get("text", "").startswith(CONTROLS_MARK)]
+            picture = any(p.get("type") == "image_url" for p in parts)
+            if not lists and not picture:
+                continue
+            texts = [text for listing in lists for text in _texts(listing)]
+            if rank:
+                words = [p["text"] for p in parts if p.get("type") == "text" and p.get("text") and p["text"] not in lists]
+                kept = " · ".join(dict.fromkeys(t for t in texts if t not in seen))[:EARLIER_CHARS] if rank <= EARLIER_SCREENS else ""
+                out[i] = {**turn[i], "content": " ".join([*words, *(["[capture d'écran retirée]"] if picture else []),
+                                                          *([f"[Lu sur cet écran, qui n'est plus affiché : {kept}]"] if kept else [])])}
+            seen.update(texts)
+            rank += 1
         return out
 
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
@@ -762,7 +779,7 @@ class Brain:
                     last["content"].insert(0, {"type": "text", "text": said_now})
                 else:  # after a Hermes tool's answer: the words come as the user's own message
                     turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
-            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
+            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn)]
             self.further = False
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send, choice)

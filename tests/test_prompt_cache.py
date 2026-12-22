@@ -68,7 +68,8 @@ def test_hermes_own_claude_subscription_client_refuses_before_sending_and_is_ask
     complete = brain.hermes_complete("claude-x", resolve=lambda *a, **k: (made, "claude-x"))
     tools = [{"type": "function", "function": {"name": "act", "parameters": {}}}]
     assert complete(messages(" x"), tools, "required").content == "ok"
-    assert calls[-1]["messages"] == messages(" x")
+    assert calls[-1]["messages"][0] == messages(" x")[0]
+    assert "call finish" in calls[-1]["messages"][-1]["content"][-1]["text"]   # what it cannot require is said
     first = len(calls)
     assert complete(messages(), tools, "required").content == "ok"
     assert len(calls) == first + 1, "learned once: the next request goes straight through"

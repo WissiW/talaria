@@ -520,11 +520,12 @@ def test_a_route_that_refuses_a_required_tool_is_asked_freely_from_then_on():
     class Refusal(Exception):
         status_code = 400
 
-    sent = []
+    sent, words = [], []
 
     class Completions:
         def create(self, **kwargs):
             sent.append(kwargs.get("tool_choice"))
+            words.append("call finish" in json.dumps(kwargs["messages"]))
             if kwargs.get("tool_choice") == "required":
                 raise Refusal("tool_choice 'any' is not compatible with thinking")
             return NS(choices=[NS(message=NS(content="ok", tool_calls=None))], usage=None)
@@ -536,6 +537,7 @@ def test_a_route_that_refuses_a_required_tool_is_asked_freely_from_then_on():
     complete([{"role": "user", "content": "x"}], tools, "required")
     complete([{"role": "user", "content": "x"}], tools, "required")
     assert sent == ["auto", "required", "auto", "auto"]  # refused once, then never asked again
+    assert words == [False, False, True, True]           # what it cannot require, it asks for in words
 
 
 def test_a_numbered_list_that_asks_nothing_stays_words():

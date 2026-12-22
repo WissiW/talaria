@@ -554,6 +554,18 @@ def _usage(usage: Any) -> dict[str, int]:
     return {k: int(v) for k, v in out.items() if isinstance(v, (int, float))}
 
 
+def _in_words(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same request where a tool cannot be required (Claude): what is expected is said, apart from the user's words
+    and from a tool's answer."""
+    ask = {"type": "text", "text": "Answer with a tool, not in plain words. If the user must answer or choose, call finish: your question in "
+                                   "`text`, and in `choices` what they can pick when several things fit. If not, go on with the other tools."}
+    last = messages[-1]
+    if last.get("role") != "user":
+        return [*messages, {"role": "user", "content": [ask]}]
+    said = last["content"] if isinstance(last.get("content"), list) else [{"type": "text", "text": str(last.get("content") or "")}]
+    return [*messages[:-1], {**last, "content": [*said, ask]}]
+
+
 def _status(exc: BaseException) -> Any:
     return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
 
@@ -1318,9 +1330,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         return [{**first, "content": parts}, *messages[1:]]
 
     def create(made: Any, name: str, **kwargs: Any) -> Any:
-        plain = kwargs.get("messages")
-        if plain is not None:
-            kwargs["messages"] = cached(plain, name)
+        if kwargs["tool_choice"] == "required" and not state["require"]:
+            kwargs.update(tool_choice="auto", messages=_in_words(kwargs["messages"]))
+        plain = kwargs["messages"]
+        kwargs["messages"] = marked = cached(plain, name)
         if state["parallel"] and kwargs.get("tools"):
             kwargs["parallel_tool_calls"] = True  # several actions in one reply: each turn saved is 1.5 to 2.5 s
         try:
@@ -1330,13 +1343,12 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             text = str(exc).lower()
             # Hermes's Claude subscription client checks the request itself and raises a ValueError before sending it.
             refused = status == 400 or status is None and isinstance(exc, ValueError)
-            if refused and ("cache" in text or "system content" in text) and state["cache"] and kwargs.get("messages") is not plain:
+            kwargs["messages"] = plain
+            if refused and ("cache" in text or "system content" in text) and state["cache"] and marked is not plain:
                 state["cache"] = False  # this route refuses the marker, or a text in parts: never send it again
-                kwargs["messages"] = plain
                 return create(made, name, **kwargs)
-            if refused and "tool_choice" in text.replace(" ", "_") and kwargs.get("tool_choice") != "auto":
-                state["require"] = False  # this route refuses a required tool (Claude while it thinks): never again
-                kwargs["tool_choice"] = "auto"
+            if refused and "tool_choice" in text.replace(" ", "_") and kwargs["tool_choice"] != "auto":
+                state["require"] = False  # this route refuses a required tool (Claude while it thinks): asked in words, from now on
                 return create(made, name, **kwargs)
             if refused and "parallel" in text and state["parallel"]:
                 state["parallel"] = False  # this provider refuses it: never send it again
@@ -1380,7 +1392,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             made, name = client(fresh=fresh)
             try:
                 response = create(made, name, messages=messages, tools=tools,
-                                  tool_choice=choice if state["require"] else "auto", max_tokens=MAX_TOKENS, timeout=timeout)
+                                  tool_choice=choice, max_tokens=MAX_TOKENS, timeout=timeout)
                 message = response.choices[0].message
                 try:  # why it ended, and the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
                     message._talaria_stop = _stop(response.choices[0])
@@ -1417,15 +1429,14 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             chunks = None
             try:
                 made, name = client()
-                wanted = choice if state["require"] else "auto"
                 try:
-                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
                                     max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
                 except Exception as exc:
                     if _status(exc) not in (401, 403):
                         raise
                     made, name = client(fresh=True)
-                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
                                     max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
                 if getattr(chunks, "choices", None):
                     found = _whole_reply(chunks)

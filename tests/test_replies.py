@@ -201,3 +201,60 @@ def test_a_sentence_cut_at_the_limit_is_asked_again_shorter_never_said(streamed)
 def test_the_closing_sentence_of_a_plan_cut_at_the_limit_is_not_said():
     mind = session(whole(call("finish", {"text": "Tu as trois rendez-vous, le premier à"}), end="length"), whole(content="Trois rendez-vous."))
     assert run(mind)[-1]["text"] == "Trois rendez-vous."
+
+
+# ── 3. A route where a tool cannot be required ───────────────────────────────
+
+class Refusal(Exception):
+    status_code = 400
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+def test_where_a_tool_cannot_be_required_the_second_request_says_what_is_expected(streamed):
+    asked = []
+
+    def create(**kw):
+        asked.append((kw["tool_choice"], json.dumps(kw["messages"], ensure_ascii=False)))
+        if kw["tool_choice"] == "required":
+            raise Refusal("Thinking may not be enabled when tool_choice forces tool use.")
+        if "finish" not in json.dumps(kw["messages"][1:]):
+            return whole(content="Laquelle j'ouvre ?")
+        return whole(call("finish", {"text": "Laquelle ?", "choices": [{"title": "Notes"}, {"title": "Freeform"}]}))
+    mind = Brain(client(create))
+    if not streamed:
+        mind.stream = None
+    for i in range(2):
+        assert len(run(mind, "Ouvre une app pour dessiner", f"t{i}")[-1]["choices"]) == 2
+    assert [choice for choice, _ in asked] == ["auto", "required", "auto", "auto", "auto"]   # refused once, never tried again
+    assert asked[0][1] == asked[1][1] != asked[2][1]                                          # not the same request a third time
+
+
+def test_a_route_that_requires_a_tool_gets_no_words_with_it():
+    asked = []
+
+    def create(**kw):
+        asked.append(kw["messages"])
+        return whole(content="Laquelle j'ouvre ?") if kw["tool_choice"] == "auto" else whole(call("finish", {"text": "Laquelle ?"}))
+    run(Brain(client(create)))
+    assert len(asked) == 2 and asked[0] == asked[1]
+
+
+def test_the_words_come_as_their_own_message_after_a_tool_s_answer():
+    out = b._in_words([{"role": "user", "content": "x"}, {"role": "tool", "tool_call_id": "a", "content": "y"}])
+    assert [m["role"] for m in out] == ["user", "tool", "user"] and out[1]["content"] == "y"
+    assert [p["text"] for p in b._in_words([{"role": "user", "content": "x"}])[0]["content"]][0] == "x"
+
+
+def test_each_thing_a_route_refuses_is_learned_whatever_the_order():
+    """The marker of the prompt cache, refused after something else was: it can still be taken off."""
+    asked = []
+
+    def create(**kw):
+        asked.append(kw)
+        if "extra_body" in kw:
+            raise Refusal("reasoning is not supported")
+        if not isinstance(kw["messages"][0]["content"], str):
+            raise Refusal("cache_control: extra inputs are not permitted")
+        return whole(content="ok")
+    complete = client(create, "claude-x", effort="low")
+    assert complete([{"role": "system", "content": "s"}, {"role": "user", "content": "x"}], []).content == "ok"

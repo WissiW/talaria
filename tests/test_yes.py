@@ -404,7 +404,7 @@ def test_a_step_that_ended_on_its_yes_is_said_once_and_the_model_is_not_asked_ag
     answer = {"results": [{"call_id": "c", "result": {"ok": False, "ended": "Je n'ai rien fait.", "error": "Not done"}}]}
     mind = brain.Brain(complete)
     mind.run({"id": "1", "text": "supprime"}, sent.append, lambda _: answer)
-    assert len(asked) == 1 and [m["text"] for m in sent if m["type"] == "done"] == ["Je n'ai rien fait."]
+    assert len(asked) == 1 and [(m["text"], m["ended"]) for m in sent if m["type"] == "done"] == [("Je n'ai rien fait.", True)]
     assert any("Je n'ai rien fait." in str(entry) for entry in mind.history), "« oui » comes next: it must know to what"
 
 

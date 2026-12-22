@@ -59,7 +59,8 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         why = (started or {}).get("error") or "no answer"
         return json.dumps({"ok": False, "error": f"Talaria Live did not take the errand ({why}). Use computer_use instead."})
     errand = started["id"]
-    begun = clock()
+    begun = seen = clock()
+    asking = False
     steps: list[str] = []
 
     def cut_short(**out: Any) -> str:
@@ -73,15 +74,24 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         if interrupted():
             ask({"cmd": "errand_cancel", "which": errand})
             return cut_short(stopped="stopped_by_user", detail="The user stopped; say where things stand.")
-        if clock() - begun > limit:
+        now = clock()
+        if asking:   # a question waits for the user, not the errand
+            begun += now - seen
+        seen = now
+        if now - begun > limit:
             ask({"cmd": "errand_cancel", "which": errand})
             return cut_short(error=f"No answer after {int(limit)} s; the errand was cancelled.")
         answer = ask({"cmd": "errand_result", "which": errand})
         if answer is None:
             return cut_short(error="Talaria Live stopped answering (closed or restarted).")
         steps = answer.get("steps") or steps
+        asking = bool(answer.get("asking"))
         if answer.get("failed"):  # the session ended first: its reason is not an answer
             return cut_short(error=f"Talaria Live stopped before the end: {answer.get('text') or 'closed'}")
+        if answer.get("done") and answer.get("ended"):
+            return json.dumps({"ok": True, "done": False, "needs_yes": True, "answer": answer.get("text") or "", "steps": steps,
+                               "note": "Not done: it needed the user's yes on their screen, and they did not give it. Do not do it "
+                                       "another way and do not hand it over again: tell them it waits for their yes."}, ensure_ascii=False)
         if answer.get("done"):
             return json.dumps({"ok": True, "answer": answer.get("text") or "", "steps": answer.get("steps") or [],
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)

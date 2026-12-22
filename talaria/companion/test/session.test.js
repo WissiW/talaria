@@ -1607,3 +1607,21 @@ test('an agent whose brain is gone is not at work any more', () => {
   over.session.pressStop()
   assert.equal(over.session.phase, 'idle')
 })
+
+test('an errand refused on the screen tells Hermes it had no yes; one stopped for another reason does not', () => {
+  for (const [refuse, ended] of [[r => r.session.cancelCurrent(), true], [r => r.session.ask('non', { mine: true, ask: 7 }), true]]) {
+    const r = rig()
+    live(r)
+    const { id } = r.session.errand('Supprime le rapport')
+    questioned(r, { read: false })
+    refuse(r)
+    const result = r.session.errandResult(id)
+    assert.ok(result.done && result.ended === ended)
+  }
+  const other = rig()
+  live(other)
+  const { id } = other.session.errand('Ouvre Notes')
+  other.session.cancelCurrent()
+  assert.ok(other.session.errandResult(id).done)
+  assert.equal(other.session.errandResult(id).ended, undefined)
+})

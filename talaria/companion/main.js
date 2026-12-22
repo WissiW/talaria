@@ -195,7 +195,7 @@ function start () {
     capsule.setFocusable(Boolean(on))
     if (on) capsule.focus()
   })
-  ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside, { forward: true }))
+  ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 
   link = new Link(async (command, request) => {
     switch (command) {

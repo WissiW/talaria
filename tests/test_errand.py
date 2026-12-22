@@ -106,3 +106,26 @@ def test_whatever_ends_it_early_the_agent_knows_what_was_already_done():
 def test_nothing_done_yet_has_nothing_to_repeat():
     out = go(App(polls_before_done=99), interrupted=lambda: True)
     assert out["stopped"] == "stopped_by_user" and "steps" not in out
+
+
+def test_an_errand_that_needed_a_yes_nobody_gave_says_so_to_the_agent():
+    """Else the agent reads « ok » and a question, and may answer it itself, or delete the file its own way."""
+    app = App(polls_before_done=1)
+    ask = app.ask
+    app.ask = lambda request: {**ask(request), **({"ended": True, "text": "Tu n'as pas répondu."} if request["cmd"] == "errand_result" else {})}
+    out = go(app)
+    assert out["ok"] is True and out["done"] is False and out["needs_yes"] is True
+    assert out["answer"] == "Tu n'as pas répondu." and out["steps"] == ["Opening Calendar"]
+    assert "Do not do it another way" in out["note"]
+    assert "needs_yes" not in go(App()) and "done" not in go(App())
+
+
+def test_the_time_a_question_waits_is_not_the_errand_s():
+    app = App(polls_before_done=6)
+    ask = app.ask
+    app.ask = lambda request: {**ask(request), **({"asking": True} if request["cmd"] == "errand_result" and 1 < app.polls else {})}
+    ticks = iter(range(0, 10000, 30))
+    assert go(app, clock=lambda: next(ticks), limit=100)["answer"] == "Done."
+    app = App(polls_before_done=6)
+    ticks = iter(range(0, 10000, 30))
+    assert "No answer after 100 s" in go(app, clock=lambda: next(ticks), limit=100)["error"]

@@ -456,7 +456,7 @@ class Session {
     const c = this.countdown
     const words = c.answer
     c.answer = ''
-    const known = new Set(fold(`${c.text} ${c.voiced}`).split(' '))
+    const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
     if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
     if (isYes(words, c.text)) {
       this.utterance = ''
@@ -673,6 +673,7 @@ class Session {
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
+    if (this.countdown && this.countdown.ask && this.errands[id]) this.errands[id].unanswered = true
     this.cancelTask(id)
     this.finish(id, L('stopped'), { silent: true, said })
   }

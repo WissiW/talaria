@@ -16,6 +16,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
                   with `ask`, a question: silence is a no
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
+                  "ended": true on a "done" that needed a yes and did not get it
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
                   {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
                   {"type": "yes", "ask"}  (Windows, Linux) the user said yes to the question of that number
@@ -893,7 +894,7 @@ class Brain:
             results.update(invalid)
             if (ended := next((r["ended"] for r in results.values() if isinstance(r, dict) and r.get("ended")), "")):
                 self._remember(text, ended)   # no yes: said once, and not one more step of the model
-                send({"type": "done", "id": task_id, "text": ended})
+                send({"type": "done", "id": task_id, "text": ended, "ended": True})
                 return
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once

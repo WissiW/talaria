@@ -68,7 +68,7 @@ final class Activity: ObservableObject {
     @Published private(set) var question = ""
     @Published private(set) var picked = 0
     /// The voice model of the latest session, for the Hermes page.
-    var model = UserDefaults.standard.string(forKey: "model") ?? "" { didSet { UserDefaults.standard.set(model, forKey: "model") } }
+    var model = Kept["model"] ?? "" { didSet { Kept["model"] = model } }
 
     // Read at each animation frame by the orb; not published, to avoid redrawing everything ten times a second.
     private(set) var micLevel = 0.0

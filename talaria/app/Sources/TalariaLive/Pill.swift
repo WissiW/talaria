@@ -59,7 +59,7 @@ final class Pill: NSObject, NSWindowDelegate {
 
     private func place(_ panel: NSPanel) {
         let size = Pill.size
-        if let saved = UserDefaults.standard.string(forKey: Pill.positionKey) {
+        if let saved = Kept[Pill.positionKey] {
             let point = NSPointFromString(saved)
             if Pill.keeps(point, on: NSScreen.screens.map(\.visibleFrame)) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
@@ -101,7 +101,7 @@ final class Pill: NSObject, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard let panel, NSEvent.pressedMouseButtons & 1 == 1 else { return }  // moved by the user, not by us
         keepOnScreen()
-        UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: panel.frame.midX, y: panel.frame.minY)), forKey: Pill.positionKey)
+        Kept[Pill.positionKey] = NSStringFromPoint(NSPoint(x: panel.frame.midX, y: panel.frame.minY))
     }
 
     /// The exchange opens above the capsule: near the top of the screen it would be cut off. Once released, the
@@ -119,7 +119,7 @@ final class Pill: NSObject, NSWindowDelegate {
             guard settled != NSPoint(x: frame.midX, y: frame.minY) else { return }
             frame.origin = NSPoint(x: settled.x - frame.width / 2, y: settled.y)
             panel.setFrame(frame, display: true, animate: true)
-            UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.midX, y: frame.minY)), forKey: Pill.positionKey)
+            Kept[Pill.positionKey] = NSStringFromPoint(NSPoint(x: frame.midX, y: frame.minY))
         }
     }
     private var settling = 0
@@ -233,6 +233,7 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: away from the screen, to be photographed without being in the way.
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
+    func testPlace() -> NSPoint { panel?.frame.origin ?? .zero }
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> Data? {

@@ -8,7 +8,7 @@ enum Language {
     private(set) static var code = pick()
 
     private static func pick() -> String {
-        for wanted in [UserDefaults.standard.string(forKey: key)].compactMap({ $0 }) + Locale.preferredLanguages {
+        for wanted in [Kept[key]].compactMap({ $0 }) + Locale.preferredLanguages {
             return known.first { wanted.lowercased().hasPrefix($0) } ?? "en"
         }
         return "en"
@@ -17,14 +17,14 @@ enum Language {
     /// The Hermes page gives its full language ("pt-BR"): the voice speaks it even when our own words are in English.
     static func use(_ wanted: String) {
         guard wanted.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil else { return }
-        UserDefaults.standard.set(wanted, forKey: key)
+        Kept[key] = wanted
         code = pick()
         export()
     }
 
     /// For the Hermes commands the app starts: the language the voice falls back to.
     static func export() {
-        setenv("TALARIA_LANG", UserDefaults.standard.string(forKey: key) ?? Locale.preferredLanguages.first ?? "en", 1)
+        setenv("TALARIA_LANG", Kept[key] ?? Locale.preferredLanguages.first ?? "en", 1)
     }
 }
 

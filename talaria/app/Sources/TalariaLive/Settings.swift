@@ -123,6 +123,20 @@ final class Settings {
     }
 }
 
+/// What the app remembers by itself: where the capsule was left, your language, the voice's model. A self-test keeps its
+/// own in memory: run on your Mac, it does not move your capsule.
+enum Kept {
+    private static var trial: [String: String]?
+    private static let lock = NSLock()
+
+    static func startTrial() { trial = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).compactMapValues { $0 as? String } }
+
+    static subscript(key: String) -> String? {
+        get { lock.withLock { trial == nil ? UserDefaults.standard.string(forKey: key) : trial?[key] } }
+        set { lock.withLock { if trial == nil { UserDefaults.standard.set(newValue, forKey: key) } else { trial?[key] = newValue } } }
+    }
+}
+
 /// Lowercase, accents removed, curly apostrophes made straight: "Trousseaux d’accès" == "trousseaux d'acces".
 func fold(_ text: String) -> String {
     text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))

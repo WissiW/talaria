@@ -1909,15 +1909,25 @@ enum SelfTest {
         check("Recompilée, elle prend la place de la précédente", asked == [false, true] && list == .on, "\(asked)")
         list = .off
         starts(mine, "3")
-        check("Recompilée et perdue par macOS : elle revient", asked == [true] && shown() == "on", "\(asked)")
+        check("Enlevée pendant qu'elle était fermée, puis mise à jour : elle ne se remet pas", asked.isEmpty && list == .off && shown() == "off", "\(asked), \(shown())")
+        LoginItem.turn(true)
         starts(everyones, "3")
         check("Déplacée, elle s'inscrit à sa nouvelle place", asked == [false, true] && list == .on, "\(asked)")
-        asked = []
-        LoginItem.leave()
-        LoginItem.look()  // System Settings closed while the new one is being built
+        let app = DispatchQueue.main.sync { AppDelegate() }
+        func replaces(_ path: String) { asked = []; DispatchQueue.main.sync { _ = app.command("autostart", ["which": "update", "app": path]) } }
+        replaces(others[0])
+        check("Une version d'essai compilée ailleurs ne la fait pas partir", asked.isEmpty && list == .on, "\(asked)")
+        replaces(everyones.path)
+        LoginItem.look()  // System Settings closed just then
         let left = (asked, list)
-        starts(everyones, "3")  // the update stopped half way: the same one starts again
+        starts(everyones, "4")
         check("Avant une mise à jour, l'ancienne se retire et la suivante revient", left.0 == [false] && left.1 == .off && asked == [true] && list == .on, "\(left), \(asked)")
+        LoginItem.patience = 0.3
+        replaces(everyones.path)
+        Thread.sleep(forTimeInterval: 0.8)
+        LoginItem.patience = 60
+        check("Une mise à jour coupée : l'ancienne, toujours ouverte, reprend sa place", asked == [false, true] && list == .on && shown() == "on", "\(asked), \(list), \(shown())")
+        starts(everyones, "3")
 
         // Removed by the person, here or in System Settings: for good.
         list = .off
@@ -1926,11 +1936,14 @@ enum SelfTest {
         let seen = shown()
         for build in ["3", "4"] { starts(everyones, build) }
         check("Enlevée dans les Réglages : elle le montre et ne se remet jamais", seen == "off" && asked.isEmpty && list == .off && shown() == "off", "\(seen), \(asked)")
-        LoginItem.leave()
-        check("Une mise à jour ne la remet pas non plus", asked.isEmpty, "\(asked)")
+        LoginItem.turn(true)
+        list = .off  // removed, and not seen by the app before it is replaced
+        replaces(everyones.path)
+        let answer = shown()
+        starts(everyones, "5")
+        check("Enlevée sans qu'elle l'ait vu : une mise à jour ne la remet pas", asked.isEmpty && answer == "off" && shown() == "off", "\(asked), \(answer), \(shown())")
 
         // The switch, from the page and from the menu.
-        let app = DispatchQueue.main.sync { AppDelegate() }
         func press(_ which: String) -> [String: Any] {
             DispatchQueue.main.sync { let answer = app.command("autostart", ["which": which]); return (answer["state"] as? [String: Any]) ?? answer }
         }
@@ -1962,8 +1975,12 @@ enum SelfTest {
             return (0..<2).map { _ in Activity.shared.note = ""; app.session.testTellOpening(); return Activity.shared.note }
         }
         check("Elle prévient à la première séance", told[0].hasPrefix(L("Je m'ouvre maintenant avec ton Mac.")) && told[0].contains("Hermes"), told[0])
-        DispatchQueue.main.sync { app.session.testTellOpening() }
+        DispatchQueue.main.sync { app.session.testGemini(); app.session.testTellOpening(); app.session.testEnd() }
         Thread.sleep(forTimeInterval: 3.3)
+        check("Une séance fermée aussitôt : elle le redira", LoginItem.untold, "")
+        DispatchQueue.main.sync { Activity.shared.note = ""; app.session.testGemini(); app.session.testTellOpening() }
+        Thread.sleep(forTimeInterval: 3.3)
+        DispatchQueue.main.sync { app.session.testEnd() }
         let again = DispatchQueue.main.sync { () -> String in Activity.shared.note = ""; app.session.testTellOpening(); return Activity.shared.note }
         check("Une fois lue, elle ne le redit pas ; à peine vue, si", told[1] == told[0] && again.isEmpty, "« \(again) »")
 
@@ -1984,13 +2001,9 @@ enum SelfTest {
         check("Ouverte deux fois de suite par le Mac, elle ne s'écoute pas parler ; rouverte plus tard, si", early == 0 && presses == 1, "\(early), \(presses)")
         DispatchQueue.main.sync { app.follow(.connecting); app.follow(.live); app.follow(.idle); app.follow(.connecting) }
         check("Les autorisations se demandent au premier appel, une fois", questions == 1, "\(questions)")
-        app.session.wakeBrain(for: "gemini")
-        let gemini = app.session.testBrainRuns
-        app.session.wakeBrain(for: nil)
-        check("Le cerveau part au premier appel, pas avec la voix Gemini", !gemini && app.session.testBrainRuns, "")
-        app.session.testStopBrain()
-        DispatchQueue.main.sync { Activity.shared.brain = ["engine": "gpt-live", "color": "#d0452b"] }
-        check("La page garde ses réglages en attendant le cerveau", (Activity.kept()["color"] as? String) == "#d0452b", "\(Activity.kept())")
+        DispatchQueue.main.sync { Activity.shared.brain = ["engine": "gpt-live", "color": "#d0452b", "approvals": "manual"] }
+        check("La page garde ses réglages en attendant le cerveau, sauf les accords de Hermes, qui ont pu changer",
+              (Activity.kept()["color"] as? String) == "#d0452b" && Activity.kept()["approvals"] == nil, "\(Activity.kept())")
         let installed = DispatchQueue.main.sync { () -> (Int, Bool) in
             let app = AppDelegate()
             var questions = 0
@@ -3275,7 +3288,67 @@ enum SelfTest {
 
         session.testEnd()
         report["session"] = timings
+        firstCallTrial()
         yesTrial(fakeBrain: fakeBrain)
+    }
+
+    /// The first call since the app opened: its brain starts then, while Hermes prepares the session.
+    private static func firstCallTrial() {
+        line("")
+        line("Premier appel après l'ouverture (session simulée)")
+        defer { DispatchQueue.main.sync { Activity.shared.brain = [:] } }
+        Trace.enabled = false
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        /// A Talaria just opened: Hermes answers after two seconds, and its brain says this.
+        func justOpened(_ brain: String) -> SessionController {
+            let session = DispatchQueue.main.sync { SessionController() }
+            session.locked = { false }  // this test also runs on a Mac left locked
+            session.dryRun = true
+            session.testFeed = true  // no sound, no microphone
+            session.testBrain(["/bin/sh", "-c", brain])
+            session.ticket = { _ in
+                usleep(2_000_000)
+                return HermesBridge.read(#"{"ok": true, "engine": "gpt-live", "approvals": "off"}"#)
+            }
+            return session
+        }
+        func close(_ session: SessionController) {
+            DispatchQueue.main.sync { session.testOverlay().hide(); session.testCloseCapsule() }
+            session.testEnd()
+        }
+        func ready(_ engine: String) -> String { #"echo '{"type": "ready", "engine": "\#(engine)", "approvals": "off"}'; exec cat >/dev/null"# }
+        let first = justOpened("sleep 1; " + ready("gpt-live"))
+        DispatchQueue.main.sync { first.start() }
+        pause(0.4)
+        let started = first.testBrainRuns
+        DispatchQueue.main.sync { first.toggle() }
+        pause(0.9)
+        DispatchQueue.main.sync { first.toggle() }
+        pause(1.5)
+        check("Appelée, arrêtée, rappelée avant que Hermes réponde : un seul appel à la voix", started && first.testCalls == 1 && first.phase == .connecting,
+              "cerveau \(started), \(first.testCalls) appel(s), \(first.phase)")
+        close(first)
+        DispatchQueue.main.sync { Activity.shared.brain["engine"] = "gemini" }  // as the last launch left it
+        let gemini = justOpened(ready("gemini"))
+        DispatchQueue.main.sync { gemini.start() }
+        pause(1)
+        check("Avec la voix Gemini, le cerveau dit les réglages de Hermes puis s'arrête, même pendant une séance",
+              gemini.testApprovals() == "off" && !gemini.testBrainRuns && gemini.phase == .connecting, "\(gemini.testApprovals()), \(gemini.testBrainRuns), \(gemini.phase)")
+        close(gemini)
+        pause(1.5)
+        let handed = justOpened(ready("gemini"))
+        DispatchQueue.main.sync { _ = handed.errand("Range le bureau") }
+        pause(0.5)
+        check("… sauf pour une tâche confiée par Hermes, qui en a besoin", handed.testBrainRuns && handed.phase == .live, "\(handed.testBrainRuns), \(handed.phase)")
+        close(handed)
+        for (what, ends) in [("s'arrête", "exit 1"), ("n'a pas de modèle", #"echo '{"type": "fatal", "error": "pas de modèle"}'; exec cat >/dev/null"#)] {
+            let session = justOpened(ends)
+            session.testGemini()
+            session.prewarm()
+            pause(0.5)
+            check("Un cerveau qui \(what) ne ferme pas une séance Gemini", session.phase == .live, "\(session.phase)")
+            session.testEnd()
+        }
     }
 
     /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.

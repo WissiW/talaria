@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch request["which"] as? String {
             case "on": LoginItem.turn(true)
             case "off": LoginItem.turn(false)
-            case "update": LoginItem.leave()  // « hermes talaria app » is about to replace this copy
+            case "update": LoginItem.leave(for: request["app"] as? String ?? "")  // « hermes talaria app » is about to replace this copy
             default: return ["ok": false, "error": "bad_value"]
             }
             rebuildMenu()

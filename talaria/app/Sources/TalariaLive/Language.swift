@@ -230,9 +230,9 @@ private let words: [String: (en: String, es: String, de: String)] = [
     "Mode guidé (curseur lent)":
         ("Guided mode (slow cursor)", "Modo guiado (cursor lento)", "Geführter Modus (langsamer Zeiger)"),
     "Ouvrir avec le Mac":
-        ("Open with the Mac", "Abrir con el Mac", "Mit dem Mac öffnen"),
+        ("Open when the Mac starts", "Abrir al encender el Mac", "Beim Start des Mac öffnen"),
     "Je m'ouvre maintenant avec ton Mac.":
-        ("I now open with your Mac.", "Ahora me abro con tu Mac.", "Ich öffne mich jetzt mit deinem Mac."),
+        ("I now start with your Mac.", "Ahora me abro al encender tu Mac.", "Ich starte jetzt zusammen mit deinem Mac."),
     "Tu peux l'enlever sur ma page dans Hermes.":
         ("You can turn that off on my page in Hermes.", "Puedes quitarlo en mi página de Hermes.", "Abschalten kannst du das auf meiner Seite in Hermes."),
     "Autorisations…":

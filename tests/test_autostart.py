@@ -1,6 +1,13 @@
 """Talaria opens with the computer: the state the page shows is the system's own, and what the person chose is never undone."""
 import asyncio
+import json
+import os
 import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
 import types
 from pathlib import Path
 
@@ -90,6 +97,35 @@ def test_an_update_never_puts_back_what_was_removed(electron, registry):
     assert companion_setup.autostart_state("win32") == "refused"
 
 
+def first_and_again(run, monkeypatch, name, *, broken_at):
+    """An install during which one step fails, then the same command again."""
+    def install():
+        return companion_setup.install("hermes", platform="win32", machine="amd64", run=run, popen=lambda *a, **k: None,
+                                       ask=lambda request: None, sleep=lambda s: None, start=False)
+    if broken_at == "update":
+        assert install()["ok"]
+        companion_setup.autostart("win32", enable=False, run=run)
+    real = getattr(companion_setup.shutil, name)
+
+    def broken(*a, **k):
+        real(*a, **k) if broken_at == "first" else None
+        raise OSError("disk full")
+    with monkeypatch.context() as patch:
+        patch.setattr(companion_setup.shutil, name, broken)
+        with pytest.raises(OSError):
+            install()
+    assert install()["ok"]
+    return companion_setup.autostart_state("win32")
+
+
+def test_an_update_cut_half_way_does_not_pass_for_a_first_install(electron, registry, monkeypatch):
+    assert first_and_again(registry.reg, monkeypatch, "copytree", broken_at="update") == "off"
+
+
+def test_a_first_install_cut_half_way_is_still_the_first_one(electron, registry, monkeypatch):
+    assert first_and_again(registry.reg, monkeypatch, "copytree", broken_at="first") == "on"
+
+
 # ── The page's way ─────────────────────────────────────────────────────────
 @pytest.fixture
 def page(monkeypatch, tmp_path):
@@ -147,14 +183,14 @@ def test_on_a_mac_the_app_is_the_one_asked(page, monkeypatch):
 class Mac:
     """`hermes talaria app` on a Mac: what it runs, and the app that answers."""
 
-    def __init__(self, monkeypatch, *, build=0, running=True, autostart="on"):
-        self.calls, self.running, self.build, self.autostart = [], running, build, autostart
+    def __init__(self, monkeypatch, *, build=0, running=True):
+        self.calls, self.running, self.build = [], running, build
         monkeypatch.setattr(commands.sys, "platform", "darwin")
         monkeypatch.setattr(commands.link, "ask", self.ask)
 
     def ask(self, request, **kw):
         self.calls.append(request)
-        return {"ok": True, "state": {"autostart": self.autostart}} if self.running else None
+        return {"ok": True, "state": {"autostart": "on"}} if self.running else None
 
     def run(self, argv):
         self.calls.append(argv)
@@ -171,25 +207,72 @@ class Mac:
         return [Path(c[0]).name if isinstance(c, list) else c["which"] for c in self.calls]
 
 
-def test_the_copy_being_replaced_leaves_its_place_first(monkeypatch, tmp_path):
-    (tmp_path / "Talaria Live.app").mkdir()
-    mac = Mac(monkeypatch)
-    assert mac.install(tmp_path) == 0
-    assert mac.names()[:2] == ["update", "bash"] and mac.calls[0] == {"cmd": "autostart", "which": "update"}
-
-
-def test_a_failed_build_gives_the_place_back(monkeypatch, tmp_path):
+def test_a_build_that_fails_or_is_stopped_takes_nobodys_place(monkeypatch, tmp_path):
+    """The build takes a minute or more: until it has a new app to put there, the one that runs is not told anything."""
     (tmp_path / "Talaria Live.app").mkdir()
     mac = Mac(monkeypatch, build=1)
-    assert mac.install(tmp_path) == 1 and mac.names() == ["update", "bash", "on"]
-    mac = Mac(monkeypatch, build=1, autostart="off")   # the person had said no
-    assert mac.install(tmp_path) == 1 and mac.names() == ["update", "bash"]
-
-
-def test_a_copy_built_elsewhere_takes_nobodys_place(monkeypatch, tmp_path):
+    assert mac.install(tmp_path) == 1 and mac.names() == ["bash"]
     mac = Mac(monkeypatch)
-    mac.install(tmp_path)
-    assert mac.names()[0] == "bash"
+
+    def stopped(argv):
+        mac.calls.append(argv)
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        commands.build_app(str(tmp_path), open_after=True, runner=stopped, out=lambda s: None)
+    assert mac.names() == ["bash"]
+
+
+@pytest.fixture
+def running_app(monkeypatch):
+    """The link of an app that runs from a folder of ours, for the real build script: never this computer's own app."""
+    if sys.platform == "win32":
+        pytest.skip("the Mac's build script")
+    with tempfile.TemporaryDirectory(dir="/tmp") as home:   # a socket's path has to be short
+        monkeypatch.setenv("TALARIA_HOME", home)
+        monkeypatch.setenv("HOME", home)
+        (Path(home) / "link").mkdir()
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(Path(home) / "link" / "control.sock"))
+        server.listen()
+        yield server
+        server.close()
+
+
+@pytest.mark.parametrize("compiles", [True, False])
+def test_the_copy_being_replaced_leaves_its_place_once_the_new_one_is_ready(running_app, monkeypatch, tmp_path, compiles):
+    tools, dest, log = tmp_path / "tools", tmp_path / "my apps", tmp_path / "log"
+    tools.mkdir()
+    for name, does in {"xcrun": f'[ "$1" = swiftc ] || exit 0; echo compiled >>"{log}"; {"" if compiles else "exit 1; "}for out; do :; done; echo new >"$out"',
+                       "security": "exit 1", "codesign": "exit 0"}.items():
+        (tools / name).write_text("#!/bin/sh\n" + does + "\n")
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    program = dest / "Talaria Live.app" / "Contents" / "MacOS" / "TalariaLive"
+    program.parent.mkdir(parents=True)
+    program.write_text("old\n")
+
+    def app():
+        try:
+            client = running_app.accept()[0]
+        except OSError:
+            return
+        with client:
+            request = json.loads(client.makefile().readline())
+            with log.open("a") as f:
+                f.write(f"asked {json.dumps(request, sort_keys=True)}, {program.read_text()}")
+            client.sendall(b'{"ok": true}\n')
+    threading.Thread(target=app, daemon=True).start()
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+
+    def run(argv):
+        return subprocess.run(argv, check=False, capture_output=True).returncode if argv[0] == "/bin/bash" else 1
+    code = commands.build_app(str(dest), open_after=False, runner=run, out=lambda s: None, pause=lambda s: None)
+    asked = {"app": str((dest / "Talaria Live.app").resolve()), "cmd": "autostart", "which": "update"}
+    if compiles:
+        assert code == 0 and program.read_text() == "new\n"
+        assert log.read_text() == f"compiled\nasked {json.dumps(asked, sort_keys=True)}, old\n"
+    else:
+        assert code != 0 and program.read_text() == "old\n" and log.read_text() == "compiled\n"
 
 
 def test_only_an_install_opens_an_app_that_speaks_first(monkeypatch, tmp_path):

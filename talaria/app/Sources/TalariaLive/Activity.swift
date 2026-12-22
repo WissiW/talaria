@@ -62,7 +62,8 @@ final class Activity: ObservableObject {
     private var answerUntil = Date.distantPast
     private var sayingTurn = 0
     /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
-    /// Kept from one launch to the next: at start-up there is no brain yet to say it.
+    /// Kept from one launch to the next: at start-up there is no brain yet to say it. Not Hermes's approvals, a safety
+    /// setting that may have changed since: the page shows none until they are known.
     var brain: [String: Any] = kept() {
         willSet { objectWillChange.send() }
         didSet {
@@ -70,7 +71,7 @@ final class Activity: ObservableObject {
             if brain["color"] as? String != oldValue["color"] as? String { onColor?() }
         }
     }
-    static func kept() -> [String: Any] { HermesBridge.lastJSON(Kept["brain"] ?? "") ?? [:] }
+    static func kept() -> [String: Any] { (HermesBridge.lastJSON(Kept["brain"] ?? "") ?? [:]).filter { $0.key != "approvals" } }
     /// Another colour: what is already drawn on the screen takes it.
     var onColor: (() -> Void)?
     @Published var choosing = false

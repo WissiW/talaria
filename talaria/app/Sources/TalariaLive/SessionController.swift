@@ -317,6 +317,9 @@ final class SessionController {
 
     // MARK: Lifecycle
 
+    /// What Hermes gives for a session; the self-test puts its own.
+    var ticket: (String?) -> Result<LiveTicket, Error> = HermesBridge.ticket(resume:)
+
     func start(resume: String? = nil) {
         guard phase == .idle || resume != nil else { return }
         if resume == nil, !testFeed, locked() {
@@ -327,6 +330,7 @@ final class SessionController {
         phase = .connecting
         stopRequested = false
         attempt += 1  // a connection timer left by an earlier session must not end this one
+        let mine = attempt
         // A session you open is always written into Hermes, even if an errand before it ended without stop()
         // (screen sharing refused, for one) and left the journal switched off.
         if resume == nil && !testFeed { quiet = false; Journal.skip = false }
@@ -341,7 +345,6 @@ final class SessionController {
             if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
             helloDue = !testFeed
         }
-        let known = resume == nil ? Activity.shared.brain["engine"] as? String : nil
         DispatchQueue.global(qos: .userInitiated).async {
             // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
             self.talk.lock(); let info = self.brainInfo; self.talk.unlock()
@@ -352,8 +355,10 @@ final class SessionController {
                 self.startGPT()
                 return
             }
-            if resume == nil { self.wakeBrain(for: known) }
-            switch HermesBridge.ticket(resume: resume) {
+            if resume == nil, info == nil { self.prewarm() }  // the first call since the app opened: ready with the ticket, not after
+            let ticket = self.ticket(resume)
+            guard mine == self.attempt, !self.stopRequested else { return }  // stopped, and perhaps called again, meanwhile
+            switch ticket {
             case .failure(let error):
                 self.fail(error.localizedDescription)
             case .success(let ticket):
@@ -509,12 +514,15 @@ final class SessionController {
     private var updateTold = 0
 
     /// Talaria came on by itself among what opens with the Mac: said once, in the first session after that, and again in the
-    /// next one if words took its place before it could be read. Main thread.
+    /// next one if it was gone before it could be read. Main thread.
     private func tellOpening() {
         guard LoginItem.untold, !quiet, !written, Activity.shared.note.isEmpty else { return }
         let line = L("Je m'ouvre maintenant avec ton Mac.") + " " + L("Tu peux l'enlever sur ma page dans Hermes.")
+        let session = Activity.shared.sessionID
         pill.note(line, seconds: 8)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if Activity.shared.note == line { LoginItem.untold = false } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if self.phase == .live, Activity.shared.sessionID == session, Activity.shared.note == line { LoginItem.untold = false }
+        }
     }
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -842,17 +850,14 @@ final class SessionController {
 
     // MARK: GPT-Live engine
 
-    /// Starts the brain ahead of time (after an install, and after each session), so a session starts without waiting
-    /// for Hermes.
+    /// Starts the brain ahead of time (after an install, at the first call, and after each session), so a session starts
+    /// without waiting for Hermes.
     func prewarm() {
         wireGPT()
         guard !brain.isRunning else { return }
         talk.lock(); brainInfo = nil; talk.unlock()
         if let error = brain.start() { NSLog("Talaria Live: brain warm-up failed: \(error.localizedDescription)") }
     }
-
-    /// The first call since the app opened: the brain starts while Hermes prepares the session, not after. Gemini has none.
-    func wakeBrain(for engine: String?) { if engine != "gemini" { prewarm() } }
 
     private func startGPT() {
         wireGPT()
@@ -1072,7 +1077,7 @@ final class SessionController {
             guard let self else { return }
             self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
             self.agent(false)
-            guard !self.stopRequested, self.phase != .idle else { return }
+            guard !self.stopRequested, self.phase != .idle, self.useGPT else { return }  // a Gemini session does without
             self.fail(message)
         }
     }
@@ -1943,8 +1948,8 @@ final class SessionController {
             Activity.main { $0.update = behind ? plugin : ""; self.tellUpdate() }
             if let offer {
                 self.offer(offer)
-            } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
-                brain.stop()  // Gemini is the engine: no brain needed
+            } else if (message["engine"] as? String) != "gpt-live" && (phase == .idle || !useGPT) {
+                brain.stop()  // Gemini is the engine: no brain needed, except by an errand
             }
         case "approvals":  // changed in Hermes since the brain started
             follow(approvals: message["mode"] as? String ?? "manual")
@@ -1976,7 +1981,7 @@ final class SessionController {
                 self.say(text, delegation: nil)
             }
         case "fatal":
-            if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
+            if phase != .idle, useGPT { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")

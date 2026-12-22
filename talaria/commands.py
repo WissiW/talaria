@@ -305,13 +305,11 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return install_companion(open_after=open_after, out=out)
     run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
     hermes = shutil.which("hermes") or sys.argv[0] or ""
-    # macOS may tell one build of an app from the next and keep both among those it opens at login: the one being replaced
-    # leaves first, the new one takes its place when it opens.
-    left = link.ask({"cmd": "autostart", "which": "update"}) if app_present(dest) else None
-    code = run(["/bin/bash", str(script), dest, hermes])
+    # macOS may tell one build of an app from the next and keep both among those it opens at login: once it has compiled,
+    # the script asks the app it replaces to leave that list; the new one takes its place when it opens.
+    leave = {"cmd": "autostart", "which": "update", "app": str(Path(dest).resolve() / "Talaria Live.app")}
+    code = run(["/bin/bash", str(script), dest, hermes, sys.executable, "-I", link.__file__, json.dumps(leave)])
     if code != 0:
-        if ((left or {}).get("state") or {}).get("autostart") == "on":
-            link.ask({"cmd": "autostart", "which": "on"})
         out(tr("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : ",
                "The build failed. Details are just above; without Apple's developer tools: ") + "xcode-select --install")
         return code

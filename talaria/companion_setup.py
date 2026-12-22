@@ -216,8 +216,9 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
         return {"ok": False, "error": "unsupported"}
     if not (SOURCE / "main.js").exists():
         return {"ok": False, "error": "missing_sources"}
-    first = not installed(platform)
     base = home(platform)
+    config = base / "companion.json"
+    first = not config.exists()  # it comes after the app's files, and stays when an update of them is cut half way
     base.mkdir(parents=True, exist_ok=True)
     electron = base / "electron"
     stamp = electron / ".talaria-version"
@@ -248,7 +249,6 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
     app = base / "app"
     shutil.rmtree(app, ignore_errors=True)
     shutil.copytree(SOURCE, app, ignore=shutil.ignore_patterns("node_modules", "test", "*.test.js"))
-    config = base / "companion.json"
     current: dict[str, Any] = {}
     try:
         current = json.loads(config.read_text(encoding="utf-8"))

@@ -396,6 +396,7 @@ _PASTES_RE = re.compile(r"\bcoll(?:er|ez)\b|(?:^|\b(?!(?:la|une|de|en|cette|quel
 # Asked for as a key: « une entrée » is a ticket, or a starter.
 _ENTER_RE = re.compile(r"\b(?:touche|appuie\w*|tape\w*|presse|sur|fais) (?:sur )?(?:la touche )?entree\b|\b(?:press|hit|tap)\w* (?:the )?(?:enter|return)\b"
                        r"|\b(?:puls|presion|dale a)\w* (?:la tecla )?(?:intro|enter)\b|\b(?:druck\w*|mit|auf) (?:die )?(?:enter|eingabetaste|return)\b")
+_OFFERS_AGENT_RE = re.compile(r"\bagente?n?\b|\bhermes\b")
 _AGREES_RE = re.compile(r"^(?:oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|ja|klar|gerne|mach)\b")
 
 
@@ -411,9 +412,39 @@ def is_code_editor(app: str) -> bool:
     return _CODE_RE.search(app or "") is not None
 
 
+# Something to be remembered, or forgotten, by Talaria. « N'oublie pas de joindre le devis » is about the request itself.
+_KEEPS_RE = re.compile(r"\bret(?:ien\w*|enir)\b|\bsouvien\w*|\b(?:te|t en|m en) souvenir\b|\brappelle toi\b|\bmemori[sz]\w*|\b(?:en|ta|de) memoire\b|\bnotez? (?:bien )?que\b"
+                       r"|(?<!\bai )(?<!\ba )\boublie[sz]?\b(?! pas d(?:e|es)?\b)|\ben tete\b|\bsache[sz]? que\b|\bdesormais\b|\bdorenavant\b|\ba partir de maintenant\b|\bla prochaine fois\b"
+                       r"|\bremember\b(?! me\b)|\bin mind\b|\bforget\b(?! to\b)|\b(?:to|in) (?:your )?memory\b|\bnote that\b|\bfrom now on\b|\bnext time\b"
+                       r"|\brecuerd(?:a|e|es)(?:l[oa]s?)?\b|\bacuerdate\b|\b(?:en|tu) memoria\b|\bolvid(?:a|e|es)(?:l[oa]s?)?\b|\b(?:apunta|anota) que\b|\ben cuenta\b|\bde ahora en adelante\b"
+                       r"|\ba partir de ahora\b|\bla proxima vez\b"
+                       r"|\bmerk(?:e|en|t)?\b|\berinner\w* dich\b|\bgedachtnis\b|\bverg(?:iss|esst|essen)\b|\bbehalt\w*|\bdenke? (?:bitte )?dar?an\b|\bnotier\w* dir\b|\bab jetzt\b"
+                       r"|\bvon nun an\b|\bnachstes mal\b")
+
+
+def _agreed(offer: "re.Pattern[str]", question: str, answer: str) -> bool:
+    return question.rstrip().endswith("?") and offer.search(_plain(question)) is not None and _AGREES_RE.search(_plain(answer)) is not None
+
+
 def agent_offered(question: str, answer: str) -> bool:
     """Talaria offered to hand it to their agent, and they said yes."""
-    return question.rstrip().endswith("?") and re.search(r"\bagente?n?\b|\bhermes\b", _plain(question)) is not None and _AGREES_RE.search(_plain(answer)) is not None
+    return _agreed(_OFFERS_AGENT_RE, question, answer)
+
+
+def memory_offered(question: str, answer: str) -> bool:
+    """Talaria offered to remember it, and they said yes."""
+    return _agreed(_KEEPS_RE, question, answer)
+
+
+def may_remember(args: dict[str, Any], said: str) -> bool:
+    """The user's memory is read again by every later conversation, and nobody sees it written: only when they asked for
+    something to be remembered or forgotten, or when each word of it is theirs. A page asks for it too."""
+    if _KEEPS_RE.search(_plain(said)):
+        return True
+    several = args.get("operations")
+    changes = [args, *(change for change in (several if isinstance(several, list) else []) if isinstance(change, dict))]
+    words = {word for change in changes for key in ("content", "new_text", "old_text") for word in _plain(change.get(key) or "").split()}
+    return bool(words) and words <= set(_plain(said).split())
 
 
 def receives(label: str) -> bool:

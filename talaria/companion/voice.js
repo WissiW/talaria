@@ -84,7 +84,11 @@ const Voice = (() => {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
       if (stale()) { stopTracks(stream); return }
       mic = stream
-      mic.getAudioTracks().forEach(t => { t.enabled = withMic !== false; mine.addTrack(t, mic) })
+      mic.getAudioTracks().forEach(t => {
+        t.enabled = withMic !== false
+        t.onended = () => { if (!stale()) send('voice:closed', 'mic-gone') }  // the headset taken off; never after our own stop()
+        mine.addTrack(t, mic)
+      })
       micMeter = meter(mic)
       dc = mine.createDataChannel('oai-events')
       dc.onmessage = e => {

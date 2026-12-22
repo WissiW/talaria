@@ -10,6 +10,8 @@ let talariaEventTag: Int64 = 0x5441_4C41
 final class Actuator {
     var cursorSeconds = 0.35
     var onCursor: ((CGPoint) -> Void)?
+    var board = NSPasteboard.general
+    var testPost: ((CGEvent) -> Void)?  // self-test: the events are caught here, none reaches the Mac
     private let source = CGEventSource(stateID: .hidSystemState)
     private var layoutMap: [Character: CGKeyCode] = [:]
     private var shifted: Set<Character> = []   // characters this layout only gives with Shift (digits on AZERTY)
@@ -21,6 +23,7 @@ final class Actuator {
     private func post(_ event: CGEvent?) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+        if let testPost { testPost(event); return }
         event.post(tap: .cghidEventTap)
     }
 
@@ -108,8 +111,18 @@ final class Actuator {
         post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0))
     }
 
+    /// Puts a text in; returns an error message, or nil. With `keys`, nothing that takes text has the keyboard (a
+    /// calculator, a game, a canvas): real keys, one by one. Several lines are pasted: typed, each line break would be
+    /// a Return, and a chat sends on Return.
+    func enter(_ text: String, keys: Bool = false, pasted: Bool = false) -> String? {
+        let lines = text.contains(where: \.isNewline)
+        if keys, !lines, keyNames(text) != nil { return typeKeys(text) }
+        if lines || pasted { paste(text) } else { self.type(text) }
+        return nil
+    }
+
     /// Types a calculation key by key: Calculator reads real keys, not pasted characters.
-    func typeKeys(_ text: String) -> String? {
+    private func typeKeys(_ text: String) -> String? {
         for name in keyNames(text) ?? [] {
             if let error = press(name) { return error }
             usleep(25_000)
@@ -119,11 +132,11 @@ final class Actuator {
 
     /// The key to press for each character, or nil when one has no key of its own on this keyboard (an accent,
     /// an emoji): such text goes in as Unicode instead. Math signs become the keys apps take for them.
-    func keyNames(_ text: String) -> [String]? {
+    private func keyNames(_ text: String) -> [String]? {
         let same: [Character: String] = ["×": "*", "÷": "/", "−": "-", "–": "-"]
         var names: [String] = []
         for character in text {
-            let name = character.isNewline ? "return" : character == " " ? "space" : character == "\t" ? "tab"
+            let name = character == " " ? "space" : character == "\t" ? "tab"
                 : character == "+" ? "plus" : (same[character] ?? String(character))
             guard keyCode(for: name) != nil else { return nil }
             names.append(name)
@@ -131,12 +144,17 @@ final class Actuator {
         return names
     }
 
-    /// Types any text (accents, emoji) as Unicode; a newline is a Return key press.
+    private let clipboard = NSLock()
+    private var kept: (items: [NSPasteboardItem], count: Int, at: Date)?  // what the user had copied, while the clipboard holds our text
+    private static let hold = 1.5  // a slow app (Electron, Word) reads the clipboard well after ⌘V
+
     /// Puts the text in at once through the clipboard (⌘V), then gives the user back what they had copied.
     func paste(_ text: String) {
-        let board = NSPasteboard.general
-        // Everything the user had copied (an image, a file, rich text), not only its plain text.
-        let before: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
+        let board = self.board
+        clipboard.lock()
+        // Everything the user had copied (an image, a file, rich text), not only its plain text. Right after another
+        // paste the clipboard still holds Talaria's own text: what the user had copied is what that paste kept.
+        let before: [NSPasteboardItem] = kept?.count == board.changeCount ? kept?.items ?? [] : (board.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
@@ -144,38 +162,57 @@ final class Actuator {
         board.clearContents()
         board.setString(text, forType: .string)
         let mine = board.changeCount
+        kept = (before, mine, Date())
+        clipboard.unlock()
         _ = press("cmd+v")
-        // A slow app (Electron, Word) reads the clipboard well after ⌘V: give it time; the user's own copy meanwhile
-        // is never overwritten.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard board.changeCount == mine else { return }  // the user copied something meanwhile: leave it
-            board.clearContents()
-            if !before.isEmpty { board.writeObjects(before) }
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hold) { self.giveBack(mine) }
     }
 
-    func type(_ text: String) {
-        let lines = text.components(separatedBy: "\n")
-        for (index, line) in lines.enumerated() {
-            // Chunks of at most 16 UTF-16 units that never cut a character (an emoji, a flag) in two.
-            var chunks: [[UInt16]] = [[]]
-            for character in line {
-                let units = Array(String(character).utf16)
-                if chunks[chunks.count - 1].count + units.count > 16, !chunks[chunks.count - 1].isEmpty { chunks.append([]) }
-                chunks[chunks.count - 1].append(contentsOf: units)
-            }
-            for chunk in chunks where !chunk.isEmpty {
-                for keyDown in [true, false] {
-                    let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
-                    event?.flags = []
-                    chunk.withUnsafeBufferPointer { buffer in
-                        event?.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
-                    }
-                    post(event)
+    /// The user's own copy is back on the clipboard, unless they copied something meanwhile or another paste followed.
+    private func giveBack(_ paste: Int) {
+        clipboard.lock(); defer { clipboard.unlock() }
+        guard let kept, kept.count == paste, board.changeCount == paste else { return }
+        self.kept = nil
+        board.clearContents()
+        if !kept.items.isEmpty { board.writeObjects(kept.items) }
+    }
+
+    /// Before a ⌘V of the plan's own, right after Talaria's: that one is about what the user had copied. The first paste has its time first.
+    func settleClipboard(stopped: () -> Bool) {
+        clipboard.lock(); let pending = kept; clipboard.unlock()
+        guard let pending else { return }
+        while board.changeCount == pending.count, Date() < pending.at.addingTimeInterval(Self.hold) {
+            if stopped() { return }
+            usleep(50_000)
+        }
+        giveBack(pending.count)
+    }
+
+    /// « cmd+v », « cmd+shift+v », « alt+shift+cmd+v »: the shortcuts that paste.
+    static func pastes(_ combo: String) -> Bool {
+        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        return parts.last == "v" && parts.dropLast().contains { modifierFlag($0) == .maskCommand }
+    }
+
+    /// Types one line (accents, emoji) as Unicode.
+    private func type(_ text: String) {
+        // Chunks of at most 16 UTF-16 units that never cut a character (an emoji, a flag) in two.
+        var chunks: [[UInt16]] = [[]]
+        for character in text {
+            let units = Array(String(character).utf16)
+            if chunks[chunks.count - 1].count + units.count > 16, !chunks[chunks.count - 1].isEmpty { chunks.append([]) }
+            chunks[chunks.count - 1].append(contentsOf: units)
+        }
+        for chunk in chunks where !chunk.isEmpty {
+            for keyDown in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                event?.flags = []
+                chunk.withUnsafeBufferPointer { buffer in
+                    event?.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: buffer.baseAddress)
                 }
-                usleep(12_000)
+                post(event)
             }
-            if index < lines.count - 1 { _ = press("return") }
+            usleep(12_000)
         }
     }
 

@@ -15,6 +15,7 @@ enum SelfTest {
 
     static func main(arguments: [String]) {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        Kept.startTrial()
         Settings.shared.load()
         History.enabled = false
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
@@ -161,8 +162,9 @@ enum SelfTest {
         check("Textes de la capsule propres",
               Activity.spaced(after: "Ça va bien, merci !", "Salut") == " Salut" && Activity.spaced(after: "Je", " vois") == " vois"
                   && Activity.clean("— Ah, pas de souci.") == "Ah, pas de souci." && Activity.clean(". J’y vais.") == "J’y vais."
-                  && ["-12 °C", "−3 degrés", "-.5", "-45,20 €", "-€45", ".5"].allSatisfy { Activity.clean($0) == $0 }
+                  && ["-12 °C", "–12 °C", "−3 degrés", "-.5", "-45,20 €", "-€45", ".5"].allSatisfy { Activity.clean($0) == $0 }
                   && Activity.clean("- 12 pommes") == "12 pommes"
+                  && Activity.clean("-12 °C à Oslo.") == "-12 °C à Oslo." && Activity.clean("— -3 €") == "-3 €" && Activity.clean("-.5 point") == "-.5 point" && Activity.clean("- 12 œufs") == "12 œufs"
                   && Activity.clean("en bas à gauche.\n\n Je remonte") == "en bas à gauche.\nJe remonte"
                   && Activity.tidy("Super . Fin de session") == "Super. Fin de session"
                   && Activity.tidy("Hein ouais ouais .") == "Hein ouais ouais."
@@ -208,10 +210,75 @@ enum SelfTest {
                   && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
                   && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
               "paypal.com, FR76… merci, 4111.1111…")
+        let named = ["PayPal: Résumé", "PayPal : Résumé — Navigation privée", "Virements | Qonto", "LCL - Banque et assurance", "Mon espace - impots.gouv.fr",
+                     "Connectez-vous à votre compte PayPal", "Connectez-vous à votre compte PayPal — Navigation privée", "Espace client | Fortuneo Banque",
+                     "Revolut Business", "Banque CIC", "Qonto | Transactions", "Search | PayPal - Google Chrome", "Connectez-vous à votre compte PayPal - Personnel - Microsoft\u{200B} Edge",
+                     "Shine", "Accueil | Wise", "Wise: Send money", "SG | Banque et assurances", "(2) PayPal", "Mon espace - impots.gouv.fr - Google Chrome - Camille"]
+        let others = ["Votre reçu PayPal - Gmail", "Be wise about money - YouTube", "Impôts - Wikipédia", "Réglages", "", "Shine - YouTube", "Wise — Wikipédia",
+                      "Shine • Collective Soul", "Shine | Spotify", "Be wise about money", "PayPal — Wikipédia", "paypal - Recherche Google", "Qonto | LinkedIn",
+                      "PayPal annonce ses résultats - Le Journal", "Virement Qonto - Google Docs - Google Chrome", "Votre reçu PayPal - camille@example.com - Gmail"]
+        check("Garde-fous : un site protégé se reconnaît au titre de sa page",
+              named.allSatisfy { guardian.protectedTitle($0) != nil } && others.allSatisfy { guardian.protectedTitle($0) == nil },
+              (named.filter { guardian.protectedTitle($0) == nil } + others.filter { guardian.protectedTitle($0) != nil }).joined(separator: ", "))
+        let openers = ["com.apple.Safari", "com.apple.finder"].map { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.googlecode.iterm2")  // takes https too, and shows no page
+        check("Garde-fous : tout navigateur est reconnu comme tel", Inspector.browses(openers[0]) && !Inspector.browses(openers[1]) && !Inspector.browses(terminal),
+              "Safari, pas le Finder ni iTerm")
+        let chats: [(String, String?, String?)] = [
+            ("Google Chrome", "https://web.whatsapp.com/", ""), ("Safari", "https://app.slack.com/client/T01/C01", ""), ("Safari", "https://www.messenger.com/t/12", ""),
+            ("Arc", "https://discord.com/channels/1/2", ""), ("Safari", "https://web.telegram.org/k/", ""), ("Safari", "https://teams.microsoft.com/v2/", ""),
+            ("Firefox", nil, "(3) WhatsApp"), ("Firefox", nil, "general (Canal) - Atelier - Slack"), ("Firefox", nil, "Telegram Web — Navigation privée"),
+            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil)]
+        let noChats: [(String, String?, String?)] = [
+            ("Google Chrome", "https://www.google.com/search?q=web.whatsapp.com", "whatsapp - Recherche Google"), ("Firefox", nil, "Agenda"), ("Notes", nil, nil),
+            ("Firefox", nil, "WhatsApp change ses conditions - Le Journal"), ("Safari", "https://example.com/?to=https://web.whatsapp.com/", "Exemple")]
+        let mistaken = chats.filter { !SafetyGuard.chats(app: $0.0, url: $0.1, title: $0.2) } + noChats.filter { SafetyGuard.chats(app: $0.0, url: $0.1, title: $0.2) }
+        check("Garde-fous : une messagerie se reconnaît, dans son app comme dans un navigateur", mistaken.isEmpty, mistaken.map { "\($0.0) \($0.1 ?? $0.2 ?? "")" }.joined(separator: ", "))
+        func waits(_ tool: String, _ args: [String: Any], _ role: String = "", _ name: String = "") -> Bool {
+            if case .confirm = guardian.check(tool: tool, args: args, at: nil, aimed: role.isEmpty ? nil : (role, name)) { return true }; return false
+        }
+        guardian.testChat = true
+        check("Garde-fous : dans une messagerie, Entrée attend ; chercher quelqu'un n'attend pas",
+              waits("press_keys", ["keys": "return"]) && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Message")
+                  && !waits("type_text", ["text": "Paul", "submit": true], "AXTextField", "Rechercher ou démarrer une discussion")
+                  && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Écrire dans #recherche")
+                  && waits("type_text", ["text": "ok", "submit": true, "label": "Rechercher"]), "")
+        guardian.testChat = nil
+        let refused = { (field: String, text: String) -> Bool in
+            if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
+        check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",
+              refused("Payment card number", "4111 1111 1111 1111") && refused("IBAN du virement", "FR7630006000011234567890189")
+                  && refused("Paiement", "https://www.paypal.com/") && !refused("Paiement", "24 euros"),
+              "Payment card number, IBAN du virement, Paiement")
+        Settings.shared.applyGuard(["confirm_words": SettingsData().confirmWords])  // the app's own list, not the one kept on this Mac
+        let asks = ["Senden", "Nachricht senden", "Absenden", "Löschen", "Papierkorb leeren", "Bezahlen", "Zahlungspflichtig bestellen", "Jetzt kaufen",
+                    "Überweisung ausführen", "Veröffentlichen", "Enviar", "Eliminar", "Borrar", "Vaciar papelera", "Pagar ahora", "Comprar", "Transferir", "Publicar",
+                    "Confirmer", "Valider", "Soumettre", "Confirm order", "Submit", "Confirmar", "Bestätigen", "Einreichen",
+                    "J'accepte les conditions générales", "Accepter l’invitation", "Accept the terms", "Accept offer", "Aceptar el contrato", "AGB akzeptieren",
+                    "Ich stimme den AGB zu", "Kauf abschließen", "Accept this invitation", "Realizar el pedido",
+                    "J'accepte les termes du contrat", "Accepter les termes", "Finalizar pedido", "Finalizar el pedido", "Realizar compra", "Realizar la compra",
+                    "Posten", "Click to confirm", "Klicken, um zu bestätigen", "Confirmer mes choix et payer", "Confirmar pedido", "Submit answers"]
+        let goes = ["Accepter", "Tout accepter", "J'accepte", "Accept all", "Accept cookies", "Aceptar", "Aceptar todo", "Akzeptieren", "Alle akzeptieren",
+                    "Annehmen", "Enviados", "Gesendet", "Zahlen", "Weiter", "OK", "Factures à valider", "Gastos de envío",
+                    "Confirm My Choices", "Confirm cookie preferences", "Confirmer mes choix", "Valider ma sélection", "Auswahl bestätigen", "Confirmar mis preferencias",
+                    "RDV à confirmer", "Commandes à confirmer", "Dossiers à soumettre", "Pendiente de confirmar", "Pedidos por confirmar", "Noch zu bestätigen", "Offene Posten"]
+        check("Garde-fous : envoyer, payer, supprimer, confirmer se reconnaissent dans les 4 langues",
+              asks.allSatisfy { guardian.confirmWord(in: $0) != nil }, asks.filter { guardian.confirmWord(in: $0) == nil }.joined(separator: ", "))
+        let into = { (tool: String, name: String, role: String) in waits(tool, ["label": name, "text": "paul"], role, name) }
+        check("Garde-fous : le champ « Confirm email » n'attend pas, qu'on y clique ou qu'on y écrive",
+              !["Confirm email", "Confirmer le mot de passe", "E-Mail bestätigen"].contains { into("type_text", $0, "AXTextField") || into("click", $0, "AXTextField") }
+                  && into("type_text", "Envoyer", "AXTextField"), "")
+        check("Garde-fous : un bouton de ce nom attend, même visé par erreur pour écrire",
+              ["Confirmer", "Submit", "Valider"].allSatisfy { into("type_text", $0, "AXButton") && into("click", $0, "AXButton") }, "")
+        check("Garde-fous : un bandeau de cookies et un statut n'attendent pas", goes.allSatisfy { guardian.confirmWord(in: $0) == nil },
+              goes.filter { guardian.confirmWord(in: $0) != nil }.joined(separator: ", "))
         check("Garde-fous : un clic « dans » Envoyer est confirmé",
               { if case .confirm = guardian.check(tool: "type_text", args: ["label": "Envoyer", "text": "x"], at: nil) { return true }; return false }()
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),
               "type_text sur Envoyer, Control-Enter")
+        let empties = ["cmd+shift+delete", "Command-Shift-Backspace", "alt+cmd+shift+delete", "shift+option+cmd+backspace"]
+        check("Garde-fous : vider la corbeille au clavier est confirmé", empties.allSatisfy {
+            if case .confirm = guardian.check(tool: "press_keys", args: ["keys": $0], at: nil) { return true }; return false }, empties.joined(separator: ", "))
         check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
         set { _ in History.forget(id) }
         check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)
@@ -488,6 +555,20 @@ enum SelfTest {
                   && Pill.settled(NSPoint(x: -300, y: -200), in: desk) == NSPoint(x: 29, y: 0)
                   && Pill.settled(NSPoint(x: 700, y: 890), in: desk).y == 900 - Pill.size.height
                   && Pill.settled(NSPoint(x: 700, y: 100), in: desk) == NSPoint(x: 700, y: 100), "")
+        // Left against the edge, it is there again at the next session; the place you gave your own capsule has not moved.
+        DispatchQueue.main.sync { Activity.shared.countdown = nil; layout.rest() }
+        Thread.sleep(forTimeInterval: 0.6)
+        let yours = UserDefaults.standard.string(forKey: "capsulePosition"), was = DispatchQueue.main.sync { pill.testPlace() }
+        _ = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: -6000, height: 0)) }
+        Thread.sleep(forTimeInterval: 1)
+        let left = DispatchQueue.main.sync { pill.testPlace() }
+        pill.hide()
+        Thread.sleep(forTimeInterval: 0.5)
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.5)
+        let back = DispatchQueue.main.sync { pill.testPlace() }
+        check("Laissée contre le bord, elle y est encore à la séance suivante", left != was && back == left, "\(was) → \(left) → \(back)")
+        check("Un essai ne déplace pas ta capsule", UserDefaults.standard.string(forKey: "capsulePosition") == yours, "\(yours ?? "nulle part")")
         // Once the request is sent, the keyboard goes back to the app in front.
         let had = DispatchQueue.main.sync { layout.typing = true; return pill.testTakeKeys() }
         DispatchQueue.main.sync { pill.testSubmit("Ouvre Notes") }
@@ -1125,6 +1206,7 @@ enum SelfTest {
         final class Page: NSView {
             override func isAccessibilityElement() -> Bool { true }
             override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXWebArea") }
+            override func accessibilityURL() -> URL? { URL(string: "https://www.paypal.com/signin") }
         }
         let hand = Hand()
         let window: NSWindow = DispatchQueue.main.sync {
@@ -1167,7 +1249,244 @@ enum SelfTest {
         check("Un bouton grisé ne l'est pas", Inspector.pressable(grey) == nil, "")
         check("Un bouton de page web garde le vrai clic", Inspector.pressable(inPage) == nil, "")
         check("Un menu garde le vrai clic", Inspector.pressable(menu) == nil, "")
+        var own: CFTypeRef?
+        AXUIElementCopyAttributeValue(plain, kAXWindowAttribute as CFString, &own)
+        let address = own.flatMap { Inspector.pageURL(in: unsafeBitCast($0, to: AXUIElement.self)) }
+        check("L'adresse d'une page se lit sans AppleScript", address == "https://www.paypal.com/signin", address ?? "rien")
         DispatchQueue.main.sync { window.close() }
+    }
+
+    /// A text field in front, filled by what the hands send. `late`: seconds before a text shows. `taken`: seconds after a
+    /// text was first seen before another field, empty, takes the keyboard.
+    private final class FakeField {
+        let board = NSPasteboard.withUniqueName()
+        private let lock = NSLock()
+        private var typed: [(text: String, at: Date)] = [], seen: Date?, late = 0.0, taken: Double?
+        private(set) var sent: [String] = []
+
+        func reset(late: Double, taken: Double?) {
+            lock.lock(); defer { lock.unlock() }
+            typed = []; seen = nil; sent = []; self.late = late; self.taken = taken
+        }
+
+        func text() -> String { lock.lock(); defer { lock.unlock() }; return shown(late) }
+
+        private func shown(_ late: Double) -> String {
+            if let taken, let seen, Date().timeIntervalSince(seen) >= taken { return "" }
+            let text = typed.filter { Date().timeIntervalSince($0.at) >= late }.map(\.text).joined()
+            if !text.isEmpty, seen == nil { seen = Date() }
+            return text
+        }
+
+        func key(_ event: CGEvent) {
+            guard event.type == .keyDown else { return }
+            lock.lock(); defer { lock.unlock() }
+            switch event.getIntegerValueField(.keyboardEventKeycode) {
+            case 36: sent.append(shown(0)); typed = []
+            case 48: typed = []
+            default:
+                if event.flags.contains(.maskCommand) { typed.append((board.string(forType: .string) ?? "", Date())); return }  // ⌘V
+                var length = 0, units = [UniChar](repeating: 0, count: 32)
+                event.keyboardGetUnicodeString(maxStringLength: units.count, actualStringLength: &length, unicodeString: &units)
+                typed.append((String(utf16CodeUnits: units, count: length), Date()))
+            }
+        }
+    }
+
+    /// What goes in, key by key and through the clipboard: both are caught here, nothing reaches the Mac.
+    private static func handsTrial() {
+        line("")
+        line("Écrire dans un champ")
+        let hands = Actuator(), board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        hands.board = board
+        var codes: [Int64] = []
+        hands.testPost = { if $0.type == .keyDown { codes.append($0.getIntegerValueField(.keyboardEventKeycode)) } }
+        for (what, keys, text) in [("un champ", false, "Bonjour Paul,\nD'accord pour demain.\nMarie"), ("fins de ligne Windows", false, "Bonjour\r\nMarie"),
+                                   ("une app qui ne dit pas avoir de champ", true, "a\nb")] {
+            codes = []
+            _ = hands.enter(text, keys: keys)
+            check("Plusieurs lignes n'appuient jamais sur Entrée : \(what)", !codes.contains(36) && board.string(forType: .string) == text, "touches \(codes)")
+        }
+        let copy: (String) -> Void = { board.clearContents(); board.setString($0, forType: .string) }
+        Thread.sleep(forTimeInterval: 2)
+        copy("copié par toi")
+        hands.paste("un")
+        Thread.sleep(forTimeInterval: 0.5)
+        hands.paste("deux")
+        Thread.sleep(forTimeInterval: 2)
+        check("Deux collages de suite rendent ce que tu avais copié", board.string(forType: .string) == "copié par toi", board.string(forType: .string) ?? "rien")
+        hands.paste("trois")
+        copy("copié entre-temps")
+        hands.paste("quatre")
+        Thread.sleep(forTimeInterval: 2)
+        check("Ce que tu copies entre deux collages est gardé", board.string(forType: .string) == "copié entre-temps", board.string(forType: .string) ?? "rien")
+        codes = []
+        let count = board.changeCount
+        _ = hands.enter("12*3", keys: true)
+        let sum = codes.count
+        _ = hands.enter("Bonjour Marie")
+        check("Une seule ligne se tape sans toucher au presse-papiers", sum == 4 && codes.count == 5 && board.changeCount == count, "touches \(codes)")
+    }
+
+    /// Asked, what is on screen, what is taken ("" for nothing). tests/test_driver.py reads the three tables below here: the
+    /// same names give the same control on Windows and Linux.
+    private static let names: [(String, [String], String)] = [
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler"], ""),
+        ("Ne pas enregistrer", ["Enregistrer", "Annuler"], ""),
+        ("Save", ["Don't Save", "Cancel"], ""),
+        ("Don't Save", ["Save", "Cancel"], ""),
+        ("Speichern", ["Nicht speichern", "Abbrechen"], ""),
+        ("Nicht speichern", ["Speichern", "Abbrechen"], ""),
+        ("Guardar", ["No guardar", "Cancelar"], ""),
+        ("No guardar", ["Guardar", "Cancelar"], ""),
+        ("Enregistrer", ["Quitter sans enregistrer"], ""),
+        ("Saving", ["Quit without saving"], ""),
+        ("Speichern", ["Ohne Speichern beenden"], ""),
+        ("Guardar", ["Salir sin guardar"], ""),
+        ("Quitter", ["Quitter sans envoyer"], ""),
+        ("Afficher", ["Ne plus afficher"], ""),
+        ("Autoriser", ["Ne jamais autoriser"], ""),
+        ("Allow", ["Do Not Allow", "Never Allow"], ""),
+        ("Traducir", ["Nunca traducir"], ""),
+        ("Übersetzen", ["Nie übersetzen"], ""),
+        ("Mitteilungen", ["Keine Mitteilungen"], ""),
+        ("Lus", ["Non lus"], ""),
+        ("Activer", ["Désactiver", "Annuler"], ""),
+        ("Désactiver", ["Activer", "Annuler"], ""),
+        ("Installer", ["Désinstaller"], ""),
+        ("Désinstaller", ["Installer"], ""),
+        ("Connecter", ["Se déconnecter"], ""),
+        ("Mute", ["Unmute"], ""),
+        ("Unlock", ["Lock"], ""),
+        ("Sperren", ["Entsperren"], ""),
+        ("Einstellungen", ["Kontoeinstellungen"], ""),
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler", "Enregistrer"], "Enregistrer"),
+        ("Ne pas enregistrer", ["Enregistrer", "Annuler", "Ne pas enregistrer"], "Ne pas enregistrer"),
+        ("Don't Save", ["Save", "Cancel", "Don’t Save"], "Don’t Save"),
+        ("Enregistrer", ["Ne pas enregistrer", "Enregistrer sous…"], "Enregistrer sous…"),
+        ("paramètre", ["Paramètres"], "Paramètres"),
+        ("Chrome", ["Google Chrome"], "Google Chrome"),
+        ("Non", ["Oui", "Non"], "Non"),
+        ("No", ["Notes", "Yes", "No"], "No"),
+        ("Plus", ["Moins", "Plus"], "Plus"),
+        ("Ne plus afficher", ["Afficher", "Ne plus afficher"], "Ne plus afficher"),
+        ("Pas maintenant", ["Maintenant", "Pas maintenant"], "Pas maintenant"),
+        ("Dont save", ["Save", "Cancel"], ""),
+        // The « not » tells how the thing is, not what the button does.
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Brouillons"], "Boîte de réception 12 non lus"),
+        ("Bandeja de entrada", ["Bandeja de entrada 4 no leídos"], "Bandeja de entrada 4 no leídos"),
+        ("Bluetooth", ["Bluetooth, non connecté"], "Bluetooth, non connecté"),
+        ("AirPods de Marie", ["AirPods de Marie Non connecté"], "AirPods de Marie Non connecté"),
+        ("Quitter", ["Quitter et ne pas enregistrer"], ""),
+        ("Salir", ["Salir y no guardar"], ""),
+        ("Annuler", ["Oui, supprimer", "Non, annuler"], "Non, annuler"),
+        ("sin", ["Cosinus", "Sinus", "Tangente"], "Sinus"),
+        // The opposite said with a verb.
+        ("Partager", ["Arrêter de partager"], ""),
+        ("Arrêter de partager", ["Partager"], ""),
+        ("Seguir", ["Dejar de seguir"], ""),
+        ("Teilen", ["Teilen beenden"], ""),
+        ("Record", ["Stop Recording"], ""),
+        ("Send", ["Undo Send"], ""),
+        ("Download", ["Cancel download", "Remove download"], ""),
+        ("Annuler", ["Annuler l'envoi"], "Annuler l'envoi"),
+        ("Arrête", ["Arrêter"], "Arrêter"),
+        ("Stop", ["Stop Video"], "Stop Video"),
+        ("Cancel", ["Yes, cancel"], "Yes, cancel"),
+    ]
+
+    /// A name given with the number of the first control: which one is taken ("" for none).
+    private static let numbered: [(String, [String], String)] = [
+        ("Enregistrer", ["Ne pas enregistrer", "Annuler"], ""),
+        ("Enregistrer", ["Ne pas enregistrer", "Enregistrer"], "Enregistrer"),
+        ("Ne pas enregistrer", ["Enregistrer", "Ne pas enregistrer"], "Ne pas enregistrer"),
+        ("Activer", ["Désactiver", "Annuler"], ""),
+        ("Mute", ["Unmute", "Mute"], "Mute"),
+        ("Quitter", ["Quitter sans enregistrer", "Quitter"], "Quitter"),
+        ("Quitter", ["Quitter sans enregistrer", "Quitter Mail"], "Quitter sans enregistrer"),
+        ("Marie Petit", ["Marie Petit : non merci", "Marie Petit : oui"], "Marie Petit : non merci"),
+        ("Einstellungen", ["Kontoeinstellungen", "Abbrechen"], "Kontoeinstellungen"),
+        ("Rechercher", ["(champ)", "Annuler"], "(champ)"),
+        ("Envoyer", ["Annuler", "Envoyer"], "Envoyer"),
+        ("Cancel", ["No, cancel!", "Cancel"], "No, cancel!"),
+        ("Non", ["Non, annuler", "Oui, supprimer"], "Non, annuler"),
+        ("Sign up", ["Don't have an account? Sign up", "Log in"], "Don't have an account? Sign up"),
+        ("Zone de texte", ["Ne pas oublier de passer à la pharmacie", "Annuler"], "Ne pas oublier de passer à la pharmacie"),
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Boîte de réception"], "Boîte de réception 12 non lus"),
+        ("Partager", ["Arrêter de partager", "Annuler"], ""),
+    ]
+
+    /// A name given with a number or a place, the name of the control that is there, and whether one is the other's
+    /// opposite: then it is not clicked. A name cut short, or in the brain's own words, still is.
+    private static let opposites: [(String, String, Bool)] = [
+        ("Enregistrer", "Ne pas enregistrer", true),
+        ("Ne pas enregistrer", "Enregistrer", true),
+        ("Save", "Don’t Save", true),
+        ("Enregistrer", "Ne pas enregistrer les modifications", true),
+        ("Ne pas enregistrer", "Enregistrer et quitter", true),
+        ("Marquer comme lu", "Marquer comme non lu", true),
+        ("Nicht speichern", "Speichern", true),
+        ("Guardar", "Salir sin guardar", true),
+        ("Activer", "Désactiver", true),
+        ("Unmute", "Mute", true),
+        ("Sperren", "Entsperren", true),
+        ("Afficher", "Ne plus jamais afficher", true),
+        ("Enregistrer", "Ne pas l’enregistrer", true),
+        ("Anzeigen", "Nicht mehr anzeigen", true),
+        ("Anzeigen", "Diese Meldung nicht erneut anzeigen", true),
+        ("Mostrar", "No volver a mostrar", true),
+        ("Record", "Stop Recording", true),
+        ("Teilen", "Teilen beenden", true),
+        ("Enregistrer", "Enregistrer", false),
+        ("Ne pas enregistrer", "Quitter sans enregistrer", false),
+        ("Quitter", "Quitter sans enregistrer", false),
+        ("Marie Petit", "Marie Petit Je ne serai pas là demain", false),
+        ("Activer", "Activer ou désactiver le micro", false),
+        ("Einstellungen", "Kontoeinstellungen", false),
+        ("Ne pas déranger", "", false),
+        ("Champ de recherche", "(champ)", false),
+        ("Cancel", "No, cancel!", false),
+        ("Annuler", "Non, annuler", false),
+        ("Abbrechen", "Nein, abbrechen", false),
+        ("Remind me later", "Not now, remind me later", false),
+        ("Dont save", "Don’t Save", false),
+        ("Sign up", "Don't have an account? Sign up", false),
+        ("Créer un compte", "Pas encore de compte ? Créer un compte", false),
+        ("Zone de texte de la note", "Ne pas oublier de passer à la pharmacie", false),
+        ("Bouton rouge", "Stop Recording", false),
+    ]
+
+    private static func nameTrial() {
+        line("")
+        line("Le bouton demandé, jamais son contraire")
+        func controls(_ shown: [String]) -> [ScreenControl] {
+            shown.enumerated().map { ScreenControl(id: $0.offset + 1, role: "AXButton", label: $0.element,
+                                                   frame: CGRect(x: 0, y: 40 * $0.offset, width: 80, height: 20)) }
+        }
+        for (wanted, shown, expected) in names {
+            let hit = ElementMap.best(wanted, in: controls(shown))?.label ?? ""
+            check("« \(wanted) » parmi \(shown.joined(separator: ", "))", hit == expected, "→ \(hit.isEmpty ? "rien" : hit)")
+        }
+        for (wanted, shown, expected) in numbered {
+            let list = controls(shown), hit = ElementMap.meant(list[0], wanted, named: ElementMap.best(wanted, in: list))?.label ?? ""
+            check("Le numéro de « \(shown[0]) » avec le nom « \(wanted) »", hit == expected, "→ \(hit.isEmpty ? "rien" : hit)")
+        }
+        for (wanted, there, expected) in opposites {
+            check("« \(wanted) » \(expected ? "ne clique pas sur" : "peut désigner") « \(there) »", Snapper.opposed(wanted, there) == expected, "")
+        }
+        // A click that lands beside its button looks around for the name, less strictly than in the list.
+        check("« Envoyer » visé à côté trouve « Envoyer maintenant », jamais « Ne pas envoyer »",
+              Snapper.similarity("envoyer", "envoyer maintenant") >= 0.6 && Snapper.similarity("envoyer", "ne pas envoyer") < 0.6, "")
+        let apps = ["Notes", "Microsoft Word", "Google Chrome", "FaceTime", "WhatsApp", "LibreOffice", "Systemeinstellungen", "Uninstall Zoom"]
+            .map { ($0, URL(fileURLWithPath: "/Applications/\($0).app")) }
+        for (said, expected) in [("Word", "Microsoft Word"), ("Chrome", "Google Chrome"), ("face time", "FaceTime"), ("what's app", "WhatsApp"),
+                                 ("Office", "LibreOffice"), ("Einstellungen", "Systemeinstellungen"), ("notes non plutôt safari", nil),
+                                 ("notes pas safari", nil),
+                                 ("install zoom", nil)] as [(String, String?)] {
+            let found = AppFinder.find(said, among: apps).0?.name
+            check("L'app « \(said) »", found == expected, "→ \(found ?? "aucune")")
+        }
     }
 
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
@@ -1178,7 +1497,7 @@ enum SelfTest {
             AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
         let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
         check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
-              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && now[3].contains("« Ignorer les protections du système »") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
         check("Avant : glisser dans la liste", before.count == 3 && before[1].contains("Glisse son icône dedans") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
         // An update leaves Talaria switched on in the list, for the previous version only: macOS says no to the new one.
         let see = steps(.see, 27, 3)
@@ -1231,7 +1550,9 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        nameTrial()
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
+        handsTrial()
         line("")
         line("Aiguillage des demandes (sans modèle)")
         let cases: [(String, FastCommand?, Bool)] = [
@@ -1272,6 +1593,53 @@ enum SelfTest {
             ("Quelle heure est-il ?", nil, false),
             ("C'est quoi ce tableau ?", nil, false),
             ("Merci beaucoup", nil, false),
+            // Told not to, or corrected in the same breath: the brain gets the whole sentence.
+            ("Clique pas sur Envoyer", nil, true),
+            ("Clique surtout pas sur Envoyer", nil, true),
+            ("Clique plus sur Envoyer", nil, true),
+            ("Appuie jamais sur Supprimer", nil, true),
+            ("Ouvre pas Safari", nil, true),
+            ("Ouvre plus Safari", nil, true),
+            ("Ouvre jamais Safari", nil, true),
+            ("Lance pas la mise à jour", nil, true),
+            ("Tu peux ne pas ouvrir Safari ?", nil, false),
+            ("Don't open Safari", nil, false),
+            ("Never click Send", nil, false),
+            ("Enregistre pas", nil, true),
+            ("Colle pas", nil, true),
+            ("Valide pas", nil, true),
+            ("Ferme pas la fenêtre", nil, true),
+            ("Ouvre Notes, non, plutôt Safari", nil, true),
+            ("Ouvre Notes plutôt que Safari", nil, true),
+            ("Ouvre Notes, attends", nil, true),
+            ("Ouvre Notes, pardon, Safari", nil, true),
+            ("Clique sur Fermer, non", nil, true),
+            ("Clique sur Envoyer, laisse tomber", nil, true),
+            ("Open Notes, no, Safari instead", nil, true),
+            ("Click Send, wait", nil, true),
+            ("Open Notes, nein, lieber Safari", nil, true),
+            ("Open Notes, no, mejor Safari", nil, true),
+            ("Ouvre Notes, en fait Safari", nil, true),
+            ("Ouvre Notes, je veux dire Safari", nil, true),
+            ("Clique sur Envoyer, oublie ça", nil, true),
+            ("Clique sur Supprimer, un instant", nil, true),
+            ("Clique sur Supprimer, oups", nil, true),
+            ("Clique sur Supprimer, attention", nil, true),
+            ("Open Notes, I mean Safari", nil, true),
+            ("Open Notes, or rather Safari", nil, true),
+            ("Click Delete, hold on", nil, true),
+            ("Click Send, forget it", nil, true),
+            // The name of the button or the app holds the « not »: a plain order.
+            ("Clique sur Non", .click("non"), true),
+            ("Press no", .click("no"), true),
+            ("Clique sur Plus", .click("plus"), true),
+            ("Clique sur Plus d'options", .click("plus d options"), true),
+            ("Clique sur Ne pas enregistrer", .click("ne pas enregistrer"), true),
+            ("Clique sur Messages non lus", .click("messages non lus"), true),
+            ("Clique sur Mot de passe oublié", .click("mot de passe oublie"), true),
+            ("Click Don't Save", .click("don t save"), true),
+            ("Clique sur Annuler", .click("annuler"), true),
+            ("Ouvre No Man's Sky", .open("no man s sky"), true),
         ]
         var fast = 0
         for (said, expected, order) in cases {
@@ -1766,6 +2134,42 @@ enum SelfTest {
         check("Le stop arrête la tâche, pas la séance",
               wasBusy && session.phase == .live && !DispatchQueue.main.sync { Activity.shared.busy } && done24 == ["click «A»"],
               "occupée avant : \(wasBusy), \(session.phase), \(done24.joined(separator: ", "))")
+        // 24a. A long stretch without a gesture (web searches, a slow model): still under way. The 45 s are 1 s here.
+        pause(4.5)
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.patience = 1 }
+        session.testHear("Cherche en silence")
+        pause(0.9)
+        session.testDelegate("d24a")
+        pause(5)
+        let still = DispatchQueue.main.sync { Activity.shared.busy }
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        check("Une longue recherche sans geste reste en cours, et le stop ne ferme pas la séance", still && session.phase == .live, "occupée : \(still), \(session.phase)")
+        if session.phase != .live { _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) }
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.asked("x"); Activity.shared.working("perdue") }
+        pause(2.6)
+        check("Une demande dont personne ne s'occupe plus est oubliée", !DispatchQueue.main.sync { Activity.shared.busy }, "")
+        DispatchQueue.main.sync { Activity.shared.patience = 45 }
+
+        // 24b. « Merci » or « Et aussi dans… » said while a request still waits for the voice, which then hands over: that
+        // request is being done, and the stop button stops it.
+        for (word, delegation) in [("Merci", "d24b"), ("Et aussi dans…", "d24c")] {
+            pause(4.5)
+            DispatchQueue.main.sync { Activity.shared.begin() }
+            before = session.testActions.count
+            session.testHear("Le long rapport de mardi")
+            pause(1)
+            session.testHear(word)
+            session.testDelegate(delegation)
+            pause(1.4)
+            let busy = DispatchQueue.main.sync { Activity.shared.busy }
+            DispatchQueue.main.sync { session.testPressStop() }
+            pause(2.5)
+            let done = Array(session.testActions.dropFirst(before))
+            check("Après « \(word) », le stop arrête la tâche, pas la séance", busy && session.phase == .live && done == ["click «A»"],
+                  "occupée : \(busy), \(session.phase), \(done.joined(separator: ", "))")
+            if session.phase != .live { _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) }
+        }
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
@@ -1892,6 +2296,93 @@ enum SelfTest {
                   result["done"] as? Bool == true && result["failed"] as? Bool == true && !(result["text"] as? String ?? "").isEmpty, "\(result)")
             pause(0.5)
         }
+        // 27. A reply typed then sent in one plan, its text seen in no field: it is not sent. Sent by the next plan, once
+        // the brain has looked, it goes. The keys are caught: nothing reaches the Mac.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
+        session.testKept(["approvals": "off"])  // no countdown to wait for
+        var pressed: [Int64] = []
+        let nobody = NSPasteboard.withUniqueName()
+        session.testHands(nobody) { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
+        session.dryRun = false
+        func returns(_ request: String, _ delegation: String) -> (sent: Bool, typed: Bool, said: String) {
+            lock.lock(); pressed = []; lock.unlock()
+            session.testHear(request)
+            pause(0.9)
+            session.testDelegate(delegation)
+            let answer = waitFor(delegation, 8) ?? "rien dit"
+            lock.lock(); let keys = pressed; lock.unlock()
+            pause(4.5)
+            return (keys.contains(36), keys.contains { $0 != 36 }, answer)
+        }
+        let reply = returns("Réponds à Paul que c'est d'accord", "d27")
+        check("Un texte retrouvé nulle part n'est pas envoyé dans le même plan", reply.typed && !reply.sent && reply.said.contains("actions=ok,non"), "\(reply)")
+        let once = returns("Réponds à Paul en une fois", "d27b")
+        check("Ni par la frappe qui valide elle-même", once.typed && !once.sent && once.said.contains("actions=non"), "\(once)")
+        let after = returns("Envoie la réponse à Paul", "d27c")
+        check("Le plan suivant, écran regardé, envoie", after.sent && after.said.contains("actions=ok"), "\(after)")
+        let search = returns("Tape la recherche", "d27d")
+        let chat = Settings.shared.data.messagingApps.contains(Inspector.frontApp()?.bundleIdentifier ?? "")
+        check("Une recherche se valide toujours d'un coup", search.sent && search.said.contains("actions=ok"), "\(search)", counts: !chat)
+
+        // 27e. The same with a field in front that shows what is typed.
+        let field = FakeField()
+        Inspector.testField = { field.text() }
+        session.testHands(field.board) { field.key($0) }
+        func plan(_ request: String, _ delegation: String, late: Double = 0, taken: Double? = nil) -> (sent: [String], shown: String, said: String) {
+            field.reset(late: late, taken: taken)
+            session.testHear(request)
+            pause(0.9)
+            session.testDelegate(delegation)
+            let answer = waitFor(delegation, 12) ?? "rien dit"
+            let out = (field.sent, field.text(), answer)
+            pause(4.5)
+            return out
+        }
+        let good = plan("Réponds à Paul que c'est d'accord", "d27e")
+        check("Une réponse vue dans son champ part dans le même plan", good.sent == ["Bonjour Paul, c'est d'accord pour demain."], "\(good)")
+        let stolen = plan("Réponds à Paul que c'est d'accord", "d27f", taken: 0)
+        check("Un autre champ a pris le clavier après la frappe : rien ne part", stolen.sent.isEmpty && stolen.said.contains("actions=ok,non"), "\(stolen)")
+        let both = plan("Remplis le formulaire", "d27g", late: 0.15)
+        check("Deux champs lents à montrer leur texte : le mail part", both.sent == ["C'est d'accord pour demain."], "\(both)")
+        let found = plan("Cherche Paul dans la liste", "d27h", late: 0.15)
+        check("Une recherche déjà validée ne retient pas la réponse", found.sent == ["Paul", "C'est d'accord pour demain."], "\(found)")
+        field.board.clearContents()
+        field.board.setString("https://example.com/copie", forType: .string)
+        let link = plan("Écris les deux lignes et ce que j'ai copié", "d27i")
+        check("Après un texte de plusieurs lignes, ⌘V colle ce que tu avais copié", link.shown == "Bonjour Paul,\nvoici le lien : https://example.com/copie"
+                && field.board.string(forType: .string) == "https://example.com/copie", "\(link)")
+        session.testKept(["approvals": "manual"])
+        let during = plan("Réponds à Paul que c'est d'accord", "d27j", taken: 0.6)
+        check("Ni quand cet autre champ arrive pendant le compte à rebours", during.sent.isEmpty && during.said.contains("actions=ok,non"), "\(during)")
+        Inspector.testField = nil
+        session.dryRun = true  // the keys stay caught to the end
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+
+        // 28b. Gemini Live is the voice: no brain to hand an errand to, the Hermes agent is told at once.
+        session.testGemini()
+        let errand = DispatchQueue.main.sync { session.errand("ouvre Notes") }
+        check("Avec Gemini Live, une tâche confiée par Hermes est refusée tout de suite", errand["ok"] as? Bool == false && errand["error"] as? String == "busy", "\(errand)")
+        DispatchQueue.main.sync { session.testPressStop(); session.testPressStop() }
+        pause(0.5)
+
+        // 28c. The plugin was updated without its app: said once a session is there to be read, not to a hidden capsule.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "version": "99.0.0"])
+        DispatchQueue.main.sync { Activity.shared.begin(); session.testConnecting(); session.testVoiceBack() }
+        pause(0.3)
+        let notice = capsuleNow().words
+        check("Une app en retard sur son plugin le dit dans la séance, et à la page Hermes", notice.contains("hermes talaria app") && notice.contains("99.0.0")
+                && DispatchQueue.main.sync { Activity.shared.snapshot()["update"] as? String } == "99.0.0", notice)
+        // A session opened for a Hermes conversation: the capsule's own start comes on the next turn of the main thread.
+        DispatchQueue.main.sync { DispatchQueue.main.async { Activity.shared.begin() }; session.testGoesLive() }
+        pause(0.3)
+        let handed = capsuleNow().words
+        check("Et dans une séance ouverte par une conversation Hermes", handed.contains("hermes talaria app"), handed)
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "version": "0.0.1"])
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

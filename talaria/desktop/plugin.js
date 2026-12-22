@@ -65,6 +65,7 @@ const LOCALES = {
     wayChatTitle: "In a Hermes conversation",
     wayKeyText: "⌃ Space, then talk. The capsule stays on screen until you say “stop” or press again.",
     wayKeyTitle: "From any app",
+    updateApp: "The plugin is now {v}: run \"hermes talaria app\" in a terminal to bring the app up to date.",
     waysNote: "Talaria uses your Hermes agent's memory and tools, and hands it what takes longer.",
     waysTitle: "Two ways to call it",
     journalOff: "No",
@@ -173,6 +174,7 @@ const LOCALES = {
     wayChatTitle: "Dans une discussion Hermes",
     wayKeyText: "⌃ Espace, puis parle. La capsule reste à l'écran jusqu'à ce que tu dises « stop » ou que tu rappuies.",
     wayKeyTitle: "Depuis n'importe quelle app",
+    updateApp: "Le plugin est passé en {v} : lance « hermes talaria app » dans un terminal pour mettre l'app à jour.",
     waysNote: "Talaria utilise la mémoire et les outils de ton agent Hermes, et lui confie ce qui demande plus de temps.",
     waysTitle: "Deux façons de l'appeler",
     journalOff: "Non",
@@ -281,6 +283,7 @@ const LOCALES = {
     wayChatTitle: "En una conversación de Hermes",
     wayKeyText: "⌃ Espacio y habla. La cápsula se queda en pantalla hasta que digas «stop» o vuelvas a pulsar.",
     wayKeyTitle: "Desde cualquier app",
+    updateApp: "El plugin ya está en la {v}: ejecuta «hermes talaria app» en un terminal para actualizar la app.",
     waysNote: "Talaria usa la memoria y las herramientas de tu agente Hermes, y le confía lo que lleva más tiempo.",
     waysTitle: "Dos formas de llamarla",
     journalOff: "No",
@@ -417,6 +420,7 @@ const LOCALES = {
     wayChatTitle: "In einem Hermes-Gespräch",
     wayKeyText: "⌃ Leertaste, dann sprechen. Die Kapsel bleibt sichtbar, bis du „Stopp“ sagst oder erneut drückst.",
     wayKeyTitle: "Aus jeder App",
+    updateApp: "Das Plugin ist jetzt {v}: Starte „hermes talaria app“ im Terminal, um die App zu aktualisieren.",
     waysNote: "Talaria nutzt das Gedächtnis und die Werkzeuge deines Hermes-Agenten und gibt ihm ab, was länger dauert.",
     waysTitle: "Zwei Wege, sie zu rufen",
     journalOff: "Nein",
@@ -1117,7 +1121,7 @@ function Foot({ state, t, open }) {
         const current = now.journal === false ? 'off' : now.journal_one ? 'one' : 'on'
         return jsx('button', { type: 'button', role: 'radio', 'aria-checked': current === id, disabled: busy, onClick: () => current !== id && void choose('journal', id, { journal: id !== 'off', ...(id !== 'off' ? { journal_one: id === 'one' } : {}) }), children: label }, id)
       }) }) }),
-      jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
+      state.platform && state.platform !== 'darwin' ? null : jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })
 }
@@ -1174,6 +1178,7 @@ function About({ state, t }) {
           jsx(Row, { title: t('neverTitle'), sub: jsx('ul', { className: 'tal-never', children: ['n1', 'n2', 'n3'].map(key => jsx('li', { children: t(key) }, key)) }), children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(`/settings?tab=plugins&agent=${ID}`), children: t('editLists') }) })
         ] })
       ] }),
+      state.update ? jsx('p', { className: 'tal-note', children: t('updateApp').replace('{v}', state.update) }) : null,
       jsxs('footer', { className: 'tal-end', children: [
         state.version ? jsx('span', { children: `Talaria ${state.version}` }) : null,
         jsxs('a', { href: GITHUB, target: '_blank', rel: 'noreferrer', onClick: event => { if (host.openExternal) { event.preventDefault(); host.openExternal(GITHUB) } }, children: [jsx(Codicon, { name: 'star-empty', size: '0.95rem' }), t('source')] })

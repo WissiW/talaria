@@ -107,7 +107,8 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "publier", "publish", "post",
     # The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
     "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
-    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra",
+    "finalizar pedido", "finalizar el pedido", "realizar compra", "realizar la compra", "eliminar", "borrar", "suprimir",
     "papelera", "basura", "publicar", "postear",
     "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
     "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
@@ -118,6 +119,7 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
     "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
     # Accepting something that binds. "Accept" alone is every cookie banner: never here.
+    "accepte les termes", "accepter les termes",
     "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
     "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
     "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
@@ -141,7 +143,8 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
 PAY_WORDS: tuple[str, ...] = (
     "payer", "paiement", "pay", "payment", "virement", "acheter", "buy", "purchase", "commander", "passer la commande",
     "place order", "checkout", "pagar", "pago", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
-    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "bezahlen", "jetzt zahlen", "paypal zahlen",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "finalizar pedido", "finalizar el pedido",
+    "realizar compra", "realizar la compra", "bezahlen", "jetzt zahlen", "paypal zahlen",
     "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
     "bestellung aufgeben", "bestellung abschließen", "zur kasse",
 )
@@ -170,6 +173,13 @@ LITTLE_WORDS: tuple[str, ...] = (
     "files", "item", "items", "email", "emails", "selected", "el", "los", "las", "al", "este", "esta", "mover", "tirar", "ahora",
     "definitivamente", "archivo", "archivos", "elemento", "elementos", "mensaje", "correo", "den", "die", "das", "der", "diese",
     "verschieben", "jetzt", "endgültig", "datei", "dateien", "element", "elemente", "nachricht",
+)
+# What only looks like one of these buttons: something still to be done ("Factures à valider"), a cookie panel's
+# "Confirm my choices", an accounting entry ("Offene Posten"), the German "ich bin". Taken out of the folded label first; the same on the Mac.
+HARMLESS = (
+    r"\ba (valider|confirmer|soumettre)\b|\b(por|pendientes? de) confirmar\b|(?<!\bum )\bzu bestatigen\b|\boffene[nr]? posten\b"
+    r"|\b(confirm|confirmer|valider|confirmar)( (my|your|mes|ma|vos|les|la|mis|mi|tus|las))?( cookie)? (choices|choix|selection|seleccion|preferences|preferencias|cookies)\b"
+    r"|\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\b|\bich bin\b|\bbin ich\b"
 )
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
@@ -311,9 +321,6 @@ def hosts_in(text: str) -> list[str]:
 
 
 # Words that only look like a button's: still to be done, a status; "ich bin", German for "I am".
-_NOT_A_BUTTON_RE = re.compile(r"(?i)\bà valider\b|\bich bin\b|\bbin ich\b")
-
-
 def _match_word(label: str, word: str) -> bool:
     folded_word = _fold(word)
     if not folded_word:
@@ -638,9 +645,9 @@ def names_a_thing(label: str) -> bool:
 
 def _does(kind: str, label: str, words: Iterable[str]) -> bool:
     """A control of this kind, called so, does one of these: a button does, a row or a text mostly speaks of it."""
-    text = _NOT_A_BUTTON_RE.sub("", label)
+    text = re.sub(HARMLESS, "", _fold(label))
     if kind in _PRESSED:
-        return any(_match_word(_fold(text), word) for word in words)
+        return any(_match_word(text, word) for word in words)
     verbs = [_plain(word) for word in words if word not in PLACE_WORDS]
     if kind == "lien":
         return any(f"{_plain(text)} ".startswith(verb + " ") for verb in verbs)
@@ -812,7 +819,7 @@ class Policy:
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
-        folded = _fold(_NOT_A_BUTTON_RE.sub("", label))
+        folded = re.sub(HARMLESS, "", _fold(label))
         for word in self.confirm_words:
             if _match_word(folded, word):
                 return word

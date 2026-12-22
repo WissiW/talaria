@@ -121,7 +121,7 @@ function render () {
   if (state.action && state.mode === 'acting') return show(state.action, 'action')
   if (state.problem) return show(state.problem, 'error')  // until the next request, whatever is announced meanwhile
   if (latest.kind === 'you') return show(latest.text, 'you')
-  if (latest.kind === 'action') return show(latest.text, 'action')
+  if (latest.kind === 'action') return show(state.action || latest.text, 'action')
   return show(latest.text, latest.kind === 'error' ? 'error' : 'talaria')
 }
 

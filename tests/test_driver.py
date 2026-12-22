@@ -232,6 +232,22 @@ def test_drive_mode_end_to_end():
     assert any("Thunderbird" not in str(p) and "Contrôles" in str(p.get("text", "")) for p in first)
 
 
+def test_the_companion_is_told_which_action_starts_and_which_never_ran():
+    def call(i, name, args):
+        return NS(id=f"c{i}", function=NS(name=name, arguments=json.dumps(args)))
+    d = driver(launch=lambda name, **k: {"ok": name == "Mail", "opened": name})
+    replies = iter([NS(content="", tool_calls=[call(1, "open_app", {"name": "Mail"}), call(2, "open_app", {"name": "Billets"}),
+                                               call(3, "type_text", {"text": "x"})]),
+                    NS(content="Billets ne s'ouvre pas.", tool_calls=[])])
+    stdout = io.StringIO()
+    b.serve(lambda key, default: default, stdin=io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Note le billet"}) + "\n"),
+            stdout=stdout, complete=lambda m, t: next(replies), drive=True, driver=d)
+    out = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert [m for m in out if m["type"] == "stage"] == [{"type": "stage", "id": "t1", "call_id": c, "state": "start"} for c in ("c1", "c2")]
+    results = [(m["call_id"], m["ok"], m.get("skipped", False)) for m in out if m["type"] == "result"]
+    assert results == [("c1", True, False), ("c2", False, False), ("c3", False, True)]
+
+
 def test_a_drawn_cursor_glides_to_each_click():
     shown = []
     d = driver(show=shown.append)

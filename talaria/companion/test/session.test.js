@@ -98,6 +98,39 @@ test('the brain acts, then answers: steps are shown, the answer is said in the d
   assert.equal(r.session.mode, 'listening')
 })
 
+const THREE = [['open_app', { name: 'Mail' }], ['click', { label: 'Billet' }], ['type_text', { text: 'x' }]]
+const three = (r, id) => THREE.forEach(([name, args], i) => r.session.onBrain({ type: 'action', id, call: { call_id: `a.${i}`, name, args } }))
+
+test('the capsule names the action that runs, not the last one planned', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail', 'none has started: the first')
+  const start = call_id => r.session.onBrain({ type: 'stage', id: 'del-w', call_id, state: 'start' })
+  start('a.0')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail')
+  start('a.1')
+  assert.equal(r.session.snapshot().action, 'Je clique sur « Billet »')
+  three(r, 'del-w')  // the next reply; some models number their calls the same way again
+  assert.equal(r.session.snapshot().action, 'Je clique sur « Billet »', 'until the next one starts')
+  start('a.0')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail')
+})
+
+test('the action that failed is the one marked, and one that never ran is not among the steps', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  const result = (call_id, ok, more) => r.session.onBrain({ type: 'result', id: 'del-w', call_id, ok, ...more })
+  result('a.0', true)
+  result('a.1', false)
+  result('a.2', false, { skipped: true })
+  assert.deepEqual(r.session.items.filter(i => i.kind === 'action').map(i => [i.text, i.ok]),
+    [['J’ouvre Mail', true], ['Je clique sur « Billet »', false]])
+})
+
 test('a reaction while it works is not a new request', () => {
   const r = rig()
   live(r)
@@ -585,6 +618,32 @@ test('gemini.js: closing while getUserMedia is pending stops every late track an
   pending.shift().reject(new Error('NotAllowedError'))
   await new Promise(r => setImmediate(r))
   assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
+})
+
+/** capsule.js with a stand-in page: the sentence it shows for the session's state. */
+function capsuleLine (session) {
+  const fs = require('fs')
+  const path = require('path')
+  const element = () => ({ dataset: {}, style: { setProperty () {} }, setAttribute () {}, toggleAttribute () {}, addEventListener () {}, replaceChildren () {} })
+  const elements = {}
+  const handlers = {}
+  require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'capsule.js'), 'utf8'), {
+    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send () {} }, TalariaOrb: { animate () {} } },
+    document: { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() },
+    navigator: { language: 'fr' }
+  })
+  handlers.state(JSON.parse(JSON.stringify(session.snapshot())))
+  return elements.line.textContent
+}
+
+test('during a countdown too, the capsule names the action that runs', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  r.session.onBrain({ type: 'stage', id: 'del-w', call_id: 'a.1', state: 'start' })
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Billet' })
+  assert.match(capsuleLine(r.session), /Je clique sur/)
 })
 
 // ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──

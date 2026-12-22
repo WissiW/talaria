@@ -9,6 +9,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
+    brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
+    brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
@@ -1338,10 +1340,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         calls = pending.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled)
+        results = driver.run(calls, lambda: task_id in cancelled, lambda call, state: send(
+            {"type": "stage", "id": task_id, "call_id": call.get("call_id"), "state": state}))
         for call, result in zip(calls, results):
+            out = result.get("result") or {}
             send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-                  "ok": bool((result.get("result") or {}).get("ok", True))})
+                  "ok": bool(out.get("ok", True)), **({"skipped": True} if out.get("skipped") else {})})
         if task_id in cancelled:
             return None
         if task_id in quick:

@@ -272,6 +272,9 @@ class Session {
     return null
   }
 
+  /** The action behind one of the brain's calls. An id can come back in its next reply: the latest one counts. */
+  actionOf (call) { return this.items.findLast(item => item.kind === 'action' && item.call === call) }
+
   // ── The voice ─────────────────────────────────────────────────────────────
 
   onOffer (sdp) {
@@ -556,17 +559,25 @@ class Session {
         const call = message.call
         const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
         const step = describe(call.name, call.args || {})
-        this.add('action', step, turn)
+        this.add('action', step, turn).call = call.call_id
         if (this.errands[id]) this.errands[id].steps.push(step)
         this.mode = 'acting'
         this.ui.escape(true)
         this.changed()
         break
       }
+      case 'stage': {  // an action really starts: they are all told as they are written, before the first one runs
+        const item = id === this.active && message.state === 'start' && this.actionOf(message.call_id)
+        if (!item) break
+        item.started = true
+        this.changed()
+        break
+      }
       case 'result': {
         if (id !== this.active || message.ok !== false) break
-        const item = this.last('action', this.taskTurn[id])
-        if (item) item.ok = false
+        const item = this.actionOf(message.call_id)
+        if (item && message.skipped) this.items.splice(this.items.indexOf(item), 1)  // never run: not a step
+        else if (item) item.ok = false
         this.changed()
         break
       }
@@ -697,7 +708,8 @@ class Session {
   snapshot () {
     const you = this.last('you', this.turn)
     const said = this.last('talaria', this.turn)
-    const action = this.last('action', this.turn)
+    const actions = this.items.filter(item => item.turn === this.turn && item.kind === 'action')
+    const action = actions.findLast(item => item.started) || actions[0]
     return {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',

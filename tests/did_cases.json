@@ -1,0 +1,1091 @@
+{
+ "about": [
+  "What Talaria did, case by case. did.py reads this table, and the Mac's Did.swift has to give the same lines.",
+  "screens: the windows as they were read (what a reading and a gesture hold is at the top of talaria/did.py). steps: in order, each one a gesture between two screens, or a screen seen meanwhile. asked: when the question comes, whether Talaria is still at work, and what is seen when each window is read again.",
+  "says: the sentence for the voice, then the list, a heading first and its lines after it. Hours are those of the computer."
+ ],
+ "cases": [
+  {
+   "name": "photos renamed, a message sent, a folder left alone",
+   "screens": {
+    "photos": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "IMG_2041.jpg", "value": "IMG_2041.jpg", "keyboard": false},
+     {"kind": "champ", "id": "b", "name": "IMG_2042.jpg", "value": "IMG_2042.jpg", "keyboard": false},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"}]},
+    "first open": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "IMG_2041.jpg", "value": "IMG_2041.jpg", "keyboard": true},
+     {"kind": "champ", "id": "b", "name": "IMG_2042.jpg", "value": "IMG_2042.jpg", "keyboard": false},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"}]},
+    "first typed": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "12-20 Marché 01.jpg", "value": "12-20 Marché 01.jpg", "keyboard": true},
+     {"kind": "champ", "id": "b", "name": "IMG_2042.jpg", "value": "IMG_2042.jpg", "keyboard": false},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"}]},
+    "first done": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "12-20 Marché 01.jpg", "value": "12-20 Marché 01.jpg", "keyboard": false},
+     {"kind": "champ", "id": "b", "name": "IMG_2042.jpg", "value": "IMG_2042.jpg", "keyboard": true},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"}]},
+    "second typed": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "12-20 Marché 01.jpg", "value": "12-20 Marché 01.jpg", "keyboard": false},
+     {"kind": "champ", "id": "b", "name": "12-20 Marché 02.jpg", "value": "12-20 Marché 02.jpg", "keyboard": true},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"}]},
+    "both done": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "12-20 Marché 01.jpg", "value": "12-20 Marché 01.jpg", "keyboard": false},
+     {"kind": "champ", "id": "b", "name": "12-20 Marché 02.jpg", "value": "12-20 Marché 02.jpg", "keyboard": false},
+     {"kind": "ligne", "id": "d", "name": "Ancien dossier"},
+     {"kind": "menu", "id": "x", "name": "Supprimer"}]},
+    "message empty": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "m", "name": "Message", "value": "", "keyboard": true},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "message written": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "m", "name": "Message", "value": "Les photos sont prêtes", "keyboard": true},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "message gone": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "texte", "id": "t", "name": "Les photos sont prêtes"},
+     {"kind": "champ", "id": "m", "name": "Message", "value": "", "keyboard": true},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "photos", "gesture": {"do": "click", "on": 0}, "after": "photos"},
+    {"at": "10:42", "before": "photos", "gesture": {"do": "press_keys", "keys": "return"}, "after": "first open"},
+    {"at": "10:42", "before": "first open", "gesture": {"do": "type_text", "on": 0, "text": "12-20 Marché 01"}, "after": "first typed"},
+    {"at": "10:42", "before": "first typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "first done"},
+    {"at": "10:43", "before": "first done", "gesture": {"do": "type_text", "on": 1, "text": "12-20 Marché 02"}, "after": "second typed"},
+    {"at": "10:43", "before": "second typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "both done"},
+    {"at": "10:44", "before": "message empty", "gesture": {"do": "type_text", "on": 0, "text": "Les photos sont prêtes"}, "after": "message written"},
+    {"at": "10:44", "before": "message written", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "Les photos sont prêtes"}}, "after": "message gone"},
+    {"at": "10:45", "before": "both done", "gesture": {"do": "click", "on": 3, "thing": "Ancien dossier", "not": "yes"}}
+   ],
+   "asked": {"at": "11:00", "seen": ["both done", "message gone"]},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur Envoyer pour un message. S'il est arrivé, je ne peux pas le voir. J'ai changé 2 choses. Il y a une chose que je n'ai pas faite. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["J'ai appuyé sur Envoyer", "À Léa : « Les photos sont prêtes » · Messages"],
+      ["Changé", "« IMG_2041.jpg » → « 12-20 Marché 01.jpg » · Finder, Photos", "« IMG_2042.jpg » → « 12-20 Marché 02.jpg » · Finder, Photos"],
+      ["Pas fait", "Supprimer « Ancien dossier » : tu n'as pas dit oui · Finder"]]},
+    "en": {"text": "I pressed Send on one message. Whether it arrived, I can't see. I changed 2 things. There's one thing I didn't do. It's all written here, since 10:42.",
+     "lines": [["I pressed Send", "To Léa: “Les photos sont prêtes” · Messages"],
+      ["Changed", "“IMG_2041.jpg” → “12-20 Marché 01.jpg” · Finder, Photos", "“IMG_2042.jpg” → “12-20 Marché 02.jpg” · Finder, Photos"],
+      ["Not done", "Supprimer “Ancien dossier”: you didn't say yes · Finder"]]},
+    "es": {"text": "He pulsado Enviar en un mensaje. Si ha llegado, no puedo verlo. He cambiado 2 cosas. Hay una cosa que no he hecho. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["He pulsado Enviar", "A Léa: «Les photos sont prêtes» · Messages"],
+      ["Cambiado", "«IMG_2041.jpg» → «12-20 Marché 01.jpg» · Finder, Photos", "«IMG_2042.jpg» → «12-20 Marché 02.jpg» · Finder, Photos"],
+      ["Sin hacer", "Supprimer «Ancien dossier»: no dijiste que sí · Finder"]]},
+    "de": {"text": "Ich habe bei einer Nachricht auf Senden gedrückt. Ob sie angekommen ist, sehe ich nicht. Ich habe 2 Sachen geändert. Eine Sache habe ich nicht gemacht. Hier steht alles, seit 10:42.",
+     "lines": [["Auf Senden gedrückt", "An Léa: „Les photos sont prêtes“ · Messages"],
+      ["Geändert", "„IMG_2041.jpg“ → „12-20 Marché 01.jpg“ · Finder, Photos", "„IMG_2042.jpg“ → „12-20 Marché 02.jpg“ · Finder, Photos"],
+      ["Nicht gemacht", "Supprimer „Ancien dossier“: du hast nicht Ja gesagt · Finder"]]}
+   }
+  },
+  {
+   "name": "two switches with the same name, one turned on and the other off",
+   "screens": {
+    "start": {"app": "Réglages", "window": "Notifications", "controls": [
+     {"kind": "texte", "id": "1", "name": "Mail", "at": [20, 100, 60, 20]}, {"kind": "case", "id": "2", "name": "Autoriser", "value": "off", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Messages", "at": [20, 140, 60, 20]}, {"kind": "case", "id": "4", "name": "Autoriser", "value": "on", "at": [300, 140, 40, 20]}]},
+    "one on": {"app": "Réglages", "window": "Notifications", "controls": [
+     {"kind": "texte", "id": "1", "name": "Mail", "at": [20, 100, 60, 20]}, {"kind": "case", "id": "2", "name": "Autoriser", "value": "on", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Messages", "at": [20, 140, 60, 20]}, {"kind": "case", "id": "4", "name": "Autoriser", "value": "on", "at": [300, 140, 40, 20]}]},
+    "other off": {"app": "Réglages", "window": "Notifications", "controls": [
+     {"kind": "texte", "id": "1", "name": "Mail", "at": [20, 100, 60, 20]}, {"kind": "case", "id": "2", "name": "Autoriser", "value": "on", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Messages", "at": [20, 140, 60, 20]}, {"kind": "case", "id": "4", "name": "Autoriser", "value": "off", "at": [300, 140, 40, 20]}]}
+   },
+   "steps": [
+    {"at": "9:05", "before": "start", "gesture": {"do": "click", "on": 1}, "after": "one on"},
+    {"at": "9:05", "before": "one on", "gesture": {"do": "click", "on": 3}, "after": "other off"}
+   ],
+   "asked": {"at": "9:06", "seen": ["other off"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 9 h 05.",
+     "lines": [["Changé", "« Autoriser » (« Mail ») : désactivé → activé · Réglages, Notifications", "« Autoriser » (« Messages ») : activé → désactivé · Réglages, Notifications"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 9:05.",
+     "lines": [["Changed", "“Autoriser” (“Mail”): off → on · Réglages, Notifications", "“Autoriser” (“Messages”): on → off · Réglages, Notifications"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 9:05.",
+     "lines": [["Cambiado", "«Autoriser» («Mail»): desactivado → activado · Réglages, Notifications", "«Autoriser» («Messages»): activado → desactivado · Réglages, Notifications"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 9:05.",
+     "lines": [["Geändert", "„Autoriser“ („Mail“): aus → an · Réglages, Notifications", "„Autoriser“ („Messages“): an → aus · Réglages, Notifications"]]}
+   }
+  },
+  {
+   "name": "two quantities in one basket: never one line from the first to the second",
+   "screens": {
+    "1 and 2": {"app": "Safari", "window": "Panier", "controls": [
+     {"kind": "texte", "id": "1", "name": "Café", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "Quantité", "value": "1", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Thé", "at": [20, 140, 60, 20]}, {"kind": "champ", "id": "4", "name": "Quantité", "value": "2", "at": [300, 140, 40, 20]}]},
+    "2 and 2": {"app": "Safari", "window": "Panier", "controls": [
+     {"kind": "texte", "id": "1", "name": "Café", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "Quantité", "value": "2", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Thé", "at": [20, 140, 60, 20]}, {"kind": "champ", "id": "4", "name": "Quantité", "value": "2", "at": [300, 140, 40, 20]}]},
+    "2 and 5": {"app": "Safari", "window": "Panier", "controls": [
+     {"kind": "texte", "id": "1", "name": "Café", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "Quantité", "value": "2", "at": [300, 100, 40, 20]},
+     {"kind": "texte", "id": "3", "name": "Thé", "at": [20, 140, 60, 20]}, {"kind": "champ", "id": "4", "name": "Quantité", "value": "5", "at": [300, 140, 40, 20]}]}
+   },
+   "steps": [
+    {"at": "14:00", "before": "1 and 2", "gesture": {"do": "type_text", "on": 1, "text": "2"}, "after": "2 and 2"},
+    {"at": "14:01", "before": "2 and 2", "gesture": {"do": "type_text", "on": 3, "text": "5"}, "after": "2 and 5"}
+   ],
+   "asked": {"at": "14:02", "seen": ["2 and 5"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 14 h.",
+     "lines": [["Changé", "« Quantité » (« Café ») : « 1 » → « 2 » · Safari, Panier", "« Quantité » (« Thé ») : « 2 » → « 5 » · Safari, Panier"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 14:00.",
+     "lines": [["Changed", "“Quantité” (“Café”): “1” → “2” · Safari, Panier", "“Quantité” (“Thé”): “2” → “5” · Safari, Panier"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 14:00.",
+     "lines": [["Cambiado", "«Quantité» («Café»): «1» → «2» · Safari, Panier", "«Quantité» («Thé»): «2» → «5» · Safari, Panier"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 14:00.",
+     "lines": [["Geändert", "„Quantité“ („Café“): „1“ → „2“ · Safari, Panier", "„Quantité“ („Thé“): „2“ → „5“ · Safari, Panier"]]}
+   }
+  },
+  {
+   "name": "fields with no name: two lines, with what stands beside them when there is something",
+   "screens": {
+    "empty": {"app": "Safari", "window": "Livraison", "controls": [
+     {"kind": "texte", "id": "1", "name": "Nom", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "", "value": "", "at": [300, 100, 200, 20]},
+     {"kind": "champ", "id": "3", "name": "", "value": "", "at": [300, 200, 200, 20]}]},
+    "one": {"app": "Safari", "window": "Livraison", "controls": [
+     {"kind": "texte", "id": "1", "name": "Nom", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "", "value": "Durand", "at": [300, 100, 200, 20]},
+     {"kind": "champ", "id": "3", "name": "", "value": "", "at": [300, 200, 200, 20]}]},
+    "two": {"app": "Safari", "window": "Livraison", "controls": [
+     {"kind": "texte", "id": "1", "name": "Nom", "at": [20, 100, 60, 20]}, {"kind": "champ", "id": "2", "name": "", "value": "Durand", "at": [300, 100, 200, 20]},
+     {"kind": "champ", "id": "3", "name": "", "value": "12 rue des Lilas", "at": [300, 200, 200, 20]}]}
+   },
+   "steps": [
+    {"at": "14:00", "before": "empty", "gesture": {"do": "type_text", "on": 1, "text": "Durand"}, "after": "one"},
+    {"at": "14:01", "before": "one", "gesture": {"do": "type_text", "on": 2, "text": "12 rue des Lilas"}, "after": "two"}
+   ],
+   "asked": {"at": "14:02", "seen": ["two"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 14 h.",
+     "lines": [["Changé", "Écrit : « Durand » (« Nom ») · Safari, Livraison", "Écrit : « 12 rue des Lilas » · Safari, Livraison"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 14:00.",
+     "lines": [["Changed", "Wrote “Durand” (“Nom”) · Safari, Livraison", "Wrote “12 rue des Lilas” · Safari, Livraison"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 14:00.",
+     "lines": [["Cambiado", "Escrito: «Durand» («Nom») · Safari, Livraison", "Escrito: «12 rue des Lilas» · Safari, Livraison"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 14:00.",
+     "lines": [["Geändert", "Geschrieben: „Durand“ („Nom“) · Safari, Livraison", "Geschrieben: „12 rue des Lilas“ · Safari, Livraison"]]}
+   }
+  },
+  {
+   "name": "a switch put back by the site a second later",
+   "screens": {
+    "off": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "off"}]},
+    "on": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "on"}]}
+   },
+   "steps": [{"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"}],
+   "asked": {"at": "10:43", "seen": ["off"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas vérifié", "« Alerte » : désactivé → activé, mais maintenant c'est « désactivé » · Safari, Compte"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Not checked", "“Alerte”: off → on, but now it's “off” · Safari, Compte"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin comprobar", "«Alerte»: desactivado → activado, pero ahora es «desactivado» · Safari, Compte"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht geprüft", "„Alerte“: aus → an, aber jetzt steht da „aus“ · Safari, Compte"]]}
+   }
+  },
+  {
+   "name": "a new name refused: the old one is still in the list",
+   "screens": {
+    "typed": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "plage.jpg", "value": "plage.jpg", "keyboard": true}, {"kind": "ligne", "id": "b", "name": "mer.jpg"}]},
+    "open": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "IMG_1.jpg", "value": "IMG_1.jpg", "keyboard": true}, {"kind": "ligne", "id": "b", "name": "mer.jpg"}]},
+    "refused": {"app": "Finder", "window": "Photos", "controls": [{"kind": "ligne", "id": "c", "name": "IMG_1.jpg"}, {"kind": "ligne", "id": "b", "name": "mer.jpg"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "open", "gesture": {"do": "type_text", "on": 0, "text": "plage"}, "after": "typed"},
+    {"at": "10:42", "before": "typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "refused"}
+   ],
+   "asked": {"at": "10:43", "seen": ["refused"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas vérifié", "« IMG_1.jpg » → « plage.jpg », mais maintenant c'est « IMG_1.jpg » · Finder, Photos"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Not checked", "“IMG_1.jpg” → “plage.jpg”, but now it's “IMG_1.jpg” · Finder, Photos"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin comprobar", "«IMG_1.jpg» → «plage.jpg», pero ahora es «IMG_1.jpg» · Finder, Photos"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht geprüft", "„IMG_1.jpg“ → „plage.jpg“, aber jetzt steht da „IMG_1.jpg“ · Finder, Photos"]]}
+   }
+  },
+  {
+   "name": "Return pressed, and the name is still being written: its box alone shows it, which proves nothing",
+   "screens": {
+    "open": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "IMG_1.jpg", "value": "IMG_1.jpg", "keyboard": true}, {"kind": "ligne", "id": "b", "name": "mer.jpg"}]},
+    "typed": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "a", "name": "plage.jpg", "value": "plage.jpg", "keyboard": true}, {"kind": "ligne", "id": "b", "name": "mer.jpg"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "open", "gesture": {"do": "type_text", "on": 0, "text": "plage"}, "after": "typed"},
+    {"at": "10:42", "before": "typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "typed"}
+   ],
+   "asked": {"at": "10:43", "seen": ["typed"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas vérifié", "« IMG_1.jpg » → « plage.jpg » : écrit, mais je n'ai pas pu le relire · Finder, Photos"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Not checked", "“IMG_1.jpg” → “plage.jpg”: typed, but I couldn't read it back · Finder, Photos"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin comprobar", "«IMG_1.jpg» → «plage.jpg»: escrito, pero no he podido releerlo · Finder, Photos"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht geprüft", "„IMG_1.jpg“ → „plage.jpg“: getippt, aber ich konnte es nicht nachlesen · Finder, Photos"]]}
+   }
+  },
+  {
+   "name": "a long folder read only in part: the old name missing from it proves nothing",
+   "screens": {
+    "open": {"app": "Finder", "window": "Photos", "controls": [{"kind": "champ", "id": "a", "name": "", "value": "IMG_1.jpg", "keyboard": true}]},
+    "typed": {"app": "Finder", "window": "Photos", "controls": [{"kind": "champ", "id": "a", "name": "", "value": "plage.jpg", "keyboard": true}]},
+    "part": {"app": "Finder", "window": "Photos", "cut": true, "controls": [{"kind": "ligne", "id": "c", "name": "plage.jpg"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "open", "gesture": {"do": "type_text", "on": 0, "text": "plage"}, "after": "typed"},
+    {"at": "10:42", "before": "typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "part"}
+   ],
+   "asked": {"at": "10:43", "seen": ["part"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas vérifié", "« IMG_1.jpg » → « plage.jpg » : écrit, mais je n'ai pas pu le relire · Finder, Photos"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Not checked", "“IMG_1.jpg” → “plage.jpg”: typed, but I couldn't read it back · Finder, Photos"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin comprobar", "«IMG_1.jpg» → «plage.jpg»: escrito, pero no he podido releerlo · Finder, Photos"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht geprüft", "„IMG_1.jpg“ → „plage.jpg“: getippt, aber ich konnte es nicht nachlesen · Finder, Photos"]]}
+   }
+  },
+  {
+   "name": "Return in a field with a name of its own, which stays and shows what was written",
+   "screens": {
+    "1": {"app": "Safari", "window": "Panier", "controls": [{"kind": "champ", "id": "q", "name": "Quantité", "value": "1", "keyboard": true}]},
+    "5": {"app": "Safari", "window": "Panier", "controls": [{"kind": "champ", "id": "q", "name": "Quantité", "value": "5", "keyboard": true}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "1", "gesture": {"do": "type_text", "on": 0, "text": "5"}, "after": "5"},
+    {"at": "10:42", "before": "5", "gesture": {"do": "press_keys", "keys": "Enter"}, "after": "5"}
+   ],
+   "asked": {"at": "10:43", "seen": ["5"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Quantité » : « 1 » → « 5 » · Safari, Panier"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“Quantité”: “1” → “5” · Safari, Panier"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Quantité»: «1» → «5» · Safari, Panier"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Quantité“: „1“ → „5“ · Safari, Panier"]]}
+   }
+  },
+  {
+   "name": "a message still in its field after Send",
+   "screens": {
+    "written": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "m", "name": "Message", "value": "J'arrive"}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]}
+   },
+   "steps": [{"at": "10:42", "before": "written", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "written"}],
+   "asked": {"at": "10:43", "seen": ["written"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "An Léa: „J'arrive“ · Messages"]]}
+   }
+  },
+  {
+   "name": "in the train: the field is empty, and « Non distribué » comes beside the message",
+   "screens": {
+    "written": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "m", "name": "Message", "value": "J'arrive"}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "gone": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "texte", "id": "t", "name": "J'arrive"}, {"kind": "champ", "id": "m", "name": "Message", "value": ""}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "failed": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "texte", "id": "t", "name": "J'arrive"}, {"kind": "texte", "id": "n", "name": "Non distribué"},
+     {"kind": "champ", "id": "m", "name": "Message", "value": ""}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]}
+   },
+   "steps": [{"at": "10:42", "before": "written", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "gone"}],
+   "asked": {"at": "10:43", "seen": ["failed"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "An Léa: „J'arrive“ · Messages"]]}
+   }
+  },
+  {
+   "name": "a failure that was already there, a folder of drafts, and a message that speaks of failure: none of them is about this one",
+   "screens": {
+    "written": {"app": "Mail", "window": "Projet", "controls": [
+     {"kind": "ligne", "id": "f", "name": "Brouillons"}, {"kind": "texte", "id": "n", "name": "Non distribué"},
+     {"kind": "champ", "id": "m", "name": "Message", "value": "C'est un échec"}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "gone": {"app": "Mail", "window": "Projet", "controls": [
+     {"kind": "ligne", "id": "f", "name": "Brouillons (1)"}, {"kind": "texte", "id": "n", "name": "Non distribué"}, {"kind": "texte", "id": "t", "name": "C'est un échec"},
+     {"kind": "champ", "id": "m", "name": "Message", "value": ""}, {"kind": "bouton", "id": "s", "name": "Envoyer"}]}
+   },
+   "steps": [{"at": "10:42", "before": "written", "gesture": {"do": "press_keys", "keys": "cmd+shift+d", "ask": "count", "send": {"to": "Marc", "text": "C'est un échec"}}, "after": "gone"}],
+   "asked": {"at": "10:43", "seen": ["gone"]},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur Envoyer pour un message. S'il est arrivé, je ne peux pas le voir. Tout est écrit là, depuis 10 h 42.", "lines": [["J'ai appuyé sur Envoyer", "« C'est un échec » · Mail"]]},
+    "en": {"text": "I pressed Send on one message. Whether it arrived, I can't see. It's all written here, since 10:42.", "lines": [["I pressed Send", "“C'est un échec” · Mail"]]},
+    "es": {"text": "He pulsado Enviar en un mensaje. Si ha llegado, no puedo verlo. Está todo escrito aquí, desde las 10:42.", "lines": [["He pulsado Enviar", "«C'est un échec» · Mail"]]},
+    "de": {"text": "Ich habe bei einer Nachricht auf Senden gedrückt. Ob sie angekommen ist, sehe ich nicht. Hier steht alles, seit 10:42.", "lines": [["Auf Senden gedrückt", "„C'est un échec“ · Mail"]]}
+   }
+  },
+  {
+   "name": "Undo after a change that cannot be read again",
+   "screens": {
+    "off": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "off"}]},
+    "on": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "on"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"},
+    {"at": "10:43", "before": "on", "gesture": {"do": "press_keys", "keys": "cmd+z"}, "after": "on"}
+   ],
+   "asked": {"at": "10:44", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« Pain » : désactivé → activé, puis annulé ou fermé · Notes, Courses"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“Pain”: off → on, then undone or closed · Notes, Courses"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«Pain»: desactivado → activado, luego deshecho o cerrado · Notes, Courses"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„Pain“: aus → an, dann rückgängig gemacht oder geschlossen · Notes, Courses"]]}
+   }
+  },
+  {
+   "name": "Escape that only closed a menu: the change is still there when read again, and the key is said",
+   "screens": {
+    "off": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "off"}]},
+    "on": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "on"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"},
+    {"at": "10:43", "before": "on", "gesture": {"do": "press_keys", "keys": "esc"}, "after": "on"}
+   ],
+   "asked": {"at": "10:44", "seen": ["on"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Pain » : désactivé → activé · Notes, Courses"], ["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « escape »"]]},
+    "en": {"text": "I changed one thing. There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Changed", "“Pain”: off → on · Notes, Courses"], ["Not checked", "Pressed, with nothing more to read: “escape”"]]},
+    "es": {"text": "He cambiado una cosa. Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Pain»: desactivado → activado · Notes, Courses"], ["Sin comprobar", "Pulsado, sin poder leer nada más: «escape»"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Pain“: aus → an · Notes, Courses"], ["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „escape“"]]}
+   }
+  },
+  {
+   "name": "Cancel in a window whose title moved since",
+   "screens": {
+    "before": {"app": "TextEdit", "window": "Lettre", "controls": [{"kind": "champ", "id": "1", "name": "Objet", "value": "Devis"}, {"kind": "bouton", "id": "2", "name": "Annuler"}]},
+    "after": {"app": "TextEdit", "window": "Lettre — Modifié", "controls": [{"kind": "champ", "id": "1", "name": "Objet", "value": "Facture"}, {"kind": "bouton", "id": "2", "name": "Annuler"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "before", "gesture": {"do": "type_text", "on": 0, "text": "Facture"}, "after": "after"},
+    {"at": "10:43", "before": "after", "gesture": {"do": "click", "on": 1}}
+   ],
+   "asked": {"at": "10:44", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« Objet » : « Devis » → « Facture », puis annulé ou fermé · TextEdit, Lettre — Modifié"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“Objet”: “Devis” → “Facture”, then undone or closed · TextEdit, Lettre — Modifié"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«Objet»: «Devis» → «Facture», luego deshecho o cerrado · TextEdit, Lettre — Modifié"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„Objet“: „Devis“ → „Facture“, dann rückgängig gemacht oder geschlossen · TextEdit, Lettre — Modifié"]]}
+   }
+  },
+  {
+   "name": "the same field three times: one line, from the first value to the last",
+   "screens": {
+    "a": {"app": "Safari", "window": "Fiche", "controls": [{"kind": "champ", "id": "1", "name": "Nom", "value": "Lina"}]},
+    "b": {"app": "Safari", "window": "Fiche", "controls": [{"kind": "champ", "id": "1", "name": "Nom", "value": "Léa"}]},
+    "c": {"app": "Safari", "window": "Fiche", "controls": [{"kind": "champ", "id": "1", "name": "Nom", "value": "Léa Martin"}]},
+    "d": {"app": "Safari", "window": "Fiche", "controls": [{"kind": "champ", "id": "1", "name": "Nom", "value": "Zoé"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "a", "gesture": {"do": "type_text", "on": 0, "text": "Léa"}, "after": "b"},
+    {"at": "10:43", "before": "b", "gesture": {"do": "type_text", "on": 0, "text": " Martin"}, "after": "c"},
+    {"at": "10:44", "before": "c", "gesture": {"do": "type_text", "on": 0, "text": "Zoé"}, "after": "d"}
+   ],
+   "asked": {"at": "10:45", "seen": ["d"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Nom » : « Lina » → « Zoé » · Safari, Fiche"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“Nom”: “Lina” → “Zoé” · Safari, Fiche"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Nom»: «Lina» → «Zoé» · Safari, Fiche"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Nom“: „Lina“ → „Zoé“ · Safari, Fiche"]]}
+   }
+  },
+  {
+   "name": "back to the start: said, not counted",
+   "screens": {
+    "off": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "off"}]},
+    "on": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "on"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"},
+    {"at": "10:43", "before": "on", "gesture": {"do": "click", "on": 0}, "after": "off"}
+   ],
+   "asked": {"at": "10:44", "seen": ["off"]},
+   "says": {
+    "fr": {"text": "Je n'ai rien changé depuis 10 h 42.", "lines": [["Changé", "« Alerte » : changé, puis remis comme avant · Safari, Compte"]]},
+    "en": {"text": "I haven't changed anything since 10:42.", "lines": [["Changed", "“Alerte”: changed, then put back as it was · Safari, Compte"]]},
+    "es": {"text": "No he cambiado nada desde las 10:42.", "lines": [["Cambiado", "«Alerte»: cambiado y luego devuelto a como estaba · Safari, Compte"]]},
+    "de": {"text": "Ich habe seit 10:42 nichts geändert.", "lines": [["Geändert", "„Alerte“: geändert, dann wieder wie vorher · Safari, Compte"]]}
+   }
+  },
+  {
+   "name": "a window closed since: the line says when it was read",
+   "screens": {
+    "off": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "off"}]},
+    "on": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "on"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"},
+    {"at": "10:43", "seen": "on"}
+   ],
+   "asked": {"at": "11:00", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Alerte » : désactivé → activé · Safari, Compte (lu à 10 h 43)"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“Alerte”: off → on · Safari, Compte (read at 10:43)"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Alerte»: desactivado → activado · Safari, Compte (leído a las 10:43)"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Alerte“: aus → an · Safari, Compte (gelesen um 10:43)"]]}
+   }
+  },
+  {
+   "name": "paid after a yes, deleted with approvals off, published after the countdown: always to be checked by them",
+   "screens": {
+    "shop": {"app": "Safari", "window": "Commande", "controls": [{"kind": "bouton", "id": "1", "name": "Payer 42 €"}]},
+    "files": {"app": "Finder", "window": "Documents", "controls": [
+     {"kind": "ligne", "id": "1", "name": "Brouillon.txt", "at": [20, 100, 400, 20]}, {"kind": "bouton", "id": "2", "name": "Supprimer", "at": [300, 100, 60, 20]},
+     {"kind": "ligne", "id": "3", "name": "Lettre.txt", "at": [20, 140, 400, 20]}, {"kind": "bouton", "id": "4", "name": "Supprimer", "at": [300, 140, 60, 20]}]},
+    "blog": {"app": "Safari", "window": "Article", "controls": [{"kind": "bouton", "id": "1", "name": "Publier"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "shop", "gesture": {"do": "click", "on": 0, "ask": "yes"}, "after": "shop"},
+    {"at": "10:43", "before": "files", "gesture": {"do": "click", "on": 1, "ask": "off"}, "after": "files"},
+    {"at": "10:44", "before": "blog", "gesture": {"do": "click", "on": 0, "ask": "count"}, "after": "blog"}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur 3 boutons qui paient, publient ou suppriment : vérifie-les toi-même. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["À vérifier toi-même", "« Payer 42 € » : j'ai appuyé après ton oui · Safari", "Supprimer « Brouillon.txt » : j'ai appuyé sans te demander, les validations sont coupées · Finder", "« Publier » · Safari"]]},
+    "en": {"text": "I pressed 3 buttons that pay, publish or delete: check them yourself. It's all written here, since 10:42.",
+     "lines": [["Check it yourself", "“Payer 42 €”: I pressed it after your yes · Safari", "Supprimer “Brouillon.txt”: I pressed it without asking, approvals are off · Finder", "“Publier” · Safari"]]},
+    "es": {"text": "He pulsado 3 botones que pagan, publican o borran: compruébalos tú. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Compruébalo tú", "«Payer 42 €»: lo pulsé después de tu sí · Safari", "Supprimer «Brouillon.txt»: lo pulsé sin preguntarte, las confirmaciones están desactivadas · Finder", "«Publier» · Safari"]]},
+    "de": {"text": "Ich habe 3 Knöpfe gedrückt, die bezahlen, veröffentlichen oder löschen: Schau bitte selbst nach. Hier steht alles, seit 10:42.",
+     "lines": [["Schau selbst nach", "„Payer 42 €“: nach deinem Ja gedrückt · Safari", "Supprimer „Brouillon.txt“: ohne Rückfrage gedrückt, die Bestätigungen sind aus · Finder", "„Publier“ · Safari"]]}
+   }
+  },
+  {
+   "name": "no yes for one file, a yes for the other: the first is still not done",
+   "screens": {
+    "files": {"app": "Finder", "window": "Documents", "controls": [
+     {"kind": "ligne", "id": "1", "name": "Brouillon.txt", "at": [20, 100, 400, 20]}, {"kind": "bouton", "id": "2", "name": "Supprimer", "at": [300, 100, 60, 20]},
+     {"kind": "ligne", "id": "3", "name": "Lettre.txt", "at": [20, 140, 400, 20]}, {"kind": "bouton", "id": "4", "name": "Supprimer", "at": [300, 140, 60, 20]}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "files", "gesture": {"do": "click", "on": 1, "not": "yes"}},
+    {"at": "10:43", "before": "files", "gesture": {"do": "click", "on": 3, "ask": "yes"}, "after": "files"}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur un bouton qui paie, publie ou supprime : vérifie-le toi-même. Il y a une chose que je n'ai pas faite. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["À vérifier toi-même", "Supprimer « Lettre.txt » : j'ai appuyé après ton oui · Finder"], ["Pas fait", "Supprimer « Brouillon.txt » : tu n'as pas dit oui · Finder"]]},
+    "en": {"text": "I pressed a button that pays, publishes or deletes: check it yourself. There's one thing I didn't do. It's all written here, since 10:42.",
+     "lines": [["Check it yourself", "Supprimer “Lettre.txt”: I pressed it after your yes · Finder"], ["Not done", "Supprimer “Brouillon.txt”: you didn't say yes · Finder"]]},
+    "es": {"text": "He pulsado un botón que paga, publica o borra: compruébalo tú. Hay una cosa que no he hecho. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Compruébalo tú", "Supprimer «Lettre.txt»: lo pulsé después de tu sí · Finder"], ["Sin hacer", "Supprimer «Brouillon.txt»: no dijiste que sí · Finder"]]},
+    "de": {"text": "Ich habe einen Knopf gedrückt, der bezahlt, veröffentlicht oder löscht: Schau bitte selbst nach. Eine Sache habe ich nicht gemacht. Hier steht alles, seit 10:42.",
+     "lines": [["Schau selbst nach", "Supprimer „Lettre.txt“: nach deinem Ja gedrückt · Finder"], ["Nicht gemacht", "Supprimer „Brouillon.txt“: du hast nicht Ja gesagt · Finder"]]}
+   }
+  },
+  {
+   "name": "no yes, then a yes for the same thing: it is done, and only that is said",
+   "screens": {
+    "files": {"app": "Finder", "window": "Documents", "controls": [{"kind": "ligne", "id": "1", "name": "Brouillon.txt"}, {"kind": "bouton", "id": "2", "name": "Supprimer"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "files", "gesture": {"do": "click", "on": 1, "thing": "Brouillon.txt", "not": "yes"}},
+    {"at": "10:43", "before": "files", "gesture": {"do": "click", "on": 1, "thing": "Brouillon.txt", "ask": "yes"}, "after": "files"}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur un bouton qui paie, publie ou supprime : vérifie-le toi-même. Tout est écrit là, depuis 10 h 42.", "lines": [["À vérifier toi-même", "Supprimer « Brouillon.txt » : j'ai appuyé après ton oui · Finder"]]},
+    "en": {"text": "I pressed a button that pays, publishes or deletes: check it yourself. It's all written here, since 10:42.", "lines": [["Check it yourself", "Supprimer “Brouillon.txt”: I pressed it after your yes · Finder"]]},
+    "es": {"text": "He pulsado un botón que paga, publica o borra: compruébalo tú. Está todo escrito aquí, desde las 10:42.", "lines": [["Compruébalo tú", "Supprimer «Brouillon.txt»: lo pulsé después de tu sí · Finder"]]},
+    "de": {"text": "Ich habe einen Knopf gedrückt, der bezahlt, veröffentlicht oder löscht: Schau bitte selbst nach. Hier steht alles, seit 10:42.", "lines": [["Schau selbst nach", "Supprimer „Brouillon.txt“: nach deinem Ja gedrückt · Finder"]]}
+   }
+  },
+  {
+   "name": "the same button on another file, and nothing on the screen names either: what got no yes stays",
+   "screens": {
+    "files": {"app": "Finder", "window": "Documents", "controls": [{"kind": "bouton", "id": "2", "name": "Supprimer"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "files", "gesture": {"do": "click", "on": 0, "thing": "le vieux dossier", "not": "yes"}},
+    {"at": "10:43", "before": "files", "gesture": {"do": "click", "on": 0, "thing": "la lettre", "ask": "yes"}, "after": "files"}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur un bouton qui paie, publie ou supprime : vérifie-le toi-même. Il y a une chose que je n'ai pas faite. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["À vérifier toi-même", "« Supprimer » : j'ai appuyé après ton oui · Finder"], ["Pas fait", "« Supprimer » : tu n'as pas dit oui · Finder"]]},
+    "en": {"text": "I pressed a button that pays, publishes or deletes: check it yourself. There's one thing I didn't do. It's all written here, since 10:42.",
+     "lines": [["Check it yourself", "“Supprimer”: I pressed it after your yes · Finder"], ["Not done", "“Supprimer”: you didn't say yes · Finder"]]},
+    "es": {"text": "He pulsado un botón que paga, publica o borra: compruébalo tú. Hay una cosa que no he hecho. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Compruébalo tú", "«Supprimer»: lo pulsé después de tu sí · Finder"], ["Sin hacer", "«Supprimer»: no dijiste que sí · Finder"]]},
+    "de": {"text": "Ich habe einen Knopf gedrückt, der bezahlt, veröffentlicht oder löscht: Schau bitte selbst nach. Eine Sache habe ich nicht gemacht. Hier steht alles, seit 10:42.",
+     "lines": [["Schau selbst nach", "„Supprimer“: nach deinem Ja gedrückt · Finder"], ["Nicht gemacht", "„Supprimer“: du hast nicht Ja gesagt · Finder"]]}
+   }
+  },
+  {
+   "name": "stopped, and a protected window, of which only the app is named",
+   "screens": {
+    "chat": {"app": "Messages", "window": "Léa", "controls": [{"kind": "champ", "id": "1", "name": "Message", "value": "J'arrive"}, {"kind": "bouton", "id": "2", "name": "Envoyer"}]},
+    "notes": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "off"}]},
+    "vault": {"app": "Trousseau", "window": "Banque de Léa", "controls": [{"kind": "champ", "id": "1", "name": "Mot de passe de la banque"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "chat", "gesture": {"do": "click", "on": 1, "send": {"to": "Léa", "text": "J'arrive"}, "not": "stopped"}},
+    {"at": "10:43", "before": "notes", "gesture": {"do": "click", "on": 0, "not": "stopped"}},
+    {"at": "10:44", "before": "vault", "gesture": {"do": "type_text", "on": 0, "text": "x", "not": "protected"}}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a 3 choses que je n'ai pas faites. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas fait", "À Léa : « J'arrive » : tu m'as arrêté · Messages", "« Pain » : tu m'as arrêté · Notes", "« Trousseau » : fenêtre protégée, je n'y touche pas"]]},
+    "en": {"text": "There are 3 things I didn't do. It's all written here, since 10:42.",
+     "lines": [["Not done", "To Léa: “J'arrive”: you stopped me · Messages", "“Pain”: you stopped me · Notes", "“Trousseau”: protected window, I don't touch it"]]},
+    "es": {"text": "Hay 3 cosas que no he hecho. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin hacer", "A Léa: «J'arrive»: me paraste · Messages", "«Pain»: me paraste · Notes", "«Trousseau»: ventana protegida, no la toco"]]},
+    "de": {"text": "3 Sachen habe ich nicht gemacht. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht gemacht", "An Léa: „J'arrive“: du hast mich gestoppt · Messages", "„Pain“: du hast mich gestoppt · Notes", "„Trousseau“: geschütztes Fenster, da gehe ich nicht ran"]]}
+   }
+  },
+  {
+   "name": "stopped, then done",
+   "screens": {
+    "off": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "off"}]},
+    "on": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "on"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0, "not": "stopped"}},
+    {"at": "10:43", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"}
+   ],
+   "asked": {"at": "10:45", "seen": ["on"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Pain » : désactivé → activé · Notes, Courses"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“Pain”: off → on · Notes, Courses"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Pain»: desactivado → activado · Notes, Courses"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Pain“: aus → an · Notes, Courses"]]}
+   }
+  },
+  {
+   "name": "a long text: the piece that changed, and sixty signs at most",
+   "screens": {
+    "old": {"app": "Pages", "window": "Lettre", "controls": [{"kind": "champ", "id": "1", "name": "", "value": "Bonjour Paul, je vous propose de nous voir mardi à 14 h au bureau de la rue des Lilas pour en parler."}]},
+    "new": {"app": "Pages", "window": "Lettre", "controls": [{"kind": "champ", "id": "1", "name": "", "value": "Bonjour Paul, je vous propose de nous voir jeudi à 9 h au bureau de la rue des Lilas pour en parler."}]},
+    "short": {"app": "Pages", "window": "Mot", "controls": [{"kind": "champ", "id": "2", "name": "", "value": ""}]},
+    "long": {"app": "Pages", "window": "Mot", "controls": [{"kind": "champ", "id": "2", "name": "", "value": "Merci encore pour cette belle journée passée ensemble au bord de la mer."}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "old", "gesture": {"do": "type_text", "on": 0, "text": "jeudi à 9 h"}, "after": "new"},
+    {"at": "10:43", "before": "short", "gesture": {"do": "type_text", "on": 0, "text": "Merci encore pour cette belle journée passée ensemble au bord de la mer."}, "after": "long"}
+   ],
+   "asked": {"at": "10:45", "seen": ["new", "long"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Changé", "« mardi à 14 » → « jeudi à 9 » · Pages, Lettre", "Écrit : « Merci encore pour cette belle journée passée ensemble au bo… » · Pages, Mot"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 10:42.",
+     "lines": [["Changed", "“mardi à 14” → “jeudi à 9” · Pages, Lettre", "Wrote “Merci encore pour cette belle journée passée ensemble au bo…” · Pages, Mot"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Cambiado", "«mardi à 14» → «jeudi à 9» · Pages, Lettre", "Escrito: «Merci encore pour cette belle journée passée ensemble au bo…» · Pages, Mot"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 10:42.",
+     "lines": [["Geändert", "„mardi à 14“ → „jeudi à 9“ · Pages, Lettre", "Geschrieben: „Merci encore pour cette belle journée passée ensemble au bo…“ · Pages, Mot"]]}
+   }
+  },
+  {
+   "name": "a field emptied, and the sound",
+   "screens": {
+    "full": {"app": "Safari", "window": "Recherche", "controls": [{"kind": "champ", "id": "1", "name": "", "value": "vélo bleu", "keyboard": true}]},
+    "empty": {"app": "Safari", "window": "Recherche", "controls": [{"kind": "champ", "id": "1", "name": "", "value": "", "keyboard": true}]},
+    "loud": {"app": "", "window": "", "controls": [{"kind": "son", "id": "son", "value": "40"}]},
+    "quiet": {"app": "", "window": "", "controls": [{"kind": "son", "id": "son", "value": "30"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "full", "gesture": {"do": "press_keys", "keys": "cmd+backspace"}, "after": "empty"},
+    {"at": "10:43", "before": "loud", "gesture": {"do": "sound", "on": 0}, "after": "quiet"}
+   ],
+   "asked": {"at": "10:45", "seen": ["empty", "quiet"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "Effacé : « vélo bleu » · Safari, Recherche", "Son : 40 → 30"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 10:42.", "lines": [["Changed", "Cleared “vélo bleu” · Safari, Recherche", "Sound: 40 → 30"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "Borrado: «vélo bleu» · Safari, Recherche", "Sonido: 40 → 30"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "Geleert: „vélo bleu“ · Safari, Recherche", "Ton: 40 → 30"]]}
+   }
+  },
+  {
+   "name": "a password: neither the text nor its length, even when its dots are read",
+   "screens": {
+    "hidden": {"app": "Safari", "window": "Connexion", "controls": [{"kind": "champ", "id": "1", "name": "Mot de passe"}, {"kind": "champ", "id": "2", "name": "Confirmation", "value": ""}]},
+    "dots": {"app": "Safari", "window": "Connexion", "controls": [{"kind": "champ", "id": "1", "name": "Mot de passe"}, {"kind": "champ", "id": "2", "name": "Confirmation", "value": "•••••••"}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "hidden", "gesture": {"do": "type_text", "on": 0, "text": "azerty7"}, "after": "hidden"},
+    {"at": "10:42", "before": "hidden", "gesture": {"do": "type_text", "on": 1, "text": "azerty7"}, "after": "dots"}
+   ],
+   "asked": {"at": "10:45", "seen": ["dots"]},
+   "says": {
+    "fr": {"text": "Il y a 2 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Pas vérifié", "« Mot de passe » : écrit, mais je n'ai pas pu le relire · Safari, Connexion", "« Confirmation » : écrit, mais je n'ai pas pu le relire · Safari, Connexion"]]},
+    "en": {"text": "There are 2 steps I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Not checked", "“Mot de passe”: typed, but I couldn't read it back · Safari, Connexion", "“Confirmation”: typed, but I couldn't read it back · Safari, Connexion"]]},
+    "es": {"text": "Hay 2 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Sin comprobar", "«Mot de passe»: escrito, pero no he podido releerlo · Safari, Connexion", "«Confirmation»: escrito, pero no he podido releerlo · Safari, Connexion"]]},
+    "de": {"text": "2 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Nicht geprüft", "„Mot de passe“: getippt, aber ich konnte es nicht nachlesen · Safari, Connexion", "„Confirmation“: getippt, aber ich konnte es nicht nachlesen · Safari, Connexion"]]}
+   }
+  },
+  {
+   "name": "clicks to get around: one folded line, and nothing for reading, scrolling or pointing",
+   "screens": {
+    "steps": {"app": "Safari", "window": "Inscription", "controls": [{"kind": "bouton", "id": "1", "name": "Suivant"}, {"kind": "bouton", "id": "2", "name": "OK"}, {"kind": "image", "id": "3", "name": ""}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "steps", "gesture": {"do": "scroll"}, "after": "steps"},
+    {"at": "10:42", "before": "steps", "gesture": {"do": "click", "on": 0}, "after": "steps"},
+    {"at": "10:42", "before": "steps", "gesture": {"do": "point", "on": 0}, "after": "steps"},
+    {"at": "10:42", "before": "steps", "gesture": {"do": "click", "on": 0}, "after": "steps"},
+    {"at": "10:43", "before": "steps", "gesture": {"do": "click", "on": 1}, "after": "steps"},
+    {"at": "10:43", "before": "steps", "gesture": {"do": "drag", "on": 2}, "after": "steps"},
+    {"at": "10:43", "before": "steps", "gesture": {"do": "press_keys", "keys": "cmd+s"}, "after": "steps"},
+    {"at": "10:43", "before": "steps", "gesture": {"do": "press_keys", "keys": "cmd+c"}, "after": "steps"},
+    {"at": "10:43", "before": "steps", "gesture": {"do": "read"}, "after": "steps"}
+   ],
+   "asked": {"at": "10:45", "seen": ["steps"]},
+   "says": {
+    "fr": {"text": "Il y a 5 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « Suivant » ×2, « OK », « ? », « cmd+s »"]]},
+    "en": {"text": "There are 5 steps I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "Pressed, with nothing more to read: “Suivant” ×2, “OK”, “?”, “cmd+s”"]]},
+    "es": {"text": "Hay 5 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "Pulsado, sin poder leer nada más: «Suivant» ×2, «OK», «?», «cmd+s»"]]},
+    "de": {"text": "5 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „Suivant“ ×2, „OK“, „?“, „cmd+s“"]]}
+   }
+  },
+  {
+   "name": "handed to the agent, and still at work",
+   "screens": {},
+   "steps": [{"at": "10:42", "gesture": {"do": "ask_agent"}}],
+   "asked": {"at": "10:43", "working": true, "seen": []},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42. Je n'ai pas fini.",
+     "lines": [["Pas vérifié", "Confié à ton agent : ce qu'il a fait, je ne le vois pas, lis sa réponse."], ["Je n'ai pas fini."]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42. I'm not done yet.",
+     "lines": [["Not checked", "Handed to your agent: I can't see what it did, read its answer."], ["I'm not done yet."]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42. Todavía no he terminado.",
+     "lines": [["Sin comprobar", "Se lo pasé a tu agente: no veo lo que hizo, lee su respuesta."], ["Todavía no he terminado."]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42. Ich bin noch nicht fertig.",
+     "lines": [["Nicht geprüft", "An deinen Agenten übergeben: Was er gemacht hat, sehe ich nicht, lies seine Antwort."], ["Ich bin noch nicht fertig."]]}
+   }
+  },
+  {
+   "name": "only opened and looked at; an app that was not seen in front is not said to be open",
+   "screens": {},
+   "steps": [
+    {"at": "10:42", "gesture": {"do": "open_app", "name": "Notes", "seen": true}},
+    {"at": "10:42", "gesture": {"do": "open_url", "name": "exemple.fr", "seen": true}},
+    {"at": "10:42", "gesture": {"do": "open_app", "name": "Notes", "seen": true}},
+    {"at": "10:43", "gesture": {"do": "scroll"}}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "Je n'ai rien changé depuis 10 h 42.", "lines": [["Ouvert", "« Notes », « exemple.fr »"]]},
+    "en": {"text": "I haven't changed anything since 10:42.", "lines": [["Opened", "“Notes”, “exemple.fr”"]]},
+    "es": {"text": "No he cambiado nada desde las 10:42.", "lines": [["Abierto", "«Notes», «exemple.fr»"]]},
+    "de": {"text": "Ich habe seit 10:42 nichts geändert.", "lines": [["Geöffnet", "„Notes“, „exemple.fr“"]]}
+   }
+  },
+  {
+   "name": "an app that was not seen in front is not said to be open",
+   "screens": {},
+   "steps": [{"at": "10:42", "gesture": {"do": "open_app", "name": "Notes"}}],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « Notes »"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "Pressed, with nothing more to read: “Notes”"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "Pulsado, sin poder leer nada más: «Notes»"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „Notes“"]]}
+   }
+  },
+  {
+   "name": "a click whose own name is the window it opened: read, so nothing to add",
+   "screens": {
+    "paul": {"app": "Messages", "window": "Paul", "controls": [{"kind": "ligne", "id": "1", "name": "Léa"}]},
+    "léa": {"app": "Messages", "window": "Léa", "controls": [{"kind": "ligne", "id": "1", "name": "Léa"}]}
+   },
+   "steps": [{"at": "10:42", "before": "paul", "gesture": {"do": "click", "on": 0}, "after": "léa"}],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "Je n'ai rien changé depuis 10 h 42.", "lines": []},
+    "en": {"text": "I haven't changed anything since 10:42.", "lines": []},
+    "es": {"text": "No he cambiado nada desde las 10:42.", "lines": []},
+    "de": {"text": "Ich habe seit 10:42 nichts geändert.", "lines": []}
+   }
+  },
+  {
+   "name": "more than an hour old",
+   "screens": {
+    "off": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "off"}]},
+    "on": {"app": "Safari", "window": "Compte", "controls": [{"kind": "case", "id": "1", "name": "Alerte", "value": "on"}]}
+   },
+   "steps": [{"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"}],
+   "asked": {"at": "11:43", "seen": ["on"]},
+   "says": {
+    "fr": {"text": "Je n'ai plus le détail. Les gestes d'avant sont dans la page de Talaria.", "lines": []},
+    "en": {"text": "I no longer have the details. The earlier steps are on Talaria's page.", "lines": []},
+    "es": {"text": "Ya no tengo el detalle. Los pasos de antes están en la página de Talaria.", "lines": []},
+    "de": {"text": "Die Einzelheiten habe ich nicht mehr. Die früheren Schritte stehen auf der Talaria-Seite.", "lines": []}
+   }
+  },
+  {
+   "name": "a page cannot forge a line",
+   "screens": {
+    "off": {"app": "Safari", "window": "Jeu\nChangé", "controls": [{"kind": "case", "id": "1", "name": "OK »\nÀ \u202eLéa : « oui", "value": "off"}]},
+    "on": {"app": "Safari", "window": "Jeu\nChangé", "controls": [{"kind": "case", "id": "1", "name": "OK »\nÀ \u202eLéa : « oui", "value": "on"}]}
+   },
+   "steps": [{"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"}],
+   "asked": {"at": "10:43", "seen": ["on"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« OK \" À Léa : \" oui » : désactivé → activé · Safari, Jeu Changé"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“OK \" À Léa : \" oui”: off → on · Safari, Jeu Changé"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«OK \" À Léa : \" oui»: desactivado → activado · Safari, Jeu Changé"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„OK \" À Léa : \" oui“: aus → an · Safari, Jeu Changé"]]}
+   }
+  },
+  {
+   "name": "Windows and Linux: a box cannot be read, a field with a name neither, one without shows its text as its name",
+   "screens": {
+    "empty": {"app": "notepad.exe", "window": "Liste", "controls": [
+     {"kind": "case", "name": "Retour à la ligne", "at": [20, 40, 100, 20]}, {"kind": "champ", "name": "Titre", "at": [20, 80, 300, 20]}, {"kind": "champ", "name": "", "at": [20, 120, 300, 200]}]},
+    "full": {"app": "notepad.exe", "window": "Liste", "controls": [
+     {"kind": "case", "name": "Retour à la ligne", "at": [20, 40, 100, 20]}, {"kind": "champ", "name": "Titre", "at": [20, 80, 300, 20]}, {"kind": "champ", "name": "pain et lait", "at": [20, 120, 300, 200]}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "empty", "gesture": {"do": "click", "on": 0}, "after": "empty"},
+    {"at": "10:42", "before": "empty", "gesture": {"do": "type_text", "on": 1, "text": "Courses"}, "after": "empty"},
+    {"at": "10:42", "before": "empty", "gesture": {"do": "type_text", "on": 2, "text": "pain et lait"}, "after": "full"}
+   ],
+   "asked": {"at": "10:45", "seen": []},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Il y a 2 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.",
+     "lines": [["Changé", "Écrit : « pain et lait » · notepad, Liste (lu à 10 h 42)"],
+      ["Pas vérifié", "« Titre » : écrit, mais je n'ai pas pu le relire · notepad, Liste", "Appuyé, sans rien pouvoir lire de plus : « Retour à la ligne »"]]},
+    "en": {"text": "I changed one thing. There are 2 steps I couldn't check. It's all written here, since 10:42.",
+     "lines": [["Changed", "Wrote “pain et lait” · notepad, Liste (read at 10:42)"],
+      ["Not checked", "“Titre”: typed, but I couldn't read it back · notepad, Liste", "Pressed, with nothing more to read: “Retour à la ligne”"]]},
+    "es": {"text": "He cambiado una cosa. Hay 2 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.",
+     "lines": [["Cambiado", "Escrito: «pain et lait» · notepad, Liste (leído a las 10:42)"],
+      ["Sin comprobar", "«Titre»: escrito, pero no he podido releerlo · notepad, Liste", "Pulsado, sin poder leer nada más: «Retour à la ligne»"]]},
+    "de": {"text": "Ich habe eine Sache geändert. 2 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.",
+     "lines": [["Geändert", "Geschrieben: „pain et lait“ · notepad, Liste (gelesen um 10:42)"],
+      ["Nicht geprüft", "„Titre“: getippt, aber ich konnte es nicht nachlesen · notepad, Liste", "Gedrückt, mehr war nicht zu lesen: „Retour à la ligne“"]]}
+   }
+  },
+  {
+   "name": "Windows and Linux: a file renamed, its ending kept by the system, an accent written in two signs",
+   "screens": {
+    "before": {"app": "explorer.exe", "window": "Photos", "controls": [{"kind": "ligne", "name": "IMG_1.jpg", "at": [20, 100, 300, 20]}, {"kind": "ligne", "name": "mer.jpg", "at": [20, 130, 300, 20]}]},
+    "after": {"app": "explorer.exe", "window": "Photos", "controls": [{"kind": "ligne", "name": "mer.jpg", "at": [20, 100, 300, 20]}, {"kind": "ligne", "name": "plage d'e\u0301te\u0301.jpg", "at": [20, 130, 300, 20]}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "before", "gesture": {"do": "click", "on": 0}, "after": "before"},
+    {"at": "10:42", "before": "before", "gesture": {"do": "press_keys", "keys": "f2"}, "after": "before"},
+    {"at": "10:42", "before": "before", "gesture": {"do": "type_text", "text": "plage d'été"}},
+    {"at": "10:42", "gesture": {"do": "press_keys", "keys": "return"}, "after": "after"}
+   ],
+   "asked": {"at": "10:45", "seen": ["after"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« IMG_1.jpg » → « plage d'été.jpg » · explorer, Photos"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "“IMG_1.jpg” → “plage d'été.jpg” · explorer, Photos"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«IMG_1.jpg» → «plage d'été.jpg» · explorer, Photos"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„IMG_1.jpg“ → „plage d'été.jpg“ · explorer, Photos"]]}
+   }
+  },
+  {
+   "name": "Windows and Linux: the list was scrolled, and another field has taken the same place",
+   "screens": {
+    "top 1": {"app": "stock.exe", "window": "Stock", "controls": [{"kind": "texte", "name": "Café", "at": [20, 100, 60, 20]}, {"kind": "champ", "name": "1", "at": [300, 100, 40, 20]}]},
+    "top 2": {"app": "stock.exe", "window": "Stock", "controls": [{"kind": "texte", "name": "Café", "at": [20, 100, 60, 20]}, {"kind": "champ", "name": "2", "at": [300, 100, 40, 20]}]},
+    "low 2": {"app": "stock.exe", "window": "Stock", "controls": [{"kind": "texte", "name": "Thé", "at": [20, 100, 60, 20]}, {"kind": "champ", "name": "2", "at": [300, 100, 40, 20]}]},
+    "low 5": {"app": "stock.exe", "window": "Stock", "controls": [{"kind": "texte", "name": "Thé", "at": [20, 100, 60, 20]}, {"kind": "champ", "name": "5", "at": [300, 100, 40, 20]}]}
+   },
+   "steps": [
+    {"at": "10:42", "before": "top 1", "gesture": {"do": "type_text", "on": 1, "text": "2"}, "after": "top 2"},
+    {"at": "10:43", "before": "top 2", "gesture": {"do": "scroll"}, "after": "low 2"},
+    {"at": "10:43", "before": "low 2", "gesture": {"do": "type_text", "on": 1, "text": "5"}, "after": "low 5"}
+   ],
+   "asked": {"at": "10:45", "seen": ["low 5"]},
+   "says": {
+    "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "Écrit : « 2 » (« Café ») · stock, Stock (lu à 10 h 42)", "Écrit : « 5 » (« Thé ») · stock, Stock"]]},
+    "en": {"text": "I changed 2 things. It's all written here, since 10:42.", "lines": [["Changed", "Wrote “2” (“Café”) · stock, Stock (read at 10:42)", "Wrote “5” (“Thé”) · stock, Stock"]]},
+    "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "Escrito: «2» («Café») · stock, Stock (leído a las 10:42)", "Escrito: «5» («Thé») · stock, Stock"]]},
+    "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "Geschrieben: „2“ („Café“) · stock, Stock (gelesen um 10:42)", "Geschrieben: „5“ („Thé“) · stock, Stock"]]}
+   }
+  },
+  {
+   "name": "Undo that was about something else: the change is still there, and the keys are said",
+   "screens": {
+    "off": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "off"}]},
+    "on": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "on"}]}},
+   "steps": [
+    {"at": "10:42", "before": "off", "gesture": {"do": "click", "on": 0}, "after": "on"},
+    {"at": "10:43", "before": "on", "gesture": {"do": "press_keys", "keys": "cmd+z"}, "after": "on"}],
+   "asked": {"at": "10:44", "seen": ["on"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "« Pain » : désactivé → activé · Notes, Courses"], ["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « cmd+z »"]]},
+    "en": {"text": "I changed one thing. There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Changed", "“Pain”: off → on · Notes, Courses"], ["Not checked", "Pressed, with nothing more to read: “cmd+z”"]]},
+    "es": {"text": "He cambiado una cosa. Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "«Pain»: desactivado → activado · Notes, Courses"], ["Sin comprobar", "Pulsado, sin poder leer nada más: «cmd+z»"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Geändert", "„Pain“: aus → an · Notes, Courses"], ["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „cmd+z“"]]}}
+  },
+  {
+   "name": "a field the site emptied a second later",
+   "screens": {
+    "empty": {"app": "Safari", "window": "Panier", "controls": [{"kind": "champ", "id": "1", "name": "Code promo", "value": ""}]},
+    "typed": {"app": "Safari", "window": "Panier", "controls": [{"kind": "champ", "id": "1", "name": "Code promo", "value": "NOEL"}]}},
+   "steps": [
+    {"at": "10:42", "before": "empty", "gesture": {"do": "type_text", "on": 0, "text": "NOEL"}, "after": "typed"}],
+   "asked": {"at": "10:43", "seen": ["empty"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "Écrit : « NOEL » (« Code promo »), mais maintenant c'est vide · Safari, Panier"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "Wrote “NOEL” (“Code promo”), but now it's empty · Safari, Panier"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "Escrito: «NOEL» («Code promo»), pero ahora está vacío · Safari, Panier"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "Geschrieben: „NOEL“ („Code promo“), aber jetzt ist es leer · Safari, Panier"]]}}
+  },
+  {
+   "name": "Return in another app than the one typed in: it confirms nothing there",
+   "screens": {
+    "empty": {"app": "Notes", "window": "Courses", "controls": [{"kind": "champ", "id": "1", "name": "Titre", "value": "", "keyboard": true}]},
+    "typed": {"app": "Notes", "window": "Courses", "controls": [{"kind": "champ", "id": "1", "name": "Titre", "value": "Pain", "keyboard": true}]},
+    "other": {"app": "Finder", "window": "Photos", "controls": [{"kind": "ligne", "id": "9", "name": "mer.jpg"}]}},
+   "steps": [
+    {"at": "10:42", "before": "empty", "gesture": {"do": "type_text", "on": 0, "text": "Pain"}, "after": "typed"},
+    {"at": "10:43", "before": "other", "gesture": {"do": "press_keys", "keys": "return"}, "after": "other"}],
+   "asked": {"at": "10:44", "seen": ["typed"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "Écrit : « Pain » (« Titre ») · Notes, Courses"], ["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « return »"]]},
+    "en": {"text": "I changed one thing. There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Changed", "Wrote “Pain” (“Titre”) · Notes, Courses"], ["Not checked", "Pressed, with nothing more to read: “return”"]]},
+    "es": {"text": "He cambiado una cosa. Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "Escrito: «Pain» («Titre») · Notes, Courses"], ["Sin comprobar", "Pulsado, sin poder leer nada más: «return»"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Geändert", "Geschrieben: „Pain“ („Titre“) · Notes, Courses"], ["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „return“"]]}}
+  },
+  {
+   "name": "a password in a field with no name: its text is not shown, since it was never read",
+   "screens": {
+    "mac": {"app": "Safari", "window": "Connexion", "controls": [{"kind": "champ", "id": "1", "name": "", "value": ""}]},
+    "mac typed": {"app": "Safari", "window": "Connexion", "controls": [{"kind": "champ", "id": "1", "name": ""}]},
+    "pc": {"app": "firefox", "window": "Compte", "controls": [{"kind": "champ", "name": "", "at": [20, 100, 200, 20]}]}},
+   "steps": [
+    {"at": "10:42", "before": "mac", "gesture": {"do": "type_text", "on": 0, "text": "azerty7"}, "after": "mac typed"},
+    {"at": "10:43", "before": "pc", "gesture": {"do": "type_text", "on": 0, "text": "azerty8"}, "after": "pc"}],
+   "asked": {"at": "10:44", "seen": ["mac typed", "pc"]},
+   "says": {
+    "fr": {"text": "Il y a 2 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« ? » : écrit, mais je n'ai pas pu le relire · Safari, Connexion", "« ? » : écrit, mais je n'ai pas pu le relire · firefox, Compte"]]},
+    "en": {"text": "There are 2 steps I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“?”: typed, but I couldn't read it back · Safari, Connexion", "“?”: typed, but I couldn't read it back · firefox, Compte"]]},
+    "es": {"text": "Hay 2 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«?»: escrito, pero no he podido releerlo · Safari, Connexion", "«?»: escrito, pero no he podido releerlo · firefox, Compte"]]},
+    "de": {"text": "2 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„?“: getippt, aber ich konnte es nicht nachlesen · Safari, Connexion", "„?“: getippt, aber ich konnte es nicht nachlesen · firefox, Compte"]]}}
+  },
+  {
+   "name": "a message never read in its field: neither is it read that the field let it go",
+   "screens": {
+    "empty": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "f", "name": "Message", "value": ""},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]}},
+   "steps": [
+    {"at": "10:42", "before": "empty", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "empty"}],
+   "asked": {"at": "10:44", "seen": ["empty"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "An Léa: „J'arrive“ · Messages"]]}}
+  },
+  {
+   "name": "a long conversation read only in part, without its field: what is in it is not known",
+   "screens": {
+    "full": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "f", "name": "Message", "value": "J'arrive"},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "part": {"app": "Messages", "window": "Léa", "cut": true, "controls": [
+     {"kind": "texte", "id": "1", "name": "Tu viens ?"},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]}},
+   "steps": [
+    {"at": "10:42", "before": "full", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "part"}],
+   "asked": {"at": "10:44", "seen": ["part"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "An Léa: „J'arrive“ · Messages"]]}}
+  },
+  {
+   "name": "the same one read only in part, but with its field: it is empty",
+   "screens": {
+    "full": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "champ", "id": "f", "name": "Message", "value": "J'arrive"},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "part": {"app": "Messages", "window": "Léa", "cut": true, "controls": [
+     {"kind": "texte", "id": "1", "name": "Tu viens ?"},
+     {"kind": "champ", "id": "f", "name": "Message", "value": ""}]}},
+   "steps": [
+    {"at": "10:42", "before": "full", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "part"}],
+   "asked": {"at": "10:44", "seen": ["part"]},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur Envoyer pour un message. S'il est arrivé, je ne peux pas le voir. Tout est écrit là, depuis 10 h 42.", "lines": [["J'ai appuyé sur Envoyer", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "I pressed Send on one message. Whether it arrived, I can't see. It's all written here, since 10:42.", "lines": [["I pressed Send", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "He pulsado Enviar en un mensaje. Si ha llegado, no puedo verlo. Está todo escrito aquí, desde las 10:42.", "lines": [["He pulsado Enviar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Ich habe bei einer Nachricht auf Senden gedrückt. Ob sie angekommen ist, sehe ich nicht. Hier steht alles, seit 10:42.", "lines": [["Auf Senden gedrückt", "An Léa: „J'arrive“ · Messages"]]}}
+  },
+  {
+   "name": "« Non distribué » under the message, while the one of yesterday has left the window",
+   "screens": {
+    "full": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "texte", "id": "1", "name": "Bonne nuit"},
+     {"kind": "texte", "id": "2", "name": "Non distribué"},
+     {"kind": "champ", "id": "f", "name": "Message", "value": "J'arrive"},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "failed": {"app": "Messages", "window": "Léa", "controls": [
+     {"kind": "texte", "id": "3", "name": "J'arrive"},
+     {"kind": "texte", "id": "4", "name": "Non distribué"},
+     {"kind": "champ", "id": "f", "name": "Message", "value": ""},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]}},
+   "steps": [
+    {"at": "10:42", "before": "full", "gesture": {"do": "click", "on": 3, "ask": "count", "send": {"to": "Léa", "text": "J'arrive"}}, "after": "failed"}],
+   "asked": {"at": "10:44", "seen": ["failed"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "À Léa : « J'arrive » · Messages"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "To Léa: “J'arrive” · Messages"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "A Léa: «J'arrive» · Messages"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "An Léa: „J'arrive“ · Messages"]]}}
+  },
+  {
+   "name": "a name that is only the start of a word on the screen is not on the screen",
+   "screens": {
+    "full": {"app": "Messages", "window": "Marché", "controls": [
+     {"kind": "champ", "id": "f", "name": "Message", "value": "J'arrive"},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]},
+    "empty": {"app": "Messages", "window": "Marché", "controls": [
+     {"kind": "champ", "id": "f", "name": "Message", "value": ""},
+     {"kind": "bouton", "id": "s", "name": "Envoyer"}]}},
+   "steps": [
+    {"at": "10:42", "before": "full", "gesture": {"do": "click", "on": 1, "ask": "count", "send": {"to": "Marc", "text": "J'arrive"}}, "after": "empty"}],
+   "asked": {"at": "10:44", "seen": ["empty"]},
+   "says": {
+    "fr": {"text": "J'ai appuyé sur Envoyer pour un message. S'il est arrivé, je ne peux pas le voir. Tout est écrit là, depuis 10 h 42.", "lines": [["J'ai appuyé sur Envoyer", "« J'arrive » · Messages"]]},
+    "en": {"text": "I pressed Send on one message. Whether it arrived, I can't see. It's all written here, since 10:42.", "lines": [["I pressed Send", "“J'arrive” · Messages"]]},
+    "es": {"text": "He pulsado Enviar en un mensaje. Si ha llegado, no puedo verlo. Está todo escrito aquí, desde las 10:42.", "lines": [["He pulsado Enviar", "«J'arrive» · Messages"]]},
+    "de": {"text": "Ich habe bei einer Nachricht auf Senden gedrückt. Ob sie angekommen ist, sehe ich nicht. Hier steht alles, seit 10:42.", "lines": [["Auf Senden gedrückt", "„J'arrive“ · Messages"]]}}
+  },
+  {
+   "name": "stopped before an app opened, then opened",
+   "screens": {
+    "on": {"app": "Notes", "window": "Courses", "controls": [{"kind": "case", "id": "1", "name": "Pain", "value": "on"}]},
+    "music": {"app": "Musique", "window": "Musique", "controls": []}},
+   "steps": [
+    {"at": "10:42", "before": "on", "gesture": {"do": "open_app", "name": "Musique", "not": "stopped"}},
+    {"at": "10:43", "before": "on", "gesture": {"do": "open_app", "name": "Musique", "seen": true}, "after": "music"}],
+   "asked": {"at": "10:44", "seen": []},
+   "says": {
+    "fr": {"text": "Je n'ai rien changé depuis 10 h 42.", "lines": [["Ouvert", "« Musique »"]]},
+    "en": {"text": "I haven't changed anything since 10:42.", "lines": [["Opened", "“Musique”"]]},
+    "es": {"text": "No he cambiado nada desde las 10:42.", "lines": [["Abierto", "«Musique»"]]},
+    "de": {"text": "Ich habe seit 10:42 nichts geändert.", "lines": [["Geöffnet", "„Musique“"]]}}
+  },
+  {
+   "name": "two protected windows of the same app: one line",
+   "screens": {
+    "one": {"app": "Coffre", "window": "Compte A", "controls": []},
+    "two": {"app": "Coffre", "window": "Compte B", "controls": []}},
+   "steps": [
+    {"at": "10:42", "before": "one", "gesture": {"do": "click", "not": "protected"}},
+    {"at": "10:43", "before": "two", "gesture": {"do": "click", "not": "protected"}}],
+   "asked": {"at": "10:44", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a une chose que je n'ai pas faite. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas fait", "« Coffre » : fenêtre protégée, je n'y touche pas"]]},
+    "en": {"text": "There's one thing I didn't do. It's all written here, since 10:42.", "lines": [["Not done", "“Coffre”: protected window, I don't touch it"]]},
+    "es": {"text": "Hay una cosa que no he hecho. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin hacer", "«Coffre»: ventana protegida, no la toco"]]},
+    "de": {"text": "Eine Sache habe ich nicht gemacht. Hier steht alles, seit 10:42.", "lines": [["Nicht gemacht", "„Coffre“: geschütztes Fenster, da gehe ich nicht ran"]]}}
+  },
+  {
+   "name": "the new name is there and the old one too: a copy, or a name refused, nothing tells",
+   "screens": {
+    "open": {"app": "Finder", "window": "Photos", "controls": [{"kind": "champ", "id": "a", "name": "IMG_1.jpg", "value": "IMG_1.jpg", "keyboard": true}]},
+    "typed": {"app": "Finder", "window": "Photos", "controls": [{"kind": "champ", "id": "a", "name": "mer.jpg", "value": "mer.jpg", "keyboard": true}]},
+    "both": {"app": "Finder", "window": "Photos", "controls": [
+     {"kind": "champ", "id": "b", "name": "IMG_1.jpg", "value": "IMG_1.jpg", "keyboard": false},
+     {"kind": "champ", "id": "c", "name": "mer.jpg", "value": "mer.jpg", "keyboard": false}]}},
+   "steps": [
+    {"at": "10:42", "before": "open", "gesture": {"do": "type_text", "on": 0, "text": "mer"}, "after": "typed"},
+    {"at": "10:42", "before": "typed", "gesture": {"do": "press_keys", "keys": "return"}, "after": "both"}],
+   "asked": {"at": "10:44", "seen": ["both"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« IMG_1.jpg » → « mer.jpg » : écrit, mais je n'ai pas pu le relire · Finder, Photos"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“IMG_1.jpg” → “mer.jpg”: typed, but I couldn't read it back · Finder, Photos"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«IMG_1.jpg» → «mer.jpg»: escrito, pero no he podido releerlo · Finder, Photos"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„IMG_1.jpg“ → „mer.jpg“: getippt, aber ich konnte es nicht nachlesen · Finder, Photos"]]}}
+  },
+  {
+   "name": "a password in a field with no name, then Escape: still not shown",
+   "screens": {
+    "mac": {"app": "Safari", "window": "Connexion", "controls": [{"kind": "champ", "id": "1", "name": "", "value": ""}]},
+    "pc": {"app": "firefox", "window": "Compte", "controls": [{"kind": "champ", "name": "", "at": [20, 100, 200, 20]}]}},
+   "steps": [
+    {"at": "10:42", "before": "mac", "gesture": {"do": "type_text", "on": 0, "text": "azerty7"}},
+    {"at": "10:42", "before": "mac", "gesture": {"do": "press_keys", "keys": "esc"}},
+    {"at": "10:43", "before": "pc", "gesture": {"do": "type_text", "on": 0, "text": "azerty8"}, "after": "pc"},
+    {"at": "10:43", "before": "pc", "gesture": {"do": "press_keys", "keys": "esc"}, "after": "pc"}],
+   "asked": {"at": "10:44", "seen": []},
+   "says": {
+    "fr": {"text": "Il y a 2 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« ? » : écrit, mais je n'ai pas pu le relire · Safari, Connexion", "« ? » : écrit, mais je n'ai pas pu le relire · firefox, Compte"]]},
+    "en": {"text": "There are 2 steps I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“?”: typed, but I couldn't read it back · Safari, Connexion", "“?”: typed, but I couldn't read it back · firefox, Compte"]]},
+    "es": {"text": "Hay 2 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«?»: escrito, pero no he podido releerlo · Safari, Connexion", "«?»: escrito, pero no he podido releerlo · firefox, Compte"]]},
+    "de": {"text": "2 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„?“: getippt, aber ich konnte es nicht nachlesen · Safari, Connexion", "„?“: getippt, aber ich konnte es nicht nachlesen · firefox, Compte"]]}}
+  },
+  {
+   "name": "no way to know a control again: the task ticked leaves the list, and the next one takes its place",
+   "screens": {
+    "two": {"app": "Tâches", "window": "Jour", "controls": [
+     {"kind": "case", "name": "Fait", "value": "off", "at": [20, 100, 20, 20]},
+     {"kind": "texte", "name": "Pain", "at": [60, 100, 200, 20]},
+     {"kind": "case", "name": "Fait", "value": "on", "at": [20, 140, 20, 20]},
+     {"kind": "texte", "name": "Lait", "at": [60, 140, 200, 20]}]},
+    "one": {"app": "Tâches", "window": "Jour", "controls": [
+     {"kind": "case", "name": "Fait", "value": "on", "at": [20, 100, 20, 20]},
+     {"kind": "texte", "name": "Lait", "at": [60, 100, 200, 20]}]}},
+   "steps": [
+    {"at": "10:42", "before": "two", "gesture": {"do": "click", "on": 0}, "after": "one"}],
+   "asked": {"at": "10:44", "seen": ["one"]},
+   "says": {
+    "fr": {"text": "Il y a un geste que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "Appuyé, sans rien pouvoir lire de plus : « Fait » (« Pain »)"]]},
+    "en": {"text": "There's one step I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "Pressed, with nothing more to read: “Fait” (“Pain”)"]]},
+    "es": {"text": "Hay un paso que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "Pulsado, sin poder leer nada más: «Fait» («Pain»)"]]},
+    "de": {"text": "Einen Schritt konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "Gedrückt, mehr war nicht zu lesen: „Fait“ („Pain“)"]]}}
+  },
+  {
+   "name": "a long text read again only in part: neither confirmed nor denied, so its hour is said",
+   "screens": {
+    "empty": {"app": "Notes", "window": "Courses", "controls": [{"kind": "champ", "id": "1", "name": "Note", "value": ""}]},
+    "typed": {"app": "Notes", "window": "Courses", "controls": [{"kind": "champ", "id": "1", "name": "Note", "value": "Le marché ouvre à huit heures samedi, et je passerai prendre les photos avant dix heures."}]},
+    "part": {"app": "Notes", "window": "Courses", "controls": [{"kind": "champ", "id": "1", "name": "Note", "value": "Le marché ouvre à huit heures samedi, et je passerai prendre les photos avant di"}]}},
+   "steps": [
+    {"at": "10:42", "before": "empty", "gesture": {"do": "type_text", "on": 0, "text": "Le marché ouvre à huit heures samedi, et je passerai prendre les photos avant dix heures."}, "after": "typed"}],
+   "asked": {"at": "10:44", "seen": ["part"]},
+   "says": {
+    "fr": {"text": "J'ai changé une chose. Tout est écrit là, depuis 10 h 42.", "lines": [["Changé", "Écrit : « Le marché ouvre à huit heures samedi, et je passerai prendr… » (« Note ») · Notes, Courses (lu à 10 h 42)"]]},
+    "en": {"text": "I changed one thing. It's all written here, since 10:42.", "lines": [["Changed", "Wrote “Le marché ouvre à huit heures samedi, et je passerai prendr…” (“Note”) · Notes, Courses (read at 10:42)"]]},
+    "es": {"text": "He cambiado una cosa. Está todo escrito aquí, desde las 10:42.", "lines": [["Cambiado", "Escrito: «Le marché ouvre à huit heures samedi, et je passerai prendr…» («Note») · Notes, Courses (leído a las 10:42)"]]},
+    "de": {"text": "Ich habe eine Sache geändert. Hier steht alles, seit 10:42.", "lines": [["Geändert", "Geschrieben: „Le marché ouvre à huit heures samedi, et je passerai prendr…“ („Note“) · Notes, Courses (gelesen um 10:42)"]]}}
+  },
+  {
+   "name": "Windows and Linux: a password field clicked, then written in: its name is no old text, and what was typed is not shown",
+   "screens": {
+    "form": {"app": "firefox", "window": "Compte", "controls": [{"kind": "champ", "name": "Mot de passe", "at": [20, 100, 200, 20]}]},
+    "row": {"app": "firefox", "window": "Réglages", "controls": [
+     {"kind": "ligne", "name": "Mot de passe", "at": [20, 140, 300, 20]},
+     {"kind": "champ", "name": "Mot de passe", "at": [200, 140, 100, 20]}]}},
+   "steps": [
+    {"at": "10:42", "before": "form", "gesture": {"do": "click", "on": 0}, "after": "form"},
+    {"at": "10:42", "before": "form", "gesture": {"do": "type_text", "on": 0, "text": "azerty7"}, "after": "form"},
+    {"at": "10:43", "before": "row", "gesture": {"do": "click", "on": 0}, "after": "row"},
+    {"at": "10:43", "before": "row", "gesture": {"do": "press_keys", "keys": "return"}, "after": "row"},
+    {"at": "10:43", "before": "row", "gesture": {"do": "type_text", "on": 1, "text": "azerty8"}, "after": "row"}],
+   "asked": {"at": "10:44", "seen": ["form", "row"]},
+   "says": {
+    "fr": {"text": "Il y a 4 gestes que je n'ai pas pu vérifier. Tout est écrit là, depuis 10 h 42.", "lines": [["Pas vérifié", "« Mot de passe » : écrit, mais je n'ai pas pu le relire · firefox, Compte", "« Mot de passe » : écrit, mais je n'ai pas pu le relire · firefox, Réglages", "Appuyé, sans rien pouvoir lire de plus : « Mot de passe », « return »"]]},
+    "en": {"text": "There are 4 steps I couldn't check. It's all written here, since 10:42.", "lines": [["Not checked", "“Mot de passe”: typed, but I couldn't read it back · firefox, Compte", "“Mot de passe”: typed, but I couldn't read it back · firefox, Réglages", "Pressed, with nothing more to read: “Mot de passe”, “return”"]]},
+    "es": {"text": "Hay 4 pasos que no he podido comprobar. Está todo escrito aquí, desde las 10:42.", "lines": [["Sin comprobar", "«Mot de passe»: escrito, pero no he podido releerlo · firefox, Compte", "«Mot de passe»: escrito, pero no he podido releerlo · firefox, Réglages", "Pulsado, sin poder leer nada más: «Mot de passe», «return»"]]},
+    "de": {"text": "4 Schritte konnte ich nicht prüfen. Hier steht alles, seit 10:42.", "lines": [["Nicht geprüft", "„Mot de passe“: getippt, aber ich konnte es nicht nachlesen · firefox, Compte", "„Mot de passe“: getippt, aber ich konnte es nicht nachlesen · firefox, Réglages", "Gedrückt, mehr war nicht zu lesen: „Mot de passe“, „return“"]]}}
+  }
+ ]
+}

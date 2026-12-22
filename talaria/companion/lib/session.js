@@ -3,14 +3,15 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
 const HOLD_MS = 1500         // a countdown waits this long after the user's last words (HOLD in driver.py)
 const REFUSED_MS = 6000      // the voice hands over a refusal this soon after it stopped a send
 const READ_MS = 1000         // a yes counts from here on, once the voice has begun to read the question
-const UNREAD_MS = 4000       // a voice that has not begun by then will not
+const UNREAD_MS = 1500       // the voice has not begun by then: it was read on the screen
+const AGAIN_MS = 2500        // a yes that came too early, and nothing after it: the voice asks again
 const ECHO_MS = 1500         // the voice's own words come back through the microphone this long after it
 const CLICK_MS = 500         // a click this soon was meant for what was there before
 const AGREED_MS = 6000       // what the voice hands over this soon after a yes is that yes
@@ -246,19 +247,23 @@ class Session {
     }
   }
 
-  /** The Stop button, Esc, « stop »: the task, and the Hermes agent at work in the background. */
+  /** The Stop button, Esc, « stop »: the task, and the Hermes agent at work in the background. It is told even when none is
+   * known here: the task just stopped may have been starting one. */
   stopEverything () {
     this.cancelCurrent()
     this.stopAgent()
   }
 
   stopAgent () {
-    if (!this.agentRuns) return
+    if (!this.agentRuns && this.clock() - this.agentStopAt < AGREED_MS) return  // the same words, heard twice
     this.agentRuns = false
     this.agentStopAt = this.clock()
     this.brain.send({ type: 'stop_agent' })  // its end is announced, and said
     this.changed()
   }
+
+  /** Words that stop an agent: any that name it while one works, a full stop while a task may be starting one. */
+  stopsOne (words) { return this.agentRuns ? stopsAgent(words) : Boolean(this.active) && stopsAll(words) }
 
   /** « Stop », « arrête l'agent », while one works or was just stopped by the same words. */
   meansAgent (words) { return stopsAgent(words) && (this.agentRuns || this.clock() - this.agentStopAt < AGREED_MS) }
@@ -369,7 +374,7 @@ class Session {
     // request is the model's: it is never a yes.
     if (this.countdown && this.countdown.ask) {
       if (this.countdown.answer || this.clock() - opened < 1500) { this.later(() => this.onGeminiCall(id, name, args, opened), 50); return }
-      if (this.leaves(args.request) || isYes(args.request, this.countdown.text)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
+      if (this.leaves(args.request) || isYes(args.request, this.countdown.text, this.countdown.kind)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
     }
     if (this.active && this.agreedOnly(this.utterance)) {
       this.utterance = ''
@@ -411,20 +416,20 @@ class Session {
     const item = this.last('you', this.turn)
     if (item) item.text = tidy(this.utterance)
     const c = this.countdown
+    const stops = this.stopsOne(this.utterance)
     if (c) {  // something is about to leave, or waits for a yes: a refusal stops it at once
       c.said += delta
       if (isRefusal(c.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }  // the words stay, for the voice to answer them
       else if (c.ask) { this.brain.send({ type: 'hold' }); this.answer(delta, now) }
       else if (!this.letsGo(c)) this.brain.send({ type: 'hold' })  // until they are understood
-      else if (isYes(c.said, c.text)) this.agreed = { at: now, said: '', over: true }
+      else if (isYes(c.said, c.text)) this.agreed = { at: now, said: '', over: true, kind: '' }
     } else if (this.active) {
       if (!this.agreed.over) this.agreed.said += delta
       if (isStop(this.utterance)) this.cancelCurrent({ said: true })
       else if (!this.agreed.over && isRefusal(this.agreed.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }
     }
-    if (this.agentRuns && stopsAgent(this.utterance)) {  // whole: « arrête » may go on with « la musique »
-      const said = this.utterance
-      this.later(() => { if (this.utterance === said) this.stopAgent() }, SETTLE_MS)
+    if (stops) {  // whole: « arrête » may go on with « la musique »
+      this.later(() => { if (stopsAgent(this.utterance)) this.stopAgent() }, SETTLE_MS)
     }
     this.changed()
   }
@@ -437,15 +442,28 @@ class Session {
   /** The voice reads the question, unless the thing's name holds a yes the microphone could take for the user's. */
   readQuestion (c) {
     c.reads = c.reads || holdsYes(c.text) ? L('look') : c.text
-    Object.assign(c, { voiced: '', readAt: 0, from: this.clock() })
+    Object.assign(c, { voiced: '', readAt: 0, from: this.clock(), early: 0, tooEarly: '' })
     this.voice.speak(c.reads, null, true)
   }
 
-  /** Words said while a question is up. Those from before it was read answer nothing. */
+  /** Words said while a question is up. Those from before it was read answer nothing, nor does the end of their breath; a
+   * yes among them, and nothing after it: the voice asks again, for the user to know. */
   answer (delta, now) {
     const c = this.countdown
     const open = c.readAt ? c.readAt + READ_MS : c.from + UNREAD_MS
-    if (now < open || (c.early && now - c.early < READ_MS)) { c.early = now; return }
+    if (now < open || (c.early && now - c.early < READ_MS)) {
+      c.tooEarly += delta
+      if (c.early) return
+      c.early = now
+      const again = () => {
+        if (this.countdown !== c || c.early !== now || !isYes(c.tooEarly, c.text, c.kind)) return
+        if (this.clock() < this.speakingUntil) this.later(again, 300)
+        else this.readQuestion(c)
+      }
+      this.later(again, AGAIN_MS)
+      return
+    }
+    c.tooEarly = ''
     c.answer += delta
     const mark = c.mark = {}
     this.later(() => { if (this.countdown === c && c.mark === mark) this.judge() }, SETTLE_MS)
@@ -456,17 +474,18 @@ class Session {
     const c = this.countdown
     const words = c.answer
     c.answer = ''
-    const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
-    if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
-    if (isYes(words, c.text)) {
+    if (isYes(words, c.text, c.kind)) {
       this.utterance = ''
       if (holdsYes(c.voiced)) this.readQuestion(c)  // the voice said one itself: whose was it?
       else this.agree()
-    } else if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
+      return
+    }
+    const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
+    if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
+    if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
   }
 
-  /** Neither a yes nor anything else to do: the question stays. */
-  leaves (words) { return !fold(words) || isFiller(words) || opensWithYes(words) }
+  leaves (words) { return leavesQuestion(words, this.countdown.text, this.countdown.kind) }
 
   /** The yes button, for the question it was shown for. */
   yes (ask) {
@@ -475,12 +494,13 @@ class Session {
   }
 
   /** Nothing said since a yes but that yes: what the voice hands over with it is no request of its own. */
-  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words)) }
+  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words, '', this.agreed.kind)) }
 
   agree () {
-    this.brain.send({ type: 'yes', ask: this.countdown.ask })
+    const { ask, kind } = this.countdown
+    this.brain.send({ type: 'yes', ask })
     this.countdown = null
-    this.agreed = { at: this.clock(), said: '', over: false }
+    this.agreed = { at: this.clock(), said: '', over: false, kind }
     if (this.mode === 'confirm') this.mode = 'acting'
     this.changed()
   }
@@ -497,7 +517,7 @@ class Session {
     const item = this.last('talaria', turn) || this.add('talaria', '', turn)
     item.raw = (item.raw ?? item.text) + spaced(item.raw ?? item.text, delta)
     item.text = clean(item.raw)
-    this.mode = 'speaking'
+    if (!c) this.mode = 'speaking'  // a question or a countdown stays what is shown
     this.speakingUntil = this.clock() + 1200
     this.later(() => {
       if (this.mode === 'speaking' && this.clock() >= this.speakingUntil) {
@@ -523,7 +543,7 @@ class Session {
     this.utterance = ''
     if (this.countdown && this.countdown.ask && this.leaves(words)) {
       this.voiceFor[this.active] = delegation
-      if (opensWithYes(words) && !isYes(words)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
+      if (opensWithYes(words) && !isYes(words, this.countdown.text, this.countdown.kind)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
     if (this.meansAgent(words)) {
@@ -551,7 +571,12 @@ class Session {
     }
     if (!words) { this.voice.speak(L(this.clock() - this.agreed.at < AGREED_MS ? 'okay' : 'unheard'), delegation); return }
     const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // the send it stopped is all it meant
-    if (isStop(words) || refused) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
+    if (isStop(words) || refused) {
+      this.cancelCurrent()
+      if (stopsAll(words)) this.stopAgent()
+      this.voice.speak(L('okay'), delegation)
+      return
+    }
     const asked = !this.choices.length && isQuestion(this.lastSaid.text) && this.clock() - this.lastSaid.at < ANSWER_MS
     if (isAcknowledgement(words) && !asked) { this.voice.speak(L('okay'), delegation); return }
     if (this.active) this.cancelTask(this.active)
@@ -582,20 +607,20 @@ class Session {
   }
 
   /** `mine`: typed in the capsule by the user, begun while the question `ask` was up. Words from anywhere else (the
-   * page in Hermes, the control link) are a request, never an answer. */
+   * page in Hermes, the control link) are a request or a no, never a yes. */
   ask (text, { mine = false, ask = 0 } = {}) {
     const words = String(text || '').trim()
     if (words && this.phase === 'connecting') { this.waiting = words; this.changed(); return true }
     if (!words || this.phase !== 'live') return false
-    if (this.agentRuns && stopsAgent(words)) {
+    if (this.stopsOne(words)) {
       if (isStop(words)) this.cancelCurrent()
       this.stopAgent()
       return true
     }
-    const c = mine && this.countdown
-    if (c) {
-      const yes = isYes(words, c.text)
-      if (yes && c.ask && c.ask === ask) { this.agree(); return true }
+    const c = this.countdown
+    if (c && (mine || c.ask)) {
+      const yes = isYes(words, c.text, c.kind)
+      if (yes && mine && c.ask && c.ask === ask) { this.agree(); return true }
       if (yes || this.leaves(words)) return true
       if (isBareRefusal(words)) { this.cancelCurrent(); return true }
     }
@@ -758,7 +783,7 @@ class Session {
       case 'result': {
         if (id !== this.active) break
         this.agreed.over = true
-        if (this.countdown && this.countdown.ask) { this.countdown = null; this.changed() }  // it ended without its yes
+        if (this.countdown && this.countdown.ask) { this.countdown = null; this.mode = 'acting'; this.changed() }  // it ended without its yes
         const item = this.actionOf(message.call_id)
         if (!item) break
         if (message.skipped) this.items.splice(this.items.indexOf(item), 1)  // never run: not a step
@@ -772,7 +797,7 @@ class Session {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
         const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '' }
-        if (message.ask) Object.assign(c, { ask: message.ask, control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
+        if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
         if (c.ask && !this.quiet && !this.writing) {

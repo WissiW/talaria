@@ -857,7 +857,7 @@ test('« Stop, merci. » heard in two pieces is only a stop, in any language', (
     r.session.onUserText(rest)
     r.session.onDelegation('del-2')
     r.tick(700)
-    assert.deepEqual(r.sent, [{ type: 'cancel', id: 'del-w' }], first + rest)
+    assert.deepEqual(r.sent, [{ type: 'cancel', id: 'del-w' }, { type: 'stop_agent' }], first + rest)
     assert.deepEqual(r.spoken, [[L('okay'), 'del-2']], first + rest)
   }
 })
@@ -1154,7 +1154,7 @@ const stops = r => r.sent.filter(m => m.type === 'stop_agent')
 function questioned (r, { text = DELETION, ask = 7, read = true, extra = {} } = {}) {
   if (!r.session.active) r.session.ask('Supprime le rapport')
   r.sent.length = r.spoken.length = 0
-  r.session.onBrain({ type: 'countdown', ask, seconds: 60, text, ...extra })
+  r.session.onBrain({ type: 'countdown', ask, seconds: 60, kind: 'delete', text, ...extra })
   if (read) { r.session.onVoiceText(text); r.tick(3500) }
   return r.session.active
 }
@@ -1194,20 +1194,130 @@ test('words from before the question, or from the voice, never say yes', () => {
   early.tick(3000)
   assert.equal(yeses(early).length, 0, 'the voice has not read the question yet')
   assert.ok(early.session.snapshot().countdown, 'and they refuse nothing')
-  const echo = rig()
-  live(echo)
-  questioned(echo, { text: 'Je supprime « Oui.pdf » ?', read: false })
-  echo.session.onVoiceText('Je supprime Oui.pdf')
-  echo.tick(1100)
-  echo.session.onUserText('Je supprime oui pdf')
-  echo.tick(700)
-  assert.equal(yeses(echo).length, 0)
-  assert.ok(echo.session.snapshot().countdown)
+  for (const thing of ['Oui.pdf', 'la photo du mariage']) {  // « supprime la… » is a yes too
+    const echo = rig()
+    live(echo)
+    questioned(echo, { text: `Je supprime « ${thing} » ?`, read: false })
+    echo.session.onVoiceText(`Je supprime ${thing}`)
+    echo.tick(1100)
+    echo.session.onUserText(`Je supprime ${thing.replace('.', ' ')}`)
+    echo.tick(700)
+    assert.equal(yeses(echo).length, 0, thing)
+    assert.ok(echo.session.snapshot().countdown, thing)
+  }
   const silent = asking({ read: false }).r   // a voice that never read it
   silent.tick(4100)
   silent.session.onUserText('Oui')
   silent.tick(700)
   assert.equal(yeses(silent).length, 1)
+})
+
+/** The voice begins to read, some time after the question came up. */
+function reading (r, after = 800) { r.tick(after); r.session.onVoiceText(DELETION) }
+
+test('one breath begun before the question could be heard is no yes, one said again is', () => {
+  const breath = asking({ read: false }).r
+  reading(breath)
+  breath.tick(700)
+  breath.session.onUserText('Oui')
+  breath.tick(500)
+  breath.session.onUserText(' oui')
+  breath.tick(1000)
+  assert.ok(!yeses(breath).length && breath.session.snapshot().countdown)
+  const again = asking({ read: false }).r   // each word dropped used to hold back the next
+  reading(again)
+  again.tick(700)
+  for (let i = 0; i < 3; i++) { again.session.onUserText(' oui'); again.tick(900) }
+  assert.equal(yeses(again).length, 1)
+  const mute = asking({ read: false }).r   // a voice that never reads it: on the screen, it has been seen
+  mute.tick(1600)
+  mute.session.onUserText('Oui')
+  mute.tick(700)
+  assert.equal(yeses(mute).length, 1)
+})
+
+test('a yes that came too early gets the question again, so that it is known', () => {
+  const { r } = asking({ read: false })
+  reading(r)
+  r.tick(700)
+  r.session.onUserText('Oui')
+  r.tick(3000)
+  assert.ok(!yeses(r).length && r.session.snapshot().countdown)
+  assert.deepEqual(r.spoken.map(([text]) => text), [DELETION, L('look')])
+  r.session.onVoiceText(L('look'))
+  r.tick(3500)
+  assert.equal(r.spoken.length, 2, 'once')
+  r.session.onUserText('Oui')
+  r.tick(700)
+  assert.equal(yeses(r).length, 1)
+  const other = asking({ read: false }).r
+  other.session.onUserText('Euh')
+  other.tick(4000)
+  assert.equal(other.spoken.length, 1, 'only for a yes')
+})
+
+test('the voice\'s own words that come back through the microphone answer nothing', () => {
+  const { r } = asking({ text: 'Je clique sur « OK » ?', read: false })
+  r.session.onVoiceText(L('look'))
+  r.tick(1100)
+  r.session.onUserText(L('look'))
+  r.tick(700)
+  assert.ok(!yeses(r).length && !cancels(r).length && r.session.snapshot().countdown)
+})
+
+test('« fais-le » answers « je le fais ? », even right after it', () => {
+  const { r } = asking({ text: 'Je clique sur « OK » ?', read: false })
+  r.session.onVoiceText(L('look'))
+  r.tick(1100)
+  r.session.onUserText('Fais-le')
+  r.tick(700)
+  assert.equal(yeses(r).length, 1)
+})
+
+test('« supprime-le » does not pay, nor « paie-le » delete: the question ends, the words are a request', () => {
+  for (const [text, kind, words] of [['Je paie « 45 € » ?', 'pay', 'Supprime-le'], [DELETION, 'delete', 'Paie-le']]) {
+    const said = asking({ text, extra: { kind } }).r
+    said.session.onUserText(words)
+    said.session.onDelegation('d1')
+    said.tick(1000)
+    assert.ok(!yeses(said).length && cancels(said).length === 1 && said.sent.at(-1).text === words, words)
+    const typed = asking({ text, extra: { kind }, read: false }).r
+    typed.session.ask(words, { mine: true, ask: 7 })
+    assert.ok(!yeses(typed).length && cancels(typed).length === 1 && typed.sent.at(-1).text === words, words)
+  }
+  const { r } = asking()
+  r.session.onUserText('Oui, supprime-le')
+  r.tick(700)
+  r.session.onUserText(' supprime-le')
+  r.session.onDelegation('d1')
+  r.tick(1000)
+  assert.ok(yeses(r).length === 1 && !r.sent.some(m => m.type === 'task'), 'said again right after, it is that yes')
+})
+
+test('the natural ways to say yes do it, and « supprime » alone leaves the question up', () => {
+  for (const [words, yes] of [['Ben oui', 1], ['Mais oui', 1], ['Allez, vas-y', 1], ['Oui, tu peux le supprimer', 1], ['Supprime', 0], ["C'est bon", 0]]) {
+    const { r } = asking()
+    r.session.onUserText(words)
+    r.session.onDelegation('d1')
+    r.tick(1000)
+    assert.ok(yeses(r).length === yes && !cancels(r).length && !r.sent.some(m => m.type === 'task'), words)
+  }
+  const r = rig()
+  live(r)
+  sending(r)
+  r.session.onUserText('Ben oui')
+  assert.ok(!r.sent.some(m => m.type === 'hold'), 'nor does it hold a send')
+})
+
+test('the question stays a question while the voice reads it and after', () => {
+  const { r, id } = asking({ read: false })
+  r.tick(800)
+  r.session.onVoiceText(DELETION)
+  assert.equal(r.session.snapshot().mode, 'confirm')
+  r.tick(3000)
+  assert.equal(r.session.snapshot().mode, 'confirm')
+  r.session.onBrain({ type: 'result', id, call_id: 'x', ok: false })
+  assert.equal(r.session.snapshot().mode, 'acting', 'it ended without its yes')
 })
 
 test('a name that holds a yes is not read aloud: the voice points at the screen', () => {
@@ -1337,8 +1447,13 @@ test('typed in the capsule, a yes counts when it was begun after the question; f
   typed.session.ask('oui', { mine: true, ask: 7 })
   assert.equal(yeses(typed).length, 1)
   const link = asking({ read: false })
-  link.r.session.ask('oui')
-  assert.ok(!yeses(link.r).length && cancels(link.r).length === 1, 'the control link, a Hermes page: words as before')
+  for (const words of ['oui', 'ok merci']) link.r.session.ask(words)
+  assert.ok(!yeses(link.r).length && !cancels(link.r).length && link.r.session.snapshot().countdown, 'the control link, a Hermes page: it is answered in the capsule')
+  link.r.session.ask('non')
+  assert.ok(cancels(link.r).length === 1 && !link.r.sent.some(m => m.type === 'task'), 'a no is one from anywhere')
+  const page = asking({ read: false })
+  page.r.session.ask('Ouvre Notes')
+  assert.ok(cancels(page.r).length === 1 && page.r.sent.at(-1).text === 'Ouvre Notes')
   const errand = asking({ read: false })
   errand.r.session.errand('oui')
   assert.ok(!yeses(errand.r).length && cancels(errand.r).length === 1)
@@ -1526,7 +1641,32 @@ test('the stop button ends the task and the agent; with the agent alone the sess
   live(none)
   none.session.ask('Ouvre Notes')
   none.session.stopEverything()
-  assert.ok(cancels(none).length === 1 && !stops(none).length, 'Esc, and no agent at work')
+  assert.ok(cancels(none).length === 1 && stops(none).length === 1, 'an agent may be starting that nobody was told of yet')
+})
+
+test('« stop » during a task also ends an agent that was just starting; « annule » and a correction do not', () => {
+  for (const [words, count] of [['Stop', 1], ['Non, arrête', 1], ['Annule', 0], ['Non', 0], ['Ouvre plutôt Notes', 0]]) {
+    const r = rig()
+    live(r)
+    r.session.ask('Demande à mon agent de compter les fichiers')
+    r.session.onUserText(words)
+    r.session.onDelegation('d1')
+    r.tick(1000)
+    assert.equal(stops(r).length, count, words)
+    const typed = rig()
+    live(typed)
+    typed.session.ask('Demande à mon agent de compter les fichiers')
+    typed.session.ask(words, { mine: true })
+    assert.equal(stops(typed).length, count, 'typed: ' + words)
+  }
+  const music = rig()
+  live(music)
+  music.session.ask('Demande à mon agent de compter les fichiers')
+  music.session.onUserText('Arrête')
+  music.tick(300)
+  music.session.onUserText(' la musique')
+  music.tick(1000)
+  assert.equal(stops(music).length, 0)
 })
 
 test('« stop » said ends the agent, once the words have settled', () => {

@@ -111,26 +111,30 @@ test('the Mac refuses on the very same words', () => {
   const list = (text, start) => [...text.slice(text.indexOf(start), text.indexOf(']', text.indexOf(start))).matchAll(/["']([a-z ]+)["']/g)].map(m => m[1]).sort()
   for (const [here, there] of [['const REFUSALS', 'let refusals'], ['const NOT_REFUSALS', 'let notRefusals'], ['const AROUND_REFUSAL', 'let aroundRefusal'],
     ['const STOPS ', 'let stopWords'], ['const STOP_FILLER ', 'let stopFiller'], ['const UNDO ', 'let undo'], ['const AGENT ', 'let agentWords'],
-    ['const YES ', 'let yeses'], ['const BESIDE_YES ', 'let besideYes']]) {
+    ['const YES ', 'let yeses'], ['const BESIDE_YES ', 'let besideYes'], ['const DELETE_YES ', 'let deleteYes'], ['const BESIDE_DELETE ', 'let besideDelete'],
+    ['const PAY_YES ', 'let payYes'], ['const BESIDE_PAY ', 'let besidePay'], ['const HESITATIONS ', 'let hesitations']]) {
     assert.ok(list(js, here).length >= 5, here)
     assert.deepEqual(list(swift, there), list(js, here), there)
   }
 })
 
-const { isYes, holdsYes, opensWithYes, stopsAll, stopsAgent } = require('../lib/words')
+const { isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent } = require('../lib/words')
 const QUESTION = 'Je supprime « Rapport.pdf » ?'
 
 test('a yes to a payment or a deletion: short, whole, in the four languages', () => {
   const yes = {
     fr: ['Oui', 'Oui !', 'Ouais', 'OK', "D'accord", 'Vas-y', 'Oui, vas-y', 'Go', 'Je confirme', 'Bien sûr', 'Fais-le', 'Supprime-le', 'Oui, supprime Rapport.pdf',
-      'Oui, supprime le fichier', "Oui, s'il te plaît", 'Oui merci', 'Allez-y', 'Tu peux y aller', 'Tu peux', 'Je veux bien', "Oui, c'est bon", "Oui, c'est ça", 'Euh oui'],
-    en: ['Yes', 'Yep', 'Sure', 'Of course', 'Go ahead', 'Yes, do it', 'Yes please', 'Please do', "Yes, I'm sure", 'Delete it', 'Yes, delete the file', 'You can', 'Confirm'],
-    es: ['Sí', 'Vale', 'Claro que sí', 'Adelante', 'Sí, bórralo', 'Hazlo', 'De acuerdo', 'Sí, por favor', 'Puedes'],
-    de: ['Ja', 'Ja, bitte', 'Klar', 'Mach das', 'Gerne', 'Mach ruhig', 'Lösch es', 'Ja, die Datei', 'Natürlich', 'Einverstanden']
+      'Oui, supprime le fichier', "Oui, s'il te plaît", 'Oui merci', 'Allez-y', 'Tu peux y aller', 'Tu peux', 'Je veux bien', "Oui, c'est bon", "Oui, c'est ça", 'Euh oui',
+      'Ben oui', 'Mais oui', 'Hum, oui', 'Allez, vas-y', 'Ah oui', 'Absolument', 'Oui, tu peux le supprimer', 'Tu peux supprimer', 'Du coup oui'],
+    en: ['Yes', 'Yep', 'Sure', 'Of course', 'Go ahead', 'Yes, do it', 'Yes please', 'Please do', "Yes, I'm sure", 'Delete it', 'Yes, delete the file', 'You can', 'Confirm',
+      'Absolutely', 'All right', 'Um, yes', 'Yes, you can delete it'],
+    es: ['Sí', 'Vale', 'Claro que sí', 'Adelante', 'Sí, bórralo', 'Hazlo', 'De acuerdo', 'Sí, por favor', 'Puedes', 'Pues sí', 'Desde luego', 'Sí, puedes borrarlo'],
+    de: ['Ja', 'Ja, bitte', 'Klar', 'Mach das', 'Gerne', 'Mach ruhig', 'Lösch es', 'Ja, die Datei', 'Natürlich', 'Einverstanden',
+      'Na klar', 'Genau', 'Aber ja', 'Ja, du kannst es löschen']
   }
   for (const [code, list] of Object.entries(yes)) {
     useLanguage(code)
-    for (const words of list) assert.equal(isYes(words, QUESTION), true, `${code}: ${words}`)
+    for (const words of list) assert.equal(isYes(words, QUESTION, 'delete'), true, `${code}: ${words}`)
   }
   useLanguage('fr')
 })
@@ -139,13 +143,43 @@ test('anything else is not a yes', () => {
   useLanguage('fr')
   for (const words of ['', 'Merci', 'Super', 'Top', 'Parfait', 'Gracias', "C'est bon", 'Continue', 'Pourquoi pas', 'Euh', 'Oui ?', 'OK ?', 'Oui mais pas celui-là',
     'Non', 'Non oui', 'Oui non', 'Supprime', 'Supprime Rapport.pdf', 'Rapport.pdf', 'Oui, supprime aussi le dossier de Paul', 'Oui et envoie-le à Paul', 'Attends, oui',
-    'Ouvre Notes', 'Si', 'Si tu veux', 'Yes but wait', "Don't", 'Ja, aber nicht jetzt']) {
-    assert.equal(isYes(words, QUESTION), false, words)
+    'Ouvre Notes', 'Si', 'Si tu veux', 'Yes but wait', "Don't", 'Ja, aber nicht jetzt', 'Oui mais', 'Mais']) {
+    assert.equal(isYes(words, QUESTION, 'delete'), false, words)
   }
 })
 
+const PAYMENT = 'Je paie « 45 € » ?'
+
+test('« supprime-le » is no yes to a payment, « paie-le » none to a deletion, and each ends the other question', () => {
+  const verbs = {
+    fr: [['Supprime-le', 'Efface-le', 'OK supprime', 'Oui, supprime-le', 'Supprime'], ['Paie-le', 'Paye-la', 'OK paie', 'Oui, tu peux payer', 'Achète-le']],
+    en: [['Delete it', 'Yes, delete it', 'Delete them'], ['Pay it', 'Yes, pay', 'Buy it']],
+    es: [['Bórralo', 'Sí, elimínalo'], ['Págalo', 'Sí, paga']],
+    de: [['Lösch es', 'Ja, lösche es'], ['Bezahl es', 'Ja, bezahlen']]
+  }
+  for (const [code, [deletes, pays]] of Object.entries(verbs)) {
+    useLanguage(code)
+    for (const [words, question, kind] of [...deletes.map(w => [w, PAYMENT, 'pay']), ...pays.map(w => [w, QUESTION, 'delete'])]) {
+      assert.equal(isYes(words, question, kind), false, `${code}: ${words}`)
+      assert.equal(leavesQuestion(words, question, kind), false, `${code}: ${words}`)
+    }
+    for (const [words, question, kind] of [[pays[0], PAYMENT, 'pay'], [deletes[0], QUESTION, 'delete']]) assert.equal(isYes(words, question, kind), true, words)
+    for (const words of [pays[0], deletes[0]]) assert.equal(isYes(words, 'Hermes ?', ''), false, 'neither is a yes to anything else: ' + words)
+  }
+  useLanguage('fr')
+})
+
+test('the verb of the question, or its own words, are no yes and cancel nothing', () => {
+  for (const [words, question, kind] of [['Supprime', QUESTION, 'delete'], ["C'est bon", QUESTION, 'delete'], ['Supprime Rapport.pdf', QUESTION, 'delete'], ['Oui mais', QUESTION, 'delete'],
+    ['Delete', QUESTION, 'delete'], ['Lösche', QUESTION, 'delete'], ['Paie', PAYMENT, 'pay'], ['Pay', PAYMENT, 'pay'], ['Lance le paiement', 'Je lance le paiement ?', 'pay'], ['Enfin oui', PAYMENT, 'pay'], ['Euh', PAYMENT, 'pay']]) {
+    assert.equal(isYes(words, question, kind), false, words)
+    assert.equal(leavesQuestion(words, question, kind), true, words)
+  }
+  for (const words of ['Ouvre Notes', 'Supprime le dossier de Paul', 'Non', 'Annule', 'Plutôt demain']) assert.equal(leavesQuestion(words, QUESTION, 'delete'), false, words)
+})
+
 test('a sentence that holds a yes, or begins with one, is told from one that does not', () => {
-  for (const text of ['Je clique sur « OK » ?', 'Je supprime « OK.txt » ?', 'Are you sure?', 'Oui, je le fais ?']) assert.equal(holdsYes(text), true, text)
+  for (const text of ['Je clique sur « OK » ?', 'Je supprime « OK.txt » ?', 'Are you sure?', 'Oui, je le fais ?', 'Je supprime « la photo du mariage » ?', 'Je paie « la facture » ?']) assert.equal(holdsYes(text), true, text)
   for (const text of [QUESTION, 'Je clique sur « Oklahoma » ?', 'Je paie « 45 € » ?', '']) assert.equal(holdsYes(text), false, text)
   assert.equal(opensWithYes('Oui et envoie-le à Paul'), true)
   assert.equal(opensWithYes('Ouvre Notes'), false)

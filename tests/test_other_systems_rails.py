@@ -11,12 +11,14 @@ BOX = (10, 10, 80, 30)
 CHAT = "Bonjour Paul,\nD'accord pour demain.\nCamille"
 
 
-def make(app, title="", controls=(), **kw):
-    """A driver in front of one window. Returns it with the calls that left, what the app was shown, and the look."""
+def make(app, title="", controls=(), beside=(), **kw):
+    """A driver in front of one window, `beside` being the others that are visible. Returns it with the calls that left, what the app was shown, and the look."""
     calls, shown, clock = [], [], {"t": 0.0}
 
     def hands(args):
         calls.append(args)
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"app_name": a, "title": t} for a, t in [(app, title), *beside]]})
         if args["action"] != "capture":
             return json.dumps({"ok": True})
         return json.dumps({"mode": "ax", "width": 1000, "height": 500, "app": app, "window_title": title, "elements": [
@@ -337,6 +339,72 @@ def test_a_shell_layer_over_a_password_app_does_not_uncover_it():
     d = Driver(hands, Policy(), platform="win32", snap=lambda: {"image": "AAAA"})
     seen = d.look()
     assert not seen["image"] and "hunter2" not in seen["elements"]
+
+
+# ── A protected window beside the one in front ───────────────────────────────
+
+PASSWORDS = ("Bitwarden.exe", "Bitwarden")
+BANK = ("chrome", "PayPal: Résumé - Google Chrome")
+
+
+@pytest.mark.parametrize("beside", [
+    [PASSWORDS], [BANK], [("Notes", "Courses"), ("KeePassXC", "coffre.kdbx - KeePassXC")], [("", "Bitwarden")],
+], ids=["a password app", "a bank page", "behind another window", "a window without its app's name"])
+def test_no_picture_leaves_while_a_protected_window_is_visible_beside(beside):
+    d, calls, shown, seen = make("Agenda", "Agenda", NEXT, beside)
+    assert seen["image"] == "" and d.screen.image == ""
+    assert "Continuer" in seen["elements"] and "protégé" in seen["note"]   # it goes on, from the list of controls
+    assert not any(word in json.dumps(seen, ensure_ascii=False) for word in ("Bitwarden", "coffre", "PayPal"))
+    assert run(d, ("click", {"element": 1, "label": "Continuer"}))[0]["ok"]
+    assert d.look_after()["image"] == ""
+
+
+def test_the_user_is_told_once_in_one_sentence_and_again_only_if_it_comes_back():
+    d, calls, shown, _ = make("Agenda", "Agenda", NEXT, beside := [PASSWORDS])
+    d.look()
+    assert shown == [{"type": "notice", "what": "unseen"}]
+    beside.clear()
+    assert d.look()["image"]
+    beside.append(BANK)
+    d.look()
+    assert len(shown) == 2
+    d.new_session()
+    d.look()
+    assert len(shown) == 3
+
+
+def test_a_protected_window_that_comes_up_or_goes_while_the_picture_is_taken_keeps_it_here():
+    beside = []
+    d, *_ = make("Agenda", "Agenda", NEXT, beside)
+    d.snap = lambda: beside.append(PASSWORDS) or {"image": "AAAA", "width": 1000, "height": 500}
+    assert d.look()["image"] == ""
+    d.snap = lambda: beside.clear() or {"image": "AAAA", "width": 1000, "height": 500}
+    assert d.look()["image"] == ""
+    d.snap = lambda: {"image": "AAAA", "width": 1000, "height": 500}
+    assert d.look()["image"] == "AAAA"
+
+
+def test_a_window_that_is_not_on_the_screen_hides_nothing():
+    d, *_ = make("Agenda", "Agenda", NEXT)
+    hands = d.raw_call
+    d.raw_call = lambda args: json.dumps({"windows": [{"app_name": "Agenda"}, {"app_name": "Bitwarden", "off_screen": True}]}) \
+        if args["action"] == "list_windows" else hands(args)
+    assert d.look()["image"] == "AAAA"
+
+
+@pytest.mark.parametrize("answer", ['{"error": "timed out"}', "", '{"windows": [], "count": 0}'])
+def test_when_the_windows_cannot_be_listed_no_picture_leaves(answer):
+    d, _, shown, _ = make("Agenda", "Agenda", NEXT)
+    hands = d.raw_call
+    d.raw_call = lambda args: answer if args["action"] == "list_windows" else hands(args)
+    seen = d.look()
+    assert seen["image"] == "" and "Continuer" in seen["elements"] and seen["note"]
+    assert not shown   # nothing protected is known to be there: that is not said
+
+
+def test_the_drawn_cursor_keeps_its_place_when_the_picture_stays_here():
+    d, *_ = make("Agenda", "Agenda", NEXT, [PASSWORDS], snap=lambda: {"image": "AAAA", "width": 2000, "height": 1000, "scale": 1})
+    assert d.screen.extent == (2000, 1000)
 
 
 # ── Enter in a chat ──────────────────────────────────────────────────────────

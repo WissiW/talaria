@@ -2111,3 +2111,28 @@ test('the answer to a typed request, then read aloud, is shown once', () => {
   answered('Notes est ouvert.')
   r.session.onVoiceText('C’est fait, Notes est là.'); assert.equal(seen(), 'C’est fait, Notes est là.', 'in its own words: what is said')
 })
+
+test('no picture while a protected window is visible beside: said in one line, in the user\'s language, not as a step of the plan', () => {
+  const said = new Set(['fr', 'en', 'es', 'de'].map(language => {
+    useLanguage(language)
+    const r = rig()
+    live(r)
+    r.session.onBrain({ type: 'notice', what: 'unseen' })
+    assert.equal(r.session.items.length, 0, 'nothing is under way: nothing to say')
+    r.session.onUserText('Exporte le tableau')
+    r.session.onDelegation('del-1')
+    r.tick(700)
+    const id = r.session.active
+    r.session.onBrain({ type: 'notice', what: 'unseen' })
+    const line = r.session.snapshot().action
+    assert.equal(line, L('unseen'))
+    r.session.onBrain({ type: 'action', id, call: { call_id: 'a.0', name: 'open_app', args: { name: 'Notes' } } })
+    r.session.onBrain({ type: 'stage', id, call_id: 'a.0', state: 'start' })
+    assert.equal(r.session.snapshot().action, say('open_app', { name: 'Notes' }))
+    assert.equal(r.spoken.length, 0, 'read, never read out loud over the work')
+    r.session.onBrain({ type: 'notice', what: '__proto__' })
+    return line
+  }))
+  useLanguage('fr')
+  assert.ok(said.size === 4 && !said.has('unseen'), [...said].join(' / '))
+})

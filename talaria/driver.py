@@ -34,6 +34,9 @@ from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, ca
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
+BESIDE = ("Une fenêtre protégée est visible sur l'écran, à côté : aucune image ne t'est envoyée. Travaille avec la liste des "
+          "contrôles de la fenêtre au premier plan.")
+UNLISTED = "Les fenêtres ouvertes n'ont pas pu être vérifiées : aucune image de l'écran ne t'est envoyée."
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
@@ -507,21 +510,21 @@ def is_overlay(app: str, title: str = "") -> bool:
     return name == "explorer" and (title or "").strip().lower() in ("", "program manager")  # the desktop itself
 
 
-def front_window_app(call: Callable[[dict[str, Any]], Any]) -> str:
-    """The app of the frontmost real window (frontmost first, as computer_use lists them), shell layers skipped."""
+def visible_windows(call: Callable[[dict[str, Any]], Any]) -> list[tuple[str, str]]:
+    """App and title of each window on the screen, frontmost first, as computer_use lists them; empty when it cannot."""
     try:
         raw = call({"action": "list_windows"})
         data = json.loads(raw) if isinstance(raw, str) else raw
     except (ValueError, TypeError):
-        return ""
+        return []
     windows = data.get("windows") if isinstance(data, dict) else data
-    for w in windows if isinstance(windows, list) else []:
-        if not isinstance(w, dict) or w.get("off_screen"):
-            continue
-        app = str(w.get("app_name") or w.get("app") or "")
-        if app and not is_overlay(app, str(w.get("title") or "")):
-            return app
-    return ""
+    return [(str(w.get("app_name") or w.get("app") or ""), str(w.get("title") or ""))
+            for w in (windows if isinstance(windows, list) else []) if isinstance(w, dict) and not w.get("off_screen")]
+
+
+def front_window_app(call: Callable[[dict[str, Any]], Any]) -> str:
+    """The app of the frontmost real window, shell layers skipped."""
+    return next((app for app, title in visible_windows(call) if app and not is_overlay(app, title)), "")
 
 
 def answer_desktop_approvals(answer: Optional[Callable[..., str]] = None) -> bool:
@@ -661,6 +664,7 @@ class Driver:
         self._pastes = 0
         self._pasted = ("", 0.0)     # the text of the last paste, and when
         self._last_shot: Optional[dict[str, Any]] = None
+        self._told_unseen = False    # the user knows that no picture is taken while that protected window is there
         self._ax_fresh_target: Optional[str] = None
         self._ax_fresh_at = 0.0
         self.errand = False          # the request comes from the Hermes agent, not from the user
@@ -725,7 +729,7 @@ class Driver:
 
     def new_session(self) -> None:
         """A new voice session: Hermes's question is asked again, and what it had been granted is taken back."""
-        self._allowed, self._unasked = False, set()
+        self._allowed, self._unasked, self._told_unseen = False, set(), False
         if self._grants:
             from tools.approval import clear_session  # noqa: PLC0415
 
@@ -739,6 +743,17 @@ class Driver:
         if self.policy.app_blocked(screen.app) or self.policy.page_blocked(screen.app, screen.title):
             screen.hidden, screen.controls, screen.image = True, {}, ""
         return screen
+
+    def _unseen(self) -> str:
+        """Why the picture stays on this computer: it holds the whole screen, and computer_use does not say where the
+        windows are, so a protected one beside cannot be taken out of it. "" when it may leave."""
+        try:
+            windows = visible_windows(self.call)
+        except Exception:  # noqa: BLE001 - not known is not the same as none
+            windows = []
+        if any(self.policy.app_blocked(app or title) or self.policy.page_blocked(app, title) for app, title in windows):
+            return BESIDE
+        return "" if windows else UNLISTED
 
     def _capture(self, mode: str) -> tuple[Screen, Any]:
         """The window the user sees, read now; and the raw answer."""
@@ -854,6 +869,7 @@ class Driver:
             except Exception:  # noqa: BLE001 - the controls are enough to go on
                 pass
         taking = threading.Thread(target=picture, daemon=True) if with_image and self.snap is not None else None
+        unseen = self._unseen() if taking is not None else ""
         if taking is not None:  # while the controls are read: neither waits for the other
             taking.start()
         if not can_reuse:
@@ -875,8 +891,15 @@ class Driver:
             taking.join()
             if shot.get("image") and not self.screen.hidden:   # taken before it was known what is in front: dropped here
                 self._last_shot = shot
-                self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
                 self.screen.extent = extent_for(self.screen, shot)
+                unseen = unseen or self._unseen()   # one may have come up while it was taken
+                if unseen:
+                    note = f"{note} {unseen}".strip()
+                else:
+                    self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
+                if unseen == BESIDE and not self._told_unseen:
+                    self.show({"type": "notice", "what": "unseen"})
+                self._told_unseen = unseen == BESIDE
         elif not with_image and self._last_shot is not None:
             # Keep display extent across control-only polls so coordinate clicks and cursor glides stay scaled.
             self.screen.extent = extent_for(self.screen, self._last_shot)

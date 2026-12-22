@@ -29,6 +29,8 @@ class Hands:
         self.summary, self.calls = summary, []
 
     def __call__(self, args):
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"app_name": "Thunderbird", "title": "Inbox"}]})
         self.calls.append(args)
         if args["action"] == "capture":
             return self.summary
@@ -669,7 +671,7 @@ class Opening(Hands):
         self.after, self.then, self.at, self.clock = after, SUMMARY.replace("Écrire", name), None, None
 
     def __call__(self, args):
-        if args["action"] != "capture":
+        if args["action"] not in ("capture", "list_windows"):
             self.at = self.clock()
         elif self.at is not None and self.clock() - self.at >= self.after:
             self.summary = self.then
@@ -764,7 +766,8 @@ def test_a_picture_is_never_older_than_its_controls():
 
     class Noted(Opening):
         def __call__(self, args):
-            order.append(args["action"])
+            if args["action"] != "list_windows":
+                order.append(args["action"])
             return super().__call__(args)
     pictures = iter(["avant", None])
 
@@ -853,7 +856,8 @@ def test_the_controls_and_the_picture_are_taken_together():
             time.sleep(0.5)
             return answer
         return give
-    d = Driver(slow(SUMMARY), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
+    controls = slow(SUMMARY)
+    d = Driver(lambda args: Hands()(args) if args["action"] == "list_windows" else controls(), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
     start = time.monotonic()
     seen = d.look()
     assert time.monotonic() - start < 0.9 and seen["image"] == "AA==" and "Écrire" in seen["elements"]

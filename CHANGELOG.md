@@ -20,6 +20,42 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: Talaria Live has its own icon.
 - Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
 
+**A real yes**
+
+- Windows and Linux: before paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said or
+  typed after the question. No answer in a minute means no. Sending and publishing keep their three seconds, and "yes, go
+  ahead" no longer holds them back.
+- Windows and Linux: a command you dictate runs at once, and one Talaria wrote itself is shown for three seconds. One that
+  erases, sends a file out, runs something downloaded, or was only read on the screen waits for your yes.
+- Windows and Linux: before anything goes to your Hermes agent, the capsule shows the whole order. If you never spoke of
+  your agent, it waits for your yes.
+- Windows and Linux: when Hermes wants your approval for the mouse and keyboard, the capsule asks you, once a session.
+  Talaria no longer answers for you.
+- Windows and Linux: "stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, and
+  Talaria tells you once it has stopped.
+- Windows and Linux: the Delete key on a file, a mail or a photo waits for your yes, and on a page with a button that pays,
+  Talaria no longer presses Return in a field.
+- "Don't save" and "Anyone with the link" wait three seconds.
+- A task handed by your Hermes agent asks for Hermes's own approval, and "always" covers that task only. When it needed your
+  yes and did not get it, it comes back as not done. Windows and Linux: if nobody has touched the computer for two minutes,
+  what it wants to send waits for a yes too.
+- The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
+  started them.
+
+**A page cannot give orders**
+
+- Windows and Linux: what a web page or a mail tells Talaria to do does not count as your words, by a side door either: a
+  right click that pastes, the terminal of a code editor, a remote session, the address bar.
+- Windows and Linux: an address you did not name, on another site than the one in front, is shown for three seconds with
+  its end. So is a stranger's e-mail address before it goes into To, Cc, a share or an invitation.
+- Talaria refuses to send a code or an e-mail address read on your screen to a site you did not name.
+- On every system, your Hermes agent gets your own words apart from what was read on the screen. With the Gemini voice on
+  Windows and Linux, only what you really said counts as your words.
+- More banks, payment and tax sites are off limits, and an arena or a song named after a bank no longer is. The apps, sites
+  and words you add in the settings add to the built-in lists instead of replacing them.
+- Windows and Linux: `trace.log` no longer holds the texts typed nor whole addresses. Only you can read it, it stops at
+  1 MB with one previous file, and an old one that holds typed texts is deleted.
+
 **Safer**
 
 - Mac: a microphone you cut stays cut when you close Talaria and open it again. The capsule showed it cut while the new
@@ -72,6 +108,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Esc works in your other apps again, and Esc or the stop button shows that the task stopped. "Stop, open Mail instead"
   is heard whole.
+- Esc puts the numbered choices away.
 - "Yes" right after Talaria asks you something is taken as your answer. A request typed while it connects is kept.
 - The answer to a request you typed is no longer shown twice when the voice reads it.
 - The capsule names the action under way, and the steps show which one failed and none that never ran.

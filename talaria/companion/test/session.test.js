@@ -541,6 +541,25 @@ test('words that pick nothing go the usual way and leave the choices: « oui »,
   assert.equal(r.session.snapshot().choices.length, 0, 'a task started: the choices were for something else')
 })
 
+test('Esc puts the choices away, then goes back to the other apps', () => {
+  const r = rig()
+  live(r)
+  asked(r)
+  assert.equal(r.ui.escape, true, 'Esc is ours while they are shown')
+  r.session.stopEverything()   // what Esc does
+  assert.equal(r.session.snapshot().choices.length, 0)
+  assert.equal(r.ui.escape, false)
+  const other = rig()
+  live(other)
+  asked(other)
+  other.tick(4000)
+  other.session.onUserText('Aucun')
+  other.session.onDelegation('none')
+  other.tick(700)
+  assert.equal(other.session.snapshot().choices.length, 0)
+  assert.equal(other.ui.escape, false, 'put away by voice too')
+})
+
 test('the list goes to the voice as quiet context and to a Hermes errand with its answer', () => {
   const r = rig()
   const notes = []

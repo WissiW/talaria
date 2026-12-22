@@ -683,7 +683,11 @@ class Session {
     return this.ask(`${number}. ${choice.title}`)
   }
 
-  dropChoices () { this.choices = []; this.question = '' }
+  dropChoices () {
+    if (this.choices.length && !this.active) this.ui.escape(false)
+    this.choices = []
+    this.question = ''
+  }
 
   errand (text) {
     const words = String(text || '').trim()
@@ -747,7 +751,7 @@ class Session {
     this.doneAt = this.clock()
     if (this.active === id) this.active = null
     this.countdown = null
-    this.ui.escape(false)
+    this.ui.escape(this.choices.length > 0)  // Esc puts them away
     const delegation = this.voiceFor[id]
     delete this.voiceFor[id]
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }

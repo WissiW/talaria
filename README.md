@@ -34,7 +34,8 @@ session into your Hermes history.
 - **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
-- **Asks before it matters.** Sends, payments and deletions wait for your yes; banking and password apps are off limits.
+- **Asks before it matters.** Sends wait a few seconds so you can stop them; payments, deletions and dangerous
+  commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
@@ -126,10 +127,12 @@ Pick the colour of the sphere and the capsule, or let it follow your theme.
 
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
-- **Your approvals rule.** Sends, payments and deletions ask for your yes, following your Hermes approval setting.
-  Starting a Talaria session is your yes to drive the desktop for that session: on Windows and Linux, Talaria answers
-  Hermes's per-click `computer_use` prompt itself (as on the Mac, where it uses its own hands), and its countdown
-  still stands before any send, payment, deletion or publication.
+- **Your approvals rule.** Payments, deletions and dangerous commands wait for your yes: a click, or a yes said or typed
+  after the question. Sends and publications are shown for three seconds, for you to stop them. A command Talaria wrote
+  itself, an order to your agent and a site you did not name are shown first too. Turn approvals off in Hermes and none
+  of this is asked.
+- **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard: the capsule
+  shows you that question once a session, and your answer is the one Hermes gets. On the Mac, Talaria uses its own hands.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
   site, or type a card number or an IBAN.
 - **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
@@ -151,9 +154,9 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
-| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
+| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug; never the texts typed into your apps, only their length. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
-| **Desktop approvals** | In a Talaria session on Windows and Linux, Talaria gives Hermes's `computer_use` an approval answer for that session (`set_approval_callback`), so clicks and typing do not wait on a prompt nobody sees. Hermes's hard blocks and `approvals.deny` rules still apply first; Talaria's countdown still guards sends, payments and deletions. | That session only |
+| **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
 | **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
 | **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment and tax sites. | macOS privacy settings |
 

@@ -59,6 +59,15 @@ def closed_state() -> dict[str, Any]:
             "mode": "idle", "phase": "idle", "items": []}
 
 
+def tools_on() -> bool:
+    """Hermes's computer_use and browser tools, as its settings list them now (turned on from a terminal, say)."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415
+        return {"computer_use", "browser"} <= set(load_config()["platform_toolsets"]["cli"])
+    except Exception:  # nothing listed yet
+        return False
+
+
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
     return {**state, "install_note": INSTALL["note"]} if INSTALL["note"] else state
@@ -159,6 +168,8 @@ class Command(BaseModel):
 
 @router.get("/state")
 async def state() -> dict[str, Any]:
+    if INSTALL["note"] and tools_on():
+        INSTALL["note"] = ""
     answer = await ask({"cmd": "state"})
     return with_note(answer["state"]) if answer and answer.get("ok") else closed_state()
 

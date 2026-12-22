@@ -669,7 +669,7 @@ class Opening(Hands):
         self.after, self.then, self.at, self.clock = after, SUMMARY.replace("Écrire", name), None, None
 
     def __call__(self, args):
-        if args["action"] != "capture":
+        if args["action"] not in ("capture", "list_windows"):
             self.at = self.clock()
         elif self.at is not None and self.clock() - self.at >= self.after:
             self.summary = self.then
@@ -744,6 +744,141 @@ def test_a_page_that_comes_late_after_an_address_is_waited_for(late):
     d.browser = lambda url: setattr(hands, "at", d.clock())
     d.run([{"call_id": "u", "name": "open_url", "args": {"url": "example.org"}}], lambda: False)
     assert "Facture mars" in d.look_after()["elements"]
+
+
+class Desk(Hands):
+    """A desktop: its windows, frontmost first (id, app, title), and those that come in front, each so long after something is opened.
+    `order`: the system says which one is in front (not on X11)."""
+
+    def __init__(self, *windows, order=True):
+        super().__init__()
+        self.windows, self.order, self.coming, self.at, self.clock = list(windows), order, [], None, lambda: 0.0
+
+    def opened(self, *_, **__):
+        self.at = self.clock()
+        return {"ok": True, "opened": "x"}
+
+    def __call__(self, args):
+        self.calls.append(args)
+        for one in [one for one in self.coming if self.at is not None and self.clock() - self.at >= one[0]]:
+            self.coming.remove(one)
+            self.windows = sorted([one[1], *[w for w in self.windows if w[0] != one[1][0]]], key=lambda w: w[1] != "Talaria.exe")
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"window_id": w[0], "app_name": w[1], "title": w[2], "off_screen": False, "z_index": len(self.windows) - i if self.order else 0}
+                                           for i, w in enumerate(self.windows)]})
+        front = next((w for w in self.windows if args.get("app") in (None, w[1])), None)
+        if front is None:
+            return "capture mode=ax 0x0\n0 interactable element(s):\n"
+        return SUMMARY.replace("Thunderbird", front[1]).replace("Inbox", front[2] or "-")
+
+
+CAPSULE, MAIL, PAPER, WEB = (9, "Talaria.exe", "Talaria"), (1, "thunderbird.exe", "Inbox"), (2, "notepad.exe", "Sans titre – Bloc-notes"), (3, "chrome.exe", "Agenda - Google Chrome")
+
+
+def opens(desk, tool, *coming, **args):
+    """What opening it gave, and how long it took."""
+    desk.coming = list(coming)
+    d = driver(desk, launch=desk.opened)
+    desk.clock, d.browser = d.clock, desk.opened
+    start = d.clock()
+    out = d.run([{"call_id": "o", "name": tool, "args": args}], lambda: False)[0]["result"]
+    assert out["ok"]
+    return out["seen"], d.clock() - start
+
+
+def app_opens(desk, *coming, name="notepad.exe"):
+    return opens(desk, "open_app", *coming, name=name)
+
+
+@pytest.mark.parametrize("order", [True, False], ids=["Windows", "X11"])
+def test_an_app_is_ready_as_soon_as_its_window_is_in_front(order):
+    for late in (0.0, 0.1, 0.8, 2.5):
+        seen, waited = app_opens(Desk(CAPSULE, MAIL, order=order), (late, PAPER))
+        assert seen is True and waited <= late + 0.16, late
+
+
+def test_an_app_whose_window_does_not_come_is_not_said_open():
+    seen, waited = app_opens(Desk(MAIL))
+    assert seen is False and 3.2 <= waited <= 3.5   # no longer than before
+    seen, waited = app_opens(Desk(MAIL, PAPER))     # open, but behind the mail
+    assert seen is False and waited <= 1.2
+    assert app_opens(Desk(MAIL), (0.2, (4, "slack.exe", "Slack")))[0] is False   # another one came
+    assert app_opens(Desk(MAIL), (0.2, (4, "ShellExperienceHost.exe", "")))[0] is False
+
+
+def test_an_app_that_was_open_already():
+    assert app_opens(Desk(MAIL, PAPER), (0.3, PAPER)) == (True, pytest.approx(0.3, abs=0.16))   # it comes in front
+    seen, waited = app_opens(Desk(PAPER, MAIL))                                                 # it was in front
+    assert seen is True and waited <= 0.46
+    desk = Desk(PAPER, MAIL)
+    assert app_opens(desk, (0.2, (5, "notepad.exe", "Sans titre 2 – Bloc-notes")))[0] and desk.windows[0][0] == 5   # its second window is waited for
+    assert app_opens(Desk(MAIL, PAPER, order=False))[0] is False   # nothing tells which one is in front: the model looks
+
+
+def test_an_app_known_by_another_name_is_recognised_by_its_window():
+    seen, waited = app_opens(Desk(MAIL), (0.4, (6, "ApplicationFrameHost.exe", "Calculatrice")), name="calculatrice")
+    assert seen is True and waited <= 0.6
+
+
+def page(late, title="Exemple - Google Chrome", id=3):
+    return late, (id, "chrome.exe", title)
+
+
+@pytest.mark.parametrize("order", [True, False], ids=["Windows", "X11"])
+def test_an_address_is_opened_as_soon_as_the_browser_shows_it(order):
+    for before in ((WEB, MAIL), (MAIL, WEB), (MAIL,)):   # in front, behind, not running
+        for late in (0.0, 0.5):
+            seen, waited = opens(Desk(*before, order=order), "open_url", page(late), url="https://example.com")
+            assert seen is True and waited <= late + 0.11, (before, late)
+
+
+def test_an_address_no_browser_shows_is_not_said_open():
+    for coming in ((), [(0.2, (4, "slack.exe", "Slack"))], [page(1.5)]):
+        seen, waited = opens(Desk(MAIL, WEB), "open_url", *coming, url="https://example.com")
+        assert seen is False and waited == pytest.approx(1.0)
+
+
+def test_a_settings_page_is_waited_for_the_same_way(monkeypatch):
+    import os
+    for coming, seen, most in (((0.3, (7, "SystemSettings.exe", "Paramètres")),), True, 0.41), ((), False, 1.01):
+        desk = Desk(MAIL)
+        desk.coming = list(coming)
+        d = driver(desk)
+        desk.clock, d.platform, start = d.clock, "win32", d.clock()
+        monkeypatch.setattr(os, "startfile", desk.opened, raising=False)
+        out = d.run([{"call_id": "s", "name": "open_url", "args": {"url": "ms-settings:sound"}}], lambda: False)[0]["result"]
+        assert out["seen"] is seen and d.clock() - start <= most
+
+
+def test_what_follows_a_page_just_opened_waits_as_long_as_before():
+    """Its window is there before the page is: only a name the page before did not have can be waited for."""
+    for step, least in ((("press_keys", {"keys": "tab"}), 1.0), (("type_text", {"text": "Lyon"}), 1.0), (("click", {"x": 500, "y": 500}), 1.0), (("read", {}), 1.0),
+                        (("click", {"element": 1, "label": "Écrire"}), 1.0), (("click", {"label": "Abonnement"}), 0.0)):
+        desk = Desk(WEB)
+        desk.coming = [page(0.0)]
+        d, at = driver(desk), []
+        desk.clock, d.browser = d.clock, desk.opened
+        start = d.clock()
+        d.raw_call = lambda args: at.append((args["action"], d.clock() - start)) or desk(args).replace("Envoyer", "Abonnement")
+        assert d.run([{"call_id": "u", "name": "open_url", "args": {"url": "example.com"}}, {"call_id": "s", "name": step[0], "args": step[1]}], lambda: False)[1]["result"]["ok"]
+        last = [when for what, when in at if what != "list_windows"][-1]
+        assert last >= least and (least or last < 0.9), step
+    late = Desk(WEB)
+    late.coming = [page(0.0)]
+    d = driver(late)
+    late.clock, d.browser = d.clock, late.opened
+    d.raw_call = lambda args: late(args).replace("Écrire", "Abonnement" if d.clock() >= 3.9 else "Écrire")
+    assert d.run([{"call_id": "u", "name": "open_url", "args": {"url": "example.com"}}, {"call_id": "s", "name": "click", "args": {"label": "Abonnement"}}], lambda: False)[1]["result"]["ok"]
+
+
+def test_an_empty_tab_is_not_shown_for_the_page_it_is_loading():
+    desk = Desk(WEB)
+    desk.coming = [page(0.0, "Nouvel onglet - Google Chrome"), page(1.4)]
+    d = driver(desk)
+    desk.clock, d.browser = d.clock, desk.opened
+    d.raw_call = lambda args: desk(args).replace("Écrire", desk.windows[0][2].split(" - ")[0])
+    d.run([{"call_id": "u", "name": "open_url", "args": {"url": "example.com"}}], lambda: False)
+    assert "Exemple" in d.look_after()["elements"]
 
 
 def test_after_several_gestures_the_last_one_is_waited_for():

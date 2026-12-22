@@ -656,7 +656,7 @@ def test_a_site_added_to_the_settings_is_off_limits_from_the_next_request():
         asked.append(key)
         return ["mabanque.example"] if key == "extra_blocked_domains" and asked.count(key) > 2 else default
     step = act(("open_url", {"url": "https://mabanque.example"}))
-    room = Room("Chrome", "Agenda - Google Chrome").ask(*[("Ouvre mabanque.example", [step])] * 4, setting=setting)
+    room = Room("Chrome", "Agenda - Google Chrome").ask(*[("Ouvre mabanque.example", [step, "C'est ouvert."])] * 4, setting=setting)
     assert 0 < len(room.done) < 4 and [m["ok"] for m in room.sent if m["type"] == "result"][-1] is False
 
 

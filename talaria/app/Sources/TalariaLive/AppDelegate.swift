@@ -43,12 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Since 27.3 macOS no longer asks for the first of them by itself.
         if #available(macOS 27.3, *) { AccessGuide.shared.help(invite: !AXIsProcessTrusted()) } else { AccessGuide.shared.help(invite: false) }
         session.prewarm()
-        // Asleep, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
-                                                          queue: .main) { [weak self] _ in
-            guard let self, self.session.phase != .idle else { return }
-            self.session.stop(reason: L("Mac en veille"))
-        }
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
         link.start()
         Activity.shared.onChange = { [weak link] in link?.publish() }

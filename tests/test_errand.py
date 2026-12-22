@@ -71,3 +71,30 @@ def test_linux_and_windows_use_the_companion():
 
 def test_empty_task():
     assert not json.loads(run_errand(" ", interrupted=lambda: False))["ok"]
+
+
+class Stuck(App):
+    """An app that did three things and is still at it."""
+    steps = ["Opening Mail", "Typing", "Clicking “Send”"]
+
+    def ask(self, request):
+        if request["cmd"] == "errand_result" and len([r for r in self.sent if r["cmd"] == "errand_result"]) > 2:
+            return super().ask(request) and None   # closed, or crashed
+        answer = super().ask(request)
+        return {**answer, "steps": self.steps} if request["cmd"] == "errand_result" else answer
+
+
+def test_whatever_ends_it_early_the_agent_knows_what_was_already_done():
+    ticks = iter(range(0, 10000, 50))
+    app = Stuck(polls_before_done=99)
+    stopped = go(app, interrupted=lambda: len(app.sent) > 3)
+    late = go(Stuck(polls_before_done=99), clock=lambda: next(ticks), limit=100)
+    gone = go(Stuck(polls_before_done=99))
+    for out, words in ((stopped, "stopped"), (late, "No answer after"), (gone, "stopped answering")):
+        assert not out["ok"] and words in json.dumps(out)
+        assert out["steps"] == Stuck.steps and "do not repeat" in out["note"]
+
+
+def test_nothing_done_yet_has_nothing_to_repeat():
+    out = go(App(polls_before_done=99), interrupted=lambda: True)
+    assert out["stopped"] == "stopped_by_user" and "steps" not in out

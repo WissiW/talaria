@@ -477,7 +477,8 @@ final class SessionController {
 
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
-        if phase == .connecting { return ["ok": false, "error": "busy"] }
+        // A Gemini session has no brain to do it: the agent is told at once, and uses its own computer tools.
+        if phase == .connecting || (phase == .live && !useGPT) { return ["ok": false, "error": "busy"] }
         errandCount += 1
         let id = "hermes-\(errandCount)"
         if phase == .idle {
@@ -1068,6 +1069,7 @@ final class SessionController {
     }
 
     func testHands(_ post: @escaping (CGEvent) -> Void) { actuator.testPost = post }
+    func testGemini() { engine = "gemini"; phase = .live }
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }

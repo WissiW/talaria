@@ -1801,6 +1801,13 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
 
+        // 28b. Gemini Live is the voice: no brain to hand an errand to, the Hermes agent is told at once.
+        session.testGemini()
+        let errand = DispatchQueue.main.sync { session.errand("ouvre Notes") }
+        check("Avec Gemini Live, une tâche confiée par Hermes est refusée tout de suite", errand["ok"] as? Bool == false && errand["error"] as? String == "busy", "\(errand)")
+        DispatchQueue.main.sync { session.testPressStop(); session.testPressStop() }
+        pause(0.5)
+
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
             DispatchQueue.main.sync { session.testShowCapsule() }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ApplicationServices
 import AVFoundation
 
@@ -1197,6 +1198,17 @@ enum SelfTest {
 
     private static func routing() {
         accessTrial()
+        line("")
+        line("Raccourci déjà pris")
+        let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }
+        check("⌃ Espace gardé par macOS se voit, un autre raccourci ou un réglage coupé non",
+              HotKey.keptByMacOS(49, UInt32(controlKey), among: held(true)) && !HotKey.keptByMacOS(49, UInt32(controlKey), among: held(false))
+              && !HotKey.keptByMacOS(49, UInt32(optionKey), among: held(true)), "")
+        let shown = DispatchQueue.main.sync { () -> [Bool] in
+            defer { Activity.shared.shortcutTaken = false }
+            return [false, true].map { Activity.shared.shortcutTaken = $0; return Activity.shared.snapshot()["shortcut"] is NSNull }
+        }
+        check("La page est prévenue d'un raccourci pris, et seulement alors", shown == [false, true], "\(shown)")
         line("")
         line("Attendre l'utilisateur")
         for (what, needs, input, typing, expected) in [

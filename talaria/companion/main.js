@@ -44,7 +44,6 @@ let overlay = null
 let session = null
 let link = null
 let escapeOn = false
-let shortcut = ''
 
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
@@ -223,12 +222,14 @@ function start () {
   }, { log })
   link.start(() => session.snapshot())
 
-  shortcut = SELFTEST ? '' : config().hotkey || 'Control+Space'
+  const shortcut = SELFTEST ? '' : config().hotkey || 'Control+Space'
+  session.shortcut = shortcut
   if (shortcut && !globalShortcut.register(shortcut, () => session.toggle())) {
     log(`RACCOURCI ${shortcut} indisponible (déjà pris)`)
-    shortcut = ''
+    session.shortcut = null
+    link.publish()  // the page says so
   }
-  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${shortcut || 'aucun'}`)
+  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${session.shortcut || 'aucun'}`)
   if (SELFTEST) selftest(SELFTEST).then(code => app.exit(code), e => { log('AUTO-TEST ' + e.stack); app.exit(2) })
   else if (!background) setTimeout(() => session.toggle(), 600)
 }

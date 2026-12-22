@@ -33,6 +33,18 @@ final class HotKey {
         if status != noErr { return nil }
     }
 
+    /// A shortcut of macOS itself (⌃ Space changes the keyboard layout when there are several): registering it
+    /// succeeds all the same, but the key goes to macOS.
+    static func keptByMacOS(_ keyCode: UInt32, _ modifiers: UInt32, among keys: [[String: Any]]? = nil) -> Bool {
+        var list: Unmanaged<CFArray>?
+        let all = keys ?? (CopySymbolicHotKeys(&list) == noErr ? list?.takeRetainedValue() as? [[String: Any]] : nil) ?? []
+        return all.contains { key in
+            let number = { (name: String) in (key[name] as? NSNumber)?.uint32Value }
+            return number(kHISymbolicHotKeyCode) == keyCode && number(kHISymbolicHotKeyModifiers) == modifiers
+                && number(kHISymbolicHotKeyEnabled) == 1
+        }
+    }
+
     deinit {
         if let reference { UnregisterEventHotKey(reference) }
     }

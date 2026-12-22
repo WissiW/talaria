@@ -27,6 +27,7 @@ class Session {
     this.clock = clock
     this.later = later
     this.version = version
+    this.shortcut = ''       // what calls Talaria; null when another program holds it (main.js)
     this.folds = folds       // the capsule folds into the sphere; not on Linux, where its hover cannot be relied on
     this.phase = 'idle'      // idle | connecting | live
     this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
@@ -719,7 +720,7 @@ class Session {
     return {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
-      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
+      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,

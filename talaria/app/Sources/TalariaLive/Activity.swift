@@ -29,6 +29,7 @@ final class Activity: ObservableObject {
     @Published var thinking = ""
     @Published var micOn = true
     @Published var guided = false
+    @Published var shortcutTaken = false  // ⌃ Space cannot call Talaria: another program, or macOS, holds it
     @Published var paused = false
     @Published var failed = false
     /// An error said during the session (the brain refused, Hermes quota): shown until the next request.
@@ -422,6 +423,7 @@ final class Activity: ObservableObject {
             "brain": brain, "choosing": choosing, "choice_error": choiceError,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
         ]
+        if shortcutTaken { out["shortcut"] = NSNull() }
         if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }
         if let countdown { out["countdown"] = ["text": countdown.text, "left": countdown.left, "total": countdown.total] as [String: Any] }
         return out

@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.onPhaseChange = { [weak self] phase in
             self?.statusItem?.button?.image = Wing.image(active: phase != .idle)
             self?.rebuildMenu()
+            self?.checkShortcut()
             // Without it nothing on screen can be done: said when a session opens, not found out later.
             if phase == .connecting && !AXIsProcessTrusted() { AccessGuide.shared.help(invite: true) }
         }
@@ -37,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Activity.shared.guided = data.guided
         rebuildMenu()
+        checkShortcut()
         Permissions.askAll()
         // Since 27.3 macOS no longer asks for the first of them by itself.
         if #available(macOS 27.3, *) { AccessGuide.shared.help(invite: !AXIsProcessTrusted()) } else { AccessGuide.shared.help(invite: false) }
@@ -91,6 +93,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: return ["ok": false, "error": "unknown_command"]
         }
         return ["ok": true, "state": Activity.shared.snapshot()]
+    }
+
+    /// ⌃ Space that cannot answer: the page says so instead of offering it.
+    private func checkShortcut() {
+        let data = Settings.shared.data
+        Activity.shared.shortcutTaken = hotKey == nil || HotKey.keptByMacOS(data.hotKeyCode, data.hotKeyModifiers)
     }
 
     private func rebuildMenu() {

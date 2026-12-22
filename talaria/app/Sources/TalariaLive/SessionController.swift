@@ -2691,7 +2691,7 @@ final class SessionController {
     var testAskSeconds = 60
 
     private static func moved() -> [String: Any] {
-        ["ok": false, "ended": L("L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?"),
+        ["ok": false, "ended": L("Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?"),
          "error": "Not done: the screen changed before the user's yes. Do not retry it."]
     }
 

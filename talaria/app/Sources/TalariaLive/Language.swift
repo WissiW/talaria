@@ -341,8 +341,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I press %@ to delete?", "¿Pulso %@ para borrar?", "Soll ich zum Löschen %@ drücken?"),
     "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?":
         ("You didn't answer, so I left it alone. Do you still want it?", "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?", "Du hast nicht geantwortet, also habe ich nichts gemacht. Willst du es noch?"),
-    "L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?":
-        ("The screen changed in the meantime, so I did nothing. Shall I try again?", "La pantalla ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?", "Der Bildschirm hat sich inzwischen geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"),
+    "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?":
+        ("Something changed in the meantime, so I did nothing. Shall I try again?", "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?", "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"),
     "Regarde l'écran : je le fais ?":
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
 ]

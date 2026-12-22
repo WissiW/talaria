@@ -52,6 +52,6 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
     table = rows()
     for key, french in (("ask_delete", "Je supprime « %@ » ?"), ("ask_pay", "Je paie « %@ » ?"), ("ask_pay_any", "Je lance le paiement ?"), ("ask_click", "Je clique sur « %@ » ?"),
                         ("ask_keys", "J'appuie sur %@ pour supprimer ?"), ("no_yes", "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
-                        ("moved", "L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
+                        ("moved", "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in brain.SPOKEN[key].items()}
         assert (said["fr"], said["en"], said["es"], said["de"]) == (french, *table[french]), key

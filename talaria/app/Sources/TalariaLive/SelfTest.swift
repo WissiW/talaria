@@ -2575,7 +2575,7 @@ enum SelfTest {
         }
         guard live() else { check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))"); return }
         let refused = L("Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?")
-        let changed = L("L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?")
+        let changed = L("Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?")
         let look = L("Regarde l'écran : je le fais ?")
         let pay = "Cherche la commande à payer", bin = "Cherche le rapport à supprimer"
         var turn = 0, count = 0, from = 0

@@ -9,6 +9,7 @@ const path = require('path')
 const { Session } = require('./lib/session')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
+const { unseen } = require('./lib/unseen')
 const { useLanguage } = require('./lib/words')
 
 const VERSION = require('./package.json').version
@@ -61,7 +62,7 @@ function makeWindows () {
       backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
   })
   capsule.setAlwaysOnTop(true, 'screen-saver')
-  capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it)
+  capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it: see `look`)
   capsule.setIgnoreMouseEvents(true, { forward: true })
   capsule.loadFile(path.join(__dirname, 'capsule.html'))
 
@@ -97,6 +98,12 @@ async function snap () {
   const source = sources.find(s => String(s.display_id) === String(display.id)) || sources[0]
   if (!source || source.thumbnail.isEmpty()) return {}
   return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor }
+}
+
+/** The screen for the brain, without the plan the capsule shows. */
+function look () {
+  const plan = process.platform === 'linux' && session && session.snapshot().plan
+  return plan && plan.length ? unseen(script => capsule.webContents.executeJavaScript(script), snap) : snap()
 }
 
 function setEscape (on) {
@@ -139,7 +146,7 @@ function start () {
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
     escape: setEscape,
-    snap
+    snap: look
   }
   const tools = {
     choose: args => run(hermes, ['talaria', 'choose', ...args]),
@@ -274,7 +281,7 @@ async function selftest (folder) {
   check('capsule shows the answer', /^Vu /.test(shown), shown)
   const ink = await overlay.webContents.executeJavaScript('document.querySelectorAll(".mark").length')
   check('overlay drawing', ink > 0, String(ink))
-  const shot = await snap()
+  const shot = await look()
   check('screenshot', Boolean(shot.image), shot.image ? `${shot.width}x${shot.height}` : 'none (no screen access here)')
   report.ok = Object.entries(report.checks).every(([name, c]) => c.ok || name === 'screenshot')
   fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1))

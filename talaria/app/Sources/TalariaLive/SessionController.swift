@@ -67,6 +67,7 @@ final class SessionController {
     private let actuator = Actuator()
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
+    private var wrote = (app: "", text: "", field: "")   // the last words typed and not sent yet, and where: what a send sends
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
@@ -1580,7 +1581,8 @@ final class SessionController {
         case "fatal":
             if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
         case "plan":  // the stages of the request, before the actions they cover
-            guard isActive(id), let items = message["items"] as? [String], items.count >= 3 else { return }
+            guard isActive(id), let items = message["items"] as? [String], items.isEmpty || items.count >= 3 else { return }
+            if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
             let why = message["why"] as? String ?? ""
             Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
             // Looked at again on the main thread: a stop may have come first.
@@ -2073,11 +2075,16 @@ final class SessionController {
         func withMouse() -> [String: Any] { perform(name, args.merging(["_mouse": true]) { $1 }, generation: started) }
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
+        let field = target.map { $0.label == "(champ)" ? "" : $0.label } ?? ""   // where words are typed, by its name
         switch safety.check(tool: name, args: args, at: point) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
-        case .confirm(let what):
+        case .confirm(let said):
+            let app = Inspector.frontApp()?.localizedName ?? "", sending = safety.sends(name, args, label: target?.label ?? label)
+            let typed: (app: String, text: String, field: String) = name == "type_text" ? (app, (args["text"] as? String) ?? "", field) : wrote.app == app ? wrote : ("", "", "")
+            let what = !sending ? said : SafetyGuard.leaving(typed.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
+                                                             app: app, field: typed.field, addressed: elements.addressed()) ?? said
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
@@ -2088,6 +2095,7 @@ final class SessionController {
             } else if !countdown(what, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             }
+            if sending, name != "type_text" { wrote = ("", "", "") }
         case .allow:
             break
         }
@@ -2147,6 +2155,8 @@ final class SessionController {
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
+            wrote = (args["submit"] as? Bool) == true ? ("", "", "")
+                : (Inspector.frontApp()?.localizedName ?? "", text, field)
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.
@@ -2177,6 +2187,7 @@ final class SessionController {
             return ["ok": true, "landed": landed]
         case "press_keys":
             settleIfJustOpened()
+            if ["return", "enter"].contains((args["keys"] as? String)?.lowercased()) { wrote = ("", "", "") }
             if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":

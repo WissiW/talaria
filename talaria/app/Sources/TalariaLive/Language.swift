@@ -272,6 +272,12 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
     "J'affiche un message":
         ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
+    "J'envoie à %@":
+        ("I'm sending to %@", "Envío a %@", "Ich sende an %@"),
+    "J'envoie à %@ : « %@ »":
+        ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
+    "J'envoie dans « %@ » : « %@ »":
+        ("I'm sending in “%@”: “%@”", "Envío en «%@»: «%@»", "Ich sende in „%@“: „%@“"),
     "J'envoie : « %@ »":
         ("I'm sending: “%@”", "Envío: «%@»", "Ich sende: „%@“"),
     "Je supprime : « %@ »":

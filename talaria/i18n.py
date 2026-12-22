@@ -22,5 +22,14 @@ def lang() -> str:
     return "en"
 
 
+def short(text: str, limit: int) -> str:
+    """On one line, and at most that long: cut after a whole word, with « … »."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    return (head if text[limit - 1] == " " else head.rsplit(" ", 1)[0]).rstrip() + "…"
+
+
 def tr(fr: str, en: str, es: str = "", de: str = "") -> str:
     return {"fr": fr, "es": es or en, "de": de or en}.get(lang(), en)

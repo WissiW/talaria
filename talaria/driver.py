@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import Policy
+from .i18n import short, tr
+from .safety import Policy, canon_keys
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 MAX_CONTROLS = 120
@@ -34,6 +35,12 @@ COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publicat
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 INTENTS = {"send", "delete", "pay", "publish"}
+SENDS = ("envoyer", "send", "enviar", "senden")   # the first word of a button that sends
+SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d"}   # a send in the apps below; elsewhere a page break, a new line
+MESSAGING = {"outlook", "olk", "thunderbird", "mail", "geary", "evolution", "slack", "teams", "whatsapp", "telegram", "signal", "discord"}
+WEBMAIL = {"gmail", "outlook"}   # in the title of a browser's window
+ADDRESSED = {"a", "to", "para", "an", "destinataire", "destinataires", "recipient", "recipients", "destinatario", "destinatarios",
+             "empfanger"}   # the first word of a mail's field for who gets it, folded
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -95,6 +102,7 @@ class Control:
 @dataclass
 class Screen:
     app: str = ""
+    title: str = ""         # the window's
     width: int = 0          # screenshot size
     height: int = 0
     scale: float = 1.0      # screenshot position x scale = element coordinate
@@ -188,7 +196,7 @@ def parse_capture(result: Any) -> Screen:
         except ValueError:
             payload = None
         if isinstance(payload, dict) and isinstance(payload.get("elements"), list):
-            screen.app = str(payload.get("app") or "")
+            screen.app, screen.title = str(payload.get("app") or ""), str(payload.get("window_title") or "")
             screen.width, screen.height = int(payload.get("width") or 0), int(payload.get("height") or 0)
             if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
                 screen.scale = float(payload["bounds_scale"])
@@ -203,7 +211,7 @@ def parse_capture(result: Any) -> Screen:
     for line in text.splitlines():
         if (header := _HEADER_RE.match(line)) is not None:
             screen.width, screen.height = int(header.group("w")), int(header.group("h"))
-            screen.app = (header.group("app") or "").strip()
+            screen.app, screen.title = (header.group("app") or "").strip(), (header.group("win") or "''")[1:-1]
             continue
         if (element := _ELEMENT_RE.match(line)) is not None:
             try:
@@ -439,6 +447,8 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self.wrote = ("", "", "")    # the app, words and field of what was typed last and not sent yet: what a send sends
+        self.sending = False         # the step under way sends them
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
 
@@ -638,10 +648,35 @@ class Driver:
                 if cancelled():
                     raise Stopped()
                 self.sleep(0.1)
+        if self.sending:
+            self.wrote = ("", "", "")
         return None
+
+    def _leaving(self, args: dict[str, Any], what: str, text: str = "") -> str:
+        """The countdown's words. For a send: what leaves and to whom. The words typed last in this app; the person the
+        model names, only when the place they go to says so: the same name in a list beside it proves nothing."""
+        named = fold(what).split()
+        if args.get("intent") != "send" and (args.get("intent") in INTENTS or not named or named[0] not in SENDS):
+            return what
+        self.sending = not text or bool(args.get("submit"))
+        app, title = re.sub(r"(?i)\.exe$", "", self.screen.app), self.screen.title
+        title = "" if fold(title) == fold(app) else re.sub(rf"(?i)\s*[-–—|]\s*[\w ]*{re.escape(app)}$", "", title) if app else title
+        aimed = self._target(args, wait=False)[0] if text else None
+        text, field = (text, aimed.label if aimed else "") if text else self.wrote[1:] if self.wrote[0] == self.screen.app else ("", "")
+        places = [title, field, *(c.label for c in self.screen.controls.values()
+                                  if kind(c.role) == "champ" and fold(c.label).split(" ")[0] in ADDRESSED)]
+        to = " ".join(str(args.get("to") or "").split())
+        if not fold(to) or not any(f" {fold(to)} " in f" {fold(place)} " for place in places):
+            to = ""
+        where = short(title or field, 24) if text and not to else ""   # short: the message must fit after it
+        said = tr("« {} »", "“{}”", "«{}»", "„{}“")
+        words = tr("J'envoie", "I'm sending", "Envío", "Ich sende") + (tr(" à ", " to ", " a ", " an ") + to if to else "")
+        words += tr(" dans ", " in ", " en ", " in ") + said.format(where) if where else ""
+        return words + tr(" : ", ": ", ": ", ": ") + said.format(short(text or title, 60)) if text or title else words if to else what
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
+        self.sending = False
         intent = str(args.get("intent") or "none")
         if name == "click":
             control, point = self._target(args)
@@ -652,7 +687,7 @@ class Driver:
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
             if (held := _held(args.get("modifiers"))):
                 cu["modifiers"] = held
-            if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
+            if (refused := self._guard(cu, intent, self._leaving(args, control.label if control else str(args.get("label") or "")), cancelled)):
                 return refused
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
@@ -663,10 +698,12 @@ class Driver:
         if name == "type_text":
             text = str(args.get("text") or "")
             cu = {"action": "type", "text": text}
-            if (refused := self._guard(cu, intent, text[:40], cancelled)):
+            if (refused := self._guard(cu, intent, self._leaving(args, short(text, 40), text) if intent in INTENTS else text[:40], cancelled)):
                 return refused
+            field = ""
             if args.get("element") is not None or args.get("label") or args.get("x") is not None:
                 control, point = self._target(args)
+                field = control.label if control else ""
                 if control is None and point is None:  # never typed (nor sent) into whatever has the keyboard
                     return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
@@ -678,6 +715,7 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
+            self.wrote = ("", "", "") if args.get("submit") else (self.screen.app, text, field)
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
                 out = self.call({"action": "key", "keys": "ctrl+v"})
@@ -685,16 +723,21 @@ class Driver:
                 out = self.call(cu)
             if args.get("submit") and _ok(out):
                 enter = {"action": "key", "keys": "return"}
-                if (refused := self._guard(enter, intent if intent in INTENTS else "none", "Entrée", cancelled)):
+                # Declared, it was counted down before a word was typed: once is enough.
+                if intent not in INTENTS and (refused := self._guard(enter, "none", "Entrée", cancelled)):
                     return refused
                 out = self.call(enter)
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "press_keys":
             asked = str(args.get("keys") or "")
             cu = {"action": "key", "keys": keys_for(asked, self.platform)}
-            # Judged as asked (the brain speaks Mac shortcuts) and as sent (Ctrl on Windows and Linux).
-            if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
-                    or self._guard(cu, "none", cu["keys"], cancelled)):
+            self.sending = canon_keys(asked) == "return"
+            if intent not in INTENTS and canon_keys(asked) in SEND_KEYS \
+                    and (MESSAGING & set(fold(self.screen.app).split()) or WEBMAIL & set(fold(self.screen.title).split())):
+                args = {**args, "intent": "send"}
+            # Judged as asked (the brain speaks Mac shortcuts) and as sent (Ctrl on Windows and Linux), counted down once.
+            judged = next((k for k in (asked, cu["keys"]) if self.policy.check_computer_use({"action": "key", "keys": k})), asked)
+            if (refused := self._guard({"action": "key", "keys": judged}, intent, self._leaving(args, cu["keys"]), cancelled)):
                 return refused
             out = self.call(cu)
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}

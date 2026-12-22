@@ -34,10 +34,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 from . import live, live_rtc
-from .i18n import tr
+from .i18n import short, tr
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -47,6 +47,7 @@ MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, 
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 REQUEST_RULES = "\n\nFor this request:"  # what follows in the system prompt changes per request: kept out of the cache
 MAX_TOKENS = 2500  # room for a long text to type (a letter, a table); a plan of actions stays far below
+DEEDS, DEED_CHARS = 8, 80   # what a request stopped half-way leaves in the history: its latest gestures, cut short
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
 # Hermes's own reasoning-effort words (its model picker sets them); "" leaves the model's default.
@@ -62,7 +63,8 @@ the language of the request itself, even when the screen, the memory or the sett
 
 Each request comes with a screenshot and, when the Mac can read it, a numbered list of the controls of the window \
 in front (number, kind, name, = what it holds if it differs, position 0-1000). After your actions you get their results, a fresh screenshot and a \
-fresh list (numbers change with each list).
+fresh list (numbers change with each list). The earlier picture is gone then: what you read in it for a later step (a \
+price, an hour), note it in `say` with look=true, which is never said.
 
 Be fast like a colleague who knows the Mac:
 - Target listed controls by `element` number AND their `label`, always both: the Mac checks one against the other.
@@ -77,18 +79,20 @@ Look again only when the next step depends on what appears (a search result, a l
 Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
 - To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say once \
 they succeed. Always write it, even unsure: the Mac checks that each step landed, and a switch or a choice that did \
-not change sends you the screen instead. Set `look` only when the answer must be read on the screen and no `read` \
-step can give it (a list to choose from, a page to describe). If every step succeeds the sentence is said at once \
+not change sends you the screen instead. It ends the request: set `look` when something asked remains to do after \
+these steps, or when the answer must be read on the screen and no `read` step can give it (a list to choose from, a \
+page to describe). If every step succeeds the sentence is said at once \
 and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
 that one step and `say` too.
 - A request that takes 3 stages or more (« trouve le prix du billet et note-le dans mes dépenses »): give `act` a `plan`, \
 the user reads it while you work. 3 to 6 stages in the language of the request, each an infinitive of 40 characters at \
-most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act. \
+most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act, but no stage for a mere answer. \
 Put on each step the `part` it serves: act plan=["Ouvrir Mail", "Trouver le billet", "Noter le prix"], \
-steps=[{"part": 1, "tool": "open_app", ...}, {"part": 2, "tool": "type_text", ...}]. Send the plan again with every act of the same request, the stages already done \
-kept as they were written. `why` only when a choice is not obvious. For less, plan=[]: « ouvre X », one search, \
+steps=[{"part": 1, "tool": "open_app", ...}, {"part": 2, "tool": "type_text", ...}]. In the next acts plan=[] keeps it, with \
+its numbers; write it again, whole, only to change it. Until it is done every screen action goes through act with its \
+`part`, even a single one. `why` only when a choice is not obvious. For less, plan=[]: « ouvre X », one search, \
 one calculation.
 - A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
@@ -175,6 +179,15 @@ def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
 
 
 CONTROLS_MARK = "[Contrôles de la fenêtre"
+EARLIER_SCREENS, EARLIER_CHARS = 3, 3000   # the screens before the latest whose texts are kept, and how much of each
+_LISTED = re.compile(r"\d+ (\S+) «(.*?)»(?: = «(.*)»)?(?: -?\d+,-?\d+)?$")
+
+
+def _texts(listing: str) -> list[str]:
+    """What a list of controls gives to read: the texts, rows, links and fields, not the buttons and menus."""
+    found = [m.groups() for line in listing.splitlines()[1:] if (m := _LISTED.match(line))]
+    return [held if name == "(champ)" else f"{name} = {held}" if held else name for kind, name, held in found
+            if kind not in ("bouton", "menu", "image", "onglet", "case") and (held or name != "(champ)")]
 
 
 def _wire(call: Any, index: int = 0) -> dict[str, Any]:
@@ -229,48 +242,106 @@ def choices_of(finish: Optional[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 MAX_PLAN = 6
+URGED = 2   # after that many reminders with nothing further done, the model is believed
+AFTER = "Écran après ces actions."   # opens the message that brings the screen back, when it can be shown
+
+
+def _stages(raw: Any) -> list[str]:
+    """The stages an act's `plan` names, cleaned. One named twice (back to the same app) stays twice: the model numbers
+    them as it wrote them."""
+    texts = [short(item, 60) for item in (raw if isinstance(raw, list) else []) if isinstance(item, str)]
+    return [text for text in texts if text][:MAX_PLAN]
 
 
 def plan_of(raw: Any) -> list[str]:
-    """The steps of the plan shown to the user, cleaned: 3 to MAX_PLAN short sentences; none when fewer are usable."""
-    out: list[str] = []
-    for item in raw if isinstance(raw, list) else []:
-        text = " ".join(item.split())[:60] if isinstance(item, str) else ""
-        if text and all(text.casefold() != seen.casefold() for seen in out):
-            out.append(text)
-    return out[:MAX_PLAN] if len(out) >= 3 else []
+    """The steps of the plan shown to the user: 3 to MAX_PLAN short sentences; none when fewer are usable."""
+    out = _stages(raw)
+    return out if len(set(_keys(out))) >= 3 else []
 
 
-def _plan_message(args: Any) -> Optional[dict[str, Any]]:
-    """What the app is told of an act's plan, or None when it has none worth showing."""
-    args = args if isinstance(args, dict) else {}
-    items = plan_of(args.get("plan"))
-    why = " ".join(args["why"].split())[:90] if isinstance(args.get("why"), str) else ""
-    return {"items": items, **({"why": why} if why else {})} if items else None
+def _keys(texts: list[str]) -> list[str]:
+    return [text.casefold() for text in texts]
+
+
+class Shown(NamedTuple):
+    """The plan the user sees for the request under way, kept from one turn to the next."""
+    items: list[str] = []
+    lead: int = 0   # stages before the model's number 1: done, and left out of the plan it last wrote
+    last: int = 0   # the stage of the latest action, from 1; 0 before the first
+    far: int = 0    # the furthest stage acted on: those after it are still to do
+    sure: int = 0   # the same, counting only what worked
+
+
+def _replanned(raw: Any, shown: Shown) -> Shown:
+    """The plan once an act brings `raw`. Nothing: unchanged. Fewer than 3 stages: no plan for a request that has none
+    yet; later on, what is left of it, after the stages already done."""
+    items, old = _stages(raw), _keys(shown.items)
+    if not items:
+        return shown
+    lead: list[str] = []
+    if not plan_of(raw):
+        lead = shown.items[:-len(items)] if old[-len(items):] == _keys(items) else \
+            [text for text in shown.items[:shown.far] if text.casefold() not in _keys(items)]
+        if len(lead) + len(items) < 3:
+            return shown
+    items = lead + items
+    now = _keys(items)
+
+    def place(stage: int) -> int:
+        """Where that stage stands now: by its words, or in the same place when it was only reworded (as Plan.update)."""
+        if not stage or now == old:
+            return stage
+        if old[stage - 1] in now:
+            return now.index(old[stage - 1]) + 1
+        return stage if len(now) >= len(old) and now[stage - 1] not in old else 0
+    return Shown(items, len(lead), place(shown.last), place(shown.far), place(shown.sure))
+
+
+def _why(args: dict[str, Any]) -> dict[str, str]:
+    """The reason an act gives for a choice, for the app."""
+    why = short(args["why"], 90) if isinstance(args.get("why"), str) else ""
+    return {"why": why} if why else {}
 
 
 _BEFORE_STEPS = re.compile(r'\s*(\{.*?),\s*"steps"\s*:', re.S)
 
 
 def _written_plan(raw: str) -> Optional[dict[str, Any]]:
-    """The plan of an `act` call still being written, once what comes before its steps is complete."""
+    """What an `act` call still being written says before its steps (its plan), once that is complete."""
     head = _BEFORE_STEPS.match(raw)
     try:
-        return _plan_message(json.loads(head.group(1) + "}", strict=False)) if head else None
+        return json.loads(head.group(1) + "}", strict=False) if head else None
     except ValueError:
         return None
 
 
-def _parts(steps: Any, plan: int) -> list[int]:
-    """The step of the plan (from 1) each action serves; an action that names none goes with the one before."""
+def _part(step: dict[str, Any]) -> int:
+    """The stage a step says it serves, as the model numbers them; 0 when it names none."""
+    args = step.get("args") if isinstance(step.get("args"), dict) else {}
+    named = str(step.get("part", args.get("part"))).strip()   # some models write "2" or 2.0
+    return int(float(named)) if re.fullmatch(r"\d{1,3}(\.0*)?", named) else 0
+
+
+def _parts(steps: Any, plan: int, last: int = 0, lead: int = 0) -> list[int]:
+    """The step of the plan (from 1) each action serves; an action that names none goes with the one before, the
+    `last` of an earlier turn included."""
     out: list[int] = []
     for step in steps if isinstance(steps, list) else []:
-        step = step if isinstance(step, dict) else {}
-        args = step.get("args") if isinstance(step.get("args"), dict) else {}
-        part = step.get("part", args.get("part"))
-        fits = isinstance(part, int) and not isinstance(part, bool) and 1 <= part <= plan
-        out.append(part if fits else out[-1] if out else 1)
+        part = lead + (_part(step) if isinstance(step, dict) else 0)
+        out.append(part if lead < part <= plan else out[-1] if out else max(last, 1))
     return out
+
+
+def _guessed(call: dict[str, Any]) -> bool:
+    """The model did not say which stage this call serves: the one it was given (with the call before) may be wrong."""
+    steps = call["_origin"]["args"].get("steps") if "_origin" in call else None
+    return bool(call.get("part")) and not (steps and _part(steps[int(call["call_id"].rpartition(".")[2])]))
+
+
+def _reached(calls: list[dict[str, Any]], stages: int) -> int:
+    """The furthest stage these calls serve. A send that names none counts for the last: better a request that ends
+    there than a model told to go on with what it has already sent."""
+    return max((stages if _guessed(c) and c["args"].get("intent") == "send" else c["part"] for c in calls if c.get("part")), default=0)
 
 
 _NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+(.+?)\s*$")
@@ -318,14 +389,14 @@ ACT = {"type": "function", "function": {
     "description": "Several screen actions in order, in ONE call (this model sends one call per reply, so this is how "
                    "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded (no further "
                    "screenshot then: the Mac checks each step landed, and a switch or a choice that did not change sends "
-                   "you the screen instead). Set `look` only when the answer is something to read on the screen that "
-                   "no `read` step can give (a list to choose from, a page to describe). Each step is {tool, args} with "
+                   "you the screen instead). Set `look` only when something asked remains to do after them, or when the "
+                   "answer is to be read on the screen and no `read` step can give it (a page to describe). Each step is {tool, args} with "
                    "the same args as that tool alone.",
     "parameters": {"type": "object", "properties": {
         "plan": {"type": "array", "items": {"type": "string"}, "description":
-                 "Written first. [] for a short request. For one that takes 3 stages or more: the whole of it as 3 to 6 "
-                 "stages the user reads while you work, sent again with every act of the request"},
-        "why": {"type": "string", "description": "Rarely: one short sentence when a choice you made is not obvious"},
+                 "Written first. [] for a short request, or to keep the plan already sent. For one that takes 3 stages or more: "
+                 "the whole of it as 3 to 6 stages the user reads while you work"},
+        "why": {"type": "string", "description": "Rarely: one short sentence, 90 characters at most, when a choice you made is not obvious"},
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "part": {"type": "integer", "description": "With a plan: the number of the stage this step serves, from 1"},
             "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
@@ -367,20 +438,20 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     return tool, args, ""
 
 
-def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]]:
+def _expand(wire: dict[str, Any], screen_tools: set[str], shown: Optional[Shown] = None) -> list[dict[str, Any]]:
     """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
-    call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read) becomes an
-    INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`, no
-    sentence either: the screen comes back."""
-    if wire["name"] != "act":
-        return [wire]
+    call as `_origin`, for the transcript, and the stage of the plan `shown` it serves. A step no tool runs (or
+    arguments that could not be read) becomes an INVALID call: the steps after it are dropped and so is the sentence,
+    which would claim them. With `look`, no sentence either: the screen comes back."""
     args = wire["args"]
+    shown = _replanned(args.get("plan"), Shown()) if shown is None else shown
+    if wire["name"] != "act":  # on its own: the stage under way
+        return [{**wire, "part": max(shown.last, 1)}] if shown.items and wire["name"] in screen_tools else [wire]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     out = []
     steps = args.get("steps") or []
-    parts = _parts(steps, len(plan_of(args.get("plan"))))
-    planned = bool(plan_of(args.get("plan")))
+    parts = _parts(steps, len(shown.items), shown.last, shown.lead)
     for i, step in enumerate(steps if isinstance(steps, list) else []):
         tool, step_args, why = _step(step, screen_tools)
         if why:
@@ -389,7 +460,7 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
             out.append({"call_id": f"{wire['call_id']}.{i}", "name": INVALID, "args": {"error": why}, "_origin": wire})
             return out
         out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": step_args,
-                    **({"part": parts[i]} if planned else {}), "_origin": wire})
+                    **({"part": parts[i]} if shown.items else {}), "_origin": wire})
     say = "" if args.get("look") is True else str(args.get("say") or "").strip()
     if say:
         out.append({"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say}, "_origin": wire})
@@ -492,6 +563,13 @@ def _aim(call: dict[str, Any]) -> str:
     args = call.get("args") if isinstance(call.get("args"), dict) else {}
     target = next((str(args[k]) for k in ("label", "name", "keys", "url", "text") if args.get(k)), "")
     return f"{call.get('name')}:{target.strip().lower()}" if target else ""
+
+
+def _deed(call: dict[str, Any]) -> str:
+    """A gesture as the next request is told of it: its tool, what it aimed at, the words typed."""
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    words = [str(args[k]) for k in ("label", "name", "keys", "url", "text", "query", "task") if args.get(k)]
+    return " ".join(" ".join([str(call.get("name")), *words]).split())[:DEED_CHARS]
 
 
 def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[str, Any]]) -> str:
@@ -661,20 +739,32 @@ class Brain:
         self.notes: list[str] = []
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
         self.cancelled: set[str] = set()            # requests the app withdrew (shared with `serve`)
+        self.shown = Shown()                        # the plan of the request under way
+        self.stale = False                          # that plan is for a request since corrected, or a reply that broke
+        self.further = False                        # the model's last reply acts on a later stage than those before it
 
     @staticmethod
-    def _strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Earlier screenshots out of the context: only the latest one matters, and each costs ~3k tokens."""
-        out = []
-        for message in messages:
-            content = message.get("content")
-            if isinstance(content, list):
-                texts = [p.get("text", "") for p in content if p.get("type") == "text"
-                         and not p.get("text", "").startswith(CONTROLS_MARK)]
-                if any(p.get("type") == "image_url" for p in content):
-                    texts.append("[capture d'écran retirée]")
-                message = {**message, "content": " ".join(t for t in texts if t)}
-            out.append(message)
+    def _strip_images(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The turn as the model gets it. Only the latest screen is whole: of those before, the picture goes (~3k
+        tokens each) and so do the numbers, which mean nothing any more; the texts no later screen repeats stay, so what
+        was read in one app is still there to be written in another."""
+        out, seen, rank = list(turn), set(), 0   # rank 0: the screen in front
+        for i in range(len(turn) - 1, -1, -1):
+            parts = turn[i]["content"] if isinstance(turn[i].get("content"), list) else []
+            lists = [p["text"] for p in parts if p.get("type") == "text" and p.get("text", "").startswith(CONTROLS_MARK)]
+            picture = any(p.get("type") == "image_url" for p in parts)
+            if not lists and not picture:
+                if any(p.get("text") == AFTER for p in parts):   # not shown (a protected app): the older ones are not in front
+                    rank = max(rank, 1)
+                continue
+            texts = [text for listing in lists for text in _texts(listing)]
+            if rank:
+                words = [p["text"] for p in parts if p.get("type") == "text" and p.get("text") and p["text"] not in lists]
+                kept = " · ".join(dict.fromkeys(t for t in texts if t not in seen))[:EARLIER_CHARS] if rank <= EARLIER_SCREENS else ""
+                out[i] = {**turn[i], "content": " ".join([*words, *(["[capture d'écran retirée]"] if picture else []),
+                                                          *([f"[Lu sur cet écran, qui n'est plus affiché : {kept}]"] if kept else [])])}
+            seen.update(texts)
+            rank += 1
         return out
 
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
@@ -685,6 +775,7 @@ class Brain:
         context = str(task.get("context") or "").strip()
         notes = "\n".join(self.notes[-4:])
         self.notes.clear()
+        self.shown, self.stale = Shown(), False
         today = time.strftime("%A %d %B %Y, %H:%M")
         lead = f"{text}\n\n[Context: {today}. {context} {notes} Answer in the language of the request above.]".strip()
         first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
@@ -696,15 +787,36 @@ class Brain:
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
+        done: list[dict[str, Any]] = []     # those that worked,
+        flight: list[dict[str, Any]] = []   # and those sent whose result is not known yet
+        app = send
+
+        def send(message: dict[str, Any]) -> None:
+            flight.extend([message["call"]] if message["type"] == "action" else message.get("calls") or [])
+            app(message)
+
+        def stopped(why: str, said: str = "") -> None:
+            """The request ends before its time: what it did stays known, so « continue » does not do it again."""
+            told = [why]
+            for title, calls in (("Déjà fait", done), ("Peut-être fait, à vérifier à l'écran", flight)):
+                if calls:
+                    told.append(f"{title} : " + " ; ".join(_deed(c) for c in calls[-DEEDS:]))
+            if self.shown.items:
+                told.append("Plan : " + ", ".join(f"« {stage} »" for stage in self.shown.items))
+            self._remember(text, f"{said} ({'. '.join(told)}.)".strip() if len(told) > 1 else f"{said} ({why})".strip())
         acted = False                 # a gesture or a Hermes tool has run for this request
         nudged = False
         asked_again = False  # a question asked in plain words, asked once more through a tool
+        urged = 0            # times in a row it was asked to go on with its plan, and got no further
+        believed = False     # it was just asked that, or refused something: what it says now, doing nothing, is its answer
         choice = "auto"
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
             if rest:
                 text = f"{text} {rest}"
-                said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
+                said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris." + \
+                    (" Si elle demande encore un plan, réécris-le en entier.]" if self.shown.items else "]")
+                self.stale = bool(self.shown.items)
                 last = turn[-1]
                 if step == 0 or len(turn) == 1:
                     first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
@@ -716,14 +828,17 @@ class Brain:
                     last["content"].insert(0, {"type": "text", "text": said_now})
                 else:  # after a Hermes tool's answer: the words come as the user's own message
                     turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
-            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
+            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn)]
+            self.further = False
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send, choice)
                 choice = "auto"  # required for that one answer only
+                if self.stale:   # it says or does something else, with no plan
+                    self._plan({}, task_id, send)
             except _Amended:
                 continue
             except _Withdrawn:
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             except Exception as exc:  # provider refused, network
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
@@ -731,7 +846,7 @@ class Brain:
                     send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message(instead="brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
                     send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
-                self._remember(text, "(erreur du modèle)")
+                stopped("erreur du modèle")
                 return
             if not wire_calls and self.more.get(task_id):
                 continue
@@ -743,6 +858,11 @@ class Brain:
             if invalid:
                 finish = None
             closing = str((finish or {}).get("args", {}).get("text") or "").strip()
+            # A sentence said with stages of the plan still to do is a promise (« Mail est ouvert. »): on with them.
+            # A question is for the user, whatever is left.
+            urged = 0 if self.further else urged
+            left = "" if choices_of(finish) or (closing or said).endswith("?") or urged >= URGED or (believed and not wire_calls) else \
+                ", ".join(f"« {text} »" for text in self.shown.items[self.shown.far:])
             if not wire_calls:
                 bare = finish is None and said.rstrip().endswith("?")  # the model ends on a question, words only
                 said = closing or said
@@ -750,18 +870,19 @@ class Brain:
                     # Nothing said: « C'est fait » would be a guess. Ask once more, then say so honestly.
                     if not nudged:
                         nudged = True
-                        nudge = {"type": "text", "text": "You said nothing. Say in one short sentence what is now done "
-                                 "on the screen for the request, or act on it, or ask one short question." if acted else
-                                 "You did nothing and said nothing. Act on the request now, or ask one short question."}
-                        if turn and turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
-                            turn[-1]["content"].append(nudge)   # one user message, never two in a row
-                        else:
-                            turn.append({"role": "user", "content": [nudge]})
+                        self._tell(turn, "You said nothing. Say in one short sentence what is now done "
+                                   "on the screen for the request, or act on it, or ask one short question." if acted else
+                                   "You did nothing and said nothing. Act on the request now, or ask one short question.")
                         continue
-                    said = spoken("unchecked") if acted else spoken("nothing")
+                    said, left = spoken("unchecked") if acted else spoken("nothing"), ""
                 choices = choices_of(finish) if closing and said == closing else []
                 if not choices:  # a model that writes the list in its sentence instead of `choices`
                     said, choices = choices_in_text(said)
+                if left and not choices:
+                    urged, believed = urged + 1, True
+                    self._tell(turn, f"You said « {said} », but nothing shows that this is done: {left}. Go on from this screen. If it "
+                                     "is done, or something blocks, say so; never send or write again what already was.")
+                    continue
                 if bare and not choices and not asked_again:
                     # A bare question, no tool called (GPT-5.4 mini asks « Laquelle j'ouvre ? » with no list, 4 times
                     # out of 9 on the bench of 2026-12-21): once more, a tool required, so `choices` can come with it.
@@ -772,6 +893,7 @@ class Brain:
                 return
             if finish is not None:
                 wire_calls.append(finish)  # kept for the transcript; answered below
+            believed = False
             originals: list[dict[str, Any]] = []
             for c in wire_calls:  # what the model actually called: an `act` once, not its steps
                 origin = c.get("_origin") or c
@@ -791,39 +913,46 @@ class Brain:
                 about = args.get("query") or args.get("url") or ""
                 send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
                 turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": content})
+                done.append(c)
             if task_id in self.cancelled:
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             if not wire_calls:  # Hermes tools or invalid steps only: nothing for the Mac to do, think on
                 turn.extend(self._replies(planned, dict(invalid), None, {}))
                 continue
             # quick: the app skips its screenshot when every step is plainly ok (typed text found back in its field,
             # a value read): the model will not look at it
-            quick = {"quick": True} if finish is not None else {}
+            left = left if finish is not None else ""
+            urged += bool(left)
+            quick = {"quick": True} if finish is not None and not left else {}
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
-                shown = next((m for c in originals if c["name"] == "act" and (m := _plan_message(c["args"]))), None)
-                if shown:
-                    send({"type": "plan", "id": task_id, **shown})
                 send({"type": "actions", "id": task_id, "calls": [_bare(c) for c in _with_baseline(wire_calls)],
                       **({"say": said} if said else {}), **quick})
             answer = receive(task_id)
             if answer is None:  # cancelled (Esc, the user spoke over it, the session ended)
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
             results.update(invalid)
+            worked = [c for c in wire_calls if isinstance(r := results.get(c["call_id"]), dict) and r.get("ok") is True]
+            done += worked
+            flight.clear()
+            self._settled(wire_calls, len(worked))
+            believed = any(isinstance(r, dict) and (r.get("refused") or r.get("blocked") or r.get("cancelled")
+                                                    and "took over" not in str(r.get("error"))) for r in results.values())
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
-                self._remember(text, "(bloqué)")
-                send({"type": "done", "id": task_id, "text": spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")})
+                said = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
+                stopped("bloqué", said)
+                send({"type": "done", "id": task_id, "text": said})
                 return
             value = _read_value(results, wire_calls)
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
                 closing = closing.replace(READ, value) if value else ""
             # Typed text is checked on screen before saying it is done; a number read after it is that check.
-            if finish is not None and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
+            if finish is not None and not left and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 choices = choices_of(finish)
                 self._remember(text, with_choices(closing, choices))
@@ -835,8 +964,13 @@ class Brain:
                                    "in edit mode, often a double click) before saying it is done")
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
+            elif left and _all_ok(results, wire_calls):
+                checked = "" if not _unchecked(results, wire_calls) else not_said["why"] + "; "
+                not_said["why"] = (f"{checked}nothing shows that this is done: {left}. Look at the screen and go on; if it is done, "
+                                   "say so; never send or write again what already was")
+                believed = any(map(_guessed, wire_calls))
             turn.extend(self._replies(planned, results, finish, not_said))
-            follow = [{"type": "text", "text": "Écran après ces actions."}]
+            follow = [{"type": "text", "text": AFTER}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
             if answer.get("elements"):
@@ -847,8 +981,17 @@ class Brain:
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
-        self._remember(text, "(trop d'étapes)")
+        stopped("trop d'étapes", spoken("too_long"))
         send({"type": "done", "id": task_id, "text": spoken("too_long")})
+
+    @staticmethod
+    def _tell(turn: list[dict[str, Any]], words: str) -> None:
+        """A word to the model beside the screen it was last shown: one user message, never two in a row."""
+        part = {"type": "text", "text": words}
+        if turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
+            turn[-1]["content"].append(part)
+        else:
+            turn.append({"role": "user", "content": [part]})
 
     @staticmethod
     def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],
@@ -869,6 +1012,33 @@ class Brain:
             out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
         return out
 
+    def _plan(self, args: dict[str, Any], task_id: str, send: Callable[[dict[str, Any]], None], late: bool = False) -> None:
+        """The plan an act brings, told to the app before the act's own actions."""
+        before, self.shown = self.shown, _replanned(args.get("plan"), self.shown)
+        if self.stale and self.shown is before:   # the request changed and nothing was planned again
+            self.shown = Shown()
+            send({"type": "plan", "id": task_id, "items": []})
+        elif self.shown.items and _stages(args.get("plan")) and (before.items or not late):
+            send({"type": "plan", "id": task_id, "items": self.shown.items, **_why(args)})
+        self.stale = False
+
+    def _acted(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Notes the stages these actions serve, once their act is whole: its steps are all numbered from before it."""
+        parts = [c["part"] for c in calls if c.get("part")]
+        if parts:
+            reached = _reached(calls, len(self.shown.items))
+            self.further = self.further or reached > self.shown.far
+            self.shown = self.shown._replace(last=parts[-1], far=max(self.shown.far, reached))
+        return calls
+
+    def _settled(self, calls: list[dict[str, Any]], worked: int) -> None:
+        """The results are in (they stop at the first that fails): a stage where an action failed, or never ran, is
+        still to do."""
+        undone = {c.get("part") for c in calls[worked:]}
+        far = max(self.shown.sure, _reached([c for c in calls[:worked] if c.get("part") not in undone], len(self.shown.items)))
+        ran = [c["part"] for c in calls[:worked + 1] if c.get("part")]
+        self.shown = self.shown._replace(last=ran[-1] if ran else self.shown.last, far=far, sure=far)
+
     def _ask(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
              choice: str = "auto") -> tuple[list[dict[str, Any]], str, bool]:
         """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
@@ -881,9 +1051,10 @@ class Brain:
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {})})
         if self.stream is not None:
+            planned = self.shown
             calls: list[dict[str, Any]] = []
             partial: dict[str, dict[str, Any]] = {}
-            plans: dict[str, dict[str, Any]] = {}  # the plan each act shows, sent once
+            heads: dict[str, dict[str, Any]] = {}  # what each act says before its steps: its plan, taken once
             said = ""
             try:
                 for kind, item in self.stream(messages, self.tools, *([choice] if choice != "auto" else [])):
@@ -893,7 +1064,7 @@ class Brain:
                         raise _Withdrawn()
                     if self.more.get(task_id):  # the sentence was not over
                         if calls:
-                            return calls, said.strip(), True
+                            return self._acted(calls), said.strip(), True
                         raise _Amended()
                     if kind == "text":
                         said += item
@@ -902,12 +1073,14 @@ class Brain:
                         steps = _finished_steps(item.function.arguments)
                         # the act as far as it is written: the transcript needs it if the reply stops here
                         origin = partial.setdefault(item.id, {"call_id": item.id, "name": "act", "args": {}})
-                        if item.id not in plans and (shown := _written_plan(item.function.arguments)):
-                            plans[item.id] = shown
-                            send({"type": "plan", "id": task_id, **shown})
-                        shown = plans.get(item.id)
-                        parts = _parts(steps, len(shown["items"])) if shown else []
-                        origin["args"] = {**({"plan": shown["items"]} if shown else {}), "steps": steps}
+                        if item.id not in heads and (head := _written_plan(item.function.arguments)) is not None:
+                            heads[item.id] = head
+                            self._plan(head, task_id, send)
+                        elif steps and self.stale:   # its steps leave with no plan written before them
+                            self._plan({}, task_id, send)
+                        shown = self.shown
+                        parts = _parts(steps, len(shown.items), shown.last, shown.lead) if shown.items else []
+                        origin["args"] = {**heads.get(item.id, {}), "steps": steps}
                         for i, step in enumerate(steps):
                             wire = _step_wire(item.id, i, step, self.screen_tools)
                             if wire is None:  # no tool runs it: nothing after it is sent either
@@ -922,10 +1095,10 @@ class Brain:
                     else:
                         early = {c["call_id"]: c for c in calls}
                         whole = _wire(item, len(calls))
-                        if whole["name"] == "act" and whole["call_id"] not in plans and (shown := _plan_message(whole["args"])):
-                            plans[whole["call_id"]] = shown
-                            send({"type": "plan", "id": task_id, **shown})
-                        for wire in _expand(whole, self.screen_tools):
+                        if whole["call_id"] not in heads:
+                            # Written after its own actions, it would show them undone: kept, not shown.
+                            self._plan(whole["args"] if whole["name"] == "act" else {}, task_id, send, late=any(c["call_id"].startswith(whole["call_id"] + ".") for c in calls))
+                        for wire in self._acted(_expand(whole, self.screen_tools, self.shown)):
                             if wire["call_id"] in early:  # already sent while it was written: now the whole act
                                 early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
                                 continue
@@ -945,10 +1118,14 @@ class Brain:
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
+                self.stale = self.stale or self.shown is not planned   # a plan the next reply knows nothing of
         reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
         timing(getattr(reply, "_talaria_usage", None))
-        calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
-                 for c in _expand(_wire(call, i), self.screen_tools)]
+        calls = []
+        for i, call in enumerate(getattr(reply, "tool_calls", None) or []):
+            wire = _wire(call, i)
+            self._plan(wire["args"] if wire["name"] == "act" else {}, task_id, send)
+            calls += self._acted(_expand(wire, self.screen_tools, self.shown))
         return calls, (getattr(reply, "content", None) or "").strip(), False
 
     def _hermes(self, call: dict[str, Any]) -> str:

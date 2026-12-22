@@ -15,6 +15,7 @@ const FORGOTTEN_MS = 120000
 const PAUSE_MS = 5000
 const FORGOTTEN_MAX_MS = 300000
 const AGENT_MS = 900000      // the longest the Hermes agent works in the background (AGENT_TIMEOUT_S in brain.py)
+const RETRY_MS = 8000        // a computer just woken finds its network again within a few seconds
 const MAX_ITEMS = 400
 // The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
 // the reading time of the Mac app (closeTurn).
@@ -360,6 +361,12 @@ class Session {
 
   onVoiceError (message) {
     if (!this.voiceTrying) return
+    if (message === 'no-route' && this.phase === 'connecting' && this.clock() - this.startedAt < RETRY_MS) {
+      const mine = this.sessionId
+      this.voice.close()
+      this.later(() => { if (this.phase === 'connecting' && this.voiceTrying && this.sessionId === mine) this.startVoice() }, 1000)
+      return
+    }
     const known = { 'no-route': L('noRoute'), 'no-mic': L('noMic') }[message]  // the voice's page knows no language
     this.voiceFailed(known || (this.engine === 'gemini' ? 'Gemini Live: ' : 'GPT-Live: ') + message)
   }

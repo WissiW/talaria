@@ -1062,7 +1062,7 @@ test('a request typed while it connects is shown, then done as soon as it can be
 })
 
 test('no microphone, no route, a call that drops: in writing too, told once', () => {
-  for (const break_ of [r => r.session.onVoiceError('no-route'), r => r.session.onVoiceError('no-mic'),
+  for (const break_ of [r => { r.tick(8000); r.session.onVoiceError('no-route') }, r => r.session.onVoiceError('no-mic'),
     r => { r.session.onVoiceReady(); r.session.onVoiceClosed(L('voiceLost')) }]) {
     const r = rig()
     r.session.start()
@@ -1077,6 +1077,38 @@ test('no microphone, no route, a call that drops: in writing too, told once', ()
     r.session.stop()
     assert.equal(r.session.mic, true)
   }
+})
+
+test('just woken, no network yet: the voice is tried again for 8 s before going on in writing', () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  const tries = []
+  r.session.voice.start = mic => tries.push(['start', mic])
+  r.session.voice.close = () => tries.push(['close'])
+  r.session.onVoiceError('no-route')
+  assert.equal(r.session.phase, 'connecting', 'not given up yet')
+  assert.deepEqual(tries, [['close']], 'the microphone of the first try is let go')
+  r.tick(1000)
+  assert.deepEqual(tries, [['close'], ['start', true]])
+  r.session.onVoiceReady()
+  assert.equal(r.session.snapshot().mode, 'listening')
+
+  const late = rig()
+  late.session.start()
+  late.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  late.tick(9000)
+  late.session.onVoiceError('no-route')
+  assert.equal(late.session.snapshot().writing, true)
+
+  const closed = rig()
+  closed.session.start()
+  closed.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  closed.session.onVoiceError('no-route')
+  closed.session.stop()
+  closed.voiceUsed.started = ''
+  closed.tick(1000)
+  assert.equal(closed.voiceUsed.started, '', 'closed meanwhile: no microphone opened')
 })
 
 const pass = (r, seconds, each = () => {}) => { for (; seconds > 0; seconds--) { each(); r.tick(1000) } }
@@ -1178,6 +1210,7 @@ test('the brain is not there either: the session ends, as before', () => {
   r.session.start()
   r.session.onBrain({ type: 'ready', model: 'm', color: '' })
   r.session.brainInfo = null  // it stopped meanwhile
+  r.tick(8000)
   r.session.onVoiceError('no-route')
   assert.equal(r.session.phase, 'idle')
 })

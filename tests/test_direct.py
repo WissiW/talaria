@@ -1,0 +1,423 @@
+"""Everyday gestures done without the model: the messages between the app and the brain, through the real serve()."""
+import json
+import queue
+import sys
+import threading
+import time
+from types import SimpleNamespace as NS
+
+import pytest
+
+from talaria import brain, gestures
+from test_sound import Device
+
+
+def call(tool, i=1, **args):
+    return NS(id=f"c{i}", function=NS(name=tool, arguments=json.dumps(args)))
+
+
+def reply(content="", *calls):
+    return NS(content=content, tool_calls=list(calls))
+
+
+class App:
+    """The app at the other end of the brain. `model`: its replies, one after the other, or a function."""
+
+    def __init__(self, device=None, model=(), driver=None):
+        self.lines, self.out, self.seen, self.tools = queue.Queue(), queue.Queue(), [], []
+        self.told, self.brains, left = [], [], iter(model if not callable(model) else ())
+
+        def complete(messages, tools, *_):
+            self.seen.append(messages)
+            self.tools.append([t["function"]["name"] for t in tools])
+            return model(messages) if callable(model) else next(left)
+
+        class Out:
+            write = staticmethod(lambda text: self.out.put(json.loads(text)))
+            flush = staticmethod(lambda: None)
+
+        class Kept(brain.Brain):
+            def __init__(kept, *a, **k):
+                super().__init__(*a, **k)
+                self.brains.append(kept)
+        real, brain.Brain = brain.Brain, Kept
+        try:
+            self.thread = threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True, kwargs=dict(
+                stdin=iter(self.lines.get, None), stdout=Out(), complete=complete, sound=device, driver=driver, drive=driver is not None))
+            self.thread.start()
+            self.ready = self.wait("ready")
+        finally:
+            brain.Brain = real
+
+    def send(self, type, **message):
+        self.lines.put(json.dumps({"type": type, **message}))
+
+    def wait(self, kind):
+        """The next message of that kind; the ones before it stay in `told`."""
+        while True:
+            message = self.out.get(timeout=5)
+            self.told.append(message)
+            if message["type"] == kind:
+                return message
+
+    def ask(self, n, text):
+        self.send("gesture", n=n, text=text)
+        return self.wait("gesture")
+
+    def do(self, n, **how):
+        self.send("gesture_do", n=n, **(how or {"free": False}))
+        return self.wait("gesture_said")
+
+    def task(self, id, text, end="done", **more):
+        self.send("task", id=id, text=text, **more)
+        return self.wait(end)
+
+    def close(self):
+        self.lines.put(None)
+        self.thread.join(5)
+        assert not self.thread.is_alive()
+
+
+@pytest.fixture
+def app(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound",))
+    opened = []
+
+    def start(*args, **how):
+        opened.append(App(*args, **how))
+        return opened[-1]
+    yield start
+    for one in opened:
+        one.close()
+
+
+def told(n, show, start, end, kind="done", say="", **more):
+    return {"type": "gesture_said", "n": n, "kind": kind, "show": show, "say": say, "from": start, "to": end, **more}
+
+
+DOWN, BIT = {"do": "sound", "by": -12}, {"do": "sound", "by": -6}
+
+
+# ── The Mac: asked as the words come, done on its order ──────────────────────
+
+def test_a_plain_gesture_is_told_at_once_and_done_when_the_app_says_so(app):
+    device = Device(50)
+    mac = app(device)
+    assert mac.ready["gestures"] == ["sound"]
+    assert mac.ask(1, "Baisse le") == {"type": "gesture", "n": 1, "gesture": None, "then": ""}
+    assert mac.ask(2, "Baisse le son") == {"type": "gesture", "n": 2, "gesture": DOWN, "then": ""}
+    assert device.orders == []
+    assert mac.do(2) == told(2, "Son : 38 %", 50, 38)
+    assert mac.do(2) == told(2, "Son : 38 %", 38, 38, "same")   # told twice, done once
+    assert device.orders == [38]
+
+
+def test_what_is_not_proven_here_is_never_offered(app, monkeypatch):
+    mac = app(Device(50))
+    for words in ("mets pause", "ouvre Notes", "chanson suivante"):
+        assert mac.ask(1, words)["gesture"] is None
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ())
+    device = Device(50)
+    other = app(device)
+    assert other.ready["gestures"] == [] and other.ask(1, "baisse le son")["gesture"] is None
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound",))
+    assert app(None).ready["gestures"] == []   # no way to the volume (Linux without wpctl)
+
+
+def test_the_words_said_just_after(app):
+    device = Device(50)
+    mac = app(device)
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    assert mac.ask(2, "s'il te plaît") == {"type": "gesture", "n": 2, "gesture": None, "then": "nothing"}
+    assert mac.ask(3, "un peu") == {"type": "gesture", "n": 3, "gesture": BIT, "then": "change"}
+    assert mac.do(3) == told(3, "Son : 44 %", 50, 44)           # from the 50 of before
+    assert mac.ask(4, "encore") == {"type": "gesture", "n": 4, "gesture": BIT, "then": "again"}
+    assert mac.do(4) == told(4, "Son : 38 %", 44, 38)           # from now
+    assert mac.ask(5, "ouvre Notes") == {"type": "gesture", "n": 5, "gesture": None, "then": ""}   # another request, as today
+    assert mac.ask(6, "coupe le son") == {"type": "gesture", "n": 6, "gesture": {"do": "sound", "act": "mute"}, "then": "new"}
+    assert mac.do(6) == told(6, "Son de l'ordinateur coupé", 38, 0)
+    assert mac.ask(7, "ce soir") == {"type": "gesture", "n": 7, "gesture": None, "then": "rest"}
+    assert mac.do(7, undo=True) == told(7, "Son : 38 %", 0, 38)
+    assert mac.ask(8, "non")["then"] == ""                      # nothing left to put back
+    assert mac.do(8, undo=True)["kind"] == "same" and device.points == 38
+
+
+def test_no_puts_it_back(app):
+    device = Device(50)
+    mac = app(device)
+    mac.ask(1, "mets le son à 20")
+    mac.do(1)
+    assert mac.ask(2, "non")["then"] == "undo"
+    assert mac.do(2, undo=True) == told(2, "Son : 50 %", 20, 50)
+    mac.ask(3, "baisse le son")
+    mac.do(3)
+    device.points = 45   # the volume keys
+    assert mac.do(3, undo=True) == told(3, "Son : 45 %", 45, 45, "same")
+
+
+def test_a_raise_that_was_cut_is_finished_when_the_voice_hands_over_that_sentence(app):
+    device = Device(5)
+    mac = app(device)
+    mac.ask(1, "mets le son à la moitié")
+    assert mac.do(1) == told(1, "Son : 30 %", 5, 30, cut=True)
+    assert mac.do(1, free=True) == told(1, "Son : 50 %", 5, 50)
+    assert mac.do(1, free=True) == told(1, "Son : 50 %", 50, 50, "same")
+    mac.ask(2, "mets le son à fond")
+    assert mac.do(2)["cut"]
+    mac.ask(3, "non, à 60")
+    assert mac.do(3)["show"] == "Son : 60 %"
+    assert mac.do(2, free=True)["kind"] == "same" and device.points == 60   # that sentence is no longer the last
+    mac.ask(4, "mets le son à fond")
+    assert mac.do(4, free=True) == told(4, "Son : 100 %", 60, 100)          # typed
+
+
+def test_what_did_not_work_is_said_and_no_later_word_speaks_of_it(app, monkeypatch):
+    monkeypatch.setattr("talaria.sound.READ_BACK", 0.05)
+    mac = app(Device(None, None))
+    mac.ask(1, "baisse le son")
+    none = mac.do(1)
+    assert none["kind"] == "cannot" and none["show"] == none["say"] == brain.spoken("sound_cannot")
+    assert mac.ask(2, "encore")["gesture"] is None
+    mac = app(Device(50, stuck=True))
+    mac.ask(1, "baisse le son")
+    stuck = mac.do(1)
+    assert stuck["kind"] == "failed" and stuck["say"] == "Le son n'a pas bougé."
+    broken = Device(50)
+    mac = app(broken)
+    mac.ask(1, "baisse le son")
+    broken.read = lambda: (_ for _ in ()).throw(OSError("gone"))
+    assert mac.do(1)["kind"] == "failed"
+
+
+class Slow(Device):
+    """It answers an order only once `open` is set."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.open, self.ordered = threading.Event(), threading.Event()
+
+    def set(self, points):
+        self.ordered.set()
+        self.open.wait(5)
+        super().set(points)
+
+
+def test_the_reader_never_waits_for_the_sound(app):
+    device = Slow(50)
+    mac = app(device)
+    mac.ask(1, "baisse le son")
+    mac.send("gesture_do", n=1, free=False)
+    assert device.ordered.wait(2)
+    assert mac.ask(2, "un peu") == {"type": "gesture", "n": 2, "gesture": BIT, "then": "change"}   # it already speaks of the first
+    mac.send("gesture_do", n=2, free=False)
+    assert not any(m["type"] == "gesture_said" for m in mac.told)
+    device.open.set()
+    assert mac.wait("gesture_said") == told(1, "Son : 38 %", 50, 38)
+    assert mac.wait("gesture_said") == told(2, "Son : 44 %", 50, 44)
+
+
+def test_a_gesture_leaves_a_running_task_alone_and_is_in_the_history_after_it(app):
+    thinking, go_on = threading.Event(), threading.Event()
+
+    def model(messages):
+        if len(mac.seen) == 1:
+            thinking.set()
+            go_on.wait(5)
+            return reply("Le mail est prêt.")
+        return reply("D'accord.")
+    mac = app(Device(50), model)
+    mac.send("task", id="t1", text="Prépare le mail")
+    assert thinking.wait(2)
+    mac.ask(1, "baisse le son")
+    assert mac.do(1)["kind"] == "done"
+    go_on.set()
+    assert mac.wait("done") == {"type": "done", "id": "t1", "text": "Le mail est prêt."}
+    mac.task("t2", "et maintenant ?")
+    assert [m["content"] for m in mac.seen[1][1:5]] == ["Prépare le mail", "Le mail est prêt.", "baisse le son", "Son : 38 %"]
+
+
+def test_a_question_that_waits_keeps_waiting(app):
+    mac = app(Device(50), [reply("Je l'envoie ?"), reply("Je l'envoie ?"), reply("Envoyé.")])   # the first one is asked again, a tool required
+    assert mac.task("t1", "Écris à Paul et envoie")["text"] == "Je l'envoie ?"
+    talaria = mac.brains[0]
+    before = talaria.last, talaria.said
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    mac.send("remember", gesture=True, text="x", outcome="y")
+    mac.task("t2", "oui")
+    assert before[0] == ("Écris à Paul et envoie", "Je l'envoie ?") and "Écris à Paul et envoie\noui" == talaria.said
+    assert "baisse le son" in [m["content"] for m in mac.seen[-1]]
+
+
+def test_what_the_mac_opens_itself_is_remembered_the_same_way(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    assert mac.ask(1, "ouvre les réglages")["gesture"] == {"do": "open", "settings": ""}
+    mac.send("gesture_done", n=1, kind="done")
+    assert mac.ask(2, "du son") == {"type": "gesture", "n": 2, "gesture": {"do": "open", "settings": "sound"}, "then": "new"}
+    assert mac.do(2, undo=True)["kind"] == "same"   # nothing of the sound to put back
+    mac.task("t1", "et maintenant ?")
+    assert "ouvre les réglages" in [m["content"] for m in mac.seen[0]]
+
+
+# ── An app from before, and the model's own tool ─────────────────────────────
+
+def test_an_app_that_never_asks_sees_no_change(app, monkeypatch):
+    def session():
+        mac = app(Device(50), [reply("", call("open_app", name="Notes")), reply("Notes est ouvert."), reply("Salut !")])
+        mac.send("task", id="t1", text="baisse le son")
+        mac.wait("actions")
+        mac.send("results", id="t1", results=[{"call_id": "c1", "result": {"ok": True}}])
+        mac.wait("done")
+        mac.send("remember", text="ouvre Mail", outcome="Mail est ouvert.")
+        mac.task("t2", "salut")
+        return [m for m in mac.told if m["type"] not in ("ready", "timing")], mac.tools, mac.seen
+    new = session()
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ())
+    assert new == session()
+    assert not any("set_sound" in tools for tools in new[1]) and "set_sound" not in new[2][0][0]["content"]
+
+
+def model_sets(app, args, *more, device=None, task="t1", text="c'est vraiment trop fort chez moi", asks=True, **about):
+    """The model answers with `set_sound`; what follows is its next replies."""
+    mac = app(device or Device(50), [reply("", call("set_sound", **args)), *more])
+    if asks:
+        mac.ask(1, text)
+    return mac, mac.task(task, text, **about)
+
+
+def test_set_sound_alone_ends_the_request_without_a_word(app):
+    mac, end = model_sets(app, {"by": -12})
+    assert end == {"type": "done", "id": "t1", "text": "Son : 38 %", "quiet": True}
+    assert "set_sound" in mac.tools[0] and "Never drag a volume slider" in mac.seen[0][0]["content"] and len(mac.seen) == 1
+    assert mac.brains[0].last == ("", "")   # a question that waited still waits
+    assert model_sets(app, {"mute": True})[1]["text"] == "Son de l'ordinateur coupé"
+    assert model_sets(app, {"to": 20, "by": 0, "mute": False, "more": False})[1]["text"] == "Son : 20 %"   # every field filled in
+    assert model_sets(app, {"to": 0, "by": -12, "mute": False})[1]["text"] == "Son : 38 %"
+    assert model_sets(app, {"mute": False}, device=Device(40, muted=True))[1]["text"] == "Son : 40 %"
+
+
+def test_set_sound_with_more_to_do_goes_on(app):
+    mac, end = model_sets(app, {"by": -12, "more": True}, reply("Il est midi."))
+    assert end == {"type": "done", "id": "t1", "text": "Il est midi."}
+    assert json.loads(mac.seen[1][-1]["content"]) == {"ok": True, "sound": "Son : 38 %"}
+    mac = app(Device(50), [reply("", call("set_sound", by=-12, more=True), call("finish", 2, text="Il est midi."))])
+    mac.ask(1, "x")
+    assert mac.task("t1", "moins de bruit, et quelle heure est-il ?") == {"type": "done", "id": "t1", "text": "Il est midi."}
+
+
+def test_set_sound_that_did_not_work_is_said_and_not_tried_again(app):
+    mac, end = model_sets(app, {"to": 20}, device=Device(None, None))
+    assert end == {"type": "done", "id": "t1", "text": brain.spoken("sound_cannot")} and len(mac.seen) == 1
+    mac, end = model_sets(app, {"volume": 20}, reply("À combien ?", call("finish", 2, text="À combien ?")))   # nothing it can do
+    assert end["text"] == "À combien ?" and json.loads(mac.seen[1][-1]["content"])["ok"] is False
+
+
+def test_a_closing_sentence_beside_a_set_sound_that_made_no_sense_is_answered_too(app):
+    mac = app(Device(50), [reply("", call("set_sound"), call("finish", 2, text="C'est moins fort.")), reply("À combien ?", call("finish", 3, text="À combien ?"))])
+    mac.ask(1, "x")
+    assert mac.task("t1", "le son, là")["text"] == "À combien ?"   # and never the sentence of a thing not done
+    assert [m["tool_call_id"] for m in mac.seen[1] if m["role"] == "tool"] == ["c1", "c2"]   # a call left without an answer is refused by the model
+
+
+def test_on_the_mac_a_spoken_request_raises_25_points_at_most_whatever_the_model_does(app):
+    device = Device(10)
+    mac = app(device, [reply("", call("set_sound", to=100, more=True)), reply("", call("set_sound", to=100))])
+    mac.ask(1, "x")
+    assert mac.task("spec-1", "plus fort que ça")["text"] == "Son : 35 %"
+    mac = app(Device(10), [reply("", call("set_sound", to=100))])
+    mac.ask(1, "x")
+    assert mac.task("typed-1", "plus fort que ça")["text"] == "Son : 100 %"
+
+
+# ── Windows and Linux: when the voice hands over ─────────────────────────────
+
+class Hands:
+    """The driver, which only says whether the screen was looked at."""
+
+    def __init__(self):
+        self.looks, self.screen = 0, NS(app="", title="")
+
+    def look(self, *_):
+        self.looks += 1
+        return {"elements": ""}
+
+    def person(self, *_, **__): pass
+    def new_session(self): pass
+
+
+def test_the_sound_there_is_done_before_anything_is_looked_at(app):
+    hands, device = Hands(), Device(50)
+    pc = app(device, [], hands)
+    assert pc.task("d1", "baisse le son") == {"type": "done", "id": "d1", "text": "Son : 38 %", "quiet": True}
+    assert pc.task("d2", "encore")["text"] == "Son : 26 %"
+    assert pc.task("d3", "non")["text"] == "Son : 38 %"
+    assert pc.task("d4", "mets le son à fond")["text"] == "Son : 100 %"   # handed over: no limit
+    assert pc.task("d5", "merci") == {"type": "done", "id": "d5", "text": "Son : 100 %", "quiet": True}
+    assert hands.looks == 0 and pc.seen == []
+
+
+def test_there_only_the_user_s_own_words_count(app):
+    hands, device = Hands(), Device(50)
+    pc = app(device, lambda messages: reply("D'accord."), hands)
+    assert pc.task("g1", "baisse le son", said="baisse le son de la vidéo")["text"] == "D'accord."
+    assert pc.task("g2", "baisse le son", said="")["text"] == "D'accord."          # the words have not come: the model
+    assert pc.task("hermes-1", "baisse le son", errand=True)["text"] == "D'accord."
+    assert device.orders == [] and hands.looks == 3
+    assert pc.task("g3", "Baisser le volume du système", said="baisse le son")["quiet"]
+
+
+def test_there_the_end_of_a_sentence_gives_the_model_all_of_it(app):
+    hands, device = Hands(), Device(50)
+    pc = app(device, lambda messages: reply("D'accord."), hands)
+    pc.task("d1", "coupe le son")
+    pc.task("d2", "ce soir", own=False)
+    assert device.muted is False and pc.seen[-1][-1]["content"][0]["text"].startswith("coupe le son ce soir\n")
+    pc.task("d3", "coupe le son")
+    pc.task("g4", "Couper le son ce soir", said="ce soir", own=False)
+    assert pc.brains[0].said == "coupe le son ce soir"
+
+
+def test_there_another_request_leaves_the_sound_where_it_is(app):
+    device = Device(50)
+    pc = app(device, lambda messages: reply("D'accord."), Hands())
+    for i, (words, own) in enumerate([("envoie un mail à Paul", True), ("coupe la vidéo", False), ("quelle heure est-il ?", None)]):
+        pc.task(f"a{i}", "mets le son à 40")
+        pc.task(f"b{i}", words, **({} if own is None else {"own": own}))
+        assert round(device.points) == 40 and pc.seen[-1][-1]["content"][0]["text"].startswith(words + "\n"), words
+    assert pc.task("c1", "non")["text"] == "D'accord." and round(device.points) == 40   # of the last request, no longer of the sound
+
+
+def test_there_a_failure_is_said_and_a_sound_out_of_reach_goes_to_the_model(app, monkeypatch):
+    monkeypatch.setattr("talaria.sound.READ_BACK", 0.05)
+    pc = app(Device(50, stuck=True), [], Hands())
+    assert pc.task("d1", "baisse le son") == {"type": "done", "id": "d1", "text": "Le son n'a pas bougé."}
+    device = Device(50)
+    pc = app(device, [reply("D'accord.")], Hands())
+    device.read = lambda: (_ for _ in ()).throw(OSError("gone"))
+    assert pc.task("d1", "baisse le son")["text"] == "D'accord."
+
+
+def test_a_sound_that_does_not_answer_is_not_given_to_the_model_as_well(app, monkeypatch):
+    monkeypatch.setattr(brain, "SOUND_WAIT", 0.05, raising=False)
+    device = Slow(50)
+    pc = app(device, [reply("D'accord.")], Hands())
+    assert pc.task("d1", "baisse le son") == {"type": "done", "id": "d1", "text": "Le son n'a pas bougé."}   # it may still move: not twice
+    device.open.set()
+
+
+def test_there_nothing_changes_until_a_tester_has_seen_it_work(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ())
+    hands, device = Hands(), Device(50)
+    pc = app(device, [reply("D'accord.")], hands)
+    assert pc.task("d1", "baisse le son") == {"type": "done", "id": "d1", "text": "D'accord."}
+    assert hands.looks == 1 and device.orders == [] and "set_sound" not in pc.tools[0]
+
+
+def test_the_sentences_are_there_in_four_languages(monkeypatch):
+    for key in ("sound", "sound_off", "sound_same", "sound_failed", "sound_cannot"):
+        assert set(brain.SPOKEN[key]) == {"fr", "en", "es", "de"}
+    monkeypatch.setenv("TALARIA_LANG", "de")
+    assert brain.spoken("sound", n="38") == "Ton: 38 %"

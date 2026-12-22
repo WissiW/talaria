@@ -25,7 +25,21 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
-    brain → app   {"type": "ready", "model", "engine", "guard"} once, at start
+    brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
+
+Everyday gestures, done without the model (gestures.py: the words; sound.py: the volume). The Mac app asks as the words come, and decides
+when; a task that runs goes on. "n" is the app's own number for the words it asks about:
+    app → brain   {"type": "gesture", "n", "text"}             what these words ask for; nothing is done yet
+    brain → app   {"type": "gesture", "n", "gesture", "then"}  at once. "gesture": gestures.parse, or null; "then": what they do to
+                  the gesture just before, "" or gestures.later's word
+    app → brain   {"type": "gesture_do", "n", "free"?}         do it. Not "free", a raise stops 25 points higher; the same again with
+                  "free", once the voice has handed over that sentence, finishes it. With "undo": put the last one back
+    brain → app   {"type": "gesture_said", "n", "kind", "show", "say", "from"?, "to"?, "cut"?}  "kind": done, same, cannot, failed;
+                  "from", "to": the level heard, before (for « un peu », before the gesture it corrects) and after;
+                  "cut": the raise stopped on its way
+    app → brain   {"type": "gesture_done", "n", "kind", "show"?}  one the Mac did itself (an app opened)
+    On Windows and Linux the words come as a task, once handed over, with "own": true when they are clearly another request.
+    brain → app   a "done" with "quiet": true: shown, never said
 
 It also opens the GPT-Live voice session for the app, so a session starts without launching Hermes again:
     app → brain   {"type": "rtc", "sdp"}          brain → app   {"type": "rtc", "ok", "sdp", "release_id"?…}
@@ -49,7 +63,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from . import live, live_rtc, safety
+from . import gestures, live, live_rtc, safety
+from . import sound as volume
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -105,6 +120,7 @@ read is unclear you get the screen instead.
 - A system setting: open_url with the system's own settings link when you know it (x-apple.systempreferences:… on \
 the Mac, ms-settings:… on Windows) to land on its pane in one move, then that pane's controls.
 - x,y only for things without a name.
+- The sound or the volume: set_sound. Never drag a volume slider, unless the user names an app's own volume.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
 reliable figure, say so instead of guessing.
@@ -309,6 +325,32 @@ ACT = {"type": "function", "function": {
         "say": {"type": "string", "description": "What to say once all steps succeeded, in the language of the request"},
         "look": {"type": "boolean", "description": "true: look at the screen after the steps before saying anything"}},
         "required": ["steps", "say"]}}}
+
+
+SOUND_WAIT = 3.0   # seconds a request waits for the computer's volume
+SOUND_RULE = "- The sound or the volume: set_sound. Never drag a volume slider, unless the user names an app's own volume.\n"
+SET_SOUND = {"type": "function", "function": {
+    "name": "set_sound",
+    "description": "The computer's own sound, set at once and read back: `to` a level, `by` some points, or `mute`; one of the three. "
+                   "Called on its own, never a step of `act`. The request ends there, with nothing more to say, unless `more`.",
+    "parameters": {"type": "object", "properties": {
+        "to": {"type": "integer", "minimum": 0, "maximum": 100, "description": "The level asked for"},
+        "by": {"type": "integer", "minimum": -100, "maximum": 100, "description": "Louder or, below 0, quieter: 12, a little 6, a lot 25, or the user's own number"},
+        "mute": {"type": "boolean", "description": "true: silence; false: the sound back"},
+        "more": {"type": "boolean", "description": "true when the request asks for something else too"}}}}}
+
+
+def _sound_of(args: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The gesture `set_sound` asks for, from a model that may fill in every field; None when there is none."""
+    to, by = (value if isinstance(value := args.get(key), (int, float)) and not isinstance(value, bool) else None for key in ("to", "by"))
+    if args.get("mute") is True:
+        return {"do": "sound", "act": "mute"}
+    if by and not to:
+        by = max(-100, min(100, by))
+        return {"do": "sound", "by": by, "exact": abs(by) not in gestures.STEP.values()}
+    if to is not None and (to or args.get("mute") is None):
+        return {"do": "sound", "to": max(0, min(100, to))}
+    return {"do": "sound", "act": "unmute"} if args.get("mute") is False else None
 
 
 INVALID = "_invalid"  # a step of `act` no tool runs: answered here as a failure, the rest of the plan is not run
@@ -720,6 +762,16 @@ SPOKEN: dict[str, dict[str, str]] = {
               "es": "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
               "de": "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"},
     "agent_stopped": {"fr": "J'ai arrêté ton agent.", "en": "I stopped your agent.", "es": "He detenido a tu agente.", "de": "Ich habe deinen Agenten gestoppt."},
+    # The computer's volume. Shown, not said, when it worked.
+    "sound": {"fr": "Son : {n} %", "en": "Sound: {n}%", "es": "Sonido: {n} %", "de": "Ton: {n} %"},
+    "sound_off": {"fr": "Son de l'ordinateur coupé", "en": "Computer sound off", "es": "Sonido del ordenador desactivado", "de": "Computerton aus"},
+    "sound_same": {"fr": "C'est déjà fait.", "en": "Already done.", "es": "Ya está.", "de": "Ist schon so."},
+    "sound_failed": {"fr": "Le son n'a pas bougé.", "en": "The sound did not change.", "es": "El sonido no ha cambiado.",
+                     "de": "Der Ton hat sich nicht geändert."},
+    "sound_cannot": {"fr": "Cette sortie n'a pas de réglage du son. Utilise les boutons de l'écran ou du casque.",
+                     "en": "This output has no volume control. Use the buttons on the screen or headset.",
+                     "es": "Esta salida no tiene control de volumen. Usa los botones de la pantalla o de los auriculares.",
+                     "de": "Dieser Ausgang hat keinen Lautstärkeregler. Nutze die Tasten am Bildschirm oder Kopfhörer."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -789,7 +841,9 @@ class Brain:
         self.provider = provider    # whose limit it is when the model says there is nothing left
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
         about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
-        self.system = {"role": "system", "content": instructions(extra_instructions) + about}
+        self.rules = instructions(extra_instructions) + about
+        self.system = {"role": "system", "content": self.rules.replace(SOUND_RULE, "")}
+        self.set_sound: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None
         self.run_tool = run_tool
         self.local = {t["function"]["name"] for t in hermes_tools or []} if run_tool else set()
         self.screen_tools = {t["function"]["name"] for t in chat_tools()}
@@ -812,6 +866,13 @@ class Brain:
         self.offered = False                        # that was « je le confie à ton agent ? », and they said yes
         self.known = ""                             # what the user's own notes say (profile_memory)
         self.marks = False                          # the hands of this request know what a mark is
+
+    def offer_sound(self, run: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """`set_sound`, from now on: once it is known that it works here and that the app can be told a thing without saying it."""
+        if self.set_sound is None:
+            self.local, self.tools = self.local | {"set_sound"}, [*self.tools, SET_SOUND]
+            self.system = {**self.system, "content": self.rules}
+        self.set_sound = run
 
     def _here(self, name: str) -> bool:
         """Run by this process, with no trip to the hands; hands that know what a mark is show the agent's order first."""
@@ -1013,8 +1074,16 @@ class Brain:
             if task_id in self.cancelled:
                 self._remember(text, "(interrompu)")
                 return
+            if local and not planned and all(c["name"] == "set_sound" for c in local) and not self.more.get(task_id) and not self.notes:
+                sound, more = json.loads(turn[-1]["content"]), any(c["args"].get("more") is True for c in local)
+                if sound.get("sound") and (not more or closing and sound["ok"]):   # nothing else was asked, or this answers it
+                    quiet = sound["ok"] and not more
+                    said = closing if more else sound["sound"]
+                    self._remember(text, said, gesture=quiet)
+                    send({"type": "done", "id": task_id, "text": said, **({"quiet": True} if quiet else {})})
+                    return
             if not wire_calls:  # Hermes tools or invalid steps only: nothing for the Mac to do, think on
-                turn.extend(self._replies(planned, dict(invalid), None, {}))
+                turn.extend(self._replies(planned, dict(invalid), finish, {"ok": False, "said": False, "why": "read the other results first"}))
                 continue
             # quick: the app skips its screenshot when every step is plainly ok (typed text found back in its field,
             # a value read): the model will not look at it
@@ -1198,7 +1267,7 @@ class Brain:
                 return json.dumps({"ok": False, "error": "Not read: the screen gave this site, not the user, and this address is not the one written there. "
                                                          "Use open_url if the request needs it: the user sees it open."})
         try:
-            out = self.run_tool(call["name"], args)  # type: ignore[misc]
+            out = self.set_sound(args) if call["name"] == "set_sound" and self.set_sound else self.run_tool(call["name"], args)  # type: ignore[misc]
         except Exception as exc:  # a tool that fails is a result, not the end of the request
             out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         text = (out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))[:TOOL_RESULT_CHARS]
@@ -1219,15 +1288,231 @@ class Brain:
             except Exception:  # noqa: BLE001 - already over
                 pass
 
-    def remember(self, request: str, outcome: str) -> None:
+    def remember(self, request: str, outcome: str, gesture: bool = False) -> None:
         """A request the Mac handled itself, so later ones can refer to it ("et maintenant ferme-la")."""
-        self.said = str(request)[:300]
-        self._remember(str(request)[:300], str(outcome)[:300])
+        if not gesture:
+            self.said = str(request)[:300]
+        self._remember(str(request)[:300], str(outcome)[:300], gesture)
 
-    def _remember(self, request: str, outcome: str) -> None:
-        self.last = (self.said, outcome.split("\n")[0])   # a question's choices are written under it
+    def _remember(self, request: str, outcome: str, gesture: bool = False) -> None:
+        if not gesture:   # « baisse le son » answers no question: one that waits still waits
+            self.last = (self.said, outcome.split("\n")[0])   # a question's choices are written under it
         self.history += [{"role": "user", "content": request}, {"role": "assistant", "content": outcome or "…"}]
         self.history = self.history[-HISTORY_TURNS * 2:]
+
+
+class _Done:
+    """A gesture done, or on its way: what the words that follow speak of."""
+
+    def __init__(self, n: str, first: str, gesture: dict[str, Any]):
+        self.n, self.first, self.gesture, self.at = n, first, gesture, time.monotonic()
+        self.moved: Optional[volume.Moved] = None   # once the sound was read again
+        self.show = ""
+
+
+class Direct:
+    """The everyday gestures done without the model, for one session: what the words ask for, the last one done, and the thread
+    that moves the sound, so that the one that reads the app's messages never waits for it."""
+
+    def __init__(self, sound: Optional[volume.Sound], send: Callable[[dict[str, Any]], None], keep: Callable[[str, str], None], *,
+                 handed: bool = False):
+        self.sound, self.send, self.keep = sound, send, keep
+        self.handed = handed   # Windows and Linux: the words come here once the voice has handed them over
+        self.kinds = tuple(kind for kind in gestures.PROVEN.get(sys.platform, ()) if kind != "sound" or sound)
+        self.known = handed    # the app knows what a gesture is
+        self.asked: dict[str, tuple[str, str, Optional[dict[str, Any]]]] = {}   # n → the words, `then`, the gesture
+        self.last: Optional[_Done] = None
+        self.lock = threading.Lock()   # for `last` alone, never held while the sound moves
+        self.request: Any = None       # the request that called set_sound, and what was heard before it
+        self.heard: Optional[float] = None
+        self.jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        if sound:
+            threading.Thread(target=self._work, daemon=True).start()
+            self._soon(sound.look, lambda level: None)   # the first call is the slow one
+
+    # ── The sound's own thread ──
+
+    def _work(self) -> None:
+        while True:
+            self.jobs.get()()
+
+    def _soon(self, act: Callable[[], Any], then: Callable[[Any], None]) -> None:
+        """`then` gets what came of it, None when the volume could not be reached."""
+        def job() -> None:
+            try:
+                out = act()
+            except Exception:  # noqa: BLE001 - told as it is
+                out = None
+            then(out)
+        self.jobs.put(job)
+
+    def _now(self, act: Callable[[], volume.Moved]) -> Optional[volume.Moved]:
+        """The same for the thread of the requests, which waits for it."""
+        box: "queue.Queue[Optional[volume.Moved]]" = queue.Queue()
+        self._soon(act, box.put)
+        try:
+            return box.get(timeout=SOUND_WAIT)
+        except queue.Empty:   # it may still move: never done a second time by the model
+            nowhere = volume.Level(None, None)
+            return volume.Moved("failed", nowhere, nowhere)
+
+    def _do(self, done: _Done, before: Optional[_Done], then: str, free: bool) -> volume.Moved:
+        return self.sound.do(done.gesture, free, before.moved if before and then == "change" else None)  # type: ignore[union-attr]
+
+    def _still(self) -> volume.Moved:
+        now = self.sound.look()  # type: ignore[union-attr]
+        return volume.Moved("same", now, now)
+
+    def _back(self, last: Optional[_Done]) -> volume.Moved:
+        return self.sound.back(last.moved) if last and last.moved else self._still()  # type: ignore[union-attr]
+
+    def _finish(self, last: _Done, free: bool) -> volume.Moved:
+        """The same order again: nothing is done twice, only a raise that was cut goes to its end."""
+        if not free or not last.moved:
+            return self._still()
+        moved = self.sound.finish(last.moved)  # type: ignore[union-attr]
+        if moved.kind == "done":
+            last.moved, last.at = moved, time.monotonic()
+        return moved
+
+    # ── What the words mean, and the last gesture ──
+
+    def _read(self, text: str, near: float = gestures.NEAR) -> tuple[str, Optional[dict[str, Any]]]:
+        """What these words do to the last gesture, and the gesture to do now."""
+        if not self.kinds or not gestures.fold(text):
+            return "", None
+        language, last = os.environ.get("TALARIA_LANG") or "en", self.last
+        since = time.monotonic() - last.at if last else 0.0
+        if last is None or since > gestures.AGAIN:
+            then, gesture = "", gestures.parse(text, language)
+        else:
+            then, gesture = gestures.later(last.first, last.gesture, text, language, since, near)
+        return (then, gesture) if gesture is None or gesture["do"] in self.kinds else ("", None)
+
+    def _begin(self, n: str, text: str, then: str, gesture: dict[str, Any]) -> tuple[_Done, Optional[_Done]]:
+        """It is the last one from its order on: words that follow at once already speak of it. With it, the one before."""
+        with self.lock:
+            before = self.last
+            self.last = done = _Done(n, before.first if before and then in ("again", "change") else text, gesture)
+        return done, before
+
+    def _end(self, done: _Done, moved: Optional[volume.Moved]) -> None:
+        done.moved, done.show = moved, self._words(moved)[0]
+        with self.lock:
+            if self.last is done and (moved is None or moved.kind in ("cannot", "failed")):
+                self.last = None
+
+    def _forget(self) -> Optional[_Done]:
+        with self.lock:
+            last, self.last = self.last, None
+        return last
+
+    @staticmethod
+    def _words(moved: Optional[volume.Moved], asked: bool = True) -> tuple[str, str]:
+        """What is shown, and what is said: nothing when it worked. Not `asked`: the level as it is, never « déjà fait »."""
+        if moved is None or moved.kind in ("cannot", "failed"):
+            show = spoken("sound_cannot" if moved and moved.kind == "cannot" else "sound_failed")
+            return show, show
+        if moved.kind == "same" and asked:
+            return spoken("sound_same"), ""
+        return spoken("sound_off") if moved.now.muted else spoken("sound", n=str(round(moved.now.points or 0))), ""
+
+    # ── The Mac app's messages, on the thread that reads them ──
+
+    def hear(self, message: dict[str, Any]) -> None:
+        """The words said so far: what they ask for. Nothing is done."""
+        self.known = True
+        text = str(message.get("text") or "")
+        then, gesture = self._read(text)
+        self.asked[str(message.get("n"))] = (text, then, gesture)
+        if len(self.asked) > 100:   # one for each piece of a sentence
+            del self.asked[next(iter(self.asked))]
+        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
+
+    def order(self, message: dict[str, Any]) -> None:
+        """Do it, finish it, or put the last one back. Answered once the sound was read again."""
+        if self.sound is None:
+            return
+        n, free, last = str(message.get("n")), bool(message.get("free")), self.last
+        text, then, gesture = self.asked.get(n, ("", "", None))
+
+        def tell(moved: Optional[volume.Moved], asked: bool = False) -> None:
+            show, say = self._words(moved, asked)
+            heard = {"from": round(moved.before.heard), "to": round(moved.now.heard)} if moved and moved.now.points is not None else {}
+            self.send({"type": "gesture_said", "n": message.get("n"), "kind": moved.kind if moved else "failed", "show": show, "say": say, **heard,
+                       **({"cut": True} if moved and moved.goal is not None else {})})
+            if text and (asked or moved and moved.kind == "done"):
+                self.keep(text, show)
+        if message.get("undo"):
+            last = self._forget()
+            self._soon(lambda: self._back(last), tell)
+        elif last and last.n == n:
+            self._soon(lambda: self._finish(last, free), tell)
+        elif gesture and gesture["do"] == "sound":
+            self.asked[n] = (text, "", None)   # done once, whatever is ordered again later
+            done, before = self._begin(n, text, then, gesture)
+
+            def end(moved: Optional[volume.Moved]) -> None:
+                self._end(done, moved)
+                tell(moved, True)
+            self._soon(lambda: self._do(done, before, then, free), end)
+        else:
+            self._soon(self._still, tell)
+
+    def did(self, message: dict[str, Any]) -> None:
+        """The Mac did that one itself."""
+        text, then, gesture = self.asked.get(str(message.get("n")), ("", "", None))
+        if gesture and message.get("kind") in ("done", "same"):
+            self._begin(str(message.get("n")), text, then, gesture)
+            self.keep(text, str(message.get("show") or message["kind"]))
+
+    # ── On the thread of the requests ──
+
+    def instead(self, task: dict[str, Any], keep: Callable[[str, str], None]) -> Optional[dict[str, Any]]:
+        """Windows and Linux, before anything is looked at. None: it was a gesture of the sound, done and answered. Otherwise the
+        task for the model, with the whole sentence when these words were only its end (« coupe le son », « ce soir »)."""
+        words = "" if task.get("errand") else str((task["said"] if "said" in task else task.get("text")) or "")   # never a model's wording
+        then, gesture = self._read(words, gestures.AGAIN)
+        last = self.last
+        if gesture:
+            done, before = self._begin("", words, then, gesture)
+            moved = self._now(lambda: self._do(done, before, then, True))
+            self._end(done, moved)
+        elif then == "undo":
+            self._forget()
+            moved = self._now(lambda: self._back(last))
+        elif then == "nothing" and last:
+            self.send({"type": "done", "id": task.get("id"), "text": last.show, "quiet": True})
+            return None
+        else:
+            self._forget()
+            if then == "rest" and last and not task.get("own", True) and not gestures.has_verb(words, os.environ.get("TALARIA_LANG") or "en"):
+                self._now(lambda: self._back(last))
+                whole = words if gestures.fold(words).startswith(gestures.fold(last.first) + " ") else f"{last.first} {words}"
+                task = {**task, "text": whole, **({"said": whole} if "said" in task else {})}
+            return task
+        if moved is None:   # out of reach, and untouched
+            return task
+        show, say = self._words(moved, bool(gesture))
+        keep(words, show)
+        self.send({"type": "done", "id": task.get("id"), "text": show, **({} if say else {"quiet": True})})
+        return None
+
+    def tool(self, args: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+        """`set_sound`. On the Mac a request can start before the voice has handed it over: its raises stop RAISE points higher, all together."""
+        gesture = _sound_of(args)
+        if gesture is None:
+            return {"ok": False, "error": "Give one of `to` (0 to 100), `by` (-100 to 100) or `mute`."}
+        if self.request is not task:
+            self.request, self.heard = task, None
+        free = str(task.get("id") or "").startswith("typed-") or self.handed and not task.get("errand")
+        moved = self._now(lambda: self.sound.do(gesture, free, heard=self.heard))  # type: ignore[union-attr]
+        if moved is None:
+            return {"ok": False, "error": "The computer's volume could not be reached."}
+        if self.heard is None:
+            self.heard = moved.before.heard
+        show, say = self._words(moved, asked=False)
+        return {"ok": not say, "sound": show}
 
 
 def plugin_version() -> str:
@@ -1602,7 +1887,7 @@ def profile_memory() -> str:
 def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any = None,
           complete: Optional[Callable[..., Any]] = None,
           dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
-          driver: Any = None, save: Optional[Callable[[str, Any], None]] = None) -> int:
+          driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None) -> int:
     """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input."""
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
@@ -1652,7 +1937,11 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             driver.new_session()
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
-    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(),
+    if "sound" in gestures.PROVEN.get(sys.platform, ()):
+        sound = sound or volume.find()
+    direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
+                    keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
+    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds),
           **({"drive": True} if driver is not None else {})})
 
     def open_voice(sdp: str) -> None:
@@ -1721,6 +2010,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "stop_agent":
                 if to_agent is not None:
                     to_agent.stop()
+            elif kind == "gesture":
+                direct.hear(message)
+            elif kind == "gesture_do":
+                direct.order(message)
+            elif kind == "gesture_done":
+                direct.did(message)
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":
@@ -1810,7 +2105,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if task is None:
             return 0
         if task.get("type") == "remember":
-            brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""))
+            brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""), bool(task.get("gesture")))
             continue
         task_id = str(task.get("id") or "")
         if task_id in cancelled:
@@ -1832,6 +2127,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 voice["session"] = task["session"]
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
+            task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
+        if "sound" in direct.kinds and direct.known:
+            brain.offer_sound(lambda args, task=task: direct.tool(args, task))
+        if task is None:
+            pass   # a gesture, done
+        elif driver is not None:
             if not task.get("image"):
                 task = {**task, **driver.look()}
             brain.front = (driver.screen.app, driver.screen.title)

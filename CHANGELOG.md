@@ -30,8 +30,14 @@ What changes for the person using Talaria, version by version. Dates are when th
   neither shows it to the model nor acts in it.
 - Windows and Linux: a message of several lines goes into a chat as one text, a line break no longer sends it in pieces;
   Enter in a chat app and a send button drawn as a plain icon wait for the countdown, which shows the message about to leave.
+- Mac: a message of several lines stays one message there too. A reply whose text is not found in its field is not sent:
+  Talaria looks at the screen first. In a web chat (WhatsApp, Slack, Messenger...), Return waits for the countdown.
+- Mac: a bank, payment or tax site is recognised in Firefox and the other browsers too, by its address or its title. A
+  card number or an IBAN is refused whatever the field is called. Emptying the Trash with the keyboard waits.
 - Buttons that send, pay, delete or publish are recognised in Spanish and German too. Accepting terms, an offer, an
   invitation or a contract waits for the countdown; a cookie banner does not.
+- "To be confirmed", or "Confirm my choices" on a cookie panel, no longer waits; nor does writing in a field called
+  "Confirm email" on the Mac.
 - A page's title, a button's name or a text read on screen can no longer imitate your own words.
 - Approvals turned back on in Hermes count without a restart: from the next request, or the next session with the Gemini
   voice on the Mac.
@@ -50,6 +56,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A model that is signed out, gone, outside your plan, or that cannot see the screen or use tools: Talaria says which, and
   what to do, instead of asking you to put it another way. A usage limit names the account that reached it.
 - No Internet, or no access to GPT-Live with your key: said as such, in your language.
+- Mac: an app older than its plugin says so during the session, and on the Talaria page.
+- Mac: with the Gemini voice, a task handed by Hermes is refused at once instead of being lost.
 - Mac: seven sentences that stayed in French for everyone, the update notice among them, are in your language.
 - When Hermes has changed too much for this version, Talaria asks you to update it. The Talaria page says when the app is
   closed, when its shortcut is already taken, and when Hermes's tools are off, with the command to run.

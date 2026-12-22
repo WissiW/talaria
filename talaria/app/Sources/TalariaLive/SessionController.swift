@@ -68,6 +68,9 @@ final class SessionController {
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
+    // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
+    private var typed: (text: String, before: String?, seen: Bool)?
+    private var lost = false
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -374,7 +377,19 @@ final class SessionController {
         }
         phase = .live
         rest()
+        DispatchQueue.main.async { self.tellUpdate() }  // once the capsule has begun: beginning clears its note
     }
+
+    /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said
+    /// in a session, while the capsule is there to be read. Main thread.
+    private func tellUpdate() {
+        let plugin = Activity.shared.update
+        guard !plugin.isEmpty, phase == .live, updateTold != Activity.shared.sessionID else { return }
+        updateTold = Activity.shared.sessionID  // once a session, not each time the voice comes back
+        pill.note(L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).", Self.version, plugin), seconds: 10)
+    }
+    private var updateTold = 0
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     // MARK: Wiring
 
@@ -455,6 +470,7 @@ final class SessionController {
             self.pill.note(L("Talaria ne regarde pas cette fenêtre (protégée)."), seconds: 4)
         }
 
+        Activity.shared.underWay = { [weak self] id in self?.isActive(id) ?? false }
         actuator.onCursor = { [weak self] point in self?.overlay.cursor(point) }
 
         monitor.onDoubleEscape = { [weak self] in self?.stop(reason: L("Arrêté (Échap).")) }
@@ -519,7 +535,8 @@ final class SessionController {
 
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
-        if phase == .connecting { return ["ok": false, "error": "busy"] }
+        // A Gemini session has no brain to do it: the agent is told at once, and uses its own computer tools.
+        if phase == .connecting || (phase == .live && !useGPT) { return ["ok": false, "error": "busy"] }
         if locked() { return ["ok": false, "error": Self.asleep] }
         errandCount += 1
         let id = "hermes-\(errandCount)"
@@ -940,6 +957,7 @@ final class SessionController {
                 let gate = gates[previous]
                 talk.unlock()
                 gate?.open()
+                working(previous)  // the stop button now stops it, not the session
                 Trace.log("VOIX : rien de nouveau demandé, \(previous) continue")
                 return
             }
@@ -961,6 +979,7 @@ final class SessionController {
                 let gate = gates[previous]
                 talk.unlock()
                 gate?.open()
+                working(previous)
                 if !FastPath.isFiller(words) {
                     brain.send(["type": "note", "text": "[L'utilisateur a dit pendant la tâche : « \(words) »]"])
                 }
@@ -1118,6 +1137,10 @@ final class SessionController {
         return brainInfo != nil
     }
 
+    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
+    func testGoesLive() { goLive() }
+    func testGemini() { engine = "gemini"; phase = .live }
+    func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
@@ -1338,6 +1361,7 @@ final class SessionController {
         working(id)
         actions.async {
             let generation = self.currentGeneration
+            self.forgetTyped()
             guard self.isActive(id), !self.stopRequested else { return }
             if self.safety.frontIsProtected() != nil {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
@@ -1595,12 +1619,10 @@ final class SessionController {
             let offer = pendingOffer
             pendingOffer = nil
             talk.unlock()
-            // A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other.
-            let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            if let plugin = message["version"] as? String, !plugin.isEmpty, !mine.isEmpty, Self.older(mine, than: plugin) {
-                Trace.log("VERSION : plugin \(plugin), app \(mine)")
-                pill.note(String(format: L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@)."), mine, plugin), seconds: 10)
-            }
+            let plugin = message["version"] as? String ?? ""
+            let behind = !plugin.isEmpty && !Self.version.isEmpty && Self.older(Self.version, than: plugin)
+            if behind { Trace.log("VERSION : plugin \(plugin), app \(Self.version)") }
+            Activity.main { $0.update = behind ? plugin : ""; self.tellUpdate() }
             if let offer {
                 self.offer(offer)
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
@@ -1697,6 +1719,7 @@ final class SessionController {
                 self.turnSlow = false
                 self.turnGeneration = generation
                 self.turnStops = stops
+                self.forgetTyped()
             }
             let callID = (call["call_id"] as? String) ?? ""
             let name = (call["name"] as? String) ?? ""
@@ -1740,7 +1763,7 @@ final class SessionController {
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
-            if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
+            if SessionController.acting.contains(name), (result["ok"] as? Bool) == true || result["skipped"] != nil {
                 self.turnActed = true
                 // open_app already waits for its window to stand still (waitInFront): only a page load needs longer.
                 if name == "open_url" { self.turnSlow = true }
@@ -1900,6 +1923,7 @@ final class SessionController {
         actions.async {
             defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
             self.turnActed = false
+            self.forgetTyped()
             var failed = false
             var responses: [[String: Any]] = []
             var acted = false
@@ -1922,7 +1946,7 @@ final class SessionController {
                 }
                 let response = self.run(name, args, generation: startGeneration)
                 failed = (response["ok"] as? Bool) != true
-                if SessionController.acting.contains(name), (response["ok"] as? Bool) == true {
+                if SessionController.acting.contains(name), !failed || response["skipped"] != nil {
                     acted = true
                     self.turnActed = true
                     if name == "open_app" || name == "open_url" { slow = true }
@@ -1968,13 +1992,53 @@ final class SessionController {
             let ok = (result["ok"] as? Bool) == true
             Activity.main {
                 $0.action = ""
-                // A shortcut that did not work is not a step: the brain does it right after.
-                if name != "wait", ok || args["_try"] == nil { $0.add("action", Activity.describe(name, args, result), ok: ok) }
+                // A shortcut that did not work is not a step: the brain does it right after. Nor is a send that waits.
+                if name != "wait", ok || (args["_try"] == nil && result["skipped"] == nil) { $0.add("action", Activity.describe(name, args, result), ok: ok) }
             }
             Trace.log("\(ok ? "OK   " : "ÉCHEC") \(name) \(Trace.describe(args)) → \(Trace.describe(result)) "
                       + "[\(Inspector.frontApp()?.localizedName ?? "?"), \(Int(Date().timeIntervalSince(began) * 1000)) ms]")
         }
         return result
+    }
+
+    /// Whether `text` is in the field that has the keyboard, waiting up to `seconds`: a slow app shows it a little late.
+    private func landed(_ text: String, before: String?, within seconds: Double) -> Bool {
+        let limit = Date().addingTimeInterval(seconds)
+        while true {
+            let field = Inspector.focusedText()
+            if Inspector.landed(text, in: field, before: before) { return true }
+            if field == nil || Date() >= limit || stopRequested { return false }
+            usleep(60_000)
+        }
+    }
+
+    private func forgetTyped() { typed = nil; lost = false }
+
+    /// The plan goes elsewhere: a text not seen in its field yet (an app that shows it late) is looked for one last time.
+    private func leaveField() {
+        // Nothing to wait for where no field has the keyboard (a calculator): its text is never read back.
+        if let typed, !typed.seen, !lost, !landed(typed.text, before: typed.before, within: Inspector.textHasFocus() ? 0.6 : 0) { lost = true }
+        typed = nil
+    }
+
+    /// Whether this gesture leaves the field that has the keyboard. Shift+Return and the other shortcuts stay in it.
+    private static func leaves(_ name: String, _ args: [String: Any]) -> Bool {
+        guard name == "press_keys" else { return ["click", "type_text", "drag", "open_app", "open_url"].contains(name) }
+        let parts = ((args["keys"] as? String) ?? "").split(separator: "+"), key = Actuator.keyName(parts.last.map(String.init) ?? "")
+        return key == "tab" || (parts.count == 1 && ["return", "enter"].contains(key))
+    }
+
+    /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in the field that has the
+    /// keyboard now, even if it was seen before (a reply window that opened late took its place); not there, nothing is sent
+    /// and the brain looks at the screen.
+    private func unsent() -> [String: Any]? {
+        if let last = typed, !lost {
+            typed?.seen = landed(last.text, before: last.before, within: 0.6)
+            lost = typed?.seen == false
+        }
+        guard lost else { return nil }
+        return ["ok": false, "skipped": true, "error": "Not sent: the text typed was not found back in its field. Look at the "
+                                                     + "new screenshot: if it is there, send it now; if not, type it again first."]
     }
 
     /// Self-test: one real action, through the same path as the brain's.
@@ -2116,11 +2180,15 @@ final class SessionController {
         func withMouse() -> [String: Any] { perform(name, args.merging(["_mouse": true]) { $1 }, generation: started) }
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
-        switch safety.check(tool: name, args: args, at: point) {
+        var sends = false
+        let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
+        switch safety.check(tool: name, args: args, at: point, aimed: aimed) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let what):
+            sends = true
+            if name != "type_text", let wait = unsent() { return wait }
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
@@ -2129,11 +2197,14 @@ final class SessionController {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
             } else if !countdown(what, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
+            } else if name != "type_text", let wait = unsent() {
+                return wait  // another field took the keyboard during those seconds
             }
         case .allow:
             break
         }
         if let gone = late() { return gone }
+        if sends || Self.leaves(name, args) { leaveField() }
 
         switch name {
         case "click":
@@ -2204,22 +2275,29 @@ final class SessionController {
                 }
             }
             let prior = Inspector.focusedText()
-            if text.count <= 80, !Inspector.textHasFocus(), actuator.keyNames(text) != nil {
-                // Nothing that takes text has the keyboard (a calculator, a game, a canvas): real keys, one by one.
-                if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
-            } else if (args["paste"] as? Bool) == true {
-                actuator.paste(text)  // a table lands in its cells at once
-            } else {
-                actuator.type(text)
+            if let error = actuator.enter(text, keys: text.count <= 80 && !Inspector.textHasFocus(),
+                                          pasted: (args["paste"] as? Bool) == true) {  // a table lands in its cells at once
+                return ["ok": false, "error": error]
             }
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)
-            let landed = Inspector.landed(text, in: Inspector.focusedText(), before: prior)
-            if (args["submit"] as? Bool) == true { _ = actuator.press("return") }
-            return ["ok": true, "landed": landed]
+            // A paste shows a little later than keys.
+            let seen = landed(text, before: prior, within: text.contains(where: \.isNewline) ? 0.6 : 0)
+            if text.contains(where: { !$0.isWhitespace }) { typed = (text, prior, seen) }
+            if (args["submit"] as? Bool) == true {
+                if sends, let wait = unsent() { return wait }
+                _ = actuator.press("return")
+                typed = nil  // validated in its field: nothing left to send
+            }
+            return ["ok": true, "landed": seen]
         case "press_keys":
             settleIfJustOpened()
-            if let error = actuator.press((args["keys"] as? String) ?? "") { return ["ok": false, "error": error] }
+            let keys = (args["keys"] as? String) ?? ""
+            if Actuator.pastes(keys) {
+                actuator.settleClipboard { late() != nil }
+                if let gone = late() { return gone }
+            }
+            if let error = actuator.press(keys) { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":
             guard let point else { return ["ok": false, "error": "x and y are required."] }

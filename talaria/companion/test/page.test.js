@@ -59,6 +59,24 @@ test('ready, and its shortcut, only while the app runs', async () => {
   }
 })
 
+test('what is being typed is still there if the session ends meanwhile', async () => {
+  const { Page, $state } = await page()
+  globalThis.pageLanguage = 'en'
+  const field = node => {
+    if (!node || typeof node !== 'object') return null
+    if (Array.isArray(node)) return node.map(field).find(Boolean) || null
+    if (typeof node.type === 'function') return field(node.type(node.props || {}))
+    return node.type === 'input' ? node : field((node.props || {}).children)
+  }
+  const live = { ...RUNNING, mode: 'listening', phase: 'live', mic: true }
+  $state.set(live)
+  field(Page()).props.onChange({ target: { value: 'A long request' } })
+  $state.set(RUNNING)
+  assert.equal(field(Page()), null, 'the session is over: no field')
+  $state.set(live)
+  assert.equal(field(Page()).props.value, 'A long request')
+})
+
 test('Hermes tools left off by the install: the page says so and what to run, whether the app runs or not', async () => {
   const { LOCALES } = await page()
   for (const language of LANGUAGES) {

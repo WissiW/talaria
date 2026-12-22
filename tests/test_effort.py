@@ -31,7 +31,7 @@ def test_a_model_that_refuses_it_is_asked_again_without_and_never_again():
     made, calls = fake_client(refuse=True)
     complete = brain.hermes_complete("m", "nous", resolve=lambda *a, **k: (made, "m"), effort="minimal")
     complete([], []); complete([], [])
-    assert ["extra_body" in c for c in calls] == [True, False, False]
+    assert ["extra_body" in c for c in calls] == [True, True, False, False]   # minimal, low, then without
 
 
 def test_no_effort_sends_nothing():

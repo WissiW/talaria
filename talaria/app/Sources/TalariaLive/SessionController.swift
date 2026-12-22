@@ -1681,6 +1681,7 @@ final class SessionController {
                 return
             }
             if let ended = result["ended"] as? String {  // it needed a yes and did not get it
+                self.brain.send(["type": "remember", "text": words, "outcome": ended])   // « oui » comes next
                 self.finish(id, text: ended)
                 return
             }
@@ -1941,7 +1942,7 @@ final class SessionController {
                 ", \(sent) jetons envoyés" + ((message["tokens_cached"] as? Int).map { " dont \($0) en cache" } ?? "")
                     + ((message["tokens_out"] as? Int).map { ", \($0) écrits" } ?? "")
             } ?? ""
-            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)")
+            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" { agent(true) }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")

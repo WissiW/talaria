@@ -396,6 +396,7 @@ _PASTES_RE = re.compile(r"\bcoll(?:er|ez)\b|(?:^|\b(?!(?:la|une|de|en|cette|quel
 # Asked for as a key: « une entrée » is a ticket, or a starter.
 _ENTER_RE = re.compile(r"\b(?:touche|appuie\w*|tape\w*|presse|sur|fais) (?:sur )?(?:la touche )?entree\b|\b(?:press|hit|tap)\w* (?:the )?(?:enter|return)\b"
                        r"|\b(?:puls|presion|dale a)\w* (?:la tecla )?(?:intro|enter)\b|\b(?:druck\w*|mit|auf) (?:die )?(?:enter|eingabetaste|return)\b")
+_OFFERS_AGENT_RE = re.compile(r"\bagente?n?\b|\bhermes\b")
 _AGREES_RE = re.compile(r"^(?:oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|ja|klar|gerne|mach)\b")
 
 
@@ -411,9 +412,72 @@ def is_code_editor(app: str) -> bool:
     return _CODE_RE.search(app or "") is not None
 
 
+# An order to remember, given to Talaria: at the start of a clause, or in words that leave no doubt. « Ce qu'il faut retenir de
+# cette page », « clique sur mot de passe oublié » or « écris à Camille : retiens bien la date » are none. Read on _clauses().
+_LEAD = (r"(?:^|; |\b(?:et|puis|alors|ensuite|aussi|donc|mais|bon|ok|okay|oui|non|plait|stp|talaria|hermes|and|then|also|please|but|so|yes|no|now|just"
+         r"|y|luego|tambien|pero|favor|si|und|dann|auch|aber|bitte|ja|nein) )")
+_FROM_NOW = r"(?:desormais|dorenavant|a partir de maintenant|from now on|a partir de ahora|de ahora en adelante|ab jetzt|ab sofort|von nun an)"
+_KEEPS_RE = re.compile("|".join((
+    _LEAD + r"(?:ret(?:iens|enez)\b(?! (?:tu|vous)\b)|souv(?:iens (?:toi|t en)|enez vous)\b|rappelle(?: toi|z vous)\b|n oublie[sz]? (?:pas|jamais) (?:que|qu|mon|ma|mes)\b"
+            r"|(?:note|enregistre|sache)[sz]? (?:bien )?(?:que|qu)\b|garde[rz]? (?:[^;]{0,60} )?(?:en tete|a l esprit)\b|memori[sz]e[sz]?\b"
+            r"|remember\b(?! (?:me|to)\b)|(?:keep|bear) (?:[^;]{0,60} )?in mind\b|(?:take )?note that\b|(?:don t|do not|never) forget (?:that|my|i)\b"
+            r"|recuerda(?:l[oa]s?)?\b|acuerdate\b|memoriza\w*|no (?:te )?olvides (?:de )?(?:que|mi|mis)\b|ten en cuenta\b|(?:apunta|anota|guarda) que\b"
+            r"|merke? (?:(?:es|das|sie|ihn) )?dir\b|vergiss n(?:icht|ie) ;? ?dass\b|behalte? (?:[^;]{0,60} )?im (?:kopf|gedachtnis)\b|denke? daran ;? ?dass\b|notiere? dir\b|speicher\w* ;? ?dass\b)",
+    _LEAD + _FROM_NOW + r"\b|\b" + _FROM_NOW + r"(?= ;|$)",
+    r"\bret(?:iens|enez) (?:bien )?(?:le|la|les|ca|cela)(?: bien)?(?= ;|$)|\bnotez? (?:bien (?:le|la|les|ca)|(?:le|la|les|ca) bien)\b",   # speech has no commas
+    r"\b(?:tu (?:peux|pourrais|dois)|(?:peux|pourrais|veux) tu|pouvez vous|pourriez vous) (?:(?:le|la|les|l|bien|aussi) )*(?:retenir|memoriser|te souvenir (?:que|qu)|t en souvenir)\b"
+    r"|\btu (?:te |t en |le |la |les )?(?:retiennes|souviennes|memorises)\b",
+    r"\b(?:can|could|would|will) you (?:please |also )?(?:remember|memori[sz]e)\b|\byou to remember\b",
+    r"\bpuedes (?:recordar|memorizar)\w*|\bque (?:l[oa]s? |te )?(?:recuerdes|acuerdes|memorices)\b|\bdu dir (?:[^;]{0,60} )?merken\b",
+    # What is put in the memory, by its name
+    r"\b(?:met(?:s|tez|tre)|note[rz]?|(?:gard|ajout|enregistr|sauvegard|inscri|corrig|modifi|chang)\w*) (?:[^;]{0,80} )?(?:(?:en|a|dans) (?:[tlm]a )?|ta )memoire\b"
+    r"|\b(?:save|add|put|store|keep|write|update|commit|correct|change) (?:[^;]{0,80} )?(?:(?:in|to|into) (?:your |my |the )?|your |my )memory\b(?! (?:card|stick)\b)"
+    r"|\b(?:guard|pon|anad|agreg|apunt|anot|actualiz|corrig|cambi)\w* (?:[^;]{0,80} )?(?:(?:en|a) (?:la |tu |mi )?|tu )memoria\b"
+    r"|\b(?:speicher|schreib|fug|leg|nimm|aktualisier|korrigier)\w* (?:[^;]{0,80} )?(?:(?:im|in|ins|zum|zu) (?:dein\w* |das |dem )?|dein )gedachtnis\b")))
+# The same to forget something. « Oublie » or « forget it » on its own means never mind.
+_FORGETS_RE = re.compile(
+    _LEAD + r"(?:oublie[sz]?|forget|olvida|vergiss)\b(?! (?:pas|jamais|nicht|nie|to|about)\b)(?!(?: (?:tout|ca|cela|it|that|this|all|everything|eso|esto|todo|es|das|alles))*(?: ;|$))"
+    r"|\b(?:effac|supprim|enlev|retir|delet|remov|eras|borr|elimin|quit|losch|entfern|streich)\w* (?:[^;]{0,80} )?(?:de|from|aus) (?:[tlm]a |your |my |the |tu |mi |dein\w* |dem )?(?:memoire|memory|memoria|gedachtnis)\b")
+_OFFERS_MEMORY_RE = re.compile(r"\bretien\w*|\bretenir\b|\bsouv(?:en|ien)\w*|\bmemoi\w*|\bmemor\w*|\boublie\w*|\ben tete\b|\bnoter? (?:que|qu)\b|\bremember\b|\bforget\b|\bin mind\b"
+                               r"|\brecuerd\w*|\brecordar\w*|\bacuerd\w*|\bolvid\w*|\bmerke\w*|\bgedachtnis\b|\berinner\w*|\bverg(?:ess|iss)\w*|\bbehalt\w*")
+# A yes and nothing else: « OK, résume cette page » is the next request.
+_ONLY_YES = frozenset("oui ouais ok okay d accord vas y bien sur volontiers merci s il te plait stp je veux fais le la ca c est parfait yes yeah yep sure go ahead please do it that thanks "
+                      "thank you of course si vale claro por favor gracias hazlo ja klar gerne mach das es danke bitte".split())
+
+
+def _clauses(text: str) -> str:
+    """The words alone, folded, with « ; » between two clauses. A colon or a quote opens somebody else's words: no clause of the user's."""
+    return re.sub(r"[^a-z0-9;]+", " ", re.sub(r"[.,;!?\n\u2026]+", " ; ", _fold(text))).strip()
+
+
+def _agreed(offer: "re.Pattern[str]", question: str, answer: str) -> bool:
+    return question.rstrip().endswith("?") and offer.search(_plain(question)) is not None and _AGREES_RE.search(_plain(answer)) is not None
+
+
 def agent_offered(question: str, answer: str) -> bool:
     """Talaria offered to hand it to their agent, and they said yes."""
-    return question.rstrip().endswith("?") and re.search(r"\bagente?n?\b|\bhermes\b", _plain(question)) is not None and _AGREES_RE.search(_plain(answer)) is not None
+    return _agreed(_OFFERS_AGENT_RE, question, answer)
+
+
+def memory_offered(question: str, answer: str) -> bool:
+    """Talaria offered to remember it, or to forget it, and they said yes."""
+    return _agreed(_OFFERS_MEMORY_RE, question, answer) and _ONLY_YES.issuperset(_plain(answer).split())
+
+
+def may_remember(args: dict[str, Any], said: str) -> bool:
+    """The user's memory is read again by every later conversation, and nobody sees it written: only when they asked for
+    something to be remembered, or when each word added is theirs. To delete, they asked to forget. A page asks for it too."""
+    words = _clauses(said)
+    if _KEEPS_RE.search(words):
+        return True
+    changes = args.get("operations") or [args]
+    if not isinstance(changes, list) or not all(isinstance(change, dict) for change in changes):
+        return False
+    does = {change.get("action") for change in changes}
+    if does == {"remove"}:
+        return _FORGETS_RE.search(words) is not None
+    added = {word for change in changes for word in _plain(f"{change.get('content') or ''} {change.get('new_text') or ''}").split()}
+    return does == {"add"} and bool(added) and added <= set(_plain(said).split())
 
 
 def receives(label: str) -> bool:

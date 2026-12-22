@@ -1,4 +1,4 @@
-"""Claude keeps the fixed rules in its prompt cache; the rules of one request stay outside; a refusal drops the marker."""
+"""Claude keeps the rules in its prompt cache; a refusal drops the marker."""
 from types import SimpleNamespace as NS
 
 from talaria import brain
@@ -19,30 +19,21 @@ def fake_client(refuse=False):
     return NS(chat=NS(completions=NS(create=create)), models=NS(list=lambda: None)), calls
 
 
-def messages(extra=""):
-    system = "fixed rules" + (brain.REQUEST_RULES + extra if extra else "")
-    return [{"role": "system", "content": system}, {"role": "user", "content": "hi"}]
+def messages():
+    return [{"role": "system", "content": "fixed rules"}, {"role": "user", "content": "hi"}]
 
 
-def test_claude_caches_the_fixed_rules_only():
+def test_claude_caches_the_rules_only():
     made, calls = fake_client()
     brain.hermes_complete("anthropic/claude-sonnet-5.5", resolve=lambda *a, **k: (made, "anthropic/claude-sonnet-5.5"))(
-        messages(" Tables."), [])
-    parts = calls[0]["messages"][0]["content"]
-    assert parts[0] == {"type": "text", "text": "fixed rules", "cache_control": {"type": "ephemeral"}}
-    assert parts[1] == {"type": "text", "text": brain.REQUEST_RULES + " Tables."}
+        messages(), [])
+    assert calls[0]["messages"][0]["content"] == [{"type": "text", "text": "fixed rules", "cache_control": {"type": "ephemeral"}}]
     assert calls[0]["messages"][1] == {"role": "user", "content": "hi"}
-
-
-def test_without_request_rules_there_is_one_part():
-    made, calls = fake_client()
-    brain.hermes_complete("claude-x", resolve=lambda *a, **k: (made, "claude-x"))(messages(), [])
-    assert len(calls[0]["messages"][0]["content"]) == 1
 
 
 def test_other_models_get_the_plain_text():
     made, calls = fake_client()
-    brain.hermes_complete("gpt-6", resolve=lambda *a, **k: (made, "gpt-6"))(messages(" x"), [])
+    brain.hermes_complete("gpt-6", resolve=lambda *a, **k: (made, "gpt-6"))(messages(), [])
     assert isinstance(calls[0]["messages"][0]["content"], str)
 
 
@@ -67,8 +58,9 @@ def test_hermes_own_claude_subscription_client_refuses_before_sending_and_is_ask
     made = NS(chat=NS(completions=NS(create=create)), models=NS(list=lambda: None))
     complete = brain.hermes_complete("claude-x", resolve=lambda *a, **k: (made, "claude-x"))
     tools = [{"type": "function", "function": {"name": "act", "parameters": {}}}]
-    assert complete(messages(" x"), tools, "required").content == "ok"
-    assert calls[-1]["messages"] == messages(" x")
+    assert complete(messages(), tools, "required").content == "ok"
+    assert calls[-1]["messages"][0] == messages()[0]
+    assert "call finish" in calls[-1]["messages"][-1]["content"][-1]["text"]   # what it cannot require is said
     first = len(calls)
     assert complete(messages(), tools, "required").content == "ok"
     assert len(calls) == first + 1, "learned once: the next request goes straight through"

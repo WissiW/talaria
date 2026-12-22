@@ -73,6 +73,7 @@ SETTLE = {**dict.fromkeys(("click", "type_text", "press_keys", "scroll", "drag")
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
                          r"(?: @ [\[(]\s*(?P<x>-?[\d.]+),\s*(?P<y>-?[\d.]+),\s*(?P<bw>[\d.]+),\s*(?P<bh>[\d.]+)\s*[\])])?")
+_TOTAL_RE = re.compile(r"^(\d+) interactable element")   # all of them: the lines below it stop at a limit
 _SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
 
 KINDS = (("button", "bouton"), ("link", "lien"), ("menu", "menu"), ("text_field", "champ"), ("textfield", "champ"),
@@ -228,6 +229,7 @@ class Screen:
     controls: dict[int, Control] = field(default_factory=dict)
     extent: Optional[tuple[float, float]] = None   # what 0-1000 spans, in element coordinates (the whole screen)
     hidden: bool = False    # a protected app or page is in front: neither its controls nor its picture are kept
+    missing: int = 0        # controls of the window that computer_use left out of its answer
 
     def area(self) -> Optional[tuple[float, float]]:
         if self.extent:
@@ -280,6 +282,8 @@ class Screen:
             centre = self.position(control)
             where = f" {round(centre[0])},{round(centre[1])}" if centre else ""
             lines.append(f"{control.index} {kind(control.role)} «{_shown(control.label)}»{where}")
+        if (missing := self.missing + max(0, len(self.controls) - MAX_CONTROLS)):
+            lines.append(f"({missing} autres contrôles ne sont pas dans cette liste : pour l'un d'eux, donne son label et sa place x, y)")
         return "\n".join(lines)
 
     def find(self, label: str) -> Optional[Control]:
@@ -339,8 +343,11 @@ def parse_capture(result: Any) -> Screen:
                     screen.controls[element["index"]] = Control(
                         element["index"], str(element.get("role") or ""), str(element.get("label") or ""),
                         tuple(float(v) for v in box) if isinstance(box, list) and len(box) == 4 else None)  # type: ignore[arg-type]
+            if isinstance(payload.get("total_elements"), int):
+                screen.missing = max(0, payload["total_elements"] - len(payload["elements"]))
             return screen
         text = str((payload or {}).get("summary") or result) if isinstance(payload, dict) else result
+    total = 0
     for line in text.splitlines():
         if (header := _HEADER_RE.match(line)) is not None:
             screen.width, screen.height = int(header.group("w")), int(header.group("h"))
@@ -354,8 +361,11 @@ def parse_capture(result: Any) -> Screen:
                 box = tuple(float(element.group(k)) for k in ("x", "y", "bw", "bh"))
             index = int(element.group("index"))
             screen.controls[index] = Control(index, element.group("role"), label, box)  # type: ignore[arg-type]
+        elif (count := _TOTAL_RE.match(line)) is not None:
+            total = int(count.group(1))
         elif (scale := _SCALE_RE.search(line)) is not None:
             screen.scale = float(scale.group("scale"))
+    screen.missing = max(0, total - len(screen.controls))
     return screen
 
 

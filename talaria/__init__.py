@@ -29,7 +29,7 @@ from .context import build_context
 from .safety import Policy
 from .errand import run_errand
 from .i18n import tr
-from .schemas import TALARIA_BATCH, TALARIA_DO
+from .schemas import TALARIA_DO, batch_schema
 from .tracker import Tracker, session_key
 
 logger = logging.getLogger(__name__)
@@ -85,6 +85,12 @@ class Talaria:
             return default
         return default if value is None else value
 
+    def batch_max_steps(self) -> int:
+        try:
+            return max(1, int(self.setting("batch_max_steps", 12)))
+        except (TypeError, ValueError):   # read when Hermes starts too: a wrong value must not keep the plugin out
+            return 12
+
     def policy(self) -> Policy:
         return Policy.from_settings(self.setting)
 
@@ -121,7 +127,7 @@ class Talaria:
                 args or {}, dispatch=dispatch, policy=self.policy(), screen=lambda: self.tracker.get(key).screen,
                 record_capture=lambda result: self.tracker.record_capture(key, result),
                 interrupted=self._interrupted, hooks_active=pipeline is not None,
-                max_steps=max(1, int(self.setting("batch_max_steps", 12))), guided=state.guided,
+                max_steps=self.batch_max_steps(), guided=state.guided,
                 guided_delay=float(self.setting("follow_along_delay", 1.2)),
                 stop_on_unverified=bool(self.setting("stop_on_unverified", False)),
             )
@@ -234,7 +240,7 @@ def register(ctx: Any) -> None:
         ctx.register_rpc("state", link_state)
         ctx.register_rpc("command", link_command)
         ctx.register_rpc("blind", link_blind)
-    ctx.register_tool(name="talaria_batch", toolset="talaria", schema=TALARIA_BATCH, handler=plugin.batch_handler,
+    ctx.register_tool(name="talaria_batch", toolset="talaria", schema=batch_schema(plugin.batch_max_steps()), handler=plugin.batch_handler,
                       description="Several desktop actions in one call, verified once", emoji="🪽")
     ctx.register_tool(name="talaria_do", toolset="talaria", schema=TALARIA_DO, handler=plugin.errand_handler,
                       description="An on-screen errand on this Mac, done fast by Talaria Live", emoji="🪽")

@@ -86,17 +86,19 @@ def build_session(*, model: str = DEFAULT_LIVE_MODEL, voice: str = DEFAULT_VOICE
 
 # ── Credentials: Hermes's own readers, never stored or printed ─────────────────
 
-def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
-    """LiveCredentials in the order asked, from Hermes's GPT-Live module; and why none, if none."""
+def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str, str]:
+    """LiveCredentials in the order asked, from Hermes's GPT-Live module; why none, if none; and, for the trace, what
+    its private functions raised when they no longer are what Talaria calls."""
     try:
         from speech.voice import live as hermes_live  # noqa: PLC0415 - Hermes's own credential owner
     except Exception:  # pragma: no cover - outside Hermes
         return [], tr("cette version de Hermes n'a pas GPT-Live, mets Hermes à jour",
                       "this version of Hermes has no GPT-Live, update Hermes",
                       "esta versión de Hermes no tiene GPT-Live, actualiza Hermes",
-                      "diese Version von Hermes hat kein GPT-Live, aktualisiere Hermes")
+                      "diese Version von Hermes hat kein GPT-Live, aktualisiere Hermes"), ""
     found: list[Any] = []
     reasons: list[str] = []
+    changed: list[str] = []
     for kind in order:
         try:
             if kind == "nous":
@@ -115,8 +117,8 @@ def _hermes_credentials(order: tuple[str, ...]) -> tuple[list[Any], str]:
                 else:
                     reasons.append(tr("pas de clé OpenAI", "no OpenAI key", "ninguna clave de OpenAI", "kein OpenAI-Schlüssel"))
         except Exception as exc:
-            reasons.append(f"{kind} : {exc.__class__.__name__}")
-    return found, " ; ".join(reasons)
+            changed.append(f"{kind} : {exc.__class__.__name__} {_scrub(exc)}")
+    return found, " ; ".join(reasons), " | ".join(changed)
 
 
 def _lang() -> str:
@@ -215,13 +217,19 @@ def limit_message(provider: str, instead: str) -> str:
 
 
 # Nothing left on the account, whatever the status it comes with: a second try would only be refused again.
-_SPENT = ("usage_window", "credits_exhausted", "usage_limit_reached", "insufficient_quota", "credit balance",
-          "key limit exceeded", "free-models-per-day")
+# Hermes keeps the full list of these words (agent/error_classifier.py).
+_SPENT = ("usage_window", "credits_exhausted", "usage_limit_reached", "insufficient_quota", "insufficient_credits",
+          "insufficient credits", "credit balance", "credit_balance_exhausted", "out of extra usage", "key limit exceeded",
+          "budget limit exceeded", "spend_limit_exceeded", "usage_limit_exceeded", "spending-limit", "weekly usage limit",
+          "session usage limit", "free-models-per-day")
 
 
 def is_quota_refusal(status: Any, detail: str = "") -> bool:
     text = (detail or "").lower()
-    return status == 402 or any(word in text for word in _SPENT)
+    if status == 402 or any(word in text for word in _SPENT):
+        return True
+    # Gemini says it of a limit per minute too, with the seconds to wait; "PerDay" is in the name of the day's.
+    return "exceeded your current quota" in text and ("retry in" not in text or "perday" in text)
 
 
 def _scrub(text: Any) -> str:
@@ -261,7 +269,7 @@ def _no_internet(detail: str) -> dict[str, Any]:
 def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
              post: Optional[Callable[[Any, dict[str, Any], float], dict[str, Any]]] = None,
              credentials: Optional[Callable[[tuple[str, ...]], tuple[list[Any], str]]] = None,
-             online: Callable[[], bool] = _online) -> dict[str, Any]:
+             online: Optional[Callable[[], bool]] = None) -> dict[str, Any]:
     """The app's WebRTC offer in, the Live session's answer out (never a credential)."""
     # SDP lines end with CRLF, the last one included: the parser reads a stripped offer as truncated.
     offer = (offer_sdp or "").lstrip()
@@ -271,8 +279,12 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
     offer = offer.replace("\r\n", "\n").rstrip("\n").replace("\n", "\r\n") + "\r\n"
     auth = str(setting("rtc_auth", "nous") or "nous").strip().lower()
     order = AUTH_CHOICES.get(auth, AUTH_CHOICES["nous"])
-    creds, why = (credentials or _hermes_credentials)(order)
+    online = online or _online
+    creds, why, changed = (credentials or _hermes_credentials)(order)
     if not creds:
+        if changed:
+            from .brain import spoken  # noqa: PLC0415 - brain imports this module
+            return {"ok": False, "error": spoken("hermes_changed") + ".", "detail": changed}
         if not online():  # the sign-in could not be checked: nothing is wrong with the account
             return _no_internet(why)
         return {"ok": False, "error": tr("Aucun accès GPT-Live dans Hermes", "No GPT-Live access in Hermes",
@@ -283,6 +295,7 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
     models = [model] + ([FALLBACK_LIVE_MODEL] if model == DEFAULT_LIVE_MODEL else [])
     errors: list[str] = []   # for the trace
     answered = False         # someone was reached: the connection works
+    refused = ""             # the first account turned away for good: waiting changes nothing
     for cred in creds:
         for live_model in models:
             session = build_session(model=live_model, voice=str(setting("rtc_voice", DEFAULT_VOICE) or ""))
@@ -303,6 +316,8 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                 # An unknown model: try the fallback; anything else: next credential.
                 if exc.code in (400, 404) and "model" in detail.lower() and live_model != models[-1]:
                     continue
+                if exc.code in (401, 403, 404):
+                    refused = refused or ("Nous" if cred.kind == "nous" else "OpenAI")
                 break
             except Exception as exc:
                 answered = answered or not isinstance(exc, OSError)  # OSError: no name, no route, a timeout
@@ -319,12 +334,24 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
             if getattr(cred, "kind", "") == "nous" and session_id:
                 result["release_id"] = session_id
             return result
-    if not answered:
+    if not answered and not online():
         return _no_internet(" | ".join(errors))
-    return {"ok": False, "detail": " | ".join(errors),
-            "error": tr("GPT-Live a refusé la session : réessaie dans un instant.", "GPT-Live refused the session: try again in a moment.",
-                        "GPT-Live ha rechazado la sesión: vuelve a intentarlo en un momento.",
-                        "GPT-Live hat die Sitzung abgelehnt: Versuch es gleich noch einmal.") + " " + _INSTEAD[_lang()]["voice"]}
+    if refused == "OpenAI":
+        said = tr("Ta clé OpenAI ne donne pas accès à GPT-Live : vérifie-la dans Hermes.",
+                  "Your OpenAI key gives no access to GPT-Live: check it in Hermes.",
+                  "Tu clave de OpenAI no da acceso a GPT-Live: compruébala en Hermes.",
+                  "Dein OpenAI-Schlüssel gibt keinen Zugang zu GPT-Live: Prüfe ihn in Hermes.")
+    elif refused:
+        said = tr("Ton compte Nous ne donne pas accès à GPT-Live : reconnecte-le dans Hermes.",
+                  "Your Nous account gives no access to GPT-Live: reconnect it in Hermes.",
+                  "Tu cuenta de Nous no da acceso a GPT-Live: vuelve a conectarla en Hermes.",
+                  "Dein Nous-Konto gibt keinen Zugang zu GPT-Live: Verbinde es in Hermes neu.")
+    else:
+        said = tr("GPT-Live n'a pas pu ouvrir la session : réessaie dans un instant.",
+                  "GPT-Live could not open the session: try again in a moment.",
+                  "GPT-Live no ha podido abrir la sesión: vuelve a intentarlo en un momento.",
+                  "GPT-Live konnte die Sitzung nicht öffnen: Versuch es gleich noch einmal.")
+    return {"ok": False, "detail": " | ".join(errors), "error": said + " " + _INSTEAD[_lang()]["voice"]}
 
 
 def close(release_id: str) -> dict[str, Any]:
@@ -333,9 +360,9 @@ def close(release_id: str) -> dict[str, Any]:
     if not _ID_RE.match(release_id):
         return {"ok": False, "error": tr("Identifiant de session invalide.", "Invalid session id.",
                                          "Identificador de sesión no válido.", "Ungültige Sitzungskennung.")}
-    creds, why = _hermes_credentials(("nous",))
+    creds, why, changed = _hermes_credentials(("nous",))
     if not creds:
-        return {"ok": False, "error": why or "pas de compte Nous"}
+        return {"ok": False, "error": why or changed or "pas de compte Nous"}
     try:
         from speech.voice import live as hermes_live  # noqa: PLC0415
         outcome = hermes_live._close_on_gateway(creds[0], release_id)

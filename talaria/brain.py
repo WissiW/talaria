@@ -24,6 +24,7 @@ renews that connection when it gets old or is refused.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import queue
@@ -33,6 +34,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 from . import live, live_rtc
 
@@ -527,7 +529,8 @@ def _no_client(model: str, provider: str) -> Unavailable:
 
 # How providers say that the model itself is the problem (it sees no images, takes no tools, is gone or not in the
 # plan): saying the request another way changes nothing.
-_WRONG_MODEL = re.compile(r"supports? (image|vision|multimodal)|(image|vision|multimodal)\w*( \w+)? (is|are) not supported"
+_WRONG_MODEL = re.compile(r"supports? (image|vision|multimodal|tools?\b|function)|available on the free tier|on_free_tier"
+                          r"|(image|vision|multimodal)\w*( \w+)? (is|are) not supported"
                           r"|variant .?image_url|only .?text.? content|(invalid|unknown|unsupported|no such) model"
                           r"|not a (valid|multimodal) model|model_not_found|model\b.{0,80}(not found|not supported|does not exist)")
 
@@ -601,16 +604,32 @@ def spoken(key: str, **values: str) -> str:
     return row.get(code, row["en"]).format(**values)
 
 
+def _cut_off(exc: BaseException) -> bool:
+    """Nobody answered, and there is no Internet: not the model's fault. One on this network does without it."""
+    if _status(exc) is not None:
+        return False
+    try:
+        host = urlsplit(str(exc.request.url)).hostname or ""  # type: ignore[attr-defined]
+    except Exception:  # not every error says what it was asking
+        host = ""
+    try:
+        near = ipaddress.ip_address(host).is_private
+    except ValueError:  # a name
+        near = host == "localhost" or host.endswith(".local")
+    return not near and not live_rtc._online()
+
+
 def _plain_error(exc: BaseException) -> str:
     """What the user hears when the model cannot answer: one sentence, no provider jargon."""
     if isinstance(exc, Unavailable):
         return exc.said
-    if _status(exc) in (401, 403):
-        return spoken("access")
-    if _wrong_model(exc):
+    status = _status(exc)
+    if status != 401 and _wrong_model(exc):  # before 403: also how a model outside the plan is refused
         return spoken("wrong_model")
+    if status in (401, 403):
+        return spoken("access")
     if _transient(exc):
-        return spoken("busy")
+        return live_rtc._no_internet("")["error"] if _cut_off(exc) else spoken("busy")
     return spoken("refused")
 
 
@@ -1029,7 +1048,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 except ImportError as exc:
                     raise Unavailable(spoken("hermes_changed"), "this Hermes no longer offers the model client Talaria "
                                       "uses (agent.auxiliary_client)") from exc
-            made, resolved = resolver(provider, model=model, is_vision=True)
+            try:
+                made, resolved = resolver(provider, model=model, is_vision=True)
+            except (TypeError, AttributeError) as exc:  # still there, but no longer called this way
+                raise Unavailable(spoken("hermes_changed"), f"Hermes's model client: {exc}") from exc
             if made is None:
                 raise _no_client(model, provider)
             state.update(client=made, name=resolved or model, at=time.monotonic())

@@ -26,11 +26,6 @@ def failing(exc):
     return complete
 
 
-@pytest.fixture(autouse=True)
-def _connected(monkeypatch):
-    monkeypatch.setattr(live_rtc, "_online", lambda: True)
-
-
 def error_of(complete, **kw):
     sent = []
     brain.Brain(complete, stream=None, **kw).run({"id": "t1", "text": "Fais"}, sent.append, lambda i: None)
@@ -88,6 +83,27 @@ def test_a_hermes_that_changed_asks_for_an_update(monkeypatch, lang):
     assert "auxiliary_client" in said["detail"] and "auxiliary_client" not in said["error"]
 
 
+@pytest.mark.parametrize("error", (TypeError("got an unexpected keyword argument 'is_vision'"), AttributeError("no attribute 'x'")))
+def test_a_hermes_whose_client_is_asked_another_way_asks_for_an_update_too(error):
+    def resolve(*a, **k):
+        raise error
+    said = error_of(brain.hermes_complete("m", resolve=resolve))
+    assert said["error"] == brain.spoken("hermes_changed") and str(error) in said["detail"]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_hermes_whose_voice_changed_asks_for_an_update(monkeypatch, lang):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    voice = ModuleType("speech.voice")
+    voice.live = ModuleType("speech.voice.live")   # no `_nous_login` in it any more
+    monkeypatch.setitem(sys.modules, "speech", ModuleType("speech"))
+    monkeypatch.setitem(sys.modules, "speech.voice", voice)
+    said = live_rtc.exchange("v=0\r\n", lambda key, default: default)
+    assert "AttributeError" not in said["error"] and "_nous_login" not in said["error"]
+    assert brain.spoken("hermes_changed") in said["error"]
+    assert "_nous_login" in said["detail"]
+
+
 @pytest.mark.parametrize("status, text", [
     (404, "{'error': {'message': 'No endpoints found that support image input', 'code': 404}}"),
     (404, "{'type': 'error', 'error': {'type': 'not_found_error', 'message': 'model: claude-old'}}"),
@@ -95,6 +111,10 @@ def test_a_hermes_that_changed_asks_for_an_update(monkeypatch, lang):
     (400, "{'error': {'message': 'This model does not support image inputs'}}"),
     (400, "{'detail': \"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\"}"),
     (500, "{'error': {'message': 'image input is not supported - hint: you may need to provide the mmproj'}}"),
+    (400, "{'error': {'message': 'registry.ollama.ai/library/gemma3:4b does not support tools'}}"),
+    (400, "{'error': {'message': 'This model does not support tool use'}}"),
+    (403, "{'error': {'code': 'model_not_supported_on_free_tier', 'message': 'Model is not available on the free tier'}}"),
+    (404, "{'error': {'message': 'Model is not available on the free tier'}}"),
 ])
 def test_a_model_that_cannot_do_it_is_changed_not_asked_again(status, text):
     said = brain._plain_error(Refused(status, text))
@@ -121,11 +141,32 @@ LIMITS = [
     (400, "{'error': {'message': 'Your credit balance is too low to access the Anthropic API'}}"),
     (403, "{'error': {'message': 'Key limit exceeded (total limit)', 'code': 403}}"),
     (429, "{'error': {'message': 'Rate limit exceeded: free-models-per-day', 'code': 429}}"),
+    # Hermes's own list of them (agent/error_classifier.py)
+    (400, "{'error': {'message': \"You're out of extra usage. Add more at claude.ai/settings/usage\"}}"),
+    (403, "{'error': {'message': 'Budget limit exceeded (monthly limit)', 'code': 403}}"),
+    (403, "{'error': {'code': 'personal-team-blocked:spending-limit', 'message': 'Forbidden'}}"),
+    (429, "{'error': {'code': 'organization_spend_limit_exceeded', 'message': 'Limit reached'}}"),
+    (429, "{'error': {'message': 'you have reached your weekly usage limit, upgrade for higher limits'}}"),
+    (429, "{'error': {'message': 'You exceeded your current quota, please check your plan and billing details.'}}"),
+    (429, "[{'error': {'message': 'You exceeded your current quota. Please retry in 33.5s.', 'details': [{'violations': "
+          "[{'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier'}]}]}}]"),
 ]
 
 
-def test_a_passing_rate_limit_is_still_one():
-    assert brain._plain_error(Refused(429, "{'error': {'message': 'Rate limit reached, try again in 2 s'}}")) == brain.spoken("busy")
+@pytest.mark.parametrize("text", (
+    "{'error': {'message': 'Rate limit reached, try again in 2 s'}}",
+    "[{'error': {'message': 'You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests, "
+    "limit: 10. Please retry in 12.4s.'}}]",   # Gemini, so many a minute
+))
+def test_a_passing_rate_limit_is_still_one(text):
+    assert not live_rtc.is_quota_refusal(429, text)
+    assert brain._plain_error(Refused(429, text)) == brain.spoken("busy")
+
+
+def test_empty_hermes_credits_are_not_a_model_that_no_longer_exists(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    said = error_of(failing(Refused(404, "{'error': {'code': 'insufficient_credits_for_paid_model', 'message': 'Not Found'}}")))
+    assert said.get("quota") and "Hermes quota" in said["error"]
 
 
 def served(setting, *lines, **kw):
@@ -180,7 +221,27 @@ def test_a_model_picked_while_it_runs_brings_its_own_account(monkeypatch):
 
 def exchange(post, *creds, **settings):
     return live_rtc.exchange("v=0\r\n", lambda key, default: settings.get(key, default), post=post,
-                             credentials=lambda order: (list(creds), ""))
+                             credentials=lambda order: (list(creds), "", ""))
+
+
+def answering(status, body):
+    def post(cred, sent, timeout):
+        raise urllib.error.HTTPError("https://x", status, "", None, io.BytesIO(body))
+    return post
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("status, body", ((401, b'{"error": {"code": "invalid_api_key"}}'), (403, b'{"error": {"code": "model_not_found"}}'),
+                                          (404, b'{"error": {"code": "model_not_found"}}')))
+def test_a_voice_account_refused_is_checked_not_tried_again(monkeypatch, status, body, lang):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    later = exchange(answering(503, b""), NOUS)["error"].partition(":")[2]   # « try again in a moment »
+    mine = exchange(answering(status, body), NS(source="api_key", kind="api_key"))
+    hermes = exchange(answering(status, body), NOUS)
+    for said, account in ((mine, "OpenAI"), (hermes, "Nous")):
+        assert later not in said["error"] and account in said["error"] and "Gemini Live" in said["error"]
+        assert body.decode() in said["detail"] and "_" not in said["error"]
+    assert "Nous" not in mine["error"] and "OpenAI" not in hermes["error"]
 
 
 def test_the_voice_on_an_openai_key_never_blames_the_hermes_quota():
@@ -205,9 +266,42 @@ def unreachable(cred, body, timeout):
 @pytest.mark.parametrize("lang", LANGS)
 def test_without_internet_the_voice_says_so(monkeypatch, lang):
     monkeypatch.setenv("TALARIA_LANG", lang)
+    monkeypatch.setattr(live_rtc, "_online", lambda: False)
     said = exchange(unreachable, NOUS)
     assert "injoignable" not in said["error"] and "urlopen" not in said["error"]
     assert said["error"].startswith(OFFLINE[lang]) and "nodename" in said["detail"]
+
+
+def test_a_voice_out_of_reach_alone_is_not_a_missing_connection(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    said = exchange(unreachable, NOUS)   # the rest of the Internet answers
+    assert "Internet" not in said["error"] and "in a moment" in said["error"] and "nodename" in said["detail"]
+
+
+class APIConnectionError(Exception):
+    """As the OpenAI client raises it: no status, and the address asked."""
+
+    def __init__(self, url="https://inference.example.com/v1/chat/completions"):
+        super().__init__("Connection error.")
+        self.request = NS(url=url)
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_without_internet_the_model_is_not_blamed(monkeypatch, lang):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    cut = APIConnectionError()
+    assert error_of(failing(cut))["error"] == brain.spoken("busy")   # the connection works: the model alone
+    monkeypatch.setattr(live_rtc, "_online", lambda: False)
+    assert error_of(failing(cut))["error"].startswith(OFFLINE[lang])
+    assert error_of(failing(TimeoutError("timed out")))["error"].startswith(OFFLINE[lang])
+    assert error_of(failing(Refused(503, "overloaded")))["error"] == brain.spoken("busy")   # somebody answered
+
+
+@pytest.mark.parametrize("url", ("http://127.0.0.1:8000/v1", "http://localhost:11434/v1", "http://192.168.1.20:1234/v1",
+                                 "http://[::1]:8000/v1", "http://studio.local:8000/v1"))
+def test_a_model_on_this_network_needs_no_internet(monkeypatch, url):
+    monkeypatch.setattr(live_rtc, "_online", lambda: False)
+    assert error_of(failing(APIConnectionError(url)))["error"] == brain.spoken("busy")
 
 
 def test_a_voice_refused_is_not_a_missing_connection(monkeypatch):
@@ -227,7 +321,7 @@ def test_a_voice_refused_is_not_a_missing_connection(monkeypatch):
 def test_no_credential_blames_the_account_only_with_a_connection(monkeypatch, online):
     monkeypatch.setenv("TALARIA_LANG", "en")
     said = live_rtc.exchange("v=0\r\n", lambda key, default: default, online=lambda: online,
-                             credentials=lambda order: ([], "GPT-Live could not verify your Nous login: sign in again."))
+                             credentials=lambda order: ([], "GPT-Live could not verify your Nous login: sign in again.", ""))
     assert ("sign in again" in said["error"]) is online and not said["error"].endswith("..")
     assert said["error"].startswith(OFFLINE["en"]) is not online
 

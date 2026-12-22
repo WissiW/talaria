@@ -64,6 +64,7 @@ const LOCALES = {
     wayChatTitle: "In a Hermes conversation",
     wayKeyText: "⌃ Space, then talk. The capsule stays on screen until you say “stop” or press again.",
     wayKeyTitle: "From any app",
+    updateApp: "The plugin is now {v}: run \"hermes talaria app\" in a terminal to bring the app up to date.",
     waysNote: "Talaria uses your Hermes agent's memory and tools, and hands it what takes longer.",
     waysTitle: "Two ways to call it",
     journalOff: "No",
@@ -113,7 +114,7 @@ const LOCALES = {
     muted: 'Mic off', mutedSub: 'Talaria hears nothing. You can still type.', confirm: 'About to act', error: 'Something went wrong', micOn: 'Mic on', micOff: 'Mic off', guided: 'Slow cursor',
     ask: 'Type a request', send: 'Send',
     permissions: 'macOS permissions', permissionsSub: 'Talaria cannot work without all three.', screen: 'Screen Recording', accessibility: 'Accessibility', microphone: 'Microphone', allow: 'Allow',
-    notMac: 'Not on this system yet', notMacSub: 'Talaria runs on macOS today. Windows and Linux are planned.',
+    notMac: 'Not on this system', notMacSub: 'Talaria runs on macOS, Windows and Linux, but not on this system or processor.',
     unreachable: 'Hermes cannot reach Talaria', unreachableSub: 'Check that the Talaria plugin is on in Capabilities → Plugins, then try again.', retry: 'Try again', failed: 'Talaria did not answer. Try again.'
   },
   fr: {
@@ -171,6 +172,7 @@ const LOCALES = {
     wayChatTitle: "Dans une discussion Hermes",
     wayKeyText: "⌃ Espace, puis parle. La capsule reste à l'écran jusqu'à ce que tu dises « stop » ou que tu rappuies.",
     wayKeyTitle: "Depuis n'importe quelle app",
+    updateApp: "Le plugin est passé en {v} : lance « hermes talaria app » dans un terminal pour mettre l'app à jour.",
     waysNote: "Talaria utilise la mémoire et les outils de ton agent Hermes, et lui confie ce qui demande plus de temps.",
     waysTitle: "Deux façons de l'appeler",
     journalOff: "Non",
@@ -220,7 +222,7 @@ const LOCALES = {
     muted: 'Micro coupé', mutedSub: "Talaria n'entend rien. Tu peux encore écrire.", confirm: "Sur le point d'agir", error: "Quelque chose n'a pas marché", micOn: 'Micro ouvert', micOff: 'Micro coupé', guided: 'Curseur lent',
     ask: 'Écris une demande', send: 'Envoyer',
     permissions: 'Autorisations macOS', permissionsSub: 'Talaria a besoin des trois pour fonctionner.', screen: "Enregistrement de l'écran", accessibility: 'Accessibilité', microphone: 'Micro', allow: 'Autoriser',
-    notMac: 'Pas encore sur ce système', notMacSub: "Talaria marche aujourd'hui sur macOS. Windows et Linux sont prévus.",
+    notMac: 'Pas sur ce système', notMacSub: "Talaria marche sur macOS, Windows et Linux, mais pas sur ce système ou ce processeur.",
     unreachable: 'Hermes ne joint pas Talaria', unreachableSub: 'Vérifie que le plugin Talaria est activé dans Capacités → Plugins, puis réessaie.', retry: 'Réessayer', failed: "Talaria n'a pas répondu. Réessaie."
   },
   es: {
@@ -278,6 +280,7 @@ const LOCALES = {
     wayChatTitle: "En una conversación de Hermes",
     wayKeyText: "⌃ Espacio y habla. La cápsula se queda en pantalla hasta que digas «stop» o vuelvas a pulsar.",
     wayKeyTitle: "Desde cualquier app",
+    updateApp: "El plugin ya está en la {v}: ejecuta «hermes talaria app» en un terminal para actualizar la app.",
     waysNote: "Talaria usa la memoria y las herramientas de tu agente Hermes, y le confía lo que lleva más tiempo.",
     waysTitle: "Dos formas de llamarla",
     journalOff: "No",
@@ -338,8 +341,8 @@ const LOCALES = {
     accessibility: "Accesibilidad",
     microphone: "Micrófono",
     allow: "Permitir",
-    notMac: "Aún no en este sistema",
-    notMacSub: "Talaria funciona hoy en macOS. Windows y Linux están previstos.",
+    notMac: "No en este sistema",
+    notMacSub: "Talaria funciona en macOS, Windows y Linux, pero no en este sistema o procesador.",
     unreachable: "Hermes no puede contactar con Talaria",
     unreachableSub: "Comprueba que el plugin Talaria está activado en los ajustes de plugins y vuelve a intentarlo.",
     retry: "Reintentar",
@@ -413,6 +416,7 @@ const LOCALES = {
     wayChatTitle: "In einem Hermes-Gespräch",
     wayKeyText: "⌃ Leertaste, dann sprechen. Die Kapsel bleibt sichtbar, bis du „Stopp“ sagst oder erneut drückst.",
     wayKeyTitle: "Aus jeder App",
+    updateApp: "Das Plugin ist jetzt {v}: Starte „hermes talaria app“ im Terminal, um die App zu aktualisieren.",
     waysNote: "Talaria nutzt das Gedächtnis und die Werkzeuge deines Hermes-Agenten und gibt ihm ab, was länger dauert.",
     waysTitle: "Zwei Wege, sie zu rufen",
     journalOff: "Nein",
@@ -473,8 +477,8 @@ const LOCALES = {
     accessibility: "Bedienungshilfen",
     microphone: "Mikrofon",
     allow: "Erlauben",
-    notMac: "Noch nicht auf diesem System",
-    notMacSub: "Talaria läuft heute auf macOS. Windows und Linux sind geplant.",
+    notMac: "Nicht auf diesem System",
+    notMacSub: "Talaria läuft auf macOS, Windows und Linux, aber nicht auf diesem System oder Prozessor.",
     unreachable: "Hermes erreicht Talaria nicht",
     unreachableSub: "Prüfe in den Plugin-Einstellungen, ob das Talaria-Plugin aktiviert ist, und versuche es erneut.",
     retry: "Erneut versuchen",
@@ -1113,7 +1117,7 @@ function Foot({ state, t, open }) {
         const current = now.journal === false ? 'off' : now.journal_one ? 'one' : 'on'
         return jsx('button', { type: 'button', role: 'radio', 'aria-checked': current === id, disabled: busy, onClick: () => current !== id && void choose('journal', id, { journal: id !== 'off', ...(id !== 'off' ? { journal_one: id === 'one' } : {}) }), children: label }, id)
       }) }) }),
-      jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
+      state.platform && state.platform !== 'darwin' ? null : jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })
 }
@@ -1170,6 +1174,7 @@ function About({ state, t }) {
           jsx(Row, { title: t('neverTitle'), sub: jsx('ul', { className: 'tal-never', children: ['n1', 'n2', 'n3'].map(key => jsx('li', { children: t(key) }, key)) }), children: jsx('button', { type: 'button', className: 'tal-q', onClick: () => hermesSettings(`/settings?tab=plugins&agent=${ID}`), children: t('editLists') }) })
         ] })
       ] }),
+      state.update ? jsx('p', { className: 'tal-note', children: t('updateApp').replace('{v}', state.update) }) : null,
       jsxs('footer', { className: 'tal-end', children: [
         state.version ? jsx('span', { children: `Talaria ${state.version}` }) : null,
         jsxs('a', { href: GITHUB, target: '_blank', rel: 'noreferrer', onClick: event => { if (host.openExternal) { event.preventDefault(); host.openExternal(GITHUB) } }, children: [jsx(Codicon, { name: 'star-empty', size: '0.95rem' }), t('source')] })

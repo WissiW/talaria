@@ -70,3 +70,12 @@ test('Hermes tools left off by the install: the page says so and what to run, wh
     }
   }
 })
+
+test('the slow cursor is offered on the Mac only: elsewhere the switch did nothing', async () => {
+  const { LOCALES } = await page()
+  for (const language of LANGUAGES) {
+    const name = LOCALES[language].guided
+    assert.ok((await shown(RUNNING, language)).includes(name), 'offered on the Mac')
+    for (const platform of ['win32', 'linux']) assert.ok(!(await shown({ ...RUNNING, platform }, language)).includes(name), platform)
+  }
+})

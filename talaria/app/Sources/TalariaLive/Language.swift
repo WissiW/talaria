@@ -8,7 +8,7 @@ enum Language {
     private(set) static var code = pick()
 
     private static func pick() -> String {
-        for wanted in [UserDefaults.standard.string(forKey: key)].compactMap({ $0 }) + Locale.preferredLanguages {
+        for wanted in [Kept[key]].compactMap({ $0 }) + Locale.preferredLanguages {
             return known.first { wanted.lowercased().hasPrefix($0) } ?? "en"
         }
         return "en"
@@ -17,14 +17,14 @@ enum Language {
     /// The Hermes page gives its full language ("pt-BR"): the voice speaks it even when our own words are in English.
     static func use(_ wanted: String) {
         guard wanted.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil else { return }
-        UserDefaults.standard.set(wanted, forKey: key)
+        Kept[key] = wanted
         code = pick()
         export()
     }
 
     /// For the Hermes commands the app starts: the language the voice falls back to.
     static func export() {
-        setenv("TALARIA_LANG", UserDefaults.standard.string(forKey: key) ?? Locale.preferredLanguages.first ?? "en", 1)
+        setenv("TALARIA_LANG", Kept[key] ?? Locale.preferredLanguages.first ?? "en", 1)
     }
 }
 
@@ -51,6 +51,20 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Stopped.", "Detenido.", "Beendet."),
     "Arrêté (Échap).":
         ("Stopped (Esc).", "Detenido (Esc).", "Beendet (Esc)."),
+    "Arrêté avant la fin.":
+        ("Stopped before the end.", "Detenido antes de terminar.", "Vor dem Ende gestoppt."),
+    "Terminé.":
+        ("Finished.", "Terminado.", "Fertig."),
+    "Mac en veille":
+        ("Mac asleep", "Mac en reposo", "Mac im Ruhezustand"),
+    "Je vérifie…":
+        ("Checking…", "Comprobando…", "Ich prüfe…"),
+    "Ton agent a fini":
+        ("Your agent is done", "Tu agente ha terminado", "Dein Agent ist fertig"),
+    "La voix ne répond pas. Vérifie ta connexion, puis réessaie.":
+        ("The voice is not answering. Check your connection, then try again.", "La voz no responde. Comprueba tu conexión y vuelve a intentarlo.", "Die Stimme antwortet nicht. Prüfe deine Verbindung und versuche es dann erneut."),
+    "Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).":
+        ("Talaria was updated: run “hermes talaria app” to update the app (%@ → %@).", "Talaria se ha actualizado: ejecuta «hermes talaria app» para actualizar la app (%@ → %@).", "Talaria wurde aktualisiert: Führe „hermes talaria app“ aus, um die App zu aktualisieren (%@ → %@)."),
     "Connexion…":
         ("Connecting…", "Conectando…", "Verbinden…"),
     "C'est fait.":
@@ -122,8 +136,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Pick Talaria Live. Not there? “Choose App…”, then search for “Talaria” or drag its icon.",
          "Elige Talaria Live. ¿No aparece? «Seleccionar app…» y busca «Talaria» o arrastra su icono.",
          "Wähle Talaria Live. Nicht dabei? „App auswählen …“, dann such nach „Talaria“ oder zieh das Symbol hinein."),
-    "« Ignorer les protections système », puis confirme.":
-        ("“Override System Protections”, then confirm.", "«Anular protecciones del sistema» y confirma.", "„Schutzfunktionen des Systems umgehen“, dann bestätigen."),
+    "« Ignorer les protections du système », puis confirme.":
+        ("“Bypass System Protections”, then confirm.", "«Eludir las protecciones del sistema» y confirma.", "„Systemschutz umgehen“, dann bestätigen."),
     "Talaria Live est déjà dans la liste ? Retire-la avec −.":
         ("Talaria Live already in the list? Remove it with −.", "¿Talaria Live ya está en la lista? Quítala con −.",
          "Talaria Live steht schon in der Liste? Entferne sie mit −."),

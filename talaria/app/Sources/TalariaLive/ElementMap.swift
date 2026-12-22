@@ -162,15 +162,25 @@ final class ElementMap {
         let names = [Snapper.normalize(wanted)] + (aliases[raw] ?? []).map(Snapper.normalize)
         var best: (Double, ScreenControl)?
         for control in controls {
-            let label = Snapper.normalize(control.label)
+            let labels = Set([Snapper.normalize(control.label), Snapper.plain(control.label)])
             let rawLabel = control.label.trimmingCharacters(in: .whitespaces).lowercased()
-            var score = names.map { Snapper.similarity(label, $0) }.max() ?? 0
+            var score = names.flatMap { name in labels.map { Snapper.similarity($0, name) } }.max() ?? 0
             if !raw.isEmpty, rawLabel == raw { score = 1 }   // symbols the normaliser would drop ("=", "×")
             // A button beats a text with the same name; among equals, the first (top-left) wins.
             if control.role == "AXStaticText" { score -= 0.05 }
             if score >= 0.75, best == nil || score > best!.0 { best = (score, control) }
         }
         return best?.1
+    }
+
+    /// The control a number and a name point to. When they disagree, the name is what the brain meant. A longer name that
+    /// holds it (a message, cut short) keeps its number, unless another control has exactly that name: « Quitter » beside
+    /// « Quitter sans enregistrer ». nil: that control is the opposite of the name, and nothing else carries it.
+    static func meant(_ control: ScreenControl, _ label: String, named: ScreenControl?) -> ScreenControl? {
+        let wanted = Snapper.normalize(label), opposite = Snapper.opposed(label, control.label)
+        if label.isEmpty || (!opposite && best(label, in: [control]) != nil) { return control }
+        if let named, opposite || !Snapper.holds(Snapper.normalize(control.label), wanted) || Snapper.normalize(named.label) == wanted { return named }
+        return opposite ? nil : control
     }
 
     // MARK: Reading the accessibility tree

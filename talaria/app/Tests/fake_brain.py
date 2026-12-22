@@ -13,6 +13,10 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "total" in the request: an app opened, then, once its window is sent back, two readings with an action between them;
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
 - "juin": Hermes's approvals, off at the start, are said to be back on;
+- "réponds à": a text typed and the shortcut that sends it, in one plan ("en une fois": typed and validated at once);
+- "envoie la": that shortcut alone; "recherche": a text typed in a search field and validated;
+- "formulaire": two fields, then sent; "cherche Paul": a search validated, then a reply sent; "deux lignes": then ⌘V;
+- "silence": action A at once, then nothing, as during a long search;
 - anything else: one action, then "Fait".
 """
 import json
@@ -46,6 +50,18 @@ def act(task_id, label, n):
     return {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "click", "args": {"label": label}}}
 
 
+def plan_of(task_id, *steps):
+    """One whole turn: each step a tool name and its arguments."""
+    def go():
+        time.sleep(0.4)
+        if task_id in cancelled:
+            return
+        for n, (name, args) in enumerate(steps, 1):
+            send({"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": name, "args": args}})
+        send({"type": "actions_end", "id": task_id})
+    threading.Thread(target=go, daemon=True).start()
+
+
 def start(task):
     task_id, text = task["id"], task.get("text", "")
     plans[task_id] = text
@@ -66,6 +82,24 @@ def start(task):
         later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
     elif "quota" in text.lower():   # refused, as when the Hermes quota is used up
         later(0.4, task_id, {"type": "error", "id": task_id, "quota": True, "error": "Quota Hermes du jour épuisé"})
+    elif "en une fois" in text:
+        plan_of(task_id, ("type_text", {"text": "Bonjour Paul, c'est d'accord pour demain.", "submit": True, "intent": "send"}))
+    elif "éponds à" in text:
+        plan_of(task_id, ("type_text", {"text": "Bonjour Paul, c'est d'accord pour demain."}), ("press_keys", {"keys": "cmd+return"}))
+    elif "nvoie la" in text:
+        plan_of(task_id, ("press_keys", {"keys": "cmd+return"}))
+    elif "la recherche" in text:
+        plan_of(task_id, ("type_text", {"text": "horaires de la piscine", "submit": True}))
+    elif "formulaire" in text:
+        plan_of(task_id, ("type_text", {"text": "paul@example.com"}), ("press_keys", {"keys": "tab"}),
+                ("type_text", {"text": "C'est d'accord pour demain."}), ("press_keys", {"keys": "cmd+return"}))
+    elif "herche Paul" in text:
+        plan_of(task_id, ("type_text", {"text": "Paul", "submit": True}), ("type_text", {"text": "C'est d'accord pour demain."}),
+                ("press_keys", {"keys": "cmd+return"}))
+    elif "deux lignes" in text:
+        plan_of(task_id, ("type_text", {"text": "Bonjour Paul,\nvoici le lien : "}), ("press_keys", {"keys": "cmd+v"}))
+    elif "silence" in text:
+        later(0.4, task_id, act(task_id, "A", 1))
     elif "fois cinq fois" in text:   # many actions, over 5 s
         def many():
             for n in range(12):

@@ -26,7 +26,7 @@ const lang = (navigator.language || 'fr').slice(0, 2)
 input.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.en
 document.getElementById('confirm-hint').textContent = HINT[lang] || HINT.en
 
-window.TalariaOrb.animate(document.getElementById('orb'), () => ({
+const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   mode: state.mode,
   tone: state.mode === 'confirm' ? 'warn' : state.mode === 'muted' || state.mode === 'idle' ? 'off' : '',
   color: state.brain && state.brain.color,
@@ -94,8 +94,11 @@ function renderChoices (choices) {
 }
 
 function render () {
-  document.body.toggleAttribute('data-shown', state.phase && state.phase !== 'idle' || state.mode === 'error')
+  const shown = state.phase && state.phase !== 'idle' || state.mode === 'error'
+  document.body.toggleAttribute('data-shown', shown)
+  if (shown && wake) wake()
   pill.dataset.mode = state.mode
+  if (typing && state.phase === 'idle') setTyping(false)  // the field closes with its session
   placeField()
   pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
   const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : 'session']

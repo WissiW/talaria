@@ -64,13 +64,15 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "publier", "publish", "post",
     # The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
     "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
-    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra",
+    "finalizar pedido", "finalizar el pedido", "realizar compra", "realizar la compra", "eliminar", "borrar", "suprimir",
     "papelera", "publicar", "postear",
     "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
     "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
     "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "veröffentlichen", "posten",
     *FORM_WORDS,
     # Accepting something that binds. "Accept" alone is every cookie banner: never here.
+    "accepte les termes", "accepter les termes",
     "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
     "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
     "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
@@ -87,6 +89,14 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "stimme den allgemeinen geschäftsbedingungen", "teilnahmebedingungen akzeptieren", "agb akzeptieren",
     "akzeptiere die agb", "stimme den agb", "agb zustimmen", "angebot annehmen", "angebot akzeptieren",
     "einladung annehmen", "einladung akzeptieren", "vertrag annehmen", "vertrag akzeptieren", "akzeptiere den vertrag",
+)
+
+# What only looks like one of these buttons: something still to be done ("Factures à valider"), a cookie panel's
+# "Confirm my choices", an accounting entry ("Offene Posten"). Taken out of the folded label first; the same on the Mac.
+HARMLESS = (
+    r"\ba (valider|confirmer|soumettre)\b|\b(por|pendientes? de) confirmar\b|(?<!\bum )\bzu bestatigen\b|\boffene[nr]? posten\b"
+    r"|\b(confirm|confirmer|valider|confirmar)( (my|your|mes|ma|vos|les|la|mis|mi|tus|las))?( cookie)? (choices|choix|selection|seleccion|preferences|preferencias|cookies)\b"
+    r"|\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\b"
 )
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
@@ -317,7 +327,7 @@ class Policy:
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
-        folded = _fold(re.sub(r"(?i)\bà valider\b", "", label))   # still to be done: a status, not a button
+        folded = re.sub(HARMLESS, "", _fold(label))
         for word in self.confirm_words:
             if _match_word(folded, word):
                 return word

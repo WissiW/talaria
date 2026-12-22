@@ -36,10 +36,40 @@ struct SettingsData {
         "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
         "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
     ]
-    var confirmWords: [String] = [
-        "envoyer", "envoi", "send", "payer", "paiement", "pay", "payment", "régler", "virement", "transfer",
-        "transférer", "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
-        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin", "publier", "publish", "post",
+    var confirmWords: [String] = [  // the list of safety.py, whose own wins as soon as Hermes has sent it
+        "envoyer", "envoi", "send",
+        "payer", "paiement", "pay", "payment", "régler",
+        "virement", "transfer", "transférer",
+        "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
+        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
+        "publier", "publish", "post",
+        // The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
+        "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
+        "hacer pedido", "tramitar pedido", "finalizar pedido", "finalizar el pedido", "realizar compra", "realizar la compra",
+        "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+        "papelera", "publicar", "postear",
+        "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
+        "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
+        "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "veröffentlichen", "posten",
+        // The last button of a form (SafetyGuard.formWords).
+        "confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen",
+        // Accepting something that binds. "Accept" alone is every cookie banner: never here.
+        "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
+        "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
+        "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv", "accepte les termes", "accepter les termes",
+        "accept terms", "accept the terms", "accept all terms", "agree to terms", "agree to the terms", "accept offer",
+        "accept the offer", "accept this offer", "accept invitation", "accept the invitation", "accept this invitation",
+        "accept invite", "accept contract", "accept the contract", "accept agreement", "accept the agreement",
+        "accept the license agreement",
+        "aceptar términos", "aceptar los términos", "acepto los términos", "aceptar condiciones", "aceptar las condiciones",
+        "acepto las condiciones", "aceptar oferta", "aceptar la oferta", "acepto la oferta", "aceptar invitación",
+        "aceptar la invitación", "acepto la invitación", "aceptar contrato", "aceptar el contrato", "acepto el contrato",
+        "bedingungen akzeptieren", "akzeptiere die bedingungen", "nutzungsbedingungen akzeptieren",
+        "akzeptiere die nutzungsbedingungen", "stimme den nutzungsbedingungen", "geschäftsbedingungen akzeptieren",
+        "akzeptiere die geschäftsbedingungen", "akzeptiere die allgemeinen geschäftsbedingungen", "stimme den geschäftsbedingungen",
+        "stimme den allgemeinen geschäftsbedingungen", "teilnahmebedingungen akzeptieren", "agb akzeptieren",
+        "akzeptiere die agb", "stimme den agb", "agb zustimmen", "angebot annehmen", "angebot akzeptieren",
+        "einladung annehmen", "einladung akzeptieren", "vertrag annehmen", "vertrag akzeptieren", "akzeptiere den vertrag",
     ]
     var messagingApps: [String] = [
         "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
@@ -119,6 +149,20 @@ final class Settings {
         if let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             try? raw.write(to: file, options: .atomic)
         }
+    }
+}
+
+/// What the app remembers by itself: where the capsule was left, your language, the voice's model. A self-test keeps its
+/// own in memory: run on your Mac, it does not move your capsule.
+enum Kept {
+    private static var trial: [String: String]?
+    private static let lock = NSLock()
+
+    static func startTrial() { trial = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).compactMapValues { $0 as? String } }
+
+    static subscript(key: String) -> String? {
+        get { lock.withLock { trial == nil ? UserDefaults.standard.string(forKey: key) : trial?[key] } }
+        set { lock.withLock { if trial == nil { UserDefaults.standard.set(newValue, forKey: key) } else { trial?[key] = newValue } } }
     }
 }
 

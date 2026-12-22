@@ -84,17 +84,75 @@ enum Snapper {
         return a.moved < b.moved
     }
 
-    /// 1 for the same name, 0.8 when one contains the other, else shared words.
-    static func similarity(_ a: String, _ b: String) -> Double {
+    /// The words that say no, once normalised. These three are the same in driver.py. « sin » alone is the calculator's sine.
+    private static let not = #"\b(?:ne|pas|jamais|sans|non|aucune?|not|never|no|without|cannot|(?:do|does|ca|wo)n ?t|nicht|nie|niemals|nein|ohne|kein(?:e[mnrs]?)?|nunca|jamas|ningun[ao]?|sin(?= ))\b"#
+    /// What undoes an action: said before it, or after it in German.
+    private static let undo = #"^(?:arrete|annule|stop|cancel|undo|remove|dejar(?= de ))|\b(?:beenden|aufheben|abbrechen|entfernen)$"#
+    /// After the whole name, how the thing is: « Boîte de réception 12 non lus », « Bluetooth, non connecté ».
+    private static let state = #"^(?: \d+(?: \w+)?)? (?:non|not|no|pas|aucune?|nicht|kein(?:e[mnrs]?)?)\b"#
+    /// Between the « no » and what it says no to: « No volver a mostrar », « Ne pas l'enregistrer ».
+    private static let small: Set<Substring> = ["plus", "mehr", "mas", "erneut", "volver", "a", "de", "d", "l", "le", "la", "les", "m", "me",
+                                                "s", "se", "the"]
+
+    private static func negated(_ name: String) -> Bool { name.range(of: not, options: .regularExpression) != nil }
+
+    /// A name normalised, without the « no » that answers a question: « Non, annuler » does cancel.
+    static func plain(_ name: String) -> String {
+        normalize(name.replacingOccurrences(of: #"(?i)^\W*(?:non?|nein)\s*[,!](?=\s*\w)"#, with: "", options: .regularExpression))
+    }
+
+    /// One says no to what the other does: « Ne pas enregistrer » and « Enregistrer », « Désactiver » and « Activer ».
+    static func opposed(_ a: String, _ b: String) -> Bool {
+        let a = plain(a), b = plain(b), one = sense(a), other = sense(b)
+        return !one.denied.isDisjoint(with: other.done) || !other.denied.isDisjoint(with: one.done)
+            || undoes(a, b) && holds(a, b) || undoes(b, a) && holds(b, a)
+    }
+
+    /// The words a name does, and the one it says no to: « Quitter sans enregistrer » does « quitter ».
+    private static func sense(_ name: String) -> (done: Set<Substring>, denied: Set<Substring>) {
+        let no = name.range(of: not, options: .regularExpression)
+        let all = Set(name.split(separator: " "))
+        let after = name[(no?.upperBound ?? name.endIndex)...].split(separator: " ")
+        var denied = Set(after.first { !small.contains($0) && !negated(String($0)) }.map { [$0] } ?? [])
+        for word in all {
+            for start in ["un", "dis", "des", "de", "in", "ent"] where word.hasPrefix(start) && word.count >= start.count + 3 {
+                denied.insert(word.dropFirst(start.count))
+            }
+        }
+        denied.subtract(name[..<(no?.lowerBound ?? name.endIndex)].split(separator: " "))   // « Activer ou désactiver »
+        return (all.subtracting(denied), denied)
+    }
+
+    /// « Arrêter de partager » undoes « Partager »; « Annuler l'envoi » is only the longer name of « Annuler ».
+    private static func undoes(_ a: String, _ b: String) -> Bool {
+        a.range(of: undo, options: .regularExpression).map { !holds(b, String(a[$0])) } ?? false
+    }
+
+    /// Both say no, or neither does: a name that says no is never the one that does not.
+    static func agree(_ name: String, _ asked: String) -> Bool {
+        if undoes(name, asked) || undoes(asked, name) { return false }
+        return negated(name) == negated(asked)
+            || name.hasPrefix(asked) && String(name.dropFirst(asked.count)).range(of: state, options: .regularExpression) != nil
+    }
+
+    /// From the start of a word: « activer » is not in « désactiver ».
+    static func holds(_ name: String, _ part: String) -> Bool { !part.isEmpty && " \(name)".contains(" \(part)") }
+
+    /// How well the name `a` answers to the name asked, `b`: 1 for the same, 0.8 when one holds the other, else shared words; 0 when
+    /// only one of them says no.
+    /// `inside`: an app's name may hold the other in the middle of a word (« Office » is LibreOffice).
+    static func similarity(_ a: String, _ b: String, inside: Bool = false) -> Double {
         guard !a.isEmpty, !b.isEmpty else { return 0 }
         if a == b { return 1 }
-        if a.count >= 3, b.count >= 3, a.contains(b) || b.contains(a) {
+        let held = inside ? (a.contains(b) || b.contains(a)) && !opposed(a, b) : holds(a, b) || holds(b, a)
+        if a.count >= 3, b.count >= 3, held {
+            guard agree(a, b) else { return 0 }
             let ratio = Double(min(a.count, b.count)) / Double(max(a.count, b.count))
             return ratio >= 0.4 ? 0.8 : 0.6
         }
         let wordsA = Set(a.split(separator: " ")), wordsB = Set(b.split(separator: " "))
         let shared = wordsA.intersection(wordsB).count
-        guard shared > 0 else { return 0 }
+        guard shared > 0, agree(a, b) else { return 0 }
         return 0.7 * Double(shared) / Double(max(wordsA.count, wordsB.count))
     }
 

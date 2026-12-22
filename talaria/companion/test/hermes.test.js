@@ -37,3 +37,19 @@ test('a brain that cannot start is told once its start is over: whoever asked fo
   new Brain(path.join(os.tmpdir(), 'no-such-folder', 'hermes.cmd'), { onMessage () {}, onExit: () => { told = true } }).start()
   assert.equal(told, false)
 })
+
+test('a brain that dies while it is written to is told once, and nothing is thrown', async () => {
+  const told = []
+  const thrown = []
+  const hear = e => thrown.push(e.code)
+  process.on('uncaughtException', hear)
+  await new Promise(resolve => {
+    const brain = new Brain([process.execPath, '-e', 'require("fs").closeSync(0); console.log("{}"); setTimeout(() => {}, 300)'],
+      { onMessage: () => { for (let i = 0; i < 5; i++) brain.send({ type: 'snap', image: 'x'.repeat(300000) }) }, onExit: reason => { told.push(reason); resolve() } })
+    brain.start()
+  })
+  await new Promise(resolve => setTimeout(resolve, 700))  // a second word would come within 0.5 s
+  process.off('uncaughtException', hear)
+  assert.deepEqual(thrown, [], 'the app would open an error window')
+  assert.equal(told.length, 1)
+})

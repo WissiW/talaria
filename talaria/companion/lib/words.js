@@ -9,6 +9,7 @@ const WORDS = {
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', brainError: 'Le cerveau de Talaria : %s',
     voiceLost: 'Connexion à la voix perdue.', brainTimeout: 'Hermes met trop de temps à démarrer. Réessaie dans un instant.', reconnecting: 'Reconnexion…', voiceClosed: 'La session vocale s’est terminée.',
     noHermes: 'Hermes est introuvable. Réinstalle Talaria depuis sa page dans Hermes.',
+    micGone: 'Ton micro n’est plus là. Clique sur le bouton du micro pour me reparler.',
     muted: 'Micro coupé', placeholder: 'Écris à Talaria…', confirm: 'Échap pour annuler',
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
     open: 'J’ouvre %s', search: 'Je cherche « %s »', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
@@ -21,6 +22,7 @@ const WORDS = {
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', brainError: 'Talaria’s brain: %s',
     voiceLost: 'Voice connection lost.', brainTimeout: 'Hermes is taking too long to start. Try again in a moment.', reconnecting: 'Reconnecting…', voiceClosed: 'The voice session ended.',
     noHermes: 'Hermes was not found. Reinstall Talaria from its page in Hermes.',
+    micGone: 'Your microphone is gone. Click the microphone button to talk to me again.',
     muted: 'Mic off', placeholder: 'Write to Talaria…', confirm: 'Esc to cancel',
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
     open: 'Opening %s', search: 'Searching for “%s”', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
@@ -33,6 +35,7 @@ const WORDS = {
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', brainError: 'El cerebro de Talaria: %s',
     voiceLost: 'Conexión de voz perdida.', brainTimeout: 'Hermes tarda demasiado en arrancar. Vuelve a intentarlo en un momento.', reconnecting: 'Reconectando…', voiceClosed: 'La sesión de voz ha terminado.',
     noHermes: 'No se encuentra Hermes. Reinstala Talaria desde su página en Hermes.',
+    micGone: 'Tu micrófono ya no está. Haz clic en el botón del micrófono para volver a hablarme.',
     muted: 'Micro apagado', placeholder: 'Escribe a Talaria…', confirm: 'Esc para cancelar',
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
     open: 'Abro %s', search: 'Busco «%s»', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
@@ -45,6 +48,7 @@ const WORDS = {
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', brainError: 'Talarias Gehirn: %s',
     voiceLost: 'Sprachverbindung verloren.', brainTimeout: 'Hermes braucht zu lange zum Starten. Versuche es gleich noch einmal.', reconnecting: 'Verbindung wird erneuert…', voiceClosed: 'Die Sprachsitzung ist beendet.',
     noHermes: 'Hermes wurde nicht gefunden. Installiere Talaria über seine Seite in Hermes neu.',
+    micGone: 'Dein Mikrofon ist weg. Klick auf die Mikrofontaste, um wieder mit mir zu sprechen.',
     muted: 'Mikro aus', placeholder: 'Schreib Talaria…', confirm: 'Esc zum Abbrechen',
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
     open: 'Ich öffne %s', search: 'Ich suche nach „%s“', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
@@ -114,9 +118,9 @@ function tidy (heard) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run. */
+/** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais", but "-12 °C"), no blank run. */
 function clean (said) {
-  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^[.,;:—–\-\s]+/u, '')
+  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^(?:(?![–-][.,]?\d)[.,;:—–\-\s])+/u, '')
 }
 
 /** "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space. */

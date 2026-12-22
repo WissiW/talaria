@@ -238,3 +238,13 @@ def test_a_git_bash_path_becomes_the_windows_one(monkeypatch):
     monkeypatch.delenv("TALARIA_HOME", raising=False)
     monkeypatch.setenv("APPDATA", "/c/Users/khanc/AppData/Roaming")
     assert str(link.support_dir("win32")).startswith("C:\\Users\\khanc\\AppData\\Roaming")
+
+
+def test_the_permission_card_names_apple_s_button_as_apple_does():
+    # support.apple.com/149699, « If an app asks for Full Disk Access or System & App Protection Override on your Mac »
+    source = Path(setup_steps.__file__).parent / "app" / "Sources" / "TalariaLive"
+    french = "« Ignorer les protections du système », puis confirme."
+    assert f'L("{french}")' in (source / "AccessGuide.swift").read_text(encoding="utf-8")
+    english, spanish, german = (source / "Language.swift").read_text(encoding="utf-8").split(f'"{french}":\n', 1)[1].split("\n", 1)[0].split('", "')
+    assert "“Bypass System Protections”" in english
+    assert "«Eludir las protecciones del sistema»" in spanish and "„Systemschutz umgehen“" in german

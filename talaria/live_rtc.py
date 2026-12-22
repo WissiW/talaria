@@ -197,9 +197,28 @@ def _quota_line(usage_window: Any, now: Optional[_dt.datetime], lang: str) -> st
     return plain
 
 
+# The same for any other account the user picked (ChatGPT subscription, API key): Hermes knows no reset date for it.
+_LIMIT = {
+    "fr": "Ton compte {account} est à sa limite : attends ou recharge-le.",
+    "en": "Your {account} account has reached its limit: wait or top it up.",
+    "es": "Tu cuenta de {account} ha llegado a su límite: espera o recárgala.",
+    "de": "Dein {account}-Konto hat sein Limit erreicht: Warte oder lade es auf.",
+}
+
+
+def limit_message(provider: str, instead: str) -> str:
+    account = {"openai-codex": "ChatGPT"}.get(provider, provider.removeprefix("custom:"))
+    return _LIMIT[_lang()].format(account=account) + " " + _INSTEAD[_lang()][instead]
+
+
+# Nothing left on the account, whatever the status it comes with: a second try would only be refused again.
+_SPENT = ("usage_window", "credits_exhausted", "usage_limit_reached", "insufficient_quota", "credit balance",
+          "key limit exceeded", "free-models-per-day")
+
+
 def is_quota_refusal(status: Any, detail: str = "") -> bool:
     text = (detail or "").lower()
-    return status == 402 or "usage_window" in text or "credits_exhausted" in text
+    return status == 402 or any(word in text for word in _SPENT)
 
 
 def _scrub(text: Any) -> str:
@@ -251,6 +270,8 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                 except OSError:
                     detail = ""
                 if is_quota_refusal(exc.code, detail):
+                    if cred.kind != "nous":  # the user's own OpenAI key, not the quota the model may run on
+                        return {"ok": False, "error": limit_message("OpenAI", "voice"), "detail": _scrub(detail)}
                     return {"ok": False, "quota": True, "error": quota_message(instead="voice")}
                 errors.append(f"{cred.source} {live_model} : {exc.code} {_scrub(detail)}")
                 # An unknown model: try the fallback; anything else: next credential.

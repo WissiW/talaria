@@ -612,8 +612,10 @@ class Brain:
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
                  extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None,
                  hermes_tools: Optional[list[dict[str, Any]]] = None,
-                 run_tool: Optional[Callable[[str, dict[str, Any]], Any]] = None, memory: str = ""):
+                 run_tool: Optional[Callable[[str, dict[str, Any]], Any]] = None, memory: str = "",
+                 provider: str = DEFAULT_PROVIDER):
         self.complete = complete
+        self.provider = provider    # whose limit it is when the model says there is nothing left
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
         about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
         self.system = {"role": "system", "content": instructions(extra_instructions) + about}
@@ -692,9 +694,11 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             except Exception as exc:  # provider refused, network
-                status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-                if live_rtc.is_quota_refusal(status, str(exc)):
-                    send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message(instead="brain")})
+                if live_rtc.is_quota_refusal(_status(exc), str(exc)):
+                    ours = self.provider == "nous"
+                    send({"type": "error", "id": task_id, **({"quota": True} if ours else {}), "detail": live_rtc._scrub(exc),
+                          "error": live_rtc.quota_message(instead="brain") if ours else
+                          live_rtc.limit_message(self.provider, "brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
                     send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
                 self._remember(text, "(erreur du modèle)")
@@ -1244,7 +1248,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                       extra_instructions=str(setting("live_instructions", "") or ""),
                       hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [],
                       run_tool=run_tool,
-                      memory=(profile_memory() + thread(setting)) if dispatch else "")
+                      memory=(profile_memory() + thread(setting)) if dispatch else "", provider=provider)
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
@@ -1336,7 +1340,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         except Exception as exc:  # noqa: BLE001 - reported to the app, which falls back on `hermes talaria choose`
             result = {"ok": False, "error": live_rtc._scrub(exc)}
         if result.get("ok") and (fields["model"] or fields["effort"]) and complete is None:
-            swap["complete"] = hermes_complete(str(result.get("model") or model), str(result.get("provider") or provider),
+            swap["provider"] = str(result.get("provider") or provider)
+            swap["complete"] = hermes_complete(str(result.get("model") or model), swap["provider"],
                                                effort=str(result.get("effort") or ""))
         send({"type": "chosen", "ref": message.get("ref"), **result})
     threading.Thread(target=reader, daemon=True).start()
@@ -1391,7 +1396,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             continue
         current["id"] = task_id
         if swap.get("complete") is not None:
-            brain.complete = swap.pop("complete")
+            brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
             brain.stream = getattr(brain.complete, "stream", None)
         if driver is not None:
             driver.target = ""   # each request starts from the window in front

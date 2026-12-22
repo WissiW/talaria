@@ -2826,11 +2826,12 @@ enum SelfTest {
         DispatchQueue.main.sync { session.ask("Prépare mon projet") }
         until("doing todo todo")
         DispatchQueue.main.sync { session.testTakeover() }
-        var during33 = Set<String>()
-        hands(3.2) { if paused() { pause(0.05); during33.insert(plan()) } }
+        var during33 = Set<String>(), told33 = Set<String>()
+        hands(3.2) { if paused() { pause(0.05); during33.insert(plan()); told33.insert(DispatchQueue.main.sync { Activity.shared.words.text }) } }
         while paused() { usleep(20_000) }
         let after33 = plan()
         check("Une demande reprise à la main range son plan, puis le ramène", during33 == [""] && after33 == "doing todo todo", "\(during33.sorted()) puis \(after33)")
+        check("La capsule dit alors pourquoi il s'est rangé", told33 == [L("Tu as la main. Je reprends quand tu t'arrêtes.")], "\(told33.sorted())")
         pause(4.5)
         DispatchQueue.main.sync { session.ask("Prépare mon projet") }
         until("doing todo todo")

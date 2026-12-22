@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from . import live, live_rtc
+from . import live, live_rtc, safety
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -313,8 +313,7 @@ ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
 
 
 # What a model writes for the four words of the schema; any other word it declares counts as a send.
-_DECLARED = {"delete": ("delet", "remov", "eras", "trash"), "pay": ("pay", "buy", "purchas", "order", "checkout", "transfer"),
-             "publish": ("publish", "post", "share")}
+_DECLARED = {"publish": ("publish", "post", "share")}
 
 
 def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
@@ -325,7 +324,7 @@ def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
     said = next((word for word in (str(raw or "").strip().lower() for raw in (args.get("intent"), beside))
                  if word not in ("", "none")), "none")
     if said not in live.INTENTS:
-        said = next((known for known, stems in _DECLARED.items() if any(stem in said for stem in stems)), "send")
+        said = safety.declared(said) or next((known for known, stems in _DECLARED.items() if any(stem in said for stem in stems)), "send")
     return {**args, "intent": said}
 
 

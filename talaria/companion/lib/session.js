@@ -59,6 +59,7 @@ class Session {
     this.choices = []        // the brain asked which one: its choices, shown numbered until the user answers
     this.question = ''
     this.problem = ''        // the brain could not do the request: kept in view until the next one
+    this.reconnecting = false  // the voice dropped and is coming back
     this.shownAt = 0         // when the last words shown changed, or what held the capsule open went away
     this.foldSeen = ''
     this.foldWatch = null
@@ -81,6 +82,7 @@ class Session {
     this.choices = []
     this.question = ''
     this.problem = ''
+    this.reconnecting = false
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
@@ -138,6 +140,7 @@ class Session {
     this.phase = 'idle'
     this.mode = reason ? 'error' : 'idle'
     this.status = reason
+    this.reconnecting = false
     if (this.active) this.brain.send({ type: 'cancel', id: this.active })
     this.active = null
     this.countdown = null
@@ -228,11 +231,10 @@ class Session {
 
   onVoiceReady () { if (this.phase === 'connecting') this.goLive() }
 
-  /** A brief drop of the voice: « Reconnexion… » while it lasts, then what was shown before, unless it changed. */
+  /** A brief drop of the voice: « Reconnexion… » as long as it lasts, whatever ends meanwhile. */
   onVoiceReconnecting (on) {
     if (this.phase === 'idle') return
-    if (on && this.status !== L('reconnecting')) { this.beforeReconnect = this.status; this.status = L('reconnecting') }
-    if (!on && this.status === L('reconnecting')) this.status = this.beforeReconnect || ''
+    this.reconnecting = Boolean(on)
     this.changed()
   }
 
@@ -342,9 +344,9 @@ class Session {
   sendTask (id, text, { typed = false } = {}) {
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     this.active = id
+    this.problem = ''  // even one told while this request was being said
     if (typed) {
       this.turn += 1
-      this.problem = ''
       this.add('you', text)
     }
     this.taskTurn[id] = this.turn
@@ -627,10 +629,10 @@ class Session {
     const said = this.last('talaria', this.turn)
     const action = this.last('action', this.turn)
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.status, mic: this.mic, guided: false,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic, guided: false,
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
-      form: this.form(), busy: Boolean(this.active), reconnecting: this.status === L('reconnecting'),
+      form: this.form(), busy: Boolean(this.active), reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
@@ -642,7 +644,7 @@ class Session {
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
   form () {
     if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic) return 'open'
-    if (this.status === L('reconnecting')) return 'open'
+    if (this.reconnecting) return 'open'
     if (!this.items.length) return 'sphere'
     const last = this.items[this.items.length - 1]
     if (last.kind === 'talaria' && isQuestion(last.text)) return 'open'  // waits for the answer

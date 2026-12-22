@@ -249,6 +249,7 @@ final class SessionController {
             DispatchQueue.main.async {
                 guard let self, !self.stopRequested else { return }
                 self.reconnecting = false
+                Activity.main { $0.dropped = false }
                 self.goLive()
             }
         }
@@ -663,15 +664,7 @@ final class SessionController {
         voice.onReconnecting = { [weak self] dropped in
             guard let self, self.phase == .live else { return }
             Trace.log(dropped ? "VOIX : connexion coupée, j'attends qu'elle revienne" : "VOIX : connexion revenue")
-            Activity.main { activity in  // back: what was shown before, unless something else replaced it meanwhile
-                let reconnecting = L("Reconnexion…")
-                if dropped {
-                    if activity.status != reconnecting { activity.beforeDrop = activity.status }
-                    activity.status = reconnecting
-                } else if activity.status == reconnecting {
-                    activity.status = activity.beforeDrop ?? L("À l'écoute")
-                }
-            }
+            Activity.main { $0.dropped = dropped }
         }
         voice.onLevels = { [weak self] mic, out in  // the sphere moves with both voices; a pause in the words is told
             guard let self else { return }           // from a pause in the voice
@@ -1672,7 +1665,7 @@ final class SessionController {
         guard !reconnecting, !stopRequested else { return }
         reconnecting = true
         let handle = live.resumeHandle
-        pill.setState(L("Reconnexion…"))
+        Activity.main { $0.dropped = true }
         live.close()
         start(resume: handle ?? "")
     }

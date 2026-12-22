@@ -156,13 +156,13 @@ const STOPS = new Set(['stop', 'arrete', 'arretes', 'arreter', 'stoppe', 'stoppe
 const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 't', 'te', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no',
   'wait', 'now', 'maintenant'])
 
-/** « Stop », « non, stop, arrête », « tu peux t'arrêter ? »: four words at most once the polite ones are left out,
- * all a stop or a filler, one a stop. */
 /** Talaria asked something, with or without choices: the capsule stays open for the answer. */
 function isQuestion (text) {
   return /[?？][\s»"”'’)\]]*$/.test(String(text || ''))
 }
 
+/** « Stop », « non, stop, arrête », « tu peux t'arrêter ? »: four words at most once the polite ones are left out,
+ * all a stop or a filler, one a stop. */
 function isStop (words) {
   const { list } = unwrap(words)
   return list.length > 0 && list.length <= 4 && list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))

@@ -20,7 +20,6 @@ final class Activity: ObservableObject {
 
     @Published var phase = SessionController.Phase.idle
     @Published var status = ""
-    var beforeDrop: String?                  // what « Reconnexion… » covers, shown again when the voice is back
     @Published var you = ""
     @Published var said = ""
     @Published var note = ""
@@ -34,6 +33,8 @@ final class Activity: ObservableObject {
     @Published var failed = false
     /// An error said during the session (the brain refused, Hermes quota): shown until the next request.
     @Published var problem = ""
+    /// The voice dropped and is coming back: said as long as it lasts, whatever ends meanwhile.
+    @Published var dropped = false
     @Published var countdown: (text: String, left: Int, total: Int)?
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
@@ -115,7 +116,7 @@ final class Activity: ObservableObject {
     func begin() {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
-        countdown = nil; failed = false; paused = false; speaking = false; problem = ""
+        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
         items = []
         dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
@@ -126,7 +127,7 @@ final class Activity: ObservableObject {
     }
 
     func ended() {
-        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""
+        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false
         micLevel = 0; voiceLevel = 0
         dropChoices()
         if startedAt != nil { closeTurn() }
@@ -178,6 +179,7 @@ final class Activity: ObservableObject {
 
     func working(_ id: String) {
         thinking = ""
+        if id != workID { problem = "" }  // an error of the request before, told while this one was being said
         if !choices.isEmpty { dropChoices(after: 0.35) }  // the picked one lights up first
         if id != workID || workTurn == 0 { workTurn = currentTurn }
         workID = id
@@ -300,7 +302,7 @@ final class Activity: ObservableObject {
         let reading = min(12, max(4, Double(said.count) / 14))
         pendingClear = true
         keep()
-        guard !Activity.isQuestion(said) else { return }  // a question waits for its answer: the next request replaces it
+        guard !Activity.isQuestion(self.shown.reply) else { return }  // a question waits for its answer: the next request replaces it
         DispatchQueue.main.asyncAfter(deadline: .now() + reading) { [weak self] in
             guard let self, self.turn == closed, self.you == shown.0, self.said == shown.1 else { return }
             self.you = ""; self.said = ""; self.pendingClear = false; self.shownTurn = 0
@@ -340,8 +342,9 @@ final class Activity: ObservableObject {
     /// answer, then your own words while you speak. Nothing while it listens.
     var words: (text: String, yours: Bool, reply: Bool) {
         if let countdown { return (countdown.text, false, false) }
-        if failed || paused || phase != .live { return (status, false, false) }
-        if status == L("Reconnexion…") { return (status, false, false) }  // the voice dropped: say so, never a mute sphere
+        if failed || paused { return (status, false, false) }
+        if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
+        if phase != .live { return (status, false, false) }
         if !problem.isEmpty { return (problem, false, false) }
         if !note.isEmpty { return (note, false, false) }
         if !action.isEmpty { return (action, false, false) }
@@ -410,7 +413,7 @@ final class Activity: ObservableObject {
 
     func snapshot() -> [String: Any] {
         var out: [String: Any] = [
-            "running": true, "mode": mode.rawValue, "phase": "\(phase)", "status": status, "mic": micOn, "guided": guided,
+            "running": true, "mode": mode.rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
             "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),

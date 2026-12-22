@@ -239,14 +239,24 @@ enum SelfTest {
         check("Une confirmation ouvre la capsule", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.countdown = nil; $0.failed = true; $0.status = "Connexion perdue." }
         check("Une erreur ouvre la capsule", !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
-        set { $0.begin(); $0.phase = .live; $0.status = L("Reconnexion…") }
+        set { $0.begin(); $0.phase = .live; $0.dropped = true }
         check("« Reconnexion… » ouvre la capsule", DispatchQueue.main.sync { Activity.shared.words.text } == L("Reconnexion…"), "")
-        set { $0.status = L("À l'écoute"); $0.problem = "Quota Hermes du jour épuisé." }
+        set { $0.dropped = true; $0.status = L("À l'écoute") }  // a task ended during the cut
+        check("« Reconnexion… » dure autant que la coupure", DispatchQueue.main.sync { Activity.shared.words.text } == L("Reconnexion…"), "")
+        set { $0.phase = .connecting }  // Gemini comes back through a new connection
+        check("« Reconnexion… » aussi par une nouvelle connexion", DispatchQueue.main.sync { Activity.shared.words.text } == L("Reconnexion…"), "")
+        set { $0.phase = .live; $0.dropped = false; $0.status = L("À l'écoute"); $0.problem = "Quota Hermes du jour épuisé." }
         Thread.sleep(forTimeInterval: 2.5)
         check("Une erreur du cerveau reste affichée",
               DispatchQueue.main.sync { Activity.shared.words.text == "Quota Hermes du jour épuisé." && !Activity.shared.restsAsSphere }, "")
         set { $0.asked("Ouvre Notes") }
         check("La demande suivante l'efface", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
+        set { $0.problem = "Quota Hermes du jour épuisé."; $0.working("suivante") }  // it came while the next request was being said
+        check("Une erreur en retard ne cache pas la demande suivante", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
+        set { $0.worked("suivante", answering: false); $0.begin(); $0.phase = .live }
+        set { $0.heard("Ouvre Notes"); $0.says("Notes, c'est ça ?"); $0.working("q"); $0.add("action", "J'ouvre Notes"); $0.worked("q", answering: false) }
+        Thread.sleep(forTimeInterval: 2.5 + 4.2)
+        check("Une question suivie d'une action ne tient plus la capsule ouverte", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.begin(); $0.phase = .idle }
     }
 
@@ -365,6 +375,20 @@ enum SelfTest {
         pill.show()
         Thread.sleep(forTimeInterval: 0.5)
         check("Une nouvelle séance repart de la sphère", DispatchQueue.main.sync { !layout.hover && !layout.clicked && !layout.typing }, "")
+        // A card above the capsule is not the capsule: clicking it must not hold it open.
+        DispatchQueue.main.sync { layout.clicked = false; pill.pressed(at: NSPoint(x: layout.glass.midX, y: 300)) }
+        check("Un clic sur une carte ne tient pas la capsule ouverte", !DispatchQueue.main.sync { layout.clicked }, "")
+        DispatchQueue.main.sync { pill.pressed(at: NSPoint(x: layout.glass.midX, y: 50)) }
+        check("Un clic sur la capsule l'ouvre", DispatchQueue.main.sync { layout.clicked }, "")
+        // Once the request is sent, the keyboard goes back to the app in front.
+        let had = DispatchQueue.main.sync { layout.typing = true; return pill.testTakeKeys() }
+        DispatchQueue.main.sync { pill.testSubmit("Ouvre Notes") }
+        Thread.sleep(forTimeInterval: 0.3)
+        if had {
+            check("Le clavier est rendu après l'envoi", DispatchQueue.main.sync { !pill.testHasKeys() && pill.testVisible() }, "")
+        } else {
+            line("  – Le clavier est rendu après l'envoi : non vérifié, aucune fenêtre ne peut le prendre ici (écran verrouillé)")
+        }
         // Talaria moved the mouse while the capsule let it through: no « mouse left » came, the capsule checks by itself.
         for inside in [true, false] {
             DispatchQueue.main.sync {

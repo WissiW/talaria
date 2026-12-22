@@ -276,11 +276,11 @@ test('a slow Hermes start is waited for; the voice then gets its own 25 s', () =
 test('a brief drop of the voice says « Reconnexion… », then shows what was there', () => {
   const r = rig()
   live(r)
-  const before = r.session.status
+  const before = r.session.snapshot().status
   r.session.onVoiceReconnecting(true)
-  assert.equal(r.session.status, 'Reconnexion…')
+  assert.equal(r.session.snapshot().status, 'Reconnexion…')
   r.session.onVoiceReconnecting(false)
-  assert.equal(r.session.status, before)
+  assert.equal(r.session.snapshot().status, before)
 })
 
 test('two sentences the voice gives back to back keep their space', () => {
@@ -617,4 +617,26 @@ test('on Linux the timer of a first error does not close the next one', () => {
   r.session.fail('Deux.')
   r.tick(1500); assert.equal(r.ui.shown, true)
   r.tick(2600); assert.equal(r.ui.shown, false)
+})
+
+test('an error that comes while the next request is being said does not hide its answer', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Cherche le quota du jour')
+  r.session.onUserText('Non, ouvre ')
+  r.session.onBrain({ type: 'error', id: task.id, error: 'Quota.' })
+  r.session.onUserText('plutôt Safari')
+  r.session.onDelegation('del-2')
+  r.tick(700)
+  assert.equal(r.session.snapshot().problem, '')
+})
+
+test('« Reconnexion… » lasts as long as the cut, even when a task ends meanwhile', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Ouvre Notes')
+  r.session.onVoiceReconnecting(true)
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Notes est ouvert.' })
+  assert.equal(r.session.snapshot().reconnecting, true)
+  assert.match(r.session.snapshot().status, /…/)
+  r.session.onVoiceReconnecting(false)
+  assert.equal(r.session.snapshot().reconnecting, false)
 })

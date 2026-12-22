@@ -30,7 +30,7 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.title = "Talaria"
-        panel.onMouseDown = { [weak self] in self?.layout.clicked = true }  // a click opens it at once
+        panel.onMouseDown = { [weak self] at in self?.pressed(at: at) }
         let view = PillView(activity: activity, layout: layout,
                             submit: { [weak self] text in self?.submitted(text) },
                             stop: { [weak self] in self?.onStop?() },
@@ -45,6 +45,7 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.contentView = content
         contentHost = content
         panel.delegate = self
+        layout.typed = { [weak self] in self?.giveKeysBack() }
         return panel
     }
 
@@ -110,6 +111,23 @@ final class Pill: NSObject, NSWindowDelegate {
     }
     private var settling = 0
 
+    /// A click on the capsule opens it at once; on a card above it, no.
+    func pressed(at point: NSPoint) {
+        if inGlass(point) { layout.clicked = true }
+    }
+
+    /// Whether a point of the panel (from its bottom left corner) is on the capsule, not on a card or beside it.
+    private func inGlass(_ point: NSPoint) -> Bool {
+        layout.glass.contains(CGPoint(x: point.x, y: Pill.size.height - point.y))
+    }
+
+    /// The field closed: the keyboard goes back to the app in front. A panel gives it up only by leaving the screen.
+    private func giveKeysBack() {
+        guard let panel, panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
     /// A request typed in the capsule's field.
     private func submitted(_ text: String) {
         layout.typing = false  // sent: the field closes, the capsule can fold again
@@ -120,6 +138,8 @@ final class Pill: NSObject, NSWindowDelegate {
     /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
     func testLayout() -> PillLayout { layout }
     func testSubmit(_ text: String) { submitted(text) }
+    func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
+    func testHasKeys() -> Bool { panel?.isKeyWindow ?? false }
     /// Where the mouse is on the screen; the self-test puts its own.
     var mouse: () -> NSPoint = { NSEvent.mouseLocation }
     func testPoint(inGlass inside: Bool) -> NSPoint {
@@ -196,7 +216,7 @@ final class Pill: NSObject, NSWindowDelegate {
     private func checkMouse() {
         guard let panel, !panel.ignoresMouseEvents, layout.hover || layout.clicked else { return }
         let at = mouse()
-        if !layout.glass.contains(CGPoint(x: at.x - panel.frame.minX, y: panel.frame.maxY - at.y)) {
+        if !inGlass(NSPoint(x: at.x - panel.frame.minX, y: at.y - panel.frame.minY)) {
             layout.hover = false
             layout.clicked = false
         }
@@ -234,9 +254,9 @@ final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     /// A click on the capsule, seen before anything handles it: a gesture on the sphere would stop it being dragged.
-    var onMouseDown: (() -> Void)?
+    var onMouseDown: ((NSPoint) -> Void)?
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown { onMouseDown?() }
+        if event.type == .leftMouseDown { onMouseDown?(event.locationInWindow) }
         super.sendEvent(event)
     }
 }
@@ -257,7 +277,9 @@ final class PillLayout: ObservableObject {
     /// The mouse stayed on it.
     @Published var hover = false
     /// A request is being typed.
-    @Published var typing = false
+    @Published var typing = false { didSet { if oldValue && !typing { typed?() } } }
+    /// Told when the field closes: sent, Esc, or its button.
+    var typed: (() -> Void)?
 
     /// Where the capsule's glass is in the panel, from its top left corner.
     var glass = CGRect.zero

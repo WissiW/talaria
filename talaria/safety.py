@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Optional
 
 Verdict = Optional[tuple[str, str]]
@@ -33,6 +33,27 @@ DEFAULT_BLOCKED_DOMAINS: tuple[str, ...] = (
     "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
 )
 
+# Names of these sites as their pages' titles write them, where the domain does not say it (the Mac app's list).
+BLOCKED_TITLES: tuple[str, ...] = (
+    "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
+    "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
+)
+# Sites named with an ordinary word: only a whole part of the title counts, the last one, or the first before "|" or ":"
+# ("Shine • Collective Soul" is a song).
+_COMMON_WORDS = frozenset({"wise", "shine", "sg"})
+# A mail, a search, a document or an article about a bank is not the bank.
+_ELSEWHERE_RE = re.compile(
+    r"\b(?:gmail|outlook|hotmail|yahoo|proton ?mail|webmail|wikipedia|youtube|bing|duckduckgo|ecosia|qwant"
+    r"|google (?:search|suche|docs|sheets|slides|drive|maps)|(?:recherche|buscar con) google)\b")
+# The same, where a site signs its pages only: a bank's own page can be named "Search".
+_ELSEWHERE_SITE_RE = re.compile(r"^(?:search|recherche|buscar|suche|linkedin|facebook|instagram|reddit|notion|figma|trello|slack"
+                                r"|github|trustpilot|spotify|deezer|apple music)$")
+
+# The last button of a form. In a field's name ("Confirm email") they send nothing: see Policy.for_field().
+FORM_WORDS: tuple[str, ...] = (
+    "confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen",
+)
+
 # A click on a control whose label contains one of these is confirmed by the human first.
 DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "envoyer", "envoi", "send",
@@ -41,7 +62,38 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
     "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
     "publier", "publish", "post",
+    # The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
+    "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+    "papelera", "publicar", "postear",
+    "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
+    "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
+    "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "veröffentlichen", "posten",
+    *FORM_WORDS,
+    # Accepting something that binds. "Accept" alone is every cookie banner: never here.
+    "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
+    "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
+    "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
+    "accept terms", "accept the terms", "accept all terms", "agree to terms", "agree to the terms", "accept offer",
+    "accept the offer", "accept this offer", "accept invitation", "accept the invitation", "accept this invitation",
+    "accept invite", "accept contract", "accept the contract", "accept agreement", "accept the agreement",
+    "accept the license agreement",
+    "aceptar términos", "aceptar los términos", "acepto los términos", "aceptar condiciones", "aceptar las condiciones",
+    "acepto las condiciones", "aceptar oferta", "aceptar la oferta", "acepto la oferta", "aceptar invitación",
+    "aceptar la invitación", "acepto la invitación", "aceptar contrato", "aceptar el contrato", "acepto el contrato",
+    "bedingungen akzeptieren", "akzeptiere die bedingungen", "nutzungsbedingungen akzeptieren",
+    "akzeptiere die nutzungsbedingungen", "stimme den nutzungsbedingungen", "geschäftsbedingungen akzeptieren",
+    "akzeptiere die geschäftsbedingungen", "akzeptiere die allgemeinen geschäftsbedingungen", "stimme den geschäftsbedingungen",
+    "stimme den allgemeinen geschäftsbedingungen", "teilnahmebedingungen akzeptieren", "agb akzeptieren",
+    "akzeptiere die agb", "stimme den agb", "agb zustimmen", "angebot annehmen", "angebot akzeptieren",
+    "einladung annehmen", "einladung akzeptieren", "vertrag annehmen", "vertrag akzeptieren", "akzeptiere den vertrag",
 )
+
+# Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
+CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger")
+
+_BROWSER_RE = re.compile(r"chrom|firefox|safari|vivaldi|librewolf|waterfox|floorp|falkon|epiphany"
+                         r"|\b(?:(?:ms|microsoft)?edge|brave|opera|arc|zen|yandex|duckduckgo|tor browser)\b")
 
 # Key combos that send or delete, on the Mac and in the Windows and Linux apps (Outlook: Alt+S sends, Ctrl+D
 # deletes; Shift+Delete deletes for good). Compared after canon_keys(), so "control-enter" is "ctrl+return".
@@ -82,6 +134,37 @@ def _fold(text: str) -> str:
     """Lowercase, strip accents, unify apostrophes: 'Trousseaux d’accès' == "trousseaux d'acces"."""
     text = unicodedata.normalize("NFKD", str(text)).replace("’", "'").replace("‘", "'")
     return "".join(ch for ch in text if not unicodedata.combining(ch)).lower().strip()
+
+
+def _squeeze(text: str) -> str:
+    return "".join(ch for ch in _fold(text) if ch.isalnum())
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", _fold(text)).strip()
+
+
+def _is_browser(name: str) -> bool:
+    return _BROWSER_RE.search(_plain(name)) is not None
+
+
+_CUT_RE = re.compile(r"\s+[-\u2013\u2014\u00b7\u2022]\s+|\s*\|\s*|\s*:\s+")   # between the parts of a page's title
+
+
+def _page_title(app: str, title: str) -> Optional[list[str]]:
+    """The parts of a web page's title ("Résumé", "PayPal"), the browser's own name left out; None when the window is
+    not a browser's."""
+    parts = [p for p in _CUT_RE.split(title) if p.strip()]
+    own = next((i for i in range(len(parts) - 1, 0, -1) if _is_browser(parts[i])), None)
+    if own is None and not _is_browser(app):
+        return None
+    # "(3) WhatsApp": three unread; "PayPal and 2 more pages": Edge counts the other tabs
+    return [re.sub(r"^\(\d+\)\s*|\s+(?:and|et|und|y)\s+\d+\s+\w+\s+\w+$", "", p.strip()) for p in parts[:own]]
+
+
+def on_web(app: str, title: str) -> bool:
+    """A web page is in front."""
+    return _page_title(app, title) is not None
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -161,6 +244,10 @@ class Policy:
         return cls(blocked_apps=apps, blocked_domains=tuple(d.lower().lstrip(".") for d in domains),
                    confirm_words=words)
 
+    def for_field(self) -> "Policy":
+        """The same rails for a click that only puts the cursor in a field."""
+        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS))
+
     # ── primitives ──────────────────────────────────────────────────────────
     def app_blocked(self, app: Optional[str]) -> bool:
         if not app:
@@ -182,6 +269,13 @@ class Policy:
                 return True
         return False
 
+    def in_chat(self, app: Optional[str], title: Optional[str] = "") -> bool:
+        """A chat app is in front, or its page in a browser: Return sends there."""
+        name = _squeeze(app or "")
+        if any(chat in name for chat in CHAT_APPS):
+            return True
+        return any(re.sub(r"^microsoft|web$", "", _squeeze(part)) in CHAT_APPS for part in _page_title(app or "", title or "") or [])
+
     def host_blocked(self, host: str) -> Optional[str]:
         host = host.lower().rstrip(".")
         for domain in self.blocked_domains:
@@ -195,10 +289,35 @@ class Policy:
                 return hit
         return None
 
+    def page_blocked(self, app: Optional[str], title: Optional[str]) -> Optional[str]:
+        """The protected site a browser shows, read in its window's title: computer_use does not give the address."""
+        parts = _page_title(app or "", title or "")
+        if not parts or any(_ELSEWHERE_RE.search(_plain(part)) for part in parts):
+            return None
+        if (domain := self.blocked_domain_in(" ".join(parts))) is not None:
+            return domain
+        # A site signs its pages at the end of the title; Edge writes the profile's name after it.
+        signed = 2 if "edge" in _fold(f"{app} {title}") else 1
+        site = parts[-signed:]
+        if any(_ELSEWHERE_SITE_RE.search(_plain(part)) for part in parts[1:][-signed:]):
+            return None
+        whole = _fold(" ".join(parts))
+        if (name := next((n for n in BLOCKED_TITLES if _match_word(whole, n)), None)) is not None:
+            return name
+        cut = _CUT_RE.search(title or "")
+        own = site + (parts[:1] if cut and cut.group().strip() in ("|", ":") else [])
+        for domain in self.blocked_domains:
+            name = domain.rsplit(".", 1)[0]
+            if any(_squeeze(part) in (_squeeze(domain), _squeeze(name)) for part in (own if name in _COMMON_WORDS else parts)):
+                return domain
+            if name not in _COMMON_WORDS and any(_match_word(_fold(part), name) for part in site):
+                return domain
+        return None
+
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
-        folded = _fold(label)
+        folded = _fold(re.sub(r"(?i)\bà valider\b", "", label))   # still to be done: a status, not a button
         for word in self.confirm_words:
             if _match_word(folded, word):
                 return word
@@ -206,8 +325,9 @@ class Policy:
 
     # ── decisions ───────────────────────────────────────────────────────────
     def check_computer_use(self, args: dict[str, Any], *, target_app: Optional[str] = None,
-                           label_for: Any = None, labels_at: Any = None) -> Verdict:
-        """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands);
+                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None) -> Verdict:
+        """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands),
+        ``target_title`` its window's title;
         ``label_for(index)`` returns that capture's label for an element index, or None;
         ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there."""
         action = str(args.get("action") or "").strip().lower()
@@ -218,6 +338,9 @@ class Policy:
         if action in INPUT_ACTIONS and target_app and self.app_blocked(target_app):
             return ("block", f"Talaria: input to {target_app} is off limits (password or banking app). "
                              "Tell the user to do this part themselves.")
+        if action in INPUT_ACTIONS and (site := self.page_blocked(target_app, target_title)) is not None:
+            return ("block", f"Talaria: the page in front is {site}, a blocked site (bank, payment or tax portal). "
+                             "The user handles it themselves.")
         if action == "type" or action == "set_value":
             text = str(args.get("text") if action == "type" else args.get("value") or "")
             if (kind := contains_payment_secret(text)) is not None:
@@ -226,6 +349,12 @@ class Policy:
             if (domain := self.blocked_domain_in(text)) is not None:
                 return ("block", f"Talaria: {domain} is a blocked site (bank, payment or tax portal). "
                                  "The user handles it themselves.")
+        # Typed key by key, a line break is a Return too.
+        if ((action == "key" and canon_keys(str(args.get("keys") or "")) == "return")
+                or (action == "type" and re.search(r"[\r\n]", str(args.get("text") or "")))) \
+                and self.in_chat(target_app, target_title):
+            return ("approve", f"Talaria: Return sends the message in {target_app or target_title}. "
+                               "Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is not None and callable(label_for):
             try:
                 label = label_for(int(args["element"]))

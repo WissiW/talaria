@@ -101,3 +101,48 @@ def test_capture_keeps_where_each_element_is():
             "  #2 AXButton 'Annuler' @ bounds-unknown (click by element index)\n")
     screen = parse_capture(text)
     assert screen.boxes == {1: (100.0, 50.0, 40.0, 20.0)} and screen.labels_at([110, 60]) == ["Envoyer"]
+
+
+def test_a_line_break_typed_into_a_chat_is_asked_like_a_return():
+    for args in ({"action": "type", "text": "Bonjour,\nd'accord"}, {"action": "key", "keys": "Enter"}):
+        assert POLICY.check_computer_use(args, target_app="WhatsApp")[0] == "approve"
+        assert POLICY.check_computer_use(args, target_app="Notes") is None
+    assert POLICY.check_computer_use({"action": "type", "text": "Bonjour"}, target_app="WhatsApp") is None
+
+
+@pytest.mark.parametrize("label", [
+    # German and Spanish, for the groups French and English already had
+    "Senden", "Nachricht absenden", "Abschicken", "Löschen", "In den Papierkorb", "Bezahlen", "Jetzt zahlen",
+    "Zahlungspflichtig bestellen", "Kaufen", "Zur Kasse gehen", "Überweisen", "Veröffentlichen",
+    "Enviar", "Eliminar", "Borrar todo", "Mover a la papelera", "Pagar ahora", "Transferir", "Comprar", "Realizar pedido",
+    "Finalizar compra", "Publicar",
+    # confirm and submit, in the four languages
+    "Confirmer", "Confirmer la réservation", "Valider", "Soumettre", "Confirm", "Submit form", "Confirmar", "Bestätigen",
+    "Antrag einreichen",
+    # accepting terms, an offer, an invitation or a contract
+    "J’accepte les conditions générales", "Accepter l’offre", "Accepter l'invitation", "Accepter le contrat",
+    "J'accepte les CGU", "I agree to the Terms", "I accept the terms and conditions", "Accept offer", "Accept invitation", "Accept the contract",
+    "Acepto los términos y condiciones", "Aceptar la oferta", "Aceptar invitación", "Aceptar el contrato",
+    "AGB akzeptieren", "Ich akzeptiere die Nutzungsbedingungen", "Angebot annehmen", "Einladung annehmen", "Vertrag annehmen",
+    "Geschäftsbedingungen akzeptieren", "Allgemeine Geschäftsbedingungen akzeptieren",
+    "Ich akzeptiere die Allgemeinen Geschäftsbedingungen", "Ich stimme den Nutzungsbedingungen zu", "Ich stimme den AGB zu",
+    "Ich stimme den Allgemeinen Geschäftsbedingungen zu", "AGB zustimmen", "Teilnahmebedingungen akzeptieren",
+    "Ich akzeptiere den Vertrag", "Einladung akzeptieren", "Angebot akzeptieren",
+    "Acepto la oferta", "Acepto la invitación", "Acepto el contrato",
+    "Accept all terms", "Agree to terms", "Accept this invitation", "I accept the license agreement",
+    # paying and publishing, as shops and networks write it
+    "Kauf abschließen", "Bestellung aufgeben", "Bestellung abschließen", "Kostenpflichtig bestellen", "Mit PayPal zahlen",
+    "Realizar el pedido", "Posten", "Postear",
+])
+def test_the_same_buttons_are_asked_in_the_four_languages(label):
+    assert click(label) is not None and click(label)[0] == "approve"
+
+
+@pytest.mark.parametrize("label", [
+    "Tout accepter", "Accepter", "Accepter les cookies", "J'accepte", "Accept all", "Accept", "Accept cookies", "Allow",
+    "Aceptar", "Aceptar todo", "Alle akzeptieren", "Akzeptieren", "Zustimmen", "OK",
+    "Gesendet", "Enviados", "Zahlen", "Mis pedidos", "Posteingang", "Confirmation", "Bestätigungen", "Validation", "Termine",
+    "Envío gratis", "Gastos de envío", "À valider", "Devis à valider", "Allgemeine Geschäftsbedingungen", "Vertrag", "Bestellungen",
+])
+def test_cookie_banners_and_ordinary_names_never_wait(label):
+    assert click(label) is None

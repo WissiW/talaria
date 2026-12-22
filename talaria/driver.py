@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import webbrowser
@@ -25,15 +26,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import Policy
+from .safety import Policy, on_web
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
+HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
-INTENTS = {"send", "delete", "pay", "publish"}
+CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
+# There ctrl+v is not a paste, or asks first; a line break only runs the command, which is what was asked.
+_TERMINAL_RE = re.compile(r"(?i)termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
+                          r"|gnome\.console|guake|yakuake|mintty|conemu|putty|powershell|pwsh|^(?:cmd|foot|tabby|hyper)(?:\.exe)?$")
+_WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
+_CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
+# A search field's name, once folded: its start only, a channel can be called « recherche ».
+_SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche|search|busca|busqueda|such)")
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -83,8 +92,37 @@ def _copy(text: str) -> bool:
     return False
 
 
-@dataclass
+def _clipboard() -> Optional[str]:
+    """The text the user has copied ("" when nothing is), to give it back after a paste. None for an image or files, or
+    when it cannot be read: a paste would lose it."""
+    def ask(*command: str, **extra: Any) -> Optional[str]:
+        done = subprocess.run(command, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, **extra)
+        return done.stdout.decode("utf-8").replace("\r\n", "\n") if done.returncode == 0 else None
+    try:
+        if sys.platform == "win32":
+            return ask("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                       "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $t = Get-Clipboard -Raw; "
+                       "if ($null -ne $t) { [Console]::Out.Write($t) } "
+                       "elseif ((Get-Clipboard -Format Image) -or (Get-Clipboard -Format FileDropList)) { exit 3 }",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for kinds, text in ((["wl-paste", "--list-types"], ["wl-paste", "--no-newline", "--type", "text"]),
+                            (["xclip", "-selection", "clipboard", "-o", "-t", "TARGETS"], ["xclip", "-selection", "clipboard", "-o"])):
+            held = ask(*kinds) if shutil.which(kinds[0]) else None
+            if held and held.strip():   # else nothing is copied, or this is not the session's tool
+                is_text = re.search(r"text/plain|STRING", held) and not re.search(r"uri-list|copied-files", held)
+                return ask(*text) if is_text else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return ""
 
+
+def _shown(text: str) -> str:
+    """A text of the screen as the brain reads it: on one line, without the marks that frame a name or the user's words."""
+    return " ".join(str(text).translate(str.maketrans("[]«»", "()\"\"")).split())
+
+
+@dataclass
 class Control:
     index: int
     role: str
@@ -95,6 +133,7 @@ class Control:
 @dataclass
 class Screen:
     app: str = ""
+    title: str = ""         # the window's title
     width: int = 0          # screenshot size
     height: int = 0
     scale: float = 1.0      # screenshot position x scale = element coordinate
@@ -102,6 +141,7 @@ class Screen:
     mime: str = "image/png"
     controls: dict[int, Control] = field(default_factory=dict)
     extent: Optional[tuple[float, float]] = None   # what 0-1000 spans, in element coordinates (the whole screen)
+    hidden: bool = False    # a protected app or page is in front: neither its controls nor its picture are kept
 
     def area(self) -> Optional[tuple[float, float]]:
         if self.extent:
@@ -147,7 +187,7 @@ class Screen:
         for control in list(self.controls.values())[:MAX_CONTROLS]:
             centre = self.position(control)
             where = f" {round(centre[0])},{round(centre[1])}" if centre else ""
-            lines.append(f"{control.index} {kind(control.role)} «{control.label}»{where}")
+            lines.append(f"{control.index} {kind(control.role)} «{_shown(control.label)}»{where}")
         return "\n".join(lines)
 
     def find(self, label: str) -> Optional[Control]:
@@ -162,6 +202,14 @@ class Screen:
             if hits:
                 return min(hits, key=lambda c: (c.box[2] * c.box[3]) if c.box else 0)
         return None
+
+
+def _unquoted(text: Optional[str]) -> str:
+    """A name as computer_use's summary writes it, between quotes."""
+    try:
+        return str(ast.literal_eval(text or "''"))
+    except (ValueError, SyntaxError):
+        return (text or "")[1:-1]
 
 
 def parse_capture(result: Any) -> Screen:
@@ -188,7 +236,7 @@ def parse_capture(result: Any) -> Screen:
         except ValueError:
             payload = None
         if isinstance(payload, dict) and isinstance(payload.get("elements"), list):
-            screen.app = str(payload.get("app") or "")
+            screen.app, screen.title = str(payload.get("app") or ""), str(payload.get("window_title") or "")
             screen.width, screen.height = int(payload.get("width") or 0), int(payload.get("height") or 0)
             if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
                 screen.scale = float(payload["bounds_scale"])
@@ -204,12 +252,10 @@ def parse_capture(result: Any) -> Screen:
         if (header := _HEADER_RE.match(line)) is not None:
             screen.width, screen.height = int(header.group("w")), int(header.group("h"))
             screen.app = (header.group("app") or "").strip()
+            screen.title = _unquoted(header.group("win"))
             continue
         if (element := _ELEMENT_RE.match(line)) is not None:
-            try:
-                label = str(ast.literal_eval(element.group("label")))
-            except (ValueError, SyntaxError):
-                label = element.group("label")[1:-1]
+            label = _unquoted(element.group("label"))
             box = None
             if element.group("x") is not None:
                 box = tuple(float(element.group(k)) for k in ("x", "y", "bw", "bh"))
@@ -439,6 +485,11 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self._asked = False          # this step has had its countdown: its second half does not wait again
+        self._clip = threading.Lock()
+        self._copied: Optional[str] = None   # what the user had copied, until it is given back
+        self._pastes = 0
+        self._pasted = ("", 0.0)     # the text of the last paste, and when
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
 
@@ -446,14 +497,22 @@ class Driver:
         return self.raw_call(args)
 
     # What the brain sees
+    def _seen(self, raw: Any) -> Screen:
+        """A capture, emptied when a password app or a bank's page is in front: what is on it never leaves here."""
+        screen = parse_capture(raw)
+        if self.policy.app_blocked(screen.app) or self.policy.page_blocked(screen.app, screen.title):
+            screen.hidden, screen.controls, screen.image = True, {}, ""
+        return screen
+
     def _controls_now(self) -> Optional[str]:
         try:
             raw = self.call({"action": "capture", "mode": "ax", **({"app": self.target} if self.target else {})})
-            fresh = parse_capture(raw)
+            fresh = self._seen(raw)
             # computer_use numbers the controls of its latest capture: an element number sent from an older one
             # would hit another control. The labels are kept in step, and a number is checked against its label.
             if fresh.controls:
                 fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
+            if fresh.controls or fresh.hidden:
                 self.screen = fresh
             return fresh.listing()
         except Exception:
@@ -528,20 +587,22 @@ class Driver:
         if not can_reuse:
             try:
                 raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
-                self.screen = parse_capture(raw)
+                self.screen = self._seen(raw)
                 self.typed = []
-                if not self.target and (is_overlay(self.screen.app) or not self.screen.controls):
+                if not self.target and not self.screen.hidden and (is_overlay(self.screen.app) or not self.screen.controls):
                     # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
                     if (behind := front_window_app(self.call)) and behind != self.screen.app:
                         raw = self.call({"action": "capture", "mode": mode, "app": behind})
-                        self.screen = parse_capture(raw)
-                if not self.screen.controls and not self.screen.image:
+                        self.screen = self._seen(raw)
+                if self.screen.hidden:
+                    note = HIDDEN
+                elif not self.screen.controls and not self.screen.image:
                     text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
-                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
+                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({_shown(text)[:300]})."
             except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
                 self.screen = Screen()
                 note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
-        if with_image and self.snap is not None:
+        if with_image and self.snap is not None and not self.screen.hidden:
             try:
                 shot = self.snap() or {}
             except Exception:
@@ -625,14 +686,54 @@ class Driver:
         self.show({"type": "overlay", "name": "cursor", "args": {"x": round(x), "y": round(y), "ms": int(GLIDE * 1000)}})
         self.sleep(GLIDE)
 
-    def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
-        verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None,
-                                                 label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
+    def _paste(self, text: str) -> Any:
+        """Put the text in at once through the clipboard, then give the user back what they had copied. None when the
+        clipboard cannot be set, or holds something that could not be given back."""
+        with self._clip:
+            copied = self._copied if self._copied is not None else _clipboard()   # two in a row: theirs, not ours
+            if copied is None or not _copy(text):
+                return None
+            self._copied, self._pastes = copied, self._pastes + 1
+            later = threading.Timer(CLIP_HOLD, self._give_back, args=(self._pastes,))
+            later.daemon = True
+            try:
+                return self.call({"action": "key", "keys": "ctrl+v"})
+            finally:
+                self._pasted = (text.replace("\r\n", "\n"), self.clock())   # as _clipboard() reads it
+                later.start()
+
+    def _give_back(self, paste: int) -> None:
+        with self._clip:
+            if paste != self._pastes or self._copied is None:
+                return   # pasted again since: the last one gives it back; or already done
+            copied, self._copied = self._copied, None
+            if _clipboard() == self._pasted[0]:   # else the user has copied something meanwhile
+                _copy(copied)
+
+    def _type_lines(self, text: str) -> Any:
+        """Typed line by line with shift+return in between: a new line in a mail and in a web chat alike."""
+        out: Any = {"ok": True}
+        for n, line in enumerate(re.split(r"\r\n|\r|\n", text)):
+            if n and not _ok(out := self.call({"action": "key", "keys": "shift+return"})):
+                break
+            if line and not _ok(out := self.call({"action": "type", "text": line})):
+                break
+        return out
+
+    def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
+               called: str = "", policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
+        """Refuses, or waits for the countdown. `called`: the control's name in the model's words, for one with no
+        name of its own (a send button drawn as an icon)."""
+        policy = policy or self.policy
+        verdict = policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
+                                            label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        if (verdict is not None or intent in INTENTS) and self.approvals != "off":
+        sends = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
+        if sends and self.approvals != "off" and not self._asked:
             if cancelled():  # stopped just before: nothing to announce
                 raise Stopped()
+            self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
             end = self.clock() + COUNTDOWN
             while self.clock() < end:
@@ -643,7 +744,13 @@ class Driver:
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
-        intent = str(args.get("intent") or "none")
+        self._asked = False
+        if name in ("click", "type_text", "press_keys", "scroll", "drag"):
+            if self.screen.hidden:  # it may have gone since: an address opened, another app in front
+                self._look(with_image=False)
+            if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
+                return refused
+        intent = str(args.get("intent") or "").strip().lower() or "none"   # any word but "none" is a reason to wait
         if name == "click":
             control, point = self._target(args)
             if control is None and point is None:
@@ -653,7 +760,8 @@ class Driver:
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
             if (held := _held(args.get("modifiers"))):
                 cu["modifiers"] = held
-            if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
+            called = str(args.get("label") or "")
+            if (refused := self._guard(cu, intent, (control.label if control else "") or called, cancelled, called)):
                 return refused
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
@@ -664,7 +772,9 @@ class Driver:
         if name == "type_text":
             text = str(args.get("text") or "")
             cu = {"action": "type", "text": text}
-            if (refused := self._guard(cu, intent, text[:40], cancelled)):
+            submit, control = bool(args.get("submit")), None
+            # Judged as text put in at once: its line breaks are never typed as Returns in a chat (below).
+            if (refused := self._guard({"action": "set_value", "value": text}, intent, text[:40], cancelled)):
                 return refused
             if args.get("element") is not None or args.get("label") or args.get("x") is not None:
                 control, point = self._target(args)
@@ -672,7 +782,10 @@ class Driver:
                     return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
                 # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
-                if (refused := self._guard(click, "none", control.label if control else str(args.get("label") or ""), cancelled)):
+                called = str(args.get("label") or "")
+                what = (submit and text[:40]) or (control.label if control else "") or called
+                rails = self.policy.for_field() if control is not None and kind(control.role) == "champ" else None
+                if (refused := self._guard(click, "none", what, cancelled, called, rails)):
                     return refused
                 self._glide(control, args)
                 if cancelled():
@@ -680,13 +793,23 @@ class Driver:
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
-            if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
-                out = self.call({"action": "key", "keys": "ctrl+v"})
-            else:
+            # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
+            app, title = self.screen.app, self.screen.title
+            lines = "\n" in text or "\r" in text
+            out = self._paste(text) if (args.get("paste") or lines) and not _TERMINAL_RE.search(app) else None
+            if out is None and lines and self.policy.in_chat(app, title):   # typed, on one line, that nothing sends
+                out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
+            elif out is None and lines and on_web(app, title) and not _WEB_SHEET_RE.search(title):   # any site may be a chat
+                out = self._type_lines(text)
+            elif out is None:
                 out = self.call(cu)
-            if args.get("submit") and _ok(out):
+            if submit and _ok(out):
+                if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
+                    raise Stopped()
                 enter = {"action": "key", "keys": "return"}
-                if (refused := self._guard(enter, intent if intent in INTENTS else "none", "Entrée", cancelled)):
+                # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
+                searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
+                if not searches and (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
                     return refused
                 out = self.call(enter)
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
@@ -697,6 +820,12 @@ class Driver:
             if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
                     or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
+            if self._copied is not None and _CLIP_KEYS_RE.search(cu["keys"]):
+                # Talaria's own paste has just gone: these keys are about what the user had copied.
+                self.sleep(max(0.0, self._pasted[1] + CLIP_HOLD - self.clock()))
+                self._give_back(self._pastes)
+                if cancelled():
+                    raise Stopped()
             out = self.call(cu)
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
         if name == "scroll":
@@ -728,7 +857,7 @@ class Driver:
                 deadline = self.clock() + APP_WAIT
                 while True:
                     self._look(with_image=False)
-                    if self.screen.controls or self.clock() >= deadline:
+                    if self.screen.controls or self.screen.hidden or self.clock() >= deadline:
                         break
                     self.sleep(0.15)
                 if self.snap is not None and self.screen.controls:

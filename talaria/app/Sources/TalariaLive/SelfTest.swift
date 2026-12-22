@@ -1721,6 +1721,19 @@ enum SelfTest {
         let told = DispatchQueue.main.sync { Activity.shared.items.map(\.text) }
         check("Un travail raté par l'agent n'est pas annoncé fini",
               told.contains { $0.contains("n'a pas pu finir") } && !told.contains(L("Ton agent a fini")), told.suffix(4).joined(separator: " | "))
+
+        let asked = session.testApprovals()
+        DispatchQueue.main.sync { session.ask("Cherche les factures de juin") }
+        pause(3)
+        check("Les validations rétablies dans Hermes comptent dès la demande suivante",
+              asked == "off" && session.testApprovals() == "manual", "\(asked) puis \(session.testApprovals())")
+        func ticketSays(_ mode: String) -> String {
+            session.testTicket(#"{"ok": true, "engine": "gemini", "token": "t", "ws_url": "w", "approvals": "\#(mode)"}"#)
+            return session.testApprovals()
+        }
+        let off = ticketSays("off"), back = ticketSays("manual")
+        check("Avec la voix Gemini, sans cerveau, les validations de Hermes suivent à chaque séance",
+              off == "off" && back == "manual", "\(off) puis \(back)")
         session.testVoiceFails("Encore la même panne.")
         pause(0.2)
         check("Une panne déjà dite ne revient pas", !capsuleNow().words.contains("même panne"), capsuleNow().words)

@@ -30,3 +30,10 @@ def test_the_companion_asks_for_a_token_with_brain_hands():
     assert result["engine"] == "gemini" and seen["hands"] == "brain"
     commands.token_payload(lambda k, d: settings.get(k, d), mint=mint)
     assert seen["hands"] == "app"
+
+
+def test_the_mac_app_gets_hermes_s_approvals_with_each_session(monkeypatch):
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "manual")
+    for engine in ("gemini", "gpt-live"):
+        payload = commands.token_payload(lambda k, d: engine if k == "live_engine" else d, mint=lambda **kw: {"ok": True, "token": "t"})
+        assert payload["approvals"] == "manual", engine

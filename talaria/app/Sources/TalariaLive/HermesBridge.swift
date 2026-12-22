@@ -8,6 +8,7 @@ struct LiveTicket {
     let wsURL: String         // Gemini only
     let model: String
     let guardLists: [String: Any]?
+    let approvals: String?    // Hermes's approval mode, as it is now
 }
 
 /// A GPT-Live session Hermes opened for the app's WebRTC offer.
@@ -40,7 +41,10 @@ enum HermesBridge {
         }
         var arguments = ["talaria", "token"]
         if let resume, !resume.isEmpty { arguments += ["--resume", resume] }
-        let output = run(hermes, arguments, timeout: 40)
+        return read(run(hermes, arguments, timeout: 40))
+    }
+
+    static func read(_ output: String) -> Result<LiveTicket, Error> {
         // Hermes may print notices first: the answer is the last JSON line.
         let line = output.split(separator: "\n").reversed().first { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }
         guard let line, let data = String(line).data(using: .utf8),
@@ -53,14 +57,14 @@ enum HermesBridge {
         let engine = (json["engine"] as? String) ?? "gemini"
         if engine == "gpt-live" {
             return .success(LiveTicket(engine: engine, token: "", wsURL: "", model: "gpt-live",
-                                       guardLists: json["guard"] as? [String: Any]))
+                                       guardLists: json["guard"] as? [String: Any], approvals: json["approvals"] as? String))
         }
         guard let token = json["token"] as? String, let ws = json["ws_url"] as? String else {
             return .failure(TalariaError((json["error"] as? String) ?? L("Jeton Gemini Live refusé.")))
         }
         return .success(LiveTicket(engine: engine, token: token, wsURL: ws,
                                    model: (json["model"] as? String) ?? "gemini-3.8-live",
-                                   guardLists: json["guard"] as? [String: Any]))
+                                   guardLists: json["guard"] as? [String: Any], approvals: json["approvals"] as? String))
     }
 
     /// Hermes opens the GPT-Live session for our WebRTC offer and answers with its SDP.

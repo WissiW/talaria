@@ -129,6 +129,8 @@ final class SessionController {
         voiceFailed(reason, quota: quota)
     }
     func testProvider(_ name: String) { talk.lock(); brainInfo?["provider"] = name; talk.unlock() }
+    func testApprovals() -> String { approvals }
+    func testTicket(_ answer: String) { if case .success(let ticket) = HermesBridge.read(answer) { apply(ticket) } }
     func testKept(_ answer: [String: Any]) { kept(answer) }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
     func testFieldOpen() -> Bool { pill.testLayout().typing }
@@ -247,7 +249,7 @@ final class SessionController {
             case .failure(let error):
                 self.fail(error.localizedDescription)
             case .success(let ticket):
-                Settings.shared.applyGuard(ticket.guardLists)
+                self.apply(ticket)
                 self.engine = ticket.engine
                 let model = ticket.model
                 Activity.main { $0.model = model }
@@ -264,6 +266,13 @@ final class SessionController {
                 }
             }
         }
+    }
+
+    /// What Hermes says with each session's ticket: the rails' lists and its approval mode. With the Gemini voice the
+    /// brain stopped as soon as the app was open: what it said of them then may have changed.
+    private func apply(_ ticket: LiveTicket) {
+        Settings.shared.applyGuard(ticket.guardLists)
+        if let mode = ticket.approvals { follow(approvals: mode) }
     }
 
     func stop(reason: String, waitForRelease: Bool = false) {
@@ -1572,6 +1581,8 @@ final class SessionController {
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
                 brain.stop()  // Gemini is the engine: no brain needed
             }
+        case "approvals":  // changed in Hermes since the brain started
+            follow(approvals: message["mode"] as? String ?? "manual")
         case "rtc":
             voiceOpened(message)
         case "chosen":  // a setting kept by the brain (saveChoice)
@@ -1620,6 +1631,14 @@ final class SessionController {
         default:
             break
         }
+    }
+
+    /// Hermes's approval mode, as it was last given.
+    private var approvals: String { talk.lock(); defer { talk.unlock() }; return brainInfo?["approvals"] as? String ?? "manual" }
+
+    private func follow(approvals mode: String) {
+        talk.lock(); brainInfo?["approvals"] = mode; talk.unlock()
+        Activity.main { $0.brain["approvals"] = mode }
     }
 
     /// Actions that need neither the pointer nor the screen as it was.
@@ -2072,7 +2091,6 @@ final class SessionController {
         case .confirm(let what):
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
-            talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
             if approvals == "off" {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
             } else if plain, monitor.holds(needsMouse: true) {

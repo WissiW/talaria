@@ -17,7 +17,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   brings the buttons, and never part a number from its unit.
 - Windows and Linux: a long answer is shown whole, on several lines, instead of being cut after the first.
 
-## 0.16.0 — 2026-12-21
+## 0.16.0 — released with 0.17.0
 
 - The capsule folds into its sphere when there is nothing left to read, and the sphere stays where it is. The capsule
   opens from it, towards the middle of the screen, as soon as Talaria says, asks or does something, or when you point

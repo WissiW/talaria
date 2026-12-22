@@ -69,3 +69,11 @@ def test_the_screen_in_front_stays_whole_after_a_web_search():
 def test_the_rules_say_where_to_note_what_only_the_picture_shows():
     rules = brain.BRAIN_RULES.replace("\\\n", "")
     assert "picture is gone" in rules and "note it in `say` with look=true" in rules
+
+
+def test_what_only_the_picture_showed_is_kept_as_a_note_and_never_said():
+    bare = MAIL.replace("3 texte «Total payé : 129,40 €» 700,300", "")   # the price is in the picture alone
+    note = ("act", {"plan": [], "steps": [{"tool": "open_app", "args": {"name": "Numbers"}}], "say": "Billet : 129,40 €", "look": True})
+    assert run([bare, NUMBERS, SHEET], [OPENED[0], OPENED[1], OPENED[2]])[1] == "Je n'ai plus le prix."
+    seen, said = run([bare, NUMBERS, SHEET], [OPENED[0], note, OPENED[2]])
+    assert said == "Noté : 129,40 €." and len(seen) == 4

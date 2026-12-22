@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from talaria import brain
-from test_plan_between_turns import CLICK, KEYS, OPEN, PLAN, act, p
+from test_plan_between_turns import CLICK, OPEN, PLAN, act, p
 
 WRITE = {"tool": "type_text", "args": {"label": "Message", "text": "D'accord pour vendredi, à 12 h 45"}}
 

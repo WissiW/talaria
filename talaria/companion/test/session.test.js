@@ -2,7 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert')
 const { Session } = require('../lib/session')
-const { describe: say, useLanguage, isAcknowledgement, tidy } = require('../lib/words')
+const { L, describe: say, useLanguage, isAcknowledgement, tidy } = require('../lib/words')
 
 function rig (options = {}) {
   let now = 1000
@@ -15,13 +15,13 @@ function rig (options = {}) {
   const tokens = []
   const voiceUsed = {}
   let running = false
-  const ui = { changes: 0, shown: false, escape: null, overlays: [] }
+  const ui = { changes: 0, shown: false, escape: null, overlays: [], chimes: 0 }
   const session = new Session({
     brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
     voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
       respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
       speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
-    ui: { changed: () => ui.changes++, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
+    ui: { changed: () => ui.changes++, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
@@ -45,7 +45,27 @@ function live (r) {
   r.session.start()
   r.session.onBrain({ type: 'ready', model: 'm', color: '' })
   r.session.onVoiceReady()
+  r.spoken.length = 0  // its hello
 }
+
+test('opening a session: a sound at once, then a hello when the voice is there, said once', () => {
+  const r = rig()
+  r.session.start()
+  assert.equal(r.ui.chimes, 1, 'the sound does not wait for the connection')
+  assert.equal(r.spoken.length, 0)
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onVoiceReady()
+  assert.deepEqual(r.spoken, [[L('hello'), null]])
+  r.session.onVoiceReady()  // the voice came back
+  assert.equal(r.spoken.length, 1)
+})
+
+test('no sound and no hello when Hermes hands an errand', () => {
+  const r = rig()
+  r.session.start({ quiet: true })
+  assert.equal(r.ui.chimes, 0)
+  assert.equal(r.spoken.length, 0)
+})
 
 test('spoken words, then a delegation: the whole sentence goes to the brain once it settles', () => {
   const r = rig()
@@ -230,6 +250,7 @@ test('Gemini Live hands a request to the brain and gets the outcome as the call\
   r.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
   await Promise.resolve(); await Promise.resolve()
   r.session.onVoiceReady()
+  assert.equal(r.spoken.shift()[0], L('hello'))
   r.session.onUserText('Ouvre Notes')
   r.session.onGeminiCall('call-1', 'do', { request: 'Ouvre Notes' })
   const task = r.sent.find(m => m.type === 'task')

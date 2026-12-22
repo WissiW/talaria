@@ -134,6 +134,7 @@ function start () {
       toCapsule('state', state)
       if (link) link.publish()
     },
+    chime: () => toCapsule('chime'),
     show: () => { capsule.setBounds(capsuleBounds()); capsule.showInactive(); overlay.showInactive() },
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },

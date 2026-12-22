@@ -86,6 +86,7 @@ class Session {
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
+    if (!quiet) this.ui.chime()  // heard at once: the connection takes a second or two
     if (!this.brain.running()) this.brain.start()
     if (quiet) {
       this.goLive()
@@ -229,7 +230,11 @@ class Session {
     else this.pendingOffer = sdp
   }
 
-  onVoiceReady () { if (this.phase === 'connecting') this.goLive() }
+  onVoiceReady () {
+    if (this.phase !== 'connecting') return
+    this.goLive()
+    this.voice.speak(L('hello'), null)
+  }
 
   /** A brief drop of the voice: « Reconnexion… » as long as it lasts, whatever ends meanwhile. */
   onVoiceReconnecting (on) {

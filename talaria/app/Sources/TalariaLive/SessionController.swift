@@ -116,6 +116,16 @@ final class SessionController {
     }
 
     func testMute() { micOn = false }
+    func testGreet() { helloDue = true; greet(); greet() }
+
+    /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
+    private var helloDue = false  // main thread
+    private func greet() {
+        guard helloDue else { return }
+        helloDue = false
+        if useGPT { say(L("Bonjour !"), delegation: nil) }
+        else { live.sendText("(Talaria, not the user) Say only: \(L("Bonjour !"))") }
+    }
 
     // MARK: Lifecycle
 
@@ -132,6 +142,8 @@ final class SessionController {
             pill.show()
             overlay.show()
             pill.setState(L("Connexion…"))
+            if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
+            helloDue = !testFeed
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
@@ -253,6 +265,7 @@ final class SessionController {
                 self.reconnecting = false
                 Activity.main { $0.dropped = false }
                 self.goLive()
+                self.greet()
             }
         }
         live.onAudio = { [weak self] pcm in
@@ -623,6 +636,7 @@ final class SessionController {
             DispatchQueue.main.async {
                 guard let self, !self.stopRequested else { return }
                 self.goLive()
+                self.greet()
             }
         }
         voice.onUserText = { [weak self] delta in

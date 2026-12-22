@@ -125,6 +125,26 @@ function render () {
   return show(latest.text, latest.kind === 'error' ? 'error' : 'talaria')
 }
 
+/** The sound of a session opening: two soft notes going up, drawn here (no file). The Mac app plays the same. */
+window.talaria.on('chime', () => {
+  try {
+    const audio = new AudioContext()
+    for (const [pitch, at] of [[659.26, 0], [987.77, 0.09]]) {
+      const note = audio.createOscillator()
+      const level = audio.createGain()
+      const start = audio.currentTime + 0.02 + at
+      note.frequency.value = pitch
+      level.gain.setValueAtTime(0, start)
+      level.gain.linearRampToValueAtTime(0.11, start + 0.008)
+      level.gain.exponentialRampToValueAtTime(0.0005, start + 0.42)
+      note.connect(level).connect(audio.destination)
+      note.start(start)
+      note.stop(start + 0.45)
+    }
+    setTimeout(() => audio.close(), 900)
+  } catch (e) {}
+})
+
 window.talaria.on('state', next => { state = next; render() })
 
 for (const area of [pill, cardsBox]) {

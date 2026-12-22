@@ -1291,6 +1291,17 @@ enum SelfTest {
         func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
         var timings: [String: Int] = [:]
 
+        // The sound of a session opening, then its hello.
+        let wav = Chime.wav
+        let samples = wav.dropFirst(44).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let peak = samples.map { abs(Int($0)) }.max() ?? 0
+        check("Le son d'ouverture est court, doux et finit en silence",
+              NSSound(data: wav) != nil && samples.count < 44_100 * 7 / 10 && peak > 2_000 && peak < 10_000 && abs(Int(samples.last ?? 9_999)) < 60,
+              "\(samples.count * 1000 / 44_100) ms, crête \(peak), fin \(samples.last ?? -1)")
+        session.testGreet()
+        check("Elle dit bonjour une fois à l'ouverture", spoken.map(\.text) == ["Bonjour !"], "\(spoken.map(\.text))")
+        lock.lock(); spoken = []; lock.unlock()
+
         // 1. A simple command: runs on the words, no model; the voice's delegation then says the result.
         var before = session.testActions.count
         var t = Date()

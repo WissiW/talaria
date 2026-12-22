@@ -686,6 +686,39 @@ test('the headset taken off: said, in writing meanwhile, and the microphone butt
   assert.equal(said.size, 4)
 })
 
+test('the headset taken off while Talaria works: its answer is written, and said too once the voice is back', () => {
+  const answer = 'Il est 21 h 12 à Tokyo.'
+  const words = 'Quelle heure est-il à Tokyo ?'
+  const asked = {
+    'gpt-live': r => { r.session.onUserText(words); r.session.onDelegation('del-1'); r.tick(700) },
+    gemini: r => r.session.onGeminiCall('g-1', 'do', { request: words })
+  }
+  for (const [engine, ask] of Object.entries(asked)) {
+    for (const back of [false, true]) {
+      const r = rig()
+      r.session.start()
+      r.session.onBrain({ type: 'ready', model: 'm', engine, color: '' })
+      r.session.onVoiceReady()
+      r.spoken.length = 0
+      ask(r)
+      r.session.onVoiceClosed('mic-gone')
+      if (back) { r.session.toggleMic(); r.session.onVoiceReady() }
+      r.session.onBrain({ type: 'done', id: r.session.active, text: answer })
+      const what = `${engine}, ${back ? 'voice back' : 'in writing'}`
+      assert.equal(r.session.snapshot().said, answer, what)
+      assert.deepEqual(r.spoken, back ? [[answer, null]] : [], what)
+      assert.deepEqual(r.responses, [], what + ': that call is over')
+    }
+  }
+  const r = rig(); live(r)  // gone right after the last word, before the request left
+  r.session.onUserText(words)
+  r.session.onDelegation('del-1')
+  r.session.onVoiceClosed('mic-gone')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: answer })
+  assert.equal(r.session.snapshot().said, answer)
+})
+
 test('gemini.js: closing while getUserMedia is pending stops every late track and never opens a socket', async () => {
   const pending = []
   const env = loadRenderer('gemini.js', { getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) })

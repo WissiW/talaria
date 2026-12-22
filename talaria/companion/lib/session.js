@@ -161,6 +161,8 @@ class Session {
     if (this.quiet || !this.brainInfo || (quota && this.about.provider === 'nous')) { this.fail(reason); return }
     this.writing = true
     this.reconnecting = false
+    this.voiceFor = {}  // that call will not say the answer under way
+    this.calls = {}
     this.voice.close()
     if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
     if (this.phase === 'connecting') this.goLive()
@@ -580,7 +582,7 @@ class Session {
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
-    if (!said && (!delegation || this.quiet || (silent && !call))) this.add('talaria', clean(text), turn)
+    if (!said && (!delegation || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn)
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.

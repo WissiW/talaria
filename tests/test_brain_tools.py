@@ -92,7 +92,7 @@ def test_ask_agent_failure_is_announced_too():
     for _ in range(100):
         if sent: break
         threading.Event().wait(0.02)
-    assert sent[0]["failed"] and "boom" in sent[0]["text"]
+    assert sent[0]["failed"] and "boom" in sent[0]["detail"] and "boom" not in sent[0]["text"]
 
 
 def test_agent_takes_one_task_at_a_time():

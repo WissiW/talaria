@@ -24,6 +24,7 @@ renews that connection when it gets old or is refused.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import queue
@@ -33,9 +34,9 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 from . import live, live_rtc
-from .i18n import tr
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -503,6 +504,42 @@ def _transient(exc: BaseException) -> bool:
     return "timeout" in name or "connection" in name or any(word in text for word in _PASSING)
 
 
+class Unavailable(RuntimeError):
+    """No model to ask at all. `said`: the sentence for the user, in their language; the text is for the trace."""
+
+    def __init__(self, said: str, detail: str):
+        super().__init__(detail)
+        self.said = said
+
+
+def _no_client(model: str, provider: str) -> Unavailable:
+    """Hermes gives no client: a limit it already knows is reached, no network to renew the sign-in, or no account."""
+    detail = f"no access to the model {model} through {provider} in Hermes"
+    if provider == "nous":
+        try:
+            from agent.nous_rate_guard import nous_rate_limit_remaining as left  # noqa: PLC0415
+            if left() or left(anonymous=True):
+                return Unavailable(spoken("busy"), f"usage_window: {detail}")  # said as any used-up quota
+        except Exception:
+            pass
+    if not live_rtc._online():
+        return Unavailable(live_rtc._no_internet("")["error"], detail)
+    return Unavailable(spoken("no_access", model=model.split("/")[-1]), detail)
+
+
+# How providers say that the model itself is the problem (it sees no images, takes no tools, is gone or not in the
+# plan): saying the request another way changes nothing.
+_WRONG_MODEL = re.compile(r"supports? (image|vision|multimodal|tools?\b|function)|available on the free tier|on_free_tier"
+                          r"|(image|vision|multimodal)\w*( \w+)? (is|are) not supported"
+                          r"|variant .?image_url|only .?text.? content|(invalid|unknown|unsupported|no such) model"
+                          r"|not a (valid|multimodal) model|model_not_found|model\b.{0,80}(not found|not supported|does not exist)")
+
+
+def _wrong_model(exc: BaseException) -> bool:
+    status = _status(exc)
+    return status == 404 or isinstance(status, int) and bool(_WRONG_MODEL.search(str(exc).lower()))
+
+
 # What Talaria says itself when the model gives it nothing to say, in the user's language (TALARIA_LANG: the
 # language of the Talaria page in Hermes, else the computer's); a language not here reads English.
 SPOKEN: dict[str, dict[str, str]] = {
@@ -510,6 +547,18 @@ SPOKEN: dict[str, dict[str, str]] = {
                "en": "Hermes has lost access to the model (reconnect it in Hermes, then ask again)",
                "es": "Hermes ya no tiene acceso al modelo (vuelve a conectarlo en Hermes y pídemelo otra vez)",
                "de": "Hermes hat keinen Zugriff mehr auf das Modell (verbinde es in Hermes neu und frag noch einmal)"},
+    "no_access": {"fr": "Hermes n'a pas accès au modèle {model} : connecte son compte dans Hermes, ou choisis un autre modèle sur la page Talaria",
+                  "en": "Hermes has no access to the model {model}: connect its account in Hermes, or pick another model on the Talaria page",
+                  "es": "Hermes no tiene acceso al modelo {model}: conecta su cuenta en Hermes, o elige otro modelo en la página de Talaria",
+                  "de": "Hermes hat keinen Zugriff auf das Modell {model}: Verbinde sein Konto in Hermes oder wähle auf der Talaria-Seite ein anderes Modell"},
+    "wrong_model": {"fr": "le modèle choisi ne convient pas à Talaria ou n'existe plus : choisis-en un autre sur la page Talaria",
+                    "en": "the chosen model does not suit Talaria or no longer exists: pick another one on the Talaria page",
+                    "es": "el modelo elegido no sirve para Talaria o ya no existe: elige otro en la página de Talaria",
+                    "de": "das gewählte Modell passt nicht zu Talaria oder es gibt es nicht mehr: Wähle auf der Talaria-Seite ein anderes"},
+    "hermes_changed": {"fr": "Hermes a changé et cette version de Talaria ne le suit plus : mets Talaria à jour",
+                       "en": "Hermes has changed and this version of Talaria no longer follows: update Talaria",
+                       "es": "Hermes ha cambiado y esta versión de Talaria ya no lo sigue: actualiza Talaria",
+                       "de": "Hermes hat sich geändert und diese Version von Talaria kommt nicht mehr mit: Aktualisiere Talaria"},
     "busy": {"fr": "le modèle ne répond pas pour l'instant, redemande-moi dans un instant",
              "en": "the model is not answering right now, ask me again in a moment",
              "es": "el modelo no responde ahora mismo, pídemelo otra vez en un momento",
@@ -538,6 +587,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "en": "Hermes's computer_use tool is missing: run “hermes computer-use install”, then try again.",
                   "es": "Falta la herramienta computer_use de Hermes: ejecuta «hermes computer-use install» y vuelve a intentarlo.",
                   "de": "Das Werkzeug computer_use von Hermes fehlt: Führe „hermes computer-use install“ aus und versuche es erneut."},
+    "agent_failed": {"fr": "Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.",
+                     "en": "Your agent could not finish. Ask me again and I will start it over.",
+                     "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
+                     "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -551,15 +604,32 @@ def spoken(key: str, **values: str) -> str:
     return row.get(code, row["en"]).format(**values)
 
 
+def _cut_off(exc: BaseException) -> bool:
+    """Nobody answered, and there is no Internet: not the model's fault. One on this network does without it."""
+    if _status(exc) is not None:
+        return False
+    try:
+        host = urlsplit(str(exc.request.url)).hostname or ""  # type: ignore[attr-defined]
+    except Exception:  # not every error says what it was asking
+        host = ""
+    try:
+        near = ipaddress.ip_address(host).is_private
+    except ValueError:  # a name
+        near = host == "localhost" or host.endswith(".local")
+    return not near and not live_rtc._online()
+
+
 def _plain_error(exc: BaseException) -> str:
     """What the user hears when the model cannot answer: one sentence, no provider jargon."""
+    if isinstance(exc, Unavailable):
+        return exc.said
     status = _status(exc)
+    if status != 401 and _wrong_model(exc):  # before 403: also how a model outside the plan is refused
+        return spoken("wrong_model")
     if status in (401, 403):
         return spoken("access")
     if _transient(exc):
-        return spoken("busy")
-    if isinstance(exc, RuntimeError) and "aucun accès" in str(exc):
-        return live_rtc._scrub(exc)
+        return live_rtc._no_internet("")["error"] if _cut_off(exc) else spoken("busy")
     return spoken("refused")
 
 
@@ -580,8 +650,10 @@ class Brain:
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
                  extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None,
                  hermes_tools: Optional[list[dict[str, Any]]] = None,
-                 run_tool: Optional[Callable[[str, dict[str, Any]], Any]] = None, memory: str = ""):
+                 run_tool: Optional[Callable[[str, dict[str, Any]], Any]] = None, memory: str = "",
+                 provider: str = DEFAULT_PROVIDER):
         self.complete = complete
+        self.provider = provider    # whose limit it is when the model says there is nothing left
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
         about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
         self.system = {"role": "system", "content": instructions(extra_instructions) + about}
@@ -660,9 +732,11 @@ class Brain:
                 self._remember(text, "(interrompu)")
                 return
             except Exception as exc:  # provider refused, network
-                status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-                if live_rtc.is_quota_refusal(status, str(exc)):
-                    send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message(instead="brain")})
+                if live_rtc.is_quota_refusal(_status(exc), str(exc)):
+                    ours = self.provider == "nous"
+                    send({"type": "error", "id": task_id, **({"quota": True} if ours else {}), "detail": live_rtc._scrub(exc),
+                          "error": live_rtc.quota_message(instead="brain") if ours else
+                          live_rtc.limit_message(self.provider, "brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
                     send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
                 self._remember(text, "(erreur du modèle)")
@@ -860,7 +934,7 @@ class Brain:
             except Exception as exc:
                 if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
                     raise _Withdrawn() from None
-                if calls:
+                if calls or isinstance(exc, Unavailable):
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
@@ -972,14 +1046,14 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 try:  # no public seam yet: ctx.llm has no tool calls nor streaming (#3)
                     from agent.auxiliary_client import resolve_provider_client as resolver  # noqa: PLC0415
                 except ImportError as exc:
-                    raise RuntimeError("this Hermes no longer offers the model client Talaria uses "
-                                       "(agent.auxiliary_client): update Talaria") from exc
-            made, resolved = resolver(provider, model=model, is_vision=True)
+                    raise Unavailable(spoken("hermes_changed"), "this Hermes no longer offers the model client Talaria "
+                                      "uses (agent.auxiliary_client)") from exc
+            try:
+                made, resolved = resolver(provider, model=model, is_vision=True)
+            except (TypeError, AttributeError) as exc:  # still there, but no longer called this way
+                raise Unavailable(spoken("hermes_changed"), f"Hermes's model client: {exc}") from exc
             if made is None:
-                raise RuntimeError(tr(f"aucun accès au modèle {model} via {provider} dans Hermes",
-                                    f"no access to the model {model} through {provider} in Hermes",
-                                    f"sin acceso al modelo {model} a través de {provider} en Hermes",
-                                    f"kein Zugriff auf das Modell {model} über {provider} in Hermes"))
+                raise _no_client(model, provider)
             state.update(client=made, name=resolved or model, at=time.monotonic())
         return state["client"], state["name"]
 
@@ -1137,8 +1211,8 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
                 raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "no answer")
             send({"type": "announce", "text": answer[:1200], "task": task[:300]})
         except Exception as exc:
-            send({"type": "announce", "failed": True, "task": task[:300],
-                  "text": f"Ton agent n'a pas pu finir : {live_rtc._scrub(exc)}"})
+            send({"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
+                  "detail": live_rtc._scrub(exc)})
         finally:
             busy.clear()
 
@@ -1214,7 +1288,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                       extra_instructions=str(setting("live_instructions", "") or ""),
                       hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [],
                       run_tool=run_tool,
-                      memory=(profile_memory() + thread(setting)) if dispatch else "")
+                      memory=(profile_memory() + thread(setting)) if dispatch else "", provider=provider)
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
@@ -1306,7 +1380,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         except Exception as exc:  # noqa: BLE001 - reported to the app, which falls back on `hermes talaria choose`
             result = {"ok": False, "error": live_rtc._scrub(exc)}
         if result.get("ok") and (fields["model"] or fields["effort"]) and complete is None:
-            swap["complete"] = hermes_complete(str(result.get("model") or model), str(result.get("provider") or provider),
+            swap["provider"] = str(result.get("provider") or provider)
+            swap["complete"] = hermes_complete(str(result.get("model") or model), swap["provider"],
                                                effort=str(result.get("effort") or ""))
         send({"type": "chosen", "ref": message.get("ref"), **result})
     threading.Thread(target=reader, daemon=True).start()
@@ -1337,10 +1412,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         calls = pending.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled)
-        for call, result in zip(calls, results):
-            send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-                  "ok": bool((result.get("result") or {}).get("ok", True))})
+        results = driver.run(calls, lambda: task_id in cancelled, lambda call, out: send(
+            {"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
+             "ok": bool(out.get("ok", True))}))
         if task_id in cancelled:
             return None
         if task_id in quick:
@@ -1361,7 +1435,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             continue
         current["id"] = task_id
         if swap.get("complete") is not None:
-            brain.complete = swap.pop("complete")
+            brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
             brain.stream = getattr(brain.complete, "stream", None)
         if driver is not None:
             driver.target = ""   # each request starts from the window in front

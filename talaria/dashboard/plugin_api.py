@@ -59,6 +59,20 @@ def closed_state() -> dict[str, Any]:
             "mode": "idle", "phase": "idle", "items": []}
 
 
+def tools_on() -> bool:
+    """Hermes's computer_use and browser tools, as its settings list them now (turned on from a terminal, say)."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415
+        return {"computer_use", "browser"} <= set(load_config()["platform_toolsets"]["cli"])
+    except Exception:  # nothing listed yet
+        return False
+
+
+def with_note(state: dict[str, Any]) -> dict[str, Any]:
+    """The running app knows nothing of its install: what is left to do by hand goes with its state."""
+    return {**state, "install_note": INSTALL["note"]} if INSTALL["note"] else state
+
+
 async def install() -> dict[str, Any]:
     """The page's "Install" button, everything in one press (as `hermes talaria app --open` on a first install):
     Hermes's tools, the driver or Apple's tools the system needs, then the app, opened. In the background; the page
@@ -154,8 +168,10 @@ class Command(BaseModel):
 
 @router.get("/state")
 async def state() -> dict[str, Any]:
+    if INSTALL["note"] and tools_on():
+        INSTALL["note"] = ""
     answer = await ask({"cmd": "state"})
-    return answer["state"] if answer and answer.get("ok") else closed_state()
+    return with_note(answer["state"]) if answer and answer.get("ok") else closed_state()
 
 
 @router.post("/command")
@@ -172,6 +188,8 @@ async def command(body: Command) -> dict[str, Any]:
         if installed() is None:
             return {"ok": False, "error": "not_installed", "state": closed_state()}
         answer = await ask(request) if await launch() else None
+    if answer and answer.get("state"):
+        answer["state"] = with_note(answer["state"])
     return answer or {"ok": False, "error": "not_running", "state": closed_state()}
 
 
@@ -207,7 +225,7 @@ async def _feed(socket: WebSocket) -> None:
             await writer.drain()
             while line := await reader.readline():
                 closed_sent = False
-                await socket.send_text(line.decode().strip())
+                await socket.send_text(json.dumps(with_note(json.loads(line))))
         except (OSError, ValueError):
             pass  # the app is closed, or just quit
         finally:

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -137,9 +138,36 @@ def autostart(platform: str = sys.platform, *, enable: bool = True,
                          "\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n", encoding="utf-8")
 
 
+def _quit(ask: Callable[[dict[str, Any]], Any], sleep: Callable[[float], None]) -> tuple[bool, bool]:
+    """(was running, is closed now). Left open, the app keeps the old version and its brain until the session ends."""
+    if ask({"cmd": "state"}) is None:
+        return False, True
+    ask({"cmd": "quit"})
+    for _ in range(40):
+        sleep(0.25)
+        if ask({"cmd": "state"}) is None:
+            sleep(1.0)  # its link closes first, the program a moment later: a new one started now would only wake it
+            return True, True
+    return True, False
+
+
+def _set_aside(folder: Path, dest: Path, sleep: Callable[[float], None]) -> bool:
+    """Moves the old program away, whole or not at all: Windows refuses while one of its files is in use."""
+    for _ in range(20):
+        try:
+            if folder.exists():
+                folder.rename(dest)
+            return True
+        except OSError:
+            sleep(0.5)
+    return False
+
+
 def install(hermes: str = "", *, platform: str = sys.platform, machine: str = "",
             opener: Callable[..., Any] = urllib.request.urlopen, start: bool = True,
-            run: Callable[..., Any] = subprocess.run, popen: Callable[..., Any] = subprocess.Popen) -> dict[str, Any]:
+            run: Callable[..., Any] = subprocess.run, popen: Callable[..., Any] = subprocess.Popen,
+            ask: Optional[Callable[[dict[str, Any]], Any]] = None,
+            sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     """Downloads Electron (pinned, checked), copies the companion, remembers Hermes's path, starts it."""
     name = target(platform, machine)
     if name is None:
@@ -150,8 +178,10 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
     base.mkdir(parents=True, exist_ok=True)
     electron = base / "electron"
     stamp = electron / ".talaria-version"
-    if not (executable(platform).exists() and stamp.exists() and stamp.read_text().strip() == f"{ELECTRON}-{name}"):
-        with tempfile.TemporaryDirectory(dir=base) as scratch:
+    up_to_date = executable(platform).exists() and stamp.exists() and stamp.read_text().strip() == f"{ELECTRON}-{name}"
+    with tempfile.TemporaryDirectory(dir=base, ignore_cleanup_errors=True) as scratch:
+        fresh = Path(scratch) / "electron"
+        if not up_to_date:
             archive = Path(scratch) / "electron.zip"
             try:
                 _download(URL.format(v=ELECTRON, target=name), archive, SHA256[name], opener)
@@ -159,7 +189,6 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
                 return {"ok": False, "error": "bad_checksum"}
             except OSError as exc:
                 return {"ok": False, "error": "download", "detail": str(exc)[:200]}
-            fresh = Path(scratch) / "electron"
             with zipfile.ZipFile(archive) as zipped:
                 zipped.extractall(fresh)
             if platform != "win32":  # zipfile drops the executable bits
@@ -167,7 +196,10 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
                     if path.is_file() and (path.name in ("electron", "Electron", "chrome-sandbox", "chrome_crashpad_handler")
                                            or path.suffix in (".so", ".dylib") or "MacOS" in path.parts):
                         path.chmod(0o755)
-            shutil.rmtree(electron, ignore_errors=True)
+        was_open, closed = _quit(ask or (lambda request: _link().ask(request, timeout=2.0, platform=platform)), sleep)
+        if not closed or not up_to_date and not _set_aside(electron, Path(scratch) / "old", sleep):
+            return {"ok": False, "error": "still_open"}
+        if not up_to_date:
             shutil.move(str(fresh), str(electron))
             stamp.write_text(f"{ELECTRON}-{name}")
     app = base / "app"
@@ -184,9 +216,9 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
     config.write_text(json.dumps(current, indent=1), encoding="utf-8")
     if platform != "darwin":
         autostart(platform, run=run)
-    if start:
+    if start or was_open:
         launch(platform, popen=popen)
-    return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base)}
+    return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base), "restarted": was_open}
 
 
 def remove(platform: str = sys.platform, run: Callable[..., Any] = subprocess.run) -> None:

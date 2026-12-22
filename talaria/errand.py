@@ -60,16 +60,26 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         return json.dumps({"ok": False, "error": f"Talaria Live did not take the errand ({why}). Use computer_use instead."})
     errand = started["id"]
     begun = clock()
+    steps: list[str] = []
+
+    def cut_short(**out: Any) -> str:
+        """Ended without its answer: what was already done on screen goes back too, else the agent would do it twice."""
+        if steps:
+            out.update(steps=steps, note="These steps were already done on screen (the next one may have started): "
+                                         "do not repeat them, look at the screen first.")
+        return json.dumps({"ok": False, **out}, ensure_ascii=False)
+
     while True:
         if interrupted():
             ask({"cmd": "errand_cancel", "which": errand})
-            return json.dumps({"ok": False, "stopped": "stopped_by_user", "detail": "The user stopped; say where things stand."})
+            return cut_short(stopped="stopped_by_user", detail="The user stopped; say where things stand.")
         if clock() - begun > limit:
             ask({"cmd": "errand_cancel", "which": errand})
-            return json.dumps({"ok": False, "error": f"No answer after {int(limit)} s; the errand was cancelled."})
+            return cut_short(error=f"No answer after {int(limit)} s; the errand was cancelled.")
         answer = ask({"cmd": "errand_result", "which": errand})
         if answer is None:
-            return json.dumps({"ok": False, "error": "Talaria Live stopped answering (closed or restarted)."})
+            return cut_short(error="Talaria Live stopped answering (closed or restarted).")
+        steps = answer.get("steps") or steps
         if answer.get("done"):
             return json.dumps({"ok": True, "answer": answer.get("text") or "", "steps": answer.get("steps") or [],
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)

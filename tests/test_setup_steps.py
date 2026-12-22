@@ -161,6 +161,74 @@ def test_one_press_on_install_does_it_all_on_windows(monkeypatch):
     assert steps.done == ["tools", "driver"] and page.INSTALL["error"] == "driver"
 
 
+def test_the_page_is_told_the_tools_are_off_even_once_the_app_runs(monkeypatch):
+    """The app opens right after the install: its own state must not hide what is left to do."""
+    import asyncio
+    import json
+    page = page_backend(monkeypatch)
+    page.steps = Steps(tools=False)
+    monkeypatch.setattr(page.sys, "platform", "win32")
+    monkeypatch.setattr(page.companion, "install", lambda cli, **k: {"ok": True})
+    page._build()
+    app = {"running": True, "mode": "idle"}
+
+    async def ask(request, timeout=4.0):
+        return {"ok": True, "state": dict(app)}
+    monkeypatch.setattr(page, "ask", ask)
+    assert asyncio.run(page.state()) == {**app, "install_note": "setup"}
+
+    class Reader:
+        lines = [json.dumps(app).encode() + b"\n", b""]
+
+        async def readline(self):
+            return self.lines.pop(0)
+
+    class Writer:
+        def write(self, data): pass
+        async def drain(self): pass
+        def close(self): pass
+
+    class Gone(Exception):
+        pass
+    sent = []
+
+    class Socket:
+        async def send_text(self, text):
+            sent.append(json.loads(text))
+            if len(sent) == 2:
+                raise Gone
+
+    async def connect(timeout):
+        return Reader(), Writer(), {}
+    monkeypatch.setattr(page.link, "connect", connect)
+    try:
+        asyncio.run(page._feed(Socket()))
+    except Gone:
+        pass
+    assert sent[0] == {**app, "install_note": "setup"} and sent[1]["running"] is False
+    page.INSTALL["note"] = ""
+    assert asyncio.run(page.state()) == app
+
+
+def test_the_note_goes_once_the_tools_are_on(monkeypatch):
+    """The user runs the command the page gives: a line that stays would read as « it failed again »."""
+    import asyncio
+    page = page_backend(monkeypatch)
+    saved = {"platform_toolsets": {"cli": ["browser", "web"]}}   # Hermes's own settings, read again each time
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: saved
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+
+    async def ask(request, timeout=4.0):
+        return {"ok": True, "state": {"running": True}}
+    monkeypatch.setattr(page, "ask", ask)
+    page.INSTALL["note"] = "setup"
+    assert asyncio.run(page.state())["install_note"] == "setup"
+    saved["platform_toolsets"]["cli"].append("computer_use")
+    assert asyncio.run(page.state()) == {"running": True}
+
+
 def test_a_git_bash_path_becomes_the_windows_one(monkeypatch):
     """Seen on 21/12: "/c/Users/khanc/AppData/Roaming" read by Windows as "C:\\c\\Users\\khanc\\…"."""
     from talaria import link

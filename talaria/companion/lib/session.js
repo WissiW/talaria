@@ -183,6 +183,7 @@ class Session {
     if (this.active) this.brain.send({ type: 'cancel', id: this.active })
     this.active = null
     this.countdown = null
+    this.plan.clear()
     this.choices = []
     this.question = ''
     this.ui.escape(false)

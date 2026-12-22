@@ -684,6 +684,21 @@ test('the plan of a request: shown while it runs, ticked, then folded away', () 
   assert.deepEqual(r.session.snapshot().plan, [])
 })
 
+test('a session cut in the middle of a plan leaves none of it to the next one', () => {
+  for (const reason of ['', 'Gemini Live : 1006']) {
+    const r = rig()
+    live(r)
+    r.session.ask('Trouve le prix du billet')
+    const id = r.session.active
+    r.session.onBrain({ type: 'plan', id, items: ['Ouvrir Mail', 'Trouver le billet', 'Noter le prix'] })
+    r.session.onBrain({ type: 'stage', id, part: 1, state: 'start' })
+    r.session.stop(reason)
+    assert.deepEqual(r.session.snapshot().plan, [])
+    r.session.start()
+    assert.deepEqual(r.session.snapshot().plan, [])
+  }
+})
+
 test('a plan goes at once when the task is stopped, when choices come, or with another request', () => {
   const items = ['Un', 'Deux', 'Trois']
   for (const end of [

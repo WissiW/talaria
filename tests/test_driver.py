@@ -677,10 +677,91 @@ def test_the_controls_and_the_picture_are_taken_together():
 
     def slow(answer):
         def give(*_):
-            time.sleep(0.3)
+            time.sleep(0.5)
             return answer
         return give
     d = Driver(slow(SUMMARY), POLICY, platform="linux", snap=slow({"image": "AA==", "width": 1000, "height": 500}))
     start = time.monotonic()
     seen = d.look()
-    assert time.monotonic() - start < 0.5 and seen["image"] == "AA==" and "Écrire" in seen["elements"]
+    assert time.monotonic() - start < 0.9 and seen["image"] == "AA==" and "Écrire" in seen["elements"]
+
+
+def writing(*acts, pace=0.01):
+    """A model that writes each of `acts` as it goes, `pace` seconds every few characters, then says it is done."""
+    import time
+    turns = iter(acts)
+
+    def stream(messages, tools):
+        act = next(turns, None)
+        if act is None:
+            yield ("call", NS(id="f", function=NS(name="finish", arguments='{"text": "Vu."}')))
+            return
+        raw = json.dumps(act, ensure_ascii=False)
+        for end in range(4, len(raw) + 4, 4):
+            time.sleep(pace)
+            yield ("partial", NS(id="a", function=NS(name="act", arguments=raw[:end])))
+        yield ("call", NS(id="a", function=NS(name="act", arguments=raw)))
+
+    def complete(messages, tools):
+        raise AssertionError("streamed only")
+    complete.stream = stream
+    return complete
+
+
+class Timed(Hands):
+    """Notes when each gesture is really done; a click on `fails` is refused by computer_use."""
+
+    def __init__(self, fails=None):
+        super().__init__()
+        self.fails, self.done = fails, []
+
+    def __call__(self, args):
+        import time
+        out = super().__call__(args)
+        if args["action"] != "capture":
+            self.done.append((time.monotonic(), args["action"], args.get("element")))
+            if self.fails is not None and args.get("element") == self.fails:
+                return json.dumps({"ok": False, "error": "gone"})
+        return out
+
+
+def steps(*names):
+    return [{"tool": "click", "args": {"element": {"Écrire": 1, "Rechercher": 2}[n], "label": n}} for n in names]
+
+
+def test_a_step_is_done_as_soon_as_it_is_written():
+    hands = Timed()
+    act = {"steps": [*steps("Écrire"), {"tool": "type_text", "args": {"text": "Bonjour, " * 40}}], "say": ""}
+    out = drive(hands, writing(act), {"type": "task", "id": "t1", "text": "Écris une lettre"})
+    told = next(at for at, m in out if m["type"] == "action")
+    assert hands.done[0][1] == "click" and hands.done[0][0] - told < 1   # the cursor's glide, no more: 1.8 s before
+    assert [d[1] for d in hands.done] == ["click", "type"]                  # each once
+    assert [(m["type"], m["name"]) for _, m in out if m["type"] == "result"] == [("result", "click"), ("result", "type_text")]
+
+
+def test_steps_written_after_a_failed_one_are_not_done():
+    hands = Timed(fails=1)
+    seen = []
+    model = writing({"steps": steps("Écrire", "Rechercher"), "say": "C'est fait."})
+    stream = model.stream
+    model.stream = lambda messages, tools: (seen.append(messages), stream(messages, tools))[1]
+    out = drive(hands, model, {"type": "task", "id": "t1", "text": "Écris"})
+    assert [d[2] for d in hands.done] == [1]
+    assert [m["ok"] for _, m in out if m["type"] == "result"] == [False, False]
+    assert out[-1][1]["text"] == "Vu." and "Not run" in json.dumps(seen[1])   # the model is told, and « C'est fait. » never said
+
+
+def test_a_stop_reaches_the_steps_still_being_written():
+    class Stopping(Timed):
+        def __call__(self, args):
+            out = super().__call__(args)
+            if args.get("element") == 1:
+                self.tell({"type": "cancel", "id": "t1"})
+                self.tell({"type": "task", "id": "t2", "text": "Et là ?"})
+            return out
+    hands = Stopping()
+    filler = {"tool": "point", "args": {"x": 1, "y": 1, "label": "x" * 80}}
+    out = drive(hands, writing({"steps": [*steps("Écrire"), filler, *steps("Rechercher")], "say": ""}),
+                {"type": "task", "id": "t1", "text": "Écris"})
+    assert [d[2] for d in hands.done] == [1]
+    assert [m["id"] for _, m in out if m["type"] == "done"] == ["t2"]

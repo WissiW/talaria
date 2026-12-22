@@ -1374,16 +1374,29 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         return replies.setdefault(task_id, queue.Queue()).get()
 
     pending: dict[str, list[dict[str, Any]]] = {}
+    ran: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}   # the steps of this turn done so far, with their results
     quick: set[str] = set()   # turns whose closing sentence is ready: no screenshot when all goes well
 
+    def act(task_id: str, call: dict[str, Any]) -> None:
+        """Runs one step, unless the request was stopped or a step before it failed."""
+        done = ran.setdefault(task_id, [])
+        failed = any(not (r.get("result") or {}).get("ok", True) for _, r in done)
+        result = driver.run([call], lambda: failed or task_id in cancelled)[0]
+        done.append((call, result))
+        send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
+              "ok": bool((result.get("result") or {}).get("ok", True))})
+
     def tell(message: dict[str, Any]) -> None:
-        """Drive mode: the app is told each step (to show it); the calls stay here, to be run by the driver."""
+        """Drive mode: the app is told each step (to show it) and the driver runs it here: at once when it comes alone,
+        the model still writing the next ones."""
         kind = message.get("type")
         if kind in ("actions", "actions_end") and message.get("quick"):
             quick.add(str(message.get("id")))
         if kind == "action":
-            pending.setdefault(str(message.get("id")), []).append(message["call"])
-        elif kind == "actions":
+            send(message)
+            act(str(message.get("id")), message["call"])
+            return
+        if kind == "actions":
             pending.setdefault(str(message.get("id")), []).extend(message.get("calls") or [])
             for call in message.get("calls") or []:
                 send({"type": "action", "id": message.get("id"), "call": call})
@@ -1391,15 +1404,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         send(message)
 
     def run_here(task_id: str) -> Optional[dict[str, Any]]:
-        calls = pending.pop(task_id, [])
+        for call in pending.pop(task_id, []):
+            act(task_id, call)
+        done = ran.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled)
-        for call, result in zip(calls, results):
-            send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-                  "ok": bool((result.get("result") or {}).get("ok", True))})
-        if task_id in cancelled:
-            return None
+        calls, results = [call for call, _ in done], [result for _, result in done]
         if task_id in quick:
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
@@ -1427,6 +1437,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 task = {**task, **driver.look()}
             brain.run(task, tell, run_here)
             pending.pop(task_id, None)
+            ran.pop(task_id, None)
         else:
             brain.run(task, send, receive)
         replies.pop(task_id, None)

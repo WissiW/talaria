@@ -181,11 +181,13 @@ def test_long_words_of_the_user_say_that_they_were_cut():
     asked, words = [], "très " * 150
 
     def complete(messages, tools, *_):
-        asked.append(messages[-1])
+        asked.extend(messages[-2:])
         return NS(content="Voilà.", tool_calls=None)
     lines = ({"type": "note", "text": f"[L'utilisateur a dit pendant la tâche : « {words}»]"}, {"type": "more", "id": "t1", "text": words + "oublie"},
-             {"type": "task", "id": "t1", "text": "Écris un mot"})
+             {"type": "remember", "text": "Ouvre Notes", "outcome": "C'est ouvert. " * 30}, {"type": "task", "id": "t1", "text": "Écris un mot"})
     brain.serve(lambda key, default: default, stdin=io.StringIO("\n".join(map(json.dumps, lines))), stdout=io.StringIO(), complete=complete)
-    request, _, note = blocks(asked[0])
+    done, asked = asked
+    assert "more characters not shown" in done["content"]
+    request, _, note = blocks(asked)
     assert request.startswith("Écris un mot très") and request.endswith("[…]") and "oublie" not in request
     assert "more characters not shown" in note

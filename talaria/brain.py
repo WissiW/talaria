@@ -1327,7 +1327,7 @@ class Brain:
     def remember(self, request: str, outcome: str) -> None:
         """A request the Mac handled itself, so later ones can refer to it ("et maintenant ferme-la")."""
         self.said = str(request)[:300]
-        self._remember(str(request)[:300], str(outcome)[:300])
+        self._remember(_cut(str(request), 300), _cut(str(outcome), 300))
 
     def _remember(self, request: str, outcome: str) -> None:
         self.last = (self.said, outcome.split("\n")[0])   # a question's choices are written under it

@@ -42,6 +42,7 @@ class Session {
     this.pendingOffer = null
     this.releaseId = null
     this.utterance = ''
+    this.waiting = ''        // typed while connecting: sent once live
     this.lastWords = 0
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
@@ -169,6 +170,9 @@ class Session {
     this.phase = 'live'
     this.mode = this.rest()
     this.status = this.quiet ? '' : L('ready')
+    const words = this.waiting
+    this.waiting = ''
+    if (words) this.ask(words)
     this.changed()
   }
 
@@ -176,6 +180,7 @@ class Session {
     if (this.phase === 'idle') return
     const wasQuiet = this.quiet
     this.phase = 'idle'
+    this.waiting = ''
     this.mode = reason ? 'error' : 'idle'
     this.status = reason
     this.reconnecting = false
@@ -433,6 +438,7 @@ class Session {
 
   ask (text) {
     const words = String(text || '').trim()
+    if (words && this.phase === 'connecting') { this.waiting = words; this.changed(); return true }
     if (!words || this.phase !== 'live') return false
     if (this.active) this.cancelTask(this.active)
     this.typedCount += 1
@@ -712,7 +718,7 @@ class Session {
     const action = actions.findLast(item => item.started) || actions[0]
     return {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
-      you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
+      you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,
       problem: this.problem,

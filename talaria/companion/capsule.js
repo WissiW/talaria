@@ -117,6 +117,7 @@ function render () {
   if (choices.length) return show(state.question || '', 'talaria')
   const items = state.items || []
   const latest = items[items.length - 1]
+  if (state.mode === 'connecting' && state.you) return show(state.you, 'you')  // already typed: it waits
   if (!latest || state.mode === 'connecting') return show(state.status || '', 'status')
   if (state.action && state.mode === 'acting') return show(state.action, 'action')
   if (state.problem) return show(state.problem, 'error')  // until the next request, whatever is announced meanwhile

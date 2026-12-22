@@ -846,6 +846,37 @@ test('the voice cannot connect: the session goes on in writing, and the micropho
   assert.equal(r.session.mic, true)
 })
 
+test('a request typed while it connects is shown, then done as soon as it can be, once', () => {
+  const tasks = r => r.sent.filter(m => m.type === 'task').map(m => m.text)
+  const r = rig()
+  r.session.start()
+  r.session.ask('Ouvre Mail')
+  assert.equal(r.session.ask('Ouvre Notes'), true)
+  assert.equal(capsuleLine(r.session), 'Ouvre Notes')
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  assert.deepEqual(tasks(r), [])
+  r.session.onVoiceReady()
+  assert.deepEqual(tasks(r), ['Ouvre Notes'])
+  assert.deepEqual(r.session.items.map(i => i.text), ['Ouvre Notes'])
+  r.session.stop()
+  live(r)
+  assert.deepEqual(tasks(r), ['Ouvre Notes'], 'not again in the next session')
+
+  const mute = rig()  // no voice: done in writing
+  mute.session.start()
+  mute.session.ask('Ouvre Notes')
+  mute.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  mute.session.onVoiceError('no-mic')
+  assert.deepEqual(tasks(mute), ['Ouvre Notes'])
+
+  const cut = rig()  // closed before it connected: forgotten
+  cut.session.start()
+  cut.session.ask('Ouvre Notes')
+  cut.session.stop()
+  live(cut)
+  assert.deepEqual(tasks(cut), [])
+})
+
 test('no microphone, no route, a call that drops: in writing too, told once', () => {
   for (const break_ of [r => r.session.onVoiceError('no-route'), r => r.session.onVoiceError('no-mic'),
     r => { r.session.onVoiceReady(); r.session.onVoiceClosed(L('voiceLost')) }]) {

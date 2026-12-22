@@ -8,7 +8,8 @@ What changes for the person using Talaria, version by version. Dates are when th
   over it. An errand handed by Hermes stays silent.
 - No voice, no problem: on a network that lets no call through (a train, an office), without a microphone, or when the
   voice drops, the session goes on in writing instead of ending on an error. Talaria says so within 10 seconds, opens
-  its field and writes its answers; the microphone button tries the voice again. Same on Windows and Linux.
+  its field and writes its answers; the microphone button tries the voice again. Same on Windows and Linux,
+  where the field stays under the words until the voice is back; click it to type.
 - Mac: when that happens just after you open Talaria, the field already has the keyboard: you type without clicking. If
   you are already writing somewhere else, your keys stay there.
 - Mac: help with macOS's permissions. Since macOS 27.3 an app no longer shows up by itself in the list that lets it click

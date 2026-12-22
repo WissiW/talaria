@@ -661,21 +661,62 @@ test('gemini.js: closing while getUserMedia is pending stops every late track an
   assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
 })
 
-/** capsule.js with a stand-in page: the sentence it shows for the session's state. */
-function capsuleLine (session) {
+/** capsule.js with a stand-in page: its elements, what it sends to the app, and how to give it a state or an event. */
+function capsulePage () {
   const fs = require('fs')
   const path = require('path')
-  const element = () => ({ dataset: {}, style: { setProperty () {} }, setAttribute () {}, toggleAttribute () {}, addEventListener () {}, replaceChildren () {} })
+  const element = () => {
+    const on = {}
+    return { dataset: {}, style: { setProperty () {} }, value: '', setAttribute () {}, toggleAttribute () {}, replaceChildren () {}, focus () {},
+      addEventListener (name, fn) { on[name] = fn }, fire: (name, event = {}) => on[name](event) }
+  }
   const elements = {}
   const handlers = {}
+  const sent = []
+  const document = { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() }
   require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'capsule.js'), 'utf8'), {
-    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send () {} }, TalariaOrb: { animate () {} } },
-    document: { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() },
-    navigator: { language: 'fr' }
+    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send (...message) { sent.push(message) } }, TalariaOrb: { animate () {} } },
+    document, navigator: { language: 'fr' }, setTimeout: fn => fn()
   })
-  handlers.state(JSON.parse(JSON.stringify(session.snapshot())))
-  return elements.line.textContent
+  document.getElementById('input').hidden = true  // as in capsule.html
+  return { elements, sent, give: session => handlers.state(JSON.parse(JSON.stringify(session.snapshot()))) }
 }
+
+/** The sentence it shows for the session's state. */
+function capsuleLine (session) {
+  const page = capsulePage()
+  page.give(session)
+  return page.elements.line.textContent
+}
+
+test('without a voice, the field is open under the words that say so, and your keys stay where they are until you click it', () => {
+  const r = rig()
+  const page = capsulePage()
+  const { input, line, keyboard } = page.elements
+  live(r)
+  page.give(r.session)
+  assert.equal(input.hidden, true, 'the voice is there: no field')
+  r.session.voiceFailed('Pas de voix ici.')
+  page.give(r.session)
+  assert.equal(input.hidden, false)
+  assert.ok(!line.hidden && line.textContent.includes('Pas de voix'), 'the reason stays readable')
+  assert.deepEqual(page.sent.filter(([channel]) => channel === 'ui:keyboard'), [], 'you may be writing somewhere else')
+
+  input.fire('mousedown')
+  assert.deepEqual(page.sent.pop(), ['ui:keyboard', true])
+  input.value = 'Ouvre Notes'
+  input.fire('keydown', { key: 'Enter' })
+  assert.ok(page.sent.some(message => message[0] === 'ui:ask' && message[1] === 'Ouvre Notes'))
+  assert.ok(page.sent.some(message => message[0] === 'ui:keyboard' && message[1] === false), 'the keys go back to the app Talaria acts in')
+  assert.ok(!input.hidden && !line.hidden, 'ready for the next one, the answer above')
+
+  r.session.toggleMic()
+  r.session.onVoiceReady()
+  page.give(r.session)
+  assert.equal(input.hidden, true, 'the voice is back')
+  keyboard.fire('click')
+  assert.ok(!input.hidden && line.hidden, 'with the voice, the button still puts the field in place of the words')
+})
 
 test('during a countdown too, the capsule names the action that runs', () => {
   const r = rig()
@@ -704,9 +745,9 @@ test('the page offers the shortcut only when it works', () => {
   for (const language of ['en', 'fr', 'es', 'de']) {
     const r = rig()
     r.session.shortcut = 'Control+Space'
-    const works = home({ ...r.session.snapshot(), running: true, platform: 'win32' }, language)
+    const works = home({ ...r.session.snapshot(), platform: 'win32' }, language)
     r.session.shortcut = null  // it could not be registered: another program holds it
-    const taken = home({ ...r.session.snapshot(), running: true, platform: 'win32' }, language)
+    const taken = home({ ...r.session.snapshot(), platform: 'win32' }, language)
     assert.match(works, /Ctrl \+ /)
     assert.notEqual(taken, works, language)
     assert.ok(!taken.includes('undefined'), taken)

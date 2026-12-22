@@ -33,6 +33,7 @@ body[data-shown] .pill { opacity: 1; transform: none; }
 .line[data-kind="error"] { color: #ffb4a8; }
 .input { width: 100%; border: 0; outline: 0; padding: 7px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.08);
   color: inherit; font: inherit; }
+.line:not([hidden]) + .input { margin-top: 6px; }  /* without a voice: under the words */
 .input:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .tools { display: flex; flex: none; margin-left: auto; gap: 2px; opacity: 0; transition: opacity .15s ease; }
 .pill:hover .tools, .pill:focus-within .tools, .pill[data-mode="muted"] .tools, .pill[data-mode="error"] .tools { opacity: 1; }

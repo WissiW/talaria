@@ -96,6 +96,7 @@ function renderChoices (choices) {
 function render () {
   document.body.toggleAttribute('data-shown', state.phase && state.phase !== 'idle' || state.mode === 'error')
   pill.dataset.mode = state.mode
+  placeField()
   pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
   const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : 'session']
   closeButton.title = stop[lang] || stop.en
@@ -156,15 +157,22 @@ micButton.addEventListener('click', () => window.talaria.send('ui:mic'))
 closeButton.addEventListener('click', () => window.talaria.send('ui:stop'))
 document.getElementById('keyboard').addEventListener('click', () => setTyping(!typing))
 
+/** The field takes the place of the words; without a voice it is always there, under them. */
+function placeField () {
+  const writing = Boolean(state.writing) && state.phase === 'live'
+  input.hidden = !typing && !writing
+  line.hidden = typing && !writing
+}
+
 function setTyping (on) {
   typing = on
-  input.hidden = !on
-  line.hidden = on
+  placeField()
   window.talaria.send('ui:keyboard', on)
   if (on) setTimeout(() => input.focus(), 30)
   else window.talaria.send('ui:hover', false)
 }
 
+input.addEventListener('mousedown', () => { if (!typing) setTyping(true) })  // open by itself: the keyboard comes with your click
 input.addEventListener('keydown', event => {
   if (event.key === 'Enter' && input.value.trim()) {
     window.talaria.send('ui:ask', input.value.trim())

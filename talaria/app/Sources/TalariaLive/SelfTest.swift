@@ -1678,6 +1678,23 @@ enum SelfTest {
         let s30 = waitFor("d30", 4)
         check("Une main qui frôle la souris ne coûte pas un aller-retour de plus", s30?.contains("remarques=0") == true, s30 ?? "rien dit")
 
+        // 31. An app opened, then its result read in a later turn: only what is new since the list the brain was sent.
+        ElementMap.testWindow = {
+            let since = session.testActionTimes.last.map { Date().timeIntervalSince($0) } ?? 0
+            let shown = session.testActions.last == "click «X»" ? ["45", "2 150"] : since < 0.2 ? ["Chargement"] : ["45"]
+            return shown.enumerated().map { ScreenControl(id: $0.offset + 1, role: "AXStaticText", label: $0.element,
+                                                          frame: CGRect(x: 0, y: 30 * $0.offset, width: 80, height: 20)) }
+        }
+        ScreenStreamer.testSettle = 0.3
+        pause(3)
+        session.testHear("Cherche le total du tableau")
+        pause(0.9)
+        session.testDelegate("d31")
+        let s31 = waitFor("d31", 5)
+        ElementMap.testWindow = nil
+        ScreenStreamer.testSettle = nil
+        check("Un nombre déjà montré au cerveau n'est jamais lu comme le résultat", s31?.contains("lu=rien, 2 150") == true, s31 ?? "rien dit")
+
         // 24. The stop button during a task: the task stops, the session goes on; with nothing running, it ends.
         before = session.testActions.count
         session.testHear("Cherche le long rapport du stop")

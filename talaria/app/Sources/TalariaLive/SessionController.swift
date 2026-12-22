@@ -1785,7 +1785,10 @@ final class SessionController {
             }
             if let frame { reply["image"] = frame.base64EncodedString() }
             let list = self.controlList()
-            if !list.isEmpty { reply["elements"] = list }
+            if !list.isEmpty {
+                reply["elements"] = list
+                self.readBaseline = nil   // from now on, new is what is not in this list
+            }
             self.requestedAt = Date()
             self.brain.send(reply)
         }
@@ -1894,6 +1897,9 @@ final class SessionController {
         let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
         if aims { pill.letThrough(true) }  // what it aims at may be under the capsule
         let result = perform(name, args, generation: started)
+        if (args["_baseline"] as? Bool) == true, (result["ok"] as? Bool) == true {
+            readBaseline = elements.texts()   // the plan may read a result later: what the app just opened shows before
+        }
         if aims { pill.letThrough(false) }
         if !dryRun {
             let ok = (result["ok"] as? Bool) == true
@@ -1969,7 +1975,7 @@ final class SessionController {
         }
 
         // Everything below acts on the Mac.
-        if dryRun {  // self-test: what would run, nothing done
+        if dryRun, name != "read" {  // self-test: what would run, nothing done
             testActionTimes.append(Date())
             testActions.append(name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
                                + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? ""))
@@ -2164,11 +2170,7 @@ final class SessionController {
             actuator.drag(from: point, to: screen.point(x: tx, y: ty))
             return ["ok": true]
         case "open_app":
-            let opened = openApp((args["name"] as? String) ?? "")
-            if (args["_baseline"] as? Bool) == true, (opened["ok"] as? Bool) == true {
-                readBaseline = elements.texts()   // the plan reads a result later: what this app shows before
-            }
-            return opened
+            return openApp((args["name"] as? String) ?? "")
         case "read":
             // What the plan made appear: a control by name, or everything new since the request (or since the
             // app was opened). The brain says the value itself, with no new look at the screen.

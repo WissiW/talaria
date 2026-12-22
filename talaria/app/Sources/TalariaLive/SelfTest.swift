@@ -417,6 +417,57 @@ enum SelfTest {
         DispatchQueue.main.sync { let a = Activity.shared; a.begin(); a.phase = .live }
     }
 
+    /// The mouse rests on the stop button: a click there still stops once the list has opened, moved on or folded,
+    /// whichever side the capsule opens to.
+    private static func stopTrial(_ pill: Pill, photos: String?) {
+        let layout = DispatchQueue.main.sync { pill.testLayout() }
+        var stops = 0
+        DispatchQueue.main.sync { pill.onStop = { stops += 1 } }
+        for left in [false, true] {
+            func after(_ seconds: Double = 0.8, _ work: @escaping (Activity) -> Void) {
+                DispatchQueue.main.sync { work(Activity.shared) }
+                Thread.sleep(forTimeInterval: seconds)
+            }
+            /// The stop button at the outer end of the row: from the sphere's centre to its own, as it is now.
+            func stop() -> CGFloat { DispatchQueue.main.sync { (left ? layout.glass.minX + 29 : layout.glass.maxX - 29) - Pill.size.width / 2 } }
+            func answers(at x: CGFloat) -> Bool {
+                DispatchQueue.main.sync { stops = 0; _ = pill.testDrag(from: x, up: 29, by: .zero) }
+                Thread.sleep(forTimeInterval: 0.2)
+                return DispatchQueue.main.sync { stops == 1 }
+            }
+            func photo(_ name: String) {
+                guard let photos, let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto(opensLeft: left, hover: true) } }) else { return }
+                try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name)\(left ? " gauche" : "").png"))
+            }
+            let stages = ["Ouvrir Mail", "Trouver le billet", "Lire le prix", "Le noter dans Dépenses"], side = left ? ", à gauche" : ""
+            // The mouse is there before the list opens.
+            after { layout.rest(); layout.opensLeft = left; $0.begin(); $0.phase = .live; $0.asked("Note le prix de mon billet"); $0.working("s"); $0.action = "Je clique sur « Billet Paris-Lyon »" }
+            after { _ in layout.hover = true }
+            let early = stop()
+            var opening = [answers(at: early)]
+            after { $0.planned("s", stages, why: ""); $0.stageBegins(1, of: "s") }
+            opening.append(answers(at: early))
+            photo("stop plan ouvert")
+            after { $0.action = "J'écris" }
+            opening.append(answers(at: early))
+            let opened = DispatchQueue.main.sync { layout.glass.height > 120 }
+            check("Le stop reste sous la souris quand le plan s'ouvre\(side)", opened && opening == [true, true, true], "avant, ouvert, geste suivant : \(opening)")
+            // The mouse comes while the list is open, and stays while it folds.
+            after(0.8) { _ in layout.hover = false; layout.clicked = false }
+            after { _ in layout.hover = true }
+            let late = stop()
+            var folding = [answers(at: late)]
+            after(3.8) { $0.action = ""; $0.stageEnded(true, of: "s"); $0.worked("s"); $0.finishPlan("s"); $0.says("C'est noté.") }
+            folding.append(answers(at: late))
+            photo("stop plan replie")
+            let folded = DispatchQueue.main.sync { layout.glass.height < 80 }
+            check("Le stop reste sous la souris quand le plan se replie\(side)", folded && folding == [true, true], "ouvert, replié : \(folding)")
+            after { _ in layout.hover = false; layout.clicked = false }
+            check("La souris partie, la capsule reprend sa largeur\(side)", DispatchQueue.main.sync { layout.glass.width < 300 }, "\(DispatchQueue.main.sync { layout.glass })")
+        }
+        DispatchQueue.main.sync { pill.onStop = nil; layout.rest(); layout.opensLeft = false; let a = Activity.shared; a.begin(); a.phase = .live }
+    }
+
     /// How far above the bottom of the picture the sphere's centre is, in points: the blue of its column. Its light
     /// moves, so within a few points.
     private static func sphereHeight(_ png: Data?) -> Int {
@@ -483,6 +534,7 @@ enum SelfTest {
         }
         textTrial(pill, photos: photos)
         planLayoutTrial(pill)
+        stopTrial(pill, photos: photos)
         let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
         check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
         for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),

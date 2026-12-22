@@ -238,6 +238,7 @@ final class Pill: NSObject, NSWindowDelegate {
         side.opensLeft = opensLeft
         side.hover = hover
         side.typing = typing
+        side.row = layout.row
         let view = PillView(activity: activity, layout: side, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
@@ -374,6 +375,9 @@ final class PillLayout: ObservableObject {
     /// Where the capsule's glass is in the panel, from its top left corner.
     var glass = CGRect.zero
 
+    /// The sphere's row as it is now: its width, and whether its two ends are apart. The mouse on it, it keeps both.
+    var row: (width: CGFloat, wide: Bool) = (0, false)
+
     func rest() {
         if hover { hover = false }
         if clicked { clicked = false }
@@ -412,7 +416,11 @@ struct PillView: View {
         let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
         // Something wider above or below: the sphere and the buttons stay at the two ends of their row.
-        let wide = !choices.isEmpty || !stages.isEmpty || layout.typing && live
+        let list = !choices.isEmpty || !stages.isEmpty
+        // The mouse on it, the row keeps its shape and never gets narrower: a list that opens or folds, a shorter text
+        // must not take the stop button from under it.
+        let wide = layout.typing && live || (layout.hover ? layout.row.wide : list)
+        let held = layout.hover && !wide
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
@@ -434,21 +442,29 @@ struct PillView: View {
                                 .padding(.top, 12)
                                 .transition(.opacity)
                         }
-                        HStack(alignment: long ? .top : .center, spacing: 10) {
-                            if left && !sphere {
-                                // With a list or a field, the words start where they do, and the buttons of the mouse
-                                // come beside the sphere: nothing moves under it.
-                                controls(extras: !wide).padding(.leading, 6)
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
-                                if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
-                            }
-                            Orb(activity: activity).frame(width: 46, height: 46)
-                            if !left && !sphere {
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
-                                if wide { Spacer(minLength: 0) }
-                                controls(extras: true).padding(.trailing, 6)
+                        Hug(width: held ? layout.row.width : 493) {  // all of the glass inside its padding
+                            HStack(alignment: long ? .top : .center, spacing: 10) {
+                                if left && !sphere {
+                                    // With a list or a field, the words start where they do, and the buttons of the mouse
+                                    // come beside the sphere: nothing moves under it.
+                                    controls(extras: !wide).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
+                                    if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
+                                }
+                                Orb(activity: activity).frame(width: 46, height: 46)
+                                if !left && !sphere {
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
+                                    if wide { Spacer(minLength: 0) }
+                                    controls(extras: true).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
+                                }
                             }
                         }
+                        .background(GeometryReader { box in
+                            Color.clear
+                                .onAppear { layout.row.width = box.size.width }
+                                .onChange(of: box.size.width) { _, now in layout.row.width = now }
+                        })
+                        .frame(maxWidth: list ? .infinity : nil, alignment: left ? .trailing : .leading)
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
                                 .padding(.leading, left ? 40 : 46)
@@ -493,6 +509,7 @@ struct PillView: View {
             if left { Spacer().frame(width: Pill.size.width / 2 - 29) } else { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: wide, initial: true) { _, now in layout.row.wide = now }
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)

@@ -1681,6 +1681,7 @@ final class SessionController {
                 return
             }
             if let ended = result["ended"] as? String {  // it needed a yes and did not get it
+                self.brain.send(["type": "remember", "text": words, "outcome": ended])   // « oui » comes next
                 self.finish(id, text: ended)
                 return
             }

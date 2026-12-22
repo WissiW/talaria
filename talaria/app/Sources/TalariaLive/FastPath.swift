@@ -123,6 +123,7 @@ enum FastPath {
         if scrollDown.contains(text) { return .scroll("down", 10) }
         if scrollUp.contains(text) { return .scroll("up", 10) }
         for entry in keyPhrases where entry.phrases.contains(text) { return .keys(entry.keys, entry.what) }
+        if text.range(of: toldNotTo, options: .regularExpression) != nil { return nil }
         if let name = rest(of: text, after: ["ouvre l application", "ouvre l appli", "ouvre l app", "ouvre", "lance",
                                              "demarre", "ouvrir l application", "ouvrir l appli", "ouvrir", "lancer",
                                              "open", "launch"]), name.split(separator: " ").count <= 5 {
@@ -134,6 +135,13 @@ enum FastPath {
         }
         return nil
     }
+
+    /// « Clique pas sur Envoyer », « ouvre plus Safari »: told not to. « Clique sur Ne pas enregistrer » names a button.
+    private static let toldNotTo = "^(ouvre|lance|demarre|clique|appuie) (surtout|pas|jamais|plus|rien)( |$)"
+    /// Said after the name, the user is changing their mind: « Ouvre Notes, non, plutôt Safari ».
+    private static let secondThoughts: Set<String> = [
+        "non", "no", "nein", "never", "plutot", "instead", "lieber", "mejor", "attends", "attend", "attendez", "wait", "warte",
+        "espera", "pardon", "sorry", "enfin", "finalement", "actually", "laisse", "annule", "arrete", "stop", "cancel"]
 
     private static let ownName = "\u{1}"
 
@@ -267,6 +275,7 @@ enum FastPath {
             let unfinished: Set<String> = ["la", "le", "les", "l", "un", "une", "de", "du", "des", "sur", "a", "au", "aux",
                                            "mon", "ma", "mes", "ton", "ta", "tes", "ce", "cet", "cette", "the"]
             if unfinished.contains(name) || name.count < 2 { return nil }
+            if name.split(separator: " ").dropFirst().contains(where: { secondThoughts.contains(String($0)) }) { return nil }
             return name.split(separator: " ").count > 8 ? nil : name
         }
         return nil

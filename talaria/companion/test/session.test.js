@@ -210,6 +210,21 @@ test('new words while it works replace the request', () => {
   assert.equal(r.sent.filter(m => m.type === 'task').at(-1).text, 'Non, ouvre Calendrier')
 })
 
+test('a request that says not to reaches the brain whole, even while it works', () => {
+  for (const words of ['Clique pas sur Envoyer', 'Ouvre pas Safari', 'N’envoie pas', 'Enregistre pas', 'Ouvre Notes, non, plutôt Safari',
+    'Clique sur Fermer, non', 'Don’t click Send', 'Open Notes, no, Safari instead', 'No abras Safari', 'Öffne Safari nicht']) {
+    const r = rig()
+    live(r)
+    for (const id of ['del-1', 'del-2']) {
+      r.session.onUserText(words)
+      r.session.onDelegation(id)
+      r.tick(700)
+      r.tick(3000)
+    }
+    assert.deepEqual(r.sent.filter(m => m.type === 'task').map(m => m.text), [words, words])
+  }
+})
+
 test('an errand from a Hermes conversation opens a quiet session, reports its steps and closes it', () => {
   const r = rig()
   const started = r.session.errand('Ouvre Calendrier')

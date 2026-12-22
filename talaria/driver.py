@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import webbrowser
@@ -33,7 +34,10 @@ LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
+CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
 INTENTS = {"send", "delete", "pay", "publish"}
+# There ctrl+v is not a paste, or asks first; a line break only runs the command, which is what was asked.
+_TERMINAL_RE = re.compile(r"(?i)terminal|konsole|xterm|kitty|alacritty|wezterm|ghostty|tilix|powershell|pwsh|^cmd(\.exe)?$")
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -83,8 +87,29 @@ def _copy(text: str) -> bool:
     return False
 
 
-@dataclass
+def _clipboard() -> Optional[str]:
+    """The text the user has copied, to give it back after a paste; None when there is none or it cannot be read."""
+    if sys.platform == "win32":
+        commands = [["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                     "[Console]::Out.Write((Get-Clipboard -Raw))"]]
+        extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    else:
+        commands = [c for c in (["wl-paste", "--no-newline", "--type", "text"], ["xclip", "-selection", "clipboard", "-o"])
+                    if shutil.which(c[0])]
+        extra = {}
+    for command in commands:
+        try:
+            done = subprocess.run(command, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, **extra)
+            if done.returncode == 0:
+                return done.stdout.decode("utf-8").replace("\r\n", "\n")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    return None
 
+
+@dataclass
 class Control:
     index: int
     role: str
@@ -95,6 +120,7 @@ class Control:
 @dataclass
 class Screen:
     app: str = ""
+    title: str = ""         # the window's title
     width: int = 0          # screenshot size
     height: int = 0
     scale: float = 1.0      # screenshot position x scale = element coordinate
@@ -164,6 +190,14 @@ class Screen:
         return None
 
 
+def _unquoted(text: Optional[str]) -> str:
+    """A name as computer_use's summary writes it, between quotes."""
+    try:
+        return str(ast.literal_eval(text or "''"))
+    except (ValueError, SyntaxError):
+        return (text or "")[1:-1]
+
+
 def parse_capture(result: Any) -> Screen:
     """A `computer_use` capture (multimodal envelope or JSON text) as a Screen."""
     screen = Screen()
@@ -188,7 +222,7 @@ def parse_capture(result: Any) -> Screen:
         except ValueError:
             payload = None
         if isinstance(payload, dict) and isinstance(payload.get("elements"), list):
-            screen.app = str(payload.get("app") or "")
+            screen.app, screen.title = str(payload.get("app") or ""), str(payload.get("window_title") or "")
             screen.width, screen.height = int(payload.get("width") or 0), int(payload.get("height") or 0)
             if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
                 screen.scale = float(payload["bounds_scale"])
@@ -204,12 +238,10 @@ def parse_capture(result: Any) -> Screen:
         if (header := _HEADER_RE.match(line)) is not None:
             screen.width, screen.height = int(header.group("w")), int(header.group("h"))
             screen.app = (header.group("app") or "").strip()
+            screen.title = _unquoted(header.group("win"))
             continue
         if (element := _ELEMENT_RE.match(line)) is not None:
-            try:
-                label = str(ast.literal_eval(element.group("label")))
-            except (ValueError, SyntaxError):
-                label = element.group("label")[1:-1]
+            label = _unquoted(element.group("label"))
             box = None
             if element.group("x") is not None:
                 box = tuple(float(element.group(k)) for k in ("x", "y", "bw", "bh"))
@@ -439,6 +471,9 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self._clip = threading.Lock()
+        self._copied: Optional[str] = None   # what the user had copied, until it is given back
+        self._pastes = 0
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
 
@@ -620,6 +655,28 @@ class Driver:
         self.show({"type": "overlay", "name": "cursor", "args": {"x": round(x), "y": round(y), "ms": int(GLIDE * 1000)}})
         self.sleep(GLIDE)
 
+    def _paste(self, text: str) -> Any:
+        """Put the text in at once through the clipboard, then give the user back what they had copied. None when the
+        clipboard cannot be set."""
+        with self._clip:
+            copied = self._copied if self._copied is not None else _clipboard() or ""   # two in a row: theirs, not ours
+            if not _copy(text):
+                return None
+            self._copied, self._pastes = copied, self._pastes + 1
+            out = self.call({"action": "key", "keys": "ctrl+v"})
+            later = threading.Timer(CLIP_HOLD, self._give_back, args=(text, self._pastes))
+        later.daemon = True
+        later.start()
+        return out
+
+    def _give_back(self, text: str, paste: int) -> None:
+        with self._clip:
+            if paste != self._pastes:
+                return   # pasted again since: the last one gives it back
+            copied, self._copied = self._copied, None
+            if copied and _clipboard() == text:   # else the user has copied something meanwhile
+                _copy(copied)
+
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
         verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None,
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
@@ -673,9 +730,12 @@ class Driver:
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
-            if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
-                out = self.call({"action": "key", "keys": "ctrl+v"})
-            else:
+            # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
+            lines = "\n" in text or "\r" in text
+            out = self._paste(text) if args.get("paste") or (lines and not _TERMINAL_RE.search(self.screen.app)) else None
+            if out is None:   # the clipboard cannot be set: typed, and in a chat on one line, that nothing sends
+                if lines and self.policy.in_chat(self.screen.app, self.screen.title):
+                    cu = {**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()}
                 out = self.call(cu)
             if args.get("submit") and _ok(out):
                 enter = {"action": "key", "keys": "return"}

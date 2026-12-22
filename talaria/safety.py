@@ -43,6 +43,12 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "publier", "publish", "post",
 )
 
+# Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
+CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger")
+
+_BROWSER_RE = re.compile(r"chrom|firefox|safari|vivaldi|librewolf|waterfox|floorp|falkon|epiphany"
+                         r"|\b(?:(?:ms|microsoft)?edge|brave|opera|arc|zen|yandex|duckduckgo|tor browser)\b")
+
 # Key combos that send or delete, on the Mac and in the Windows and Linux apps (Outlook: Alt+S sends, Ctrl+D
 # deletes; Shift+Delete deletes for good). Compared after canon_keys(), so "control-enter" is "ctrl+return".
 CONFIRM_KEYS: frozenset[str] = frozenset({
@@ -82,6 +88,24 @@ def _fold(text: str) -> str:
     """Lowercase, strip accents, unify apostrophes: 'Trousseaux d’accès' == "trousseaux d'acces"."""
     text = unicodedata.normalize("NFKD", str(text)).replace("’", "'").replace("‘", "'")
     return "".join(ch for ch in text if not unicodedata.combining(ch)).lower().strip()
+
+
+def _squeeze(text: str) -> str:
+    return "".join(ch for ch in _fold(text) if ch.isalnum())
+
+
+def _is_browser(name: str) -> bool:
+    return _BROWSER_RE.search(re.sub(r"[^a-z0-9]+", " ", _fold(name)).strip()) is not None
+
+
+def _page_title(app: str, title: str) -> Optional[list[str]]:
+    """The parts of a web page's title ("Résumé", "PayPal"), the browser's own name left out; None when the window is
+    not a browser's."""
+    parts = [p for p in re.split(r"\s+[-\u2013\u2014\u00b7\u2022]\s+|\s*\|\s*|\s*:\s+", title) if p.strip()]
+    own = next((i for i in range(len(parts) - 1, 0, -1) if _is_browser(parts[i])), None)
+    if own is None and not _is_browser(app):
+        return None
+    return [re.sub(r"^\(\d+\)\s*", "", p.strip()) for p in parts[:own]]   # "(3) WhatsApp": three unread
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -181,6 +205,13 @@ class Policy:
             if len(name) >= 6 and "." not in blocked and name in short:
                 return True
         return False
+
+    def in_chat(self, app: Optional[str], title: Optional[str] = "") -> bool:
+        """A chat app is in front, or its page in a browser: Return sends there."""
+        name = _squeeze(app or "")
+        if any(chat in name for chat in CHAT_APPS):
+            return True
+        return any(re.sub(r"^microsoft|web$", "", _squeeze(part)) in CHAT_APPS for part in _page_title(app or "", title or "") or [])
 
     def host_blocked(self, host: str) -> Optional[str]:
         host = host.lower().rstrip(".")

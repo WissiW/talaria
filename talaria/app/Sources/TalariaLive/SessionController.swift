@@ -99,6 +99,9 @@ final class SessionController {
     private var stopRequested = false
     private var userTookOver = false
     private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
+    private var countdownWords = ""                 // said since it began (under talk)
+    private var countdownHeld = Date.distantPast    // last words, not a yes, said during it: it waits for them (under talk)
+    private var refusedAt = Date.distantPast        // words stopped a send (under talk)
     private var reconnecting = false
     /// What the capsule shows is what both voices obey, in this session and in the next ones.
     private var micOn = true {
@@ -402,6 +405,7 @@ final class SessionController {
             self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.talk.unlock()
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
+            self.saidOverCountdown(text)
         }
         live.onModelText = { [weak self] text in
             guard let self else { return }
@@ -803,6 +807,7 @@ final class SessionController {
             let prefetch = Date().timeIntervalSince(self.lastPrefetch) > 1.0
             if prefetch { self.lastPrefetch = Date() }
             self.talk.unlock()
+            self.saidOverCountdown(delta)
             if prefetch, self.phase == .live {
                 self.prefetchQueue.async { self.screen.captureNowAndWait() }
                 DispatchQueue.global(qos: .userInitiated).async { self.elements.capture() }
@@ -1120,6 +1125,7 @@ final class SessionController {
 
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
+    func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testPressStop() { pressStop() }
     /// The user's hand moves the mouse, then comes an action that needs it.
@@ -1188,7 +1194,8 @@ final class SessionController {
            !FastPath.isImperative(words) || FastPath.looksUnfinished(start) {
             words = start + " " + words
         }
-        let command = data.fastPath && !answer ? FastPath.parse(words) : nil
+        var command = data.fastPath && !answer ? FastPath.parse(words) : nil
+        if Date().timeIntervalSince(refusedAt) < 6, FastPath.isBareRefusal(words) { command = .stop }  // the send it stopped is all it meant
         let order = command != nil || FastPath.isImperative(words) || answer
         if let previous, !order, gates[previous]?.isWaiting != true { talk.unlock(); return }  // small talk while working: the voice decides
         utterance = ""
@@ -2039,6 +2046,7 @@ final class SessionController {
 
         // Everything below acts on the Mac.
         if dryRun, name != "read" {  // self-test: what would run, nothing done
+            if (args["label"] as? String) == "Envoyer", !countdown("Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
             testActionTimes.append(Date())
             testActions.append(name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
                                + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? ""))
@@ -2312,20 +2320,41 @@ final class SessionController {
         return nil
     }
 
-    /// A pause before sending or deleting. Esc cancels; returns true when the action may run.
+    /// Words said while something is about to be sent or deleted. A refusal stops it at once, before the voice makes
+    /// anything of it; any others but a yes hold it, they may correct what leaves.
+    private func saidOverCountdown(_ delta: String) {
+        lock.lock(); let counting = countingDown; lock.unlock()
+        guard counting else { return }
+        talk.lock()
+        countdownWords += delta
+        let words = countdownWords
+        let refused = FastPath.isRefusal(words)
+        if refused { refusedAt = Date() } else if !FastPath.isAcknowledgement(words) { countdownHeld = Date() }
+        talk.unlock()
+        guard refused else { return }
+        Trace.log("REFUSÉ pendant le décompte : « \(words) »")
+        cancelAll()
+        cancelTask(say: nil)
+    }
+
+    /// A pause before sending or deleting. Esc or a refusal cancels; returns true when the action may run.
     private func countdown(_ what: String, generation started: Int) -> Bool {
+        talk.lock(); countdownWords = ""; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); countingDown = true; lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
         for remaining in stride(from: seconds, to: 0, by: -1) {
             pill.countdown(what, left: remaining, total: seconds)
-            for _ in 0..<10 {
+            var tenths = 0
+            while tenths < 10 {
                 usleep(100_000)
                 if currentGeneration != started || stopRequested {
                     pill.countdown(nil)
                     pill.note(L("Annulé"), seconds: 2)
                     return false
                 }
+                talk.lock(); let held = Date().timeIntervalSince(countdownHeld) < 1.5; talk.unlock()  // HOLD in driver.py
+                if !held { tenths += 1 }
             }
         }
         pill.countdown(nil)

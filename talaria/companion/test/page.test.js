@@ -70,3 +70,15 @@ test('Hermes tools left off by the install: the page says so and what to run, wh
     }
   }
 })
+
+test('a question is answered in the capsule: the page says so instead of a countdown', async () => {
+  const { LOCALES } = await page()
+  for (const language of LANGUAGES) {
+    const asking = { ...RUNNING, mode: 'confirm', phase: 'live', countdown: { ask: 7, left: 58, total: 60, text: 'Je supprime « Rapport.pdf » ?' } }
+    const seen = await shown(asking, language)
+    assert.ok(seen.includes('Rapport.pdf') && seen.includes(LOCALES[language].inCapsule), seen.slice(0, 200))
+    assert.ok(!seen.includes('58'))
+    assert.ok((await shown({ ...asking, countdown: { left: 3, total: 3, text: 'Envoyer' } }, language)).includes('3'))
+  }
+  assert.equal(new Set(LANGUAGES.map(language => LOCALES[language].inCapsule)).size, 4)
+})

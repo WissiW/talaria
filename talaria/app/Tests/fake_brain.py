@@ -79,6 +79,9 @@ def start(task):
         later(0.4, task_id, {"type": "action", "id": task_id, "call": {
             "call_id": "c1", "name": "open_app", "args": {"name": "Numbers", "_baseline": True}}})
         later(0.5, task_id, {"type": "actions_end", "id": task_id})
+    elif "le mot" in text:   # a send, which waits for its countdown
+        later(0.4, task_id, act(task_id, "Envoyer", 1))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():

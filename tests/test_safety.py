@@ -146,3 +146,117 @@ def test_the_same_buttons_are_asked_in_the_four_languages(label):
 ])
 def test_cookie_banners_and_ordinary_names_never_wait(label):
     assert click(label) is None
+
+
+# ── Sends wait three seconds, payments and deletions wait for a yes ──────────
+
+def needs(label, role="bouton", window=(), app="", title="", **kw):
+    from talaria.safety import yes_for
+    names = [(role, label)] if label is not None else []
+    waits = kw.pop("waits", POLICY.confirm_word_in(label) is not None)
+    return yes_for(names, waits=waits, window=window, app=app, title=title, **kw)
+
+
+@pytest.mark.parametrize("label,kind", [
+    ("Supprimer", "delete"), ("Supprimer…", "delete"), ("Delete", "delete"), ("Effacer tout", "delete"), ("Mettre à la corbeille", "delete"),
+    ("Move to Trash", "delete"), ("Eliminar", "delete"), ("Mover a la papelera", "delete"), ("Löschen", "delete"),
+    ("In den Papierkorb", "delete"), ("Mettre à la poubelle", "delete"), ("Move to Bin", "delete"), ("In den Mülleimer", "delete"),
+    ("Tirar a la basura", "delete"), ("Supprimer le moyen de paiement", "delete"),
+    ("Payer", "pay"), ("Pay now", "pay"), ("Acheter", "pay"), ("Place order", "pay"), ("Pagar ahora", "pay"), ("Realizar pedido", "pay"),
+    ("Jetzt zahlen", "pay"), ("Zahlungspflichtig bestellen", "pay"), ("Zur Kasse gehen", "pay"), ("Virement", "pay"),
+])
+def test_a_payment_or_a_deletion_needs_a_yes(label, kind):
+    assert click(label)[0] == "approve" and needs(label) == kind
+
+
+@pytest.mark.parametrize("label", ["Envoyer", "Send", "Senden", "Publier", "Post", "Veröffentlichen", "Confirmer", "Valider", "Submit",
+                                   "Transférer", "Régler la facture", "Accepter les conditions", "Accept the contract"])
+def test_a_send_or_a_form_keeps_its_three_seconds(label):
+    assert click(label)[0] == "approve" and needs(label) == ""
+
+
+def test_what_the_model_declares_needs_a_yes_whatever_the_control_is_called():
+    assert needs("OK", waits=True, intent="delete") == "delete" and needs(None, waits=True, intent="pay") == "pay"
+    assert needs("OK", waits=True, intent="send") == needs("OK", waits=True, intent="publish") == ""
+    assert needs("Supprimer", intent="pay") == "delete", "the control says it better than the model"
+
+
+@pytest.mark.parametrize("label,window,kind", [
+    ("Valider 45,00 €", [], "pay"), ("Confirm $12.50", [], "pay"), ("Transferir 30 EUR", [], "pay"), ("Régler", [("texte", "Total : 45 €")], "pay"),
+    ("Confirmer", [("texte", "Montant"), ("texte", "1 234,56 €")], "pay"), ("Bestätigen", [("texte", "Gesamt"), ("texte", "9,90 €")], "pay"),
+    ("Valider", [("texte", "45 €")], ""), ("Valider", [("texte", "Total : 45")], ""), ("Envoyer", [("texte", "Total : 45 €")], ""),
+])
+def test_a_form_s_last_button_beside_an_amount_to_pay_needs_a_yes(label, window, kind):
+    assert needs(label, window=[*window, ("bouton", label)]) == kind
+
+
+@pytest.mark.parametrize("role,label,kind", [
+    ("menu", "Supprimer", "delete"), ("image", "Corbeille", "delete"), ("", "Corbeille", "delete"),
+    ("lien", "Supprimer le fichier", "delete"), ("lien", "Pay now", "pay"), ("ligne", "Supprimer", "delete"),
+    ("lien", "Corbeille", ""), ("lien", "Comment supprimer un compte", ""), ("lien", "Payment methods", ""),
+    ("ligne", "Paiement reçu de Paul", ""), ("ligne", "Corbeille", ""), ("texte", "Supprimer un compte, mode d'emploi", ""),
+    ("champ", "Supprimer", ""), ("case", "Supprimer", ""), ("onglet", "Paiement", ""),
+])
+def test_a_name_that_only_speaks_of_it_keeps_the_three_seconds(role, label, kind):
+    assert needs(label, role) == kind
+    assert needs(label, role, waits=True, intent="delete") == (kind or "delete"), "declared, it is asked all the same"
+
+
+@pytest.mark.parametrize("title,window,label,kind", [
+    ("Supprimer le fichier", [("bouton", "Annuler")], "OK", "delete"),
+    ("Supprimer le fichier", [("bouton", "Non")], "Oui", "delete"),
+    ("", [("texte", "Voulez-vous vraiment supprimer ces 3 éléments ?")], "Continuer", "delete"),
+    ("", [("texte", "Are you sure you want to delete this?")], "Continue", "delete"),
+    ("", [("texte", "¿Seguro que quieres eliminar este archivo?")], "Aceptar", "delete"),
+    ("", [("texte", "Möchten Sie die Datei wirklich löschen?")], "Weiter", "delete"),
+    ("", [("texte", "Move this file to the Recycle Bin?"), ("bouton", "No")], "Yes", "delete"),
+    ("", [("texte", "Vous allez payer 45 €"), ("bouton", "Annuler")], "Continuer", "pay"),
+    ("Mise en page", [("bouton", "Annuler"), ("bouton", "Supprimer les espaces")], "OK", ""),
+    ("", [("texte", "Le fichier a été supprimé.")], "OK", ""),                      # nothing to refuse: it only tells
+    ("Aide - Google Chrome", [("texte", "Supprimer un compte"), ("bouton", "Annuler")], "OK", ""),
+    ("", [("texte", "Voulez-vous vraiment quitter ?"), ("bouton", "Annuler")], "OK", ""),
+    ("Supprimer le fichier", [("bouton", "Annuler")], "Annuler", ""),
+])
+def test_a_dialog_s_own_words_say_what_its_ok_does(title, window, label, kind):
+    window = [*window, ("bouton", label)]
+    assert needs(label, window=window, title=title) == kind
+    if label != "Annuler":
+        assert needs(None, waits=False, window=window, title=title, keys="Enter") == kind, "Return presses that button"
+
+
+def test_the_shortcuts_that_delete_need_a_yes_but_not_the_ones_that_send():
+    for keys in ("cmd+delete", "cmd+backspace", "Shift + Del", "ctrl+d", "alt+ctrl+delete"):
+        assert needs(None, waits=True, keys=keys, app="Files") == "delete", keys
+    for keys in ("cmd+return", "ctrl+return", "alt+s", "cmd+shift+d", "ctrl+shift+d"):
+        assert needs(None, waits=True, keys=keys, app="Mail") == "", keys
+    # In a browser they take a word out of a text, or keep a page.
+    assert needs(None, waits=True, keys="ctrl+d", app="chrome", title="Agenda - Google Chrome") == ""
+
+
+def test_the_two_lists_hold_every_word_that_pays_or_deletes_and_only_words_that_wait():
+    from talaria.safety import AMOUNT_WORDS, DEFAULT_CONFIRM_WORDS, DELETE_WORDS, PAY_WORDS, PLACE_WORDS
+    assert set(PAY_WORDS) | set(DELETE_WORDS) | set(AMOUNT_WORDS) <= set(DEFAULT_CONFIRM_WORDS)
+    assert set(PLACE_WORDS) <= set(PAY_WORDS) | set(DELETE_WORDS) and not set(PAY_WORDS) & set(DELETE_WORDS)
+    for word in PAY_WORDS + DELETE_WORDS:
+        assert needs(word)
+
+
+@pytest.mark.parametrize("label", ["Ich bin kein Roboter", "Ich bin einverstanden", "Binaire", "Robin", "Combine"])
+def test_the_everyday_word_for_a_bin_is_a_whole_word(label):
+    assert click(label) is None
+
+
+def test_the_amounts_a_text_holds():
+    from talaria.safety import amounts
+    assert amounts("Payer 1 234,50 €") == {1234.5} and amounts("$1,234.50 or £9") == {1234.5, 9} and amounts("45 EUR") == amounts("45,00 €")
+    assert amounts("Facture 2026") == amounts("3 éléments") == set()
+
+
+@pytest.mark.parametrize("label,thing", [
+    ("Supprimer", False), ("Supprimer…", False), ("OK", False), ("Mettre à la corbeille", False), ("Move to Trash", False), ("Oui", False),
+    ("Pay now", False), ("Zahlungspflichtig bestellen", False), ("Supprimer le fichier", False), ("", False), ("×", False),
+    ("Supprimer Rapport.pdf", True), ("Payer 45 €", True), ("Supprimer tout", True), ("Rapport.pdf", True),
+])
+def test_a_button_that_names_no_thing_is_told_from_one_that_does(label, thing):
+    from talaria.safety import names_a_thing
+    assert names_a_thing(label) is thing

@@ -44,6 +44,7 @@ let overlay = null
 let session = null
 let link = null
 let escapeOn = false
+let asking = false
 
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
@@ -101,7 +102,7 @@ async function snap () {
 function setEscape (on) {
   if (on === escapeOn) return
   escapeOn = on
-  if (on) globalShortcut.register('Escape', () => session && session.cancelCurrent())
+  if (on) globalShortcut.register('Escape', () => session && session.stopEverything())
   else globalShortcut.unregister('Escape')
 }
 
@@ -122,7 +123,7 @@ function start () {
     respond: (id, name, text) => toCapsule('gemini:respond', { id, name, text }),
     answer: sdp => toCapsule('voice:answer', sdp),
     close: () => { toCapsule('voice:close'); toCapsule('gemini:close') },
-    speak: (text, delegation) => toCapsule(`${engine}:speak`, { text, delegation }),
+    speak: (text, delegation, exact) => toCapsule(`${engine}:speak`, { text, delegation, exact }),
     note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
     mute: muted => toCapsule(`${engine}:mute`, muted)
   }
@@ -131,6 +132,9 @@ function start () {
       const state = session.snapshot()
       fitCapsule(state.choices && state.choices.length ? 480 : capsuleBounds().height)
       toCapsule('state', state)
+      // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
+      const asks = Boolean(state.countdown && state.countdown.ask)
+      if (process.platform === 'linux' && asks !== asking) { asking = asks; capsule.setIgnoreMouseEvents(!asks, { forward: true }) }
       if (link) link.publish()
     },
     chime: () => toCapsule('chime'),
@@ -181,16 +185,17 @@ function start () {
   ipcMain.on('voice:error', (event, message) => { log(`VOIX erreur : ${message}`); session.onVoiceError(String(message)) })
   ipcMain.on('voice:closed', (event, message) => session.onVoiceClosed(String(message || '')))
   ipcMain.on('voice:reconnecting', (event, on) => session.onVoiceReconnecting(on === true))
-  ipcMain.on('ui:ask', (event, text) => { log(`DEMANDE écrite : « ${String(text).slice(0, 200)} »`); session.ask(String(text || '')) })
+  ipcMain.on('ui:ask', (event, { text, ask }) => { log(`DEMANDE écrite : « ${String(text).slice(0, 200)} »`); session.ask(text, { mine: true, ask }) })
   ipcMain.on('ui:mic', () => session.toggleMic())
   ipcMain.on('ui:stop', () => session.pressStop())  // the task first, then the session; closes an error
   ipcMain.on('ui:cancel', () => session.cancelCurrent())
+  ipcMain.on('ui:yes', (event, ask) => session.yes(ask))
   ipcMain.on('ui:choice', (event, number) => { log(`CHOIX cliqué : ${Number(number)}`); session.takeChoice(Number(number)) })
   ipcMain.on('ui:keyboard', (event, on) => {
     capsule.setFocusable(Boolean(on))
     if (on) capsule.focus()
   })
-  ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside, { forward: true }))
+  ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 
   link = new Link(async (command, request) => {
     switch (command) {

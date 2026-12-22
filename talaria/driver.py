@@ -5,8 +5,9 @@ the companion app only shows the capsule and carries the voice; the brain runs t
 `computer_use` tool Hermes already ships for macOS, Windows and Linux (cua-driver). Same words for the brain:
 the same controls list (number, kind, name, position 0-1000), the same tools (click, type_text, press_keys…).
 
-The rails stay the same as on the Mac: blocked apps and sites, card numbers and IBANs are refused; a send, payment,
-deletion or publication waits a few seconds so the user can cancel (unless Hermes's approvals are off).
+The rails stay the same as on the Mac: blocked apps and sites, card numbers and IBANs are refused; a send or a
+publication waits a few seconds so the user can cancel, a payment or a deletion waits for their yes (unless Hermes's
+approvals are off).
 """
 
 from __future__ import annotations
@@ -22,17 +23,22 @@ import threading
 import time
 import unicodedata
 import webbrowser
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import Policy, on_web
+from .safety import DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, dialog_asks, names_a_thing, on_web, yes_for
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
-COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publication runs (approvals on)
+HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
+COUNTDOWN = 3.0           # seconds before a send or a publication runs (approvals on)
+ASK = 60.0                # seconds a payment or a deletion waits for a yes; none said, it is not done
+SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
+SHOWN_NAME = 40           # characters of a name in a question
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
@@ -162,9 +168,15 @@ class Screen:
             x, y = float(point[0]), float(point[1])
         except (TypeError, ValueError, IndexError, KeyError):
             return None
-        found = [(c.box[2] * c.box[3], c.label) for c in self.controls.values() if c.box and c.box[2] > 0 and c.box[3] > 0
-                 and c.box[0] <= x <= c.box[0] + c.box[2] and c.box[1] <= y <= c.box[1] + c.box[3]]
-        return [label for _, label in sorted(found)] if found else None
+        found = self.controls_at((x, y))
+        return [c.label for c in found] if found else None
+
+    def controls_at(self, point: Any) -> list[Control]:
+        """The controls under a point, the smallest first."""
+        x, y = float(point[0]), float(point[1])
+        return sorted((c for c in self.controls.values() if c.box and c.box[2] > 0 and c.box[3] > 0
+                       and c.box[0] <= x <= c.box[0] + c.box[2] and c.box[1] <= y <= c.box[1] + c.box[3]),
+                      key=lambda c: (c.box[2] * c.box[3], c.label))  # type: ignore[index]
 
     def to_native(self, x: Any, y: Any) -> Optional[list[int]]:
         """0-1000 of the screenshot to the element coordinates `computer_use` clicks in."""
@@ -432,13 +444,12 @@ def front_window_app(call: Callable[[dict[str, Any]], Any]) -> str:
     return ""
 
 
-def answer_desktop_approvals() -> bool:
-    """Talaria answers Hermes's desktop prompts itself, as on the Mac where it drives with its own hands.
+def answer_desktop_approvals(answer: Optional[Callable[..., str]] = None) -> bool:
+    """Hermes's desktop prompts go to `answer` (Driver.hermes_asks: the capsule), or, without it, to the terminal.
 
     Started from Hermes, this process inherits its interactive mode, so Hermes asks for each click or keystroke on
-    stdin, which is Talaria's own channel to the app: nobody sees the question and the action waits forever. Starting a
-    Talaria session is the consent to drive the desktop for that session; a send, payment, deletion or publication still
-    gets Talaria's countdown, and Hermes's hard blocks and deny rules still apply before any prompt."""
+    stdin, which is Talaria's own channel to the app: nobody would see the question and the action would wait forever.
+    Hermes's hard blocks and deny rules still apply before any prompt."""
     os.environ["HERMES_INTERACTIVE"] = "1"
     for name in ("HERMES_EXEC_ASK", "HERMES_GATEWAY_SESSION"):
         os.environ.pop(name, None)
@@ -446,7 +457,8 @@ def answer_desktop_approvals() -> bool:
         from tools.computer_use.tool import set_approval_callback  # noqa: PLC0415 - Hermes core, present at run time
     except ImportError:
         return False
-    set_approval_callback(lambda command, description, **kw: "session" if kw.get("allow_session", True) else "once")
+    if answer is not None:
+        set_approval_callback(answer)
     return True
 
 
@@ -464,6 +476,39 @@ def load_computer_use() -> bool:
 
 class Stopped(Exception):
     """The user cancelled (Esc, « stop », a countdown cancelled)."""
+
+
+class Ended(Exception):
+    """A step that waited for a yes ends without it: the sentence of brain.SPOKEN that tells the user why."""
+
+
+def _short(text: str) -> str:
+    text = _shown(text)
+    return text if len(text) <= SHOWN_NAME else text[:SHOWN_NAME - 1].rstrip() + "…"
+
+
+# A clock, a percentage, a duration or a counter in brackets moves by itself.
+_MOVES_RE = re.compile(r"(?i)\(\d+\)|\d+\s?%|\b\d{1,2}\s?[:h]\s?\d{2}(?::\d{2})?\b|\b\d+\s?(?:s|sec|min|mn|h|hours?|heures?|horas?|std)\b")
+
+
+def _still(text: str) -> str:
+    return _MOVES_RE.sub("", text).strip()
+
+
+def _centre(control: Control) -> tuple[float, float]:
+    x, y, width, height = control.box or (0.0, 0.0, 0.0, 0.0)
+    return x + width / 2, y + height / 2
+
+
+def _beside(screen: Screen, control: Control) -> Counter:
+    """The names on a control's line: what tells one « Supprimer » of a list from the next."""
+    reach = max(8.0, control.box[3] / 2 if control.box else 0.0)
+    return Counter(c.label for c in screen.controls.values() if c.label and c.box and abs(_centre(c)[1] - _centre(control)[1]) <= reach)
+
+
+def _same_window(before: Screen, now: Screen) -> bool:
+    return _still(before.title) == _still(now.title) and Counter(_still(c.label) for c in before.controls.values() if c.label) \
+        == Counter(_still(c.label) for c in now.controls.values() if c.label)
 
 
 class Driver:
@@ -489,7 +534,16 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
-        self._asked = False          # this step has had its countdown: its second half does not wait again
+        self._held: Optional[float] = None   # when the user last spoke during a countdown
+        self._asked = ""             # this step has had its countdown ("count") or its "yes": its second half does not wait again
+        self._questions = 0          # a yes answers the question of that number only
+        self._yes = 0
+        self._about = ""             # what this step deletes or pays, in the model's words
+        self._cancelled: Callable[[], bool] = lambda: False
+        self._allowed: Optional[bool] = None   # the user's yes to Hermes's question for this session; None: Hermes asks elsewhere
+        self._unasked: set[str] = set()   # kinds of action Hermes lets go without a question
+        self._answer = ""            # how the question asked inside a call ended
+        self._grants = ""            # the session under which Hermes keeps what it was granted
         self._clip = threading.Lock()
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
@@ -499,8 +553,58 @@ class Driver:
         self._ax_fresh_at = 0.0
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
 
-    def call(self, args: dict[str, Any]) -> Any:
+    def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
+        """One call of computer_use. The first time in a session, Hermes asks the user in the middle of it: after their
+        yes the call leaves a second time, for the same control (`again` runs just before)."""
+        action = str(args.get("action") or "")
+        asks = self._allowed is False and action in INPUT_ACTIONS and action not in self._unasked
+        if asks and not self._renumber(args):
+            return {"ok": False, "error": "This control is not on the screen any more."}
+        before, under = self.screen, self._under(args)
+        self._answer = ""
+        out = self.raw_call(args)
+        if not self._answer:
+            if asks:
+                self._unasked.add(action)
+            return out
+        if self._answer != "yes":
+            raise Stopped() if self._answer == "stop" else Ended(self._answer)
+        if action in INPUT_ACTIONS:
+            self._find_again(before, under, args, self._cancelled)
+        if again is not None:
+            again()
         return self.raw_call(args)
+
+    def hermes_asks(self, command: str, description: str, **kw: Any) -> str:
+        """Hermes's own question, inside a call of computer_use: may Talaria drive this computer? Asked once a session,
+        in the capsule. A new capture would renumber the controls under this very call, so a yes only answers « deny »
+        here: the call leaves again (see `call`), and is then granted."""
+        if self._allowed:
+            return "session" if kw.get("allow_session", True) else "once"
+        try:
+            self._ask(_say("ask_hermes"), "", self._cancelled)
+        except Stopped:
+            self._answer = "stop"
+            return "deny"
+        except Ended as end:
+            self._answer = str(end)
+            return "timeout"
+        self._allowed, self._answer = True, "yes"
+        try:
+            from tools.approval import get_current_session_key  # noqa: PLC0415 - Hermes core, present at run time
+            self._grants = get_current_session_key()
+        except ImportError:
+            pass
+        return "deny"
+
+    def new_session(self) -> None:
+        """A new voice session: Hermes's question is asked again, and what it had been granted is taken back."""
+        self._allowed, self._unasked = False, set()
+        if self._grants:
+            from tools.approval import clear_session  # noqa: PLC0415
+
+            clear_session(self._grants)
+            self._grants = ""
 
     # What the brain sees
     def _seen(self, raw: Any) -> Screen:
@@ -661,6 +765,7 @@ class Driver:
         ends; never for one that did not run."""
         results = []
         stop = False
+        self._cancelled = cancelled
         for c in calls:
             if stop or cancelled():
                 results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
@@ -671,6 +776,8 @@ class Driver:
                 out = self.step(str(c.get("name") or ""), dict(c.get("args") or {}), cancelled)
             except Stopped:
                 out = {"ok": False, "cancelled": True, "error": "The user cancelled this action. Do not retry it unless they ask."}
+            except Ended as end:
+                out = {"ok": False, "ended": _say(str(end)), "error": "Not done: it needed the user's yes. Do not retry it."}
             except Exception as exc:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             self._note_move(str(c.get("name") or ""), out)
@@ -740,11 +847,19 @@ class Driver:
             copied = self._copied if self._copied is not None else _clipboard()   # two in a row: theirs, not ours
             if copied is None or not _copy(text):
                 return None
+
+            def again() -> None:   # after a question: what the user copied meanwhile is theirs, and is given back
+                held = _clipboard()
+                if held is None:
+                    raise Ended("moved")
+                if held != text.replace("\r\n", "\n"):
+                    self._copied = held
+                _copy(text)
             self._copied, self._pastes = copied, self._pastes + 1
             later = threading.Timer(CLIP_HOLD, self._give_back, args=(self._pastes,))
             later.daemon = True
             try:
-                return self.call({"action": "key", "keys": "ctrl+v"})
+                return self.call({"action": "key", "keys": "ctrl+v"}, again)
             finally:
                 self._pasted = (text.replace("\r\n", "\n"), self.clock())   # as _clipboard() reads it
                 later.start()
@@ -767,31 +882,181 @@ class Driver:
                 break
         return out
 
+    def hold(self) -> None:
+        """The user is speaking: a countdown that runs waits for their words, which may correct what leaves."""
+        self._held = self.clock()
+
+    def yes(self, question: int) -> None:
+        """The user said yes to that question, in the capsule: the only way a payment or a deletion runs."""
+        self._yes = question
+
+    def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "") -> bool:
+        """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does."""
+        self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what,
+                   **({"control": control} if control else {})})
+        left, before = seconds, self.clock()
+        while left > 0:
+            if cancelled():
+                raise Stopped()
+            if ask and self._yes == ask:
+                return True
+            self.sleep(0.1)
+            now = self.clock()
+            if self._held is None or now - self._held >= HOLD:
+                left -= now - before
+            before = now
+        return not ask
+
+    def _ask(self, text: str, control: str, cancelled: Callable[[], bool]) -> None:
+        """Comes back once the user has said yes."""
+        self._questions, self._yes = self._questions + 1, 0
+        if not self._count(text, ASK, cancelled, self._questions, control):
+            raise Ended("no_yes")
+
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
                called: str = "", policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
-        """Refuses, or waits for the countdown. `called`: the control's name in the model's words, for one with no
-        name of its own (a send button drawn as an icon)."""
+        """Refuses, waits for the countdown, or for a yes: `cu` then holds the control's number of now. `called`: the
+        control's name in the model's words, for one with no name of its own (a send button drawn as an icon)."""
         policy = policy or self.policy
-        verdict = policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
-                                            label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
+        verdict = self._verdict(cu, policy)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        sends = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
-        if sends and self.approvals != "off" and not self._asked:
-            if cancelled():  # stopped just before: nothing to announce
-                raise Stopped()
-            self._asked = True
-            self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
-            end = self.clock() + COUNTDOWN
-            while self.clock() < end:
-                if cancelled():
-                    raise Stopped()
-                self.sleep(0.1)
+        if self.approvals == "off" or self._asked == "yes":
+            return None
+        waits = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
+        keys = str(cu.get("keys") or "")
+        needs = yes_for(self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(),
+                        title=self.screen.title, app=self.screen.app)
+        if not needs and (not waits or self._asked):
+            return None
+        if cancelled():  # stopped just before: nothing to announce
+            raise Stopped()
+        if needs:
+            self._asked = "yes"
+            return self._agree(cu, needs, what, called, cancelled)
+        self._asked = "count"
+        self._count(what, COUNTDOWN, cancelled)
         return None
+
+    def _verdict(self, cu: dict[str, Any], policy: Policy) -> Any:
+        return policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
+                                         label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
+
+    def _under(self, cu: dict[str, Any]) -> list[Control]:
+        """The control the action lands on, or those under its point: the smallest, then the buttons that hold it."""
+        if cu.get("element") is not None:
+            return [c for c in [self.screen.controls.get(cu["element"])] if c is not None]
+        if cu.get("coordinate") is None:
+            return []
+        found = self.screen.controls_at(cu["coordinate"])
+        return found[:1] + [c for c in found[1:] if kind(c.role) in ("bouton", "lien", "menu")]
+
+    def _names(self, cu: dict[str, Any], called: str) -> list[tuple[str, str]]:
+        if cu.get("action") == "right_click":   # opens a menu, whatever is under it
+            return []
+        under = self._under(cu)
+        names = [(_role(c), c.label) for c in under if c.label]
+        # The model's own word for it. A control with no name is the icon it says it is.
+        where = _role(under[0]) if under and (under[0].label or _role(under[0]) == "champ") else ""
+        return names + ([(where, called)] if called else [])
+
+    def _window(self) -> list[tuple[str, str]]:
+        return [(_role(c), c.label) for c in self.screen.controls.values() if c.label]
+
+    def _agree(self, cu: dict[str, Any], needs: str, what: str, called: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
+        """A payment or a deletion: asked, then done on that same control only."""
+        if not self._renumber(cu):   # the plan's own steps may have moved things since the brain looked
+            return {"ok": False, "error": f"“{what or called}” is not on the screen any more."}
+        if (verdict := self._verdict(cu, self.policy)) is not None and verdict[0] == "block":
+            return {"ok": False, "refused": True, "error": verdict[1]}
+        before, under = self.screen, self._under(cu)
+        self._ask(*self._question(needs, cu, under, what, called), cancelled)
+        self._find_again(before, under, cu, cancelled)
+        return None
+
+    def _renumber(self, cu: dict[str, Any]) -> bool:
+        """Looks again before a question: `cu` gets its control's number of now. False when it has gone."""
+        old = self._under(cu)[:1] if cu.get("element") is not None else []
+        self._look_again()
+        if not old:
+            return True
+        there = [c for c in self.screen.controls.values() if (c.role, c.label) == (old[0].role, old[0].label)]
+        if there:
+            cu["element"] = min(there, key=lambda c: sum(abs(a - b) for a, b in zip(_centre(c), _centre(old[0])))).index
+        return bool(there)
+
+    def _find_again(self, before: Screen, under: list[Control], cu: dict[str, Any], cancelled: Callable[[], bool]) -> None:
+        """After a yes: goes on only when what it was said to is still there."""
+        since = self.clock()
+        while True:
+            if cancelled():
+                raise Stopped()
+            self._look_again()
+            if self._same(before, under, cu):
+                break
+            if self.clock() - since >= SAME_WAIT:
+                raise Ended("moved")
+            self.sleep(0.3)
+        if cancelled():
+            raise Stopped()
+
+    def _look_again(self) -> None:
+        """The controls of now; what was typed and seen stays what a `read` compares with."""
+        typed, seen = self.typed, self.seen
+        self._look(with_image=False)
+        self.typed, self.seen = typed, seen
+
+    def _same(self, before: Screen, under: list[Control], cu: dict[str, Any]) -> bool:
+        """What the user said yes to is still there: `cu` gets its number of now."""
+        now = self.screen
+        if now.hidden or now.app != before.app:
+            return False
+        if cu.get("element") is not None:
+            control = under[0]
+            named = [[c for c in s.controls.values() if (c.role, c.label) == (control.role, control.label)] for s in (before, now)]
+            if len(named[0]) != len(named[1]):
+                return False
+            if control.box:
+                reach = max(8.0, control.box[3] / 2)
+                here = [c for c in named[1] if c.box and all(abs(a - b) <= reach for a, b in zip(_centre(c), _centre(control)))]
+                if len(here) != 1 or _beside(before, control) != _beside(now, here[0]):
+                    return False
+            elif len(here := named[1]) != 1:   # no place known: only one of that name can be told
+                return False
+            cu["element"] = here[0].index
+        elif under and [c.label for c in self._under(cu)] != [c.label for c in under]:
+            return False
+        if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
+            return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
+        # Keys, a click on nothing known, a button that names no thing: they act on what the window shows selected.
+        return any(names_a_thing(c.label) for c in under) or _same_window(before, now)
+
+    def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
+        """The question, short and naming the thing, and the control's own name when the question does not hold it."""
+        keys = str(cu.get("keys") or "")
+        words = DELETE_WORDS if needs == "delete" else PAY_WORDS
+        target = next((c for c in under if yes_for([(_role(c), c.label)], waits=True) == needs), under[0] if under else None)
+        real = target.label if target is not None else ""
+        name = _short("return" if keys == "return" else what if keys else real or called)
+        texts = [self.screen.title, *self.screen.labels().values()]
+        # An amount of the model's that the screen does not show is not said.
+        about = self._about if amounts(self._about) <= set().union(*map(amounts, texts)) else ""
+        if not keys and name and names_a_thing(name):   # the control's own words before the model's
+            row = needs == "delete" and target is not None and _role(target) not in ("bouton", "lien", "menu")
+            return _say("ask_delete" if row and not any(fold(w) in fold(name).split() for w in words) else "ask_click", name=name), ""
+        if cu.get("action") == "set_value":   # a text typed as part of it
+            return (_say("ask_delete", name=about or _short(what)), "") if needs == "delete" else \
+                (_say("ask_pay", name=about) if about else _say("ask_pay_any"), _short(what))
+        dialog = _short(dialog_asks(self._window(), self.screen.title, self.screen.app)[1])
+        if about:
+            return _say(f"ask_{needs}", name=about), dialog or name
+        if needs == "pay":
+            return _say("ask_pay_any"), dialog or name
+        return _say("ask_keys" if keys else "ask_click", name=name or "?"), dialog
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
-        self._asked = False
+        self._asked, self._about = "", _short(args.get("about") or "")
         if name in ("click", "type_text", "press_keys", "scroll", "drag"):
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)
@@ -810,6 +1075,7 @@ class Driver:
             called = str(args.get("label") or "")
             if (refused := self._guard(cu, intent, (control.label if control else "") or called, cancelled, called)):
                 return refused
+            control = self.screen.controls.get(cu["element"]) if control else None   # looked at again after a yes
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
@@ -834,6 +1100,7 @@ class Driver:
                 rails = self.policy.for_field() if control is not None and kind(control.role) == "champ" else None
                 if (refused := self._guard(click, "none", what, cancelled, called, rails)):
                     return refused
+                control = self.screen.controls.get(click["element"]) if control else None
                 self._glide(control, args)
                 if cancelled():
                     raise Stopped()
@@ -941,6 +1208,17 @@ class Driver:
             self.show({"type": "overlay", "name": name, "args": shown})
             return {"ok": True}
         return {"ok": False, "error": f"Unknown tool: {name}"}
+
+
+def _role(control: Control) -> str:
+    """Its kind; choosing in a list of radio buttons is not pressing one."""
+    return "onglet" if "radio" in control.role.lower() else kind(control.role)
+
+
+def _say(key: str, **values: str) -> str:
+    from .brain import spoken  # noqa: PLC0415 - the brain runs the driver, not the reverse
+
+    return spoken(key, **values)
 
 
 def _ok(out: Any) -> bool:

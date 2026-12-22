@@ -60,15 +60,15 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "payer", "paiement", "pay", "payment", "régler",
     "virement", "transfer", "transférer",
     "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
-    "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
+    "supprimer", "delete", "effacer", "erase", "corbeille", "poubelle", "trash", "recycle bin", "bin",
     "publier", "publish", "post",
     # The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
     "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
     "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
-    "papelera", "publicar", "postear",
+    "papelera", "basura", "publicar", "postear",
     "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
     "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
-    "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "veröffentlichen", "posten",
+    "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "mülleimer", "veröffentlichen", "posten",
     *FORM_WORDS,
     # Accepting something that binds. "Accept" alone is every cookie banner: never here.
     "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
@@ -89,6 +89,42 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "einladung annehmen", "einladung akzeptieren", "vertrag annehmen", "vertrag akzeptieren", "akzeptiere den vertrag",
 )
 
+# Among those words, the ones a few seconds are not enough for: the user says yes first (see yes_for). The Mac app
+# holds the same lists.
+PAY_WORDS: tuple[str, ...] = (
+    "payer", "paiement", "pay", "payment", "virement", "acheter", "buy", "purchase", "commander", "passer la commande",
+    "place order", "checkout", "pagar", "pago", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "bezahlen", "jetzt zahlen", "paypal zahlen",
+    "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
+    "bestellung aufgeben", "bestellung abschließen", "zur kasse",
+)
+DELETE_WORDS: tuple[str, ...] = (
+    "supprimer", "delete", "effacer", "erase", "corbeille", "poubelle", "trash", "recycle bin", "bin", "eliminar", "borrar",
+    "suprimir", "papelera", "basura", "löschen", "papierkorb", "mülleimer",
+)
+# The ones that name a place or a thing: a link called so only opens it.
+PLACE_WORDS: tuple[str, ...] = (
+    "corbeille", "poubelle", "trash", "recycle bin", "bin", "papelera", "basura", "papierkorb", "mülleimer",
+    "paiement", "payment", "virement", "pago", "transferencia", "zahlung", "überweisung",
+)
+# These pay only beside an amount.
+AMOUNT_WORDS: tuple[str, ...] = (*FORM_WORDS, "régler", "transfer", "transférer", "transferir")
+TOTAL_WORDS: tuple[str, ...] = ("total", "montant", "à payer", "amount", "due", "importe", "a pagar", "gesamt", "summe",
+                                "betrag", "zu zahlen")
+# The first word of a dialog's button that only agrees: the dialog's own text says to what.
+ANSWER_WORDS: tuple[str, ...] = ("ok", "okay", "oui", "yes", "sí", "ja", "continuer", "continue", "continuar", "aceptar", "weiter",
+                                 "fortfahren", "proceed", *FORM_WORDS)
+NO_WORDS: tuple[str, ...] = ("annuler", "non", "cancel", "no", "cancelar", "abbrechen", "nein")
+# With the words above, all that a button can say without naming what it is about ("Supprimer le fichier").
+LITTLE_WORDS: tuple[str, ...] = (
+    "le", "la", "les", "l", "un", "une", "des", "de", "du", "a", "au", "aux", "dans", "vers", "ce", "cet", "cette", "ces", "mettre",
+    "déplacer", "jeter", "maintenant", "définitivement", "fichier", "fichiers", "élément", "éléments", "message", "messages", "mail",
+    "mails", "conversation", "sélection", "the", "this", "these", "it", "to", "in", "into", "move", "now", "permanently", "file",
+    "files", "item", "items", "email", "emails", "selected", "el", "los", "las", "al", "este", "esta", "mover", "tirar", "ahora",
+    "definitivamente", "archivo", "archivos", "elemento", "elementos", "mensaje", "correo", "den", "die", "das", "der", "diese",
+    "verschieben", "jetzt", "endgültig", "datei", "dateien", "element", "elemente", "nachricht",
+)
+
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
 CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger")
 
@@ -101,6 +137,10 @@ CONFIRM_KEYS: frozenset[str] = frozenset({
     "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
     "ctrl+delete", "alt+ctrl+delete", "shift+delete", "ctrl+d", "alt+s", "ctrl+shift+d",
 })
+
+DELETE_KEYS: frozenset[str] = CONFIRM_KEYS - {"cmd+return", "cmd+shift+d", "ctrl+return", "alt+s", "ctrl+shift+d"}
+# In a browser these take a word out of a text, or keep a page.
+TEXT_KEYS: frozenset[str] = frozenset({"cmd+delete", "cmd+backspace", "ctrl+delete", "ctrl+d"})
 
 _KEY_ALIASES = {"control": "ctrl", "command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "option": "alt",
                 "opt": "alt", "enter": "return", "del": "delete", "esc": "escape"}
@@ -212,11 +252,110 @@ def hosts_in(text: str) -> list[str]:
     return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(_USERINFO_RE.sub(r"\1", text or ""))]
 
 
+# Words that only look like a button's: still to be done, a status; "ich bin", German for "I am".
+_NOT_A_BUTTON_RE = re.compile(r"(?i)\bà valider\b|\bich bin\b|\bbin ich\b")
+
+
 def _match_word(label: str, word: str) -> bool:
     folded_word = _fold(word)
     if not folded_word:
         return False
     return re.search(r"(?<![a-z0-9])" + re.escape(folded_word) + r"(?![a-z0-9])", label) is not None
+
+
+# ── A payment or a deletion: the user says yes first ─────────────────────────
+
+# What a sentence, or a model's own word for what it does, says of deleting or paying, in the four languages.
+_DELETES_RE = re.compile(r"(?<![a-z])(?:delet|remov|eras|trash|recycle bin|supprim|effac|corbeille|poubelle|elimin|borr(?!ador|ow)|suprim"
+                         r"|papelera|basura|losch|gelosch|entfern|papierkorb|mulleimer)")
+_PAYS_RE = re.compile(r"(?<![a-z])(?:pay|buy|purchas|order|checkout|transfer|paie|achet|achat|commande|virement|compra|pagar|pago"
+                      r"|bezahl|zahlung|kauf|bestell|uberweis)")
+# "Are you sure…", in any window. "Sur" alone is also "on".
+_SURE_RE = re.compile(r"etes[- ]vous (?:bien )?(?:sur|certain)|es[- ]tu (?:bien )?(?:sur|certain)|vraiment|are you sure|really want"
+                      r"|segur[oa] que|esta[s]? segur|realmente|sicher|wirklich")
+_MONEY = r"(?:€|\$|£|¥|(?<![a-z])(?:eur|usd|gbp|chf|euros?|dollars?)(?![a-z]))"
+_AMOUNT_RE = re.compile(rf"{_MONEY}\s?(\d[\d\s.,']*)|(\d[\d\s.,']*){_MONEY}")
+_PRESSED = frozenset({"bouton", "menu", "image", "contrôle", ""})   # "": a control with no name of its own
+_SMALL_WINDOW = 20   # controls: a dialog, not the app's own window
+
+
+def declared(word: str) -> str:
+    """"delete" or "pay" when a word of the four languages says so, else ""."""
+    said = _fold(word)
+    return "delete" if _DELETES_RE.search(said) else "pay" if _PAYS_RE.search(said) else ""
+
+
+def amounts(text: str) -> set[float]:
+    """The sums of money a text holds: "1 234,50 €" is 1234.5."""
+    out = set()
+    for before, after in _AMOUNT_RE.findall(_fold(text)):
+        digits = re.sub(r"[\s']", "", before or after).rstrip(".,")
+        cents = re.search(r"[.,](\d{1,2})$", digits)
+        whole = re.sub(r"\D", "", digits[:cents.start()] if cents else digits)
+        out.add(float(f"{whole or 0}.{cents.group(1) if cents else 0}"))
+    return out
+
+
+def names_a_thing(label: str) -> bool:
+    """A button's name says what it is about ("Supprimer Rapport.pdf"), or only what it does ("Supprimer le fichier")."""
+    if amounts(label):
+        return True
+    text = f" {_plain(label)} "
+    for word in sorted(map(_plain, PAY_WORDS + DELETE_WORDS + AMOUNT_WORDS + ANSWER_WORDS), key=len, reverse=True):
+        text = text.replace(f" {word} ", "  ")
+    little = {_plain(word) for word in LITTLE_WORDS}
+    return any(len(word) > 1 and not word.isdigit() and word not in little for word in text.split())
+
+
+def _does(kind: str, label: str, words: Iterable[str]) -> bool:
+    """A control of this kind, called so, does one of these: a button does, a row or a text mostly speaks of it."""
+    text = _NOT_A_BUTTON_RE.sub("", label)
+    if kind in _PRESSED:
+        return any(_match_word(_fold(text), word) for word in words)
+    verbs = [_plain(word) for word in words if word not in PLACE_WORDS]
+    if kind == "lien":
+        return any(f"{_plain(text)} ".startswith(verb + " ") for verb in verbs)
+    return kind in ("ligne", "texte") and _plain(text) in verbs
+
+
+def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "") -> tuple[str, str]:
+    """What the dialog in front asks to agree to: ("delete" or "pay", its words), or ("", "")."""
+    window = list(window)
+    said = [title, *(label for kind, label in window if kind in ("texte", "contrôle", "image"))]
+    for text in said:
+        if _SURE_RE.search(_fold(text)) and (kind := declared(text)):
+            return kind, text
+    # A small window with a way out: a page, or an app's own window, only speaks of deleting.
+    if not on_web(app, title) and len(window) <= _SMALL_WINDOW and any(_plain(label) in NO_WORDS for _, label in window):
+        for text in said:
+            if (kind := declared(text)) == "delete" or kind == "pay" and amounts(text):
+                return kind, text
+    return "", ""
+
+
+def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
+            window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "") -> str:
+    """"pay" or "delete" when the user has to say yes first, "" when it runs or its few seconds are enough.
+    ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
+    ``waits``: it already waits for a countdown."""
+    names, window, combo = list(names), list(window), canon_keys(keys)
+    agrees = combo in ("return", "space") or any(
+        kind != "champ" and _plain(label).split(" ")[0] in {_plain(word) for word in ANSWER_WORDS} for kind, label in names)
+    if agrees and (asked := dialog_asks(window, title, app)[0]):
+        return asked
+    if not waits:
+        return ""
+    if combo in DELETE_KEYS and not (combo in TEXT_KEYS and on_web(app, title)):
+        return "delete"
+    for words, does in ((DELETE_WORDS, "delete"), (PAY_WORDS, "pay")):
+        if any(_does(kind, label, words) for kind, label in names):
+            return does
+    if (formed := [label for kind, label in names if _does(kind, label, AMOUNT_WORDS)]):
+        texts = [title, *(label for _, label in window)]
+        if any(amounts(label) for label in formed) or any(amounts(text) for text in texts) and any(
+                _match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS):
+            return "pay"
+    return intent if intent in ("pay", "delete") else ""
 
 
 @dataclass(frozen=True)
@@ -317,7 +456,7 @@ class Policy:
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
-        folded = _fold(re.sub(r"(?i)\bà valider\b", "", label))   # still to be done: a status, not a button
+        folded = _fold(_NOT_A_BUTTON_RE.sub("", label))
         for word in self.confirm_words:
             if _match_word(folded, word):
                 return word

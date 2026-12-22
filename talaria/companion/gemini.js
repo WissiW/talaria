@@ -132,10 +132,10 @@ const Gemini = (() => {
     out({ toolResponse: { functionResponses: [{ id, name, response: { result: String(text || '') } }] } })
   }
 
-  /** Words for the voice to say: given as a note it reads aloud in its own words. */
-  function speak ({ text }) {
+  /** Words for the voice to say: given as a note it reads aloud in its own words, or `exact` for a question to the user. */
+  function speak ({ text, exact }) {
     const clean = String(text || '').trim()
-    if (clean) out({ realtimeInput: { text: `(Talaria, not the user) Tell the user, briefly: ${clean}` } })
+    if (clean) out({ realtimeInput: { text: `(Talaria, not the user) ${exact ? 'Say exactly this, nothing else' : 'Tell the user, briefly'}: ${clean}` } })
   }
 
   function note ({ text }) {

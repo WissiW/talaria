@@ -3,10 +3,17 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
+const HOLD_MS = 1500         // a countdown waits this long after the user's last words (HOLD in driver.py)
+const REFUSED_MS = 6000      // the voice hands over a refusal this soon after it stopped a send
+const READ_MS = 1000         // a yes counts from here on, once the voice has begun to read the question
+const UNREAD_MS = 4000       // a voice that has not begun by then will not
+const ECHO_MS = 1500         // the voice's own words come back through the microphone this long after it
+const CLICK_MS = 500         // a click this soon was meant for what was there before
+const AGREED_MS = 6000       // what the voice hands over this soon after a yes is that yes
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
 const ANSWER_MS = 30000      // « oui » this soon after its own question is the answer, not small talk (as on the Mac)
 const MAX_ITEMS = 400
@@ -48,6 +55,7 @@ class Session {
     this.utterance = ''
     this.waiting = ''        // typed while connecting: sent once live
     this.lastWords = 0
+    this.refusedAt = -Infinity
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
     this.errands = {}        // id → { done, text, steps, failed? }
@@ -55,6 +63,9 @@ class Session {
     this.typedCount = 0
     this.errandCount = 0
     this.countdown = null
+    this.agreed = { at: -Infinity, said: '', over: true }  // the last yes, and what was said since
+    this.agentRuns = false        // the Hermes agent is on a task in the background (ask_agent)
+    this.agentStopAt = -Infinity
     this.choosing = false
     this.choiceError = ''
     this.startedAt = null
@@ -228,12 +239,29 @@ class Session {
       this.status = ''
       this.ui.hide()
       this.changed()
-    } else if (this.active) {
-      this.cancelCurrent()
+    } else if (this.active || this.agentRuns) {
+      this.stopEverything()
     } else {
       this.stop()
     }
   }
+
+  /** The Stop button, Esc, « stop »: the task, and the Hermes agent at work in the background. */
+  stopEverything () {
+    this.cancelCurrent()
+    this.stopAgent()
+  }
+
+  stopAgent () {
+    if (!this.agentRuns) return
+    this.agentRuns = false
+    this.agentStopAt = this.clock()
+    this.brain.send({ type: 'stop_agent' })  // its end is announced, and said
+    this.changed()
+  }
+
+  /** « Stop », « arrête l'agent », while one works or was just stopped by the same words. */
+  meansAgent (words) { return stopsAgent(words) && (this.agentRuns || this.clock() - this.agentStopAt < AGREED_MS) }
 
   keep (journal) {
     if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
@@ -329,14 +357,37 @@ class Session {
   onGeminiRenew (handle) { if (this.phase !== 'idle' && this.engine === 'gemini') this.openGemini(handle || '') }
 
   /** Gemini Live handed a request to its hands (`do`) or asked to stop. Each call is answered with the outcome. */
-  onGeminiCall (id, name, args = {}) {
+  onGeminiCall (id, name, args = {}, opened = this.clock()) {
     if (this.phase !== 'live' || !id) return
     if (name === 'stop') {
+      if (this.meansAgent(this.utterance)) this.stopAgent()
       this.cancelCurrent()
       this.voice.respond(id, name, L('stopped'))
       return
     }
+    // A question is up, or was just answered: only the user's own words count, and they come beside the call. The
+    // request is the model's: it is never a yes.
+    if (this.countdown && this.countdown.ask) {
+      if (this.countdown.answer || this.clock() - opened < 1500) { this.later(() => this.onGeminiCall(id, name, args, opened), 50); return }
+      if (this.leaves(args.request) || isYes(args.request, this.countdown.text)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
+    }
+    if (this.active && this.agreedOnly(this.utterance)) {
+      this.utterance = ''
+      this.voice.respond(id, name, 'The user said yes: it is already under way. Say nothing and do not ask for it again.')
+      return
+    }
+    if (this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(this.utterance)) {
+      this.utterance = ''
+      this.voice.respond(id, name, L('okay'))
+      return
+    }
     const words = String(args.request || '').trim() || this.utterance.trim()
+    if (this.meansAgent(this.utterance)) {
+      this.utterance = ''
+      this.stopAgent()
+      this.voice.respond(id, name, L('okay'))
+      return
+    }
     this.utterance = ''
     if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
     if (this.active) this.cancelTask(this.active)
@@ -359,12 +410,89 @@ class Session {
     this.lastWords = now
     const item = this.last('you', this.turn)
     if (item) item.text = tidy(this.utterance)
-    if (isStop(this.utterance) && this.active) this.cancelCurrent({ said: true })  // the words stay, for the voice to answer them
+    const c = this.countdown
+    if (c) {  // something is about to leave, or waits for a yes: a refusal stops it at once
+      c.said += delta
+      if (isRefusal(c.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }  // the words stay, for the voice to answer them
+      else if (c.ask) { this.brain.send({ type: 'hold' }); this.answer(delta, now) }
+      else if (!this.letsGo(c)) this.brain.send({ type: 'hold' })  // until they are understood
+      else if (isYes(c.said, c.text)) this.agreed = { at: now, said: '', over: true }
+    } else if (this.active) {
+      if (!this.agreed.over) this.agreed.said += delta
+      if (isStop(this.utterance)) this.cancelCurrent({ said: true })
+      else if (!this.agreed.over && isRefusal(this.agreed.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }
+    }
+    if (this.agentRuns && stopsAgent(this.utterance)) {  // whole: « arrête » may go on with « la musique »
+      const said = this.utterance
+      this.later(() => { if (this.utterance === said) this.stopAgent() }, SETTLE_MS)
+    }
+    this.changed()
+  }
+
+  // ── A payment or a deletion waits for a yes ───────────────────────────────
+
+  /** Said during the three seconds before a send, and nothing against it. */
+  letsGo (c) { return isAcknowledgement(c.said) || isYes(c.said, c.text) }
+
+  /** The voice reads the question, unless the thing's name holds a yes the microphone could take for the user's. */
+  readQuestion (c) {
+    c.reads = c.reads || holdsYes(c.text) ? L('look') : c.text
+    Object.assign(c, { voiced: '', readAt: 0, from: this.clock() })
+    this.voice.speak(c.reads, null, true)
+  }
+
+  /** Words said while a question is up. Those from before it was read answer nothing. */
+  answer (delta, now) {
+    const c = this.countdown
+    const open = c.readAt ? c.readAt + READ_MS : c.from + UNREAD_MS
+    if (now < open || (c.early && now - c.early < READ_MS)) { c.early = now; return }
+    c.answer += delta
+    const mark = c.mark = {}
+    this.later(() => { if (this.countdown === c && c.mark === mark) this.judge() }, SETTLE_MS)
+  }
+
+  /** What those words, now settled, say to the question. */
+  judge () {
+    const c = this.countdown
+    const words = c.answer
+    c.answer = ''
+    const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
+    if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
+    if (isYes(words, c.text)) {
+      this.utterance = ''
+      if (holdsYes(c.voiced)) this.readQuestion(c)  // the voice said one itself: whose was it?
+      else this.agree()
+    } else if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
+  }
+
+  /** Neither a yes nor anything else to do: the question stays. */
+  leaves (words) { return !fold(words) || isFiller(words) || opensWithYes(words) }
+
+  /** The yes button, for the question it was shown for. */
+  yes (ask) {
+    const c = this.countdown
+    if (c && c.ask && c.ask === ask && this.clock() - c.at >= CLICK_MS) this.agree()
+  }
+
+  /** Nothing said since a yes but that yes: what the voice hands over with it is no request of its own. */
+  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words)) }
+
+  agree () {
+    this.brain.send({ type: 'yes', ask: this.countdown.ask })
+    this.countdown = null
+    this.agreed = { at: this.clock(), said: '', over: false }
+    if (this.mode === 'confirm') this.mode = 'acting'
     this.changed()
   }
 
   onVoiceText (delta) {
     if (!delta) return
+    const c = this.countdown
+    if (c && c.ask) {
+      c.voiced += delta
+      // It may still be on its last sentence: the reading begins with a word of the question.
+      if (!c.readAt && fold(c.voiced).split(' ').some(w => w.length > 3 && fold(c.reads).split(' ').includes(w))) c.readAt = this.clock()
+    }
     const turn = this.turn
     const item = this.last('talaria', turn) || this.add('talaria', '', turn)
     item.raw = (item.raw ?? item.text) + spaced(item.raw ?? item.text, delta)
@@ -390,8 +518,20 @@ class Session {
       this.later(() => this.onDelegation(delegation, opened), 50)
       return
     }
+    if (this.countdown && this.countdown.answer) this.judge()
     const words = this.utterance.trim()
     this.utterance = ''
+    if (this.countdown && this.countdown.ask && this.leaves(words)) {
+      this.voiceFor[this.active] = delegation
+      if (opensWithYes(words) && !isYes(words)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
+      return
+    }
+    if (this.meansAgent(words)) {
+      if (isStop(words)) this.cancelCurrent()
+      this.stopAgent()
+      this.voice.speak(L('okay'), delegation)
+      return
+    }
     if (words && this.choices.length) {  // choices on screen: « aucun » puts them away, a clear pick answers them
       if (isNoChoice(words)) { this.dropChoices(); this.voice.speak(L('okay'), delegation); this.changed(); return }
       const answer = this.answering(words)
@@ -402,14 +542,16 @@ class Session {
         return
       }
     }
+    if (this.active && this.agreedOnly(words)) { this.voiceFor[this.active] = delegation; return }
     if (this.active && !isStop(words) && keepsTask(words)) {  // a reaction, a filler or a question: it goes on
       this.voiceFor[this.active] = delegation
       // a question or a remark reaches the brain as a note, read at its next step
       if (!isFiller(words)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
-    if (!words) { this.voice.speak(L('unheard'), delegation); return }
-    if (isStop(words)) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
+    if (!words) { this.voice.speak(L(this.clock() - this.agreed.at < AGREED_MS ? 'okay' : 'unheard'), delegation); return }
+    const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // the send it stopped is all it meant
+    if (isStop(words) || refused) { this.cancelCurrent(); this.voice.speak(L('okay'), delegation); return }
     const asked = !this.choices.length && isQuestion(this.lastSaid.text) && this.clock() - this.lastSaid.at < ANSWER_MS
     if (isAcknowledgement(words) && !asked) { this.voice.speak(L('okay'), delegation); return }
     if (this.active) this.cancelTask(this.active)
@@ -430,7 +572,7 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context() })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId })
     this.changed()
   }
 
@@ -439,10 +581,24 @@ class Session {
     return `Ordinateur : ${platform}.`
   }
 
-  ask (text) {
+  /** `mine`: typed in the capsule by the user, begun while the question `ask` was up. Words from anywhere else (the
+   * page in Hermes, the control link) are a request, never an answer. */
+  ask (text, { mine = false, ask = 0 } = {}) {
     const words = String(text || '').trim()
     if (words && this.phase === 'connecting') { this.waiting = words; this.changed(); return true }
     if (!words || this.phase !== 'live') return false
+    if (this.agentRuns && stopsAgent(words)) {
+      if (isStop(words)) this.cancelCurrent()
+      this.stopAgent()
+      return true
+    }
+    const c = mine && this.countdown
+    if (c) {
+      const yes = isYes(words, c.text)
+      if (yes && c.ask && c.ask === ask) { this.agree(); return true }
+      if (yes || this.leaves(words)) return true
+      if (isBareRefusal(words)) { this.cancelCurrent(); return true }
+    }
     if (this.active) this.cancelTask(this.active)
     this.typedCount += 1
     this.sendTask(`typed-${this.typedCount}`, this.answering(words).text, { typed: true })
@@ -485,7 +641,13 @@ class Session {
     const errand = this.errands[id]
     if (!errand) return { ok: false, error: 'unknown_errand' }
     const out = { ok: true, done: errand.done, steps: errand.steps.filter(item => item.started && this.items.includes(item)).map(stepText) }
-    if (errand.done) { out.text = errand.text; if (errand.failed) out.failed = true; delete this.errands[id] }
+    if (this.active === id && this.countdown && this.countdown.ask) out.asking = true
+    if (errand.done) {
+      out.text = errand.text
+      if (errand.failed) out.failed = true
+      if (errand.unanswered) out.ended = true  // it needed a yes nobody gave
+      delete this.errands[id]
+    }
     return out
   }
 
@@ -511,6 +673,7 @@ class Session {
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
+    if (this.countdown && this.countdown.ask && this.errands[id]) this.errands[id].unanswered = true
     this.cancelTask(id)
     this.finish(id, L('stopped'), { silent: true, said })
   }
@@ -550,6 +713,7 @@ class Session {
     switch (kind) {
       case 'ready': {
         this.brainInfo = message
+        this.agentRuns = false
         const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
@@ -593,6 +757,8 @@ class Session {
       }
       case 'result': {
         if (id !== this.active) break
+        this.agreed.over = true
+        if (this.countdown && this.countdown.ask) { this.countdown = null; this.changed() }  // it ended without its yes
         const item = this.actionOf(message.call_id)
         if (!item) break
         if (message.skipped) this.items.splice(this.items.indexOf(item), 1)  // never run: not a step
@@ -605,13 +771,20 @@ class Session {
       case 'countdown': {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
-        this.countdown = { text: String(message.text || ''), left: total, total }
+        const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '' }
+        if (message.ask) Object.assign(c, { ask: message.ask, control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
+        if (c.ask && !this.quiet && !this.writing) {
+          this.readQuestion(c)
+          this.voice.note('[Talaria] Talaria itself just asked the user a yes/no question and reads the answer. Do not answer it, do not delegate it.', null)
+        }
         const tick = () => {
-          if (!this.countdown) return
-          this.countdown.left = Math.max(0, this.countdown.left - 1)
-          if (this.countdown.left <= 0) { this.countdown = null; if (this.mode === 'confirm') this.mode = 'acting' } else this.later(tick, 1000)
+          if (this.countdown !== c) return
+          if (c.said && !this.letsGo(c) && this.clock() - this.lastWords < HOLD_MS) { this.later(tick, 1000); return }
+          c.left = Math.max(0, c.left - 1)
+          if (c.left > 0) this.later(tick, 1000)
+          else if (!c.ask) { this.countdown = null; if (this.mode === 'confirm') this.mode = 'acting' }  // a question ends with its step
           this.changed()
         }
         this.later(tick, 1000)
@@ -626,8 +799,12 @@ class Session {
         if (done) { this.chooseWaiters.delete(message.ref); const { type, ref, ...rest } = message; done(rest) }
         break
       }
+      case 'tool':
+        if (message.name === 'ask_agent') { this.agentRuns = true; this.changed() }
+        break
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
         const text = String(message.text || '')
+        this.agentRuns = false
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
         if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(text, null)
@@ -641,6 +818,7 @@ class Session {
           this.dropUnstarted(id)
           this.problem = L('failed', String(message.error || 'erreur').replace(/\.$/, ''))  // stays until the next request
         }
+        if (message.ended && this.errands[id]) this.errands[id].unanswered = true
         this.finish(id, kind === 'done' ? String(message.text || L('done')) : this.problem,
           { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
@@ -656,6 +834,7 @@ class Session {
 
   onBrainExit (message) {
     this.brainInfo = null
+    this.agentRuns = false
     if (this.phase !== 'idle') this.fail(message || L('brainError', 'arrêt'))
   }
 
@@ -738,13 +917,18 @@ class Session {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
-      form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,
+      form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
-      ...(this.countdown ? { countdown: { ...this.countdown } } : {})
+      ...(this.countdown ? { countdown: this.shownCountdown() } : {})
     }
+  }
+
+  shownCountdown () {
+    const { text, left, total, ask, control } = this.countdown
+    return { text, left, total, ...(ask ? { ask, control, yes: L('yes'), no: L('no') } : {}) }
   }
 
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */

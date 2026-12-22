@@ -6,14 +6,22 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?}
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
+                  A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
+    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
+                  with `ask`, a question: silence is a no
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
+                  "ended": true on a "done" that needed a yes and did not get it
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
+                  {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
+                  {"type": "yes", "ask"}  (Windows, Linux) the user said yes to the question of that number
+                  {"type": "stop_agent"}  the user stopped everything: the Hermes agent at work in the background too.
+                  Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard"} once, at start
@@ -40,7 +48,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from . import live, live_rtc
+from . import live, live_rtc, safety
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -314,8 +322,7 @@ ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
 
 
 # What a model writes for the four words of the schema; any other word it declares counts as a send.
-_DECLARED = {"delete": ("delet", "remov", "eras", "trash"), "pay": ("pay", "buy", "purchas", "order", "checkout", "transfer"),
-             "publish": ("publish", "post", "share")}
+_DECLARED = {"publish": ("publish", "post", "share")}
 
 
 def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
@@ -326,7 +333,7 @@ def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
     said = next((word for word in (str(raw or "").strip().lower() for raw in (args.get("intent"), beside))
                  if word not in ("", "none")), "none")
     if said not in live.INTENTS:
-        said = next((known for known, stems in _DECLARED.items() if any(stem in said for stem in stems)), "send")
+        said = safety.declared(said) or next((known for known, stems in _DECLARED.items() if any(stem in said for stem in stems)), "send")
     return {**args, "intent": said}
 
 
@@ -345,6 +352,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
                         "A Hermes tool (web_search…) is called on its own, outside act.")
+    if step.get("about") and "about" not in args:
+        args["about"] = step["about"]
     return tool, _declared(args, step.get("intent")), ""
 
 
@@ -640,6 +649,27 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "Your agent could not finish. Ask me again and I will start it over.",
                      "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
                      "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
+    # The question before a payment or a deletion. No sentence here holds a word that counts as a yes (companion/lib/words.js):
+    # the voice says them while the microphone listens.
+    "ask_delete": {"fr": "Je supprime « {name} » ?", "en": "Shall I delete “{name}”?", "es": "¿Borro «{name}»?", "de": "Soll ich „{name}“ löschen?"},
+    "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
+    "ask_pay_any": {"fr": "Je lance le paiement ?", "en": "Shall I make the payment?", "es": "¿Hago el pago?", "de": "Soll ich die Zahlung auslösen?"},
+    "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
+    "ask_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
+                 "de": "Soll ich zum Löschen {name} drücken?"},
+    "ask_hermes": {"fr": "Hermes demande : Talaria peut utiliser la souris et le clavier pour cette séance ?",
+                   "en": "Hermes asks: may Talaria use the mouse and keyboard for this session?",
+                   "es": "Hermes pregunta: ¿puede Talaria usar el ratón y el teclado en esta sesión?",
+                   "de": "Hermes fragt: Darf Talaria in dieser Sitzung Maus und Tastatur benutzen?"},
+    "no_yes": {"fr": "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?",
+               "en": "You didn't answer, so I left it alone. Do you still want it?",
+               "es": "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?",
+               "de": "Du hast nicht geantwortet, also habe ich nichts gemacht. Willst du es noch?"},
+    "moved": {"fr": "L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?",
+              "en": "The screen changed in the meantime, so I did nothing. Shall I try again?",
+              "es": "La pantalla ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
+              "de": "Der Bildschirm hat sich inzwischen geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"},
+    "agent_stopped": {"fr": "J'ai arrêté ton agent.", "en": "I stopped your agent.", "es": "He detenido a tu agente.", "de": "Ich habe deinen Agenten gestoppt."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -870,6 +900,10 @@ class Brain:
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
             results.update(invalid)
+            if (ended := next((r["ended"] for r in results.values() if isinstance(r, dict) and r.get("ended")), "")):
+                self._remember(text, ended)   # no yes: said once, and not one more step of the model
+                send({"type": "done", "id": task_id, "text": ended, "ended": True})
+                return
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
@@ -1292,16 +1326,47 @@ AGENT_TIMEOUT_S = 900
 
 
 def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callable[..., Any]] = None,
-                 hermes: str = "hermes") -> Callable[[str], dict[str, Any]]:
+                 hermes: str = "hermes", grace: float = 10.0) -> Callable[[str], dict[str, Any]]:
     """`ask_agent`: starts `hermes chat -q` (the profile's own agent, its model and settings) in the background and
-    returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it."""
+    returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it.
+    Its `stop()` ends that agent, `grace` seconds later by force."""
     import subprocess  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
 
-    # stdin closed: the brain's own stdin is the app's channel, a child must never read from it.
-    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=AGENT_TIMEOUT_S,
-                                              stdin=subprocess.DEVNULL))
+    from .companion_setup import own_environment  # noqa: PLC0415
 
+    lock = threading.Lock()
     busy: list[str] = []   # the task under way: one at a time, so a word misheard never starts it twice
+    agent: dict[str, Any] = {"child": None, "stopped": False}
+
+    def end(child: Any) -> None:
+        """This child only, never its group: what the agent left running on purpose is the user's."""
+        child.terminate()
+        by_force = threading.Timer(grace, child.kill)
+        by_force.daemon = True
+        by_force.start()
+
+    def run_child(argv: list[str]) -> Any:
+        # stdin closed: the brain's own stdin is the app's channel, a child must never read from it. Files, not pipes:
+        # a program the agent leaves running keeps a pipe open, and its answer would never come.
+        with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
+            with lock:
+                if agent["stopped"]:
+                    raise RuntimeError("stopped")
+                child = agent["child"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                                          env=own_environment())
+            try:
+                child.wait(timeout=AGENT_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                end(child)
+                child.wait()
+                raise
+            out.seek(0)
+            err.seek(0)
+            return SimpleNamespace(returncode=child.returncode, stdout=out.read(), stderr=err.read())
+
+    run = run or run_child
 
     def work(task: str) -> None:
         try:
@@ -1311,24 +1376,39 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:
                 raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "no answer")
-            send({"type": "announce", "text": answer[:1200], "task": task[:300]})
+            message = {"type": "announce", "text": answer[:1200], "task": task[:300]}
         except Exception as exc:
-            send({"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
-                  "detail": live_rtc._scrub(exc)})
-        finally:
+            message = {"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
+                       "detail": live_rtc._scrub(exc)}
+        with lock:
+            if agent["stopped"]:
+                message = {"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_stopped")}
             busy.clear()
+        send(message)
 
     def start(task: str) -> dict[str, Any]:
         task = (task or "").strip()
         if not task:
             return {"ok": False, "error": "task is empty"}
-        if busy:
-            return {"ok": False, "error": "already_running", "running": busy[0][:300],
-                    "note": "The agent is still on this task; its answer will be told. Do not ask it again."}
-        busy.append(task)
+        with lock:
+            if busy:
+                return {"ok": False, "error": "already_running", "running": busy[0][:300],
+                        "note": "The agent is still on this task; its answer will be told. Do not ask it again."}
+            busy.append(task)
+            agent.update(child=None, stopped=False)
         threading.Thread(target=work, args=(task,), daemon=True).start()
         return {"ok": True, "started": True, "note": "The agent works in the background; its answer will be told."}
 
+    def stop() -> None:
+        with lock:
+            if not busy or agent["stopped"]:
+                return
+            agent["stopped"] = True   # before its child exists, that is enough: it is never started
+            child = agent["child"]
+        if child is not None:
+            end(child)
+
+    start.stop = stop  # type: ignore[attr-defined]
     return start
 
 
@@ -1381,9 +1461,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     try:
         effort = str(setting("brain_effort", DEFAULT_EFFORT) or DEFAULT_EFFORT)
         run_tool = None
+        to_agent: Any = agent_runner(send) if dispatch else None
         if dispatch:
-            to_agent = agent_runner(send)
-
             def run_tool(name: str, args: dict[str, Any]) -> Any:
                 return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
@@ -1401,9 +1480,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
             return 1
-        answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
+        if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
+            driver.new_session()
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
     send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(),
@@ -1466,6 +1546,15 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 brain.more[more_id] = f"{brain.more.get(more_id, '')} {str(message.get('text') or '')[:500]}".strip()
                 if more_id == current.get("id"):  # the reply to half a sentence is of no use
                     brain.abort()
+            elif kind == "hold":
+                if driver is not None:
+                    driver.hold()
+            elif kind == "yes":
+                if driver is not None and isinstance(message.get("ask"), int):
+                    driver.yes(message["ask"])
+            elif kind == "stop_agent":
+                if to_agent is not None:
+                    to_agent.stop()
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":
@@ -1476,6 +1565,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         inbox.put(None)
 
     brain.cancelled = cancelled
+    voice: dict[str, Any] = {}     # the voice session the last request came from
     current: dict[str, str] = {}   # the request being thought about, for abort
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
 
@@ -1539,6 +1629,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if task_id in cancelled:
             return None
         calls, results = [call for call, _ in done], [result for _, result in done]
+        if any((r.get("result") or {}).get("ended") for r in results):   # said as it is: nobody looks at the screen
+            return {"results": results}
         if task_id in quick:
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
@@ -1566,6 +1658,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             send({"type": "approvals", "mode": mode})
         if driver is not None:
             driver.approvals = mode
+            if task.get("session") and task["session"] != voice.get("session"):
+                if "session" in voice:
+                    driver.new_session()
+                voice["session"] = task["session"]
             driver.target = ""   # each request starts from the window in front
             if not task.get("image"):
                 task = {**task, **driver.look()}

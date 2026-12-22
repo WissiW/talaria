@@ -119,13 +119,23 @@ def test_a_number_or_a_place_given_with_the_opposite_name_is_not_clicked(wanted,
 
 def test_the_words_that_say_no_are_the_same_on_the_mac():
     import talaria.driver as module
-    assert f'"{module._NOT_RE.pattern}"' in (SWIFT / "Snapper.swift").read_text(encoding="utf-8")
+    for words in (module._NOT_RE, module._UNDO_RE, module._STATE_RE):
+        assert f'"{words.pattern}"' in (SWIFT / "Snapper.swift").read_text(encoding="utf-8")
+
+
+def test_a_number_on_the_opposite_is_refused_at_once():
+    hands = Hands("capture mode=ax 100x100 app=X\n  #1 AXButton 'Ne pas enregistrer' @ (0, 10, 80, 20)\n")
+    d = driver(hands)
+    seen, started = len(hands.calls), d.clock()
+    out = d.run([{"call_id": "c", "name": "click", "args": {"element": 1, "label": "Enregistrer"}}], lambda: False)[0]["result"]
+    assert "is not on the screen" in out["error"] and d.clock() == started and len(hands.calls) == seen
 
 
 def test_an_app_is_never_its_opposite_either():
     apps = {fold(n): n for n in ("Désinstaller Zoom", "Uninstall Zoom", "Zoom", "Microsoft Word", "Google Chrome", "LibreOffice",
                                  "WhatsApp", "Systemeinstellungen")}
     assert best_name(apps, "install Zoom") is None and best_name(apps, "installer Zoom") is None
+    assert best_name({"notes": "Notes"}, "notes pas safari") is None
     for said, name in (("Word", "Microsoft Word"), ("Chrome", "Google Chrome"), ("Office", "LibreOffice"), ("what's app", "WhatsApp"),
                        ("Einstellungen", "Systemeinstellungen"), ("zoom", "Zoom")):
         assert best_name(apps, said) == name

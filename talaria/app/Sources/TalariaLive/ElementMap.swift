@@ -162,9 +162,9 @@ final class ElementMap {
         let names = [Snapper.normalize(wanted)] + (aliases[raw] ?? []).map(Snapper.normalize)
         var best: (Double, ScreenControl)?
         for control in controls {
-            let label = Snapper.normalize(control.label)
+            let labels = Set([Snapper.normalize(control.label), Snapper.plain(control.label)])
             let rawLabel = control.label.trimmingCharacters(in: .whitespaces).lowercased()
-            var score = names.map { Snapper.similarity(label, $0) }.max() ?? 0
+            var score = names.flatMap { name in labels.map { Snapper.similarity($0, name) } }.max() ?? 0
             if !raw.isEmpty, rawLabel == raw { score = 1 }   // symbols the normaliser would drop ("=", "×")
             // A button beats a text with the same name; among equals, the first (top-left) wins.
             if control.role == "AXStaticText" { score -= 0.05 }

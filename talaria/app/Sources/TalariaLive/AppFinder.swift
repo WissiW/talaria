@@ -89,7 +89,7 @@ enum AppFinder {
         for (name, url) in apps {
             let folded = Snapper.normalize(name)
             var score = candidates.map { Snapper.similarity(folded, $0, inside: true) }.max() ?? 0
-            if folded.hasPrefix(wanted) || wanted.hasPrefix(folded), Snapper.negated(folded) == Snapper.negated(wanted) { score = max(score, 0.85) }
+            if folded.hasPrefix(wanted) || wanted.hasPrefix(folded), Snapper.agree(folded, wanted) { score = max(score, 0.85) }
             // Same beginning ("calcul…"): a likely suggestion, not a sure match.
             if score < 0.5, folded.prefix(5) == wanted.prefix(5), wanted.count >= 5 { score = 0.5 }
             if score > 0 { scored.append((score, name, url)) }

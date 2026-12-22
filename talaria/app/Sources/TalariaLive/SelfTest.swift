@@ -1211,6 +1211,28 @@ enum SelfTest {
         ("Plus", ["Moins", "Plus"], "Plus"),
         ("Ne plus afficher", ["Afficher", "Ne plus afficher"], "Ne plus afficher"),
         ("Pas maintenant", ["Maintenant", "Pas maintenant"], "Pas maintenant"),
+        ("Dont save", ["Save", "Cancel"], ""),
+        // The « not » tells how the thing is, not what the button does.
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Brouillons"], "Boîte de réception 12 non lus"),
+        ("Bandeja de entrada", ["Bandeja de entrada 4 no leídos"], "Bandeja de entrada 4 no leídos"),
+        ("Bluetooth", ["Bluetooth, non connecté"], "Bluetooth, non connecté"),
+        ("AirPods de Marie", ["AirPods de Marie Non connecté"], "AirPods de Marie Non connecté"),
+        ("Quitter", ["Quitter et ne pas enregistrer"], ""),
+        ("Salir", ["Salir y no guardar"], ""),
+        ("Annuler", ["Oui, supprimer", "Non, annuler"], "Non, annuler"),
+        ("sin", ["Cosinus", "Sinus", "Tangente"], "Sinus"),
+        // The opposite said with a verb.
+        ("Partager", ["Arrêter de partager"], ""),
+        ("Arrêter de partager", ["Partager"], ""),
+        ("Seguir", ["Dejar de seguir"], ""),
+        ("Teilen", ["Teilen beenden"], ""),
+        ("Record", ["Stop Recording"], ""),
+        ("Send", ["Undo Send"], ""),
+        ("Download", ["Cancel download", "Remove download"], ""),
+        ("Annuler", ["Annuler l'envoi"], "Annuler l'envoi"),
+        ("Arrête", ["Arrêter"], "Arrêter"),
+        ("Stop", ["Stop Video"], "Stop Video"),
+        ("Cancel", ["Yes, cancel"], "Yes, cancel"),
     ]
 
     /// A name given with the number of the first control: which one is taken ("" for none).
@@ -1226,6 +1248,12 @@ enum SelfTest {
         ("Einstellungen", ["Kontoeinstellungen", "Abbrechen"], "Kontoeinstellungen"),
         ("Rechercher", ["(champ)", "Annuler"], "(champ)"),
         ("Envoyer", ["Annuler", "Envoyer"], "Envoyer"),
+        ("Cancel", ["No, cancel!", "Cancel"], "No, cancel!"),
+        ("Non", ["Non, annuler", "Oui, supprimer"], "Non, annuler"),
+        ("Sign up", ["Don't have an account? Sign up", "Log in"], "Don't have an account? Sign up"),
+        ("Zone de texte", ["Ne pas oublier de passer à la pharmacie", "Annuler"], "Ne pas oublier de passer à la pharmacie"),
+        ("Boîte de réception", ["Boîte de réception 12 non lus", "Boîte de réception"], "Boîte de réception 12 non lus"),
+        ("Partager", ["Arrêter de partager", "Annuler"], ""),
     ]
 
     /// A name given with a number or a place, the name of the control that is there, and whether one is the other's
@@ -1242,6 +1270,13 @@ enum SelfTest {
         ("Activer", "Désactiver", true),
         ("Unmute", "Mute", true),
         ("Sperren", "Entsperren", true),
+        ("Afficher", "Ne plus jamais afficher", true),
+        ("Enregistrer", "Ne pas l’enregistrer", true),
+        ("Anzeigen", "Nicht mehr anzeigen", true),
+        ("Anzeigen", "Diese Meldung nicht erneut anzeigen", true),
+        ("Mostrar", "No volver a mostrar", true),
+        ("Record", "Stop Recording", true),
+        ("Teilen", "Teilen beenden", true),
         ("Enregistrer", "Enregistrer", false),
         ("Ne pas enregistrer", "Quitter sans enregistrer", false),
         ("Quitter", "Quitter sans enregistrer", false),
@@ -1250,6 +1285,15 @@ enum SelfTest {
         ("Einstellungen", "Kontoeinstellungen", false),
         ("Ne pas déranger", "", false),
         ("Champ de recherche", "(champ)", false),
+        ("Cancel", "No, cancel!", false),
+        ("Annuler", "Non, annuler", false),
+        ("Abbrechen", "Nein, abbrechen", false),
+        ("Remind me later", "Not now, remind me later", false),
+        ("Dont save", "Don’t Save", false),
+        ("Sign up", "Don't have an account? Sign up", false),
+        ("Créer un compte", "Pas encore de compte ? Créer un compte", false),
+        ("Zone de texte de la note", "Ne pas oublier de passer à la pharmacie", false),
+        ("Bouton rouge", "Stop Recording", false),
     ]
 
     private static func nameTrial() {
@@ -1277,6 +1321,7 @@ enum SelfTest {
             .map { ($0, URL(fileURLWithPath: "/Applications/\($0).app")) }
         for (said, expected) in [("Word", "Microsoft Word"), ("Chrome", "Google Chrome"), ("face time", "FaceTime"), ("what's app", "WhatsApp"),
                                  ("Office", "LibreOffice"), ("Einstellungen", "Systemeinstellungen"), ("notes non plutôt safari", nil),
+                                 ("notes pas safari", nil),
                                  ("install zoom", nil)] as [(String, String?)] {
             let found = AppFinder.find(said, among: apps).0?.name
             check("L'app « \(said) »", found == expected, "→ \(found ?? "aucune")")

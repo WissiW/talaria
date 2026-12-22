@@ -2,6 +2,11 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.17.1 — not published yet
+
+- Opening a session plays a soft sound at once, before the voice is connected, then Talaria says hello. You can talk
+  over it. An errand handed by Hermes stays silent.
+
 ## 0.17.0 — 2026-12-22
 
 - Mac: Talaria leaves you the mouse when it can. A button, a box or a choice of a native app is pressed without moving

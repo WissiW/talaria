@@ -591,7 +591,7 @@ class Session {
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
         const text = String(message.text || '')
         if (!text || this.phase !== 'live') break
-        this.add('action', L('agentDone'))
+        if (!message.failed) this.add('action', L('agentDone'))
         if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(text, null)
         this.changed()
         break

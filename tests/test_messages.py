@@ -230,3 +230,18 @@ def test_no_credential_blames_the_account_only_with_a_connection(monkeypatch, on
                              credentials=lambda order: ([], "GPT-Live could not verify your Nous login: sign in again."))
     assert ("sign in again" in said["error"]) is online and not said["error"].endswith("..")
     assert said["error"].startswith(OFFLINE["en"]) is not online
+
+
+# ── The Hermes agent fails a task handed to it ─────────────────────────────
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_task_the_agent_failed_is_said_plainly(monkeypatch, lang):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    sent, told = [], threading.Event()
+
+    def run(argv):
+        raise FileNotFoundError(2, "No such file or directory", "hermes")
+    brain.agent_runner(lambda m: (sent.append(m), told.set()), run=run)("Prépare le rapport")
+    assert told.wait(5) and sent[0]["failed"]
+    assert "Errno" not in sent[0]["text"] and (lang == "fr" or not sent[0]["text"].startswith("Ton agent"))
+    assert sent[0]["text"] == brain.spoken("agent_failed") and "Errno" in sent[0]["detail"]

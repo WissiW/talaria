@@ -584,6 +584,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "en": "Hermes's computer_use tool is missing: run “hermes computer-use install”, then try again.",
                   "es": "Falta la herramienta computer_use de Hermes: ejecuta «hermes computer-use install» y vuelve a intentarlo.",
                   "de": "Das Werkzeug computer_use von Hermes fehlt: Führe „hermes computer-use install“ aus und versuche es erneut."},
+    "agent_failed": {"fr": "Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.",
+                     "en": "Your agent could not finish. Ask me again and I will start it over.",
+                     "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
+                     "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
     "too_long": {"fr": "Je m'arrête là : la tâche demande trop d'étapes. Tu veux que je continue ?",
                  "en": "I am stopping here: the task takes too many steps. Do you want me to go on?",
                  "es": "Me detengo aquí: la tarea necesita demasiados pasos. ¿Quieres que siga?",
@@ -1185,8 +1189,8 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
                 raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "no answer")
             send({"type": "announce", "text": answer[:1200], "task": task[:300]})
         except Exception as exc:
-            send({"type": "announce", "failed": True, "task": task[:300],
-                  "text": f"Ton agent n'a pas pu finir : {live_rtc._scrub(exc)}"})
+            send({"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
+                  "detail": live_rtc._scrub(exc)})
         finally:
             busy.clear()
 

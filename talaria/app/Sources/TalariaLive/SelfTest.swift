@@ -1707,6 +1707,14 @@ enum SelfTest {
         check("Voix sans quota, cerveau ailleurs : on continue à l'écrit", session.phase == .live, "\(session.phase)")
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
+        // Another model picked on the Hermes page without starting the app again: the quota is no longer the brain's.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting(); session.testProvider("nous"); session.testKept(["provider": "claude-subscription"]) }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true)
+        pause(0.3)
+        check("Un modèle changé en route compte aussi", session.phase == .live, "\(session.phase)")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
         check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).

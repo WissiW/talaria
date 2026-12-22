@@ -119,9 +119,11 @@ final class SessionController {
     func testMicOn() -> Bool { micOn }
     func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
     func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
-        if let provider { talk.lock(); brainInfo?["provider"] = provider; talk.unlock() }
+        if let provider { testProvider(provider) }
         voiceFailed(reason, quota: quota)
     }
+    func testProvider(_ name: String) { talk.lock(); brainInfo?["provider"] = name; talk.unlock() }
+    func testKept(_ answer: [String: Any]) { kept(answer) }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
     func testFieldOpen() -> Bool { pill.testLayout().typing }
     func testGreet() { helloDue = true; greet(); greet() }
@@ -620,7 +622,7 @@ final class SessionController {
                 activity.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
                 return
             }
-            activity.brain = answer.filter { $0.key != "ok" }
+            self.kept(answer)
             Trace.log("CHOIX \(which) \(value)")
             // The running brain takes a new model or effort itself, from the next request on. Only the voice needs
             // a fresh brain: two seconds, for the previous one to be gone before the next one starts.
@@ -630,6 +632,14 @@ final class SessionController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
             }
         }
+    }
+
+    /// A setting was kept: what the page shows of the brain, and what the app knows of it.
+    private func kept(_ answer: [String: Any]) {
+        let about = answer.filter { $0.key != "ok" }
+        Activity.shared.brain = about
+        // The running brain already works with it: what the app knows of it follows.
+        talk.lock(); brainInfo?.merge(about) { $1 }; talk.unlock()
     }
 
     /// Keeps a setting: through the brain already running (Hermes loaded: about 10 ms), else, or if it does not

@@ -82,3 +82,40 @@ def test_the_end_of_a_sentence_joins_the_users_own_block():
     talks.more["t1"] = "et écris bonjour"
     assert blocks(run(talks, context="App au premier plan : Mail")[0][-1])[0] == "Ouvre Notes et écris bonjour"
     assert talks.said == "Ouvre Notes et écris bonjour"
+
+
+# ── The agent of a conversation ──────────────────────────────────────────────
+
+class Host:
+    def __init__(self, **settings):
+        self.settings, self.tools = settings, {}
+        talaria.register(self)
+
+    def get_config(self, key, default=None):
+        return self.settings.get(key, default)
+
+    def register_tool(self, name, schema, handler, **_):
+        self.tools[name] = schema, handler
+
+    def __getattr__(self, name):
+        if name.startswith("register_") and name != "register_rpc":
+            return lambda *a, **k: None
+        raise AttributeError(name)
+
+
+@pytest.mark.parametrize("settings, limit", [({}, 12), ({"batch_max_steps": 5}, 5), ({"batch_max_steps": "beaucoup"}, 12)])
+def test_the_batch_tool_announces_the_limit_it_applies(settings, limit):
+    schema, handler = Host(**settings).tools["talaria_batch"]
+    assert schema["parameters"]["properties"]["steps"]["maxItems"] == limit
+    refused = json.loads(handler({"steps": [{"action": "wait"}] * (limit + 1), "verify": "none"}))
+    assert f"the limit is {limit}" in refused["error"]
+
+
+def test_live_mode_goes_the_way_of_the_skill():
+    text = build_context(guided=False)
+    order = [text.find(tool) for tool in ("connector", "talaria_do", "browser_exec", "computer_use", "talaria_batch")]
+    assert -1 not in order and order == sorted(order) and "whole errand" in text
+    for kept in ("Before anything that sends, pays, buys, publishes or deletes, ask the user to confirm out loud first.", "Never retry a blocked step.",
+                 "Never touch banking, tax or password apps and sites, and never type card numbers, IBANs or passwords."):
+        assert kept in text
+    assert "not talaria_do" in build_context(guided=True), "a whole errand at once shows nobody how it is done"

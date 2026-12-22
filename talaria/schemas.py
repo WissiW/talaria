@@ -19,7 +19,7 @@ TALARIA_BATCH = {
             "steps": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 24,
+                "maxItems": 12,   # the setting batch_max_steps: see batch_schema
                 "items": {"type": "object"},
                 "description": "Ordered computer_use argument objects, e.g. "
                                "[{\"action\":\"click\",\"element\":14},{\"action\":\"type\",\"text\":\"facture\"},"
@@ -44,6 +44,13 @@ TALARIA_BATCH = {
         "required": ["steps"],
     },
 }
+
+
+def batch_schema(max_steps: int) -> dict:
+    """The schema with the limit the tool applies."""
+    parameters = TALARIA_BATCH["parameters"]
+    steps = {**parameters["properties"]["steps"], "maxItems": max_steps}
+    return {**TALARIA_BATCH, "parameters": {**parameters, "properties": {**parameters["properties"], "steps": steps}}}
 
 
 TALARIA_DO = {

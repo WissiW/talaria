@@ -1,0 +1,203 @@
+"""How a reply ends (cut at its limit, refused), what a route cannot do, and a tool's name nearly right: nothing half
+written ever runs, and the model or the user is told. The clients answer as Hermes's own do."""
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+from talaria import brain as b, safety
+from talaria.brain import Brain
+
+LETTER = '{"text": "Cher Camille, je'
+PLAN = {"steps": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "click", "args": {"label": "Nouvelle note"}},
+                  {"tool": "type_text", "args": {"text": "Cher Camille, je t'écris de Lyon."}}], "say": "C'est écrit."}
+
+
+@pytest.fixture(autouse=True)
+def french(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+
+
+def call(name, args, i="c1"):
+    return NS(id=i, function=NS(name=name, arguments=args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+
+
+def whole(*calls, content=None, end="stop", usage=None, **message):
+    """A reply given all at once (Hermes's clients for Claude, ChatGPT and Bedrock, even asked to stream)."""
+    return NS(choices=[NS(message=NS(content=content, tool_calls=list(calls) or None, **message), finish_reason=end)], usage=usage)
+
+
+def pieces(*calls, content=None, end="stop", last=(), usage=None, size=7, **delta):
+    """The same as a provider streams it: `last`, what its closing chunk adds to the arguments of the last call."""
+    def chunk(end=None, **delta):
+        return NS(choices=[NS(delta=NS(**{"content": None, "tool_calls": None, **delta}), finish_reason=end)], usage=None)
+    if content:
+        yield chunk(content=content)
+    for index, made in enumerate(calls):
+        yield chunk(tool_calls=[NS(index=index, id=made.id, function=NS(name=made.function.name, arguments=""))])
+        raw = made.function.arguments
+        for i in range(0, len(raw), size):
+            yield chunk(tool_calls=[NS(index=index, id=None, function=NS(name=None, arguments=raw[i:i + size]))])
+    yield chunk(end, tool_calls=[NS(index=len(calls) - 1, id=None, function=NS(name=None, arguments=more)) for more in last] or None, **delta)
+    if usage:
+        yield NS(choices=[], usage=usage)
+
+
+def client(create, model="m", **kw):
+    return b.hermes_complete(model, resolve=lambda *a, **k: (NS(chat=NS(completions=NS(create=create)), models=NS(list=lambda: [])), model), **kw)
+
+
+def session(*replies, streamed=True, **brain):
+    """A brain on Hermes's client, which gives these replies one after the other."""
+    script, asked = list(replies), []
+
+    def create(**kw):
+        asked.append(kw)
+        return script.pop(0)
+    complete = client(create)
+    mind = Brain(complete, **brain)
+    if not streamed:
+        mind.stream = None
+    mind.asked = asked
+    return mind
+
+
+def run(mind, text="Écris la lettre", i="t1"):
+    """One request to its end, every step a success: what the app was sent."""
+    sent = []
+    mind.run({"id": i, "text": text}, sent.append, lambda _: {"results": [
+        {"call_id": c["call_id"], "result": {"ok": True, "landed": True}} for c in ran(sent)]})
+    return sent
+
+
+def ran(sent):
+    return [c for m in sent for c in m.get("calls") or [m.get("call")] if c]
+
+
+def told(mind, turn=1):
+    """What the model reads on its next turn, from the tools and from Talaria."""
+    return json.dumps(mind.asked[turn]["messages"][2:], ensure_ascii=False)
+
+
+# ── 1. A call cut short never runs ───────────────────────────────────────────
+
+@pytest.mark.parametrize("reply", [
+    lambda: whole(call("type_text", LETTER), end="length"),
+    lambda: whole(call("type_text", "{}"), end="length"),       # Hermes's Claude client drops the unfinished text and closes the JSON
+    lambda: pieces(call("type_text", LETTER), end="length"),
+    lambda: pieces(call("type_text", LETTER), end=None),        # the provider hung up without a word
+    lambda: pieces(call("type_text", ""), end="length"),
+], ids=["whole", "claude", "streamed", "hung up", "no argument yet"])
+def test_a_call_cut_short_never_runs_and_the_model_is_told(reply):
+    mind = session(reply(), whole(content="Je reprends en deux fois."))
+    sent = run(mind)
+    assert not ran(sent) and sent[-1]["text"] == "Je reprends en deux fois."
+    answers = [m for m in mind.asked[1]["messages"] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in answers] == ["c1"]
+    assert json.loads(answers[0]["content"])["ok"] is False and "was not run" in answers[0]["content"]
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+def test_what_was_whole_before_the_cut_still_runs(streamed):
+    mind = session(whole(call("open_app", {"name": "Notes"}), call("type_text", "{}", "c2"), end="length"), whole(content="Je continue."), streamed=streamed)
+    sent = run(mind)
+    assert [c["name"] for c in ran(sent)] == ["open_app"] and "was not run" in told(mind)
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+def test_nothing_goes_on_after_a_call_that_could_not_be_read(streamed):
+    # The text never written, then Return: what was in the field before would have left.
+    calls = call("type_text", LETTER), call("press_keys", {"keys": "return"}, "c2")
+    mind = session((pieces if streamed else whole)(*calls, end="tool_calls"), whole(content="Je recommence."), streamed=streamed)
+    assert not ran(run(mind))
+    answers = {m["tool_call_id"]: m["content"] for m in mind.asked[1]["messages"] if m.get("role") == "tool"}
+    assert set(answers) == {"c1", "c2"} and "Not run" in answers["c2"]
+
+
+def test_a_plan_cut_after_its_first_steps_left_says_what_was_not_done():
+    raw = json.dumps(PLAN, ensure_ascii=False)
+    mind = session(pieces(call("act", raw[:raw.index("je t'écris")]), end="length"), whole(content="La note est vide."))
+    sent = run(mind)
+    assert [c["name"] for c in ran(sent)] == ["open_app", "click"]   # they had left: they stay done
+    assert sent[-1]["text"] == "La note est vide."                    # never « C'est écrit. »
+    after = mind.asked[1]["messages"]
+    made = next(m for m in after if m.get("tool_calls"))["tool_calls"]
+    assert json.loads(made[0]["function"]["arguments"]) == {"steps": PLAN["steps"][:2]}
+    answer, = [m for m in after if m.get("role") == "tool"]
+    steps = json.loads(answer["content"])["steps"]
+    assert [s["result"]["ok"] for s in steps] == [True, True, False] and "nothing after" in steps[-1]["result"]["error"]
+
+
+def test_a_plan_cut_by_a_client_that_closes_its_json_never_starts():
+    cut = {"steps": [*PLAN["steps"][:2], {"tool": "type_text", "args": {}}]}
+    mind = session(whole(call("act", cut), end="length"), whole(content="Je reprends."))
+    assert not ran(run(mind)) and "was not run" in told(mind)
+
+
+def test_a_model_always_cut_hands_back_instead_of_going_round():
+    mind = session(*[whole(call("type_text", "{}"), end="length") for _ in range(9)])
+    sent = run(mind)
+    assert len(mind.asked) == 3 and sent[-1]["type"] == "done" and sent[-1]["text"].startswith("Je bloque ici")
+
+
+# ── 2. Why the answer stopped ────────────────────────────────────────────────
+
+REFUSED = "Je n'ai pas le droit de lire ça"
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+@pytest.mark.parametrize("reply", [
+    lambda: whole(end="content_filter"),                                       # Claude, as Hermes's client says it
+    lambda: whole(call("type_text", {"text": "la moitié"}), content=REFUSED, end="content_filter"),   # with what it had begun
+    lambda: whole(end="stop", refusal=REFUSED),                                # OpenAI's own field, « stop » beside it
+    lambda: whole(end="refusal"),
+], ids=["claude", "begun", "openai", "raw"])
+def test_a_refusal_is_said_once_and_never_asked_again(reply, streamed):
+    mind = session(reply(), streamed=streamed)
+    sent = run(mind)
+    assert len(mind.asked) == 1 and not ran(sent)
+    assert [m["error"] for m in sent if m["type"] == "error"] == [b.spoken("refused")] and sent[-1]["type"] == "error"
+    assert next(m for m in sent if m["type"] == "timing")["stop"] in ("content_filter", "refusal")
+    assert REFUSED not in json.dumps(sent, ensure_ascii=False) and "la moitié" not in json.dumps(sent, ensure_ascii=False)   # a word, never the text
+
+
+@pytest.mark.parametrize("reply", [
+    # Hermes's subscription client closes the JSON of the refused call, for it to parse.
+    lambda: pieces(call("act", '{"steps": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "type_text", "args": {"text": "la moi'),
+                   end="content_filter", last=['"}}]}'], refusal=REFUSED),
+    lambda: pieces(call("open_app", {"name": "Notes"}), call("type_text", '{"text": "la moi', "c2"), end="content_filter", last=['"}'], refusal=REFUSED),
+], ids=["plan", "apart"])
+def test_a_refusal_in_the_middle_of_a_call_never_runs_that_call(reply):
+    mind = session(reply())
+    sent = run(mind)
+    assert [c["name"] for c in ran(sent)] == ["open_app"] and len(mind.asked) == 1
+    assert sent[-1]["type"] == "error" and sent[-1]["error"] == b.spoken("refused")
+
+
+def test_a_refusal_streamed_in_its_own_field_is_one_too():
+    mind = session(pieces(end="stop", refusal=REFUSED))
+    sent = run(mind)
+    assert len(mind.asked) == 1 and sent[-1]["error"] == b.spoken("refused")
+
+
+def test_what_was_refused_does_not_have_the_next_request_refused_too():
+    mind = session(whole(end="content_filter"), whole(content="Il est midi."))
+    run(mind, "La demande refusée")
+    assert run(mind, "Quelle heure est-il ?", "t2")[-1]["text"] == "Il est midi."
+    assert "La demande refusée" not in json.dumps(mind.asked[1]["messages"], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+def test_a_sentence_cut_at_the_limit_is_asked_again_shorter_never_said(streamed):
+    make = pieces if streamed else whole
+    mind = session(make(content="Voici la liste complète des", end="length"), make(content="Tu as trois rendez-vous."), streamed=streamed)
+    sent = run(mind, "Qu'est-ce que j'ai demain ?")
+    assert [m["text"] for m in sent if m["type"] == "done"] == ["Tu as trois rendez-vous."]
+    assert "cut" in told(mind, 1) or "cut" in json.dumps(mind.asked[1]["messages"][-1])
+    assert "Voici la liste" not in json.dumps(sent, ensure_ascii=False)
+    assert [m.get("stop") for m in sent if m["type"] == "timing"] == ["length", None]   # in the trace, only when it was not the ordinary end
+
+
+def test_the_closing_sentence_of_a_plan_cut_at_the_limit_is_not_said():
+    mind = session(whole(call("finish", {"text": "Tu as trois rendez-vous, le premier à"}), end="length"), whole(content="Trois rendez-vous."))
+    assert run(mind)[-1]["text"] == "Trois rendez-vous."

@@ -202,12 +202,22 @@ def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
 CONTROLS_MARK = "[Contrôles de la fenêtre"
 
 
-def _wire(call: Any, index: int = 0) -> dict[str, Any]:
+# How Hermes's clients say why a reply ended, when it is not over in the ordinary way (Claude's own word comes second).
+REFUSED = ("content_filter", "refusal")
+CUT = ("length", "max_tokens")   # MAX_TOKENS is reached, thinking included
+
+
+def _wire(call: Any, index: int = 0, cut: bool = False) -> dict[str, Any]:
+    """``cut``: the reply reached its limit in this call. What is left can read as whole: Hermes's Claude client drops the
+    unfinished text and closes the JSON."""
     raw = call.function.arguments or "{}"
+    why = "Your reply reached its length limit in the middle of this call" if cut else ""
     try:
         args = json.loads(raw, strict=False)  # code sent by the model keeps raw newlines and tabs in its strings
     except ValueError as exc:
-        args = {"_unreadable": f"The arguments were cut or not valid JSON ({exc}): send shorter code, split in two calls.", "_raw": raw[:4000]}
+        why = why or f"The arguments were cut or not valid JSON ({exc})"
+    if why:
+        args = {"_unreadable": f"{why}: it was not run. Send it again, shorter, a long text in several calls.", "_raw": raw[:4000]}
     return {"call_id": call.id or f"call_{index}", "name": call.function.name, "args": args if isinstance(args, dict) else {}}
 
 
@@ -361,14 +371,14 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
 
 def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]]:
     """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
-    call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read) becomes an
-    INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`, no
-    sentence either: the screen comes back."""
-    if wire["name"] != "act":
-        return [{**wire, "args": _declared(wire["args"])} if wire["name"] in screen_tools else wire]
+    call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read, whatever the tool)
+    becomes an INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`,
+    no sentence either: the screen comes back."""
     args = wire["args"]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
+    if wire["name"] != "act":
+        return [{**wire, "args": _declared(wire["args"])} if wire["name"] in screen_tools else wire]
     out = []
     steps = args.get("steps") or []
     for i, step in enumerate(steps if isinstance(steps, list) else []):
@@ -796,6 +806,7 @@ class Brain:
         self.tools = chat_tools() + [ACT, FINISH] + ([t for t in hermes_tools or []] if run_tool else [])
         self.inner = {"finish", INVALID}            # answered here, never sent to the Mac
         self.max_steps = max_steps
+        self.stopped = ""                           # why the last reply ended, in the provider's word
         self.history: list[dict[str, Any]] = []     # finished requests, text only
         self.notes: list[str] = []
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
@@ -905,6 +916,7 @@ class Brain:
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
         acted = False                 # a gesture or a Hermes tool has run for this request
         nudged = False
+        lost = 0                      # replies of which nothing could be run
         asked_again = False  # a question asked in plain words, asked once more through a tool
         choice = "auto"
         for step in range(self.max_steps):
@@ -945,6 +957,10 @@ class Brain:
                 return
             if not wire_calls and self.more.get(task_id):
                 continue
+            if self.stopped in REFUSED:  # the same request again would be refused again, and so would the next ones with its words
+                self._remember("(une demande que le modèle a refusée)", "(refusée)")
+                send({"type": "error", "id": task_id, "error": spoken("refused"), "detail": f"finish_reason: {self.stopped}"})
+                return
             finish = next((c for c in wire_calls if c["name"] == "finish"), None)
             wire_calls = [c for c in wire_calls if c["name"] != "finish"]
             # Steps no tool runs fail here, visibly; the plan stops there and its sentence is not said.
@@ -960,7 +976,9 @@ class Brain:
                     # Nothing said: « C'est fait » would be a guess. Ask once more, then say so honestly.
                     if not nudged:
                         nudged = True
-                        nudge = {"type": "text", "text": "You said nothing. Say in one short sentence what is now done "
+                        nudge = {"type": "text", "text": "Your reply was cut at its length limit, so nothing of it was said or done. "
+                                 "Answer again, much shorter: one call, or one short sentence." if self.stopped in CUT else
+                                 "You said nothing. Say in one short sentence what is now done "
                                  "on the screen for the request, or act on it, or ask one short question." if acted else
                                  "You did nothing and said nothing. Act on the request now, or ask one short question."}
                         if turn and turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
@@ -1015,6 +1033,12 @@ class Brain:
                 return
             if not wire_calls:  # Hermes tools or invalid steps only: nothing for the Mac to do, think on
                 turn.extend(self._replies(planned, dict(invalid), None, {}))
+                lost += bool(invalid) and not local
+                if lost == 3:  # three replies with nothing to run: told each time, the model writes the same again
+                    asked = spoken("stuck")
+                    self._remember(text, asked)
+                    send({"type": "done", "id": task_id, "text": asked})
+                    return
                 continue
             # quick: the app skips its screenshot when every step is plainly ok (typed text found back in its field,
             # a value read): the model will not look at it
@@ -1093,10 +1117,11 @@ class Brain:
         acts: dict[str, list[dict[str, Any]]] = {}
         for c in planned:
             result = _result(results.get(c["call_id"], {"ok": False, "error": "no result"}))
-            if "_origin" in c:
-                acts.setdefault(c["_origin"]["call_id"], []).append({"tool": c["name"], "result": result})
+            origin = c.get("_origin") or c
+            if origin["name"] == "act":
+                acts.setdefault(origin["call_id"], []).append({"tool": c["name"], "result": result})
             else:
-                out.append({"role": "tool", "tool_call_id": c["call_id"], "content": json.dumps(result, ensure_ascii=False)[:2000]})
+                out.append({"role": "tool", "tool_call_id": origin["call_id"], "content": json.dumps(result, ensure_ascii=False)[:2000]})
         for act_id, steps in acts.items():
             reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
             out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
@@ -1110,14 +1135,24 @@ class Brain:
             raise _Withdrawn()
         started = time.monotonic()
         first: list[float] = []
+        self.stopped = ""
 
         def timing(usage: Optional[dict[str, int]] = None) -> None:  # how long the model took (MODÈLE in the trace)
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
-                  "total_ms": int((end - started) * 1000), **(usage or {})})
+                  "total_ms": int((end - started) * 1000), **(usage or {}),
+                  **({"stop": self.stopped} if self.stopped in REFUSED + CUT else {})})
+        calls: list[dict[str, Any]] = []
+
+        def take(item: Any, cut: bool) -> list[dict[str, Any]]:
+            """The calls one call of the reply makes. After one that could not be read, no other gesture: it was planned on that one."""
+            made = _expand(_wire(item, len(calls), cut), self.screen_tools)
+            if all(c["name"] != INVALID for c in calls):
+                return made
+            return [{"call_id": c["call_id"], "name": INVALID, "args": {"error": "Not run: the call before it was not."}, "_origin": c.get("_origin") or c}
+                    if c["name"] in self.screen_tools else c for c in made]
         refused = False
         if self.stream is not None:
-            calls: list[dict[str, Any]] = []
             usage: dict[str, int] = {}
             partial: dict[str, dict[str, Any]] = {}
             said = ""
@@ -1135,7 +1170,11 @@ class Brain:
                         said += item
                     elif kind == "usage":
                         usage = item
+                    elif kind == "stop":
+                        self.stopped = item
                     elif kind == "partial":  # the plan's first steps act while the model writes the rest
+                        if any(c["name"] == INVALID for c in calls):
+                            continue
                         sent = {c["call_id"] for c in calls}
                         steps = _finished_steps(item.function.arguments)
                         # the act as far as it is written: the transcript needs it if the reply stops here
@@ -1152,8 +1191,11 @@ class Brain:
                             send({"type": "action", "id": task_id, "call": self._leaving(_streamed(wire))})
                     else:
                         early = {c["call_id"]: c for c in calls}
-                        for wire in _expand(_wire(item, len(calls)), self.screen_tools):
-                            if wire["call_id"] in early:  # already sent while it was written: now the whole act
+                        for wire in take(item, self.stopped in CUT):
+                            if wire["call_id"] in early and wire["name"] == INVALID:  # cut after its first steps had left: they stay done
+                                wire = {"call_id": f"{item.id}.cut", "name": INVALID, "_origin": early[wire["call_id"]]["_origin"], "args": {
+                                    "error": "The plan was cut here: nothing after the steps above was run. Go on from the screen, without doing them again."}}
+                            elif wire["call_id"] in early:  # already sent while it was written: now the whole act
                                 early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
                                 continue
                             calls.append(wire)
@@ -1162,7 +1204,7 @@ class Brain:
                 timing(usage)
                 if os.environ.get("TALARIA_DEBUG"):
                     print("REPLY", [c["name"] for c in calls], said[:60], file=sys.stderr, flush=True)
-                return calls, said.strip(), True
+                return calls, self._whole(said), True
             except (_Withdrawn, _Amended):
                 raise
             except Exception as exc:
@@ -1178,10 +1220,16 @@ class Brain:
         reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
         if refused:
             self.stream = None  # this provider does not stream tool calls: plain requests from now on
+        self.stopped = getattr(reply, "_talaria_stop", "")
         timing(getattr(reply, "_talaria_usage", None))
-        calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
-                 for c in _expand(_wire(call, i), self.screen_tools)]
-        return calls, (getattr(reply, "content", None) or "").strip(), False
+        made = getattr(reply, "tool_calls", None) or []
+        for i, call in enumerate(made, 1):
+            calls += take(call, self.stopped in CUT and i == len(made))
+        return calls, self._whole(getattr(reply, "content", None) or ""), False
+
+    def _whole(self, said: str) -> str:
+        """What the reply says; nothing when it was cut, for half a sentence would pass for the answer."""
+        return "" if self.stopped in CUT else said.strip()
 
     def _hermes(self, call: dict[str, Any]) -> str:
         """Runs one Hermes tool here; its result goes back to the model as text."""
@@ -1334,7 +1382,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 response = create(made, name, messages=messages, tools=tools,
                                   tool_choice=choice if state["require"] else "auto", max_tokens=MAX_TOKENS, timeout=timeout)
                 message = response.choices[0].message
-                try:  # the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
+                try:  # why it ended, and the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
+                    message._talaria_stop = _stop(response.choices[0])
                     message._talaria_usage = _usage(getattr(response, "usage", None))
                 except Exception:
                     pass
@@ -1408,22 +1457,38 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
 
 def _whole_reply(response: Any):
     """The same items, from a client that answers all at once even when asked to stream (Hermes's own for ChatGPT,
-    Claude, xAI and Bedrock); then ("usage", tokens)."""
-    message = response.choices[0].message
-    if getattr(message, "content", None):
-        yield ("text", message.content)
-    for call in getattr(message, "tool_calls", None) or []:
+    Claude, xAI and Bedrock)."""
+    choice = response.choices[0]
+    stop, calls = _stop(choice), list(getattr(choice.message, "tool_calls", None) or [])
+    if stop in REFUSED:   # what it had begun never runs
+        calls = []
+    elif getattr(choice.message, "content", None):
+        yield ("text", choice.message.content)
+    for call in calls[:-1]:
+        yield ("call", call)
+    yield ("stop", stop)   # before the last call: a cut falls in that one
+    for call in calls[-1:]:
         yield ("call", call)
     yield ("usage", _usage(getattr(response, "usage", None)))
 
 
+def _stop(choice: Any) -> str:
+    """Why a whole reply ended. OpenAI also writes a refusal in a field of its own, « stop » beside it."""
+    message = choice.message
+    if getattr(message, "refusal", None) and not getattr(message, "content", None) and not getattr(message, "tool_calls", None):
+        return REFUSED[0]
+    return str(getattr(choice, "finish_reason", None) or "")
+
+
 def _stream_calls(chunks: Any):
     """OpenAI-style stream chunks → ("text", str) and ("call", call-like) items, each call once complete; an `act`
-    call being written also comes as ("partial", call-like with the arguments so far)."""
+    call being written also comes as ("partial", call-like with the arguments so far). At the end, before
+    the last call, ("stop", why it ended)."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     pending: dict[int, dict[str, str]] = {}
     current: Optional[int] = None
+    stop, refusal, wrote = "", False, False
 
     def done(index: int) -> Any:
         entry = pending.pop(index)
@@ -1434,9 +1499,12 @@ def _stream_calls(chunks: Any):
         choices = getattr(chunk, "choices", None) or []
         if not choices:
             continue
+        stop = str(getattr(choices[0], "finish_reason", None) or stop)
         delta = getattr(choices[0], "delta", None)
-        if delta is None:
+        if delta is None or stop in REFUSED:   # Hermes's subscription client closes the refused call there, for it to parse
             continue
+        refusal = refusal or bool(getattr(delta, "refusal", None))
+        wrote = wrote or bool(getattr(delta, "content", None) or getattr(delta, "tool_calls", None))
         if getattr(delta, "content", None):
             yield ("text", delta.content)
         for part in getattr(delta, "tool_calls", None) or []:
@@ -1455,10 +1523,13 @@ def _stream_calls(chunks: Any):
                     entry["name"] = function.name
                 if getattr(function, "arguments", None):
                     entry["arguments"] += function.arguments
-                    if entry["name"] == "act":  # a plan being written: its finished steps can start now
+                    if entry["name"] == "act" and not stop:  # a plan being written: its finished steps can start now
                         yield ("partial", SimpleNamespace(id=entry["id"] or f"call_{index}", function=SimpleNamespace(
                             name="act", arguments=entry["arguments"])))
-    for index in sorted(pending):
+    if refusal and not wrote:
+        stop = REFUSED[0]
+    yield ("stop", stop)
+    for index in sorted(pending) if stop not in REFUSED else ():
         yield ("call", done(index))
 
 

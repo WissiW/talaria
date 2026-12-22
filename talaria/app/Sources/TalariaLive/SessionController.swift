@@ -81,6 +81,7 @@ final class SessionController {
     // Gemini Live: the numbered controls go with the frames, when nobody is talking and nothing runs.
     private var controlsTold = ""
     private var toolsRunning = false
+    private var agentUntil = Date.distantPast   // the Hermes agent works on what it was handed, until then at most (under talk)
     private var heardAt = Date.distantPast
     private var heardText = ""
     private var saidText = ""
@@ -156,6 +157,15 @@ final class SessionController {
     func testTyping() -> Bool { pill.testTyping() }
     func testTakeKeys() -> Bool { pill.testTakeKeys() }
     func testCloseField() { pill.testLayout().typing = false }
+    func testOpenField() { pill.testLayout().typing = true }
+    /// So long after Talaria's last word or act: is the session taken for a forgotten one?
+    func testForgotten(after seconds: TimeInterval) -> Bool {
+        DispatchQueue.main.sync {
+            defer { Activity.shared.actedAt = Date() }
+            Activity.shared.actedAt = Date(timeIntervalSinceNow: -seconds)
+            return forgotten()
+        }
+    }
     func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
 
@@ -374,6 +384,31 @@ final class SessionController {
         }
         phase = .live
         rest()
+        guard forgottenCheck == nil else { return }
+        forgottenCheck = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
+            guard let self, self.phase != .idle else { timer.invalidate(); self?.forgottenCheck = nil; return }
+            guard self.phase == .live, self.forgotten() else { return }
+            Trace.log("OUBLIÉE : plus rien dit ni fait, la séance se ferme")
+            self.stop(reason: L("Terminé."))
+        }
+    }
+    private var forgottenCheck: Timer?
+
+    /// A session left open ends by itself, as if you had closed it: two minutes in which Talaria has said and done
+    /// nothing. Words heard do not count, or a television would keep it open for ever; but it waits for a pause in them,
+    /// five minutes in all at most, so as never to cut you off. Main thread.
+    private func forgotten() -> Bool {
+        let activity = Activity.shared, now = Date()
+        talk.lock(); let busy = activeTask != nil || toolsRunning || agentUntil > now, outcome = lastOutcome; talk.unlock()
+        // The last request ended on a question, and nothing was said since. One the voice asks by itself (« Autre chose ? »)
+        // is not waited for: the session would never end.
+        let asks = Activity.isQuestion(outcome.text) && outcome.at > max(activity.lastHeard, startedAt)
+        if busy || asks || activity.busy || activity.waits || written || pill.writing {
+            activity.actedAt = now  // the two minutes start once that is over
+            return false
+        }
+        let silence = now.timeIntervalSince(activity.actedAt)
+        return silence >= 120 && (now.timeIntervalSince(activity.lastHeard) >= 5 || silence >= 300)
     }
 
     // MARK: Wiring
@@ -857,6 +892,7 @@ final class SessionController {
         pill.unhost()
         talk.lock()
         activeTask = nil
+        agentUntil = .distantPast
         utterance = ""
         latestFrame = nil
         specWords = [:]; claims = []; claimStarted = [:]; voiceFor = [:]; heldResult = [:]; fastLate = [:]; utteranceOwner = nil
@@ -1622,10 +1658,14 @@ final class SessionController {
             } ?? ""
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
+            if message["name"] as? String == "ask_agent" {  // it may work for 15 minutes (AGENT_TIMEOUT_S in brain.py)
+                talk.lock(); agentUntil = Date().addingTimeInterval(900); talk.unlock()
+            }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
+            talk.lock(); agentUntil = .distantPast; talk.unlock()
             Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \((message["detail"] as? String ?? text).prefix(300)) »")
             guard !text.isEmpty else { return }
             DispatchQueue.main.async {

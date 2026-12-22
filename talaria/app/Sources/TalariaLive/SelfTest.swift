@@ -254,6 +254,14 @@ enum SelfTest {
         check("La demande suivante l'efface", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
         set { $0.problem = "Quota Hermes du jour épuisé."; $0.working("suivante") }  // it came while the next request was being said
         check("Une erreur en retard ne cache pas la demande suivante", DispatchQueue.main.sync { Activity.shared.problem.isEmpty }, "")
+        // A forgotten session is told by Talaria's last word or act: a television in the room is not one.
+        func moves(_ work: @escaping (Activity) -> Void) -> Bool {
+            set { $0.actedAt = .distantPast; work($0) }
+            return DispatchQueue.main.sync { Date().timeIntervalSince(Activity.shared.actedAt) < 5 }
+        }
+        let acts = [moves { $0.says("Voilà.") }, moves { $0.add("action", "J'ouvre Notes") }, moves { $0.begin() }]
+        let hears = moves { $0.heard("et maintenant, la météo") }
+        check("Ce que Talaria dit ou fait compte, pas les mots entendus", acts.allSatisfy { $0 } && !hears, "\(acts), entendu : \(hears)")
         set { $0.worked("suivante", answering: false); $0.begin(); $0.phase = .live }
         set { $0.heard("Ouvre Notes"); $0.says("Notes, c'est ça ?"); $0.working("q"); $0.add("action", "J'ouvre Notes"); $0.worked("q", answering: false) }
         Thread.sleep(forTimeInterval: 2.5 + 4.2)
@@ -1853,6 +1861,62 @@ enum SelfTest {
                   result["done"] as? Bool == true && result["failed"] as? Bool == true && !(result["text"] as? String ?? "").isEmpty, "\(result)")
             pause(0.5)
         }
+
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { Activity.shared.begin(); session.testCloseField() }  // as a real session starts: no error, no field
+        /// Waits for it, up to 8 s.
+        func until(_ ready: () -> Bool) { for _ in 0..<160 where !ready() { pause(0.05) } }
+        func reply(to request: String) -> String {
+            var text = "rien"
+            until {
+                text = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+                return text.contains("Fait : \(request) ")
+            }
+            return text
+        }
+        func answer(_ request: String) -> String { DispatchQueue.main.sync { session.ask(request) }; return reply(to: request) }
+        // 38. Left open and forgotten: it ends by itself, two minutes after Talaria's last word or act; never on somebody.
+        func change(_ work: @escaping (Activity) -> Void) { DispatchQueue.main.sync { work(Activity.shared) } }
+        var kept: [String] = []
+        func keeps(_ what: String, _ seconds: Double = 1_000) { if !session.testForgotten(after: seconds) { kept.append(what) } }
+        DispatchQueue.main.sync { session.testCloseField() }
+        keeps("à l'écrit")
+        DispatchQueue.main.sync { session.testVoiceBack() }
+        pause(0.3)
+        DispatchQueue.main.sync { session.testOpenField() }
+        keeps("champ ouvert")
+        DispatchQueue.main.sync { session.testCloseField() }
+        change { $0.countdown = ("J'envoie", 2, 3) }
+        keeps("compte à rebours")
+        change { $0.countdown = nil; $0.offer("Lequel ?", [Choice(id: 1, title: "Un", detail: "", icon: nil), Choice(id: 2, title: "Deux", detail: "", icon: nil)]) }
+        keeps("choix")
+        change { $0.dropChoices() }
+        DispatchQueue.main.sync { session.ask("Pose-moi une question") }
+        until { DispatchQueue.main.sync { Activity.shared.items.last?.text == "Je l'envoie maintenant ?" } }
+        pause(0.5)
+        keeps("question")
+        change { $0.heard("Non merci") }
+        keeps("on parle encore", 200)
+        let endless = session.testForgotten(after: 301)
+        change { $0.says("D'accord. Autre chose ?") }
+        let polite = session.testForgotten(after: 301)
+        DispatchQueue.main.sync { session.ask("Cherche le long bilan") }
+        pause(0.8)
+        keeps("demande en cours")
+        _ = reply(to: "Cherche le long bilan")
+        _ = answer("Confie le rapport à l'agent")
+        keeps("agent au travail")
+        until { lock.lock(); defer { lock.unlock() }; return spoken.last?.text == "Ton rapport est prêt." }
+        let quiet = (session.testForgotten(after: 119), session.testForgotten(after: 121))
+        check("Une séance où il se passe quelque chose n'est pas oubliée", kept.count == 8, kept.joined(separator: ", "))
+        check("« Autre chose ? », demandé par la voix, ne la garde pas ouverte", polite, "")
+        check("Oubliée après deux minutes, cinq si la télé parle", !quiet.0 && quiet.1 && endless, "119 s : \(quiet.0), 121 s : \(quiet.1), 301 s de télé : \(endless)")
+        change { $0.actedAt = Date(timeIntervalSinceNow: -121) }
+        pause(6)
+        check("Oubliée, elle se ferme seule, sans erreur",
+              session.phase == .idle && DispatchQueue.main.sync { !Activity.shared.failed && Activity.shared.status == L("Terminé.") }, "\(session.phase), \(DispatchQueue.main.sync { Activity.shared.status })")
+        if session.phase != .idle { DispatchQueue.main.sync { session.stop(reason: "Arrêté.") } }
+        pause(0.5)
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

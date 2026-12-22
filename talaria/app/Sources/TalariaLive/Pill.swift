@@ -180,6 +180,9 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { self.layout.takesKeys = takeKeys; self.layout.typing = true }
     }
 
+    /// The field is open: you are writing.
+    var writing: Bool { layout.typing }
+
     /// A request typed in the capsule's field.
     private func submitted(_ text: String) {
         layout.typing = false  // sent: the field closes, the capsule can fold again

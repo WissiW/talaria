@@ -4,6 +4,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "Montre le Mont…": a question with two choices;
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
 - "raté" in the request: the Hermes agent could not finish what it was handed;
+- "Confie le rapport": handed to the Hermes agent, which answers 4 s later;
+- "Pose-moi": the answer is a question;
 - "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - "total" in the request: an app opened, then, once its window is sent back, two readings with an action between them;
@@ -47,6 +49,9 @@ def start(task):
     plans[task_id] = text
     if "raté" in text:
         later(0.2, task_id, {"type": "announce", "failed": True, "task": text, "text": "Ton agent n'a pas pu finir.", "detail": "boom"})
+    if text.startswith("Confie le rapport"):
+        send({"type": "tool", "id": task_id, "name": "ask_agent", "about": "", "chars": 10})
+        later(4, task_id, {"type": "announce", "task": text, "text": "Ton rapport est prêt."})
     if "juin" in text:   # the approvals were turned back on in Hermes meanwhile
         send({"type": "approvals", "mode": "manual"})
     if text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
@@ -79,6 +84,8 @@ def start(task):
         later(0.4, task_id, {"type": "action", "id": task_id, "call": {
             "call_id": "c1", "name": "open_app", "args": {"name": "Numbers", "_baseline": True}}})
         later(0.5, task_id, {"type": "actions_end", "id": task_id})
+    elif text.startswith("Pose-moi"):
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": "Je l'envoie maintenant ?"})
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():

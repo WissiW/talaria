@@ -40,11 +40,13 @@ final class Activity: ObservableObject {
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
     private(set) var startedAt: Date?
+    /// The last thing Talaria said or did: words heard are not one.
+    var actedAt = Date()
     private var sessionID = 0
     /// The exchange the capsule shows; 0 when it has been read and the capsule is small again.
     @Published private(set) var shownTurn = 0
     private var currentTurn = 0
-    private var lastHeard = Date.distantPast
+    private(set) var lastHeard = Date.distantPast
     private var lastSaid = Date.distantPast
     private var silence = 0
     /// The request being worked on (its steps and its answer are its own, whatever is said meanwhile); 0 when none.
@@ -124,6 +126,7 @@ final class Activity: ObservableObject {
         currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
         let now = Date()
         startedAt = now
+        actedAt = now
         sessionID = Int(now.timeIntervalSince1970 * 1000)
     }
 
@@ -256,6 +259,7 @@ final class Activity: ObservableObject {
 
     func says(_ text: String) {
         let now = Date()
+        actedAt = now
         if currentTurn == 0 { newRequest() }
         // The rest of a word cut between two pieces ("Je rem" + "onte un peu.") goes where the word began, even when
         // a step was shown in between.
@@ -317,6 +321,9 @@ final class Activity: ObservableObject {
         return end.hasSuffix("?") || end.hasSuffix("？")
     }
 
+    /// Talaria is speaking, about to send something, or has shown choices.
+    var waits: Bool { speaking || countdown != nil || !choices.isEmpty }
+
     /// First words of a new turn replace the previous turn's.
     func openTurnIfNeeded() {
         guard pendingClear else { return }
@@ -367,6 +374,7 @@ final class Activity: ObservableObject {
     }
 
     func add(_ kind: String, _ text: String, ok: Bool = true) {
+        actedAt = Date()
         counter += 1
         var item = Item(id: counter, kind: kind, text: text)
         item.ok = ok

@@ -204,7 +204,7 @@ def test_cancelled_while_it_types_the_send_is_not_even_announced():
     d = driver(hands, show=shown.append)
     out = d.run([{"call_id": "c", "name": "type_text", "args": {"text": "Bonjour", "submit": True, "intent": "send"}}], lambda: bool(gone))
     assert out[0]["result"]["cancelled"] and hands.calls[-1]["action"] == "type"
-    assert [m["text"] for m in shown if m["type"] == "countdown"] == ["Bonjour"]
+    assert [m["text"] for m in shown if m["type"] == "countdown"] == ["I'm sending in “Inbox”: “Bonjour”"]
 
 
 def test_the_three_refusals_hold():

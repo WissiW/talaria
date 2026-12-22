@@ -20,6 +20,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
 - "puis la corbeille": once done, asks « Je vide aussi la corbeille ? »;
 - "veille": handed to the Hermes agent, which works until it is told to stop; "agent": it hands it over, or is about to;
+- "projet": a plan of three stages, an action for each of the first two;
 - anything else: one action, then "Fait".
 """
 import base64
@@ -152,6 +153,19 @@ def start(task):
         for n, step in enumerate(steps):
             later(0.4 + n / 10, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", **step}})
         later(0.7, task_id, {"type": "actions_end", "id": task_id, "quick": "deux temps" in text})
+    elif "projet" in text:   # three stages: the first two run, 1 s apart, then the results
+        def stages():
+            time.sleep(0.4)
+            send({"type": "plan", "id": task_id, "items": ["Ouvrir A", "Ouvrir B", "Conclure"], "why": "A est le plus récent."})
+            for n in (1, 2):
+                if task_id in cancelled:
+                    return
+                message = act(task_id, "AB"[n - 1], n)
+                message["call"]["part"] = n
+                send(message)
+                time.sleep(1.0)
+            send({"type": "actions_end", "id": task_id})
+        threading.Thread(target=stages, daemon=True).start()
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():

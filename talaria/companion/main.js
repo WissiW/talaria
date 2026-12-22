@@ -9,6 +9,7 @@ const path = require('path')
 const { Session } = require('./lib/session')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
+const { unseen } = require('./lib/unseen')
 const { useLanguage } = require('./lib/words')
 const { described, trace } = require('./lib/trace')
 
@@ -56,7 +57,7 @@ function makeWindows () {
       backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' }
   })
   capsule.setAlwaysOnTop(true, 'screen-saver')
-  capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it)
+  capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it: see `look`)
   capsule.setIgnoreMouseEvents(true, { forward: true })
   capsule.loadFile(path.join(__dirname, 'capsule.html'))
   capsule.webContents.on('did-finish-load', () => {  // called while its page was coming back: it was told nothing yet
@@ -111,6 +112,12 @@ async function snap () {
   return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor, idle: powerMonitor.getSystemIdleTime() }
 }
 
+/** The screen for the brain, without the plan the capsule shows. */
+function look () {
+  const plan = process.platform === 'linux' && session && session.snapshot().plan
+  return plan && plan.length ? unseen(script => capsule.webContents.executeJavaScript(script), snap) : snap()
+}
+
 function setEscape (on) {
   if (on === escapeOn) return
   escapeOn = on
@@ -147,7 +154,8 @@ function start () {
   const ui = {
     changed: () => {
       const state = session.snapshot()
-      fitCapsule((state.choices && state.choices.length) || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
+      const listed = (state.choices && state.choices.length) || (state.plan && state.plan.length && !state.countdown)  // a countdown hides the plan
+      fitCapsule(listed || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
       // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
       const asks = Boolean(state.countdown && state.countdown.ask)
@@ -161,7 +169,7 @@ function start () {
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
     locked: () => process.platform === 'linux' && powerMonitor.getSystemIdleState(60) === 'locked',  // no 'lock-screen' there
     escape: setEscape,
-    snap
+    snap: look
   }
   for (const change of ['display-metrics-changed', 'display-added', 'display-removed']) {
     screen.on(change, () => { if (!quitting) { place(); ui.changed() } })
@@ -304,7 +312,7 @@ async function selftest (folder) {
   check('capsule shows the answer', /^Vu /.test(shown), shown)
   const ink = await overlay.webContents.executeJavaScript('document.querySelectorAll(".mark").length')
   check('overlay drawing', ink > 0, String(ink))
-  const shot = await snap()
+  const shot = await look()
   check('screenshot', Boolean(shot.image), shot.image ? `${shot.width}x${shot.height}` : 'none (no screen access here)')
   // Left on all day: whatever happens to its windows, the session ends and Talaria can be called again.
   const inside = code => Promise.race([capsule.webContents.executeJavaScript(code).catch(() => null), wait(1000)])

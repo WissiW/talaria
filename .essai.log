@@ -1,0 +1,40 @@
+→ Building Talaria Live…
+/private/tmp/claude-502/s/499613456263/scratchpad/wt-P-plan/talaria/app/Sources/TalariaLive/ScreenStreamer.swift:36:31: warning: capture of 'self' with non-Sendable type 'ScreenStreamer' in a '@Sendable' closure [#SendableClosureCaptures]
+  4 | /// The live view of the screen: a frame every `frameInterval` seconds (skipped when nothing changed),
+  5 | /// and a fresh one right after each action. Talaria's own windows (pill, drawings) are left out.
+  6 | final class ScreenStreamer {
+    |             `- note: class 'ScreenStreamer' does not conform to the 'Sendable' protocol
+  7 |     var onFrame: ((Data) -> Void)?
+  8 |     /// Asked before every frame: false hides the screen (a protected app or site is in front).
+    :
+ 34 | 
+ 35 |     func start(interval: Double, maxWidth: Int) async throws {
+ 36 |         defer { queue.async { self.starting = false } }
+    |                               `- warning: capture of 'self' with non-Sendable type 'ScreenStreamer' in a '@Sendable' closure [#SendableClosureCaptures]
+ 37 |         if let seconds = Self.testStart {
+ 38 |             try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+
+/private/tmp/claude-502/s/499613456263/scratchpad/wt-P-plan/talaria/app/Sources/TalariaLive/ScreenStreamer.swift:235:19: warning: immutable value 'filter' was never used; consider replacing with '_' or removing it [#no-usage]
+233 |     private func capture(force: Bool, completion: (() -> Void)?) {
+234 |         if let testPicture { onFrame?(testPicture); completion?(); return }
+235 |         guard let filter, !busy else { completion?(); return }
+    |                   `- warning: immutable value 'filter' was never used; consider replacing with '_' or removing it [#no-usage]
+236 |         if let mayShow, !mayShow() {
+237 |             if !hiddenAnnounced {
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+/private/tmp/claude-502/s/499613456263/scratchpad/wt-P-plan/talaria/app/Sources/TalariaLive/SessionController.swift:2607:68: error: value of tuple type '(String, String, String)' has no member 'text'
+2605 |             let app = Inspector.frontApp()?.localizedName ?? "", sending = safety.sends(name, args, label: target?.label ?? label)
+2606 |             let words = name == "type_text" ? (app: app, text: (args["text"] as? String) ?? "", field: field) : wrote.app == app ? wrote : ("", "", "")
+2607 |             let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
+     |                                                                    `- error: value of tuple type '(String, String, String)' has no member 'text'
+2608 |                                                              app: app, field: words.field, addressed: elements.addressed()) ?? said
+2609 |             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
+
+/private/tmp/claude-502/s/499613456263/scratchpad/wt-P-plan/talaria/app/Sources/TalariaLive/SessionController.swift:2608:85: error: value of tuple type '(String, String, String)' has no member 'field'
+2606 |             let words = name == "type_text" ? (app: app, text: (args["text"] as? String) ?? "", field: field) : wrote.app == app ? wrote : ("", "", "")
+2607 |             let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
+2608 |                                                              app: app, field: words.field, addressed: elements.addressed()) ?? said
+     |                                                                                     `- error: value of tuple type '(String, String, String)' has no member 'field'
+2609 |             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
+2610 |             // (password apps, bank and tax sites, card numbers) hold whatever the mode.

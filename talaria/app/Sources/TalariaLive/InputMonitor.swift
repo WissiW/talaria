@@ -53,6 +53,9 @@ final class InputMonitor {
     /// Seconds since the user last touched the mouse or keyboard.
     var idleSeconds: TimeInterval { Date().timeIntervalSince(lastUserInput) }
 
+    /// Self-test: the user is at the mouse now.
+    func testInput() { lastUserInput = Date() }
+
     /// Whether an action waits for the user to pause: any use of the mouse or keyboard holds one that needs the mouse;
     /// only typing holds one that does not (an app or a page opening would take the rest of their words).
     static func holds(needsMouse: Bool, input: TimeInterval, typing: TimeInterval) -> Bool {

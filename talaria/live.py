@@ -59,6 +59,7 @@ _INTENT = {"type": "STRING", "enum": INTENTS,
            "description": "What the action does: send (a message, an email, a form), delete (a file, a message, a record; "
                           "not text being edited), pay, publish, or none."}
 _ABOUT = {"type": "STRING", "description": "For delete or pay: what it is about, as the user would name it (a file, a mail, an amount)."}
+_TO = {"type": "STRING", "description": "With intent send: who gets it, as the screen names them."}
 _LABEL = {"type": "STRING", "description": "The visible name of the control you act on, e.g. \"Transactions\"."}
 _ELEMENT = {"type": "INTEGER",
             "description": "The control's number in the latest list of controls. The most precise target: the Mac "
@@ -84,16 +85,16 @@ def function_declarations() -> list[dict[str, Any]]:
                "clicks": {"type": "INTEGER", "description": "1 (default) or 2 for a double click."},
                "modifiers": {"type": "STRING", "description": "Keys held during the click, e.g. \"shift\" (extend a "
                              "selection to here), \"cmd\" (add to a selection, or open a link in a new tab), \"alt\"."},
-               "intent": _INTENT, "about": _ABOUT},
+               "intent": _INTENT, "about": _ABOUT, "to": _TO},
               ["label"]),
         _decl("type_text", "Type text. With `element` or `label`, that field is clicked first; without, the text goes "
                            "to the focused field. Set submit to press Return afterwards. Set paste to put it in at once.",
               {"text": {"type": "STRING"}, "element": _ELEMENT, "label": _LABEL, "submit": {"type": "BOOLEAN"},
                "paste": {"type": "BOOLEAN", "description": "Paste the whole text at once instead of typing it: a table "
                          "as tab-separated columns, one row per line, fills a spreadsheet's cells in one go."},
-               "intent": _INTENT, "about": _ABOUT}, ["text"]),
+               "intent": _INTENT, "about": _ABOUT, "to": _TO}, ["text"]),
         _decl("press_keys", "Press a key or a shortcut, e.g. \"return\", \"tab\", \"cmd+s\", \"cmd+shift+4\".",
-              {"keys": {"type": "STRING"}, "intent": _INTENT, "about": _ABOUT}, ["keys"]),
+              {"keys": {"type": "STRING"}, "intent": _INTENT, "about": _ABOUT, "to": _TO}, ["keys"]),
         _decl("scroll", "Scroll a list or a page: over `element`, or at x,y.",
               {"element": _ELEMENT, **_XY, "direction": {"type": "STRING", "enum": ["up", "down", "left", "right"]},
                "amount": {"type": "INTEGER", "description": "Lines to scroll (default 5)."}}, ["direction"]),
@@ -159,8 +160,8 @@ once.
 - If they ask to be shown how, do not click: use point and draw on the controls, step by step, and explain briefly.
 - Prefer fast paths: open_app and open_url instead of hunting through menus; keyboard shortcuts when obvious.
 - Set `intent` to send, delete, pay or publish for any action that sends a message or email, submits a form, \
-deletes, pays or publishes, and `about` with it for delete or pay. The Mac pauses a few seconds so the user can cancel, \
-or asks them for a yes; that is expected.
+deletes, pays or publishes, and `about` with it for delete or pay, `to` for send (who gets it). The Mac pauses a few \
+seconds so the user can cancel, or asks them for a yes; that is expected.
 - If a tool answers with an error, read it and adapt; do not repeat the same action blindly. If it says the user \
 took control, wait until they hand back.
 - If a note says the screen is hidden, a protected app or site is in front: do nothing on it and tell the user.
@@ -177,8 +178,8 @@ something is done before its result says so: the `say` of a plan waits for that 
 - If they ask to be shown how, do not click: use point and draw on the controls, step by step, and explain briefly.
 - Prefer fast paths: open_app and open_url instead of hunting through menus; keyboard shortcuts when obvious.
 - Set `intent` to send, delete, pay or publish for any action that sends a message or email, submits a form, \
-deletes, pays or publishes, and `about` with it for delete or pay. The Mac pauses a few seconds so the user can cancel, \
-or asks them for a yes; that is expected.
+deletes, pays or publishes, and `about` with it for delete or pay, `to` for send (who gets it). The Mac pauses a few \
+seconds so the user can cancel, or asks them for a yes; that is expected.
 - If a tool answers with an error, read it and adapt; do not repeat the same action blindly.
 - If a note says the screen is hidden, a protected app or site is in front: do nothing on it and tell the user.
 - {language}

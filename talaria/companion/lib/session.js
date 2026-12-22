@@ -4,7 +4,9 @@
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
 const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { Plan } = require('./plan')
 
+const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
 const HOLD_MS = 1500         // a countdown waits this long after the user's last words (HOLD in driver.py)
@@ -84,6 +86,7 @@ class Session {
     this.engine = 'gpt-live' // the voice of this session, as chosen on the Talaria page
     this.voiceWaiting = false
     this.calls = {}          // Gemini tool call id → its name: each one gets its answer when the brain is done
+    this.plan = new Plan()   // the stages of the request under way
     this.choices = []        // the brain asked which one: its choices, shown numbered until the user answers
     this.question = ''
     this.problem = ''        // the brain could not do the request: kept in view until the next one
@@ -251,6 +254,7 @@ class Session {
       if (!errand.done) Object.assign(errand, { done: true, failed: true, text: reason || L('stopped') })
     }
     this.countdown = null
+    this.plan.clear()
     this.choices = []
     this.question = ''
     this.ui.escape(false)
@@ -480,7 +484,7 @@ class Session {
       if (isRefusal(c.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }  // the words stay, for the voice to answer them
       else if (c.ask) { this.brain.send({ type: 'hold' }); this.answer(delta, now) }
       else if (!this.letsGo(c)) this.brain.send({ type: 'hold' })  // until they are understood
-      else if (isYes(c.said, c.text)) this.agreed = { at: now, said: '', over: true, kind: '' }
+      else if (isYes(c.said, c.about)) this.agreed = { at: now, said: '', over: true, kind: '' }
     } else if (this.active) {
       if (!this.agreed.over) this.agreed.said += delta
       if (isStop(this.utterance)) this.cancelCurrent({ said: true })
@@ -495,7 +499,7 @@ class Session {
   // ── A payment or a deletion waits for a yes ───────────────────────────────
 
   /** Said during the three seconds before a send, and nothing against it. */
-  letsGo (c) { return isAcknowledgement(c.said) || isYes(c.said, c.text) }
+  letsGo (c) { return isAcknowledgement(c.said) || isYes(c.said, c.about) }
 
   /** The voice reads the question, unless the thing's name holds a yes the microphone could take for the user's. */
   readQuestion (c) {
@@ -655,6 +659,7 @@ class Session {
 
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
   sendTask (id, text, { typed = false, errand = false, said } = {}) {
+    this.plan.clear()
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     const words = said === undefined ? text : said
     const own = this.afterGesture() ? { own: isImperative(words) || isQuestion(words) } : {}  // or the end of that sentence (« ce soir »)
@@ -690,7 +695,7 @@ class Session {
     }
     const c = this.countdown
     if (c && (mine || c.ask)) {
-      const yes = isYes(words, c.text, c.kind)
+      const yes = isYes(words, c.about, c.kind)
       if (yes && mine && c.ask && c.ask === ask) { this.agree(); return true }
       if (yes || this.leaves(words)) return true
       if (isBareRefusal(words)) { this.cancelCurrent(); return true }
@@ -763,6 +768,7 @@ class Session {
   cancelTask (id) {
     this.brain.send({ type: 'cancel', id })
     this.dropUnstarted(id)
+    this.plan.clear()
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
@@ -782,7 +788,11 @@ class Session {
   finish (id, text, { silent = false, said = false, mute = false, choices = [] } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
-    if (choices.length) { this.choices = choices; this.question = clean(text) }
+    if (choices.length) { this.choices = choices; this.question = clean(text); this.plan.clear() }
+    if (this.plan.stages.length) {
+      this.plan.finish()
+      this.later(() => { if (this.plan.request === id && this.active !== id) { this.plan.clear(); this.changed() } }, PLAN_READ_MS)
+    }
     if (mute) this.quietAt = this.clock(); else this.lastSaid = { text, at: this.clock() }
     this.doneAt = this.clock()
     if (this.active === id) this.active = null
@@ -841,6 +851,14 @@ class Session {
         Promise.resolve(this.ui.snap()).then(shot => this.brain.send({ type: 'snap', ...(shot || {}) }),
           () => this.brain.send({ type: 'snap' }))
         break
+      case 'plan': {
+        const items = Array.isArray(message.items) ? message.items.filter(x => typeof x === 'string' && x.trim()) : []
+        if (id !== this.active) break
+        if (!items.length) this.plan.clear()  // the request changed and needs none
+        else if (items.length >= 3) this.plan.update(id, items, String(message.why || ''))
+        this.changed()
+        break
+      }
       case 'action': {
         if (id !== this.active || !message.call) break
         const call = message.call
@@ -854,9 +872,10 @@ class Session {
         break
       }
       case 'stage': {  // an action really starts: they are all told as they are written, before the first one runs
-        const item = id === this.active && message.state === 'start' && this.actionOf(message.call_id)
-        if (!item) break
-        item.started = true
+        if (id !== this.active || message.state !== 'start') break
+        const item = this.actionOf(message.call_id)
+        if (item) item.started = true
+        if (message.part) this.plan.begins(message.part)
         this.changed()
         break
       }
@@ -864,6 +883,7 @@ class Session {
         if (id !== this.active) break
         this.agreed.over = true
         if (this.countdown && this.countdown.ask) { this.countdown = null; this.mode = 'acting'; this.changed() }  // it ended without its yes
+        if (message.part && !message.skipped) { this.plan.ended(message.proved === false ? null : message.ok !== false); this.changed() }
         const item = this.actionOf(message.call_id)
         if (!item) break
         if (message.skipped) this.items.splice(this.items.indexOf(item), 1)  // never run: not a step
@@ -877,6 +897,7 @@ class Session {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
         const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
+        c.about = message.ask ? c.text : c.text.split(/: ?[«“„]/)[0]  // not the message's own words: « Oui, mardi » corrects it
         if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
@@ -1027,6 +1048,7 @@ class Session {
       form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
+      plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: this.shownCountdown() } : {})

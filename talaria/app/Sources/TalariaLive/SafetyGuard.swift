@@ -554,18 +554,39 @@ final class SafetyGuard {
     // MARK: Decisions
 
     private let confirmKeys: Set<String> = [
-        "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
-        "shift+delete",
-        "cmd+shift+delete", "cmd+shift+backspace", "alt+cmd+shift+delete", "alt+cmd+shift+backspace",  // empties the Trash
+        "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "alt+cmd+delete", "shift+delete",
+        "cmd+shift+delete", "alt+cmd+shift+delete",  // empties the Trash
     ]
 
-    private func normalizedCombo(_ keys: String) -> String {
-        // "Control-Enter", "ctrl+return" and "return+ctrl" are all "ctrl+return".
-        let aliases = ["command": "cmd", "meta": "cmd", "super": "cmd", "option": "alt", "opt": "alt",
-                       "control": "ctrl", "enter": "return", "del": "delete", "esc": "escape"]
-        let parts = keys.lowercased().split(whereSeparator: { "+- ".contains($0) }).map { aliases[String($0)] ?? String($0) }
-        let mods: Set<String> = ["cmd", "ctrl", "alt", "shift", "fn"]
-        return (Set(parts.filter(mods.contains)).sorted() + parts.filter { !mods.contains($0) }).joined(separator: "+")
+    private static let sameKeys = ["enter": "return", "\r": "return", "\n": "return", "\r\n": "return", "\u{3}": "return", "backspace": "delete",
+                                   "forwarddelete": "delete", "\u{8}": "delete", "\u{7f}": "delete", "esc": "escape", "\u{1b}": "escape"]
+
+    /// One spelling for a shortcut, read as the Actuator reads it: "⌘+⌫", "Command+bksp" and "cmd+del" are "cmd+delete". And
+    /// "Control-Enter" or "return+ctrl", which it does not press, are "ctrl+return".
+    static func normalizedCombo(_ keys: String) -> String {
+        var held = Set<String>(), rest: [String] = []
+        func read(_ piece: String, whole: Bool) {
+            switch Actuator.modifierFlag(piece) {
+            case CGEventFlags.maskCommand?: held.insert("cmd")
+            case CGEventFlags.maskShift?: held.insert("shift")
+            case CGEventFlags.maskAlternate?: held.insert("alt")
+            case CGEventFlags.maskControl?: held.insert("ctrl")
+            case .some: break   // fn changes nothing of what a key sent does
+            case nil:
+                let name = Actuator.keyName(piece), known = Actuator.named[name] != nil
+                if whole, !known, piece.count > 1 {
+                    piece.split { "- ".contains($0) }.forEach { read(String($0), whole: false) }
+                } else {
+                    let key = known || piece.count > 1 ? name : piece   // "-" is a key
+                    rest.append(sameKeys[key] ?? key)
+                }
+            }
+        }
+        for piece in keys.lowercased().split(separator: "+") {
+            let piece = piece.trimmingCharacters(in: .whitespaces)
+            if !piece.isEmpty { read(piece, whole: true) }
+        }
+        return (held.sorted() + rest).joined(separator: "+")
     }
 
     /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. Same names as safety.py.
@@ -655,7 +676,7 @@ final class SafetyGuard {
             let search = field && Judge.searches(own?.role ?? "", own?.name ?? "")
             if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
-            let combo = normalizedCombo((args["keys"] as? String) ?? "")
+            let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
             let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }

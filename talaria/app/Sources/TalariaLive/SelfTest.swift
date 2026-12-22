@@ -1885,6 +1885,20 @@ enum SelfTest {
         let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": "suivi@dossier-martin.example"], "_at": "x", "label": "À"])
         check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.>", told)
 
+        // Keys: whatever the spelling, one verdict.
+        Inspector.testField = { nil }   // not the field that has the keyboard on this Mac
+        defer { Inspector.testField = nil }
+        let sends = ["cmd+return", "⌘+⏎", "Command+Enter", "meta + return", "win+ret", "windows+↩", "super+Return Key", "⌘+\r", "Command-Return", "fn+cmd+return"]
+        let clears = ["cmd+delete", "⌘+⌫", "command+bksp", "Cmd+Backspace", "win+back", "cmd+del", "⌘+forward_delete", "cmd+\u{8}"]
+        let news = ["ctrl+return", "⌃+⏎", "ctl+enter", "Control-Enter", "return+ctrl"], good = ["shift+delete", "⇧+⌫", "Shift+bksp"], empties = ["cmd+shift+delete", "⇧+⌘+⌫", "Command-Shift-Backspace", "shift+opt+cmd+bksp"]
+        guardian.testChat = true
+        let alone = ["return", "⏎", "ret", "Enter", "\r", "return_key", "fn+return"].filter { shown(guardian.check(tool: "press_keys", args: ["keys": $0], at: nil)) != L("J'envoie le message") }
+        guardian.testChat = false
+        func press(_ keys: String) -> String { shown(guardian.check(tool: "press_keys", args: ["keys": keys], at: nil)) }
+        all("Un raccourci donne le même verdict sous toutes ses écritures", alone + [sends, clears, news, good].flatMap { group in group.filter { press($0).isEmpty || press($0) != press(group[0]) } } + empties.filter { press($0).isEmpty })
+        check("Ce qui fait partir une ligne se reconnaît", ["return", "⏎", "ctrl+m", "ctrl+j", "cmd+Enter", "shift+ret"].allSatisfy(Judge.endsLine) && !["tab", "j", "cmd+j", "ctrl+c"].contains(where: Judge.endsLine), "")
+        check("Un raccourci ordinaire n'attend pas", ["cmd+c", "⌘+v", "page-down", "-", "cmd+-", "arrow_left", "shift+return", "⇧+⏎", "tab"].allSatisfy { press($0).isEmpty }, "")
+
         // A search field.
         guardian.testChat = true
         func waits(_ name: String, _ role: String = "AXTextField") -> Bool { !shown(guardian.check(tool: "type_text", args: ["text": "ok", "submit": true], at: nil, aimed: (role, name))).isEmpty }

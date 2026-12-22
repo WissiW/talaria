@@ -282,7 +282,7 @@ final class Actuator {
         return nil
     }
 
-    private static let named: [String: CGKeyCode] = [
+    static let named: [String: CGKeyCode] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
         "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
         "left": 123, "right": 124, "down": 125, "up": 126,

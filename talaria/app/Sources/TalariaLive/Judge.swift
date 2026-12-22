@@ -93,6 +93,12 @@ enum Judge {
         has(field, "^message\\b|\\b(?:un|a|your|votre|ton|einen?|una?) (?:message|nachricht|mensaje)\\b")
     }
 
+    /// These keys are a Return, whatever is held with it: in a terminal, the line runs.
+    static func endsLine(_ keys: String) -> Bool {
+        let combo = SafetyGuard.normalizedCombo(keys)
+        return combo.split(separator: "+").last == "return" || ["ctrl+j", "ctrl+m"].contains(combo)
+    }
+
     // MARK: What it is
 
     private static func blank(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isWhitespace || (0x1c...0x1f).contains(scalar.value) }

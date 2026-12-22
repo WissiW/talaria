@@ -88,6 +88,47 @@ enum Inspector {
         return nil
     }
 
+    /// The native button, box or choice that `node` is or is part of, when the app itself can press it.
+    /// Not in a web page (its buttons often listen to the mouse alone), nor a menu (its app would wait in it).
+    static func pressable(_ node: AXUIElement) -> AXUIElement? {
+        var found: AXUIElement?
+        var node = node
+        for depth in 0..<40 {
+            let role = string(node, kAXRoleAttribute) ?? ""
+            if role == "AXWebArea" { return nil }
+            if found == nil, depth < 3, ["AXButton", "AXCheckBox", "AXRadioButton"].contains(role) {
+                var actions: CFArray?
+                var enabled: CFTypeRef?
+                guard AXUIElementCopyActionNames(node, &actions) == .success, (actions as? [String])?.contains(kAXPressAction) == true,
+                      AXUIElementCopyAttributeValue(node, kAXEnabledAttribute as CFString, &enabled) != .success || (enabled as? Bool) != false
+                else { return nil }
+                found = node
+            }
+            if found == nil && depth >= 2 { return nil }
+            if role == "AXWindow" || role == "AXApplication" { return found }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let parent,
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }  // not known to be outside a page
+            node = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
+    }
+
+    static func pressable(at point: CGPoint) -> AXUIElement? { element(at: point).flatMap { pressable($0) } }
+
+    enum Press { case done, refused, unsure }
+
+    /// Pressed by its app, the pointer left where it is. Only `refused` is sure to have done nothing: some apps answer
+    /// an error after having pressed, and a real click on top would press twice.
+    static func press(_ control: AXUIElement) -> Press {
+        AXUIElementSetMessagingTimeout(control, 1)
+        switch AXUIElementPerformAction(control, kAXPressAction as CFString) {
+        case .success: return .done
+        case .actionUnsupported, .invalidUIElement, .notImplemented, .apiDisabled, .illegalArgument: return .refused
+        default: return .unsure
+        }
+    }
+
     static func label(at point: CGPoint) -> String {
         guard let element = element(at: point) else { return "" }
         var parts = texts(of: element)

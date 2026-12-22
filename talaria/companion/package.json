@@ -1,7 +1,7 @@
 {
   "name": "talaria-live",
   "productName": "Talaria Live",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Talaria Live for Windows and Linux: the capsule, the shortcut and the voice of the Talaria plugin for Hermes.",
   "main": "main.js",
   "private": true,

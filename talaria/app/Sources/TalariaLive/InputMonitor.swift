@@ -17,6 +17,7 @@ final class InputMonitor {
     private var lastEscape = Date.distantPast
     private var moveStart: (point: CGPoint, at: Date)?
     private(set) var lastUserInput = Date.distantPast
+    private var lastTyped = Date.distantPast
 
     func start() {
         stop()
@@ -47,6 +48,17 @@ final class InputMonitor {
     /// Seconds since the user last touched the mouse or keyboard.
     var idleSeconds: TimeInterval { Date().timeIntervalSince(lastUserInput) }
 
+    /// Whether an action waits for the user to pause: any use of the mouse or keyboard holds one that needs the mouse;
+    /// only typing holds one that does not (an app or a page opening would take the rest of their words).
+    static func holds(needsMouse: Bool, input: TimeInterval, typing: TimeInterval) -> Bool {
+        (needsMouse ? input : typing) < 1.2
+    }
+
+    /// The user is in the way of such an action right now.
+    func holds(needsMouse: Bool) -> Bool {
+        InputMonitor.holds(needsMouse: needsMouse, input: idleSeconds, typing: Date().timeIntervalSince(lastTyped))
+    }
+
     private func handle(_ event: NSEvent) {
         if let tagged = event.cgEvent?.getIntegerValueField(.eventSourceUserData), tagged == talariaEventTag { return }
         if event.type == .keyDown && event.keyCode == 53 {
@@ -61,6 +73,7 @@ final class InputMonitor {
             return
         }
         lastUserInput = Date()
+        if event.type == .keyDown { lastTyped = lastUserInput }
         onUserActivity?()
         if event.type == .mouseMoved {
             let here = NSEvent.mouseLocation

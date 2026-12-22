@@ -2,6 +2,14 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.17.0 — 2026-12-22
+
+- Mac: Talaria leaves you the mouse when it can. A button, a box or a choice of a native app is pressed without moving
+  your pointer; web pages, menus and anything the app refuses still get a real click. Guided mode keeps showing the
+  pointer.
+- Mac: opening an app or a page no longer waits for you to let go of the mouse, nor starts the whole plan again. It
+  waits only while you are typing, so your words do not land in the new window.
+
 ## 0.16.0 — 2026-12-21
 
 - The capsule folds into its sphere when there is nothing left to read, and the sphere stays where it is. The capsule

@@ -1009,7 +1009,67 @@ enum SelfTest {
     /// nothing in the user's apps is changed. With --speak the Mac says the request aloud for the mic.
     /// `--selftest --routing`: which spoken requests run at once with no model, which start before the voice
     /// confirms them, and which wait for it. Nothing is clicked.
+    /// A button pressed by its app, the pointer left alone: a small window of our own, off the screen.
+    private static func pressTrial() {
+        line("")
+        line("Appuyer sans la souris")
+        final class Hand: NSObject { var presses = 0; @objc func press() { presses += 1 } }
+        final class Page: NSView {
+            override func isAccessibilityElement() -> Bool { true }
+            override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXWebArea") }
+        }
+        let hand = Hand()
+        let window: NSWindow = DispatchQueue.main.sync {
+            let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            func button(_ title: String, _ y: CGFloat, enabled: Bool = true) -> NSButton {
+                let button = NSButton(title: title, target: hand, action: #selector(Hand.press))
+                button.frame = NSRect(x: 10, y: y, width: 120, height: 30)
+                button.isEnabled = enabled
+                return button
+            }
+            let page = Page(frame: NSRect(x: 150, y: 0, width: 150, height: 200))
+            page.addSubview(button("Dans la page", 10))
+            let menu = NSPopUpButton(frame: NSRect(x: 10, y: 90, width: 120, height: 30))
+            menu.addItem(withTitle: "Un menu")
+            [button("Bouton", 10), button("Grisé", 50, enabled: false), menu, page].forEach { window.contentView?.addSubview($0) }
+            window.orderFrontRegardless()
+            return window
+        }
+        func find(_ node: AXUIElement, _ wanted: String, _ depth: Int = 0) -> AXUIElement? {
+            for attribute in [kAXTitleAttribute, kAXValueAttribute] {
+                var name: CFTypeRef?
+                if AXUIElementCopyAttributeValue(node, attribute as CFString, &name) == .success, (name as? String) == wanted { return node }
+            }
+            var children: CFTypeRef?
+            guard depth < 6, AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &children) == .success else { return nil }
+            return (children as? [AXUIElement] ?? []).lazy.compactMap { find($0, wanted, depth + 1) }.first
+        }
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        guard let plain = find(app, "Bouton"), let grey = find(app, "Grisé"), let inPage = find(app, "Dans la page"), let menu = find(app, "Un menu") else {
+            line("  – sauté : la fenêtre d'essai n'est pas lisible ici (Accessibilité)")
+            return
+        }
+        let before = CGEvent(source: nil)?.location
+        let pressed = Inspector.pressable(plain).map(Inspector.press) ?? .refused
+        Thread.sleep(forTimeInterval: 0.3)
+        check("Un bouton est pressé, une seule fois", pressed != .refused && hand.presses == 1, "\(hand.presses) appui(s)")
+        check("Le curseur n'a pas bougé", CGEvent(source: nil)?.location == before, "", counts: false)
+        check("Un bouton grisé ne l'est pas", Inspector.pressable(grey) == nil, "")
+        check("Un bouton de page web garde le vrai clic", Inspector.pressable(inPage) == nil, "")
+        check("Un menu garde le vrai clic", Inspector.pressable(menu) == nil, "")
+        DispatchQueue.main.sync { window.close() }
+    }
+
     private static func routing() {
+        line("")
+        line("Attendre l'utilisateur")
+        for (what, needs, input, typing, expected) in [
+            ("un clic attend que la souris s'arrête", true, 0.3, 60.0, true), ("un clic part au calme", true, 2.0, 2.0, false),
+            ("une ouverture n'attend pas la souris", false, 0.3, 60.0, false), ("une ouverture attend la fin de la frappe", false, 0.3, 0.3, true)] {
+            check(what, InputMonitor.holds(needsMouse: needs, input: input, typing: typing) == expected, "")
+        }
+        pressTrial()
         line("")
         line("Aiguillage des demandes (sans modèle)")
         let cases: [(String, FastCommand?, Bool)] = [
@@ -1242,6 +1302,33 @@ enum SelfTest {
         check("Souris seulement déplacée : le plan continue jusqu'au bout",
               done9b == ["click «A»", "click «B»"] && s9b?.contains("actions=ok,ok") == true && s9b?.contains("note=non") == true,
               "\(done9b.joined(separator: ", ")) → « \(s9b ?? "rien") »")
+        pause(4.5)
+
+        // 8c. The user clicks somewhere before an app is opened: opening needs no mouse, and what follows is in that app.
+        before = session.testActions.count
+        session.testHear("Prépare mon voyage")
+        pause(0.9)
+        session.testDelegate("d9c")
+        pause(0.6)
+        session.testTakeover()
+        let s9c = waitFor("d9c", 5)
+        let done9c = Array(session.testActions.dropFirst(before))
+        check("Reprise de la souris avant une ouverture : elle se fait, et la suite aussi",
+              done9c == ["click «A»", "open_app Plans", "click «B»"] && s9c?.contains("actions=ok,ok,ok") == true && s9c?.contains("note=non") == true,
+              "\(done9c.joined(separator: ", ")) → « \(s9c ?? "rien") »")
+        pause(4.5)
+
+        // 8d. « Stop » before the opening: it does not happen.
+        before = session.testActions.count
+        session.testHear("Prépare mon voyage")
+        pause(0.9)
+        session.testDelegate("d9d")
+        pause(0.6)
+        session.testTakeover()
+        session.testHear("Stop")
+        pause(3)
+        let done9d = Array(session.testActions.dropFirst(before))
+        check("« Stop » empêche une ouverture prévue", done9d == ["click «A»"], done9d.joined(separator: ", "))
         pause(4.5)
 
         // 9. Small talk, then an order: the voice's delegation goes to the order, not to the small talk.

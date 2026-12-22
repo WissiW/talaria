@@ -8,7 +8,7 @@
 Say what you need, in any app, and watch it happen.
 
 <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
-<img alt="Version 0.16.0" src="https://img.shields.io/badge/version-0.16.0-3b6fe0">
+<img alt="Version 0.17.0" src="https://img.shields.io/badge/version-0.17.0-3b6fe0">
 <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
 <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
 <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">
@@ -111,7 +111,7 @@ Pick the colour of the sphere and the capsule, or let it follow your theme.
 
 ## Safety and privacy
 
-Talaria drives your real mouse in your real apps, so it is careful by default.
+Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
 - **Your approvals rule.** Sends, payments and deletions ask for your yes, following your Hermes approval setting.
   Starting a Talaria session is your yes to drive the desktop for that session: on Windows and Linux, Talaria answers
@@ -120,8 +120,8 @@ Talaria drives your real mouse in your real apps, so it is careful by default.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
   site, or type a card number or an IBAN.
 - **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
-- **You keep the controls.** Say “stop”, press the shortcut again, or simply move the mouse on a Mac: it steps back
-  and resumes when you are done.
+- **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
+  needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
 - **What leaves your computer:** screenshots go to the model you chose, your voice to the voice service you chose.
   Nothing else, and nothing to us.
 

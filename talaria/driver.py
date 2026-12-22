@@ -52,8 +52,9 @@ _PASTE_RE = re.compile(r"^(?:coller|paste|pegar|einfugen)\b")   # a menu's item,
 # The box that runs any command, however its keys are written: Win+R, Alt+F2. Not cmd+r, which is ctrl+r here.
 _RUN_BOX = "Talaria never opens the box that runs commands: use open_app to open an application."
 _RUN_BOX_RE = re.compile(r"(?i)^\W*(?:(?:[lr]?win(?:dows)?(?:\W?key)?|super|⊞)\W+r|(?:alt|option|opt)\W+f2)\W*$")
-# A search field's name, once folded: its start only, a channel can be called « recherche ».
-_SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche|search|busca|busqueda|such)")
+# A search field's name, once folded: its first word, a channel can be called « recherche », and somebody Suchitra or Buscaglia.
+_SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche[rz]?|search(?:es|ing|(?: ?(?:box|bar|field|input|term)))?|busca(?:r|dor)?|busqueda"
+                              r"|such(?:en?|feld|leiste|box|begriffe?|eingabe|text|wort|maschine|anfrage))(?![a-z])")
 # Where Return looks for something and buys nothing, once folded: « Que recherchez-vous ? », the browser's address bar.
 _LOOKS_FOR_RE = re.compile(r"recherch|\bsearch|\blooking for\b|\bbusc|\bbusqueda|\bsuch|\bbarre d adresse|\baddress bar\b|\bbarra de direcc|\badressleiste")
 _ADDRESS_BAR_RE = re.compile(r"^(?=.*(?:\badress|\baddress\b|\bdirecc))(?=.*(?:recherch|search|\bbusc|\bbusqueda|\bsuch|\bbar(?:re|ra)?\b|leiste))")

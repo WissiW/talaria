@@ -23,6 +23,10 @@ def test_the_words_that_wait_are_the_same_on_the_mac():
     assert mac == set(safety.DEFAULT_CONFIRM_WORDS)
 
 
+def test_the_banks_apps_are_the_same_on_the_mac():
+    assert set(swift("Settings.swift", "var bankApps: [String] = [", "\n    ]")) == set(safety.BANK_APPS)
+
+
 def test_what_only_looks_like_such_a_button_is_the_same_on_the_mac():
     assert "".join(swift("SafetyGuard.swift", "static let harmless =", "\n\n")) == safety.HARMLESS
 

@@ -442,10 +442,12 @@ final class SafetyGuard {
     func protects(_ names: [String]) -> Bool {
         let squeeze = { (text: String) in String(text.filter { $0.isLetter || $0.isNumber }) }
         let blocked = settings.blockedApps.map(fold).filter { !$0.isEmpty }
+        let banks = Set(settings.bankApps.map(Self.squeeze))
         for raw in names {
             let name = fold(raw).replacingOccurrences(of: "\\.(app|exe)$", with: "", options: .regularExpression)
             guard !name.isEmpty else { continue }
             let short = squeeze(name)
+            if banks.contains(short) { return true }   // the whole name: « Wise » is a bank, « Wiser » an app
             for item in blocked {
                 if name == item || name.hasPrefix(item + " ") { return true }
                 let whole = squeeze(item)
@@ -650,7 +652,7 @@ final class SafetyGuard {
             if declared == nil, let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
             // Looking for someone in a chat: Return opens the conversation, it sends nothing.
-            let search = field && Self.has(fold(own?.name ?? ""), "^((champ|zone|barre|campo|barra|cuadro) de )?(recherche|search|busca|busqueda|such)")
+            let search = field && Judge.searches(own?.role ?? "", own?.name ?? "")
             if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = normalizedCombo((args["keys"] as? String) ?? "")

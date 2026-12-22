@@ -425,7 +425,7 @@ def only_addresses(text: str) -> bool:
 
 def risky(command: str) -> list[str]:
     """Each thing that makes a command one to have agreed to, from there to its end; none for npm test, git push, ls…"""
-    command = re.sub(r"\s*\n\s*", "\n", re.sub(r"[^\S\n]+", " ", command)).strip()
+    command = re.sub(r"\s*\n\s*", "\n", re.sub(r"[^\S\n]+", " ", command.replace("\r", "\n"))).strip()   # either ends a line
     if len(command) > LONG_COMMAND:
         return [command]
     spots = {found.start() for found in [_RISKY_RES[-1].search(command)] if found}

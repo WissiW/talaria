@@ -854,6 +854,13 @@ class Brain:
     def _hear(self, notes: list[str]) -> None:
         self.said = "\n".join([self.said, *(words for note in notes for words in _WORDS_RE.findall(note))]).strip()
 
+    def _noted(self) -> list[dict[str, Any]]:
+        """The notes waiting, each in a block of its own; what the user says there is said."""
+        notes = self.notes[-4:]
+        self.notes.clear()
+        self._hear(notes)
+        return [{"type": "text", "text": note} for note in notes]
+
     def _leaving(self, call: dict[str, Any]) -> dict[str, Any]:
         """The call as the hands get it: with its mark (safety.mark), that the model never writes itself."""
         name, args = call["name"], {key: value for key, value in call["args"].items() if key != "_mark"}
@@ -883,12 +890,11 @@ class Brain:
         out = []
         for message in messages:
             content = message.get("content")
-            if isinstance(content, list):
-                texts = [p.get("text", "") for p in content if p.get("type") == "text"
-                         and not p.get("text", "").startswith(CONTROLS_MARK)]
+            if isinstance(content, list):   # block by block: the user's words stay apart from Talaria's notes
+                texts = [p for p in content if p.get("type") == "text" and p.get("text") and not p["text"].startswith(CONTROLS_MARK)]
                 if any(p.get("type") == "image_url" for p in content):
-                    texts.append("[capture d'écran retirée]")
-                message = {**message, "content": " ".join(t for t in texts if t)}
+                    texts.append({"type": "text", "text": "[capture d'écran retirée]"})
+                message = {**message, "content": texts}
             out.append(message)
         return out
 
@@ -909,14 +915,12 @@ class Brain:
         self.offered = bool(self.said) and safety.agent_offered(ended, self.said)
         if self.said and ended.rstrip().endswith("?"):   # the answer to a question goes with what it was about
             self.said = f"{before}\n{self.said}".strip()
-        self._hear(self.notes[-4:])
         self._see(task.get("context"), task.get("background"))
         self._see(task.get("elements"), screen=True)
-        notes = "\n".join(self.notes[-4:])
-        self.notes.clear()
         today = time.strftime("%A %d %B %Y, %H:%M")
-        lead = f"{text}\n\n[Context: {today}. {context} {notes} Answer in the language of the request above.]".strip()
-        first: list[dict[str, Any]] = [{"type": "text", "text": lead}]
+        # The user's words alone in their block: a notice of Talaria's next to them reads as theirs, or as somebody's trick.
+        first: list[dict[str, Any]] = [{"type": "text", "text": text}, {"type": "text", "text": (
+            f"[Context: {today}. {context} Answer in the language of the request above.]")}, *self._noted()]
         if task.get("note"):  # the screen is hidden, or could not be read
             first.append({"type": "text", "text": str(task["note"])[:500]})
         if task.get("elements"):
@@ -940,7 +944,7 @@ class Brain:
                 said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
                 last = turn[-1]
                 if step == 0 or len(turn) == 1:
-                    first[0]["text"] = first[0]["text"].replace(text[: -len(rest) - 1], text, 1)
+                    first[0]["text"] = text
                 elif last.get("role") == "user" and isinstance(last.get("content"), list):
                     # One sentence, the latest: an earlier, shorter version of it in the same message would read as
                     # the request (« ta phrase s'arrête après… ») when the user said it in pieces.
@@ -1110,9 +1114,7 @@ class Brain:
                 follow.append({"type": "text", "text": _on_screen(answer["elements"])})
                 self._see(answer["elements"], screen=True)
             if self.notes:  # words the user said after the request left, or what the Mac reported meanwhile
-                follow.append({"type": "text", "text": "\n".join(self.notes[-4:])})
-                self._hear(self.notes[-4:])
-                self.notes.clear()
+                follow += self._noted()
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})

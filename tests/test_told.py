@@ -59,3 +59,26 @@ def test_the_brain_is_told_what_is_true_of_it_and_keeps_every_limit(system):
 
 def test_a_plan_is_not_said_to_be_the_one_way_to_do_several_things():
     assert "one call per reply" not in brain.ACT["function"]["description"]
+
+
+# ── The user's words apart ───────────────────────────────────────────────────
+
+def test_the_users_words_have_a_block_of_their_own_at_every_turn():
+    talks = mind(call("open_app", name="Notes"), "C'est fait.")
+    talks.notes.append(NOTICE)
+
+    def results(_):
+        talks.notes.extend([SAID, NOTICE])
+        return {"results": [{"call_id": "c1", "result": {"ok": True}}], "image": "AAAA"}
+    first, then = run(talks, results, context="App au premier plan : Mail, fenêtre « Devis »", image="AAAA")
+    assert blocks(first[-1])[0] == "Ouvre Notes" and NOTICE in blocks(first[-1]) and "fenêtre « Devis »" in blocks(first[-1])[1]
+    assert SAID in blocks(then[-1]) and NOTICE in blocks(then[-1])
+    assert blocks(then[1])[0] == "Ouvre Notes", "still apart once the picture is taken out"
+    assert talks.said == "Ouvre Notes\nen bleu"
+
+
+def test_the_end_of_a_sentence_joins_the_users_own_block():
+    talks = mind("Voilà.")
+    talks.more["t1"] = "et écris bonjour"
+    assert blocks(run(talks, context="App au premier plan : Mail")[0][-1])[0] == "Ouvre Notes et écris bonjour"
+    assert talks.said == "Ouvre Notes et écris bonjour"

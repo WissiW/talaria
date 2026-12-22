@@ -36,7 +36,11 @@ final class Activity: ObservableObject {
     @Published var problem = ""
     /// The voice dropped and is coming back: said as long as it lasts, whatever ends meanwhile.
     @Published var dropped = false
-    @Published var countdown: (text: String, left: Int, total: Int)?
+    @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil, asking != nil { asking = nil } } }
+    /// The countdown waits for a yes, and silence is a no: its number, and the control's own name beside the question.
+    @Published var asking: (number: Int, control: String)?
+    /// The Hermes agent works in the background on what it was handed.
+    @Published var agent = false
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
     private(set) var startedAt: Date?
@@ -122,7 +126,7 @@ final class Activity: ObservableObject {
         countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
         items = []
         dropChoices()
-        workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
+        workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0; agent = false
         currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
         let now = Date()
         startedAt = now
@@ -130,7 +134,7 @@ final class Activity: ObservableObject {
     }
 
     func ended() {
-        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false
+        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false; agent = false
         micLevel = 0; voiceLevel = 0
         dropChoices()
         if startedAt != nil { closeTurn() }
@@ -297,6 +301,7 @@ final class Activity: ObservableObject {
         let mine = silence
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.silence == mine, self.startedAt != nil else { return }
+            if self.countdown != nil { self.workAt = Date() }  // a question waits for the user, not the request
             // A request whose end was never told is forgotten; not one that searches the web or waits for a slow model.
             if self.workTurn != 0, Date().timeIntervalSince(self.workAt) > self.patience, !self.underWay(self.workID) { self.workTurn = 0; self.workID = "" }
             if self.workTurn != 0 || self.speaking || !self.action.isEmpty || self.countdown != nil { self.whenQuiet() } else { self.closeTurn() }
@@ -349,7 +354,7 @@ final class Activity: ObservableObject {
     /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the
     /// answer, then your own words while you speak. Nothing while it listens.
     var words: (text: String, yours: Bool, reply: Bool) {
-        if let countdown { return (countdown.text, false, false) }
+        if let countdown { return (countdown.text + (asking.map { $0.control.isEmpty ? "" : " — " + $0.control } ?? ""), false, false) }
         if failed || paused { return (status, false, false) }
         if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
         if phase != .live { return (status, false, false) }
@@ -433,7 +438,12 @@ final class Activity: ObservableObject {
         ]
         if shortcutTaken { out["shortcut"] = NSNull() }
         if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }
-        if let countdown { out["countdown"] = ["text": countdown.text, "left": countdown.left, "total": countdown.total] as [String: Any] }
+        if let countdown {
+            var shown: [String: Any] = ["text": countdown.text, "left": countdown.left, "total": countdown.total]
+            if let asking { shown["ask"] = asking.number; shown["control"] = asking.control }
+            out["countdown"] = shown
+        }
+        if agent { out["agent"] = true }
         return out
     }
 

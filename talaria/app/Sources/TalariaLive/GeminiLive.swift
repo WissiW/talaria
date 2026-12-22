@@ -79,7 +79,11 @@ final class GeminiLive: NSObject {
         send(["toolResponse": ["functionResponses": responses]])
     }
 
+    /// Self-test: what would be sent, with no connection.
+    var testSent: (([String: Any]) -> Void)? { didSet { isReady = testSent != nil } }
+
     private func send(_ object: [String: Any]) {
+        if let testSent { testSent(object); return }
         guard let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else { return }
         sendQueue.async { [weak self] in

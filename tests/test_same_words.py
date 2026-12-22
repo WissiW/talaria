@@ -24,7 +24,7 @@ def test_the_words_that_wait_are_the_same_on_the_mac():
 
 
 def test_what_only_looks_like_such_a_button_is_the_same_on_the_mac():
-    assert "".join(swift("SafetyGuard.swift", "private static let harmless =", "\n\n")) == safety.HARMLESS
+    assert "".join(swift("SafetyGuard.swift", "static let harmless =", "\n\n")) == safety.HARMLESS
 
 
 @pytest.mark.parametrize("label", ["Confirm My Choices", "Confirmer mes choix", "Auswahl bestätigen", "Confirmar mis preferencias",

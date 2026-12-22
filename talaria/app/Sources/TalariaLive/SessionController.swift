@@ -104,7 +104,30 @@ final class SessionController {
     private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
     private var countdownWords = ""                 // said since it began (under talk)
     private var countdownHeld = Date.distantPast    // last words, not a yes, said during it: it waits for them (under talk)
+    private var countdownText = ""                  // what it is about (under talk)
     private var refusedAt = Date.distantPast        // words stopped a send (under talk)
+    /// A payment or a deletion waits for the user's yes.
+    private struct Question {
+        let number: Int
+        let text: String
+        let since = Date()
+        var answer: Bool?                  // none yet; a refusal, or anything else to do, is a no
+        var touched = false                // they clicked, typed or scrolled meanwhile
+        var reads = ""                     // what the voice was given to read
+        var asked = Date()                 // when it was
+        var readAt: Date?                  // when it began to
+        var voiced = ""                    // what it said since
+        var early = Date.distantPast       // last words that came before anyone could have heard it
+        var words = ""                     // the user's, not judged yet
+        var mark = 0
+    }
+    private var question: Question?                 // under talk
+    private var questionCount = 0
+    private var agreedWords: String?                // said since a yes, while its step is not done (under talk)
+    private var agreedAt = Date.distantPast         // the last yes, and its question (under talk)
+    private var agreedNumber = 0
+    private var voiceUntil = Date.distantPast       // the voice was heard until then (under talk)
+    private var agentRuns = false                   // the Hermes agent works on what it was handed (under talk)
     private var reconnecting = false
     /// What the capsule shows is what both voices obey, in this session and in the next ones.
     private var micOn = true {
@@ -409,11 +432,14 @@ final class SessionController {
         live.onAudio = { [weak self] pcm in
             guard let self else { return }
             self.speaking = true
+            self.talk.lock(); self.voiceUntil = max(self.voiceUntil, Date()).addingTimeInterval(Double(pcm.count) / 48_000); self.talk.unlock()
             if !self.testFeed { self.audio.play(pcm) }
         }
         live.onInterrupted = { [weak self] in
-            self?.audio.interruptPlayback()
-            self?.speaking = false
+            guard let self else { return }
+            self.audio.interruptPlayback()
+            self.speaking = false
+            self.talk.lock(); self.voiceUntil = min(self.voiceUntil, Date()); self.talk.unlock()
         }
         live.onUserText = { [weak self] text in
             guard let self else { return }
@@ -425,7 +451,7 @@ final class SessionController {
         live.onModelText = { [weak self] text in
             guard let self else { return }
             self.talk.lock(); self.saidText += text; self.talk.unlock()
-            self.pill.appendTalaria(text)
+            self.voiceSaid(text)
         }
         live.onTurnComplete = { [weak self] in
             guard let self else { return }
@@ -480,9 +506,10 @@ final class SessionController {
         monitor.onDoubleEscape = { [weak self] in self?.stop(reason: L("Arrêté (Échap).")) }
         monitor.onEscape = { [weak self] in
             guard let self else { return }
-            self.cancelAll()
-            self.dropChoices()
-            if self.useGPT { self.cancelTask(say: L("D'accord, j'arrête.")) }
+            // Pressed in an app for the app's own sake, it leaves the agent in the background to its work.
+            let mine = Activity.shared.busy || Activity.shared.countdown != nil || self.pill.hasKeys
+            self.cancelCurrent()
+            if mine { self.stopAgent() }
         }
         monitor.onUserActivity = { [weak self] in
             guard let self, self.phase == .live else { return }
@@ -490,19 +517,33 @@ final class SessionController {
         }
         monitor.onTakeover = { [weak self] changed in self?.takeover(changed: changed) }
 
-        pill.onSubmit = { [weak self] text in
-            guard let self else { return }
-            if self.useGPT { self.typed(text) } else { self.live.sendText(text) }
-        }
+        pill.onSubmit = { [weak self] text, asked in self?.submitted(text, asked) }
+        pill.onYes = { [weak self] number in self?.clickedYes(number) }
         pill.onStop = { [weak self] in self?.pressStop() }
         pill.onToggleMic = { [weak self] in self?.toggleMic() }
-        pill.onCancel = { [weak self] in self?.monitor.onEscape?() }
+        pill.onCancel = { [weak self] in self?.cancelCurrent() }
         pill.onChoose = { [weak self] number in self?.choose(number) }
     }
 
-    /// The capsule's stop button: a running task first, as Esc does; the session once nothing runs, as ⌃Espace does.
+    /// The capsule's stop button: a running task first, as Esc does, and the agent in the background; the session once
+    /// nothing runs, as ⌃Espace does.
     func pressStop() {
-        if Activity.shared.busy { monitor.onEscape?() } else { stop(reason: L("Arrêté.")) }
+        if Activity.shared.busy || Activity.shared.countdown != nil || agentWorks { cancelCurrent(); stopAgent() } else { stop(reason: L("Arrêté.")) }
+    }
+
+    private var agentWorks: Bool { talk.lock(); defer { talk.unlock() }; return agentRuns }
+
+    /// The agent works in the background, or no longer does.
+    private func agent(_ runs: Bool) {
+        talk.lock(); agentRuns = runs; talk.unlock()
+        Activity.main { $0.agent = runs }
+    }
+
+    private func stopAgent() {
+        guard agentWorks else { return }
+        agent(false)
+        Trace.log("AGENT : arrêté à ta demande")
+        brain.send(["type": "stop_agent"])  // its end is announced, and said
     }
 
     func toggleMic() {
@@ -522,18 +563,49 @@ final class SessionController {
     /// A request typed on the Talaria page in Hermes: as if typed in the capsule.
     func ask(_ text: String) {
         pill.typed(text)
-        pill.onSubmit?(text)
+        request(text)  // it never answers a question: only the user's own words do
+    }
+
+    private func request(_ text: String) {
+        if useGPT { typed(text); return }
+        if asking { cancelAll() }
+        live.sendText(text)
+    }
+
+    /// Words typed in the capsule; `asked`: the question on screen when they were begun, the only one they can say yes to.
+    private func submitted(_ text: String, _ asked: Int) {
+        talk.lock(); let open = question?.answer == nil ? question : nil; talk.unlock()
+        if agentWorks, FastPath.stopsAgent(text) {
+            if open != nil || FastPath.parse(text) == .stop { cancelCurrent() }
+            stopAgent()
+            return
+        }
+        if let open {
+            if FastPath.isYes(text, to: open.text) {
+                if asked == open.number { agree(open.number) }
+                return
+            }
+            if FastPath.leavesQuestion(text) { return }
+            if FastPath.isBareRefusal(text) || FastPath.parse(text) == .stop { cancelCurrent(); return }
+            pill.typed(text)
+        }
+        request(text)
     }
 
     /// Cancels what is running or about to run; the session goes on.
-    func cancelCurrent() { monitor.onEscape?() }
+    func cancelCurrent() {
+        cancelAll()
+        dropChoices()
+        if useGPT { cancelTask(say: L("D'accord, j'arrête.")) }
+    }
 
     // MARK: Errands from a Hermes conversation
 
     // The agent of a Hermes conversation hands Talaria an on-screen errand (the plugin's talaria_do tool). The brain
     // does it with the same hands as a spoken request and the capsule shows it; the answer goes back in writing, not
     // aloud. With no session open, a quiet one opens for it (no voice, no microphone) and closes once it is done.
-    private var errands: [String: (done: Bool, text: String, steps: [String], failed: Bool)] = [:]  // under `talk`
+    // `ended`: it needed the user's yes, and did not get it.
+    private var errands: [String: (done: Bool, text: String, steps: [String], failed: Bool, ended: Bool)] = [:]  // under `talk`
     private var errandCount = 0
     private var quiet = false
 
@@ -560,7 +632,7 @@ final class SessionController {
             pill.setMic(on: false)  // nothing listens in a quiet session
         }
         talk.lock()
-        errands[id] = (false, "", [], false)
+        errands[id] = (false, "", [], false, false)
         let previous = activeTask
         activeTask = id
         talk.unlock()
@@ -577,9 +649,11 @@ final class SessionController {
         talk.lock(); defer { talk.unlock() }
         guard let errand = errands[id] else { return ["ok": false, "error": "unknown_errand"] }
         var out: [String: Any] = ["ok": true, "done": errand.done, "steps": errand.steps]
+        if !errand.done, activeTask == id, question != nil { out["asking"] = true }
         if errand.done {
             out["text"] = errand.text
             if errand.failed { out["failed"] = true }
+            if errand.ended { out["ended"] = true }
             errands[id] = nil
         }
         return out
@@ -588,7 +662,16 @@ final class SessionController {
     /// The session is over: its unfinished errands are too, else their conversation would wait three minutes for nothing.
     private func endErrands(_ why: String) {
         talk.lock(); defer { talk.unlock() }
-        for (id, errand) in errands where !errand.done { errands[id] = (true, why, errand.steps, true) }
+        for (id, errand) in errands where !errand.done { errands[id] = (true, why, errand.steps, true, errand.ended) }
+    }
+
+    /// Stopped by the user: its conversation is told, and a quiet session closes.
+    private func dropErrand(_ id: String) {
+        talk.lock()
+        let mine = errands[id].map { !$0.done } ?? false
+        if mine { errands[id]!.done = true; errands[id]!.text = L("Arrêté."); errands[id]!.ended = question != nil }
+        talk.unlock()
+        if mine { closeQuietSoon() }
     }
 
     /// The conversation's Stop button.
@@ -803,7 +886,7 @@ final class SessionController {
             let unconfirmed = self.activeTask.flatMap { self.gates[$0]?.isWaiting } ?? false
             // Only a spoken request goes on with later words: a typed one or one from Hermes never had them.
             let spoken = self.activeTask.map { !$0.hasPrefix("typed-") && !$0.hasPrefix("hermes-") } ?? false
-            let continuesRequest = spoken && now < self.lateUntil
+            let continuesRequest = spoken && now < self.lateUntil && self.question == nil
                 && now.timeIntervalSince(self.lastUserWords) < 2.5 && !stop && !unconfirmed
             if continuesRequest {
                 self.lateWords += delta
@@ -831,7 +914,7 @@ final class SessionController {
             }
             self.pill.appendYou(delta)
         }
-        voice.onVoiceText = { [weak self] delta in self?.pill.appendTalaria(delta) }
+        voice.onVoiceText = { [weak self] delta in self?.voiceSaid(delta) }
         voice.onReconnecting = { [weak self] dropped in
             guard let self, self.phase == .live else { return }
             Trace.log(dropped ? "VOIX : connexion coupée, j'attends qu'elle revienne" : "VOIX : connexion revenue")
@@ -849,6 +932,7 @@ final class SessionController {
             let rate = self.micSamples < 40 ? 0.1 : 0.01
             self.micFloor = mic < self.micFloor ? mic : self.micFloor + (mic - self.micFloor) * rate
             if mic > max(0.015, self.micFloor * 4) { self.micLoudAt = Date() }
+            if out > 0.01 { self.voiceUntil = Date() }
             self.talk.unlock()
         }
         voice.onDelegation = { [weak self] id in self?.delegated(id) }
@@ -866,6 +950,7 @@ final class SessionController {
         brain.onExit = { [weak self] message in
             guard let self else { return }
             self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
+            self.agent(false)
             guard !self.stopRequested, self.phase != .idle else { return }
             self.fail(message)
         }
@@ -942,11 +1027,29 @@ final class SessionController {
             return
         }
         let previous = activeTask
+        if let previous, let open = question, open.answer == nil {
+            // Talaria itself waits for a yes, and judges the words: the voice hands over nothing with them.
+            let words = FastPath.cleaned(utterance)
+            if !open.words.isEmpty || words.isEmpty && Date().timeIntervalSince(opened) < 1.5 {
+                talk.unlock()
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
+                    if !self.stopRequested { self.delegated(id, since: opened) }
+                }
+                return
+            }
+            if FastPath.leavesQuestion(words) || FastPath.isYes(words, to: open.text) {
+                utterance = ""
+                voiceFor[previous] = id
+                claims.removeAll { $0 == previous }
+                talk.unlock()
+                return
+            }
+        }
         if let previous {
             // A task is running. Only new words can replace it: the voice also delegates when the user just reacts
             // ("ouais"), or twice for one request. Its words may trail: give them a moment.
             let words = FastPath.cleaned(utterance)
-            let reaction = !words.isEmpty && FastPath.isAcknowledgement(words)
+            let reaction = !words.isEmpty && (FastPath.isAcknowledgement(words) || agreedAlready(words))
             let settled = Date().timeIntervalSince(opened) > 1.5 || Date().timeIntervalSince(acknowledgedAt) < 3
             if words.isEmpty && !settled {
                 talk.unlock()
@@ -973,6 +1076,15 @@ final class SessionController {
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
                     if !self.stopRequested { self.delegated(id, since: opened) }
                 }
+                return
+            }
+            // « Arrête l'agent »: the one in the background, not the task.
+            if agentRuns, FastPath.stopsAgent(words), FastPath.parse(words) != .stop {
+                utterance = ""
+                acknowledgedAt = Date()
+                voiceFor[previous] = id
+                talk.unlock()
+                stopAgent()
                 return
             }
             // « Du coup », « t'en es où ? », a remark: the task goes on. Only a stop, a correction or a new order
@@ -1024,10 +1136,11 @@ final class SessionController {
             if self.utteranceOwner == id { self.utteranceOwner = nil }
             let outcome = self.lastOutcome
             let reacted = Date().timeIntervalSince(self.acknowledgedAt) < 5
+            let agreed = self.agreedAlready(words)
             self.talk.unlock()
             guard current == id, !self.stopRequested else { return }
             let asked = outcome.text.hasSuffix("?") && Date().timeIntervalSince(outcome.at) < 30
-            if words.isEmpty ? reacted : (FastPath.isAcknowledgement(words) && !asked) {
+            if words.isEmpty ? reacted : (agreed || FastPath.isAcknowledgement(words) && !asked) {
                 self.finish(id, text: L("D'accord."))
                 return
             }
@@ -1037,6 +1150,11 @@ final class SessionController {
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
                 self.finish(id, text: recent ? outcome.text : L("Je n'ai pas bien entendu, tu peux répéter ?"))
+                return
+            }
+            if self.agentWorks, FastPath.stopsAgent(words) {
+                self.stopAgent()
+                self.finish(id, text: L("D'accord."))
                 return
             }
             let (request, picked) = self.answering(words)  // the voice handed over the answer to choices on screen
@@ -1085,7 +1203,7 @@ final class SessionController {
         Activity.main { $0.pick(number) }
         dropChoices(after: 0.35)
         pill.typed(choice.title)
-        pill.onSubmit?("\(number). \(choice.title)")
+        pill.onSubmit?("\(number). \(choice.title)", 0)
     }
 
     private func dropChoices(after seconds: Double = 0) {
@@ -1103,6 +1221,7 @@ final class SessionController {
         talk.unlock()
         if let previous {
             brain.send(["type": "cancel", "id": previous])
+            dropErrand(previous)
             cancelAll()
         }
         if !picked, Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
@@ -1116,8 +1235,15 @@ final class SessionController {
 
     var testSpoken: ((String, String?) -> Void)?
     var dryRun = false
-    var testActions: [String] = []
-    var testActionTimes: [Date] = []
+    // Written on the actions queue, read by the test meanwhile.
+    private var done: (actions: [String], times: [Date], front: Front) = ([], [], Front())
+    var testActions: [String] { talk.lock(); defer { talk.unlock() }; return done.actions }
+    var testActionTimes: [Date] { talk.lock(); defer { talk.unlock() }; return done.times }
+    /// What a question finds on screen, and after the yes.
+    var testFront: Front {
+        get { talk.lock(); defer { talk.unlock() }; return done.front }
+        set { talk.lock(); done.front = newValue; talk.unlock() }
+    }
 
     private func say(_ text: String, delegation: String?) {
         if written || quiet { pill.appendTalaria(text + " ") } else if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
@@ -1146,6 +1272,21 @@ final class SessionController {
     func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
+    /// The voice says this; it was heard until now.
+    func testVoice(_ words: String) { talk.lock(); voiceUntil = Date(); talk.unlock(); voiceSaid(words) }
+    var testAsking: (number: Int, text: String)? { talk.lock(); defer { talk.unlock() }; return question.flatMap { $0.answer == nil ? ($0.number, $0.text) : nil } }
+    func testYes(_ number: Int) { pill.onYes?(number) }
+    func testNo() { pill.onCancel?() }
+    func testEscape() { monitor.onEscape?() }
+    func testType(_ words: String, asked: Int = 0) { pill.testSubmit(words, asked: asked) }
+    /// The Gemini voice, with no connection: what it is sent goes to `sent`.
+    func testGemini(sent: (([String: Any]) -> Void)?) {
+        engine = sent == nil ? "gpt-live" : "gemini"
+        live.testSent = sent
+    }
+    func testGeminiHears(_ words: String) { live.onUserText?(words) }
+    func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
+    func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
@@ -1174,7 +1315,7 @@ final class SessionController {
         talk.lock()
         let quiet = Date().timeIntervalSince(lastUserWords)
         var words = FastPath.cleaned(utterance)
-        guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty,
+        guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty, question?.answer != nil || question == nil,
               force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
             talk.unlock(); return
         }
@@ -1201,11 +1342,21 @@ final class SessionController {
             offered = []; offeredBy = ""
             Activity.main { $0.dropChoices() }
         }
+        // « Arrête l'agent »: the one in the background, not what runs here; « stop »: both.
+        let agentToo = agentRuns && FastPath.stopsAgent(words)
+        if agentToo, FastPath.parse(words) != .stop {
+            utterance = ""
+            acknowledgedAt = Date()
+            talk.unlock()
+            stopAgent()
+            return
+        }
+        defer { if agentToo { stopAgent() } }
         let answer = picked != nil
         let previous = activeTask
         // "Ouais", "top": not a request, and no reason to drop the one running. (Unless Talaria just asked something.)
         let asked = previous == nil && lastOutcome.text.hasSuffix("?") && Date().timeIntervalSince(lastOutcome.at) < 30
-        if FastPath.isAcknowledgement(words), !asked {
+        if FastPath.isAcknowledgement(words) && !asked || agreedAlready(words) {
             utterance = ""
             acknowledgedAt = Date()
             talk.unlock()
@@ -1420,6 +1571,10 @@ final class SessionController {
                 }
                 return
             }
+            if let ended = result["ended"] as? String {  // it needed a yes and did not get it
+                self.finish(id, text: ended)
+                return
+            }
             if ((result["cancelled"] as? Bool) == true && (result["took_over"] as? Bool) != true) || (result["blocked"] as? Bool) == true {
                 self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("Je ne peux pas faire ça ici.")) : L("D'accord, j'annule."))
                 return
@@ -1446,7 +1601,14 @@ final class SessionController {
     /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: what
     /// was still planned is dropped, and the brain replans from the screen once they let go.
     private func takeover(changed: Bool) {
-        guard useGPT, phase == .live else { return }
+        guard phase == .live else { return }
+        // A question waits for words, not for the hand: they may scroll to see what it is about. What was planned after
+        // it was planned on the screen as it was.
+        talk.lock()
+        let open = question != nil
+        if open, changed { question!.touched = true; takeoverAt = Date() }
+        talk.unlock()
+        guard useGPT, !open else { return }
         // A move alone leaves the screen as it was: the plan stands, each action waits for the user to stop
         // (waitForUser). Only a countdown before a send or a deletion is cancelled by it, as before.
         lock.lock(); let counting = countingDown; lock.unlock()
@@ -1570,11 +1732,14 @@ final class SessionController {
         }
         talk.unlock()
         if words.isEmpty || fast { return }
-        if FastPath.parse(words) == .stop {
+        let stop = FastPath.parse(words) == .stop
+        let agentToo = agentWorks && FastPath.stopsAgent(words)
+        if agentToo { stopAgent() }
+        if stop {
             cancelAll()
             cancelTask(say: L("D'accord, j'arrête."))
-            return
         }
+        if stop || agentToo { return }
         // The brain starts over with the whole sentence if it has not acted yet, else corrects its course.
         Trace.log("SUITE \(current) : « \(words) »")
         brain.send(["type": "more", "id": current, "text": words])
@@ -1597,6 +1762,7 @@ final class SessionController {
         talk.unlock()
         guard let current else { return }
         Trace.log("ANNULÉ \(current)")
+        dropErrand(current)
         Activity.main { $0.worked(current, answering: say != nil) }
         brain.send(["type": "cancel", "id": current])
         if let say {
@@ -1619,6 +1785,7 @@ final class SessionController {
         switch kind {
         case "ready":
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
+            agent(false)  // a new brain knows nothing of an agent left at work
             talk.lock()
             brainInfo = message
             let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals"].contains($0.key) }
@@ -1651,10 +1818,12 @@ final class SessionController {
             } ?? ""
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
+            if message["name"] as? String == "ask_agent" { agent(true) }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
+            agent(false)
             Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \((message["detail"] as? String ?? text).prefix(300)) »")
             guard !text.isEmpty else { return }
             DispatchQueue.main.async {
@@ -1681,6 +1850,7 @@ final class SessionController {
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
+            if message["ended"] as? Bool == true { talk.lock(); errands[id]?.ended = true; talk.unlock() }
             finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:
             break
@@ -1845,6 +2015,10 @@ final class SessionController {
             let results = self.turnResults
             let interrupted = self.turnInterrupted
             self.turnInterrupted = false
+            if results.contains(where: { ($0["result"] as? [String: Any])?["ended"] != nil }) {  // said as it is: nobody looks at the screen
+                self.brain.send(["type": "results", "id": id, "results": results])
+                return
+            }
             if interrupted {  // the plan is dropped; replan once the user lets go
                 self.pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
                 let limit = Date().addingTimeInterval(20)
@@ -1908,8 +2082,10 @@ final class SessionController {
         return stops
     }
 
+    /// Gemini withdraws its calls as soon as the user speaks: over a question, what they say decides, not that they spoke.
     private func cancel(ids: [String]) {
-        lock.lock(); cancelledIDs.formUnion(ids); generation += 1; stops += 1; lock.unlock()
+        talk.lock(); let answering = question != nil || agreedWords != nil; talk.unlock()
+        lock.lock(); cancelledIDs.formUnion(ids); if !answering { generation += 1; stops += 1 }; lock.unlock()
     }
 
     private var currentGeneration: Int {
@@ -1924,7 +2100,22 @@ final class SessionController {
 
     private static let acting: Set<String> = ["click", "type_text", "press_keys", "scroll", "drag", "open_app", "open_url"]
 
-    private func runToolCalls(_ calls: [[String: Any]]) {
+    private func runToolCalls(_ calls: [[String: Any]], since arrived: Date = Date(), over asked: Int? = nil) {
+        // Asked for while a question is up, or its step under way: the words that came beside the call say what it is worth.
+        talk.lock()
+        let open = question.map { $0.answer == nil } ?? false, asked = open ? question!.number : asked
+        let answered = open || agreedWords != nil || asked != nil && asked == agreedNumber
+        let judging = open && (!question!.words.isEmpty || Date().timeIntervalSince(arrived) < 1.5)
+        talk.unlock()
+        if judging {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) { if !self.stopRequested { self.runToolCalls(calls, since: arrived, over: asked) } }
+            return
+        }
+        if answered {
+            live.sendToolResponses(calls.map { ["id": $0["id"] ?? "", "name": $0["name"] ?? "", "response": ["ok": false,
+                "error": "Not run: the step before it still waits for the user's yes, or just got it. Do not ask for it again. Say nothing."]] })
+            return
+        }
         let startGeneration = currentGeneration
         talk.lock(); toolsRunning = true; talk.unlock()
         actions.async {
@@ -1951,8 +2142,17 @@ final class SessionController {
                         ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
                     continue
                 }
-                let response = self.run(name, args, generation: startGeneration)
+                var response = self.run(name, args, generation: startGeneration)
                 failed = (response["ok"] as? Bool) != true
+                let ended = response["ended"] as? String
+                if self.wasCancelled(id) {  // withdrawn while the question was up: no answer expected, but the outcome is told
+                    self.live.sendNote("[Talaria] The call you withdrew (\(Activity.describe(name, args))) was "
+                                       + (failed ? "not done. Do not do it unless the user asks again." : "done, after the user's yes. Do not do it again."))
+                    if let ended { self.live.sendText(Self.exactly(ended)) }
+                    acted = acted || !failed
+                    continue
+                }
+                if let ended { response["next"] = "Say exactly this to the user, then stop: \(ended)" }
                 if SessionController.acting.contains(name), !failed || response["skipped"] != nil {
                     acted = true
                     self.turnActed = true
@@ -1994,6 +2194,7 @@ final class SessionController {
         if (args["_baseline"] as? Bool) == true, (result["ok"] as? Bool) == true {
             readBaseline = elements.texts()   // the plan may read a result later: what the app just opened shows before
         }
+        talk.lock(); agreedWords = nil; talk.unlock()  // one yes, one step
         if aims { pill.letThrough(false) }
         if !dryRun {
             let ok = (result["ok"] as? Bool) == true
@@ -2110,10 +2311,17 @@ final class SessionController {
 
         // Everything below acts on the Mac.
         if dryRun, name != "read" {  // self-test: what would run, nothing done
-            if (args["label"] as? String) == "Envoyer", !countdown("Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
-            testActionTimes.append(Date())
-            testActions.append(name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
-                               + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? ""))
+            let shown = args["label"] as? String ?? "", intent = Consent.declared(args["intent"] as? String ?? ""), under = [(kind: "bouton", name: shown)]
+            let needs = Consent.needs(under, waits: !intent.isEmpty || safety.confirmWord(in: shown) != nil, intent: intent)
+            if !needs.isEmpty, approvals != "off" {
+                let before = testFront, target = before.controls.first { $0.label == shown }
+                let (text, control) = Consent.question(needs, under: under, about: args["about"] as? String ?? "")
+                if let no = consent(text, control: control, needsMouse: false, same: { Consent.same(target, before: before, now: self.testFront, touched: $0).yes }) { return no }
+            }
+            if shown == "Envoyer", !countdown("Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
+            let what = name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
+                + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? "")
+            talk.lock(); done.times.append(Date()); done.actions.append(what); talk.unlock()
             if (args["label"] as? String)?.lowercased() == "introuvable" {
                 return ["ok": false, "error": "No control named «introuvable» appeared."]
             }
@@ -2189,14 +2397,34 @@ final class SessionController {
             }
         }
 
-        let button = plain && (target != nil || snapped != nil) ? point.flatMap { Inspector.pressable(at: $0) }.flatMap { Inspector.inFront($0) ? $0 : nil } : nil
+        func pressable() -> AXUIElement? {
+            plain && (target != nil || snapped != nil) ? point.flatMap { Inspector.pressable(at: $0) }.flatMap { Inspector.inFront($0) ? $0 : nil } : nil
+        }
+        var button = pressable()
         /// The mouse is needed after all: once it is free, aim and check again.
         func withMouse() -> [String: Any] { perform(name, args.merging(["_mouse": true]) { $1 }, generation: started) }
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
         var sends = false
         let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
-        switch safety.check(tool: name, args: args, at: point, aimed: aimed) {
+        // For a question to the user: what is in front when it is asked, and whether that is still there after the yes.
+        var before: Front?
+        func front() -> Front {
+            var front = elements.front()
+            front.under = point.map { Inspector.names(at: $0).names } ?? []
+            return front
+        }
+        var known: ScreenControl?  // the target, its name whole
+        var agreed = false, touchedMeanwhile = false
+        func same(_ touched: Bool) -> Bool {
+            touchedMeanwhile = touched
+            guard let before, safety.frontIsProtected() == nil else { return false }
+            let (yes, control) = Consent.same(known, before: before, now: front(), touched: touched)
+            if yes, let control { target = control; point = control.center }
+            return yes
+        }
+
+        switch safety.check(tool: name, args: args, at: point, aimed: aimed, target: target, front: { before = before ?? front(); return before! }) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
@@ -2214,6 +2442,20 @@ final class SessionController {
             } else if name != "type_text", let wait = unsent() {
                 return wait  // another field took the keyboard during those seconds
             }
+        case .ask(let text, let control):
+            sends = true
+            if name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
+            if approvals == "off" {
+                Trace.log("SANS ACCORD (validations Hermes coupées) : \(text)")
+                break
+            }
+            known = target.flatMap { aimed in
+                before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
+            }
+            if let no = consent(text, control: control, needsMouse: !plain, same: same) { return no }
+            agreed = true
+            button = pressable()
+            if name == "click" { pill.letThrough(true) }
         case .allow:
             break
         }
@@ -2232,7 +2474,11 @@ final class SessionController {
             // A box, a switch or a choice: its state is read before and after, so "done" rests on what changed.
             let before = right || count != 1 || !held.isEmpty ? nil : Inspector.toggle(at: point)
             let press = button.map { Inspector.press($0) } ?? .refused
-            if button != nil, press == .refused { return withMouse() }  // it may have gone: never a blind click where it was
+            if button != nil, press == .refused {  // it may have gone: never a blind click where it was
+                guard agreed else { return withMouse() }
+                if let gone = waitForUser(needsMouse: true) ?? late() { return gone }  // the yes was for this step: not asked again
+                if !same(touchedMeanwhile) { return Self.moved() }
+            }
             if press != .refused {
                 Trace.log("SANS SOURIS : « \(target?.label ?? snapped?.label ?? "?") »" + (press == .unsure ? " (sans réponse sûre)" : ""))
             } else if !actuator.click(at: point, right: right, count: count, flags: held,
@@ -2279,8 +2525,8 @@ final class SessionController {
             // A field given by number or name: click into it first.
             if let field = point {
                 overlay.click(field, after: actuator.glide(to: field))
-                guard actuator.click(at: field, proceed: { !self.stopRequested }) else {
-                    return ["ok": false, "error": "Stopped by the user."]
+                guard actuator.click(at: field, proceed: { agreed ? late() == nil : !self.stopRequested }) else {
+                    return late() ?? ["ok": false, "error": "Stopped by the user."]
                 }
                 usleep(120_000)
                 if let app, let now = Inspector.frontApp(), now.processIdentifier != app.processIdentifier,
@@ -2299,6 +2545,7 @@ final class SessionController {
             let seen = landed(text, before: prior, within: text.contains(where: \.isNewline) ? 0.6 : 0)
             if text.contains(where: { !$0.isWhitespace }) { typed = (text, prior, seen) }
             if (args["submit"] as? Bool) == true {
+                if agreed, let gone = late() { return gone }
                 if sends, let wait = unsent() { return wait }
                 _ = actuator.press("return")
                 typed = nil  // validated in its field: nothing left to send
@@ -2404,26 +2651,213 @@ final class SessionController {
         return nil
     }
 
-    /// Words said while something is about to be sent or deleted. A refusal stops it at once, before the voice makes
-    /// anything of it; any others but a yes hold it, they may correct what leaves.
+    /// Words said while something is about to leave, waits for a yes, or just got it. A refusal stops it at once, before the
+    /// voice makes anything of it. Over a send, any others but a yes hold it: they may correct what leaves.
     private func saidOverCountdown(_ delta: String) {
         lock.lock(); let counting = countingDown; lock.unlock()
-        guard counting else { return }
         talk.lock()
+        let open = question.map { $0.answer == nil } ?? false
+        guard counting || open || agreedWords != nil else { talk.unlock(); return }
+        let now = Date()
         countdownWords += delta
-        let words = countdownWords
+        if !counting, !open { agreedWords! += delta }
+        let words = counting || open ? countdownWords : agreedWords!
         let refused = FastPath.isRefusal(words)
-        if refused { refusedAt = Date() } else if !FastPath.isAcknowledgement(words) { countdownHeld = Date() }
+        if refused {
+            refusedAt = now
+            question?.answer = false
+        } else if open {
+            countdownHeld = now
+            heard(delta, at: now)
+        } else if counting, FastPath.isYes(words, to: countdownText) {  // it goes on, and those words are no request
+            countdownHeld = .distantPast
+            utterance = ""; lateWords = ""
+            acknowledgedAt = now; agreedAt = now
+        } else if !FastPath.isAcknowledgement(words) {
+            countdownHeld = now
+        }
         talk.unlock()
         guard refused else { return }
-        Trace.log("REFUSÉ pendant le décompte : « \(words) »")
+        Trace.log("REFUSÉ : « \(words) »")
         cancelAll()
         cancelTask(say: nil)
     }
 
-    /// A pause before sending or deleting. Esc or a refusal cancels; returns true when the action may run.
+    // MARK: A payment or a deletion waits for a yes
+
+    private var asking: Bool { talk.lock(); defer { talk.unlock() }; return question.map { $0.answer == nil } ?? false }
+
+    /// Self-test: seconds a question waits.
+    var testAskSeconds = 60
+
+    private static func moved() -> [String: Any] {
+        ["ok": false, "ended": L("L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?"),
+         "error": "Not done: the screen changed before the user's yes. Do not retry it."]
+    }
+
+    /// What Gemini has to say word for word, on Talaria's behalf.
+    private static func exactly(_ text: String) -> String { "(Talaria, not the user) Say exactly this, nothing else: \(text)" }
+
+    /// Asks for one step, then makes sure that what the user said yes to is still there (`same`, told whether they touched
+    /// anything meanwhile). Nil when the step may be done, else why it is not.
+    private func consent(_ text: String, control: String, needsMouse: Bool, same: (Bool) -> Bool) -> [String: Any]? {
+        let stops = currentStops
+        func stopped() -> Bool { currentStops != stops || stopRequested }
+        let cancelled: [String: Any] = ["ok": false, "cancelled": true, "error": "The user cancelled this action. Do not retry it unless they ask."]
+        let (yes, touched) = put(text, control: control, stopped: stopped)
+        if stopped() {
+            pill.note(L("Annulé"), seconds: 2)
+            return cancelled
+        }
+        guard yes else {
+            Trace.log("SANS RÉPONSE : « \(text) »")
+            return ["ok": false, "ended": L("Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
+                    "error": "Not done: it needed the user's yes. Do not retry it."]
+        }
+        Trace.log("ACCORD : « \(text) »")
+        if !dryRun {
+            pill.releaseKeys()
+            // The hand that said it leaves the mouse or the keys first.
+            let limit = Date().addingTimeInterval(15)
+            while monitor.holds(needsMouse: needsMouse), Date() < limit, !stopped() { usleep(100_000) }
+        }
+        let limit = Date().addingTimeInterval(1.5)  // a window may need a moment to be itself again
+        repeat {
+            usleep(100_000)
+            if stopped() { return cancelled }
+            if same(touched) { return nil }
+            usleep(200_000)
+        } while Date() < limit
+        Trace.log("CHANGÉ depuis la question : rien n'est fait")
+        return Self.moved()
+    }
+
+    /// The question in the capsule, with its two buttons, and read aloud. A minute without an answer is a no.
+    private func put(_ text: String, control: String, stopped: () -> Bool) -> (yes: Bool, touched: Bool) {
+        talk.lock()
+        questionCount += 1
+        let number = questionCount
+        question = Question(number: number, text: text)
+        countdownWords = ""; countdownHeld = .distantPast
+        talk.unlock()
+        defer {
+            talk.lock(); question = nil; talk.unlock()
+            pill.countdown(nil)
+        }
+        Trace.log("QUESTION : « \(text) »" + (control.isEmpty ? "" : " (\(control))"))
+        var tenths = 0
+        pill.countdown(text, left: testAskSeconds, total: testAskSeconds, asking: (number, control))
+        read(number)
+        while tenths < testAskSeconds * 10 {
+            usleep(100_000)
+            talk.lock()
+            let answer = question?.answer, touched = question?.touched ?? false, held = Date().timeIntervalSince(countdownHeld) < 1.5
+            talk.unlock()
+            if stopped() { break }
+            if answer == true { return (true, touched) }
+            if held || answer == false { continue }  // turned down: its stop is on its way
+            tenths += 1
+            if tenths % 10 == 0 { pill.countdown(text, left: testAskSeconds - tenths / 10, total: testAskSeconds, asking: (number, control)) }
+        }
+        return (false, false)
+    }
+
+    /// The voice reads the question; a neutral one when its own words, or the thing's name, could pass for the user's yes.
+    private func read(_ number: Int) {
+        guard !quiet, !written else { return }
+        talk.lock()
+        guard var open = question, open.number == number else { talk.unlock(); return }
+        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : open.text
+        open.asked = Date(); open.readAt = nil; open.voiced = ""
+        question = open
+        talk.unlock()
+        let note = "[Talaria] Talaria itself just asked the user a yes/no question and reads the answer. Do not answer it, do not delegate it."
+        if useGPT {
+            say(open.reads, delegation: nil)
+            voice.note(note, delegation: nil)
+        } else {
+            live.sendNote(note)
+            live.sendText(Self.exactly(open.reads))
+        }
+    }
+
+    /// What the voice says, its own words told apart from the user's.
+    private func voiceSaid(_ delta: String) {
+        talk.lock()
+        if var open = question {
+            open.voiced += delta
+            // It may still be on its last sentence: the reading begins with a word of the question.
+            let reads = Set(Snapper.normalize(open.reads).split(separator: " "))
+            if open.readAt == nil, Snapper.normalize(open.voiced).split(separator: " ").contains(where: { $0.count > 3 && reads.contains($0) }) { open.readAt = Date() }
+            question = open
+        }
+        talk.unlock()
+        pill.appendTalaria(delta)
+    }
+
+    /// Words said while a question is up (under talk). Those from before it could be heard answer nothing.
+    private func heard(_ delta: String, at now: Date) {
+        let opens = question!.readAt?.addingTimeInterval(1) ?? question!.asked.addingTimeInterval(quiet || written ? 1 : 4)
+        if now < opens || now.timeIntervalSince(question!.early) < 1 { question!.early = now; return }
+        question!.words += delta
+        question!.mark += 1
+        let number = question!.number, mark = question!.mark
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) { self.judge(number, mark) }
+    }
+
+    /// What those words, now settled, say to the question.
+    private func judge(_ number: Int, _ mark: Int) {
+        talk.lock()
+        guard phase == .live, let open = question, open.number == number, open.mark == mark, open.answer == nil else { talk.unlock(); return }
+        let words = open.words
+        question!.words = ""
+        let known = Set(Snapper.normalize(open.reads + " " + open.voiced).split(separator: " "))
+        let own = Date() < voiceUntil.addingTimeInterval(1.5) && Snapper.normalize(words).split(separator: " ").allSatisfy(known.contains)
+        let yes = !own && FastPath.isYes(words, to: open.text)
+        if own || yes || FastPath.leavesQuestion(words) {  // the voice's own words, a yes, or neither a yes nor anything to do
+            utterance = ""
+            acknowledgedAt = Date()
+            talk.unlock()
+            if yes {
+                if FastPath.holdsYes(open.voiced) { read(number) } else { agree(number) }  // the voice said one itself: whose was it?
+            } else if !own, useGPT, !FastPath.isFiller(words) {
+                brain.send(["type": "note", "text": "[L'utilisateur a dit pendant la tâche : « \(words.trimmingCharacters(in: .whitespaces)) »]"])
+            }
+            return
+        }
+        question!.answer = false
+        endpointTicket += 1
+        let ticket = endpointTicket
+        talk.unlock()
+        Trace.log("AUTRE CHOSE pendant la question : « \(words) »")
+        cancelAll()
+        guard useGPT else { return }  // Gemini heard them itself
+        cancelTask(say: nil)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket) }
+    }
+
+    /// The button: not in the half second after it appeared, meant for what was there before.
+    private func clickedYes(_ number: Int) {
+        talk.lock(); let early = question.map { Date().timeIntervalSince($0.since) < 0.5 } ?? true; talk.unlock()
+        if !early { agree(number) }
+    }
+
+    private func agree(_ number: Int) {
+        talk.lock(); defer { talk.unlock() }
+        guard question?.number == number, question?.answer == nil else { return }
+        question!.answer = true
+        agreedNumber = number
+        agreedWords = ""
+        utterance = ""
+        acknowledgedAt = Date(); agreedAt = Date()
+    }
+
+    /// « Oui… vas-y »: the second half of a yes already taken, no request of its own (under talk).
+    private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words) }
+
+    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run.
     private func countdown(_ what: String, generation started: Int) -> Bool {
-        talk.lock(); countdownWords = ""; countdownHeld = .distantPast; talk.unlock()
+        talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); countingDown = true; lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())

@@ -114,8 +114,9 @@ test('the Mac refuses on the very same words', () => {
   const js = fs.readFileSync(path.join(__dirname, '../lib/words.js'), 'utf8')
   const list = (text, start) => [...text.slice(text.indexOf(start), text.indexOf(']', text.indexOf(start))).matchAll(/["']([a-z ]+)["']/g)].map(m => m[1]).sort()
   for (const [here, there] of [['const REFUSALS', 'let refusals'], ['const NOT_REFUSALS', 'let notRefusals'], ['const AROUND_REFUSAL', 'let aroundRefusal'],
-    ['const STOPS ', 'let stopWords'], ['const STOP_FILLER ', 'let stopFiller']]) {
-    assert.ok(list(js, here).length > 5, here)
+    ['const STOPS ', 'let stopWords'], ['const STOP_FILLER ', 'let stopFiller'], ['const UNDO ', 'let undo'], ['const AGENT ', 'let agentWords'],
+    ['const YES ', 'let yeses'], ['const BESIDE_YES ', 'let besideYes']]) {
+    assert.ok(list(js, here).length >= 5, here)
     assert.deepEqual(list(swift, there), list(js, here), there)
   }
 })

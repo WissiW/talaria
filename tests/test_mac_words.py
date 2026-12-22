@@ -37,3 +37,21 @@ def test_every_sentence_of_the_mac_app_is_in_the_four_languages():
 
 def test_a_translation_keeps_the_blanks_of_its_sentence():
     assert [french for french, others in rows().items() if any(o.count("%@") != french.count("%@") or not o for o in others)] == []
+
+
+def test_the_mac_asks_a_yes_on_the_very_same_words():
+    from talaria import brain, safety
+    swift = (SOURCES / "Consent.swift").read_text(encoding="utf-8")
+    here = {name: set(re.findall(TEXT, body)) for name, body in re.findall(r"let (\w+)(?:: Set<String>)? = \[(.*?)\]", swift, re.S)}
+    for name, words in (("formWords", safety.FORM_WORDS), ("payWords", safety.PAY_WORDS), ("deleteWords", safety.DELETE_WORDS), ("placeWords", safety.PLACE_WORDS),
+                        ("amountWords", safety.AMOUNT_WORDS), ("totalWords", safety.TOTAL_WORDS), ("answerWords", safety.ANSWER_WORDS), ("noWords", safety.NO_WORDS),
+                        ("littleWords", safety.LITTLE_WORDS), ("deleteKeys", safety.DELETE_KEYS), ("textKeys", safety.TEXT_KEYS)):
+        form = set(safety.FORM_WORDS) if name in ("amountWords", "answerWords") else set()   # added in the code there
+        assert here[name] == set(words) - form, name
+    # The questions are the ones the brain asks on Windows and Linux.
+    table = rows()
+    for key, french in (("ask_delete", "Je supprime « %@ » ?"), ("ask_pay", "Je paie « %@ » ?"), ("ask_pay_any", "Je lance le paiement ?"), ("ask_click", "Je clique sur « %@ » ?"),
+                        ("ask_keys", "J'appuie sur %@ pour supprimer ?"), ("no_yes", "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
+                        ("moved", "L'écran a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
+        said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in brain.SPOKEN[key].items()}
+        assert (said["fr"], said["en"], said["es"], said["de"]) == (french, *table[french]), key

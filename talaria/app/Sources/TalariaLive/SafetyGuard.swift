@@ -156,6 +156,30 @@ enum Inspector {
         return String(parts.joined(separator: " ").prefix(200))
     }
 
+    /// What a click at this point lands on, for the choice between a yes and a few seconds: the smallest control, then the
+    /// buttons, links and menus that hold it. Not what a field or a text area contains. And the roles up to its window.
+    static func names(at point: CGPoint) -> (names: [Consent.Named], roles: [String]) {
+        guard var node = element(at: point) else { return ([], []) }
+        var names: [Consent.Named] = [], roles: [String] = []
+        for depth in 0..<40 {
+            let role = string(node, kAXRoleAttribute) ?? "", kind = ElementMap.kind(role)
+            roles.append(role)
+            if let subrole = string(node, kAXSubroleAttribute) { roles.append(subrole) }
+            if role == "AXWindow" || role == "AXApplication" { break }
+            if depth == 0 || depth < 4 && ["bouton", "lien", "menu"].contains(kind) {
+                let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] + (kind == "texte" ? [kAXValueAttribute] : [])
+                let name = own.compactMap { string(node, $0) }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    ?? (kind == "bouton" || kind == "lien" ? Snapper.childText(of: node) : "")
+                if !name.isEmpty || depth == 0 && kind == "champ" { names.append((kind, String(name.prefix(200)))) }
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let parent,
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            node = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return (names, roles)
+    }
+
     private static func texts(of element: AXUIElement) -> [String] {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute]
             .compactMap { string(element, $0) }
@@ -354,10 +378,11 @@ enum Verdict {
     case allow
     case block(String)
     case confirm(String)  // what is about to happen, for the countdown banner
+    case ask(String, control: String)  // the question the user says yes to first, and the control's own name beside it
 }
 
-/// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send,
-/// payment or deletion waits a few seconds so the user can cancel with Esc.
+/// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
+/// cancel with Esc; a payment or a deletion waits for their yes.
 final class SafetyGuard {
     private var cachedPage: (at: Date, pid: Int32, url: String?, browser: Bool)?
 
@@ -458,22 +483,18 @@ final class SafetyGuard {
         return nil
     }
 
-    /// The last button of a form. In a field's name (« Confirm email ») they send nothing.
-    private static let formWords = Set(["confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen"].map(fold))
+    private static let formWords = Set(Consent.formWords.map(fold))
 
     /// What only looks like that button: something still to be done (« Factures à valider »), a cookie panel's « Confirm my choices »,
-    /// an accounting entry (« Offene Posten »).
-    private static let harmless = "\\ba (valider|confirmer|soumettre)\\b|\\b(por|pendientes? de) confirmar\\b|(?<!\\bum )\\bzu bestatigen\\b|\\boffene[nr]? posten\\b"
+    /// an accounting entry (« Offene Posten »), the German « ich bin ».
+    static let harmless = "\\ba (valider|confirmer|soumettre)\\b|\\b(por|pendientes? de) confirmar\\b|(?<!\\bum )\\bzu bestatigen\\b|\\boffene[nr]? posten\\b"
         + "|\\b(confirm|confirmer|valider|confirmar)( (my|your|mes|ma|vos|les|la|mis|mi|tus|las))?( cookie)? (choices|choix|selection|seleccion|preferences|preferencias|cookies)\\b"
         + "|\\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\\b|\\bich bin\\b|\\bbin ich\\b"
 
+    /// `field`: only where a text goes is « Confirm email » a name, not a button.
     func confirmWord(in label: String, field: Bool = false) -> String? {
-        let text = fold(label).replacingOccurrences(of: Self.harmless, with: "", options: .regularExpression)
-        for word in settings.confirmWords.map(fold) where !word.isEmpty && !(field && Self.formWords.contains(word)) {
-            let escaped = NSRegularExpression.escapedPattern(for: word)
-            if text.range(of: "(?<![a-z0-9])\(escaped)(?![a-z0-9])", options: .regularExpression) != nil { return word }
-        }
-        return nil
+        let text = Consent.said(label)
+        return settings.confirmWords.map(fold).first { !(field && Self.formWords.contains($0)) && Consent.holds(text, $0) }
     }
 
     /// Card numbers (Luhn) and IBANs (mod 97) are never typed by Talaria.
@@ -565,44 +586,79 @@ final class SafetyGuard {
         return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil)
     }
 
-    /// `aimed`: the control under `point`, when it is known by name.
-    func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil) -> Verdict {
+    /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
+    /// `front`: the window, read only when it decides.
+    func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil, target: ScreenControl? = nil,
+               front: () -> Front = { Front() }) -> Verdict {
         if let protected = frontIsProtected() {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
-        let intent = (args["intent"] as? String) ?? "none"
+        // A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.
+        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased(), meant = Consent.declared(word)
+        let intent = ["", "none"].contains(word) ? "none" : word == "publish" ? word : meant.isEmpty ? "send" : meant
         let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
-        // Only where a text goes is « Confirm email » a name, not a button.
+        let own = aimed ?? target.map { ($0.role, $0.label) }
         let field = ["click", "type_text"].contains(tool)
-            && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(aimed?.role ?? point.flatMap(Inspector.role(at:)) ?? "")
+            && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(own?.role ?? point.flatMap(Inspector.role(at:)) ?? "")
+        let called = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let about = (args["about"] as? String) ?? ""
+        /// The question to ask first, when this one needs a yes.
+        func asked(_ under: [Consent.Named], waits: Bool, called: String = "", keys: String = "", typed: String = "", typing: Bool = false) -> Verdict? {
+            // The model's own word for it. A control with no name is the icon it says it is.
+            let place = under.first.map { $0.name.isEmpty && $0.kind != "champ" ? "" : $0.kind } ?? ""
+            let under = under.filter { !$0.name.isEmpty }, names = under + (called.isEmpty ? [] : [(place, called)])
+            var seen: Front?
+            func look() -> Front {
+                if seen == nil { seen = front() }
+                return seen!
+            }
+            let web = Inspector.frontIsBrowser()
+            let needs = Consent.needs(names, waits: waits, intent: intent, keys: keys, front: look, web: web, typing: typing)
+            guard !needs.isEmpty else { return nil }
+            let (text, control) = Consent.question(needs, under: under, called: called, keys: keys.isEmpty ? "" : Activity.keys(keys), typed: typed,
+                                                   about: about, front: look(), web: web)
+            return .ask(text, control: control)
+        }
+        /// What a click lands on: the control aimed at, and what is really under the point.
+        func landed() -> (names: [Consent.Named], roles: [String]) {
+            let under = point.map(Inspector.names(at:)) ?? (names: [], roles: [])
+            return ((target.map { [(ElementMap.kind($0.role), $0.label == ElementMap.unnamed ? "" : $0.label)] } ?? []) + under.names, under.roles)
+        }
         switch tool {
         case "click":
-            let label = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
+            let read = point.map(Inspector.label(at:)) ?? "", word = confirmWord(in: [called, read].joined(separator: " "), field: field)
+            let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it
+            if let ask = asked(right ? [] : under.names, waits: declared != nil || !right && word != nil, called: right ? "" : called) { return ask }
             if let declared { return .confirm(L(declared, shortLabel(args))) }
-            if let word = confirmWord(in: label, field: field) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
+            if let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
+            if target == nil, read.isEmpty, Consent.namelessButton(under.roles) {
+                return .confirm(called.isEmpty ? L("Je clique") : L("Je clique sur « %@ »", shortLabel(args)))
+            }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
-            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed.
-            let label = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
-            // What is never typed is refused first, whatever the field is called (« Payment card number »).
             if let secret = SafetyGuard.paymentSecret(in: text) {
                 return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
             }
             if let domain = blockedDomain(in: text) {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
             }
-            if declared == nil, let word = confirmWord(in: label, field: field) {
-                return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
-            }
+            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
+            let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
+            if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : text) { return ask }
+            if point != nil || !called.isEmpty, let ask = asked(landed().names, waits: word != nil, called: called) { return ask }
+            if (args["submit"] as? Bool) == true, let ask = asked([], waits: false, keys: "return") { return ask }
+            if declared == nil, let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
             // Looking for someone in a chat: Return opens the conversation, it sends nothing.
-            let search = field && Self.has(fold(aimed?.name ?? ""), "^((champ|zone|barre|campo|barra|cuadro) de )?(recherche|search|busca|busqueda|such)")
+            let search = field && Self.has(fold(own?.name ?? ""), "^((champ|zone|barre|campo|barra|cuadro) de )?(recherche|search|busca|busqueda|such)")
             if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = normalizedCombo((args["keys"] as? String) ?? "")
+            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
+            if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }
             if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
-            if (combo == "return" || combo == "enter") && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            if combo == "return" && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "open_url":
             if let domain = blockedDomain(in: (args["url"] as? String) ?? "") {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))

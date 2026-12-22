@@ -640,3 +640,14 @@ test('« Reconnexion… » lasts as long as the cut, even when a task ends meanw
   r.session.onVoiceReconnecting(false)
   assert.equal(r.session.snapshot().reconnecting, false)
 })
+
+test('clean keeps leading minus signs on negative numbers while stripping stray punctuation', () => {
+  const { clean } = require('../lib/words')
+  assert.equal(clean('-12 °C'), '-12 °C')
+  assert.equal(clean('-.5'), '-.5')
+  assert.equal(clean('–12 °C'), '–12 °C')
+  assert.equal(clean('. -0.5'), '-0.5')
+  assert.equal(clean('— Ah'), 'Ah')
+  assert.equal(clean('- Bonjour'), 'Bonjour')
+  assert.equal(clean('- 1. item'), '1. item')
+})

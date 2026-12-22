@@ -116,7 +116,7 @@ function tidy (heard) {
 
 /** What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run. */
 function clean (said) {
-  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^[.,;:—–\-\s]+/u, '')
+  return String(said || '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]{2,}/g, ' ').trim().replace(/^(?:[.,;:—\s]|[–-](?!\.?\d))+/u, '')
 }
 
 /** "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space. */

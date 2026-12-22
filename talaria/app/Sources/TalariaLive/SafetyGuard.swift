@@ -304,6 +304,45 @@ enum Inspector {
     }
 }
 
+extension Inspector {
+    /// Whether this app opens web pages: macOS lists it among those that take an https address, whatever browser it is.
+    static func browses(_ app: URL?) -> Bool {
+        guard let app, let web = URL(string: "https://example.com") else { return false }
+        let path = app.resolvingSymlinksInPath().path
+        return NSWorkspace.shared.urlsForApplications(toOpen: web).contains { $0.resolvingSymlinksInPath().path == path }
+    }
+
+    /// Address of the page in front as its browser gives it to accessibility: for Firefox and the others that answer no
+    /// AppleScript, and for all of them when macOS was told not to let Talaria control the browser.
+    static func pageURL() -> String? {
+        guard let app = frontApp() else { return nil }
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute as CFString,
+                                            &window) == .success, let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return pageURL(in: unsafeBitCast(window, to: AXUIElement.self))
+    }
+
+    /// Breadth first: the page is met before the frames inside it.
+    static func pageURL(in window: AXUIElement) -> String? {
+        let limit = Date().addingTimeInterval(0.4)
+        var level = [window]
+        for _ in 0..<18 {
+            var next: [AXUIElement] = []
+            for node in level {
+                guard Date() < limit else { return nil }
+                AXUIElementSetMessagingTimeout(node, 0.3)
+                let values = Snapper.attributes(of: node)
+                guard values.role == "AXWebArea" else { next += values.children; continue }
+                var address: CFTypeRef?
+                if AXUIElementCopyAttributeValue(node, kAXURLAttribute as CFString, &address) == .success,
+                   let url = (address as? URL)?.absoluteString ?? address as? String { return url }
+            }
+            level = next
+        }
+        return nil
+    }
+}
+
 enum Verdict {
     case allow
     case block(String)
@@ -313,7 +352,7 @@ enum Verdict {
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send,
 /// payment or deletion waits a few seconds so the user can cancel with Esc.
 final class SafetyGuard {
-    private var cachedURL: (Date, String?, Int32)?
+    private var cachedPage: (at: Date, pid: Int32, url: String?, browser: Bool)?
 
     private var settings: SettingsData { Settings.shared.data }
 
@@ -323,10 +362,23 @@ final class SafetyGuard {
         if protects([app.localizedName ?? "", app.bundleIdentifier ?? ""]) {
             return app.localizedName ?? app.bundleIdentifier ?? "app"
         }
-        if let url = currentURL(for: app.processIdentifier), let domain = blockedDomain(in: url) { return domain }
-        let title = fold(Inspector.frontWindowTitle())
-        if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && title.contains($0) }) { return word }
-        return nil
+        let page = currentPage(of: app)
+        if let url = page.url, let domain = blockedDomain(in: url) { return domain }
+        let title = Inspector.frontWindowTitle(), folded = fold(title)
+        if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && folded.contains($0) }) { return word }
+        return page.browser && page.url == nil ? protectedTitle(title) : nil
+    }
+
+    /// The protected site that one whole piece of a browser's title names (« PayPal: Résumé », « Virements | Qonto »),
+    /// for a page whose address cannot be read. A title that only speaks of it (« Votre reçu PayPal - Gmail ») is another page.
+    func protectedTitle(_ title: String) -> String? {
+        let squeeze = { (text: String) in String(fold(text).filter { $0.isLetter || $0.isNumber }) }
+        let pieces = Set(title.replacingOccurrences(of: "\\s+[-–—|·:]\\s+|[|:]\\s+", with: "\n", options: .regularExpression)
+            .components(separatedBy: "\n").map(squeeze))
+        return settings.blockedDomains.first { domain in
+            let name = domain.split(separator: ".").dropLast().joined()
+            return pieces.contains(squeeze(domain)) || (!name.isEmpty && pieces.contains(squeeze(name)))
+        }
     }
 
     /// True when one of these names is a password app: exact name or bundle ID, a versioned name ("1Password 8"),
@@ -348,11 +400,14 @@ final class SafetyGuard {
         return false
     }
 
-    private func currentURL(for pid: Int32) -> String? {
-        if let cached = cachedURL, cached.2 == pid, Date().timeIntervalSince(cached.0) < 2 { return cached.1 }
-        let url = Inspector.frontURL()
-        cachedURL = (Date(), url, pid)
-        return url
+    private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool) {
+        let pid = app.processIdentifier
+        if let cached = cachedPage, cached.pid == pid, Date().timeIntervalSince(cached.at) < 2 { return (cached.url, cached.browser) }
+        let told = Inspector.frontURL()
+        let browser = told != nil || Inspector.browses(app.bundleURL)
+        let url = told ?? (browser ? Inspector.pageURL() : nil)
+        cachedPage = (Date(), pid, url, browser)
+        return (url, browser)
     }
 
     func blockedDomain(in text: String) -> String? {

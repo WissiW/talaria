@@ -205,6 +205,13 @@ enum SelfTest {
                   && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
                   && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
               "paypal.com, FR76… merci, 4111.1111…")
+        let named = ["PayPal: Résumé", "PayPal : Résumé — Navigation privée", "Virements | Qonto", "LCL - Banque et assurance", "Mon espace - impots.gouv.fr"]
+        let others = ["Votre reçu PayPal - Gmail", "Be wise about money - YouTube", "Impôts - Wikipédia", "Réglages", ""]
+        check("Garde-fous : un site protégé se reconnaît au titre de sa page",
+              named.allSatisfy { guardian.protectedTitle($0) != nil } && others.allSatisfy { guardian.protectedTitle($0) == nil },
+              (named.filter { guardian.protectedTitle($0) == nil } + others.filter { guardian.protectedTitle($0) != nil }).joined(separator: ", "))
+        let openers = ["com.apple.Safari", "com.apple.finder"].map { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        check("Garde-fous : tout navigateur est reconnu comme tel", Inspector.browses(openers[0]) && !Inspector.browses(openers[1]), "Safari, pas le Finder")
         let refused = { (field: String, text: String) -> Bool in
             if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
         check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",
@@ -1128,6 +1135,7 @@ enum SelfTest {
         final class Page: NSView {
             override func isAccessibilityElement() -> Bool { true }
             override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXWebArea") }
+            override func accessibilityURL() -> URL? { URL(string: "https://www.paypal.com/signin") }
         }
         let hand = Hand()
         let window: NSWindow = DispatchQueue.main.sync {
@@ -1170,6 +1178,10 @@ enum SelfTest {
         check("Un bouton grisé ne l'est pas", Inspector.pressable(grey) == nil, "")
         check("Un bouton de page web garde le vrai clic", Inspector.pressable(inPage) == nil, "")
         check("Un menu garde le vrai clic", Inspector.pressable(menu) == nil, "")
+        var own: CFTypeRef?
+        AXUIElementCopyAttributeValue(plain, kAXWindowAttribute as CFString, &own)
+        let address = own.flatMap { Inspector.pageURL(in: unsafeBitCast($0, to: AXUIElement.self)) }
+        check("L'adresse d'une page se lit sans AppleScript", address == "https://www.paypal.com/signin", address ?? "rien")
         DispatchQueue.main.sync { window.close() }
     }
 

@@ -22,10 +22,10 @@ function rig (options = {}) {
       respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
       speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
     ui: { changed: () => ui.changes++, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
-      escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
+      escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }), locked: () => false },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
-    history: { save: s => saved.push(s) },
+    history: { save: s => { const at = saved.findIndex(old => old.id === s.id); saved.splice(at < 0 ? saved.length : at, 1, s) } },  // one file each
     clock: () => now,
     later: (fn, ms) => timers.push([now + ms, fn]),
     folds: options.folds !== false
@@ -310,6 +310,24 @@ test('the session is kept and written in Hermes when it ends', () => {
   r.session.stop()
   assert.equal(r.saved.length, 1)
   assert.deepEqual(r.saved[0].items.map(i => i.kind), ['you', 'talaria'])
+  assert.deepEqual(r.journals, [r.saved[0].id])
+})
+
+test('the conversation is kept as it goes: a computer that shuts down loses nothing already done', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre Notes')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: 'Notes est ouvert.' })
+  assert.equal(r.session.phase, 'live')
+  assert.equal(r.saved.length, 1)
+  r.session.onVoiceText('Notes est ouvert.')  // the answer comes back as the voice says it
+  r.tick(1400)
+  assert.deepEqual(r.saved.at(-1).items.map(i => i.text), ['Ouvre Notes', 'Notes est ouvert.'])
+  assert.deepEqual(r.journals, [], 'written in Hermes once, at the end')
+  r.session.stop()
+  assert.equal(r.saved.length, 1, 'one and the same conversation')
   assert.deepEqual(r.journals, [r.saved[0].id])
 })
 
@@ -639,6 +657,68 @@ test('voice.js: closing while getUserMedia is pending stops every late track and
   assert.equal(streamB.tracks[0].stopped, 1)
 })
 
+test('the headset taken off: said, in writing meanwhile, and the microphone button brings the voice back', async () => {
+  for (const [file, open, close] of [['voice.js', env => env.handlers['voice:start']({ mic: true }), 'voice:close'],
+    ['gemini.js', env => env.handlers['gemini:start']({ ticket: { ws_url: 'wss://example.test', token: 'tok', model: 'm' }, mic: true }), 'gemini:close']]) {
+    const stream = fakeStream()
+    const env = loadRenderer(file, { getUserMedia: async () => stream })
+    const lost = () => env.sent.filter(([channel]) => channel === 'voice:closed')
+    open(env)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(typeof stream.tracks[0].onended, 'function', file + ': nobody hears the microphone go')
+    stream.tracks[0].onended()
+    assert.equal(lost().length, 1, file)
+
+    const r = rig(); live(r)
+    r.session.onVoiceClosed(lost()[0][1])
+    assert.equal(r.session.snapshot().writing, true)
+    assert.ok(r.session.snapshot().said.includes(L('micGone')), r.session.snapshot().said)
+    r.session.toggleMic()
+    r.session.onVoiceReady()
+    assert.equal(r.session.snapshot().mode, 'listening')
+
+    env.handlers[close]()
+    stream.tracks[0].onended()
+    assert.equal(lost().length, 1, file + ': closed on purpose, nothing to say')
+  }
+  const said = new Set(['fr', 'en', 'es', 'de'].map(language => { useLanguage(language); return L('micGone') }))
+  useLanguage('fr')
+  assert.equal(said.size, 4)
+})
+
+test('the headset taken off while Talaria works: its answer is written, and said too once the voice is back', () => {
+  const answer = 'Il est 21 h 12 à Tokyo.'
+  const words = 'Quelle heure est-il à Tokyo ?'
+  const asked = {
+    'gpt-live': r => { r.session.onUserText(words); r.session.onDelegation('del-1'); r.tick(700) },
+    gemini: r => r.session.onGeminiCall('g-1', 'do', { request: words })
+  }
+  for (const [engine, ask] of Object.entries(asked)) {
+    for (const back of [false, true]) {
+      const r = rig()
+      r.session.start()
+      r.session.onBrain({ type: 'ready', model: 'm', engine, color: '' })
+      r.session.onVoiceReady()
+      r.spoken.length = 0
+      ask(r)
+      r.session.onVoiceClosed('mic-gone')
+      if (back) { r.session.toggleMic(); r.session.onVoiceReady() }
+      r.session.onBrain({ type: 'done', id: r.session.active, text: answer })
+      const what = `${engine}, ${back ? 'voice back' : 'in writing'}`
+      assert.equal(r.session.snapshot().said, answer, what)
+      assert.deepEqual(r.spoken, back ? [[answer, null]] : [], what)
+      assert.deepEqual(r.responses, [], what + ': that call is over')
+    }
+  }
+  const r = rig(); live(r)  // gone right after the last word, before the request left
+  r.session.onUserText(words)
+  r.session.onDelegation('del-1')
+  r.session.onVoiceClosed('mic-gone')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: answer })
+  assert.equal(r.session.snapshot().said, answer)
+})
+
 test('gemini.js: closing while getUserMedia is pending stops every late track and never opens a socket', async () => {
   const pending = []
   const env = loadRenderer('gemini.js', { getUserMedia: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) })
@@ -675,7 +755,7 @@ function capsulePage () {
   const sent = []
   const document = { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() }
   require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'capsule.js'), 'utf8'), {
-    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send (...message) { sent.push(message) } }, TalariaOrb: { animate () {} } },
+    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send (...message) { sent.push(message) } }, TalariaOrb: { animate: () => () => sent.push(['sphere']) } },
     document, navigator: { language: 'fr' }, setTimeout: fn => fn()
   })
   document.getElementById('input').hidden = true  // as in capsule.html
@@ -937,6 +1017,22 @@ test('on Linux the timer of a first error does not close the next one', () => {
   r.tick(2600); assert.equal(r.ui.shown, false)
 })
 
+test('the capsule wakes its sphere when it is shown, and its field closes with the session', () => {
+  const r = rig()
+  const page = capsulePage()
+  page.give(r.session)
+  assert.deepEqual(page.sent, [])
+  live(r)
+  page.give(r.session)
+  assert.ok(page.sent.some(([what]) => what === 'sphere'), 'else it stays still')
+  page.elements.keyboard.fire('click')
+  assert.equal(page.elements.input.hidden, false)
+  r.session.stop()
+  page.give(r.session)
+  assert.equal(page.elements.input.hidden, true, 'the next session shows its words')
+  assert.ok(page.sent.some(([channel, on]) => channel === 'ui:keyboard' && on === false))
+})
+
 test('an error that comes while the next request is being said does not hide its answer', () => {
   const r = rig(); live(r)
   const task = working(r, 'Cherche le quota du jour')
@@ -1017,7 +1113,7 @@ test('a request typed while it connects is shown, then done as soon as it can be
 })
 
 test('no microphone, no route, a call that drops: in writing too, told once', () => {
-  for (const break_ of [r => r.session.onVoiceError('no-route'), r => r.session.onVoiceError('no-mic'),
+  for (const break_ of [r => { r.tick(8000); r.session.onVoiceError('no-route') }, r => r.session.onVoiceError('no-mic'),
     r => { r.session.onVoiceReady(); r.session.onVoiceClosed(L('voiceLost')) }]) {
     const r = rig()
     r.session.start()
@@ -1032,6 +1128,177 @@ test('no microphone, no route, a call that drops: in writing too, told once', ()
     r.session.stop()
     assert.equal(r.session.mic, true)
   }
+})
+
+test('just woken, no network yet: the voice is tried again for 8 s before going on in writing', () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  const tries = []
+  r.session.voice.start = mic => tries.push(['start', mic])
+  r.session.voice.close = () => tries.push(['close'])
+  r.session.onVoiceError('no-route')
+  assert.equal(r.session.phase, 'connecting', 'not given up yet')
+  assert.deepEqual(tries, [['close']], 'the microphone of the first try is let go')
+  r.tick(1000)
+  assert.deepEqual(tries, [['close'], ['start', true]])
+  r.session.onVoiceReady()
+  assert.equal(r.session.snapshot().mode, 'listening')
+
+  const late = rig()
+  late.session.start()
+  late.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  late.tick(9000)
+  late.session.onVoiceError('no-route')
+  assert.equal(late.session.snapshot().writing, true)
+
+  const closed = rig()
+  closed.session.start()
+  closed.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  closed.session.onVoiceError('no-route')
+  closed.session.stop()
+  closed.voiceUsed.started = ''
+  closed.tick(1000)
+  assert.equal(closed.voiceUsed.started, '', 'closed meanwhile: no microphone opened')
+})
+
+const pass = (r, seconds, each = () => {}) => { for (; seconds > 0; seconds--) { each(); r.tick(1000) } }
+
+test('a forgotten session ends by itself two minutes after Talaria\'s last word or act, as when you close it', () => {
+  const r = rig(); live(r)
+  pass(r, 100)
+  const task = working(r, 'Ouvre Notes')
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Notes est ouvert.' })
+  r.session.onVoiceText('Notes est ouvert.')
+  pass(r, 118)
+  assert.equal(r.session.phase, 'live')
+  pass(r, 8)
+  assert.equal(r.session.phase, 'idle')
+  assert.equal(r.session.snapshot().mode, 'idle', 'no error left on screen')
+  assert.equal(r.ui.shown, false)
+  assert.deepEqual(r.journals, [r.saved.at(-1).id], 'kept as usual')
+
+  r.session.start()  // the next one has its own two minutes
+  r.session.onVoiceReady()
+  pass(r, 115)
+  assert.equal(r.session.phase, 'live')
+})
+
+test('words heard hold a forgotten session until a pause, five minutes in all at most', () => {
+  const talk = r => r.session.onUserText('mot ')
+  const pause = rig(); live(pause)
+  pass(pause, 200, () => talk(pause))
+  assert.equal(pause.session.phase, 'live', 'nobody is cut off in the middle of a sentence')
+  pass(pause, 12)
+  assert.equal(pause.session.phase, 'idle')
+
+  const television = rig(); live(television)
+  pass(television, 290, () => talk(television))
+  assert.equal(television.session.phase, 'live')
+  pass(television, 20, () => talk(television))
+  assert.equal(television.session.phase, 'idle')
+})
+
+test('talking with Talaria without asking for anything: two minutes after its last answer, not after the first', () => {
+  const r = rig(); live(r)
+  for (let i = 0; i < 15; i++) {
+    r.session.onUserText('Raconte la suite')
+    pass(r, 3)
+    r.session.onVoiceText('Et le loup souffla.')
+    pass(r, 17)
+  }
+  assert.equal(r.session.phase, 'live')
+  pass(r, 115)
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('a question the voice asks by itself does not keep a forgotten session open', () => {
+  const greeting = r => r.session.onVoiceText('Bonjour ! Que puis-je faire pour toi ?')
+  const asked = {
+    'its greeting': greeting,
+    'a noise it did not understand': r => { r.session.onDelegation('del-1'); r.tick(5000); assert.equal(r.spoken.at(-1)[0], L('unheard')); r.session.onVoiceText(L('unheard')) },
+    'when the one of the request was answered': r => {
+      const { id } = working(r, 'Écris à Paul')
+      r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' })
+      r.tick(1000)
+      r.session.onUserText('Laisse, je verrai demain')
+      r.session.onVoiceText('D’accord. Autre chose ?')
+    },
+    'its greeting, after a session closed on a question': r => {
+      const { id } = working(r, 'Écris à Paul')
+      r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' })
+      r.tick(1000)
+      r.session.stop()
+      live(r)
+      greeting(r)
+    }
+  }
+  for (const [what, open] of Object.entries(asked)) {
+    const r = rig(); live(r)
+    open(r)
+    pass(r, 130)
+    assert.equal(r.session.phase, 'idle', what)
+  }
+})
+
+test('a question left without an answer keeps the session open for five minutes, not for ever', () => {
+  const waiting = {
+    'a question': r => { const { id } = working(r, 'Écris à Paul'); r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' }); r.session.onVoiceText('Quel Paul ?') },
+    choices: r => { const { id } = working(r, 'Écris à Paul'); r.session.onBrain({ type: 'done', id, text: 'Lequel ?', choices: [{ title: 'Paul A.' }, { title: 'Paul B.' }] }); r.session.onVoiceText('Je te laisse choisir.') }
+  }
+  for (const [what, open] of Object.entries(waiting)) {
+    const r = rig(); live(r)
+    open(r)
+    pass(r, 280)
+    assert.equal(r.session.phase, 'live', what)
+    pass(r, 40)
+    assert.equal(r.session.phase, 'idle', what)
+  }
+})
+
+test('a session where something is under way is never a forgotten one', () => {
+  const held = {
+    'a request': r => working(r, 'Cherche un train'),
+    'an errand': r => r.session.errand('Cherche un train'),
+    'the field open': r => { r.session.typing = true },
+    writing: r => r.session.voiceFailed('Pas de voix ici.')
+  }
+  for (const [what, open] of Object.entries(held)) {
+    const r = rig(); live(r)
+    open(r)
+    pass(r, 900)
+    assert.equal(r.session.phase, 'live', what)
+  }
+})
+
+test('the Hermes agent works in the background: the session stays for its answer, 15 minutes at most', () => {
+  const handed = r => {
+    const { id } = working(r, 'Demande le rapport')
+    r.session.onBrain({ type: 'tool', id, name: 'ask_agent', about: '', chars: 80 })
+    r.session.onBrain({ type: 'done', id, text: 'Ton agent s’en occupe.' })
+  }
+  const r = rig(); live(r)
+  handed(r)
+  pass(r, 800)
+  assert.equal(r.session.phase, 'live')
+  r.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  pass(r, 115)
+  assert.equal(r.session.phase, 'live')
+  pass(r, 15)
+  assert.equal(r.session.phase, 'idle')
+
+  const lost = rig(); live(lost)  // an answer that never comes
+  handed(lost)
+  pass(lost, 1100)
+  assert.equal(lost.session.phase, 'idle')
+
+  const away = rig(); live(away)  // closed meanwhile: the answer is not told, and the next session is a usual one
+  handed(away)
+  away.session.stop()
+  away.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  live(away)
+  pass(away, 130)
+  assert.equal(away.session.phase, 'idle')
 })
 
 test('the voice out of quota: in writing when the model is elsewhere, else the session ends and says so', () => {
@@ -1049,6 +1316,7 @@ test('the brain is not there either: the session ends, as before', () => {
   r.session.start()
   r.session.onBrain({ type: 'ready', model: 'm', color: '' })
   r.session.brainInfo = null  // it stopped meanwhile
+  r.tick(8000)
   r.session.onVoiceError('no-route')
   assert.equal(r.session.phase, 'idle')
 })

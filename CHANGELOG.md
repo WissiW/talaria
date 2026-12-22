@@ -72,6 +72,16 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The capsule names the action under way, and the steps show which one failed and none that never ran.
 - "Write this and paste what I copied" pastes what you copied, and an image or files you copied are no longer lost.
 - An update closes the running app and opens the new one.
+- A session you forgot ends by itself: two minutes after Talaria last said or did something, five when it was waiting for
+  your answer. Never while it works or while you type. Locking the computer ends it too, and a message about to be sent
+  is not sent.
+- With nothing open, Talaria no longer draws in the background.
+- When your headset goes or the call drops, Talaria says so and writes the answer it was working on; the microphone button
+  brings the voice back. Called right after the computer wakes, it waits a few seconds for the network.
+- The conversation is saved after each request: a shutdown loses nothing already done.
+- Starting Talaria twice no longer cuts it off from its page and its shortcut. A capsule closed or crashed comes back at
+  the next call, and what Talaria draws follows your screens when you plug one in or take one away.
+- No more error window when Hermes stops, or when you quit during a session.
 
 ## 0.17.0 — 2026-12-22
 

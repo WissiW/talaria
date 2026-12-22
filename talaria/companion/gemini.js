@@ -38,6 +38,7 @@ const Gemini = (() => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })
     if (closing || mySeq !== seq) { stopTracks(stream); return false }
     mic = stream
+    mic.getAudioTracks().forEach(t => { t.onended = () => { if (mic === stream) send('voice:closed', 'mic-gone') } })  // the headset taken off
     input = new AudioContext({ sampleRate: 16000 })
     const source = input.createMediaStreamSource(mic)
     const tap = input.createScriptProcessor(2048, 1, 1)

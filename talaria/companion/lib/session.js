@@ -9,6 +9,13 @@ const SETTLE_MS = 600        // the words trail the voice: they count as said af
 const DELEGATION_WAIT_MS = 4000
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
 const ANSWER_MS = 30000      // « oui » this soon after its own question is the answer, not small talk (as on the Mac)
+// A forgotten session ends by itself, with the same numbers as on the Mac: Talaria has said and done nothing for 2 min.
+// Somebody still talking is not cut off, until 5 min: a television never stops.
+const FORGOTTEN_MS = 120000
+const PAUSE_MS = 5000
+const FORGOTTEN_MAX_MS = 300000
+const AGENT_MS = 900000      // the longest the Hermes agent works in the background (AGENT_TIMEOUT_S in brain.py)
+const RETRY_MS = 8000        // a computer just woken finds its network again within a few seconds
 const MAX_ITEMS = 400
 // The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
 // the reading time of the Mac app (closeTurn).
@@ -24,7 +31,7 @@ class Session {
     this.brain = brain       // { send(message), start(), stop(), running() }
     this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
                              //   speak(text, delegation), note(text, delegation), mute(bool) }
-    this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise }
+    this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
     this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
     this.clock = clock
@@ -72,6 +79,10 @@ class Session {
     this.shownAt = 0         // when the last words shown changed, or what held the capsule open went away
     this.foldSeen = ''
     this.foldWatch = null
+    this.doneAt = 0          // Talaria's last word or act
+    this.typing = false      // the capsule's field is open (main.js)
+    this.agentUntil = 0      // the Hermes agent works in the background until then at most
+    this.forgottenWatch = null
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -150,6 +161,8 @@ class Session {
     if (this.quiet || !this.brainInfo || (quota && this.about.provider === 'nous')) { this.fail(reason); return }
     this.writing = true
     this.reconnecting = false
+    this.voiceFor = {}  // that call will not say the answer under way
+    this.calls = {}
     this.voice.close()
     if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
     if (this.phase === 'connecting') this.goLive()
@@ -174,10 +187,41 @@ class Session {
     this.phase = 'live'
     this.mode = this.rest()
     this.status = this.quiet ? '' : L('ready')
+    this.doneAt = this.clock()
+    this.watchForgotten()
     const words = this.waiting
     this.waiting = ''
     if (words) this.ask(words)
     this.changed()
+  }
+
+  /** A session nobody uses any more ends as when the user closes it; one on a locked computer too, where the system
+   * does not say it (Linux). Looked at every 5 s, every second when something is about to be sent. */
+  watchForgotten () {
+    const watch = this.forgottenWatch = {}
+    this.later(() => {
+      if (this.phase !== 'live' || this.forgottenWatch !== watch) return
+      const now = this.clock()
+      if (this.held()) this.doneAt = now
+      const silent = now - this.doneAt
+      if (this.ui.locked() || silent >= FORGOTTEN_MAX_MS || (silent >= FORGOTTEN_MS && !this.awaits() && now - this.lastWords >= PAUSE_MS)) this.stop()
+      else this.watchForgotten()
+    }, this.countdown ? 1000 : 5000)
+  }
+
+  /** Something is under way. */
+  held () {
+    return Boolean(this.active || this.countdown || this.typing || this.writing) || this.clock() < this.agentUntil
+  }
+
+  /** Choices are on screen, or the last request ended on a question and nothing was said since: five minutes to answer
+   * instead of two. Not one the voice asks by itself (« Autre chose ? », « tu peux répéter ? » after a noise). */
+  awaits () { return Boolean(this.choices.length) || (isQuestion(this.lastSaid.text) && this.lastSaid.at > Math.max(this.lastWords, this.startedAt)) }
+
+  /** Talaria's last words are a question: the capsule shows it until the answer. */
+  asking () {
+    const last = this.items[this.items.length - 1]
+    return Boolean(last && last.kind === 'talaria' && isQuestion(last.text))
   }
 
   stop (reason = '') {
@@ -235,15 +279,18 @@ class Session {
     }
   }
 
-  keep (journal) {
-    if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
+  /** Kept on this computer as it goes, in one file: a computer that shuts down loses nothing already done. */
+  save () {
+    if (!this.startedAt || !this.items.some(item => item.kind === 'you')) return ''
     const session = { id: String(this.sessionId), at: this.sessionId, ended_at: this.clock(), voice: this.engine,
       brain: this.about.model || '', items: this.items.map(item => ({ ...item })) }
+    try { this.history.save(session); return session.id } catch (e) { return '' }
+  }
+
+  keep (journal) {
+    const id = this.save()
     this.startedAt = null
-    try {
-      this.history.save(session)
-      if (journal) this.hermes.journal(session.id)
-    } catch (e) {}
+    if (id && journal) this.hermes.journal(id)
   }
 
   toggleMic () {
@@ -317,10 +364,18 @@ class Session {
     this.changed()
   }
 
-  onVoiceClosed (message) { this.voiceFailed(this.voiceTrying ? L('voiceNoWay') : message || L('voiceClosed')) }
+  onVoiceClosed (message) {
+    this.voiceFailed(message === 'mic-gone' ? L('micGone') : this.voiceTrying ? L('voiceNoWay') : message || L('voiceClosed'))
+  }
 
   onVoiceError (message) {
     if (!this.voiceTrying) return
+    if (message === 'no-route' && this.phase === 'connecting' && this.clock() - this.startedAt < RETRY_MS) {
+      const mine = this.sessionId
+      this.voice.close()
+      this.later(() => { if (this.phase === 'connecting' && this.voiceTrying && this.sessionId === mine) this.startVoice() }, 1000)
+      return
+    }
     const known = { 'no-route': L('noRoute'), 'no-mic': L('noMic') }[message]  // the voice's page knows no language
     this.voiceFailed(known || (this.engine === 'gemini' ? 'Gemini Live: ' : 'GPT-Live: ') + message)
   }
@@ -370,10 +425,12 @@ class Session {
     item.raw = (item.raw ?? item.text) + spaced(item.raw ?? item.text, delta)
     item.text = clean(item.raw)
     this.mode = 'speaking'
+    this.doneAt = this.clock()
     this.speakingUntil = this.clock() + 1200
     this.later(() => {
       if (this.mode === 'speaking' && this.clock() >= this.speakingUntil) {
         this.mode = this.active ? 'acting' : this.rest()
+        this.save()  // with the answer, now that it is said
         this.changed()
       }
     }, 1300)
@@ -520,6 +577,7 @@ class Session {
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
     if (choices.length) { this.choices = choices; this.question = clean(text) }
     this.lastSaid = { text, at: this.clock() }
+    this.doneAt = this.clock()
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
@@ -528,7 +586,7 @@ class Session {
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
-    if (!said && (!delegation || this.quiet || (silent && !call))) this.add('talaria', clean(text), turn)
+    if (!said && (!delegation || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn)
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
@@ -539,6 +597,7 @@ class Session {
     if (this.quiet && this.phase === 'live') {
       this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
     }
+    this.save()
     this.changed()
   }
 
@@ -550,6 +609,7 @@ class Session {
     switch (kind) {
       case 'ready': {
         this.brainInfo = message
+        this.agentUntil = 0
         const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
@@ -615,6 +675,7 @@ class Session {
           this.changed()
         }
         this.later(tick, 1000)
+        this.watchForgotten()
         this.changed()
         break
       }
@@ -626,7 +687,11 @@ class Session {
         if (done) { this.chooseWaiters.delete(message.ref); const { type, ref, ...rest } = message; done(rest) }
         break
       }
+      case 'tool':
+        if (message.name === 'ask_agent') this.agentUntil = this.clock() + AGENT_MS
+        break
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
+        this.agentUntil = 0
         const text = String(message.text || '')
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
@@ -752,8 +817,7 @@ class Session {
     if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic || this.writing) return 'open'
     if (this.reconnecting) return 'open'
     if (!this.items.length) return 'sphere'
-    const last = this.items[this.items.length - 1]
-    if (last.kind === 'talaria' && isQuestion(last.text)) return 'open'  // waits for the answer
+    if (this.asking()) return 'open'
     return this.clock() - this.shownAt >= this.readMs() ? 'sphere' : 'open'
   }
 

@@ -47,6 +47,7 @@ MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, 
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 REQUEST_RULES = "\n\nFor this request:"  # what follows in the system prompt changes per request: kept out of the cache
 MAX_TOKENS = 2500  # room for a long text to type (a letter, a table); a plan of actions stays far below
+DEEDS, DEED_CHARS = 8, 80   # what a request stopped half-way leaves in the history: its latest gestures, cut short
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
 # Hermes's own reasoning-effort words (its model picker sets them); "" leaves the model's default.
@@ -546,6 +547,13 @@ def _aim(call: dict[str, Any]) -> str:
     return f"{call.get('name')}:{target.strip().lower()}" if target else ""
 
 
+def _deed(call: dict[str, Any]) -> str:
+    """A gesture as the next request is told of it: its tool, what it aimed at, the words typed."""
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    words = [str(args[k]) for k in ("label", "name", "keys", "url", "text", "query", "task") if args.get(k)]
+    return " ".join(" ".join([str(call.get("name")), *words]).split())[:DEED_CHARS]
+
+
 def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[str, Any]]) -> str:
     """Counts the gestures of this turn that failed or were refused; returns what one aimed at when it has now
     failed twice (the model is going round in circles), else an empty string. Skipped steps do not count: they
@@ -758,6 +766,23 @@ class Brain:
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
+        done: list[dict[str, Any]] = []     # those that worked,
+        flight: list[dict[str, Any]] = []   # and those sent whose result is not known yet
+        app = send
+
+        def send(message: dict[str, Any]) -> None:
+            flight.extend([message["call"]] if message["type"] == "action" else message.get("calls") or [])
+            app(message)
+
+        def stopped(why: str, said: str = "") -> None:
+            """The request ends before its time: what it did stays known, so « continue » does not do it again."""
+            told = [why]
+            for title, calls in (("Déjà fait", done), ("Peut-être fait, à vérifier à l'écran", flight)):
+                if calls:
+                    told.append(f"{title} : " + " ; ".join(_deed(c) for c in calls[-DEEDS:]))
+            if self.shown.items:
+                told.append("Plan : " + ", ".join(f"« {stage} »" for stage in self.shown.items))
+            self._remember(text, f"{said} ({'. '.join(told)}.)".strip() if len(told) > 1 else f"{said} ({why})".strip())
         acted = False                 # a gesture or a Hermes tool has run for this request
         nudged = False
         asked_again = False  # a question asked in plain words, asked once more through a tool
@@ -787,7 +812,7 @@ class Brain:
             except _Amended:
                 continue
             except _Withdrawn:
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             except Exception as exc:  # provider refused, network
                 status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
@@ -795,7 +820,7 @@ class Brain:
                     send({"type": "error", "id": task_id, "quota": True, "error": live_rtc.quota_message(instead="brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
                     send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
-                self._remember(text, "(erreur du modèle)")
+                stopped("erreur du modèle")
                 return
             if not wire_calls and self.more.get(task_id):
                 continue
@@ -861,8 +886,9 @@ class Brain:
                 about = args.get("query") or args.get("url") or ""
                 send({"type": "tool", "id": task_id, "name": c["name"], "about": str(about)[:200], "chars": len(content)})
                 turn.append({"role": "tool", "tool_call_id": c["call_id"], "content": content})
+                done.append(c)
             if task_id in self.cancelled:
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             if not wire_calls:  # Hermes tools or invalid steps only: nothing for the Mac to do, think on
                 turn.extend(self._replies(planned, dict(invalid), None, {}))
@@ -879,14 +905,17 @@ class Brain:
                       **({"say": said} if said else {}), **quick})
             answer = receive(task_id)
             if answer is None:  # cancelled (Esc, the user spoke over it, the session ended)
-                self._remember(text, "(interrompu)")
+                stopped("interrompu")
                 return
             results = {str(r.get("call_id")): r.get("result") for r in answer.get("results") or []}
             results.update(invalid)
+            done += [c for c in wire_calls if isinstance(r := results.get(c["call_id"]), dict) and r.get("ok") is True]
+            flight.clear()
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
-                self._remember(text, "(bloqué)")
-                send({"type": "done", "id": task_id, "text": spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")})
+                said = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
+                stopped("bloqué", said)
+                send({"type": "done", "id": task_id, "text": said})
                 return
             value = _read_value(results, wire_calls)
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
@@ -919,7 +948,7 @@ class Brain:
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
-        self._remember(text, "(trop d'étapes)")
+        stopped("trop d'étapes", spoken("too_long"))
         send({"type": "done", "id": task_id, "text": spoken("too_long")})
 
     @staticmethod

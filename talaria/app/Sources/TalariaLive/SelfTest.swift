@@ -1689,6 +1689,11 @@ enum SelfTest {
         let answered = capsuleNow()
         check("À l'écrit, la demande est faite et la réponse se lit",
               session.testActions.count > before && answered.words.contains("Fait") && allSaid() == spokenBefore, "\(answered.words)")
+        let asked = session.testApprovals()
+        DispatchQueue.main.sync { session.ask("Cherche les factures de juin") }
+        pause(3)
+        check("Les validations rétablies dans Hermes comptent dès la demande suivante",
+              asked == "off" && session.testApprovals() == "manual", "\(asked) puis \(session.testApprovals())")
         session.testVoiceFails("Encore la même panne.")
         pause(0.2)
         check("Une panne déjà dite ne revient pas", !capsuleNow().words.contains("même panne"), capsuleNow().words)

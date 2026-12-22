@@ -123,6 +123,7 @@ final class SessionController {
         voiceFailed(reason, quota: quota)
     }
     func testProvider(_ name: String) { talk.lock(); brainInfo?["provider"] = name; talk.unlock() }
+    func testApprovals() -> String { approvals }
     func testKept(_ answer: [String: Any]) { kept(answer) }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
     func testFieldOpen() -> Bool { pill.testLayout().typing }
@@ -1552,6 +1553,10 @@ final class SessionController {
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
                 brain.stop()  // Gemini is the engine: no brain needed
             }
+        case "approvals":  // changed in Hermes since the brain started
+            let mode = message["mode"] as? String ?? "manual"
+            talk.lock(); brainInfo?["approvals"] = mode; talk.unlock()
+            Activity.main { $0.brain["approvals"] = mode }
         case "rtc":
             voiceOpened(message)
         case "chosen":  // a setting kept by the brain (saveChoice)
@@ -1600,6 +1605,9 @@ final class SessionController {
             break
         }
     }
+
+    /// Hermes's approval mode, as the brain last gave it.
+    private var approvals: String { talk.lock(); defer { talk.unlock() }; return brainInfo?["approvals"] as? String ?? "manual" }
 
     /// Actions that need neither the pointer nor the screen as it was.
     private static func opens(_ name: String) -> Bool { name == "open_app" || name == "open_url" }
@@ -2051,7 +2059,6 @@ final class SessionController {
         case .confirm(let what):
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
-            talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
             if approvals == "off" {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
             } else if plain, monitor.holds(needsMouse: true) {

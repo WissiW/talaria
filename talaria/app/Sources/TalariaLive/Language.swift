@@ -111,8 +111,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Mic off", "Micrófono apagado", "Mikrofon aus"),
     "Je m'en occupe…":
         ("On it…", "Me encargo…", "Wird erledigt…"),
-    "Je regarde %@…":
-        ("Looking at %@…", "Miro %@…", "Ich schaue mir %@ an…"),
     "Je regarde…":
         ("Looking…", "Miro…", "Ich schaue…"),
     "Je prépare…":

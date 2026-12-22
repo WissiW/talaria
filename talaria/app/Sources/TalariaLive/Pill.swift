@@ -410,28 +410,30 @@ struct PillView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: long ? .top : .center, spacing: 10) {
                             if left && !sphere {
-                                controls.padding(.leading, 6)
-                                if wide { Spacer(minLength: 0) }
+                                // Above a list or a field, the words start where they do, and the buttons of the mouse
+                                // come beside the sphere: nothing moves under it.
+                                controls(extras: !wide).padding(.leading, 6)
                                 if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
+                                if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                             }
                             Orb(activity: activity).frame(width: 46, height: 46)
                             if !left && !sphere {
                                 if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
                                 if wide { Spacer(minLength: 0) }
-                                controls.padding(.trailing, 6)
+                                controls(extras: true).padding(.trailing, 6)
                             }
                         }
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
-                                .padding(.leading, left ? 10 : 46)
-                                .padding(.trailing, left ? 0 : 6)
+                                .padding(.leading, left ? 40 : 46)
+                                .padding(.trailing, 6)
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {
                             Text(L("Dis son numéro ou son nom, ou clique."))
                                 .font(.system(size: 12))
-                                .foregroundStyle(.white.opacity(0.55))
-                                .padding(.leading, left ? 20 : 56)
+                                .foregroundStyle(.white.opacity(0.72))
+                                .padding(.leading, left ? 50 : 56)
                                 .padding(.bottom, 10)
                         }
                         if layout.typing && live {
@@ -486,7 +488,23 @@ struct PillView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? 0.2 : 0.8), execute: work)
     }
 
-    @ViewBuilder private var controls: some View {
+    /// Typing is one hover away; always there when the mic is off.
+    @ViewBuilder private var extraButtons: some View {
+        if live && (layout.hover || layout.typing || !activity.micOn) {
+            RoundButton(symbol: "keyboard", help: L("Écrire une demande"), on: layout.typing) {
+                layout.typing.toggle()
+                if layout.typing { focus(); DispatchQueue.main.async { fieldFocused = true } }
+            }
+            .transition(.opacity)
+        }
+        if live && (layout.hover || !activity.micOn || activity.words.text.isEmpty) {
+            RoundButton(symbol: activity.micOn ? "mic.fill" : "mic.slash.fill",
+                        help: activity.micOn ? L("Couper le micro") : L("Rouvrir le micro"), on: !activity.micOn, action: toggleMic)
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private func controls(extras: Bool) -> some View {
         if activity.countdown != nil {
             Button(action: cancel) {
                 Text(L("Annuler")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 0.24, green: 0.09, blue: 0.05))
@@ -501,19 +519,7 @@ struct PillView: View {
             RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
-                // Typing is one hover away; always there when the mic is off.
-                if live && (layout.hover || layout.typing || !activity.micOn) {
-                    RoundButton(symbol: "keyboard", help: L("Écrire une demande"), on: layout.typing) {
-                        layout.typing.toggle()
-                        if layout.typing { focus(); DispatchQueue.main.async { fieldFocused = true } }
-                    }
-                    .transition(.opacity)
-                }
-                if live && (layout.hover || !activity.micOn || activity.words.text.isEmpty) {
-                    RoundButton(symbol: activity.micOn ? "mic.fill" : "mic.slash.fill",
-                                help: activity.micOn ? L("Couper le micro") : L("Rouvrir le micro"), on: !activity.micOn, action: toggleMic)
-                        .transition(.opacity)
-                }
+                if extras { extraButtons }
                 RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : L("Arrêter Talaria (⌃Espace)"),
                             on: true, action: stop)
             }
@@ -598,7 +604,7 @@ struct Words: View {
         Text(text)
             .font(.system(size: 14))
             .lineSpacing(3)
-            .foregroundStyle(.white.opacity(soft ? 0.66 : 0.96))
+            .foregroundStyle(.white.opacity(soft ? 0.76 : 0.96))
             .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .contentTransition(.opacity)
@@ -632,7 +638,7 @@ private struct ChoiceText: View {
             if !choice.detail.isEmpty {
                 Text(choice.detail)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.62))
+                    .foregroundStyle(.white.opacity(0.74))
                     .lineLimit(lines)
             }
         }
@@ -691,7 +697,7 @@ private struct ChoiceCards: View {
     let choose: (Int) -> Void
 
     var body: some View {
-        let width = (470 - 10 * CGFloat(choices.count - 1)) / CGFloat(choices.count)
+        let width = (505 - 10 * CGFloat(choices.count - 1)) / CGFloat(choices.count)
         HStack(alignment: .top, spacing: 10) {
             ForEach(choices) { choice in
                 ChoiceCard(choice: choice, picked: picked == choice.id) { choose(choice.id) }
@@ -798,7 +804,9 @@ private struct Glass: ViewModifier {
         let tint = alert ? Color(red: 0.27, green: 0.11, blue: 0.07).opacity(0.86) : Color(red: 0.05, green: 0.05, blue: 0.12).opacity(0.72)
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.tint(tint), in: shape)
+            // The glass alone turns pale over a bright page or picture: a dark veil keeps every word readable there.
+            content.background((alert ? Color(red: 0.24, green: 0.09, blue: 0.05) : Color(red: 0.04, green: 0.04, blue: 0.09)).opacity(0.50), in: shape)
+                .glassEffect(.regular.tint(tint), in: shape)
         } else {
             fallback(content, tint)
         }

@@ -342,6 +342,15 @@ enum SelfTest {
             ("fin de séance", { $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
             ("erreur longue", { $0.failed = true; $0.status = "Le micro est indisponible : aucun micro n'a été trouvé sur ce Mac, branche-en un puis relance Talaria." }),
         ]
+        // What the voice says is what is written, also while the brain still thinks.
+        let written = DispatchQueue.main.sync { () -> (String, String) in
+            let a = Activity.shared
+            a.begin(); a.phase = .live; a.asked("Et ça ?"); a.working("v"); a.thinking = "Je regarde…"
+            let before = a.words.text
+            a.says("Je regarde ça.")
+            return (before, a.words.text)
+        }
+        check("Ce qui est dit est ce qui est écrit", written == ("Je regarde…", "Je regarde ça."), "\(written)")
         check("Un nombre garde son unité", Words.tied("à 16 h, lequel ? « Oui »") == "à 16\u{a0}h, lequel\u{a0}? «\u{a0}Oui\u{a0}»", "")
         let last = Words.latest(Words.tied(String(repeating: sentence, count: 4)).trimmingCharacters(in: .whitespaces))
         check("De tes mots, les derniers, sur deux lignes", last.hasPrefix("… ") && last.hasSuffix("mise à jour.") && Words.height(last) <= 42

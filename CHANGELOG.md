@@ -16,6 +16,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The words keep their distance from the edge of the glass whatever their length, no longer wrap again when the mouse
   brings the buttons, and never part a number from its unit.
 - Windows and Linux: a long answer is shown whole, on several lines, instead of being cut after the first.
+- Mac: what you hear is what you read. A short spoken line ("I'm looking at it") is written as it is said, not replaced
+  by another one naming the app in front.
+- Mac: the capsule is darker behind its words, to stay readable over a pale page, and the question above numbered
+  choices lines up with its hint.
 
 ## 0.16.0 — released with 0.17.0
 

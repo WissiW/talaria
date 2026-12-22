@@ -334,8 +334,7 @@ final class Activity: ObservableObject {
         let acted = mine.lastIndex { $0.kind == "action" } ?? -1
         let reply = !action.isEmpty ? "" : mine.enumerated().filter { $1.kind == "talaria" && $0 > acted }
             .map { Self.clean($1.text) }.filter { !$0.isEmpty }.joined(separator: "\n")
-        let waiting = workTurn == shownTurn && reply.count < 60  // "I'm on it": the title says it already
-        return (Self.tidy(mine.last { $0.kind == "you" }?.text ?? ""), Array(steps.suffix(3)), max(0, steps.count - 3), waiting ? "" : reply)
+        return (Self.tidy(mine.last { $0.kind == "you" }?.text ?? ""), Array(steps.suffix(3)), max(0, steps.count - 3), reply)
     }
 
     /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the

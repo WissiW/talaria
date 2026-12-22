@@ -1881,6 +1881,10 @@ enum SelfTest {
         all("Un champ se reconnaît à son nom", fields.filter {
             Judge.receives($0.0) != $0.1 || Judge.searches("AXTextField", $0.0) != $0.2 || Judge.looksFor($0.0) != $0.3 || Judge.messageBox($0.0) != $0.4 }.map(\.0))
 
+        // The trace.
+        let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": "suivi@dossier-martin.example"], "_at": "x", "label": "À"])
+        check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.>", told)
+
         // A search field.
         guardian.testChat = true
         func waits(_ name: String, _ role: String = "AXTextField") -> Bool { !shown(guardian.check(tool: "type_text", args: ["text": "ok", "submit": true], at: nil, aimed: (role, name))).isEmpty }

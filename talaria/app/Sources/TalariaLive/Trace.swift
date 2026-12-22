@@ -37,11 +37,11 @@ enum Trace {
         }
     }
 
-    /// An action's arguments, without what it types or where it browses in full.
+    /// An action's arguments, without what it types or hands to the agent, where it browses in full, nor what the brain adds for itself (_…).
     static func describe(_ args: [String: Any]) -> String {
-        args.sorted { $0.key < $1.key }.map { key, value in
+        args.filter { !$0.key.hasPrefix("_") }.sorted { $0.key < $1.key }.map { key, value in
             switch key {
-            case "text": return "text=<\((value as? String)?.count ?? 0) car.>"
+            case "text", "task": return "\(key)=<\((value as? String)?.count ?? 0) car.>"
             case "url": return "url=\(URL(string: (value as? String) ?? "")?.host ?? "?")"
             default: return "\(key)=\(value)"
             }

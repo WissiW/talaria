@@ -102,7 +102,7 @@ async function snap () {
 function setEscape (on) {
   if (on === escapeOn) return
   escapeOn = on
-  if (on) globalShortcut.register('Escape', () => session && session.cancelCurrent())
+  if (on) globalShortcut.register('Escape', () => session && session.stopEverything())
   else globalShortcut.unregister('Escape')
 }
 

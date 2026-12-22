@@ -19,6 +19,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
                   {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
                   {"type": "yes", "ask"}  (Windows, Linux) the user said yes to the question of that number
+                  {"type": "stop_agent"}  the user stopped everything: the Hermes agent at work in the background too.
+                  Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard"} once, at start
@@ -1266,16 +1268,47 @@ AGENT_TIMEOUT_S = 900
 
 
 def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callable[..., Any]] = None,
-                 hermes: str = "hermes") -> Callable[[str], dict[str, Any]]:
+                 hermes: str = "hermes", grace: float = 10.0) -> Callable[[str], dict[str, Any]]:
     """`ask_agent`: starts `hermes chat -q` (the profile's own agent, its model and settings) in the background and
-    returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it."""
+    returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it.
+    Its `stop()` ends that agent, `grace` seconds later by force."""
     import subprocess  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
 
-    # stdin closed: the brain's own stdin is the app's channel, a child must never read from it.
-    run = run or (lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=AGENT_TIMEOUT_S,
-                                              stdin=subprocess.DEVNULL))
+    from .companion_setup import own_environment  # noqa: PLC0415
 
+    lock = threading.Lock()
     busy: list[str] = []   # the task under way: one at a time, so a word misheard never starts it twice
+    agent: dict[str, Any] = {"child": None, "stopped": False}
+
+    def end(child: Any) -> None:
+        """This child only, never its group: what the agent left running on purpose is the user's."""
+        child.terminate()
+        by_force = threading.Timer(grace, child.kill)
+        by_force.daemon = True
+        by_force.start()
+
+    def run_child(argv: list[str]) -> Any:
+        # stdin closed: the brain's own stdin is the app's channel, a child must never read from it. Files, not pipes:
+        # a program the agent leaves running keeps a pipe open, and its answer would never come.
+        with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err:
+            with lock:
+                if agent["stopped"]:
+                    raise RuntimeError("stopped")
+                child = agent["child"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                                          env=own_environment())
+            try:
+                child.wait(timeout=AGENT_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                end(child)
+                child.wait()
+                raise
+            out.seek(0)
+            err.seek(0)
+            return SimpleNamespace(returncode=child.returncode, stdout=out.read(), stderr=err.read())
+
+    run = run or run_child
 
     def work(task: str) -> None:
         try:
@@ -1285,24 +1318,39 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:
                 raise RuntimeError(((done.stderr or "").strip() or answer)[-300:] or "no answer")
-            send({"type": "announce", "text": answer[:1200], "task": task[:300]})
+            message = {"type": "announce", "text": answer[:1200], "task": task[:300]}
         except Exception as exc:
-            send({"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
-                  "detail": live_rtc._scrub(exc)})
-        finally:
+            message = {"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_failed"),
+                       "detail": live_rtc._scrub(exc)}
+        with lock:
+            if agent["stopped"]:
+                message = {"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_stopped")}
             busy.clear()
+        send(message)
 
     def start(task: str) -> dict[str, Any]:
         task = (task or "").strip()
         if not task:
             return {"ok": False, "error": "task is empty"}
-        if busy:
-            return {"ok": False, "error": "already_running", "running": busy[0][:300],
-                    "note": "The agent is still on this task; its answer will be told. Do not ask it again."}
-        busy.append(task)
+        with lock:
+            if busy:
+                return {"ok": False, "error": "already_running", "running": busy[0][:300],
+                        "note": "The agent is still on this task; its answer will be told. Do not ask it again."}
+            busy.append(task)
+            agent.update(child=None, stopped=False)
         threading.Thread(target=work, args=(task,), daemon=True).start()
         return {"ok": True, "started": True, "note": "The agent works in the background; its answer will be told."}
 
+    def stop() -> None:
+        with lock:
+            if not busy or agent["stopped"]:
+                return
+            agent["stopped"] = True   # before its child exists, that is enough: it is never started
+            child = agent["child"]
+        if child is not None:
+            end(child)
+
+    start.stop = stop  # type: ignore[attr-defined]
     return start
 
 
@@ -1355,9 +1403,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     try:
         effort = str(setting("brain_effort", DEFAULT_EFFORT) or DEFAULT_EFFORT)
         run_tool = None
+        to_agent: Any = agent_runner(send) if dispatch else None
         if dispatch:
-            to_agent = agent_runner(send)
-
             def run_tool(name: str, args: dict[str, Any]) -> Any:
                 return to_agent(str(args.get("task") or "")) if name == "ask_agent" else dispatch(name, args)
         brain = Brain(complete or hermes_complete(model, provider, effort=effort),
@@ -1445,6 +1492,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "yes":
                 if driver is not None and isinstance(message.get("ask"), int):
                     driver.yes(message["ask"])
+            elif kind == "stop_agent":
+                if to_agent is not None:
+                    to_agent.stop()
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":

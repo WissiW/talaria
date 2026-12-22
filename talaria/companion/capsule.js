@@ -21,6 +21,7 @@ const PLACEHOLDER = { fr: 'Écris à Talaria…', en: 'Write to Talaria…', es:
 const STOP_TITLES = {
   close: { fr: 'Fermer', en: 'Close', es: 'Cerrar', de: 'Schließen' },
   task: { fr: 'Arrêter la tâche (Échap)', en: 'Stop the task (Esc)', es: 'Detener la tarea (Esc)', de: 'Aufgabe stoppen (Esc)' },
+  agent: { fr: 'Arrêter ton agent', en: 'Stop your agent', es: 'Detener a tu agente', de: 'Deinen Agenten stoppen' },
   session: { fr: 'Arrêter Talaria', en: 'Stop Talaria', es: 'Detener Talaria', de: 'Talaria beenden' }
 }
 const lang = (navigator.language || 'fr').slice(0, 2)
@@ -99,7 +100,7 @@ function render () {
   pill.dataset.mode = state.mode
   placeField()
   pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
-  const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : 'session']
+  const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : state.agent ? 'agent' : 'session']
   closeButton.title = stop[lang] || stop.en
   closeButton.setAttribute('aria-label', closeButton.title)
   micButton.setAttribute('aria-pressed', state.mic === false ? 'true' : 'false')

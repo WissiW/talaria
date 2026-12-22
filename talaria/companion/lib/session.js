@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, keepsTask, isFiller, isYes, holdsYes, opensWithYes, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -64,6 +64,8 @@ class Session {
     this.errandCount = 0
     this.countdown = null
     this.agreed = { at: -Infinity, said: '', over: true }  // the last yes, and what was said since
+    this.agentRuns = false        // the Hermes agent is on a task in the background (ask_agent)
+    this.agentStopAt = -Infinity
     this.choosing = false
     this.choiceError = ''
     this.startedAt = null
@@ -237,12 +239,29 @@ class Session {
       this.status = ''
       this.ui.hide()
       this.changed()
-    } else if (this.active) {
-      this.cancelCurrent()
+    } else if (this.active || this.agentRuns) {
+      this.stopEverything()
     } else {
       this.stop()
     }
   }
+
+  /** The Stop button, Esc, « stop »: the task, and the Hermes agent at work in the background. */
+  stopEverything () {
+    this.cancelCurrent()
+    this.stopAgent()
+  }
+
+  stopAgent () {
+    if (!this.agentRuns) return
+    this.agentRuns = false
+    this.agentStopAt = this.clock()
+    this.brain.send({ type: 'stop_agent' })  // its end is announced, and said
+    this.changed()
+  }
+
+  /** « Stop », « arrête l'agent », while one works or was just stopped by the same words. */
+  meansAgent (words) { return stopsAgent(words) && (this.agentRuns || this.clock() - this.agentStopAt < AGREED_MS) }
 
   keep (journal) {
     if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
@@ -341,6 +360,7 @@ class Session {
   onGeminiCall (id, name, args = {}, opened = this.clock()) {
     if (this.phase !== 'live' || !id) return
     if (name === 'stop') {
+      if (this.meansAgent(this.utterance)) this.stopAgent()
       this.cancelCurrent()
       this.voice.respond(id, name, L('stopped'))
       return
@@ -362,6 +382,12 @@ class Session {
       return
     }
     const words = String(args.request || '').trim() || this.utterance.trim()
+    if (this.meansAgent(this.utterance)) {
+      this.utterance = ''
+      this.stopAgent()
+      this.voice.respond(id, name, L('okay'))
+      return
+    }
     this.utterance = ''
     if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
     if (this.active) this.cancelTask(this.active)
@@ -395,6 +421,10 @@ class Session {
       if (!this.agreed.over) this.agreed.said += delta
       if (isStop(this.utterance)) this.cancelCurrent({ said: true })
       else if (!this.agreed.over && isRefusal(this.agreed.said)) { this.refusedAt = now; this.cancelCurrent({ said: true }) }
+    }
+    if (this.agentRuns && stopsAgent(this.utterance)) {  // whole: « arrête » may go on with « la musique »
+      const said = this.utterance
+      this.later(() => { if (this.utterance === said) this.stopAgent() }, SETTLE_MS)
     }
     this.changed()
   }
@@ -496,6 +526,12 @@ class Session {
       if (opensWithYes(words) && !isYes(words)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
+    if (this.meansAgent(words)) {
+      if (isStop(words)) this.cancelCurrent()
+      this.stopAgent()
+      this.voice.speak(L('okay'), delegation)
+      return
+    }
     if (words && this.choices.length) {  // choices on screen: « aucun » puts them away, a clear pick answers them
       if (isNoChoice(words)) { this.dropChoices(); this.voice.speak(L('okay'), delegation); this.changed(); return }
       const answer = this.answering(words)
@@ -551,6 +587,11 @@ class Session {
     const words = String(text || '').trim()
     if (words && this.phase === 'connecting') { this.waiting = words; this.changed(); return true }
     if (!words || this.phase !== 'live') return false
+    if (this.agentRuns && stopsAgent(words)) {
+      if (isStop(words)) this.cancelCurrent()
+      this.stopAgent()
+      return true
+    }
     const c = mine && this.countdown
     if (c) {
       const yes = isYes(words, c.text)
@@ -671,6 +712,7 @@ class Session {
     switch (kind) {
       case 'ready': {
         this.brainInfo = message
+        this.agentRuns = false
         const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
@@ -756,8 +798,12 @@ class Session {
         if (done) { this.chooseWaiters.delete(message.ref); const { type, ref, ...rest } = message; done(rest) }
         break
       }
+      case 'tool':
+        if (message.name === 'ask_agent') { this.agentRuns = true; this.changed() }
+        break
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
         const text = String(message.text || '')
+        this.agentRuns = false
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
         if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(text, null)
@@ -787,6 +833,7 @@ class Session {
 
   onBrainExit (message) {
     this.brainInfo = null
+    this.agentRuns = false
     if (this.phase !== 'idle') this.fail(message || L('brainError', 'arrêt'))
   }
 
@@ -869,7 +916,7 @@ class Session {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
-      form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,
+      form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),

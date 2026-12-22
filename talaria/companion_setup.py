@@ -88,6 +88,14 @@ def command(platform: str = sys.platform) -> list[str]:
     return [str(executable(platform)), *(["--no-sandbox"] if no_sandbox(platform) else []), str(home(platform) / "app")]
 
 
+def own_environment() -> dict[str, str]:
+    """This environment, without what Hermes granted or noted for the one conversation that started us: an agent
+    started later would inherit a yes to everything."""
+    ours = ("HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS", "HERMES_SESSION_SOURCE", "HERMES_SESSION_SOURCE_EXPLICIT",
+            "HERMES_SINGLE_QUERY_SESSION", "HERMES_CRON_SESSION")
+    return {name: value for name, value in os.environ.items() if name not in ours}
+
+
 def launch(platform: str = sys.platform, popen: Callable[..., Any] = subprocess.Popen) -> bool:
     """Starts the companion in the background (a second start only toggles the capsule: one instance)."""
     if not installed(platform):
@@ -97,7 +105,7 @@ def launch(platform: str = sys.platform, popen: Callable[..., Any] = subprocess.
         flags["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         flags["start_new_session"] = True
-    popen([*command(platform), "--background"], **flags)
+    popen([*command(platform), "--background"], env=own_environment(), **flags)
     return True
 
 

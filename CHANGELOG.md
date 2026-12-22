@@ -93,6 +93,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **It says what is wrong**
 
+- The thinking effort could not be changed from Talaria's page any more. It has its own line in the settings.
 - With the Claude subscription plugin of Hermes, every request was refused ("the model turned the request down"). Talaria now
   speaks to it its own way.
 - A model that is signed out, gone, outside your plan, or that cannot see the screen or use tools: Talaria says which, and

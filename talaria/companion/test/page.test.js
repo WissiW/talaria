@@ -10,7 +10,8 @@ const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = 'fragment
 const useEffect = () => {}, useRef = current => ({ current }), useState = first => [typeof first === 'function' ? first() : first, () => {}]
 const sdk = {
   atom: value => ({ get: () => value, set: next => { value = next } }), useValue: atom => atom.get(),
-  usePluginI18n: () => key => LOCALES[globalThis.pageLanguage][key] ?? key, host: { state: {} }, Codicon: 'i'
+  usePluginI18n: () => key => LOCALES[globalThis.pageLanguage][key] ?? key, host: { state: {}, notify () {} }, Codicon: 'i',
+  DropdownMenu: 'menu', DropdownMenuTrigger: 'trigger', DropdownMenuContent: 'content', STATUSBAR_AREAS: {}
 }
 `
 
@@ -89,5 +90,45 @@ test('the slow cursor is offered on the Mac only: elsewhere the switch did nothi
     const name = LOCALES[language].guided
     assert.ok((await shown(RUNNING, language)).includes(name), 'offered on the Mac')
     for (const platform of ['win32', 'linux']) assert.ok(!(await shown({ ...RUNNING, platform }, language)).includes(name), platform)
+  }
+})
+
+function buttons (node, found = []) {
+  if (Array.isArray(node)) node.forEach(child => buttons(child, found))
+  else if (node && typeof node === 'object') {
+    if (node.type === 'button') found.push(node)
+    buttons(typeof node.type === 'function' ? node.type(node.props || {}) : (node.props || {}).children, found)
+  }
+  return found
+}
+
+test('the thinking effort has its own line, with every level the app takes, and one click changes it', async () => {
+  const module = await page()
+  const sent = []
+  const rest = async (path, options) => {
+    if (options) sent.push(options.body)
+    return { ok: true, running: true }
+  }
+  const ctx = { rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket () {}, setInterval () {} }
+  module.default.register(ctx)
+  const swift = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'Sources', 'TalariaLive', 'SessionController.swift'), 'utf8')
+  const taken = JSON.parse(swift.match(/case "effort" where (\[[^\]]+\])/)[1])
+    .filter(level => level !== 'default') // the plugin keeps « low » for it: not a choice of its own
+  for (const language of LANGUAGES) {
+    const words = module.LOCALES[language]
+    const state = { ...RUNNING, brain: { engine: 'gpt-live', provider: 'nous', model: 'anthropic/claude-opus-5.6', effort: 'low' } }
+    const told = await shown(state, language)
+    assert.ok(words.effortLabel && told.includes(words.effortLabel), told.slice(-600))
+    const all = buttons(module.Page())
+    for (const level of taken) {
+      const label = words['effort_' + level]
+      const button = all.find(b => text(b).trim().toLowerCase() === label.toLowerCase() && 'aria-pressed' in b.props)
+      assert.ok(button, `${language} : ${level}`)
+      assert.strictEqual(button.props['aria-pressed'], level === 'low')
+      sent.length = 0
+      button.props.onClick()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepStrictEqual(sent, level === 'low' ? [] : [{ cmd: 'choose', which: 'effort', text: level }])
+    }
   }
 })

@@ -31,20 +31,24 @@ What changes for the person using Talaria, version by version. Dates are when th
   notification that passes, or scrolling to check, no longer undoes it.
 - A web page's own "delete for good?" dialog asks for your yes too. Everyday clicks (shop pages, signing out, a right
   click) no longer do.
-- Windows and Linux: a command you dictate runs at once, and one Talaria wrote itself is shown for three seconds. One that
-  erases, sends a file out, runs something downloaded, or was only read on the screen waits for your yes.
-- Windows and Linux: before anything goes to your Hermes agent, the capsule shows the whole order. If you never spoke of
-  your agent, it waits for your yes.
+- A command you dictate runs at once, and one Talaria wrote itself is shown for three seconds. One that erases, sends a
+  file out, runs something downloaded, or was only read on the screen waits for your yes. So does a line that was edited,
+  recalled from the history or left in another tab, whichever key or button runs it.
+- A paste you did not ask for in a terminal shows what is copied and waits for your yes. If you copy something else
+  meanwhile, nothing is pasted.
+- Before anything goes to your Hermes agent, the capsule shows the whole order, even when Talaria writes it in your agent's
+  own window. If you never spoke of your agent, it waits for your yes.
 - Windows and Linux: when Hermes wants your approval for the mouse and keyboard, the capsule asks you, once a session.
   Talaria no longer answers for you.
 - "Stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, even one that was just
   starting, and Talaria tells you once it has stopped.
-- Windows and Linux: the Delete key on a file, a mail or a photo waits for your yes, and on a page with a button that pays,
-  Talaria no longer presses Return in a field.
+- The Delete key on a file, a mail or a photo waits for your yes, and so does something dropped on the bin.
+- The last button of an order ("Place your order", "Order now"...) waits for your yes. On a page with a button that pays,
+  Talaria no longer presses Return in a field; on the Mac, a space or Return on a button counts as a click on it.
 - "Don't save" and "Anyone with the link" wait three seconds.
 - A task handed by your Hermes agent asks for Hermes's own approval, and "always" covers that task only. When it needed your
-  yes and did not get it, it comes back as not done. Windows and Linux: if nobody has touched the computer for two minutes,
-  what it wants to send waits for a yes too.
+  yes and did not get it, it comes back as not done. If nobody has touched the computer for two minutes, what it wants to
+  send waits for a yes too.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
 
@@ -76,13 +80,17 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Windows and Linux: what a web page or a mail tells Talaria to do does not count as your words, by a side door either: a
   right click that pastes, the terminal of a code editor, a remote session, the address bar.
-- Windows and Linux: an address you did not name, on another site than the one in front, is shown for three seconds with
-  its end. So is a stranger's e-mail address before it goes into To, Cc, a share or an invitation.
+- An address you did not name, on another site than the one in front, is shown for three seconds with its end, and opens
+  exactly as it was shown. So is a stranger's e-mail address before it goes into To, Cc, a share or an invitation.
+- Mac: an address typed in Spotlight, Raycast, Alfred or LaunchBar is shown too. The terminal's Run button, something
+  dropped in a terminal, "paste the selection" and a script in Script Editor are checked like a command.
+- Mac: what you type yourself in the terminal counts: Talaria no longer takes the line for its own.
 - Talaria refuses to send a code or an e-mail address read on your screen to a site you did not name.
-- On every system, your Hermes agent gets your own words apart from what was read on the screen. With the Gemini voice on
-  Windows and Linux, only what you really said counts as your words.
+- On every system, your Hermes agent gets your own words apart from what was read on the screen. With the Gemini voice,
+  only what you really said counts as your words.
 - More banks, payment and tax sites are off limits, and an arena or a song named after a bank no longer is. The apps, sites
   and words you add in the settings add to the built-in lists instead of replacing them.
+- Mac: `trace.log` keeps only the length of a question or of an order for your agent, never its words.
 - Windows and Linux: `trace.log` no longer holds the texts typed nor whole addresses. Only you can read it, it stops at
   1 MB with one previous file, and an old one that holds typed texts is deleted.
 
@@ -99,7 +107,12 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: a message of several lines stays one message there too. A reply whose text is not found in its field is not sent:
   Talaria looks at the screen first. In a web chat (WhatsApp, Slack, Messenger...), Return waits for the countdown.
 - Mac: a bank, payment or tax site is recognised in Firefox and the other browsers too, by its address or its title. A
-  card number or an IBAN is refused whatever the field is called. Emptying the Trash with the keyboard waits.
+  card number or an IBAN is refused whatever the field is called. Emptying the Trash with the keyboard waits. Bank apps
+  (Revolut, PayPal, Wise...) are off limits, not only their sites.
+- Mac: if another window or app comes in front during the three seconds, nothing is done and Talaria looks again. Moving the
+  mouse no longer cancels a command being shown; it still stops a message about to leave.
+- Mac: a shortcut that sends or deletes waits however it is written. In Mail and Outlook, Return only starts a new line and
+  no longer counts as a send.
 - Asked for "Save", Talaria never takes "Don't Save", nor "Unlock" for "Lock" or "Stop Sharing" for "Share". When the button
   you named is not there, it looks at the screen again.
 - Mac: take an order back in the same breath ("Open Notes, no, Safari instead", "Click Send, hold on") and nothing is done

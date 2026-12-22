@@ -1,0 +1,60 @@
+'use strict'
+// The Talaria page in Hermes (desktop/plugin.js), rendered to text with stand-ins for React and Hermes's kit.
+const test = require('node:test')
+const assert = require('node:assert')
+const fs = require('fs')
+const path = require('path')
+
+const KIT = `
+const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = 'fragment'
+const useEffect = () => {}, useRef = current => ({ current }), useState = first => [typeof first === 'function' ? first() : first, () => {}]
+const sdk = {
+  atom: value => ({ get: () => value, set: next => { value = next } }), useValue: atom => atom.get(),
+  usePluginI18n: () => key => LOCALES[globalThis.pageLanguage][key] ?? key, host: { state: {} }, Codicon: 'i'
+}
+`
+
+let loaded = null
+function page () {
+  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
+    .replace(/^import .*$/gm, '')
+  loaded = loaded || import('data:text/javascript,' + encodeURIComponent(KIT + source + '\nexport { Page, $state, LOCALES }'))
+  return loaded
+}
+
+function text (node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node !== 'object') return String(node) + ' '
+  if (Array.isArray(node)) return node.map(text).join('')
+  if (typeof node.type === 'function') return text(node.type(node.props || {}))
+  return node.type === 'style' ? '' : text((node.props || {}).children)
+}
+
+async function shown (state, language = 'en') {
+  const { Page, $state } = await page()
+  globalThis.pageLanguage = language
+  $state.set(state)
+  return text(Page()).replace(/\s+/g, ' ')
+}
+
+const LANGUAGES = ['en', 'fr', 'es', 'de']
+const RUNNING = { running: true, platform: 'darwin', mode: 'idle', phase: 'idle', items: [], brain: {},
+  permissions: { screen: true, accessibility: true, microphone: true } }
+// What plugin_api.py's closed_state() answers for an installed app that is not running.
+const CLOSED = { running: false, supported: true, platform: 'darwin', installed: true, installing: false, install_error: '',
+  install_step: '', install_note: '', mode: 'idle', phase: 'idle', items: [] }
+
+test('ready, and its shortcut, only while the app runs', async () => {
+  const { LOCALES } = await page()
+  for (const language of LANGUAGES) {
+    const words = LOCALES[language]
+    const ready = new RegExp(`${words.ready} (⌃|Ctrl)`)
+    assert.match(await shown(RUNNING, language), ready)
+    for (const platform of ['darwin', 'win32']) {
+      const closed = await shown({ ...CLOSED, platform }, language)
+      assert.doesNotMatch(closed, ready, 'the shortcut does nothing yet')
+      assert.ok(words.closed && closed.includes(words.closed), closed.slice(0, 200))
+      assert.ok(closed.includes(words.tryNow), 'the button that opens it')
+    }
+  }
+})

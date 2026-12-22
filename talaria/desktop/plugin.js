@@ -101,6 +101,7 @@ const LOCALES = {
     k3t: "move it and Talaria pauses",
     k4t: "of warning before it sends, pays or deletes",
     ready: "Ready",
+    closed: "Talaria Live is closed: the button opens it.",
     voice: "Voice: {m}",
     open: 'Open Talaria', start: 'Start Talaria', stop: 'Stop Talaria', toggle: 'Talaria: start or stop listening', stopShort: 'Stop', starting: 'Starting…', cancel: 'Cancel', settings: 'Settings',
     idle: "Talaria",
@@ -205,6 +206,7 @@ const LOCALES = {
     k3t: "bouge-la et Talaria se met en pause",
     k4t: "pour annuler avant un envoi, un paiement ou une suppression",
     ready: "Prête",
+    closed: "Talaria Live est fermée : le bouton l'ouvre.",
     voice: "Voix : {m}",
     open: 'Ouvrir Talaria', start: 'Démarrer Talaria', stop: 'Arrêter Talaria', toggle: "Talaria : démarrer ou arrêter l'écoute", stopShort: 'Arrêter', starting: 'Démarrage…', cancel: 'Annuler', settings: 'Réglages',
     idle: "Talaria",
@@ -347,6 +349,7 @@ const LOCALES = {
     k3t: "muévelo y Talaria se pone en pausa",
     k4t: "para cancelar antes de enviar, pagar o eliminar",
     ready: "Lista",
+    closed: "Talaria Live está cerrada: el botón la abre.",
     voice: "Voz: {m}",
   },
   de: {
@@ -479,6 +482,7 @@ const LOCALES = {
     k3t: "beweg sie, und Talaria pausiert",
     k4t: "zum Abbrechen vor Senden, Zahlen oder Löschen",
     ready: "Bereit",
+    closed: "Talaria Live ist geschlossen: Der Knopf öffnet sie.",
     voice: "Stimme: {m}",
   },
   // Not translated yet: the page reads English, the voice still knows which language to expect.
@@ -1017,7 +1021,8 @@ function Home({ state, t, open }) {
             children: missing.map(name => jsxs('button', { type: 'button', onClick: () => command('permissions', { which: name }), children: [t(name), jsx('b', { children: t('allow') })] }, name))
           })
         : null,
-      missing.length ? null : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t('toCall')] }),
+      missing.length ? null : !state.running ? jsx('p', { className: 'tal-ready', children: t('closed') })  // the shortcut does nothing yet
+        : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t('toCall')] }),
       jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') })
     ]
   })

@@ -16,6 +16,8 @@ enum SelfTest {
 
     static func main(arguments: [String]) {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        LoginItem.ask = { _ in .off }  // this Mac's own list is never read nor changed
+        LoginItem.settings = {}
         Kept.startTrial()
         Settings.shared.load()
         History.enabled = false
@@ -1865,8 +1867,155 @@ enum SelfTest {
         check("L'app a son icône", icon != nil && Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String == "Talaria", "\(icon?.size ?? .zero)")
     }
 
+    /// Talaria opens with the Mac: silent at start-up, on by itself once, then as the person wants. The Mac's list is a stand-in.
+    private static func startTrial() {
+        line("")
+        line("Ouvrir avec le Mac")
+        var list = LoginItem.State.off, asked: [Bool] = [], refuses = false, opened = 0
+        let real = (LoginItem.ask, LoginItem.settings, LoginItem.app, LoginItem.build)
+        defer { (LoginItem.ask, LoginItem.settings, LoginItem.app, LoginItem.build) = real }
+        LoginItem.ask = { wanted in
+            guard let wanted else { return list }
+            asked.append(wanted)
+            if wanted && refuses { return .refused }
+            list = wanted ? .on : .off
+            return list
+        }
+        LoginItem.settings = { opened += 1 }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let mine = home.appendingPathComponent("Applications/Talaria Live.app"), everyones = URL(fileURLWithPath: "/Applications/Talaria Live.app")
+        func starts(_ app: URL, _ build: String) {
+            asked = []
+            LoginItem.app = app
+            LoginItem.build = { build }
+            LoginItem.started()
+            DispatchQueue.main.sync {}
+        }
+        func shown() -> String { DispatchQueue.main.sync { Activity.shared.snapshot()["autostart"] as? String ?? "–" } }
+
+        // A copy that is only being tried says nothing, takes nothing, and does not count as the first launch.
+        let others = ["/private/tmp/essai/Talaria Live.app", "/Volumes/Talaria/Talaria Live.app", home.path + "/Downloads/Talaria Live.app",
+                      "/private/var/folders/ab/cd/X/AppTranslocation/1234/d/Talaria Live.app", home.path + "/Applications.old/Talaria Live.app"]
+        for other in others { starts(URL(fileURLWithPath: other), "1") }
+        check("Une copie d'essai, d'une image disque ou des téléchargements n'est pas inscrite", asked.isEmpty && list == .off && shown() == "–", "\(asked), \(shown())")
+
+        starts(mine, "1")
+        check("Au premier lancement, elle s'inscrit une fois", asked == [true] && shown() == "on" && LoginItem.untold, "\(asked), \(shown())")
+        starts(mine, "1")
+        check("Aux suivants, elle ne redemande rien", asked.isEmpty && shown() == "on", "\(asked)")
+
+        // Rebuilt or moved: macOS may still list the one before, or have lost it.
+        starts(mine, "2")
+        check("Recompilée, elle prend la place de la précédente", asked == [false, true] && list == .on, "\(asked)")
+        list = .off
+        starts(mine, "3")
+        check("Recompilée et perdue par macOS : elle revient", asked == [true] && shown() == "on", "\(asked)")
+        starts(everyones, "3")
+        check("Déplacée, elle s'inscrit à sa nouvelle place", asked == [false, true] && list == .on, "\(asked)")
+        asked = []
+        LoginItem.leave()
+        LoginItem.look()  // System Settings closed while the new one is being built
+        let left = (asked, list)
+        starts(everyones, "3")  // the update stopped half way: the same one starts again
+        check("Avant une mise à jour, l'ancienne se retire et la suivante revient", left.0 == [false] && left.1 == .off && asked == [true] && list == .on, "\(left), \(asked)")
+
+        // Removed by the person, here or in System Settings: for good.
+        list = .off
+        LoginItem.look()
+        DispatchQueue.main.sync {}
+        let seen = shown()
+        for build in ["3", "4"] { starts(everyones, build) }
+        check("Enlevée dans les Réglages : elle le montre et ne se remet jamais", seen == "off" && asked.isEmpty && list == .off && shown() == "off", "\(seen), \(asked)")
+        LoginItem.leave()
+        check("Une mise à jour ne la remet pas non plus", asked.isEmpty, "\(asked)")
+
+        // The switch, from the page and from the menu.
+        let app = DispatchQueue.main.sync { AppDelegate() }
+        func press(_ which: String) -> [String: Any] {
+            DispatchQueue.main.sync { let answer = app.command("autostart", ["which": which]); return (answer["state"] as? [String: Any]) ?? answer }
+        }
+        func ticked() -> NSControl.StateValue? { DispatchQueue.main.sync { app.menu().items.first { $0.title == L("Ouvrir avec le Mac") }?.state } }
+        let on = (press("on")["autostart"] as? String, ticked()), off = (press("off")["autostart"] as? String, ticked())
+        check("La page et le menu l'allument, l'éteignent et montrent la vérité", on == ("on", .on) && off == ("off", .off) && list == .off && opened == 0, "\(on), \(off)")
+        check("Une autre valeur ne change rien", press("maybe")["error"] != nil && list == .off, "")
+        refuses = true
+        let refused = press("on")["autostart"] as? String
+        check("Refusée par le Mac : elle le dit et ouvre ses réglages", refused == "refused" && opened == 1 && ticked() == .off, "\(refused ?? "rien"), \(opened)")
+        refuses = false
+        LoginItem.app = URL(fileURLWithPath: others[0])
+        DispatchQueue.main.sync { Activity.shared.opensWithMac = nil }
+        check("Une copie d'essai n'a pas ce réglage", press("on")["error"] != nil && list == .off && ticked() == nil, "")
+
+        // Told once, in a session, and only if it came on by itself.
+        ["autostart", "autostartCopy", "autostartNews"].forEach { Kept[$0] = nil }
+        list = .off
+        refuses = true
+        starts(mine, "5")
+        check("Un Mac géré qui refuse : pas d'annonce, pas d'insistance", asked == [true] && !LoginItem.untold && opened == 1, "\(asked)")
+        starts(mine, "6")
+        check("… même à la version suivante", asked.isEmpty, "\(asked)")
+        refuses = false
+        Kept["autostart"] = nil
+        starts(mine, "7")
+        let told = DispatchQueue.main.sync { () -> [String] in
+            defer { Activity.shared.note = "" }
+            return (0..<2).map { _ in Activity.shared.note = ""; app.session.testTellOpening(); return Activity.shared.note }
+        }
+        check("Elle prévient à la première séance", told[0].hasPrefix(L("Je m'ouvre maintenant avec ton Mac.")) && told[0].contains("Hermes"), told[0])
+        DispatchQueue.main.sync { app.session.testTellOpening() }
+        Thread.sleep(forTimeInterval: 3.3)
+        let again = DispatchQueue.main.sync { () -> String in Activity.shared.note = ""; app.session.testTellOpening(); return Activity.shared.note }
+        check("Une fois lue, elle ne le redit pas ; à peine vue, si", told[1] == told[0] && again.isEmpty, "« \(again) »")
+
+        // Opened by the Mac: nothing at all before the first press.
+        var questions = 0, presses = 0
+        DispatchQueue.main.sync {
+            app.askAccess = { questions += 1 }
+            app.invite = {}
+            app.press = { presses += 1 }
+            app.session.testBrain(["/bin/cat"])
+            app.opened(["TalariaLive"])
+        }
+        let windows = DispatchQueue.main.sync { NSApp.windows.filter(\.isVisible).count }
+        check("Ouverte par le Mac : rien à l'écran, rien demandé, pas de cerveau", questions == 0 && windows == 0 && !app.session.testBrainRuns, "\(questions), \(windows)")
+        DispatchQueue.main.sync { _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) }
+        let early = presses
+        DispatchQueue.main.sync { app.openedAt = Date(timeIntervalSinceNow: -6); _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false) }
+        check("Ouverte deux fois de suite par le Mac, elle ne s'écoute pas parler ; rouverte plus tard, si", early == 0 && presses == 1, "\(early), \(presses)")
+        DispatchQueue.main.sync { app.follow(.connecting); app.follow(.live); app.follow(.idle); app.follow(.connecting) }
+        check("Les autorisations se demandent au premier appel, une fois", questions == 1, "\(questions)")
+        app.session.wakeBrain(for: "gemini")
+        let gemini = app.session.testBrainRuns
+        app.session.wakeBrain(for: nil)
+        check("Le cerveau part au premier appel, pas avec la voix Gemini", !gemini && app.session.testBrainRuns, "")
+        app.session.testStopBrain()
+        DispatchQueue.main.sync { Activity.shared.brain = ["engine": "gpt-live", "color": "#d0452b"] }
+        check("La page garde ses réglages en attendant le cerveau", (Activity.kept()["color"] as? String) == "#d0452b", "\(Activity.kept())")
+        let installed = DispatchQueue.main.sync { () -> (Int, Bool) in
+            let app = AppDelegate()
+            var questions = 0
+            app.askAccess = { questions += 1 }
+            app.session.testBrain(["/bin/cat"])
+            app.opened(["TalariaLive", "--installed"])
+            defer { app.session.testStopBrain() }
+            return (questions, app.session.testBrainRuns)
+        }
+        check("Ouverte par une installation : elle demande tout de suite et se prépare", installed == (1, true), "\(installed)")
+        DispatchQueue.main.sync { Activity.shared.brain = [:]; Activity.shared.opensWithMac = nil }
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString).lock")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let first = Settings.hold(file), second = Settings.hold(file)
+        if let first { close(first) }
+        let third = Settings.hold(file)
+        check("Une seule Talaria à la fois ; la place se libère quand elle se ferme", first != nil && second == nil && third != nil, "\(String(describing: second))")
+        if let third { close(third) }
+        check("Sans dossier où l'écrire, elle s'ouvre quand même", Settings.hold(URL(fileURLWithPath: "/dev/null/x.lock")) != nil, "")
+    }
+
     private static func routing() {
         accessTrial()
+        startTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }

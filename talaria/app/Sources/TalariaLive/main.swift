@@ -10,6 +10,9 @@ if CommandLine.arguments.contains("--selftest") {
     SelfTest.main(arguments: CommandLine.arguments)
 }
 
+// A second copy, moved or built elsewhere, would take the shortcut and the link of the one already open: it leaves.
+guard Settings.hold(Settings.shared.folder.appendingPathComponent("app.lock")) != nil else { exit(0) }
+
 // Menu-bar app: no Dock icon, no main window. Control-Space (by default) starts and stops a session.
 let application = NSApplication.shared
 let appDelegate = AppDelegate()

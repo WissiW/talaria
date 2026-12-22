@@ -132,6 +132,16 @@ final class Settings {
         if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
     }
 
+    /// Takes the only place there is for a running Talaria, for each person on this Mac; nil when another copy has it. The
+    /// system gives it back when the app ends, however it ends.
+    static func hold(_ file: URL) -> Int32? {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let place = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard place >= 0, flock(place, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK else { return place }  // cannot tell: it opens
+        close(place)
+        return nil
+    }
+
     func setGuided(_ on: Bool) {
         data.guided = on
         save()

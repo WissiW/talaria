@@ -34,7 +34,7 @@ companion = _load("companion_setup")
 steps = _load("setup_steps")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
-                      "history", "conversation", "forget", "install"})
+                      "history", "conversation", "forget", "install", "autostart"})
 LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 
 
@@ -56,7 +56,14 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"],
-            "mode": "idle", "phase": "idle", "items": []}
+            "mode": "idle", "phase": "idle", "items": [], **opens_with()}
+
+
+def opens_with() -> dict[str, str]:
+    """Whether Talaria opens with the computer: "on", "off", or "refused" in the system's settings. On Windows and Linux
+    the system knows, app open or not; a Mac tells it to the app alone, whose state has it. No key: nothing to show."""
+    now = companion.autostart_state() if sys.platform != "darwin" and installed() else ""
+    return {"autostart": now} if now else {}
 
 
 def tools_on() -> bool:
@@ -70,7 +77,7 @@ def tools_on() -> bool:
 
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
-    return {**state, "install_note": INSTALL["note"]} if INSTALL["note"] else state
+    return {**state, **opens_with(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
 
 
 async def install() -> dict[str, Any]:
@@ -124,7 +131,7 @@ def _build() -> None:
         tools = "xcrun" in done.stderr or "xcode-select" in done.stderr or "swiftc" in done.stderr
         INSTALL["error"] = "no_tools" if tools else (done.stderr.strip()[-300:] or "build failed")
         return
-    subprocess.run(["/usr/bin/open", "-g", str(APPS[0])], check=False)
+    subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False)
 
 
 async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[str, Any]]:
@@ -180,6 +187,12 @@ async def command(body: Command) -> dict[str, Any]:
         raise HTTPException(400, "unknown command")
     if body.cmd == "install":
         return await install()
+    if body.cmd == "autostart":
+        if body.which not in ("on", "off"):
+            raise HTTPException(400, "on or off")
+        if sys.platform != "darwin" and installed():  # the system's to keep: the app need not run
+            companion.autostart(enable=body.which == "on")
+            return {"ok": True, "state": await state()}
     request = {"cmd": body.cmd, "text": body.text, "which": body.which}
     answer = await ask(request)
     if answer is None:

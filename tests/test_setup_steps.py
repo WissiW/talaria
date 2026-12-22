@@ -132,6 +132,7 @@ def page_backend(monkeypatch):
     spec = importlib.util.spec_from_file_location("talaria_page_test", ROOT / "dashboard" / "plugin_api.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.companion.autostart_state = lambda *a: ""   # not this computer's own setting
     return module
 
 

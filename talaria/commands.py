@@ -6,6 +6,7 @@ the two toolsets it drives, and lists the rest as suggestions you apply yourself
 from __future__ import annotations
 
 import json
+import os
 import time
 import re
 import shutil
@@ -14,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import brain, live, live_rtc, safety
+from . import brain, link, live, live_rtc, safety
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -123,7 +124,7 @@ def setup_cli(subparser: Any) -> None:
     close = sub.add_parser("rtc-close", help="End a GPT-Live session opened on Nous credits")
     close.add_argument("release_id")
     app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : la compile ; Windows, Linux : l'app compagnon)")
-    app.add_argument("--dest", default=str(Path.home() / "Applications"), help="Dossier d'installation")
+    app.add_argument("--dest", default="", help="Dossier d'installation (sinon là où est l'app, ou ~/Applications)")
     app.add_argument("--open", action="store_true", help="Open the app after installing it")
 
 
@@ -269,6 +270,18 @@ def prepare_first_install(*, out: Callable[[str], None] = print, steps: Any = No
     return True
 
 
+APP_FOLDERS = (Path.home() / "Applications", Path("/Applications"))
+
+
+def app_folder() -> Path:
+    """Where the Mac app already is: an update built beside it would leave two, and macOS could open the old one at login."""
+    for folder in APP_FOLDERS:
+        app = folder / "Talaria Live.app"
+        if app.exists() and os.access(folder, os.W_OK) and os.access(app, os.W_OK):
+            return folder
+    return APP_FOLDERS[0]
+
+
 def app_present(dest: str) -> bool:
     if sys.platform != "darwin":
         from . import companion_setup  # noqa: PLC0415
@@ -292,14 +305,21 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return install_companion(open_after=open_after, out=out)
     run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
     hermes = shutil.which("hermes") or sys.argv[0] or ""
+    # macOS may tell one build of an app from the next and keep both among those it opens at login: the one being replaced
+    # leaves first, the new one takes its place when it opens.
+    left = link.ask({"cmd": "autostart", "which": "update"}) if app_present(dest) else None
     code = run(["/bin/bash", str(script), dest, hermes])
     if code != 0:
+        if ((left or {}).get("state") or {}).get("autostart") == "on":
+            link.ask({"cmd": "autostart", "which": "on"})
         out(tr("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : ",
                "The build failed. Details are just above; without Apple's developer tools: ") + "xcode-select --install")
         return code
     # An app left open keeps running the old version (and its brain) until it quits: an update would not show.
     # Quit it cleanly and open the new one.
-    running = ["/usr/bin/pgrep", "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+    # Only this person's: on a shared Mac, someone else's is open too.
+    mine = str(getattr(os, "getuid", int)())  # none on Windows, where only the tests come here
+    running = ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
     was_open = run(running) == 0
     if was_open:
         run(["/usr/bin/osascript", "-e", 'tell application id "app.talaria.live" to quit'])
@@ -310,7 +330,8 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     if open_after or was_open:
         opened = False
         for _ in range(3):  # macOS refuses (-600) while the old one is still closing: again once it is gone
-            if run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app")]) == 0:
+            # --installed: the person is there, macOS's permissions can be asked. Opened any other way, it stays quiet.
+            if run(["/usr/bin/open", str(Path(dest) / "Talaria Live.app"), "--args", "--installed"]) == 0:
                 opened = True
                 break
             pause(2.0)
@@ -429,7 +450,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         out(json.dumps(live_rtc.close(getattr(args, "release_id", ""))))
         return 0
     if command == "app":
-        return build_app(args.dest, open_after=bool(args.open), runner=runner, out=out)
+        return build_app(args.dest or str(app_folder()), open_after=bool(args.open), runner=runner, out=out)
     if command != "setup":
         out("Usage: hermes talaria setup [--apply] | app [--open] | token | rtc | rtc-close <id>")
         return 2

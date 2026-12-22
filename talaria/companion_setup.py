@@ -120,27 +120,61 @@ def _download(url: str, dest: Path, expected: str, opener: Callable[..., Any]) -
         raise ValueError("bad_checksum")
 
 
+_RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"  # Task Manager's own switch
+
+
+def _run_value(path: str) -> Any:
+    """Windows: what this user's registry holds for Talaria Live there; None without it."""
+    try:
+        import winreg  # noqa: PLC0415 - Windows only
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:  # type: ignore[attr-defined]
+            return winreg.QueryValueEx(key, "TalariaLive")[0]  # type: ignore[attr-defined]
+    except (ImportError, OSError):
+        return None
+
+
+def _entry() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / "talaria-live.desktop"
+
+
+def autostart_state(platform: str = sys.platform) -> str:
+    """Whether Talaria opens with the computer, as the system has it now: "on", "off", or "refused" when the person
+    turned it off in Windows's own settings. Empty on a Mac, where only the app can tell."""
+    if platform == "win32":
+        if _run_value(_RUN) is None:
+            return "off"
+        kept = _run_value(_APPROVED)
+        return "refused" if isinstance(kept, bytes) and kept and kept[0] & 1 else "on"
+    if platform.startswith("linux"):
+        try:
+            entry = _entry().read_text(encoding="utf-8")
+        except OSError:
+            return "off"
+        return "off" if "Hidden=true" in entry or "X-GNOME-Autostart-enabled=false" in entry else "on"
+    return ""
+
+
 def autostart(platform: str = sys.platform, *, enable: bool = True,
               run: Callable[..., Any] = subprocess.run) -> None:
-    """Starts with the session, like the Mac app (Linux: XDG autostart; Windows: the user's Run key)."""
+    """Starts with the session, like the Mac app (Linux: XDG autostart; Windows: the user's Run key). Asked by the person,
+    or by a first install: an earlier no in Windows's settings goes."""
     argv = command(platform) + ["--background"]
     if platform == "win32":
-        key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+        quiet: dict[str, Any] = {"check": False, "capture_output": True, "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
         if enable:
             line = " ".join(f'"{part}"' for part in argv)
-            run(["reg", "add", key, "/v", "TalariaLive", "/t", "REG_SZ", "/d", line, "/f"], check=False,
-                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            run(["reg", "add", "HKCU\\" + _RUN, "/v", "TalariaLive", "/t", "REG_SZ", "/d", line, "/f"], **quiet)
+            run(["reg", "delete", "HKCU\\" + _APPROVED, "/v", "TalariaLive", "/f"], **quiet)
         else:
-            run(["reg", "delete", key, "/v", "TalariaLive", "/f"], check=False, capture_output=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            run(["reg", "delete", "HKCU\\" + _RUN, "/v", "TalariaLive", "/f"], **quiet)
         return
     if platform.startswith("linux"):
-        folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart"
-        entry = folder / "talaria-live.desktop"
+        entry = _entry()
         if not enable:
             entry.unlink(missing_ok=True)
             return
-        folder.mkdir(parents=True, exist_ok=True)
+        entry.parent.mkdir(parents=True, exist_ok=True)
         quoted = " ".join('"' + part.replace('"', '\\"') + '"' for part in argv)
         entry.write_text("[Desktop Entry]\nType=Application\nName=Talaria Live\nExec=" + quoted +
                          "\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n", encoding="utf-8")
@@ -182,6 +216,7 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
         return {"ok": False, "error": "unsupported"}
     if not (SOURCE / "main.js").exists():
         return {"ok": False, "error": "missing_sources"}
+    first = not installed(platform)
     base = home(platform)
     base.mkdir(parents=True, exist_ok=True)
     electron = base / "electron"
@@ -222,7 +257,7 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
     found = hermes or current.get("hermes") or shutil.which("hermes") or "hermes"
     current["hermes"] = _link().windows_path(found) if platform == "win32" else found
     config.write_text(json.dumps(current, indent=1), encoding="utf-8")
-    if platform != "darwin":
+    if platform != "darwin" and (first or autostart_state(platform) == "on"):  # an update never puts back what was removed
         autostart(platform, run=run)
     if start or was_open:
         launch(platform, popen=popen)

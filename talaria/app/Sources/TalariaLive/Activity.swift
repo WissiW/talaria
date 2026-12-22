@@ -62,10 +62,15 @@ final class Activity: ObservableObject {
     private var answerUntil = Date.distantPast
     private var sayingTurn = 0
     /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
-    var brain: [String: Any] = [:] {
+    /// Kept from one launch to the next: at start-up there is no brain yet to say it.
+    var brain: [String: Any] = kept() {
         willSet { objectWillChange.send() }
-        didSet { if brain["color"] as? String != oldValue["color"] as? String { onColor?() } }
+        didSet {
+            Kept["brain"] = (try? JSONSerialization.data(withJSONObject: brain)).flatMap { String(data: $0, encoding: .utf8) }
+            if brain["color"] as? String != oldValue["color"] as? String { onColor?() }
+        }
     }
+    static func kept() -> [String: Any] { HermesBridge.lastJSON(Kept["brain"] ?? "") ?? [:] }
     /// Another colour: what is already drawn on the screen takes it.
     var onColor: (() -> Void)?
     @Published var choosing = false
@@ -76,6 +81,8 @@ final class Activity: ObservableObject {
     @Published private(set) var picked = 0
     /// The plugin's version when it is newer than this app, which then has to be built again.
     @Published var update = ""
+    /// Whether Talaria opens with the Mac, as macOS has it; nil for a copy that cannot (LoginItem).
+    @Published var opensWithMac: LoginItem.State?
     /// The voice model of the latest session, for the Hermes page.
     var model = Kept["model"] ?? "" { didSet { Kept["model"] = model } }
 
@@ -447,6 +454,7 @@ final class Activity: ObservableObject {
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
         ]
         if shortcutTaken { out["shortcut"] = NSNull() }
+        if let opensWithMac { out["autostart"] = opensWithMac.rawValue }
         if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }
         if let countdown {
             var shown: [String: Any] = ["text": countdown.text, "left": countdown.left, "total": countdown.total]

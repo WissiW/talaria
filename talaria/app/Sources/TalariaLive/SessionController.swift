@@ -235,6 +235,10 @@ final class SessionController {
     }
     func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
+    func testTellOpening() { tellOpening() }
+    func testBrain(_ command: [String]) { brain.testCommand = command }
+    var testBrainRuns: Bool { brain.isRunning }
+    func testStopBrain() { brain.stop() }
 
     /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
     private var helloDue = false  // main thread
@@ -337,6 +341,7 @@ final class SessionController {
             if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
             helloDue = !testFeed
         }
+        let known = resume == nil ? Activity.shared.brain["engine"] as? String : nil
         DispatchQueue.global(qos: .userInitiated).async {
             // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
             self.talk.lock(); let info = self.brainInfo; self.talk.unlock()
@@ -347,6 +352,7 @@ final class SessionController {
                 self.startGPT()
                 return
             }
+            if resume == nil { self.wakeBrain(for: known) }
             switch HermesBridge.ticket(resume: resume) {
             case .failure(let error):
                 self.fail(error.localizedDescription)
@@ -463,7 +469,7 @@ final class SessionController {
         }
         phase = .live
         rest()
-        DispatchQueue.main.async { self.tellUpdate() }  // once the capsule has begun: beginning clears its note
+        DispatchQueue.main.async { self.tellUpdate(); self.tellOpening() }  // once the capsule has begun: beginning clears its note
         guard forgottenCheck == nil else { return }
         forgottenCheck = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
             guard let self, self.phase != .idle else { timer.invalidate(); self?.forgottenCheck = nil; return }
@@ -501,6 +507,15 @@ final class SessionController {
         pill.note(L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).", Self.version, plugin), seconds: 10)
     }
     private var updateTold = 0
+
+    /// Talaria came on by itself among what opens with the Mac: said once, in the first session after that, and again in the
+    /// next one if words took its place before it could be read. Main thread.
+    private func tellOpening() {
+        guard LoginItem.untold, !quiet, !written, Activity.shared.note.isEmpty else { return }
+        let line = L("Je m'ouvre maintenant avec ton Mac.") + " " + L("Tu peux l'enlever sur ma page dans Hermes.")
+        pill.note(line, seconds: 8)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if Activity.shared.note == line { LoginItem.untold = false } }
+    }
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     // MARK: Wiring
@@ -827,14 +842,17 @@ final class SessionController {
 
     // MARK: GPT-Live engine
 
-    /// Starts the brain ahead of time (when the app launches, and after each session), so a session
-    /// starts without waiting for Hermes.
+    /// Starts the brain ahead of time (after an install, and after each session), so a session starts without waiting
+    /// for Hermes.
     func prewarm() {
         wireGPT()
         guard !brain.isRunning else { return }
         talk.lock(); brainInfo = nil; talk.unlock()
         if let error = brain.start() { NSLog("Talaria Live: brain warm-up failed: \(error.localizedDescription)") }
     }
+
+    /// The first call since the app opened: the brain starts while Hermes prepares the session, not after. Gemini has none.
+    func wakeBrain(for engine: String?) { if engine != "gemini" { prewarm() } }
 
     private func startGPT() {
         wireGPT()

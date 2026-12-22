@@ -158,3 +158,93 @@ def test_the_app_s_stop_reaches_the_agent_and_a_cancel_does_not(monkeypatch, dri
     assert not stopped
     serve({"type": "stop_agent"}, {"type": "quit"})
     assert stopped == [1]
+
+
+class Pipe:
+    """The app's lines, written while `serve` runs."""
+
+    def __init__(self):
+        import queue
+        self.lines = queue.Queue()
+
+    def say(self, *messages):
+        for message in messages:
+            self.lines.put(json.dumps(message) + "\n")
+
+    def __iter__(self):
+        while (line := self.lines.get()) is not None:
+            yield line
+
+
+def calls(*named):
+    return NS(content="", tool_calls=[NS(id=f"c{i}", function=NS(name=name, arguments=json.dumps(args))) for i, (name, args) in enumerate(named)])
+
+
+def served(monkeypatch, runner, complete, dispatch=lambda name, args: "{}"):
+    """The real `serve`, one request given: (its input, what it sent)."""
+    import threading
+    monkeypatch.setattr(brain, "agent_runner", runner)
+    monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [{"type": "function", "function": {
+        "name": "web_search", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}])
+    app, out = Pipe(), io.StringIO()
+    threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True,
+                     kwargs={"stdin": app, "stdout": out, "complete": complete, "dispatch": dispatch}).start()
+    app.say({"type": "task", "id": "a", "text": "cherche puis demande à mon agent", "image": "AAAA"})
+    return app, lambda: [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+STOP = ({"type": "cancel", "id": "a"}, {"type": "stop_agent"})
+
+
+@pytest.mark.parametrize("during", ["search", "thinking"])
+def test_an_agent_never_starts_after_a_stop(monkeypatch, agent, during):
+    """Two tools in one answer, stopped during the first; or an answer that comes in one piece, stopped before it."""
+    import threading
+    busy, go = threading.Event(), threading.Event()
+
+    def held(value):
+        busy.set()
+        go.wait(5)
+        return value
+    ask = ("ask_agent", {"task": "Prépare"})
+    complete = (lambda *a: calls(("web_search", {"query": "x"}), ask)) if during == "search" else (lambda *a: held(calls(ask)))
+    app, sent = served(monkeypatch, lambda send: agent_runner(send, hermes=agent(READY + "time.sleep(20)")), complete,
+                       lambda name, args: held("{}"))
+    assert busy.wait(5)
+    app.say(*STOP)
+    time.sleep(0.2)
+    go.set()
+    started = until(lambda: (agent.folder / "pid").exists(), 1.5)
+    if started:
+        os.kill(int((agent.folder / "pid").read_text()), 9)
+    app.say({"type": "quit"})
+    assert not started and not [m for m in sent() if m.get("name") == "ask_agent"]
+
+
+def test_an_agent_that_starts_at_the_very_moment_of_the_stop_is_stopped(monkeypatch):
+    stopped, app = [], []
+
+    def runner(send):
+        def start(task):
+            app[0].say(*STOP)   # `stop_agent` finds nothing at work yet
+            assert until(lambda: stopped)
+            return {"ok": True}
+        start.stop = lambda: stopped.append(1)
+        return start
+
+    def complete(*a):
+        assert until(lambda: app)
+        return calls(("ask_agent", {"task": "Prépare"}))
+    pipe, sent = served(monkeypatch, runner, complete)
+    app.append(pipe)
+    assert until(lambda: len(stopped) == 2)
+    pipe.say({"type": "quit"})
+    assert not [m for m in sent() if m["type"] == "tool"]
+
+
+def test_an_agent_refused_is_not_shown_at_work(monkeypatch):
+    answers = [calls(("ask_agent", {"task": ""})), NS(content="Quoi donc ?", tool_calls=[])]
+    pipe, sent = served(monkeypatch, lambda send: agent_runner(send, hermes="/nowhere"), lambda *a: answers.pop(0) if len(answers) > 1 else answers[0])
+    assert until(lambda: [m for m in sent() if m["type"] == "done"])
+    pipe.say({"type": "quit"})
+    assert not [m for m in sent() if m["type"] == "tool"]

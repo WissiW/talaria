@@ -28,7 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, dialog_asks, names_a_thing, on_web, yes_for
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, dialog_asks, identifies, may_say, names_a_thing, on_web,
+                     says_enough, things, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -502,9 +503,17 @@ def _beside(screen: Screen, control: Control) -> Counter:
     return Counter(c.label for c in screen.controls.values() if c.label and c.box and abs(_centre(c)[1] - _centre(control)[1]) <= reach)
 
 
-def _same_window(before: Screen, now: Screen) -> bool:
-    return _still(before.title) == _still(now.title) and Counter(_still(c.label) for c in before.controls.values() if c.label) \
-        == Counter(_still(c.label) for c in now.controls.values() if c.label)
+def _same_window(before: Screen, now: Screen, about: str) -> bool:
+    """The title, the rows, the fields, the boxes, the amounts and what names the thing: the rest comes and goes (a notice,
+    « is typing »). With nothing on the screen to tell the thing by, all of it has to be the same."""
+    wanted = things(about)
+    loose = lambda screen: [c for c in screen.controls.values() if c.label and _role(c) not in ("bouton", "lien", "menu")]  # noqa: E731
+    known = bool(wanted) and wanted <= things(" ".join([before.title, *(c.label for c in loose(before))]))
+
+    def told(screen: Screen) -> Counter:
+        return Counter(_still(c.label) for c in (loose(screen) if known else screen.controls.values()) if c.label and (
+            not known or _role(c) in ("ligne", "champ", "case", "onglet") or amounts(c.label) or wanted & things(c.label)))
+    return _still(before.title) == _still(now.title) and told(before) == told(now)
 
 
 class Driver:
@@ -843,10 +852,11 @@ class Driver:
         """The user said yes to that question, in the capsule: the only way a payment or a deletion runs."""
         self._yes = question
 
-    def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "") -> bool:
+    def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "",
+               kind: str = "") -> bool:
         """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does."""
         self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what,
-                   **({"control": control} if control else {})})
+                   **({"control": control} if control else {}), **({"kind": kind} if kind else {})})
         left, before = seconds, self.clock()
         while left > 0:
             if cancelled():
@@ -860,10 +870,10 @@ class Driver:
             before = now
         return not ask
 
-    def _ask(self, text: str, control: str, cancelled: Callable[[], bool]) -> None:
-        """Comes back once the user has said yes."""
+    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], kind: str = "") -> None:
+        """Comes back once the user has said yes. `kind`: a payment or a deletion, « Supprime-le » is a yes to one only."""
         self._questions, self._yes = self._questions + 1, 0
-        if not self._count(text, ASK, cancelled, self._questions, control):
+        if not self._count(text, ASK, cancelled, self._questions, control, kind):
             raise Ended("no_yes")
 
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
@@ -878,8 +888,9 @@ class Driver:
             return None
         waits = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
         keys = str(cu.get("keys") or "")
-        needs = yes_for(self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(),
-                        title=self.screen.title, app=self.screen.app)
+        # A right click only opens a menu, whatever is under it and whatever comes next.
+        needs = "" if cu.get("action") == "right_click" else yes_for(
+            self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app)
         if not needs and (not waits or self._asked):
             return None
         if cancelled():  # stopped just before: nothing to announce
@@ -905,8 +916,6 @@ class Driver:
         return found[:1] + [c for c in found[1:] if kind(c.role) in ("bouton", "lien", "menu")]
 
     def _names(self, cu: dict[str, Any], called: str) -> list[tuple[str, str]]:
-        if cu.get("action") == "right_click":   # opens a menu, whatever is under it
-            return []
         under = self._under(cu)
         names = [(_role(c), c.label) for c in under if c.label]
         # The model's own word for it. A control with no name is the icon it says it is.
@@ -923,7 +932,7 @@ class Driver:
         if (verdict := self._verdict(cu, self.policy)) is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
         before, under = self.screen, self._under(cu)
-        self._ask(*self._question(needs, cu, under, what, called), cancelled)
+        self._ask(*self._question(needs, cu, under, what, called), cancelled, needs)
         self._find_again(before, under, cu, cancelled)
         return None
 
@@ -981,8 +990,8 @@ class Driver:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
-        # Keys, a click on nothing known, a button that names no thing: they act on what the window shows selected.
-        return any(names_a_thing(c.label) for c in under) or _same_window(before, now)
+        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
+        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about)
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""
@@ -992,9 +1001,8 @@ class Driver:
         real = target.label if target is not None else ""
         name = _short("return" if keys == "return" else what if keys else real or called)
         texts = [self.screen.title, *self.screen.labels().values()]
-        # An amount of the model's that the screen does not show is not said.
-        about = self._about if amounts(self._about) <= set().union(*map(amounts, texts)) else ""
-        if not keys and name and names_a_thing(name):   # the control's own words before the model's
+        about = _short(self._about) if may_say(self._about, needs, texts) else ""
+        if not keys and name and names_a_thing(name) and says_enough(name, about):   # the control's own words before the model's
             row = needs == "delete" and target is not None and _role(target) not in ("bouton", "lien", "menu")
             return _say("ask_delete" if row and not any(fold(w) in fold(name).split() for w in words) else "ask_click", name=name), ""
         if cu.get("action") == "set_value":   # a text typed as part of it
@@ -1005,11 +1013,11 @@ class Driver:
             return _say(f"ask_{needs}", name=about), dialog or name
         if needs == "pay":
             return _say("ask_pay_any"), dialog or name
-        return _say("ask_keys" if keys else "ask_click", name=name or "?"), dialog
+        return (_say("ask_keys"), dialog or name) if keys else (_say("ask_click", name=name or "?"), dialog)
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
-        self._asked, self._about = "", _short(args.get("about") or "")
+        self._asked, self._about = "", str(args.get("about") or "")
         if name in ("click", "type_text", "press_keys", "scroll", "drag"):
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)

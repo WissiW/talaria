@@ -735,7 +735,7 @@ class Session {
     const actions = this.items.filter(item => item.turn === this.turn && item.kind === 'action')
     const action = actions.findLast(item => item.started) || actions[0]
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,

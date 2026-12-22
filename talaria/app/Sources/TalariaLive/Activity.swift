@@ -158,12 +158,12 @@ final class Activity: ObservableObject {
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    /// What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais"), no blank run.
+    /// What the voice said, as it reads: no sign left at the start ("— Ah", ". J'y vais", but "-12 °C"), no blank run.
     static func clean(_ said: String) -> String {
         var text = said.replacingOccurrences(of: "[ \\t]*\\n\\s*", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.replacingOccurrences(of: "^[.,;:—–\\-\\s]+", with: "", options: .regularExpression)
+        return text.replacingOccurrences(of: "^(?:(?![–-]\\d)[.,;:—–\\-\\s])+", with: "", options: .regularExpression)
     }
 
     /// "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space.

@@ -1117,7 +1117,7 @@ function Foot({ state, t, open }) {
         const current = now.journal === false ? 'off' : now.journal_one ? 'one' : 'on'
         return jsx('button', { type: 'button', role: 'radio', 'aria-checked': current === id, disabled: busy, onClick: () => current !== id && void choose('journal', id, { journal: id !== 'off', ...(id !== 'off' ? { journal_one: id === 'one' } : {}) }), children: label }, id)
       }) }) }),
-      jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
+      state.platform && state.platform !== 'darwin' ? null : jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })
 }

@@ -1175,8 +1175,13 @@ enum SelfTest {
             AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
         let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
         check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
-              now.count == 3 && now[0].contains("+") && now[1].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
-        check("Avant : glisser dans la liste", before.count == 2 && before[0].contains("liste") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
+              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+        check("Avant : glisser dans la liste", before.count == 3 && before[1].contains("Glisse son icône dedans") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
+        // An update leaves Talaria switched on in the list, for the previous version only: macOS says no to the new one.
+        let see = steps(.see, 27, 3)
+        check("Déjà dans la liste : la retirer d'abord, puis la remettre", [now, before, see].allSatisfy { $0[0].contains("Retire-la avec −") } && see[1].contains("+")
+              && [see[1], now[2]].allSatisfy { $0.contains("cherche « Talaria »") },
+              see.joined(separator: " / "))
         check("L'écran se demande après les gestes", AccessGuide.next(act: false, see: false) == .act && AccessGuide.next(act: true, see: false) == .see
               && AccessGuide.next(act: true, see: true) == nil, "")
         let app = URL(fileURLWithPath: "/Applications/Talaria Live.app"), board = NSPasteboard.withUniqueName()

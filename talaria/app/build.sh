@@ -79,8 +79,8 @@ if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force 
       "→ Signed with the local certificate: macOS permissions are kept from one version to the next."
 else
   codesign --force --sign - "$APP"
-  say "→ Signée pour ce Mac : après une mise à jour, macOS redemande les autorisations (aucun autre programme ne peut s'en servir)." \
-      "→ Signed for this Mac: after an update, macOS asks for the permissions again (no other program can use them)."
+  say "→ Signée pour ce Mac seulement : après une mise à jour, retire Talaria Live des listes d'autorisations avec −, puis remets-la. La petite fenêtre te guide." \
+      "→ Signed for this Mac only: after an update, remove Talaria Live from the permission lists with −, then add it again. The small card guides you."
 fi
 
 # Tell the app where Hermes is (only if the user has not set it already).

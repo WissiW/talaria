@@ -12,6 +12,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: help with macOS's permissions. Since macOS 27.3 an app no longer shows up by itself in the list that lets it click
   and type ("System & App Protection Override"). A small card now opens beside System Settings, says what to do there on
   your version of macOS, and holds Talaria's icon, ready to be dragged. It moves on by itself once the permission is given.
+  After an update it also says to remove Talaria from the list first: macOS keeps showing it switched on, but only for
+  the previous version.
 - Mac: Talaria Live has its own icon.
 - Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
 

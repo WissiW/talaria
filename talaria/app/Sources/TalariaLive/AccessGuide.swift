@@ -82,17 +82,20 @@ final class AccessGuide: ObservableObject {
     // MARK: What to do there
 
     /// Since macOS 27.3 an app no longer adds itself to the list, nor can it be dropped there: only in the window that
-    /// « + » opens.
+    /// « + » opens. After an update it is still there, switched on, but for the previous version only: it has to go first.
     static func steps(_ need: Access, on os: OperatingSystemVersion) -> [String] {
         if need == .see {
-            return [L("Active Talaria Live dans la liste. Elle n'y est pas ? Clique sur +, puis glisse son icône."),
+            return [L("Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −."),
+                    L("Elle n'y est pas ? Clique sur +, puis cherche « Talaria » ou glisse son icône."),
                     L("macOS propose de la rouvrir : accepte.")]
         }
         guard os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3) else {
-            return [L("Active Talaria Live dans la liste. Elle n'y est pas ? Glisse son icône dedans."), L("Confirme avec ton mot de passe ou Touch ID.")]
+            return [L("Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −."),
+                    L("Elle n'y est pas ? Glisse son icône dedans."), L("Confirme avec ton mot de passe ou Touch ID.")]
         }
-        return [L("Clique sur + sous la liste."),
-                L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis glisse son icône dans la fenêtre."),
+        return [L("Talaria Live est déjà dans la liste ? Retire-la avec −."),
+                L("Clique sur + sous la liste."),
+                L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria » ou glisse son icône."),
                 L("« Ignorer les protections système », puis confirme.")]
     }
 

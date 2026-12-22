@@ -118,18 +118,23 @@ private let words: [String: (en: String, es: String, de: String)] = [
          "No tengo acceso al micrófono: permítelo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.",
          "Ich habe keinen Zugriff auf das Mikrofon: Erlaube es in Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon."),
     "Clique sur + sous la liste.": ("Click + under the list.", "Haz clic en + debajo de la lista.", "Klicke unter der Liste auf +."),
-    "Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis glisse son icône dans la fenêtre.":
-        ("Pick Talaria Live. Not there? “Choose App…”, then drag its icon into the window.",
-         "Elige Talaria Live. ¿No aparece? «Seleccionar app…» y arrastra su icono a la ventana.",
-         "Wähle Talaria Live. Nicht dabei? „App auswählen …“, dann zieh das Symbol in das Fenster."),
+    "Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria » ou glisse son icône.":
+        ("Pick Talaria Live. Not there? “Choose App…”, then search for “Talaria” or drag its icon.",
+         "Elige Talaria Live. ¿No aparece? «Seleccionar app…» y busca «Talaria» o arrastra su icono.",
+         "Wähle Talaria Live. Nicht dabei? „App auswählen …“, dann such nach „Talaria“ oder zieh das Symbol hinein."),
     "« Ignorer les protections système », puis confirme.":
         ("“Override System Protections”, then confirm.", "«Anular protecciones del sistema» y confirma.", "„Schutzfunktionen des Systems umgehen“, dann bestätigen."),
-    "Active Talaria Live dans la liste. Elle n'y est pas ? Glisse son icône dedans.":
-        ("Turn on Talaria Live in the list. Not there? Drag its icon into it.", "Activa Talaria Live en la lista. ¿No aparece? Arrastra su icono a ella.",
-         "Aktiviere Talaria Live in der Liste. Nicht dabei? Zieh das Symbol hinein."),
-    "Active Talaria Live dans la liste. Elle n'y est pas ? Clique sur +, puis glisse son icône.":
-        ("Turn on Talaria Live in the list. Not there? Click +, then drag its icon.", "Activa Talaria Live en la lista. ¿No aparece? Haz clic en + y arrastra su icono.",
-         "Aktiviere Talaria Live in der Liste. Nicht dabei? Klicke auf + und zieh das Symbol hinein."),
+    "Talaria Live est déjà dans la liste ? Retire-la avec −.":
+        ("Talaria Live already in the list? Remove it with −.", "¿Talaria Live ya está en la lista? Quítala con −.",
+         "Talaria Live steht schon in der Liste? Entferne sie mit −."),
+    "Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −.":
+        ("Turn on Talaria Live in the list. Already on? Remove it with −.", "Activa Talaria Live en la lista. ¿Ya lo está? Quítala con −.",
+         "Aktiviere Talaria Live in der Liste. Schon aktiv? Entferne sie mit −."),
+    "Elle n'y est pas ? Glisse son icône dedans.":
+        ("Not there? Drag its icon into the list.", "¿No aparece? Arrastra su icono a la lista.", "Nicht dabei? Zieh das Symbol in die Liste."),
+    "Elle n'y est pas ? Clique sur +, puis cherche « Talaria » ou glisse son icône.":
+        ("Not there? Click +, then search for “Talaria” or drag its icon.", "¿No aparece? Haz clic en + y busca «Talaria» o arrastra su icono.",
+         "Nicht dabei? Klicke auf +, dann such nach „Talaria“ oder zieh das Symbol hinein."),
     "Confirme avec ton mot de passe ou Touch ID.": ("Confirm with your password or Touch ID.", "Confirma con tu contraseña o Touch ID.", "Bestätige mit Passwort oder Touch ID."),
     "macOS propose de la rouvrir : accepte.": ("macOS offers to reopen it: accept.", "macOS propone volver a abrirla: acepta.", "macOS bietet an, sie neu zu öffnen: Stimme zu."),
     "Pour cliquer et écrire à ta place, il lui faut une autorisation de macOS. Je te montre où.":

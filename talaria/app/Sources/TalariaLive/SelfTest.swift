@@ -446,10 +446,12 @@ enum SelfTest {
             ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris 16:00", "Typing 16:00")); $0.add("action", w("Je clique sur « Envoyer »", "Clicking “Send”")); $0.says(w("C'est fait : ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.", "Done. Your call with Sarah is tomorrow at 4 pm, and she has the update.")); $0.voice(0.14, seconds: 3) }),
             ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
             ("plan", { $0.voiceCut(); $0.asked(w("Trouve le prix de mon billet de train et note-le dans mes dépenses", "Find the price of my train ticket and add it to my expenses")); $0.working("p")
-                $0.planned("p", [w("Ouvrir Mail", "Open Mail"), w("Trouver le billet de train", "Find the train ticket"), w("Lire le prix", "Read the price"), w("L'ajouter dans Dépenses", "Add it to Expenses")],
-                           why: w("Trois billets : je prends le plus récent.", "Three tickets: I take the latest one."))
-                $0.stageBegins(2, of: "p"); $0.stageEnded(true, of: "p"); $0.stageBegins(3, of: "p"); $0.action = w("Je lis « Total »", "Reading “Total”") }),
-            ("plan fini", { $0.action = ""; $0.stageEnded(true, of: "p"); $0.stageBegins(4, of: "p"); $0.stageEnded(false, of: "p"); $0.worked("p"); $0.finishPlan("p")
+                let stages = [w("Ouvrir Mail", "Open Mail"), w("Trouver le billet de train", "Find the train ticket"), w("Lire le prix", "Read the price"), w("L'ajouter dans Dépenses", "Add it to Expenses")]
+                $0.planned("p", stages, why: ""); $0.stageBegins(1, of: "p"); $0.stageEnded(true, of: "p")
+                $0.planned("p", stages, why: w("Trois billets : je prends le plus récent.", "Three tickets: I take the latest one."))
+                $0.stageBegins(2, of: "p"); $0.action = w("Je clique sur « Billet Paris-Lyon »", "Clicking “Paris-Lyon ticket”") }),
+            ("plan souris", { $0.paused = true; $0.status = L("Tu as la main. Je reprends quand tu t'arrêtes.") }),
+            ("plan fini", { $0.paused = false; $0.status = ""; $0.action = ""; $0.stageEnded(true, of: "p"); $0.stageBegins(3, of: "p"); $0.stageEnded(true, of: "p"); $0.stageBegins(4, of: "p"); $0.stageEnded(false, of: "p"); $0.worked("p"); $0.finishPlan("p")
                 $0.says(w("Ton billet coûte 42 €, mais je n'ai pas pu l'ajouter dans Dépenses.", "Your ticket is €42, but I could not add it to Expenses.")) }),
             ("choix cartes", { $0.voiceCut(); $0.asked(w("Est-ce que mon Mac a une application pour dessiner ?", "Is there an app on my Mac for drawing?"))
                 $0.offer(w("Trois apps savent dessiner. Laquelle j'ouvre ?", "Three apps can draw. Which one should I open?"), Choices.make([
@@ -1264,6 +1266,15 @@ enum SelfTest {
         p.update("b", ["Un", "Deux", "Trois"])
         check("Arrêtée : ni faite ni ratée ; une autre demande repart de zéro", stopped == "todo todo todo" && unknown == "doing todo todo"
               && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
+        p = Plan(); p.update("a", abc, why: "Le plus récent."); p.begins(1)
+        let given = p.why
+        p.ended(true); p.begins(2)
+        let next = p.why
+        p.update("a", abc, why: "Le prix TTC.")
+        let early = p.why
+        p.begins(3)
+        check("La raison reste à l'étape qu'elle explique", given == "Le plus récent." && next.isEmpty && early.isEmpty && p.why == "Le prix TTC.",
+              "« \(given) » / « \(next) » / « \(early) » / « \(p.why) »")
         p.update("c", abc, why: "Le plus récent."); p.begins(1)
         let read = p.stages.map { StageList.spoken($0, why: p.why) }
         check("VoiceOver lit la raison de l'étape en cours", read == ["Ouvrir Mail, en cours. Le plus récent.", "Trouver le billet, à venir", "Noter le prix, à venir"],

@@ -54,6 +54,19 @@ test('a new plan for the same request: done stages stay, reworded or left out', 
   assert.equal(states(p), 'done done done todo todo todo')
 })
 
+test('the reason stays with the stage it explains', () => {
+  const p = new Plan()
+  p.update('a', ABC, 'Le plus récent.')
+  p.begins(1)
+  assert.equal(p.why, 'Le plus récent.')
+  p.ended(true); p.begins(2)
+  assert.equal(p.why, '')
+  p.update('a', ABC, 'Le prix TTC.')
+  assert.equal(p.why, '', 'not under the stage before it')
+  p.begins(3)
+  assert.equal(p.why, 'Le prix TTC.')
+})
+
 test('an action stopped by the user is neither done nor failed', () => {
   const p = new Plan()
   p.update('a', ABC)

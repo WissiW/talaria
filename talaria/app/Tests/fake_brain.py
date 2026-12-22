@@ -71,7 +71,7 @@ def start(task):
     elif "projet" in text:   # three stages: the first two run, 1 s apart, then the results
         def stages():
             time.sleep(0.4)
-            send({"type": "plan", "id": task_id, "items": ["Ouvrir A", "Ouvrir B", "Conclure"], "why": "B est le plus récent."})
+            send({"type": "plan", "id": task_id, "items": ["Ouvrir A", "Ouvrir B", "Conclure"], "why": "A est le plus récent."})
             for n in (1, 2):
                 if task_id in cancelled:
                     return

@@ -15,7 +15,8 @@ struct Plan: Equatable {
 
     private(set) var request = ""
     private(set) var stages: [Stage] = []
-    private(set) var why = ""
+    private(set) var why = ""         // under the stage it came with, gone when the next one starts
+    private var reason = ""           // the same, before an action has started that stage
     private var numbered: [Int] = []  // the stage behind each number the brain uses
     private var current: Int?
     private var worked: Bool?         // the latest action of the current stage; nil when none ended
@@ -45,7 +46,8 @@ struct Plan: Equatable {
         }
         stages = Array((stages.filter { $0.settled && !taken.contains($0.id) } + next).suffix(Self.kept))
         numbered = next.map(\.id)
-        self.why = why
+        self.why = ""
+        reason = why
         fresh = true
     }
 
@@ -53,7 +55,7 @@ struct Plan: Equatable {
     mutating func begins(_ part: Int) {
         guard numbered.indices.contains(part - 1), at(numbered[part - 1]) != nil else { return }
         let id = numbered[part - 1]
-        if fresh { skip(before: id) }
+        if fresh { skip(before: id); why = reason } else if current != id { why = "" }
         fresh = false
         if current != id { settle() }
         current = id

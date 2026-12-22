@@ -68,6 +68,7 @@ final class SessionController {
     private let actuator = Actuator()
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
+    private var wrote = (app: "", text: "", field: "")   // the last words typed and not sent yet, and where: what a send sends
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
     private var typed: (text: String, before: String?, seen: Bool)?
@@ -731,10 +732,7 @@ final class SessionController {
         let previous = activeTask
         activeTask = id
         talk.unlock()
-        if let previous {
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }
         pill.typed(text)
         actions.async { self.sendTask(id: id, text: text) }
         return ["ok": true, "id": id]
@@ -772,8 +770,7 @@ final class SessionController {
     /// The conversation's Stop button.
     func cancelErrand(_ id: String) {
         guard isActive(id) else { return }
-        brain.send(["type": "cancel", "id": id])
-        cancelAll()
+        withdraw(id)
         finish(id, text: L("Arrêté."))
     }
 
@@ -1215,10 +1212,7 @@ final class SessionController {
         let previousGate = previous.flatMap { gates.removeValue(forKey: $0) }
         talk.unlock()
         previousGate?.close()
-        if let previous {  // a new request while one runs: the user redirected Talaria
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }  // a new request while one runs: the user redirected Talaria
         let settle = Settings.shared.data.delegationSettle
         actions.async {
             // The words trail the voice: wait until some have come and they pause (or 1.5 s without any).
@@ -1243,6 +1237,7 @@ final class SessionController {
             let agreed = self.agreedAlready(words)
             self.talk.unlock()
             guard current == id, !self.stopRequested else { return }
+            if let previous { Activity.main { $0.worked(previous, answering: false) } }  // these words may only be a stop
             let asked = outcome.text.hasSuffix("?") && Date().timeIntervalSince(outcome.at) < 30
             if words.isEmpty ? reacted : (agreed || FastPath.isAcknowledgement(words)) && !asked {
                 self.finish(id, text: L("D'accord."))
@@ -1324,9 +1319,8 @@ final class SessionController {
         activeTask = id
         talk.unlock()
         if let previous {
-            brain.send(["type": "cancel", "id": previous])
             dropErrand(previous)
-            cancelAll()
+            withdraw(previous)
         }
         if !picked, Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
             runFast(command, words: text, id: id)
@@ -1396,7 +1390,10 @@ final class SessionController {
     func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
+    func testSound(_ level: Double) { voice.onLevels?(level, 0) }
     func testTakeover(changed: Bool = true, scrolled: Bool = false) { takeover(changed: changed, scrolled: scrolled) }
+    func testInput() { monitor.testInput() }
+    func testWaitForUser() { _ = waitForUser(needsMouse: true) }
     func testPressStop() { pressStop() }
     /// The user's hand moves the mouse, then comes an action that needs it.
     func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
@@ -1517,12 +1514,10 @@ final class SessionController {
         let request = picked.map { "\(words) (\($0.number). \($0.title))" } ?? words
         NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.prefix(60))")
         expire(id)
-        if let previous {
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }
         if let command {
             if command == .stop {
+                if let previous { Activity.main { $0.worked(previous, answering: false) } }
                 rest()
             } else {
                 runFast(command, words: words, id: id)
@@ -1580,7 +1575,7 @@ final class SessionController {
     /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
     private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
         Trace.log("FIN \(id) : « \(text) »")
-        Activity.main { $0.worked(id) }
+        Activity.main { $0.worked(id); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
@@ -1731,6 +1726,8 @@ final class SessionController {
         let already = Date().timeIntervalSince(takeoverAt) < 1
         if busy { takeoverAt = Date() }
         talk.unlock()
+        // An action was waiting for the mouse, and now the screen has changed: it will not run.
+        if busy, changed, userTookOver { Activity.main { $0.takenBack = true } }
         guard busy, Self.yields(changed: changed, counting: counting, already: already) else { return }
         Trace.log("REPRISE : tu as pris la souris ou le clavier, le plan en cours est abandonné")
         cancelAll(byTakeover: true)  // a countdown or a wait for a control stops too
@@ -1881,6 +1878,13 @@ final class SessionController {
         return parts.joined(separator: ", ")
     }
 
+    /// The request that ran gives way to what the user just said or typed: its plan folds at once.
+    private func withdraw(_ id: String) {
+        brain.send(["type": "cancel", "id": id])
+        cancelAll()
+        Activity.main { $0.dropPlan() }
+    }
+
     private func cancelTask(say: String?) {
         talk.lock()
         let current = activeTask
@@ -1889,7 +1893,7 @@ final class SessionController {
         guard let current else { return }
         Trace.log("ANNULÉ \(current)")
         dropErrand(current)
-        Activity.main { $0.worked(current, answering: say != nil) }
+        Activity.main { $0.worked(current, answering: say != nil); $0.dropPlan() }
         brain.send(["type": "cancel", "id": current])
         if let say {
             if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
@@ -1959,6 +1963,15 @@ final class SessionController {
             }
         case "fatal":
             if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
+        case "plan":  // the stages of the request, before the actions they cover
+            guard isActive(id), let items = message["items"] as? [String], items.isEmpty || items.count >= 3 else { return }
+            if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
+            let why = message["why"] as? String ?? ""
+            Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
+            // Looked at again on the main thread: a stop may have come first.
+            let show = { Activity.main { if self.isActive(id) { $0.planned(id, items, why: why) } } }
+            talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
+            if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
@@ -1994,27 +2007,26 @@ final class SessionController {
     /// Actions that need neither the pointer nor the screen as it was.
     private static func opens(_ name: String) -> Bool { name == "open_app" || name == "open_url" }
 
+    /// A request started on the words, not yet confirmed as one by the voice: waits for it to be. On the actions queue.
+    private func confirmed(_ id: String) -> Bool {
+        talk.lock()
+        let gate = gates[id]
+        let deadline = (claimStarted[id] ?? Date()).addingTimeInterval(4)
+        talk.unlock()
+        guard let gate, !gate.isOpen else { return true }  // once confirmed, a request runs to its end however long it takes
+        while Date() < deadline {
+            if gate.wait(until: min(deadline, Date().addingTimeInterval(0.1))) { return true }
+            if !gate.isWaiting || !isActive(id) || stopRequested { break }
+        }
+        return false
+    }
+
     /// Runs one of the brain's actions on the actions queue, in order; the turn's results pile up until
     /// `finishBrainTurn` sends them back with a fresh screenshot and list of controls.
     private func queueBrainAction(id: String, call: [String: Any]) {
         let generation = currentGeneration, stops = currentStops
         actions.async {
-            // A request started on the words, not yet confirmed as one by the voice: wait for it to be.
-            self.talk.lock()
-            let gate = self.gates[id]
-            let deadline = (self.claimStarted[id] ?? Date()).addingTimeInterval(4)
-            self.talk.unlock()
-            if let gate, !gate.isOpen {  // once confirmed, a request runs to its end however long it takes
-                var open = false
-                while Date() < deadline {
-                    if gate.wait(until: min(deadline, Date().addingTimeInterval(0.1))) { open = true; break }
-                    if !gate.isWaiting || !self.isActive(id) || self.stopRequested { break }
-                }
-                if !open {
-                    self.discard(id)
-                    return
-                }
-            }
+            guard self.confirmed(id) else { return self.discard(id) }
             if self.turnID != id {  // first action of a new turn
                 self.turnID = id
                 self.turnResults = []
@@ -2054,7 +2066,10 @@ final class SessionController {
                     ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
                 return
             }
+            let part = (call["part"] as? NSNumber)?.intValue
+            if let part { Activity.main { $0.stageBegins(part, of: id) } }
             if name == "click", let refusal = self.repeated(args, id: id) {
+                if part != nil { Activity.main { $0.stageEnded(false, of: id) } }
                 Trace.log("REFUSÉ \(id) : déjà cliqué \(Trace.describe(args))")
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
                 return
@@ -2062,6 +2077,7 @@ final class SessionController {
             // With no target, it goes to the app in front: not to one that came there by itself since the brain was asked.
             if ["type_text", "press_keys"].contains(name), !self.turnActed, args["element"] == nil, args["label"] == nil, args["x"] == nil,
                self.frontPID() != self.seenPID {
+                if part != nil { Activity.main { $0.stageEnded(false, of: id) } }
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": "Nothing typed: another app came to the front. Look at the new screenshot."]])
                 return
             }
@@ -2069,6 +2085,10 @@ final class SessionController {
             if (result["took_over"] as? Bool) == true {
                 self.turnInterrupted = true  // replanned once they let go
                 if name == "click" { self.uncount(args) }
+            }
+            if part != nil {
+                let outcome = Self.stageOutcome(result, args)
+                Activity.main { $0.stageEnded(outcome, of: id) }
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
@@ -2079,6 +2099,19 @@ final class SessionController {
             }
             self.turnResults.append(["call_id": callID, "result": result])
         }
+    }
+
+    /// What an action says of its stage: done, failed, or neither (nil).
+    static func stageOutcome(_ result: [String: Any], _ args: [String: Any]) -> Bool? {
+        guard (result["ok"] as? Bool) == true else {
+            // Stopped by the user, no yes from them, not sent yet, or a shortcut the brain does another way right after.
+            return (result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || result["ended"] != nil
+                || result["skipped"] != nil || args["_try"] != nil ? nil : false
+        }
+        // A switch that did not change, something else than the control it named, or nothing found to read: not proven,
+        // so no tick yet.
+        let missed = result["under_cursor"] != nil && !((args["label"] as? String) ?? "").isEmpty
+        return result["unchanged"] != nil || missed || (result["found"] as? Bool) == false ? nil : true
     }
 
     /// A model that is lost clicks the same thing again and again. A switch is clicked once per request, anything
@@ -2152,11 +2185,13 @@ final class SessionController {
                 return
             }
             if interrupted {  // the plan is dropped; replan once the user lets go
+                Activity.main { $0.takenBack = true }
                 self.pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
                 let limit = Date().addingTimeInterval(20)
                 while self.monitor.idleSeconds < 1.2 && Date() < limit && !self.stopRequested && self.isActive(id) {
                     usleep(100_000)
                 }
+                Activity.main { $0.takenBack = false }
                 guard !self.stopRequested, self.isActive(id) else { return }
                 self.pill.setState(L("Je reprends…"))
             }
@@ -2453,7 +2488,7 @@ final class SessionController {
                 if let no = consent(text, control: control, kind: needs, needsMouse: false,
                                     same: { Consent.same(target, before: before, now: self.testFront, hand: $0, about: about).yes }) { return no }
             }
-            if shown == "Envoyer", !countdown("Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
+            if shown == "Envoyer", !countdown("Envoyer", about: "Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
             let what = name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
                 + ((args["name"] as? String).map { " \($0)" } ?? "") + ((args["keys"] as? String).map { " \($0)" } ?? "")
             talk.lock(); done.times.append(Date()); done.actions.append(what); talk.unlock()
@@ -2541,6 +2576,7 @@ final class SessionController {
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
         var sends = false
+        let field = target.map { $0.label == ElementMap.unnamed ? "" : $0.label } ?? ""   // where words are typed, by its name
         let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
         // For a question to the user: what is in front when it is asked, and whether that is still there after the yes.
         var before: Front?
@@ -2563,20 +2599,25 @@ final class SessionController {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
-        case .confirm(let what):
+        case .confirm(let said):
             sends = true
             if name != "type_text", let wait = unsent() { return wait }
+            let app = Inspector.frontApp()?.localizedName ?? "", sending = safety.sends(name, args, label: target?.label ?? label)
+            let words: (app: String, text: String, field: String) = name == "type_text" ? (app, (args["text"] as? String) ?? "", field) : wrote.app == app ? wrote : ("", "", "")
+            let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
+                                                             app: app, field: words.field, addressed: elements.addressed()) ?? said
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
-            } else if !countdown(what, generation: started) {
+            } else if !countdown(what, about: sending ? SafetyGuard.about(what) : said, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             } else if name != "type_text", let wait = unsent() {
                 return wait  // another field took the keyboard during those seconds
             }
+            if sending, name != "type_text" { wrote = ("", "", "") }
         case .ask(let text, let control, let kind):
             sends = true
             if name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
@@ -2655,6 +2696,7 @@ final class SessionController {
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
+            wrote = (Inspector.frontApp()?.localizedName ?? "", text, field)
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.
@@ -2684,6 +2726,7 @@ final class SessionController {
                 if sends, let wait = unsent() { return wait }
                 _ = actuator.press("return")
                 typed = nil  // validated in its field: nothing left to send
+                wrote = ("", "", "")
             }
             return ["ok": true, "landed": seen]
         case "press_keys":
@@ -2693,6 +2736,7 @@ final class SessionController {
                 actuator.settleClipboard { late() != nil }
                 if let gone = late() { return gone }
             }
+            if ["return", "enter"].contains(keys.lowercased()) { wrote = ("", "", "") }
             if let error = actuator.press(keys) { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":
@@ -2779,6 +2823,7 @@ final class SessionController {
         let deadline = Date().addingTimeInterval(15)
         while monitor.holds(needsMouse: needsMouse) && Date() < deadline && !stopRequested { usleep(100_000) }
         userTookOver = false
+        Activity.main { $0.takenBack = false }
         if monitor.holds(needsMouse: needsMouse) {
             return ["ok": false, "error": "The user is still using the computer. Ask them before going on."]
         }
@@ -3009,8 +3054,8 @@ final class SessionController {
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words, kind: agreedKind) }
 
     /// A pause before sending. Esc or a refusal cancels; returns true when the action may run.
-    private func countdown(_ what: String, generation started: Int) -> Bool {
-        talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
+    private func countdown(_ what: String, about: String, generation started: Int) -> Bool {
+        talk.lock(); countdownWords = ""; countdownText = about; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); countingDown = true; lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())

@@ -7,6 +7,7 @@ const input = document.getElementById('input')
 const micButton = document.getElementById('mic')
 const confirmBox = document.getElementById('confirm')
 const cardsBox = document.getElementById('cards')
+const planBox = document.getElementById('plan')
 const listBox = document.getElementById('list')
 const hint = document.getElementById('hint')
 const closeButton = document.getElementById('close')
@@ -95,6 +96,37 @@ function renderChoices (choices) {
   hint.textContent = state.choice_hint || ''
 }
 
+const SIGNS = { todo: 'M12 3a9 9 0 1 0 .01 0', doing: 'M12 3a9 9 0 1 1-8.5 6', done: 'M4 13l5 5L20 6', skipped: 'M5 12h14', failed: 'M6 6l12 12M18 6 6 18' }
+let shownPlan = ''
+
+function renderPlan (stages, why) {
+  const key = JSON.stringify([stages, why])
+  if (key === shownPlan) return
+  shownPlan = key
+  planBox.hidden = stages.length === 0
+  pill.toggleAttribute('data-plan', stages.length > 0)
+  planBox.replaceChildren(...stages.map(stage => {
+    const row = document.createElement('li')
+    row.dataset.state = stage.state
+    const reason = stage.state === 'doing' ? why : ''
+    row.setAttribute('aria-label', `${stage.text}, ${(state.stage_names || {})[stage.state] || stage.state}${reason ? '. ' + reason : ''}`)
+    const sign = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    sign.setAttribute('viewBox', '0 0 24 24')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', SIGNS[stage.state] || SIGNS.todo)
+    sign.append(path)
+    const text = document.createElement('span')
+    text.textContent = tied(stage.text)
+    row.append(sign, text)
+    if (reason) {
+      const small = document.createElement('small')
+      small.textContent = tied(reason)
+      row.append(small)
+    }
+    return row
+  }))
+}
+
 function render () {
   const shown = state.phase && state.phase !== 'idle' || state.mode === 'error'
   document.body.toggleAttribute('data-shown', shown)
@@ -125,6 +157,7 @@ function render () {
   }
   const choices = state.countdown || state.mode === 'error' ? [] : (state.choices || [])
   renderChoices(choices)
+  renderPlan(choices.length || state.countdown || state.mode === 'error' ? [] : (state.plan || []), state.why || '')
   pill.toggleAttribute('data-choices', choices.length > 0)
   if (state.mode === 'error') return show(state.status, 'error')
   if (state.reconnecting) return show(state.status, 'status')

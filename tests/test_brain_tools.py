@@ -65,7 +65,8 @@ def test_yes_to_its_question_about_a_long_request_comes_with_the_question():
     asked = go(brain, [{"call_id": "c1", "result": {"ok": True}}])[-1]["text"]
     assert asked.endswith("?")
     brain.run({"id": "t2", "text": "Oui"}, lambda m: None, lambda i: None)
-    assert {"role": "assistant", "content": asked} in complete.seen[1]
+    assert any(m["role"] == "assistant" and str(m["content"]).split("\n")[0] == asked for m in complete.seen[1])
+    assert brain.said.endswith("\nOui")   # the yes goes with what it was about
 
 
 def test_an_answer_to_where_it_is_stuck_comes_with_that_question():

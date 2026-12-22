@@ -595,9 +595,7 @@ final class SafetyGuard {
         if let protected = frontIsProtected() {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
-        // A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.
-        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased(), meant = Consent.declared(word)
-        let intent = ["", "none"].contains(word) ? "none" : word == "publish" ? word : meant.isEmpty ? "send" : meant
+        let intent = Self.intent(args)
         let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
         let own = aimed ?? target.map { ($0.role, $0.label) }
         let field = ["click", "type_text"].contains(tool)
@@ -673,6 +671,51 @@ final class SafetyGuard {
             break
         }
         return .allow
+    }
+
+    /// A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.
+    private static func intent(_ args: [String: Any]) -> String {
+        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased(), meant = Consent.declared(word)
+        return ["", "none"].contains(word) ? "none" : word == "publish" ? word : meant.isEmpty ? "send" : meant
+    }
+
+    /// This confirmed action sends: the model says so, or its button does, or its shortcut in a messaging app
+    /// (elsewhere it is a page break, a new line). A button with a sum on it keeps its own words, the sum in sight.
+    func sends(_ tool: String, _ args: [String: Any], label: String, messaging: Bool? = nil) -> Bool {
+        if tool == "click", !Consent.amounts(label).isEmpty { return false }
+        let intent = Self.intent(args)
+        if intent != "none" { return intent == "send" }
+        if tool == "click" { return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter }) }
+        guard messaging ?? frontIsMessaging else { return false }
+        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(normalizedCombo((args["keys"] as? String) ?? "")) }
+        return tool == "type_text" && (args["submit"] as? Bool) == true
+    }
+
+    /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
+    /// only when the place they go to says so (the window's title, the field, a mail's address): the same name in a
+    /// list beside it proves nothing. Nil: nothing to add.
+    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
+        var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
+        if fold(place) == fold(app) { place = "" }
+        let to = short(person, 40), name = "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: fold(to)))(?![a-z0-9])"
+        let known = !to.isEmpty && ([place, field] + addressed).contains { fold($0).range(of: name, options: .regularExpression) != nil }
+        let what = short(text.isEmpty ? place : text, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
+        if known { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
+        if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it
+        return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
+    }
+
+    /// That sentence without the words that leave: « Oui, mardi » is not a yes to them, it corrects them.
+    static func about(_ sentence: String) -> String {
+        sentence.range(of: " ?: ?[«“„]", options: .regularExpression).map { String(sentence[..<$0.lowerBound]) } ?? sentence
+    }
+
+    /// On one line, and at most that long: cut after a whole word, with « … ».
+    private static func short(_ text: String, _ limit: Int) -> String {
+        let line = String(text.map { "«»".contains($0) ? "\"" : $0 }).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard line.count > limit else { return line }
+        let head = line.prefix(limit)
+        return (head.lastIndex(of: " ").map { String(head[..<$0]) } ?? String(head.dropLast())) + "…"
     }
 
     private func shortLabel(_ args: [String: Any], fallback: String = "") -> String {

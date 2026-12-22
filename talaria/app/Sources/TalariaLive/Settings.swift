@@ -26,6 +26,13 @@ struct SettingsData {
         "com.agilebits.onepassword7", "Bitwarden", "com.bitwarden.desktop", "Dashlane", "LastPass",
         "Proton Pass", "Enpass", "KeePassXC", "org.keepassxc.keepassxc",
     ]
+    var bankApps: [String] = [  // the list of safety.py, by their exact names: « Wise », not « Wiser »
+        "Revolut", "Revolut Business", "PayPal", "N26", "Qonto", "BoursoBank", "Lydia", "Wise", "Monzo",
+        "Starling Bank", "Barclays", "HSBC", "HSBC UK", "NatWest", "Lloyds Bank", "Chase", "Chase Mobile",
+        "Bank of America", "Wells Fargo", "Capital One", "Venmo", "Cash App", "BBVA", "CaixaBank", "CaixaBankNow",
+        "Bankinter", "Sparkasse", "Commerzbank", "Deutsche Bank", "Trade Republic", "Crédit Agricole", "BNP Paribas",
+        "Société Générale",
+    ]
     var blockedDomains: [String] = [
         "caisse-epargne.fr", "credit-agricole.fr", "bnpparibas", "bnpparibas.fr", "societegenerale.fr", "sg.fr",
         "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
@@ -76,14 +83,15 @@ struct SettingsData {
         "jeder mit dem link", "alle mit dem link",
     ]
     var messagingApps: [String] = [
-        "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
-        "com.microsoft.teams2", "ru.keepcoder.Telegram", "com.hnc.Discord", "com.microsoft.Outlook",
+        "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
+        "com.microsoft.teams2", "ru.keepcoder.Telegram", "com.hnc.Discord",
     ]
 }
 
 final class Settings {
     static let shared = Settings()
     private(set) var data = SettingsData()
+    private(set) var rules = Rules()   // the plugin's own, never kept in the file
 
     var folder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -130,7 +138,12 @@ final class Settings {
         if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v }
         if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
         if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
+        if let v = lists["bank_apps"] as? [String], !v.isEmpty { data.bankApps = v }
+        if lists["risky"] is [String] { rules = Rules(lists) }
     }
+
+    /// Self-test: these settings and no rules, never saved.
+    func testData(_ data: SettingsData) { (self.data, rules) = (data, Rules()) }
 
     func setGuided(_ on: Bool) {
         data.guided = on

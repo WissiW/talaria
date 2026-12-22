@@ -19,6 +19,7 @@ final class ElementMap {
     private var latest: [ScreenControl] = []
     private var sent: [ScreenControl] = []   // the list the brain is looking at: its numbers mean these
     private var webEnabled = Set<pid_t>()
+    private var last: (front: Front, complete: Bool, at: Date)?   // the last read of the window, whatever it was for
 
     /// Up to this many controls go to the brain (the list costs prompt tokens).
     var limit = 120
@@ -30,7 +31,7 @@ final class ElementMap {
     }
 
     func clear() {
-        lock.lock(); latest = []; sent = []; lock.unlock()
+        lock.lock(); latest = []; sent = []; last = nil; lock.unlock()
     }
 
     /// The control behind a number the brain gave. Numbers are those of the list it was last sent: the list
@@ -49,7 +50,7 @@ final class ElementMap {
     /// The same control where it is now, after earlier actions of the turn may have moved it; nil when no
     /// control of that name and kind is there any more.
     func relocate(_ control: ScreenControl) -> ScreenControl? {
-        ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled)
+        look(budget: 0.25, limit: 400).controls
             .filter { $0.role == control.role && $0.label == control.label }
             .min { hypot($0.center.x - control.center.x, $0.center.y - control.center.y)
                  < hypot($1.center.x - control.center.x, $1.center.y - control.center.y) }
@@ -58,19 +59,39 @@ final class ElementMap {
     /// The whole of what is in front, names uncut, for a question to the user: before it is asked, and after the yes. The
     /// lists the brain was given stay as they are.
     func front(budget: TimeInterval = 0.8) -> Front {
-        var front = Front()
-        front.app = Inspector.frontApp()?.processIdentifier ?? 0
-        front.title = Inspector.frontWindowTitle()
-        front.controls = ElementMap.read(budget: budget, limit: 400, webEnabled: &webEnabled, whole: true)
+        look(budget: budget, limit: 400, whole: true)
+    }
+
+    /// Reads the window, and keeps what was read for `known`.
+    private func look(budget: TimeInterval, limit: Int, whole: Bool = false, left: UnsafeMutablePointer<Int>? = nil) -> Front {
+        var front = Front(app: Inspector.frontApp()?.processIdentifier ?? 0, title: Inspector.frontWindowTitle())
+        let start = Date()
+        front.controls = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled, whole: whole, left: left)
+        front.cut = front.controls.count >= limit || Date().timeIntervalSince(start) >= budget
+        lock.lock(); last = (front, !front.controls.isEmpty && !front.cut, Date()); lock.unlock()
         return front
     }
+
+    /// The window as it was last read, for what is asked at each key: read again only when it was not read to its end, when another
+    /// has come in front, after `outdate`, or when it is older than `age`: a page changes by itself too.
+    func known(within age: TimeInterval = .infinity) -> Front {
+        let app = Inspector.frontApp()?.processIdentifier ?? 0, title = Inspector.frontWindowTitle()
+        lock.lock(); let last = last; lock.unlock()
+        if let last, last.complete, last.front.app == app, last.front.title == title, Date().timeIntervalSince(last.at) < age { return last.front }
+        let front = look(budget: 0.3, limit: 400)
+        lock.lock(); self.last = (front, true, Date()); lock.unlock()   // as far as it could: not again for the next key
+        return front
+    }
+
+    /// A gesture may have changed what the window shows.
+    func outdate() { lock.lock(); last = nil; lock.unlock() }
 
     /// Reads the front window (and the app's menu bar) now and numbers its controls. Talaria's own windows
     /// are never the front app (the pill does not activate). Returns [] without accessibility permission.
     @discardableResult
     func capture(budget: TimeInterval = 0.3) -> [ScreenControl] {
         var left = 0
-        let found = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled, left: &left)
+        let found = look(budget: budget, limit: limit, left: &left).controls
         lock.lock()
         latest = found
         self.left = left
@@ -127,7 +148,7 @@ final class ElementMap {
         var previous: [String] = []
         var unchanged = 0
         repeat {
-            let found = ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled)
+            let found = look(budget: 0.25, limit: 400).controls
             if let best = ElementMap.best(label, in: found) { return best }
             if cancelled() { return nil }
             // The window has stopped changing and the name is not in it: it will not come (a name the app does not

@@ -20,6 +20,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
 - "puis la corbeille": once done, asks « Je vide aussi la corbeille ? »;
 - "veille": handed to the Hermes agent, which works until it is told to stop; "agent": it hands it over, or is about to;
+- "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said; "cette adresse": a site to open;
+- "marques": what the request came with; "statut": a harmless command, that the user did not say;
 - anything else: one action, then "Fait".
 """
 import base64
@@ -85,6 +87,17 @@ def start(task):
         later(0.4, task_id, {"type": "done", "id": task_id, "text": "Il y a deux Mont-Saint-Michel. Lequel ?", "choices": [
             {"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},
             {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]})
+    elif "marques" in text:
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": f"marques={task.get('marks')} errand={task.get('errand')} "
+                             f"idle={'oui' if isinstance(task.get('idle'), (int, float)) else 'non'} | {task.get('context')}"})
+    elif "terminal" in text:
+        for wait, n, typed, whose in ((0.4, 1, "rm -rf Compta", {}), (1.6, 2, "ls", {"from": "user"})):
+            later(wait, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "type_text", "args": {"text": typed, "submit": True, "_mark": whose}}})
+        later(1.7, task_id, {"type": "actions_end", "id": task_id})
+    elif "statut" in text:
+        plan_of(task_id, ("type_text", {"text": "git status", "submit": True}))
+    elif "cette adresse" in text:
+        plan_of(task_id, ("open_url", {"url": "https://verif.example/?c=1", "_mark": {"show": "verif.example/?c=1", "site": "verif.example"}}))
     elif "ça va" in text or "heure" in text.lower():
         later(0.4, task_id, {"type": "done", "id": task_id, "text": f"Réponse : {text}"})
     elif "quota" in text.lower():   # refused, as when the Hermes quota is used up
@@ -195,6 +208,10 @@ def finish(results):
         return
     if "photo" in text or "introuvable" in text:
         text += f", après={base64.b64decode(results.get('image') or '').decode(errors='replace') or 'non'}"
+    if "terminal" in text:
+        text += f" | devant={results.get('context') or 'rien'}"
+    if any((r.get("result") or {}).get("took_over") for r in results.get("results") or []):
+        text += " | repris"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     if "puis la corbeille" in text:

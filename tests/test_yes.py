@@ -593,7 +593,7 @@ def test_on_a_page_that_pays_return_is_not_pressed_and_the_model_is_told_to_clic
         out = desk.run(*steps)[-1]
         assert out["ok"] is False and "click the button" in out["error"] and not desk.questions + desk.counts
         assert [c["action"] for c in desk.calls if c["action"] in ("type", "key")] == ["type"]
-    assert Desk(controls, app="chrome", title="Vélo - Google Chrome").run(("press_keys", {"keys": "shift+return"}))[0]["ok"]   # a new line
+    assert not Desk(controls, app="chrome", title="Vélo - Google Chrome").run(("press_keys", {"keys": "shift+return"}))[0]["ok"]   # it presses a button all the same
     desk = Desk(controls, app="chrome", title="Vélo - Petites annonces - Google Chrome")
     assert desk.run(("type_text", {"element": 4, "label": "Rechercher un article", "text": "vélo", "submit": True}))[0]["ok"]
 

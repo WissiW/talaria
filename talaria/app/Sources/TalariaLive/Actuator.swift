@@ -20,9 +20,12 @@ final class Actuator {
 
     func position() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
+    private(set) var postedAt = Date.distantPast   // the last gesture sent: it counts as a touch for macOS, not for us
+
     private func post(_ event: CGEvent?) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+        postedAt = Date()
         if let testPost { testPost(event); return }
         event.post(tap: .cghidEventTap)
     }
@@ -190,8 +193,8 @@ final class Actuator {
 
     /// « cmd+v », « cmd+shift+v », « alt+shift+cmd+v »: the shortcuts that paste.
     static func pastes(_ combo: String) -> Bool {
-        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        return parts.last == "v" && parts.dropLast().contains { modifierFlag($0) == .maskCommand }
+        let parts = SafetyGuard.normalizedCombo(combo).split(separator: "+")
+        return parts.last == "v" && parts.dropLast().contains("cmd")
     }
 
     /// Types one line (accents, emoji) as Unicode.
@@ -282,7 +285,7 @@ final class Actuator {
         return nil
     }
 
-    private static let named: [String: CGKeyCode] = [
+    static let named: [String: CGKeyCode] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
         "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
         "left": 123, "right": 124, "down": 125, "up": 126,

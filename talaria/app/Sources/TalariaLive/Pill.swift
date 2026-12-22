@@ -313,10 +313,11 @@ final class Pill: NSObject, NSWindowDelegate {
             layout.clicked = false
         }
     }
-    func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil) {
+    func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil, whole: Bool = false) {
         if text != nil { letThrough(false) }
         Activity.main {
             if let asking, $0.asking?.number != asking.number { $0.asking = asking }
+            if $0.whole != whole { $0.whole = whole }
             $0.countdown = text.map { ($0, left, total) }
         }
     }
@@ -423,9 +424,10 @@ struct PillView: View {
     var body: some View {
         let words = activity.words
         let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
-        let long = words.reply && Words.height(text) > Words.limit
         let asks = activity.asking != nil  // read whole, beside two buttons
-        let lines = words.yours ? 2 : words.reply || asks ? nil : 4
+        let whole = asks || activity.whole, tall = whole && Words.height(text) > Words.most
+        let long = words.reply && Words.height(text) > Words.limit || tall
+        let lines = words.yours ? 2 : words.reply || whole ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
@@ -451,12 +453,12 @@ struct PillView: View {
                                 // Above a list or a field, the words start where they do, and the buttons of the mouse
                                 // come beside the sphere: nothing moves under it.
                                 controls(extras: !wide).padding(.leading, 6)
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.leading, bare ? 14 : 0) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width, top: tall).padding(.leading, bare ? 14 : 0) }
                                 if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                             }
                             Orb(activity: activity).frame(width: 46, height: 46)
                             if !left && !sphere {
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.trailing, bare ? 14 : 0) }
+                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width, top: tall).padding(.trailing, bare ? 14 : 0) }
                                 if wide { Spacer(minLength: 0) }
                                 controls(extras: true).padding(.trailing, 6)
                             }
@@ -607,10 +609,11 @@ struct Words: View {
     let long: Bool
     let lines: Int?
     var room = Words.width
+    var top = false   // read from its beginning, unlike an answer, which is followed as it is said
 
     @Environment(\.flat) private var flat
 
-    static let limit: CGFloat = 190
+    static let limit: CGFloat = 190, most: CGFloat = 330   // beyond it, a question would leave the panel
     /// The same with or without the buttons the mouse brings: the words never move under it.
     static let width: CGFloat = 320
 
@@ -636,12 +639,12 @@ struct Words: View {
 
     var body: some View {
         if long && flat {
-            label.frame(width: Words.width, height: Words.limit, alignment: .bottom).mask(fade).padding(.vertical, 10)
+            label.frame(width: room, height: tall, alignment: top ? .top : .bottom).mask(fade).padding(.vertical, 10)
         } else if long {
             ScrollView { label.frame(maxWidth: .infinity, alignment: .leading) }
-                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(top ? .top : .bottom)
                 .scrollIndicators(.never)
-                .frame(width: Words.width, height: Words.limit)
+                .frame(width: room, height: tall)
                 .mask(fade)
                 .padding(.vertical, 10)
         } else {
@@ -649,8 +652,11 @@ struct Words: View {
         }
     }
 
+    private var tall: CGFloat { top ? Words.most : Words.limit }
+
     private var fade: some View {
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)],
+                       startPoint: top ? .bottom : .top, endPoint: top ? .top : .bottom)
     }
 
     private var label: some View {

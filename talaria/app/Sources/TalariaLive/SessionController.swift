@@ -72,6 +72,19 @@ final class SessionController {
     // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
     private var typed: (text: String, before: String?, seen: Bool)?
     private var lost = false
+    private var lines = Lines()
+    private var launching = false    // a shortcut opened what launches apps and addresses: what is typed goes there
+    private var geminiField = ""     // what the Gemini voice typed so far in the same field
+    private var openedHere = false   // Talaria opened an app in this request: a paste they spoke of may have been for elsewhere
+    private var begun = ""
+    private var errandRuns = false   // the request under way comes from Hermes
+    private var touchedAt = Date.distantPast   // the last time somebody was at this Mac, as far as is known; not Talaria's own gestures
+    private static let absent: TimeInterval = 120
+    /// Seconds since anything reached the Mac, Talaria's own gestures too; nil when it cannot be told.
+    var idle: () -> TimeInterval? = {
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return seconds.isFinite && seconds >= 0 ? seconds : nil
+    }
     // The brain's current turn, filled as its actions stream in (touched on the actions queue only).
     private var turnResults: [[String: Any]] = []
     private var turnActed = false
@@ -92,6 +105,8 @@ final class SessionController {
     private var agentUntil = Date.distantPast   // the Hermes agent works on what it was handed, until then at most (under talk)
     private var heardAt = Date.distantPast
     private var heardText = ""
+    private var saidToGemini = ""   // heard or typed since its last turn (under talk)
+    private var geminiRequests = 0   // (under talk)
     private var saidText = ""
     /// Self-test: a recorded request instead of the microphone (and no voice out loud).
     var testFeed = false
@@ -108,6 +123,8 @@ final class SessionController {
     private var stopRequested = false
     private var userTookOver = false
     private var countingDown = false               // a countdown before a send or a deletion runs (under lock)
+    private var countsHands = true                  // the mouse or the keyboard stops it (under lock)
+    private var countsMoves = true                  // so does the mouse when it only moves (under lock)
     private var countdownWords = ""                 // said since it began (under talk)
     private var countdownHeld = Date.distantPast    // last words, not a yes, said during it: it waits for them (under talk)
     private var countdownText = ""                  // what it is about (under talk)
@@ -529,7 +546,7 @@ final class SessionController {
         }
         live.onUserText = { [weak self] text in
             guard let self else { return }
-            self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.talk.unlock()
+            self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.saidToGemini += text; self.talk.unlock()
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
@@ -545,6 +562,7 @@ final class SessionController {
             self.talk.lock()
             let heard = self.heardText, said = self.saidText
             self.heardText = ""; self.saidText = ""
+            self.saidToGemini = ""; self.geminiRequests += 1
             self.talk.unlock()
             if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit « \(said) »") }
             self.pill.newTurn()
@@ -602,6 +620,7 @@ final class SessionController {
             self.overlay.cursor(nil)
         }
         monitor.onTakeover = { [weak self] changed, scrolled in self?.takeover(changed: changed, scrolled: scrolled) }
+        monitor.onKey = { [weak self] keys in self?.actions.async { self?.theirKey(keys) } }
 
         pill.onSubmit = { [weak self] text, asked in self?.submitted(text, asked) }
         pill.onYes = { [weak self] number in self?.clickedYes(number) }
@@ -656,6 +675,7 @@ final class SessionController {
     private func request(_ text: String) {
         if useGPT { typed(text); return }
         if asking { cancelAll() }
+        talk.lock(); saidToGemini += " " + text; talk.unlock()
         live.sendText(text)
     }
 
@@ -1373,7 +1393,19 @@ final class SessionController {
         return brainInfo != nil
     }
 
-    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
+    func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post; actuator.onCursor = nil }
+    /// One gesture of a plan, by those hands.
+    func testRun(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
+    /// A new request; `kept`: what waits in a terminal is still there.
+    func testRequest(errand: Bool = false, kept: Bool = false) {
+        if !kept { (lines, touchedAt) = (Lines(), .distantPast) }
+        begin(UUID().uuidString, errand: errand)
+    }
+    /// What is shown before a step (a question or not), answered at once.
+    var testShown: ((_ asks: Bool, _ text: String) -> Bool)?
+    /// The app or the address that would be opened.
+    var testOpens: ((String) -> Void)?
+    func testHere(_ here: SafetyGuard.Here?, chat: Bool? = nil) { safety.testHere = here; safety.testChat = chat }
     func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
@@ -1390,6 +1422,7 @@ final class SessionController {
         live.testSent = sent
     }
     func testGeminiHears(_ words: String) { live.onUserText?(words) }
+    func testGeminiTurn() { live.onTurnComplete?() }
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
@@ -1400,6 +1433,8 @@ final class SessionController {
     func testPressStop() { pressStop() }
     /// The user's hand moves the mouse, then comes an action that needs it.
     func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
+    /// The user presses a key in the app in front.
+    func testPersonKey(_ event: NSEvent) { monitor.testPressed(event); actions.sync {} }
     func testShowCapsule() { pill.show() }
     func testOverlay() -> Overlay { overlay }
     func testFail(_ message: String) { fail(message) }
@@ -1629,6 +1664,7 @@ final class SessionController {
         actions.async {
             let generation = self.currentGeneration
             self.forgetTyped()
+            self.begin(id)
             guard self.isActive(id), !self.stopRequested else { return }
             if self.safety.frontIsProtected() != nil {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
@@ -1651,9 +1687,9 @@ final class SessionController {
                 said = L("%@ est ouvert.", (result["opened"] as? String) ?? name.capitalized)
             case .click(let label):
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
-                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], generation: generation)
+                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true, "_mark": ["asked": true]], generation: generation)
             case .keys(let keys, _):
-                result = self.run("press_keys", ["keys": keys], generation: generation)
+                result = self.run("press_keys", ["keys": keys, "_mark": ["asked": true]], generation: generation)  // their own words
             case .back, .forward:
                 let names = command == .back ? ["Précédent", "Retour", "Back", "Reculer", "Go back"]
                     : ["Suivant", "Avancer", "Forward", "Go forward"]
@@ -1724,7 +1760,7 @@ final class SessionController {
         guard useGPT, !open else { return }
         // A move alone leaves the screen as it was: the plan stands, each action waits for the user to stop
         // (waitForUser). Only a countdown before a send or a deletion is cancelled by it, as before.
-        lock.lock(); let counting = countingDown; lock.unlock()
+        lock.lock(); let counting = countingDown && (changed ? countsHands : countsMoves); lock.unlock()
         guard changed || counting else { return }
         talk.lock()
         let busy = activeTask != nil
@@ -1757,9 +1793,45 @@ final class SessionController {
             + "open_app, dans la même réponse : " + names.map { "«\($0)»" }.joined(separator: " ") + "]"
     }
 
+    /// A request begins (actions queue).
+    private func begin(_ id: String, errand: Bool = false) {
+        guard id != begun else { return }   // the brain goes on with one the Mac began
+        begun = id
+        errandRuns = errand
+        (openedHere, launching, geminiField) = (false, false, "")
+        lines.begin()
+        look()
+    }
+
+    /// They typed where a line of Talaria's waits for its Return (actions queue): it may not be that line any more.
+    private func theirKey(_ keys: String) {
+        let waiting = lines.waiting
+        guard !waiting.isEmpty else { return }   // most keys: nothing is read for them
+        let app = safety.here.app
+        if waiting.contains(app) { lines.theirs(keys, in: app) }
+    }
+
+    /// When somebody last touched the Mac.
+    private func look() {
+        touchedAt = max(touchedAt, monitor.lastUserInput)
+        if let idle = idle() {
+            let at = Date().addingTimeInterval(-idle)
+            if abs(at.timeIntervalSince(actuator.postedAt)) > 1 { touchedAt = max(touchedAt, at) }
+        }
+    }
+
+    /// An errand, and nobody at the Mac for two minutes: silence is not an agreement.
+    private var alone: Bool {
+        guard errandRuns else { return false }
+        look()
+        return Date().timeIntervalSince(touchedAt) >= Self.absent
+    }
+
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
         let asked = Date()
+        talk.lock(); let errand = errands[id] != nil; talk.unlock()
+        begin(id, errand: errand)
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
             working(id)
@@ -1778,7 +1850,12 @@ final class SessionController {
         _ = reading.wait(timeout: .now() + 0.6)
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
-        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
+        // "marks": these hands show what the brain marks, and start no order for the agent before it is agreed to.
+        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true]
+        if errand {
+            task["errand"] = true
+            if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
+        }
         if let behind { task["background"] = behind }
         if let frame {
             task["image"] = frame.base64EncodedString()
@@ -1877,7 +1954,8 @@ final class SessionController {
         if safety.frontIsProtected() != nil { return "Une app ou un site protégé est au premier plan (écran masqué)." }
         var parts: [String] = []
         if let app { parts.append("App au premier plan : \(app)") }
-        if !title.isEmpty { parts.append("fenêtre « \(title.prefix(80)) »") }
+        // A page signs at the end of its title: a long one is cut before.
+        if !title.isEmpty { parts.append("fenêtre « \(title.count > 80 ? title.prefix(50) + "…" + title.suffix(29) : title) »") }
         return parts.joined(separator: ", ")
     }
 
@@ -1914,6 +1992,7 @@ final class SessionController {
             agent(false)  // a new brain knows nothing of an agent left at work
             talk.lock()
             brainInfo = message
+            Settings.shared.applyGuard(message["guard"] as? [String: Any])   // an errand opens no voice, which would bring them
             let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals"].contains($0.key) }
             Activity.main { $0.brain = about }
             let offer = pendingOffer
@@ -1950,7 +2029,7 @@ final class SessionController {
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
             agent(false)
-            Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \((message["detail"] as? String ?? text).prefix(300)) »")
+            Trace.log("AGENT \(Trace.size(message["task"] as? String ?? "")) → \(Trace.size(message["detail"] as? String ?? text))")
             guard !text.isEmpty else { return }
             DispatchQueue.main.async {
                 guard self.phase == .live, !self.stopRequested else { return }  // its own Hermes conversation keeps it
@@ -2179,7 +2258,7 @@ final class SessionController {
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
             let frame = self.picture(since: looked)
-            var reply: [String: Any] = ["type": "results", "id": id, "results": results]
+            var reply: [String: Any] = ["type": "results", "id": id, "results": results, "context": self.contextLine()]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "
                     + "pas été. Repars de cet écran, sans refaire ce qui est fait.]"
@@ -2251,11 +2330,12 @@ final class SessionController {
             return
         }
         let startGeneration = currentGeneration
-        talk.lock(); toolsRunning = true; talk.unlock()
+        talk.lock(); toolsRunning = true; let said = saidToGemini, request = "gemini-\(geminiRequests)"; talk.unlock()
         actions.async {
             defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
             self.turnActed = false
             self.forgetTyped()
+            self.begin(request)
             var failed = false
             var responses: [[String: Any]] = []
             var acted = false
@@ -2263,7 +2343,7 @@ final class SessionController {
             for call in calls {
                 let id = (call["id"] as? String) ?? ""
                 let name = (call["name"] as? String) ?? ""
-                let args = (call["args"] as? [String: Any]) ?? [:]
+                let args = Judge.marked(name, (call["args"] as? [String: Any]) ?? [:], said: said, field: &self.geminiField)
                 if self.stopRequested { break }
                 if self.wasCancelled(id) { continue }  // Gemini withdrew it: no answer expected
                 if self.currentGeneration != startGeneration {
@@ -2370,6 +2450,13 @@ final class SessionController {
         return key == "tab" || (parts.count == 1 && ["return", "enter"].contains(key))
     }
 
+    /// Whether the window may show something else after this gesture: not after a text, an arrow or a letter.
+    private static func changes(_ name: String, _ args: [String: Any]) -> Bool {
+        guard name == "press_keys" else { return name != "read" && (name != "type_text" || args["submit"] as? Bool == true) }
+        let keys = SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "")
+        return keys.contains("+") || ["return", "space", "escape"].contains(keys)
+    }
+
     /// A gesture that sends, in the very plan that typed: not on trust. What was typed is looked for in the field that has the
     /// keyboard now, even if it was seen before (a reply window that opened late took its place); not there, nothing is sent
     /// and the brain looks at the screen.
@@ -2394,6 +2481,7 @@ final class SessionController {
 
     /// Nothing but the desktop under this point, while some app is in front.
     private func onDesktop(_ point: CGPoint) -> Bool {
+        if ElementMap.testWindow != nil { return false }
         let system = ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"]
         guard let front = Inspector.frontApp(), !system.contains(front.bundleIdentifier ?? "") else { return false }
         if Inspector.owns(front.processIdentifier, at: point) && Inspector.pidUnder(point).map({ $0 == front.processIdentifier
@@ -2405,8 +2493,151 @@ final class SessionController {
             && system.contains(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "")
     }
 
+    /// What the plugin's rules show of a gesture, beside the rails (safety.check).
+    private struct Shown {
+        var verdict = Verdict.allow
+        var judged = false          // on what it does: the rails do not count its sending once more
+        var whole = false           // shown to its end, however long
+        var copied: String?         // what a paste was judged on
+        var app: [String] = []      // the one it was judged for
+        var lines: Lines?           // what the lines under way become, once the gesture leaves
+    }
+
+    /// `aimed`: the control it aims at, when it is known by name; else what is read under `point`, or the control that has the keyboard. The
+    /// model's own word for a point can only add a reason to wait. `end`: where something is let go.
+    private func shown(_ name: String, _ args: [String: Any], at point: CGPoint?, to end: CGPoint?, aimed: (role: String, name: String)?, stopped: () -> Bool) -> Shown {
+        var out = Shown()
+        guard ["click", "type_text", "press_keys", "drag", "open_url"].contains(name) else { return out }
+        let mark = Mark(args), free = approvals == "off", here = safety.here, app = here.app
+        out.app = app
+        if name == "open_url" {
+            out.verdict = Judge.site(mark, inFront: here.url, alone: alone, free: free)
+            return out
+        }
+        let called = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let under = aimed == nil ? point.map(Inspector.names(at:)) : nil, names = aimed.map { [$0.name] } ?? (under?.names.map(\.name) ?? []) + [called]
+        lazy var focus = Inspector.focus()
+        func role(_ roles: [String]) -> String { roles.prefix(2).contains("AXSearchField") ? "AXSearchField" : roles.first ?? "" }
+        lazy var field: (role: String, name: String) = aimed ?? under.map { (role($0.roles), $0.names.first { $0.kind == "champ" }?.name ?? "") }
+            ?? focus.map { (role($0.roles), $0.name) } ?? ("", "")
+        lazy var fields = elements.known().controls.filter { ElementMap.kind($0.role) == "champ" }.map(\.label)
+        let combo = name == "press_keys" ? SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") : ""
+        let left = name == "click" && (args["button"] as? String) != "right", kind = aimed.map { ElementMap.kind($0.role) } ?? under?.names.first?.kind ?? ""
+        var place = Judge.place(app, page: here.web)
+        if place != .none, ["type_text", "press_keys"].contains(name) { place = Judge.place(app, page: here.web, field: field) }
+        if place == .editor, safety.frontIsMessaging { place = .none }
+        if name == "type_text", !mark.to.isEmpty {
+            for into in [field.name] + (under == nil ? [] : [called]) {
+                out.verdict = out.verdict.over(Judge.person(mark.to, typing: (args["text"] as? String) ?? "", into: into, fields: fields, free: free))
+            }
+        }
+        if name == "type_text", !mark.show.isEmpty {
+            // In what opens any address, in the browser's own bar, or where nothing tells what field it is.
+            let roles = point.map { (under ?? Inspector.names(at: $0)).roles } ?? focus?.roles ?? []
+            if launching || Judge.launches(app) || here.web && (roles.contains("AXWindow") ? !roles.contains("AXWebArea") : field.name.isEmpty || Judge.looksFor(field.name)) {
+                out.verdict = out.verdict.over(Judge.site(mark, inFront: here.url, alone: alone, free: free))
+            }
+        }
+        if Judge.scripts(app), ["cmd+r", "alt+cmd+r"].contains(combo) || left && names.contains(where: Judge.runsScript) {
+            out.verdict = Judge.script(focus?.roles.first == "AXTextArea" ? Inspector.focusedText() : nil, alone: alone, free: free)
+            return out
+        }
+        // Any word but "none" is a reason to wait.
+        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        let declared = ["", "none"].contains(word) ? [] : [Judge.Piece("", Consent.declared(word).isEmpty ? .shown : .danger)]
+        var next = lines
+        func judge(_ line: [Judge.Piece]) {
+            guard !lines.isAgreed(app, line) else { return }
+            if place == .agent {
+                (out.verdict, out.whole) = (Judge.order(line, spoken: mark.agent, free: free).over(out.verdict), true)
+                return
+            }
+            out.verdict = Judge.line(line, in: place, ran: lines.ran, alone: alone, free: free, programAsks: { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }).over(out.verdict)
+        }
+        func paste(selection: Bool) {
+            if place == .terminal, selection {   // nobody can read it from here
+                out.verdict = !free ? .ask(L("Je colle dans le terminal ce qui est sélectionné ?"), control: "") : mark.asked ? .allow : .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux."))
+                return next.lose("…", in: app)
+            }
+            let into = focus.map { $0.name == ElementMap.unnamed ? "" : $0.name } ?? ""
+            guard place != .none || !free && !mark.asked && (into.isEmpty ? fields.contains(where: Judge.receives) : Judge.receives(into)) else { return }
+            actuator.settleClipboard(stopped: stopped)
+            let text = actuator.board.string(forType: .string) ?? ""
+            if place == .none {
+                let mails = Judge.mails(in: String(text.prefix(5000))).joined(separator: ", ")
+                (out.verdict, out.copied) = (Judge.person(String(mails.prefix(200)), typing: text, into: into, fields: fields, free: free), text)
+                return
+            }
+            let line = Lines.text(lines[app]) + text
+            let (verdict, after) = Judge.paste(text, on: lines[app], in: place, code: Judge.isCode(app), asked: mark.asked, opened: openedHere, ran: lines.ran, alone: alone, free: free)
+            (out.verdict, out.copied) = (verdict, text)
+            next.put(app, after, agreed: verdict.shows ? line : nil)
+        }
+        switch name {
+        case "type_text" where place != .none:
+            let text = (args["text"] as? String) ?? "", submit = (args["submit"] as? Bool) == true, rows = Judge.rows(text)
+            guard !text.isEmpty || submit else { break }
+            let code = Judge.isCode(app) && rows.dropFirst().contains { !$0.allSatisfy(\.isWhitespace) }   // a file that is written
+            let whose = text.isEmpty || place == .editor && Judge.looksFor(field.name) ? .model : mark.from, runs = submit || rows.count > 1 && !code && place != .agent
+            let piece = [Judge.Piece(code ? rows[rows.count - 1] : text, whose)] + declared
+            var before = code ? [] : lines[app], first = false
+            if place == .terminal, lines.afterEscape(app), let letter = text.first {   // ⎋ then a letter is ⌥ and that letter
+                first = Judge.mayRun("alt+\(letter)")
+                if !first, !":/ ".contains(letter) { before.append(.init("", .unread)) }
+            }
+            out.judged = true
+            if runs { judge(before + piece) } else if first { judge(before) }
+            if first { next.end(app, ran: true) }
+            next.put(app, (first ? [] : before) + piece)
+            if submit || rows.count > 1 && place != .agent { next.end(app, submit ? "" : rows[rows.count - 1], ran: !code) }
+        case "press_keys":
+            let keys = (args["keys"] as? String) ?? "", ends = Judge.endsLine(combo) && !(place == .agent && combo.contains("shift"))
+            if Actuator.pastes(keys) {
+                paste(selection: combo == "cmd+shift+v")
+            } else if place == .none {
+                break
+            } else if ends || place == .terminal && (Judge.mayRun(combo) || combo.count == 1 && lines.afterEscape(app) && Judge.mayRun("alt+" + combo)) {
+                let line = lines[app] + declared
+                if !Lines.blank(line) { out.judged = true; judge(line) }
+                next.end(app, ran: true)
+                if !ends { next.press(keys, in: app, place) }   // ⌃O brings the next command, ⌥A keeps this one
+            } else {
+                next.press(keys, in: app, place)
+            }
+        case "click":
+            let waits = left && !Lines.blank(lines[app])
+            if left, names.contains(where: Judge.pastes) {
+                paste(selection: names.contains(where: Judge.pastesSelection))
+            } else if place == .editor {
+                next.end(app, ran: false)
+            } else if waits, place == .terminal && names.contains(where: Judge.runs) || place == .agent && safety.confirmWord(in: names.joined(separator: " ")) != nil {
+                judge(lines[app] + declared)   // the button does what Return does
+                next.end(app, ran: true)
+            } else if place == .terminal, left, kind == "onglet" || ["", "menu", "bouton"].contains(kind) && names.contains(where: Judge.changesTab) {
+                next.elsewhere(app)
+            }
+        case "drag":   // something let go in a terminal is typed on its line, whatever is in front
+            let into = end.flatMap(Inspector.appUnder) ?? app
+            if Judge.place(into) == .terminal { next.lose("drag", in: into) }
+        default: break
+        }
+        out.lines = next
+        return out
+    }
+
+    /// A send that nobody is there to see, as a question.
+    private func asks(_ name: String, _ args: [String: Any], _ called: String) -> String {
+        let text = (args["text"] as? String) ?? ""
+        if name == "type_text", !text.isEmpty { return L("J'envoie « %@ » ?", Consent.short(text)) }
+        if name == "click" { return L("Je clique sur « %@ » ?", called.isEmpty ? "?" : Consent.short(called)) }
+        let combo = name == "press_keys" ? SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") : "return"
+        return combo.hasSuffix("delete") ? L("J'appuie sur %@ pour supprimer ?", Activity.keys(combo)) : L("J'appuie sur %@ pour envoyer ?", Activity.keys(combo))
+    }
+
     private func perform(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
         if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+        var args = args
+        if name == "open_url", let raw = args["url"] as? String, !Judge.matches(raw, "^\\s*(?!https?:)[a-z][a-z0-9+.-]*:(?!\\d)") { args["url"] = Judge.address(raw) }   // what is judged is what opens
         let data = Settings.shared.data
         actuator.cursorSeconds = data.guided ? data.guidedCursorSeconds : data.cursorSeconds
         var point: CGPoint?
@@ -2443,6 +2674,21 @@ final class SessionController {
             break
         }
 
+        // Shown here, or agreed to; the brain starts it.
+        if name == "ask_agent", useGPT {
+            switch Judge.order((args["task"] as? String) ?? "", Mark(args), free: approvals == "off") {
+            case .confirm(let what):
+                guard countdown(what, generation: started, hands: false, whole: true) else {
+                    return ["ok": false, "cancelled": true, "error": "The user cancelled this (Esc). Do not retry it unless they ask."]
+                }
+            case .ask(let text, let control, let kind):
+                if let no = consent(text, control: control, kind: kind, needsMouse: false, same: { _ in true }) { return no }
+            case .end(let text):
+                return ["ok": false, "ended": text, "error": "Not done. Do not retry it."]
+            default: break
+            }
+            return ["ok": true]
+        }
         // Everything below acts on the Mac.
         if dryRun, name != "read" {  // self-test: what would run, nothing done
             let shown = args["label"] as? String ?? "", intent = Consent.declared(args["intent"] as? String ?? ""), under = [(kind: "bouton", name: shown)]
@@ -2568,44 +2814,95 @@ final class SessionController {
             return yes
         }
 
-        switch safety.check(tool: name, args: args, at: point, aimed: aimed, target: target, front: { before = before ?? front(); return before! }) {
+        defer { if Self.changes(name, args) { elements.outdate() } }
+        if name == "press_keys", SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") == "delete", safety.here.app.contains("Finder"), !Inspector.writes() {
+            return ["ok": false, "error": "Not pressed: Delete alone does nothing in the Finder. cmd+delete puts what is selected in the bin."]
+        }
+        let own = shown(name, args, at: point, to: end, aimed: aimed) { late() != nil }
+        let rails = safety.check(tool: name, args: own.judged ? args.merging(["intent": "none"]) { $1 } : args, at: point, aimed: aimed, target: target, to: end,
+                                 front: { before = before ?? front(); return before! }, page: { self.elements.known(within: 1) })
+        switch rails { case .confirm, .ask: sends = true; default: break }
+        if case .ask = own.verdict { before = before ?? front() }   // what they say yes to
+        var verdict = own.verdict.over(rails)
+        if sends, case .confirm = verdict, alone {   // nobody would see those seconds go by
+            before = before ?? front()
+            verdict = .ask(asks(name, args, target?.label ?? snapped?.label ?? label), control: "")
+        }
+        /// The app in front, its window and what has the keyboard, as far as they can be read. A terminal's title is written by its programs.
+        func place() -> (app: [String], title: String, focus: (name: String, roles: [String])?) {
+            let here = safety.here
+            return (here.app, Judge.place(here.app) == .terminal ? "" : Consent.still(here.title), Inspector.focus())
+        }
+        switch verdict {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let what):
-            sends = true
-            if name != "type_text", let wait = unsent() { return wait }
+            if sends, name != "type_text", let wait = unsent() { return wait }
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
-                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
+                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(Trace.size(what))")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
-            } else if !countdown(what, generation: started) {
-                return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
-            } else if name != "type_text", let wait = unsent() {
-                return wait  // another field took the keyboard during those seconds
+            } else {
+                let was = place()
+                guard countdown(what, generation: started, hands: !Self.opens(name), moves: sends, whole: own.whole) else {
+                    if currentStops == stops, let gone = late() { return gone }   // their hand, not a no
+                    return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
+                }
+                if sends, name != "type_text", let wait = unsent() { return wait }  // another field took the keyboard during those seconds
+                let now = place()
+                if !Self.opens(name), now.app != was.app || !was.title.isEmpty && !now.title.isEmpty && now.title != was.title
+                    || was.focus != nil && now.focus != nil && (Consent.still(now.focus!.name) != Consent.still(was.focus!.name) || now.focus!.roles.first != was.focus!.roles.first) {
+                    return ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
+                }
             }
         case .ask(let text, let control, let kind):
-            sends = true
-            if name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
+            if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
             if approvals == "off" {
-                Trace.log("SANS ACCORD (validations Hermes coupées) : \(text)")
+                Trace.log("SANS ACCORD (validations Hermes coupées) : \(Trace.size(text))")
                 break
             }
             known = target.flatMap { aimed in
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
-            if let no = consent(text, control: control, kind: kind, needsMouse: !plain, same: same) { return no }
+            // An address opens whatever is in front.
+            if let no = consent(text, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
+            if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
             agreed = true
             button = pressable()
             if name == "click" { pill.letThrough(true) }
+        case .hold(let button):
+            if approvals == "off" {
+                Trace.log("SANS ACCORD (validations Hermes coupées) : la touche peut être « \(button) »")
+                if name != "type_text", let wait = unsent() { return wait }
+                sends = true
+                break
+            }
+            let returns = name == "type_text" ? args["submit"] as? Bool == true : Judge.endsLine((args["keys"] as? String) ?? "")
+            let why = "\(returns ? "Return" : "Space") was not pressed: on this page it could be \(button.isEmpty ? "the button that pays" : "“\(Consent.short(button))”, which pays"). "
+                + "\(returns ? "Nothing was sent; what was typed is there" : "Nothing was typed"). Look at the page and click the button you mean."
+            guard name == "type_text", returns else { return ["ok": false, "error": why] }
+            let out = perform(name, args.merging(["submit": false, "intent": "none"]) { $1 }, generation: started)
+            return (out["ok"] as? Bool) == true ? out.merging(["ok": false, "error": why]) { $1 } : out
+        case .end(let text):
+            return ["ok": false, "ended": text, "error": "Not done. Do not retry it."]
         case .allow:
             break
         }
         if let gone = late() { return gone }
-        if sends, let no = offLimits() { return no }   // it may have come up during the question or the countdown
+        if verdict.shows, let no = offLimits() { return no }   // it may have come up during the question or the countdown
+        if let copied = own.copied, own.verdict.shows, actuator.board.string(forType: .string) ?? "" != copied { return Self.moved() }
         if sends || Self.leaves(name, args) { leaveField() }
+        let kept = lines
+        if let after = own.lines { lines = after }
+        if name == "press_keys" {
+            let combo = SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "")
+            launching = ["cmd+space", "alt+space"].contains(combo) || launching && !["return", "escape"].contains(combo)
+        } else if ["click", "drag", "open_app", "open_url"].contains(name) || name == "type_text" && args["submit"] as? Bool == true {
+            launching = false
+        }
 
         switch name {
         case "click":
@@ -2620,7 +2917,7 @@ final class SessionController {
             let before = right || count != 1 || !held.isEmpty ? nil : Inspector.toggle(at: point)
             let press = button.map { Inspector.press($0) } ?? .refused
             if button != nil, press == .refused {  // it may have gone: never a blind click where it was
-                guard agreed else { return withMouse() }
+                guard agreed else { lines = kept; return withMouse() }
                 if let gone = waitForUser(needsMouse: true) ?? late() { return gone }  // the yes was for this step: not asked again
                 if !same(handMeanwhile) { return Self.moved() }
             }
@@ -2678,6 +2975,10 @@ final class SessionController {
                    ["com.apple.finder", "com.apple.WindowManager", "com.apple.dock"].contains(now.bundleIdentifier ?? "") {
                     return ["ok": false, "error": "Nothing typed: the click left \(app.localizedName ?? "the app"). Open it again first."]
                 }
+                if safety.here.app != own.app {   // that window was behind another app's: judged again, for what has the keyboard now
+                    lines = kept
+                    return perform(name, args.filter { !["x", "y", "_at", "element", "label"].contains($0.key) }, generation: started)
+                }
             }
             let prior = Inspector.focusedText()
             if let error = actuator.enter(text, keys: text.count <= 80 && !Inspector.textHasFocus(),
@@ -2710,13 +3011,15 @@ final class SessionController {
             actuator.scroll(at: point, direction: (args["direction"] as? String) ?? "down", amount: Int(number(args["amount"]) ?? 5))
             return ["ok": true]
         case "drag":
-            guard let point, let tx = number(args["to_x"]), let ty = number(args["to_y"]) else {
+            guard let point, let end else {
                 return ["ok": false, "error": "x, y, to_x and to_y are required."]
             }
-            actuator.drag(from: point, to: screen.point(x: tx, y: ty))
+            actuator.drag(from: point, to: end)
             return ["ok": true]
         case "open_app":
-            return openApp((args["name"] as? String) ?? "")
+            let out = openApp((args["name"] as? String) ?? "")
+            openedHere = openedHere || (out["ok"] as? Bool) == true
+            return out
         case "read":
             // What the plan made appear: a control by name, or everything new since the request (or since the
             // app was opened). The brain says the value itself, with no new look at the screen.
@@ -2737,10 +3040,10 @@ final class SessionController {
             guard let raw = args["url"] as? String else { return ["ok": false, "error": "url is required."] }
             // A system settings link opens its pane in one move (x-apple.systempreferences:com.apple.Appearance-Settings.extension).
             let settingsLink = raw.lowercased().hasPrefix("x-apple.systempreferences:")
-            let address = raw.contains("://") || settingsLink ? raw : "https://\(raw)"
-            guard let url = URL(string: address), settingsLink || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            guard let url = URL(string: raw), settingsLink || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 return ["ok": false, "error": "Only web addresses (http or https) and system settings links (x-apple.systempreferences:) can be opened."]
             }
+            if let testOpens { testOpens(raw); return ["ok": true] }
             if settingsLink {
                 let settingsApp = NSWorkspace.shared.urlForApplication(toOpen: url)
                 DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
@@ -2849,17 +3152,17 @@ final class SessionController {
         let stops = currentStops
         func stopped() -> Bool { currentStops != stops || stopRequested }
         let cancelled: [String: Any] = ["ok": false, "cancelled": true, "error": "The user cancelled this action. Do not retry it unless they ask."]
-        let (yes, hand) = put(text, control: control, kind: kind, stopped: stopped)
+        let (yes, hand) = testShown.map { ($0(true, text + (control.isEmpty ? "" : " — " + control)), .away) } ?? put(text, control: control, kind: kind, stopped: stopped)
         if stopped() {
             pill.note(L("Annulé"), seconds: 2)
             return cancelled
         }
         guard yes else {
-            Trace.log("SANS RÉPONSE : « \(text) »")
+            Trace.log("SANS RÉPONSE : \(Trace.size(text))")
             return ["ok": false, "ended": L("Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
                     "error": "Not done: it needed the user's yes. Do not retry it."]
         }
-        Trace.log("ACCORD : « \(text) »")
+        Trace.log("ACCORD : \(Trace.size(text))")
         if !dryRun {
             pill.releaseKeys()
             // The hand that said it leaves the mouse or the keys first.
@@ -2889,7 +3192,7 @@ final class SessionController {
             talk.lock(); question = nil; talk.unlock()
             pill.countdown(nil)
         }
-        Trace.log("QUESTION : « \(text) »" + (control.isEmpty ? "" : " (\(control))"))
+        Trace.log("QUESTION : \(Trace.size(text))" + (control.isEmpty ? "" : " (\(Trace.size(control)))"))
         var tenths = 0
         pill.countdown(text, left: testAskSeconds, total: testAskSeconds, asking: (number, control))
         read(number)
@@ -3018,18 +3321,21 @@ final class SessionController {
     /// « Oui… vas-y »: the second half of a yes already taken, no request of its own (under talk).
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words, kind: agreedKind) }
 
-    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run.
-    private func countdown(_ what: String, generation started: Int) -> Bool {
+    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run. `hands`: so does the user taking the
+    /// mouse or the keyboard, and with `moves` a mouse that only moves. `whole`: it is shown to its end, however long.
+    private func countdown(_ what: String, generation started: Int, hands: Bool = true, moves: Bool = true, whole: Bool = false) -> Bool {
+        if let testShown { return testShown(false, what) }
         talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
-        lock.lock(); countingDown = true; lock.unlock()
+        lock.lock(); (countingDown, countsHands, countsMoves) = (true, hands, hands && moves); lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
+        let stops = currentStops
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
         for remaining in stride(from: seconds, to: 0, by: -1) {
-            pill.countdown(what, left: remaining, total: seconds)
+            pill.countdown(what, left: remaining, total: seconds, whole: whole)
             var tenths = 0
             while tenths < 10 {
                 usleep(100_000)
-                if currentGeneration != started || stopRequested {
+                if (hands ? currentGeneration != started : currentStops != stops) || stopRequested {
                     pill.countdown(nil)
                     pill.note(L("Annulé"), seconds: 2)
                     return false
@@ -3140,6 +3446,7 @@ final class SessionController {
     private func openApp(_ name: String) -> [String: Any] {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ["ok": false, "error": "name is required."] }
+        if let testOpens { testOpens(trimmed); return ["ok": true] }
         // A running app by its name or bundle ID, else the installed app whose name fits best
         // ("Calculatrice" opens Calculette).
         let (found, suggestions) = AppFinder.find(trimmed)

@@ -77,15 +77,16 @@ Look again only when the next step depends on what appears (a search result, a l
 Never `wait` after open_app or a click: every next step already waits for what it targets to appear.
 - To do two actions or more, call `act` ONCE with all the steps in order, and with `say`, the sentence to say once \
 they succeed. Always write it, even unsure: the Mac checks that each step landed, and a switch or a choice that did \
-not change sends you the screen instead. Set `look` only when the answer must be read on the screen and no `read` \
-step can give it (a list to choose from, a page to describe). If every step succeeds the sentence is said at once \
+not change sends you the screen instead. It ends the request: set `look` when something asked remains to do after \
+these steps, or when the answer must be read on the screen and no `read` step can give it (a list to choose from, a \
+page to describe). If every step succeeds the sentence is said at once \
 and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
 that one step and `say` too.
 - A request that takes 3 stages or more (« trouve le prix du billet et note-le dans mes dépenses »): give `act` a `plan`, \
 the user reads it while you work. 3 to 6 stages in the language of the request, each an infinitive of 40 characters at \
-most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act. \
+most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act, but no stage for a mere answer. \
 Put on each step the `part` it serves: act plan=["Ouvrir Mail", "Trouver le billet", "Noter le prix"], \
 steps=[{"part": 1, "tool": "open_app", ...}, {"part": 2, "tool": "type_text", ...}]. In the next acts plan=[] keeps it, with \
 its numbers; write it again, whole, only to change it. Until it is done every screen action goes through act with its \
@@ -230,6 +231,7 @@ def choices_of(finish: Optional[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 MAX_PLAN = 6
+URGED = 2   # after that many reminders with nothing further done, the model is believed
 
 
 def _stages(raw: Any) -> list[str]:
@@ -358,8 +360,8 @@ ACT = {"type": "function", "function": {
     "description": "Several screen actions in order, in ONE call (this model sends one call per reply, so this is how "
                    "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded (no further "
                    "screenshot then: the Mac checks each step landed, and a switch or a choice that did not change sends "
-                   "you the screen instead). Set `look` only when the answer is something to read on the screen that "
-                   "no `read` step can give (a list to choose from, a page to describe). Each step is {tool, args} with "
+                   "you the screen instead). Set `look` only when something asked remains to do after them, or when the "
+                   "answer is to be read on the screen and no `read` step can give it (a page to describe). Each step is {tool, args} with "
                    "the same args as that tool alone.",
     "parameters": {"type": "object", "properties": {
         "plan": {"type": "array", "items": {"type": "string"}, "description":
@@ -702,6 +704,7 @@ class Brain:
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
         self.cancelled: set[str] = set()            # requests the app withdrew (shared with `serve`)
         self.shown = Shown()                        # the plan of the request under way
+        self.further = False                        # the model's last reply acts on a later stage than those before it
 
     @staticmethod
     def _strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -741,6 +744,7 @@ class Brain:
         acted = False                 # a gesture or a Hermes tool has run for this request
         nudged = False
         asked_again = False  # a question asked in plain words, asked once more through a tool
+        urged = 0            # times in a row it was asked to go on with its plan, and got no further
         choice = "auto"
         for step in range(self.max_steps):
             rest = self.more.pop(task_id, "")
@@ -759,6 +763,7 @@ class Brain:
                 else:  # after a Hermes tool's answer: the words come as the user's own message
                     turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
             messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn[:-1]), turn[-1]]
+            self.further = False
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send, choice)
                 choice = "auto"  # required for that one answer only
@@ -785,6 +790,11 @@ class Brain:
             if invalid:
                 finish = None
             closing = str((finish or {}).get("args", {}).get("text") or "").strip()
+            # A sentence said with stages of the plan still to do is a promise (« Mail est ouvert. »): on with them.
+            # A question is for the user, whatever is left.
+            urged = 0 if self.further else urged
+            left = "" if choices_of(finish) or (closing or said).endswith("?") or urged >= URGED else \
+                ", ".join(f"« {text} »" for text in self.shown.items[self.shown.far:])
             if not wire_calls:
                 bare = finish is None and said.rstrip().endswith("?")  # the model ends on a question, words only
                 said = closing or said
@@ -792,18 +802,19 @@ class Brain:
                     # Nothing said: « C'est fait » would be a guess. Ask once more, then say so honestly.
                     if not nudged:
                         nudged = True
-                        nudge = {"type": "text", "text": "You said nothing. Say in one short sentence what is now done "
-                                 "on the screen for the request, or act on it, or ask one short question." if acted else
-                                 "You did nothing and said nothing. Act on the request now, or ask one short question."}
-                        if turn and turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
-                            turn[-1]["content"].append(nudge)   # one user message, never two in a row
-                        else:
-                            turn.append({"role": "user", "content": [nudge]})
+                        self._tell(turn, "You said nothing. Say in one short sentence what is now done "
+                                   "on the screen for the request, or act on it, or ask one short question." if acted else
+                                   "You did nothing and said nothing. Act on the request now, or ask one short question.")
                         continue
-                    said = spoken("unchecked") if acted else spoken("nothing")
+                    said, left = spoken("unchecked") if acted else spoken("nothing"), ""
                 choices = choices_of(finish) if closing and said == closing else []
                 if not choices:  # a model that writes the list in its sentence instead of `choices`
                     said, choices = choices_in_text(said)
+                if left and not choices:
+                    urged += 1
+                    self._tell(turn, f"You said « {said} », but the request is not finished: {left} not done. Go on from this "
+                                     "screen; say so only if nothing is left to do or something blocks.")
+                    continue
                 if bare and not choices and not asked_again:
                     # A bare question, no tool called (GPT-5.4 mini asks « Laquelle j'ouvre ? » with no list, 4 times
                     # out of 9 on the bench of 2026-12-21): once more, a tool required, so `choices` can come with it.
@@ -841,7 +852,9 @@ class Brain:
                 continue
             # quick: the app skips its screenshot when every step is plainly ok (typed text found back in its field,
             # a value read): the model will not look at it
-            quick = {"quick": True} if finish is not None else {}
+            left = left if finish is not None else ""
+            urged += bool(left)
+            quick = {"quick": True} if finish is not None and not left else {}
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
@@ -862,7 +875,7 @@ class Brain:
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
                 closing = closing.replace(READ, value) if value else ""
             # Typed text is checked on screen before saying it is done; a number read after it is that check.
-            if finish is not None and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
+            if finish is not None and not left and closing and _all_ok(results, wire_calls) and not _unchecked(results, wire_calls) \
                     and not answer.get("note") and not self.more.get(task_id) and not self.notes:
                 choices = choices_of(finish)
                 self._remember(text, with_choices(closing, choices))
@@ -874,6 +887,9 @@ class Brain:
                                    "in edit mode, often a double click) before saying it is done")
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
+            elif left and _all_ok(results, wire_calls):
+                checked = "" if not _unchecked(results, wire_calls) else not_said["why"] + "; "
+                not_said["why"] = f"{checked}the request is not finished, {left} not done: look at the screen and go on"
             turn.extend(self._replies(planned, results, finish, not_said))
             follow = [{"type": "text", "text": "Écran après ces actions."}]
             if answer.get("note"):
@@ -888,6 +904,15 @@ class Brain:
             turn.append({"role": "user", "content": follow})
         self._remember(text, "(trop d'étapes)")
         send({"type": "done", "id": task_id, "text": spoken("too_long")})
+
+    @staticmethod
+    def _tell(turn: list[dict[str, Any]], words: str) -> None:
+        """A word to the model beside the screen it was last shown: one user message, never two in a row."""
+        part = {"type": "text", "text": words}
+        if turn[-1].get("role") == "user" and isinstance(turn[-1].get("content"), list):
+            turn[-1]["content"].append(part)
+        else:
+            turn.append({"role": "user", "content": [part]})
 
     @staticmethod
     def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],
@@ -918,6 +943,7 @@ class Brain:
         """Notes the stages these actions serve, once their act is whole: its steps are all numbered from before it."""
         parts = [c["part"] for c in calls if c.get("part")]
         if parts:
+            self.further = self.further or max(parts) > self.shown.far
             self.shown = self.shown._replace(last=parts[-1], far=max(self.shown.far, *parts))
         return calls
 

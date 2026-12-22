@@ -134,3 +134,59 @@ def test_a_stage_named_twice_keeps_its_place(streamed):
     items = next(m["items"] for m in sent if m["type"] == "plan")
     assert [items[c["part"] - 1] for c in actions(sent)] == plan
     assert replay(sent)["end"] == "done done done done done"
+
+
+def heard(messages):
+    """What the model is told in its last message, and in the tool answers of the turn."""
+    return json.dumps(messages, ensure_ascii=False)
+
+
+@both
+def test_a_sentence_said_with_stages_left_does_not_end_the_request(streamed):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], say="Mail est ouvert."), act([], [p(2, CLICK)], say="J'ouvre le billet."),
+                            act([], [p(3, KEYS)])], streamed)
+    assert said(sent) == ["C'est noté."] and len(asked) == 3
+    assert [m.get("quick") for m in sent if m["type"] in ("actions", "actions_end")] == [None, None, True]   # the screen comes back
+    assert "« Trouver le billet », « Noter le prix »" in heard(asked[1]) and asked[1][-1]["content"][-1]["type"] == "image_url"
+    assert "« Trouver le billet »" not in heard(asked[2][-2:])
+
+
+@both
+def test_a_promise_with_no_action_is_asked_to_go_on(streamed):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "J'ouvre le message de Sarah."}),
+                            act([], [p(2, CLICK), p(3, KEYS)])], streamed)
+    assert said(sent) == ["C'est noté."] and len(asked) == 3
+    last = asked[2][-1]
+    assert last["role"] == "user" and "J'ouvre le message de Sarah." in heard(last) and "« Trouver le billet »" in heard(last)
+    assert any(part["type"] == "image_url" for part in last["content"])
+
+
+@both
+def test_it_is_asked_twice_at_most_without_progress_then_believed(streamed):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], say="Mail est ouvert.")], streamed)
+    assert len(asked) == 3 and said(sent) == ["Mail est ouvert."]
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "Je ne trouve pas ce billet."})], streamed)
+    assert len(asked) == 4 and said(sent) == ["Je ne trouve pas ce billet."]
+    long = [f"Étape {i}" for i in range(1, 6)]   # each time a stage further: never counted
+    sent, asked, _ = drive([act(long, [p(i, KEYS)], say=f"Étape {i} faite.") for i in range(1, 6)], streamed)
+    assert len(asked) == 5 and said(sent) == ["Étape 5 faite."]
+
+
+@both
+def test_a_question_reaches_the_user_whatever_is_left(streamed):
+    choices = [{"title": "Paris-Lyon"}, {"title": "Paris-Lille"}]
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "Lequel ?", "choices": choices})], streamed)
+    assert len(asked) == 2 and said(sent) == ["Lequel ?"]
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], say="Je prends le billet de Lyon ?")], streamed)
+    assert len(asked) == 1 and said(sent) == ["Je prends le billet de Lyon ?"]
+
+
+@both
+def test_going_back_to_an_earlier_stage_does_not_reopen_the_later_ones(streamed):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN), p(2, CLICK), p(3, KEYS)], look=True), act([], [p(2, CLICK)], say="C'est corrigé.")], streamed)
+    assert len(asked) == 2 and said(sent) == ["C'est corrigé."]
+
+
+def test_the_rules_say_that_the_sentence_ends_the_request():
+    rule = next(line for line in brain.BRAIN_RULES.replace("\\\n", "").splitlines() if "call `act` ONCE" in line)
+    assert "ends the request" in rule and "remains" in rule

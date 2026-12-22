@@ -493,6 +493,7 @@ final class SafetyGuard {
     private let confirmKeys: Set<String> = [
         "cmd+return", "cmd+shift+d", "ctrl+return", "cmd+delete", "cmd+backspace", "alt+cmd+delete", "alt+cmd+backspace",
         "shift+delete",
+        "cmd+shift+delete", "cmd+shift+backspace", "alt+cmd+shift+delete", "alt+cmd+shift+backspace",  // empties the Trash
     ]
 
     private func normalizedCombo(_ keys: String) -> String {

@@ -233,6 +233,9 @@ enum SelfTest {
               { if case .confirm = guardian.check(tool: "type_text", args: ["label": "Envoyer", "text": "x"], at: nil) { return true }; return false }()
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),
               "type_text sur Envoyer, Control-Enter")
+        let empties = ["cmd+shift+delete", "Command-Shift-Backspace", "alt+cmd+shift+delete", "shift+option+cmd+backspace"]
+        check("Garde-fous : vider la corbeille au clavier est confirmé", empties.allSatisfy {
+            if case .confirm = guardian.check(tool: "press_keys", args: ["keys": $0], at: nil) { return true }; return false }, empties.joined(separator: ", "))
         check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
         set { _ in History.forget(id) }
         check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)

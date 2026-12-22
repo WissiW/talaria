@@ -56,13 +56,21 @@ struct Mark {
     }
 }
 
-/// What the text about to be typed does where it goes: the rules of safety.py. A long one takes time: never on the main thread.
+/// What the text about to be typed, pasted or handed over does where it goes, and what to show of it: the rules of driver.py on
+/// Windows and Linux. Nothing is read, shown nor kept here. `free`: Hermes's approvals are off, nothing is asked; `alone`: an
+/// errand, with nobody at the computer. A long text takes time: never on the main thread.
 enum Judge {
     /// What a line that ends does there: it runs, it may, or it does not.
     enum Place { case terminal, editor, none }
     /// "paste": copied, and not asked for; "danger", "shown": declared so by the model.
     enum Whose: String { case model = "", user, screen, paste, danger, shown }
-    private static let longCommand = 20_000, shownName = 40
+    /// A part of the line under way: what was typed since the last Return.
+    struct Piece: Equatable {
+        var text: String, whose: Whose
+        init(_ text: String, _ whose: Whose) { (self.text, self.whose) = (text, whose) }
+    }
+
+    private static let longCommand = 20_000, shownName = 40, shownCommand = 80
     private static var rules: Rules { Settings.shared.rules }
 
     // MARK: Where it goes
@@ -119,6 +127,45 @@ enum Judge {
     private static func blank(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isWhitespace || (0x1c...0x1f).contains(scalar.value) }
     private static func ends(_ scalar: Unicode.Scalar) -> Bool { scalar == "\n" || scalar == "\r" }
 
+    /// On one line, without the signs nobody sees (one of them turns the writing round) nor, by default, the marks that frame a
+    /// name. No more than one sign over `limit`.
+    static func shown(_ text: String, limit: Int = .max, marks: Bool = false) -> String {
+        var out = "".unicodeScalars, count = 0, gap = false
+        for scalar in text.unicodeScalars where count <= limit {
+            switch scalar.value {
+            case 0x200b, 0x200e, 0x200f, 0x202a...0x202e, 0x2060...0x2069, 0xfeff: continue
+            default: break
+            }
+            if blank(scalar) { gap = count > 0; continue }
+            if gap { out.append(" "); count += 1; gap = false }
+            out.append(marks ? scalar : ["[": "(", "]": ")", "«": "\"", "»": "\""][scalar] ?? scalar)
+            count += 1
+        }
+        return String(out)
+    }
+
+    private static func cut(_ text: String, _ length: Int) -> String {
+        var start = text.unicodeScalars.prefix(length)
+        while start.last == " " { start.removeLast() }
+        return String(start)
+    }
+
+    private static func short(_ text: String) -> String {
+        let text = shown(text, limit: shownName)
+        return text.unicodeScalars.count <= shownName ? text : cut(text, shownName - 1) + "…"
+    }
+
+    /// The start of a command; when it is cut, all that makes it dangerous and does not show: it hides behind a long one.
+    static func start(_ command: String, _ dangers: [String]) -> String {
+        let whole = shown(command, limit: shownCommand)
+        guard whole.unicodeScalars.count > shownCommand else { return whole }
+        let pieces = dangers.map { cut(shown($0, limit: shownName), shownName) }
+        var head = cut(whole, shownCommand)
+        if pieces.contains(where: { !head.contains($0) }) { head = cut(whole, shownName) }
+        for piece in pieces where !head.contains(piece) { head += "… \(piece)" }
+        return head + "…"
+    }
+
     /// Each thing that makes a command one to have agreed to, from there to its end; none for npm test, git push, ls… One too
     /// long to be looked through is asked about.
     static func risky(_ command: String) -> [String] {
@@ -142,5 +189,97 @@ enum Judge {
             for rule in rules.risky.dropLast() { spots.formUnion(rule.places(in: all, part)) }
         }
         return spots.sorted().map { String(text.substring(from: $0).drop { " ;&(\n".contains($0) }) }
+    }
+
+    /// E-mail addresses and nothing else: what is typed in « À », not in a text.
+    private static func onlyAddresses(_ text: String) -> Bool {
+        let rest = text.replacingOccurrences(of: "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+", with: "", options: .regularExpression)
+        return rest != text && rest.allSatisfy { $0.isWhitespace || ",;<>".contains($0) }
+    }
+
+    // MARK: What is shown of it
+
+    /// Before the line under way runs, or, with `pasted`, before that is put on it (it is then the line's last piece). `ran`: the
+    /// lines Talaria ran in this session, which are no trap when the terminal still shows them; `programAsks`: the window asks its own
+    /// question, that the user answers.
+    static func line(_ pieces: [Piece], in place: Place, pasted: String? = nil, ran: Set<String> = [], alone: Bool = false, free: Bool = false,
+                     programAsks: () -> Bool = { false }) -> Verdict {
+        let line = pieces.map(\.text).joined(), bare = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whose = Set(pieces.filter { !$0.text.isEmpty || $0.whose != .model }.map(\.whose))
+        guard place != .none, !bare.isEmpty || pasted != nil else { return .allow }
+        let read = whose.contains(.screen) && !ran.contains(bare)
+        if free {
+            return read ? .end(L("Ce que j'allais taper était écrit à l'écran ou sur une page, alors je ne le fais pas de moi-même. Redis-le-moi mot pour mot si tu le veux."))
+                : whose.contains(.paste) ? .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux.")) : .allow
+        }
+        let dangers = risky(line)
+        if !dangers.isEmpty || read || !whose.isDisjoint(with: [.paste, .danger]) || whose.contains(.shown) && alone {
+            guard let pasted else {
+                let name = start(line, dangers)
+                return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "")
+            }
+            let name = start(pasted, risky(pasted)), count = lineCount(pasted), lines = count > 1 ? L(" (%@ lignes)", String(count)) : ""
+            if name.isEmpty { return .ask(L("Je colle dans le terminal ce qui a été copié ?"), control: "") }
+            return .ask(place == .terminal ? L("Je colle dans le terminal « %@ »%@ ?", name, lines) : L("Je colle « %@ »%@ ?", name, lines), control: "")
+        }
+        if let pasted, place != .terminal || whose == [.user] || !pasted.unicodeScalars.contains(where: ends) { return .allow }   // judged when the line runs
+        if place == .terminal, whose != [.user] { return programAsks() ? .allow : .confirm(L("Dans le terminal : %@", start(line, []))) }
+        return whose.contains(.shown) ? .confirm(short(line)) : .allow
+    }
+
+    private static func lineCount(_ text: String) -> Int {
+        var count = 1, last: Unicode.Scalar = " "
+        for scalar in text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+            if ends(scalar), !(scalar == "\n" && last == "\r") { count += 1 }
+            last = scalar
+        }
+        return count
+    }
+
+    /// A paste, by its keys, its menu or a click: what is shown first, and the line under way once it is in. `asked`: they asked for
+    /// a paste; `opened`: Talaria opened that terminal itself, so the paste they spoke of may have been for elsewhere.
+    static func paste(_ text: String, on pieces: [Piece], in place: Place, code: Bool, asked: Bool, opened: Bool, ran: Set<String> = [],
+                      alone: Bool = false, free: Bool = false) -> (verdict: Verdict, after: [Piece]) {
+        guard place != .none else { return (.allow, pieces) }
+        if place == .terminal {
+            let now = pieces + [Piece(text, !asked ? .paste : opened ? .model : .user)]
+            return (line(now, in: place, pasted: text, ran: ran, alone: alone, free: free), now)
+        }
+        // Elsewhere a line break may run it: one line, or any number where nothing says it is a file that is written.
+        let now = pieces + [Piece(text, .model)], broken = text.unicodeScalars.split(omittingEmptySubsequences: false, whereSeparator: ends)
+        guard broken.count > 1 else { return (.allow, now) }
+        let judged = !code || broken.dropFirst().allSatisfy { $0.allSatisfy(blank) }
+        return (judged ? line(now, in: place, pasted: text, ran: ran, alone: alone, free: free) : .allow, left(now, String(broken[broken.count - 1])))
+    }
+
+    /// The line under way once these have run, or were dropped: what was typed after their end begins the next one.
+    static func left(_ pieces: [Piece], _ rest: String) -> [Piece] {
+        rest.isEmpty ? [] : [Piece(rest, pieces.last { !$0.text.isEmpty }?.whose ?? .model)]
+    }
+
+    /// The address of a site they did not name, unless it is the one in front (`page`: the real address there, when it can be read).
+    static func site(_ mark: Mark, inFront page: String?, alone: Bool = false, free: Bool = false) -> Verdict {
+        guard !mark.show.isEmpty, !free else { return .allow }
+        if !mark.site.isEmpty, let host = URL(string: page ?? "")?.host?.lowercased(), host == mark.site || host.hasSuffix("." + mark.site) { return .allow }
+        // It leaves with something that was read, and nobody is there to see it.
+        return mark.carries && alone ? .ask(L("J'ouvre « %@ » ?", shown(mark.show)), control: "") : .confirm(L("J'ouvre %@", shown(mark.show)))
+    }
+
+    /// Strangers' addresses (`mark.to`), before they go in the field of those who receive; or in one with no name to tell (`fields`: the
+    /// names of the window's own).
+    static func person(_ strangers: String, typing text: String, into field: String?, fields: [String] = [], free: Bool = false) -> Verdict {
+        let field = field == ElementMap.unnamed ? "" : field ?? ""
+        guard !strangers.isEmpty, !free, !messageBox(field), receives(field) || field.isEmpty && onlyAddresses(text) && fields.contains(where: receives) else { return .allow }
+        return .confirm(L("J'ajoute %@", shown(strangers)))
+    }
+
+    /// What is handed to the Hermes agent, whole.
+    static func order(_ task: String, _ mark: Mark, free: Bool = false) -> Verdict {
+        let order = shown(task, marks: true)
+        if free {
+            return mark.from == .screen && !mark.asked
+                ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
+        }
+        return mark.asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order)
     }
 }

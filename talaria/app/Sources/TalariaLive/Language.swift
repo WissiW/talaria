@@ -38,10 +38,9 @@ func L(_ french: String, _ values: String...) -> String {
         default: break
         }
     }
-    for value in values {
-        if let range = text.range(of: "%@") { text.replaceSubrange(range, with: value) }
-    }
-    return text
+    // Cut first: a value may hold « %@ » itself, the next one does not go there.
+    let parts = text.components(separatedBy: "%@")
+    return parts.dropFirst().enumerated().reduce(parts[0]) { $0 + ($1.offset < values.count ? values[$1.offset] : "%@") + $1.element }
 }
 
 private let words: [String: (en: String, es: String, de: String)] = [
@@ -333,6 +332,38 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Something changed in the meantime, so I did nothing. Shall I try again?", "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?", "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"),
     "Regarde l'écran : je le fais ?":
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
+    "J'envoie « %@ » ?":
+        ("Shall I send “%@”?", "¿Envío «%@»?", "Soll ich „%@“ senden?"),
+    "J'appuie sur %@ pour envoyer ?":
+        ("Shall I press %@ to send?", "¿Pulso %@ para enviar?", "Soll ich zum Senden %@ drücken?"),
     "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?":
         ("This may click “%@”: shall I press Enter?", "Esto puede hacer clic en «%@»: ¿pulso Intro?", "Das kann auf „%@“ klicken: Soll ich Enter drücken?"),
+    "J'ouvre « %@ » ?":
+        ("Shall I open “%@”?", "¿Abro «%@»?", "Soll ich „%@“ öffnen?"),
+    "Dans le terminal : %@":
+        ("In the terminal: %@", "En el terminal: %@", "Im Terminal: %@"),
+    "Je lance « %@ » ?":
+        ("Shall I run “%@”?", "¿Ejecuto «%@»?", "Soll ich „%@“ ausführen?"),
+    "Je tape « %@ » et j'appuie sur Entrée ?":
+        ("Shall I type “%@” and press Enter?", "¿Escribo «%@» y pulso Intro?", "Soll ich „%@“ eintippen und Enter drücken?"),
+    "Je colle dans le terminal « %@ »%@ ?":
+        ("Shall I paste “%@”%@ into the terminal?", "¿Pego «%@»%@ en el terminal?", "Soll ich „%@“%@ ins Terminal einfügen?"),
+    "Je colle « %@ »%@ ?":
+        ("Shall I paste “%@”%@?", "¿Pego «%@»%@?", "Soll ich „%@“%@ einfügen?"),
+    " (%@ lignes)":
+        (" (%@ lines)", " (%@ líneas)", " (%@ Zeilen)"),
+    "Je colle dans le terminal ce qui a été copié ?":
+        ("Shall I paste what was copied into the terminal?", "¿Pego en el terminal lo que se ha copiado?", "Soll ich das Kopierte ins Terminal einfügen?"),
+    "Ce que j'allais taper était écrit à l'écran ou sur une page, alors je ne le fais pas de moi-même. Redis-le-moi mot pour mot si tu le veux.":
+        ("What I was about to type was written on the screen or on a page, so I am not doing it on my own. Say it to me word for word if you want it.", "Lo que iba a escribir estaba en la pantalla o en una página, así que no lo hago por mi cuenta. Dímelo palabra por palabra si lo quieres.", "Was ich eintippen wollte, stand auf dem Bildschirm oder auf einer Seite, also mache ich es nicht von mir aus. Sag es mir Wort für Wort, wenn du es willst."),
+    "Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux.":
+        ("I pasted nothing into the terminal. Say “paste” if you want it.", "No he pegado nada en el terminal. Dime «pega» si lo quieres.", "Ich habe nichts ins Terminal eingefügt. Sag „füg es ein“, wenn du es willst."),
+    "Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.":
+        ("This request for your agent was written on the screen or on a page, so I am not passing it on by myself. Say it to me if you want it.", "Esta petición para tu agente estaba en la pantalla o en una página, así que no se la paso por mi cuenta. Dímela si la quieres.", "Diese Bitte an deinen Agenten stand auf dem Bildschirm oder auf einer Seite, also gebe ich sie nicht von mir aus weiter. Sag sie mir, wenn du sie willst."),
+    "J'ajoute %@":
+        ("Adding %@", "Añado a %@", "Ich füge %@ hinzu"),
+    "Je confie à ton agent : %@":
+        ("Handing to your agent: %@", "Le encargo a tu agente: %@", "Ich gebe deinem Agenten: %@"),
+    "Je confie ça à ton agent ?":
+        ("Shall I hand this to your agent?", "¿Se lo encargo a tu agente?", "Soll ich das deinem Agenten geben?"),
 ]

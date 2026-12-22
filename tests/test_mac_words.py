@@ -64,3 +64,21 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
                         ("moved", "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in brain.SPOKEN[key].items()}
         assert (said["fr"], said["en"], said["es"], said["de"]) == (french, *table[french]), key
+
+
+def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
+    from talaria.brain import SPOKEN
+    table = rows()
+    for key, french in (("ask_selected", "Je supprime ce qui est sélectionné ?"), ("ask_send", "J'envoie « %@ » ?"), ("ask_send_keys", "J'appuie sur %@ pour envoyer ?"),
+                        ("ask_return", "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?"), ("open_site", "J'ouvre %@"), ("ask_site", "J'ouvre « %@ » ?"),
+                        ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
+                        ("ask_paste_any", "Je colle dans le terminal ce qui a été copié ?"), ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
+                        ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsaid_order", SPOKEN["unsaid_order"]["fr"]), ("add_person", "J'ajoute %@"),
+                        ("agent", "Je confie à ton agent : %@"), ("ask_agent", "Je confie ça à ton agent ?")):
+        said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in SPOKEN[key].items()}
+        assert said["fr"] == french, key
+        if key != "open_site":   # the capsule's own words for an address, there before
+            assert (said["en"], said["es"], said["de"]) == table[french], key
+    for where, french in ((SPOKEN["in_terminal"], "Je colle dans le terminal « %@ »%@ ?"), (dict.fromkeys(("fr", "en", "es", "de"), ""), "Je colle « %@ »%@ ?")):
+        said = [SPOKEN["ask_paste"][code].format(name="%@", lines="%@", place=where[code]) for code in ("fr", "en", "es", "de")]
+        assert said == [french, *table[french]]

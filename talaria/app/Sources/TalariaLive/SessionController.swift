@@ -2483,6 +2483,8 @@ final class SessionController {
             guard name == "type_text" else { return ["ok": false, "error": why] }
             let out = perform(name, args.merging(["submit": false, "intent": "none"]) { $1 }, generation: started)
             return (out["ok"] as? Bool) == true ? out.merging(["ok": false, "error": why]) { $1 } : out
+        case .end(let text):
+            return ["ok": false, "ended": text, "error": "Not done. Do not retry it."]
         case .allow:
             break
         }

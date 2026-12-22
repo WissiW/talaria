@@ -352,6 +352,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I paste “%@”%@?", "¿Pego «%@»%@?", "Soll ich „%@“%@ einfügen?"),
     " (%@ lignes)":
         (" (%@ lines)", " (%@ líneas)", " (%@ Zeilen)"),
+    "Je colle dans le terminal ce qui est sélectionné ?":
+        ("Shall I paste what is selected into the terminal?", "¿Pego en el terminal lo que está seleccionado?", "Soll ich das Ausgewählte ins Terminal einfügen?"),
+    "Je lance ce qui est écrit à l'écran ?":
+        ("Shall I run what is written on the screen?", "¿Ejecuto lo que está escrito en la pantalla?", "Soll ich ausführen, was auf dem Bildschirm steht?"),
     "Je colle dans le terminal ce qui a été copié ?":
         ("Shall I paste what was copied into the terminal?", "¿Pego en el terminal lo que se ha copiado?", "Soll ich das Kopierte ins Terminal einfügen?"),
     "Ce que j'allais taper était écrit à l'écran ou sur une page, alors je ne le fais pas de moi-même. Redis-le-moi mot pour mot si tu le veux.":

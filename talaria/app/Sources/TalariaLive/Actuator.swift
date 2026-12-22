@@ -193,8 +193,8 @@ final class Actuator {
 
     /// « cmd+v », « cmd+shift+v », « alt+shift+cmd+v »: the shortcuts that paste.
     static func pastes(_ combo: String) -> Bool {
-        let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        return parts.last == "v" && parts.dropLast().contains { modifierFlag($0) == .maskCommand }
+        let parts = SafetyGuard.normalizedCombo(combo).split(separator: "+")
+        return parts.last == "v" && parts.dropLast().contains("cmd")
     }
 
     /// Types one line (accents, emoji) as Unicode.

@@ -6,6 +6,7 @@ struct Front {
     var title = ""
     var controls: [ScreenControl] = []
     var under: [Consent.Named] = []
+    var cut = false   // there was more in the window than was read
 
     /// The window alone: the menu bar is there whatever it asks.
     var window: [Consent.Named] {
@@ -162,10 +163,15 @@ enum Consent {
         return bins.contains(String(name[..<end]))
     }
 
+    /// A page that shows a sum to pay.
+    static func totals(_ window: [Named], title: String) -> Bool {
+        let texts = [title] + window.map(\.name)
+        return texts.contains { !amounts($0).isEmpty } && texts.contains { text in totalWords.contains { holds(text, $0) } }
+    }
+
     /// The button of a page that pays an amount, if there is one: Return in a field could be that button.
     static func paysHere(_ window: [Named], title: String) -> String? {
-        let texts = [title] + window.map(\.name)
-        let total = texts.contains { !amounts($0).isEmpty } && texts.contains { text in totalWords.contains { holds(text, $0) } }
+        let total = totals(window, title: title)
         return window.first {
             $0.kind == "bouton" && (total || !amounts($0.name).isEmpty) && does($0, payWords + amountWords + formWords + orderWords)
         }?.name
@@ -247,7 +253,7 @@ enum Consent {
     // MARK: After the yes
 
     /// A clock, a percentage, a duration or a counter in brackets moves by itself.
-    private static func still(_ text: String) -> String {
+    static func still(_ text: String) -> String {
         text.replacingOccurrences(of: "(?i)\\(\\d+\\)|\\d+\\s?%|\\b\\d{1,2}\\s?[:h]\\s?\\d{2}(?::\\d{2})?\\b|\\b\\d+\\s?(?:s|sec|min|mn|h|hours?|heures?|horas?|std)\\b",
                                   with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }

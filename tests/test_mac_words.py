@@ -74,7 +74,8 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
                         ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
                         ("ask_paste_any", "Je colle dans le terminal ce qui a été copié ?"), ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
                         ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsaid_order", SPOKEN["unsaid_order"]["fr"]), ("add_person", "J'ajoute %@"),
-                        ("agent", "Je confie à ton agent : %@"), ("ask_agent", "Je confie ça à ton agent ?")):
+                        ("agent", "Je confie à ton agent : %@"), ("ask_agent", "Je confie ça à ton agent ?"),
+                        ("ask_paste_selected", "Je colle dans le terminal ce qui est sélectionné ?"), ("ask_run_any", "Je lance ce qui est écrit à l'écran ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in SPOKEN[key].items()}
         assert said["fr"] == french, key
         if key != "open_site":   # the capsule's own words for an address, there before

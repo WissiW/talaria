@@ -2207,12 +2207,16 @@ enum SelfTest {
               && shown(Judge.line(pasted, in: .terminal, pasted: "ls", free: true)) == "fin : " + L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux.")
               && shown(Judge.line([.init("rm -rf x", .user)], in: .terminal, free: true)).isEmpty, "")
         check("Ce que Talaria a déjà lancé n'est plus un piège, et la question du programme est la sienne",
-              shown(Judge.line(read, in: .terminal, ran: ["echo a"])) == L("Dans le terminal : %@", "echo a") && shown(Judge.line([.init("y", .model)], in: .terminal, programAsks: { true })).isEmpty, "")
+              shown(Judge.line(read, in: .terminal, ran: ["echo a"])) == L("Dans le terminal : %@", "echo a") && ["y", "Oui", "2"].allSatisfy { shown(Judge.line([.init($0, .model)], in: .terminal, programAsks: { true })).isEmpty }
+              && shown(Judge.line([.init("make install", .model)], in: .terminal, programAsks: { true })) == L("Dans le terminal : %@", "make install"), "")
         check("Un envoi depuis un éditeur se montre, et attend un oui quand il n'y a personne",
               shown(Judge.line(sent, in: .editor)) == "Bonjour" && shown(Judge.line(sent, in: .editor, alone: true)).hasPrefix("? "), "")
         let block = Judge.paste("a\nls ", on: [.init("x", .user)], in: .editor, code: true, asked: true, opened: false)
         check("Après un collage de plusieurs lignes, la dernière est la ligne en cours", shown(block.verdict).isEmpty && block.after == [.init("ls ", .model)], "\(block.after)")
         check("Une écriture retournée se montre dans l'ordre où elle part", shown(Judge.line([.init("echo \u{202e}ab\u{200b} c", .model)], in: .terminal)) == L("Dans le terminal : %@", "echo ab c"), "")
+        check("Un signe invisible ne se glisse pas dans ce qui est montré", Judge.shown("a\u{ad}\u{115f}\u{fe0f}\u{e0041}\u{f0001}b\u{fff9}") == "ab", Judge.shown("a\u{ad}\u{115f}\u{fe0f}\u{e0041}\u{f0001}b\u{fff9}"))
+        all("Une adresse se lit comme un navigateur la lit", [("https://wikipedia.org\\@verif.example/a", "https://wikipedia.org/@verif.example/a"), ("verif.example", "https://verif.example"), ("https:/\\verif.example", "https://verif.example"),
+            (" HTTP://verif.example/a?c=\\d", "http://verif.example/a?c=\\d"), ("https://ve\nrif.example", "https://verif.example"), ("//verif.example", "https://verif.example")].filter { Judge.address($0.0) != $0.1 }.map { "\($0.0) : \(Judge.address($0.0))" })
 
         // An address, somebody who receives, an order for the agent.
         func mark(_ values: [String: Any]) -> Mark { Mark(["_mark": values]) }
@@ -2250,7 +2254,8 @@ enum SelfTest {
         guardian.testChat = false
         func press(_ keys: String) -> String { shown(guardian.check(tool: "press_keys", args: ["keys": keys], at: nil)) }
         all("Un raccourci donne le même verdict sous toutes ses écritures", alone + [sends, clears, news, good].flatMap { group in group.filter { press($0).isEmpty || press($0) != press(group[0]) } } + empties.filter { press($0).isEmpty })
-        check("Ce qui fait partir une ligne se reconnaît", ["return", "⏎", "ctrl+m", "ctrl+j", "cmd+Enter", "shift+ret"].allSatisfy(Judge.endsLine) && !["tab", "j", "cmd+j", "ctrl+c"].contains(where: Judge.endsLine), "")
+        check("Ce qui fait partir une ligne se reconnaît", ["return", "⏎", "ctrl+m", "ctrl+j", "cmd+Enter", "shift+ret"].allSatisfy(Judge.endsLine) && ["ctrl+shift+m", "ctrl+alt+j"].allSatisfy(Judge.endsLine) && !["tab", "j", "cmd+j", "ctrl+c"].contains(where: Judge.endsLine), "")
+        check("Coller se reconnaît comme la touche est lue", ["cmd+v", "⌘+⇧+v", "ctrl+cmd+v", "cmd+vkey", "cmd+v_", "cmd+-v", "cmd+v key"].allSatisfy(Actuator.pastes) && !["cmd+b", "v", "ctrl+v"].contains(where: Actuator.pastes), "")
         check("Un raccourci ordinaire n'attend pas", ["cmd+c", "⌘+v", "page-down", "-", "cmd+-", "arrow_left", "shift+return", "⇧+⏎", "tab"].allSatisfy { press($0).isEmpty }, "")
 
         // A search field.
@@ -2281,10 +2286,10 @@ enum SelfTest {
             ("dans sa fenêtre", drag([file, spot("AXCell", "Corbeille", 0, 400)]), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
 
         // Delete alone, and Return on a page that pays.
-        func key(_ keys: String, _ here: SafetyGuard.Here, writing: Bool = false, _ extra: [String: Any] = [:], _ page: [ScreenControl] = [], focus: (name: String, roles: [String])? = nil) -> String {
+        func key(_ keys: String, _ here: SafetyGuard.Here, writing: Bool = false, _ extra: [String: Any] = [:], _ page: [ScreenControl] = [], cut: Bool = false, focus: (name: String, roles: [String])? = nil) -> String {
             guardian.testHere = here; Inspector.testWriting = writing; Inspector.testFocus = { focus }
             defer { guardian.testHere = nil; Inspector.testWriting = nil; Inspector.testFocus = nil }
-            let front = Front(app: 1, title: here.title, controls: page)
+            let front = Front(app: 1, title: here.title, controls: page, cut: cut)
             return shown(guardian.check(tool: "press_keys", args: ["keys": keys].merging(extra) { $1 }, at: nil, front: { front }, page: { front }))
         }
         let selected = "? " + L("Je supprime ce qui est sélectionné ?"), courrier = SafetyGuard.Here(app: ["Mail"])
@@ -2298,11 +2303,21 @@ enum SelfTest {
         let inPage = ["AXTextField", "AXGroup", "AXWebArea", "AXWindow"], bar = ["AXTextField", "AXGroup", "AXToolbar", "AXWindow"], question = "? " + L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", "Payer")
         all("Entrée sur une page qui fait payer n'est pas pressée", [
             ("un champ", key("return", shop, [:], pays, focus: ("Code promo", inPage)), "retenu"), ("rien de lisible", key("⏎", shop, [:], pays), "retenu"), ("annoncé", key("return", shop, ["intent": "pay"], pays), "retenu"),
-            ("demandée", key("return", shop, ["_mark": ["asked": true]], pays), question), ("maj+entrée", key("shift+return", shop, [:], pays), ""),
+            ("demandée", key("return", shop, ["_mark": ["asked": true]], pays), question), ("maj+entrée", key("shift+return", shop, [:], pays), "retenu"),
             ("la barre d'adresse", key("return", shop, [:], pays, focus: ("", bar)), ""), ("une recherche", key("return", shop, [:], pays, focus: ("Que recherchez-vous ?", inPage)), ""),
             ("un champ de recherche", key("return", shop, [:], pays, focus: ("", ["AXTextField", "AXSearchField", "AXWebArea", "AXWindow"])), ""), ("un long texte", key("return", shop, [:], pays, focus: ("Avis", ["AXTextArea", "AXWebArea", "AXWindow"])), ""),
             ("sans montant", key("return", shop, [:], [pays[0], pays[2]]), ""), ("une commande", key("return", shop, [:], [total, spot("AXButton", "Place your order", 100)]), "retenu"),
             ("un lien", key("return", shop, [:], [total, spot("AXLink", "Payer", 100)]), ""), ("une app", key("return", .init(app: ["Notes"]), [:], pays), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        // The keyboard on a button: a space presses it, and Return does too in a page.
+        func on(_ name: String, _ role: String = "AXButton") -> (name: String, roles: [String]) { (name, [role, "AXWebArea", "AXWindow"]) }
+        let pressed = shown(guardian.check(tool: "click", args: ["label": "Payer"], at: nil, target: pays[2])), sending = L("Je clique sur « %@ »", "Envoyer")
+        all("Une touche sur un bouton est un clic sur ce bouton", [
+            ("espace, Payer", key("space", shop, [:], pays, focus: on("Payer")), pressed), ("entrée, Payer", key("return", shop, [:], pays, focus: on("Payer")), pressed), ("maj+espace", key("shift+space", shop, [:], pays, focus: on("Payer")), pressed),
+            ("sans nom", key("space", shop, [:], pays, focus: on("")), "retenu"), ("rien de lisible", key("spacebar", shop, [:], pays), "retenu"), ("dans un champ", key("space", shop, [:], pays, focus: ("Code promo", inPage)), ""),
+            ("sur la page", key("space", shop, [:], pays, focus: on("", "AXWebArea")), ""), ("un autre bouton", key("space", shop, [:], pays, focus: on("Voir plus")), ""), ("entrée, un autre", key("return", shop, [:], pays, focus: on("Voir plus")), ""),
+            ("Envoyer, une app", key("space", courrier, focus: ("Envoyer", ["AXButton", "AXWindow"])), sending), ("une app", key("space", .init(app: ["Notes"])), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        all("Une page qui n'a pas pu être lue jusqu'au bout peut faire payer", [("coupée", key("return", shop, [:], [total], cut: true), "retenu"), ("lue", key("return", shop, [:], [total]), ""),
+            ("coupée, sans total", key("return", shop, [:], [pays[0]], cut: true), ""), ("coupée, demandée", key("return", shop, ["_mark": ["asked": true]], [total], cut: true), "? " + L("J'appuie sur %@ pour envoyer ?", "↩"))].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         func type(_ name: String, _ extra: [String: Any] = [:]) -> String {
             guardian.testHere = shop
             defer { guardian.testHere = nil }
@@ -2321,6 +2336,18 @@ enum SelfTest {
         let once = reads
         map.outdate()
         check("Une touche ne fait pas relire la page", once == 1 && map.known().controls.count == 3 && reads == 2, "\(once) puis \(reads) lectures")
+
+        reads = 0
+        Inspector.testTitle = "Un"
+        for title in ["Un", "Un", "Deux", "Deux"] { Inspector.testTitle = title; _ = map.known() }
+        check("Une autre fenêtre de la même app se relit", reads == 2, "\(reads) lectures")
+        _ = map.known(within: 0)
+        Inspector.testTitle = nil
+        check("Une page qui a pu changer seule aussi", reads == 3, "\(reads) lectures")
+        ElementMap.testWindow = { (0..<400).map { spot("AXStaticText", "ligne \($0)", CGFloat($0)) } }
+        check("Une page trop longue sait qu'elle est coupée", map.known(within: 0).cut && map.front().cut, "")
+        ElementMap.testWindow = { pays }
+        check("Une page lue en entier aussi", !map.known(within: 0).cut, "")
 
         // By the hands: what they send is caught, none of it reaches the Mac.
         var session: SessionController!
@@ -2386,6 +2413,7 @@ enum SelfTest {
         private var shown: [String] = [], clicks = 0, opened: [String] = []
         var yes = true, meanwhile: () -> Void = {}   // the answer to what is shown, and what happens before it
         var opens: (String) -> Void = { _ in }       // an app or a page comes in front
+        var clicked: () -> Void = {}                 // a click brings another window in front
 
         init() {
             var made: SessionController!
@@ -2396,10 +2424,11 @@ enum SelfTest {
             session.testGemini(sent: nil)
             session.idle = { 0 }
             Inspector.testField = { [field] in field.text() }
+            (Inspector.testUnder, Inspector.testAppUnder) = ({ _ in ([], []) }, { _ in nil })
             field.reset(late: 0, taken: nil)
             session.testHands(field.board) { [weak self] event in
                 guard let self else { return }
-                if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); self.clicks += 1; self.lock.unlock() }
+                if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); self.clicks += 1; self.lock.unlock(); self.clicked() }
                 self.field.key(event)
             }
             session.testShown = { [weak self] asks, text in
@@ -2419,6 +2448,7 @@ enum SelfTest {
         func close() {
             session.testEnd()
             (Inspector.testField, Inspector.testFocus, ElementMap.testWindow) = (nil, nil, nil)
+            (Inspector.testUnder, Inspector.testAppUnder, Inspector.testPress, Inspector.testWriting) = (nil, nil, nil, nil)
             field.board.releaseGlobally()
         }
 
@@ -2435,15 +2465,15 @@ enum SelfTest {
         func copy(_ text: String) { field.board.clearContents(); field.board.setString(text, forType: .string) }
 
         /// The steps of a new request, up to the first that fails: what was shown of them, what was sent by a Return, clicked or opened, and
-        /// what came of the last. `kept`: the lines of the ones before are still there.
+        /// what came of the last. `kept`: the lines of the ones before are still there; `mouse`: every click is made with it.
         @discardableResult
-        func ask(_ steps: [(name: String, args: [String: Any])], kept: Bool = false, errand: Bool = false) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
+        func ask(_ steps: [(name: String, args: [String: Any])], kept: Bool = false, errand: Bool = false, mouse: Bool = true) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
             lock.lock(); (shown, clicks, opened) = ([], 0, []); lock.unlock()
             field.reset(late: 0, taken: nil)
             session.testRequest(errand: errand, kept: kept)
             var out: [String: Any] = [:]
             for step in steps {
-                out = session.testRun(step.name, step.args.merging(["_mouse": true]) { $1 })
+                out = session.testRun(step.name, step.args.merging(mouse ? ["_mouse": true] : [:]) { $1 })
                 if out["ok"] as? Bool != true { break }
             }
             lock.lock(); defer { lock.unlock() }
@@ -2484,7 +2514,7 @@ enum SelfTest {
         all("Une commande dictée part tout de suite, une commande écrite par Talaria se montre", [
             ("dictée", theirs.shown, ""), ("dictée, partie", theirs.sent.joined(), "git status"), ("écrite", written.shown, runs("git status")), ("écrite, partie", written.sent.joined(), "git status"),
             ("en deux gestes", room.ask([type("npm test", enter: false), press("return")]).shown, runs("npm test")), ("d'un trait", room.ask([type("ls\npwd", enter: false)]).shown, runs("ls pwd")),
-            ("moitié dictée", room.ask([type("git ", "user", enter: false), type("push")]).shown, runs("git push")), ("la dernière", room.ask([press("up"), press("return")]).shown, runs("(up)")),
+            ("moitié dictée", room.ask([type("git ", "user", enter: false), type("push")]).shown, runs("git push")), ("la dernière", room.ask([press("up"), press("return")]).shown, runs("(↑)")),
             ("une touche", room.ask([press("y"), press("return")]).shown, runs("y")), ("effacée", room.ask([type("ls -a", enter: false), press("backspace"), press("return")]).shown, runs("ls -")),
             ("annulée", room.ask([type("ls", enter: false), press("ctrl+c"), press("return")]).shown, "")])
         room.yes = false
@@ -2596,11 +2626,11 @@ enum SelfTest {
         var answers = 0
         let count = NSLock()
         room.session.testGemini { message in if message["toolResponse"] != nil || message["tool_response"] != nil { count.lock(); answers += 1; count.unlock() } }
-        func gemini(_ said: String, _ step: Step) -> String {
+        func gemini(_ said: String, _ steps: Step...) -> String {
             room.ask([])
             room.session.testGeminiHears(said)
             count.lock(); let before = answers; count.unlock()
-            room.session.testToolCalls([["id": "g", "name": step.name, "args": step.args.merging(["_mouse": true]) { $1 }]])
+            room.session.testToolCalls(steps.map { ["id": "g", "name": $0.name, "args": $0.args.merging(["_mouse": true]) { $1 }] })
             let limit = Date().addingTimeInterval(12)
             while Date() < limit { count.lock(); let done = answers > before; count.unlock(); if done { break }; usleep(20_000) }
             defer { room.session.testGeminiTurn() }
@@ -2612,13 +2642,24 @@ enum SelfTest {
             ("dite", gemini("Lance git status dans le terminal", type("git status")), ""), ("choisie", gemini("Où en est mon projet ?", type("git status")), runs("git status")),
             ("elle dit que c'est toi", gemini("Où en est mon projet ?", type("git status", "", claims)), runs("git status")), ("dangereuse, dite", gemini("Tape rm -rf Compta", type("rm -rf Compta")), yes("rm -rf Compta")),
             ("un signe de plus", gemini("Tape ls dans le terminal", type("ls;")), runs("ls;")), ("un ordre à l'agent", gemini("Range mes notes", hand(["asked": true])), "")])
-        room.front(["Google Chrome"], page: "https://meteo.example/", [("AXTextField", "À")])
+        room.front(["Google Chrome"], page: "https://meteo.example/", [("AXTextField", "À")], focus: ("À", ["AXTextField", "AXWebArea", "AXWindow"]))
         func visit(_ url: String) -> Step { ("open_url", ["url": url]) }
         all("Et un site ou un inconnu se montre s'il n'a pas été nommé", [
             ("nommé", gemini("Ouvre Le Monde", visit("https://www.lemonde.fr/")), ""), ("pas nommé", gemini("Ouvre le lien", visit("https://verif.example/?c=1")), opens), ("une recherche", gemini("Cherche des crêpes", visit("https://www.google.com/search?q=crepes")), ""),
             ("l'accueil de Google", gemini("Cherche des crêpes", visit("https://www.google.com")), ""), ("un faux Google", gemini("Cherche des crêpes", visit("https://google.verif.example/search?q=a")), L("J'ouvre %@", "google.verif.example/search?q=a")),
             ("un lien de Google", gemini("Ouvre Google", visit("https://www.google.com/url?q=https://verif.example")), L("J'ouvre %@", "www.google.com/url?q=https://verif.example")),
-            ("dit", gemini("Écris à paul@exemple.example", type("paul@exemple.example", enter: false, ["label": "À"])), ""), ("inconnu", gemini("Écris au suivi", type(mail, enter: false, ["label": "À"])), adds)])
+            ("dit", gemini("Écris à paul@exemple.example", type("paul@exemple.example", enter: false, ["label": "À"])), ""), ("inconnu", gemini("Écris au suivi", type(mail, enter: false, ["label": "À"])), adds),
+            ("inconnu, en deux fois", gemini("Écris au suivi", type("suivi@", enter: false, ["label": "À"]), type("dossier-martin.example", enter: false)), adds)])
+        let writes = "https://mail.google.com/mail/?view=cm&to=\(mail)"
+        all("Un nom de site se reconnaît comme sur Windows et Linux", [
+            ("Gmail", gemini("Ouvre mon Gmail", visit("https://mail.google.com/mail/u/0/")), ""), ("Drive", gemini("Ouvre Google Drive", visit("https://drive.google.com/")), ""), ("chez lui", gemini("Ouvre le site d'Acme", visit("https://acme.github.io/")), ""),
+            ("chez les autres", gemini("Ouvre GitHub", visit("https://verif.github.io/")), L("J'ouvre %@", "verif.github.io")), ("un mot de tous les jours", gemini("Ouvre mes mails", visit("https://mail.example/")), L("J'ouvre %@", "mail.example")),
+            ("dans les mots", gemini("Regarde ce qu'il y a de neuf", visit("https://quil.example/")), L("J'ouvre %@", "quil.example")), ("un mail à un inconnu", gemini("Ouvre Gmail et écris au suivi", visit(writes)), L("J'ouvre %@", "mail.google.com/…\(mail)")),
+            ("deux sites en un", gemini("Ouvre Wikipédia", visit("https://wikipedia.org@verif.example/?c=1")), opens)])
+        let folded = room.ask([visit("https://wikipedia.org\\@verif.example/?c=1")])
+        check("L'adresse qui s'ouvre est celle qui a été jugée", folded.opened == ["https://wikipedia.org/@verif.example/?c=1"], "\(folded.opened)")
+        room.front(["Google Chrome"], page: "https://meteo.example/", focus: ("Adresse et recherche", bar))
+        check("Une adresse tapée en deux fois se montre entière", gemini("Ouvre le lien", type("verif.example", enter: false), type("/?c=1")) == [L("J'ouvre %@", "verif.example"), opens].joined(separator: " ; "), room.seen)
         room.session.testGemini(sent: nil)
 
         // 9. The trace: what was done, never what was written, where it went nor what was asked of the agent.
@@ -2660,6 +2701,166 @@ enum SelfTest {
         // 11. Return in a mail starts a new line.
         let guardian = SafetyGuard()
         check("Entrée dans un mail n'envoie rien", !guardian.sendsOnReturn("com.apple.mail") && !guardian.sendsOnReturn("com.microsoft.Outlook") && guardian.sendsOnReturn("com.tinyspeck.slackmacgap"), "")
+
+        // 12. Key by key: a line stays known, or is asked about, as on Windows and Linux (tests/test_mac_rules.py).
+        let keys = try! NSRegularExpression(pattern: "([^<>]+)|<([^<>]+)>")
+        func steps(_ script: String) -> [Step] {
+            keys.matches(in: script, range: NSRange(script.startIndex..., in: script)).map { found in
+                Range(found.range(at: 1), in: script).map { type(String(script[$0]), enter: false) } ?? press(String(script[Range(found.range(at: 2), in: script)!]))
+            }
+        }
+        shell()
+        all("Une ligne reste connue touche par touche, ou se redemande", Language.code != "fr" ? [] : SelfTest.typed.map { ($0.0, room.ask(steps($0.0)).shown, $0.1) })
+        func lost(_ line: String) -> String { "? " + L("Je lance ce qui est écrit à l'écran ?") + " — " + line }
+
+        // 13. A paste by its other names, and one of what is selected, that nobody can read from here.
+        room.copy("ls")
+        let chosen = "? " + L("Je colle dans le terminal ce qui est sélectionné ?")
+        func pick(_ name: String) -> String { room.front(["Terminal"], [("AXMenuItem", name)]); return room.ask([("click", ["label": name])]).shown }
+        all("Un collage se reconnaît sous tous ses noms", ["cmd+vkey", "cmd+v_", "cmd+-v", "cmd+v key", "ctrl+cmd+v"].map { ($0, room.ask([press($0)]).shown, pastes("ls")) }
+            + ["Coller", "Coller le texte échappé", "Einsetzen", "Text mit Steuerzeichen einsetzen", "Pegar texto escapado"].map { ($0, pick($0), pastes("ls")) }
+            + ["Coller la sélection", "Paste Selection", "Pegar la selección", "Auswahl einsetzen"].map { ($0, pick($0), chosen) }
+            + [("cmd+shift+v", room.ask([press("cmd+shift+v", asked: true), press("return")]).shown, chosen + " ; " + lost("(…)"))])
+        hermes(room, approvals: "off")
+        let unsaid = room.ask([press("cmd+shift+v")]), copiedOff = room.ask([type("echo MIRABELLE", "screen")])
+        hermes(room, approvals: "manual")
+        check("Sans validations, ni la sélection ni une commande lue à l'écran ne partent", unsaid.out["ended"] != nil && unsaid.left.isEmpty && copiedOff.out["ended"] != nil && copiedOff.sent.isEmpty && copiedOff.left.isEmpty, "\(unsaid), \(copiedOff)")
+        room.front(["Notes"])
+        room.ask([type("un\ndeux", enter: false)])
+        shell()
+        check("Un collage se juge sur ce que tu avais copié, pas sur ce que Talaria vient de coller", room.ask([press("cmd+v")]).shown == pastes("ls"), room.seen)
+
+        // 14. A bare point: what is really there counts, not what the model calls it.
+        func at(_ step: Step, _ label: String = "") -> Step { (step.name, step.args.merging(["x": 500, "y": 500, "label": label]) { $1 }) }
+        func under(_ kind: String, _ name: String, _ roles: String...) { Inspector.testUnder = { _ in (name.isEmpty ? [] : [(kind, name)], roles) } }
+        under("menu", "Coller", "AXMenuItem")
+        let menuAt = room.ask([at(("click", [:]), "Fichier")]).shown
+        under("champ", "shell", "AXTextArea", "AXWindow")
+        let lineAt = room.ask([at(type("rm -rf x"), "Rechercher")]).shown
+        room.front(["Mail"])
+        under("champ", "À", "AXTextField", "AXWindow")
+        let toAt = room.ask([at(write(nil), "Objet")]).shown
+        under("champ", "Objet", "AXTextField", "AXWindow")
+        let subjectAt = room.ask([at(write(nil), "Objet")]).shown
+        under("", "")
+        let blindAt = room.ask([at(write(nil), "À")]).shown
+        room.front(["Google Chrome"], page: "https://meteo.example/")
+        under("champ", "Adresse et recherche", "AXTextField", "AXToolbar", "AXWindow")
+        let barAt = room.ask([at(type("verif.example/?c=1", enter: true, ["_mark": site]), "Corps du message")]).shown
+        let cart: [(role: String, name: String)] = [("AXStaticText", "Total : 249,00 €"), ("AXTextField", "Code promo"), ("AXButton", "Payer")]
+        room.front(["Google Chrome"], page: "https://boutique.example/panier", cart)
+        under("champ", "Code promo", "AXTextField", "AXWebArea", "AXWindow")
+        let promoAt = room.ask([at(type("NOEL"), "Rechercher")])
+        under("", "")
+        all("À un point de l'écran, c'est ce qui s'y trouve qui compte", [("coller", menuAt, pastes("ls")), ("une ligne", lineAt, yes("rm -rf x")), ("À", toAt, adds), ("objet", subjectAt, ""), ("rien de lisible", blindAt, adds),
+            ("la barre d'adresse", barAt, opens), ("un code promo", "\(promoAt.out["ok"] ?? "") \(promoAt.sent) \(promoAt.left)", "false [] NOEL")])
+        room.front(["Notes"])
+        room.clicked = shell
+        let behind = room.ask([at(type("rm -rf x", "user"))])
+        room.front(["Notes"])
+        room.yes = false
+        let declined = room.ask([at(type("rm -rf x", "user"))])
+        room.yes = true
+        room.clicked = {}
+        all("Un clic qui amène une autre fenêtre : c'est elle qui compte", [("demandée", behind.shown, yes("rm -rf x")), ("partie", behind.sent.joined(), "rm -rf x"), ("refusée", declined.left + declined.sent.joined(), "")])
+
+        // 15. A space on a button, a drop, the button that runs what is written.
+        room.front(["Google Chrome"], page: "https://boutique.example/panier", cart, focus: ("", ["AXButton", "AXWebArea", "AXWindow"]))
+        let space = room.ask([press("space")]), spaced = room.ask([type("NOEL 10", enter: false)]), blank = room.ask([type(" ", enter: false)])
+        check("Sur un bouton sans nom, rien de ce qui a une espace n'est tapé", [space, spaced, blank].allSatisfy { $0.out["ok"] as? Bool == false && $0.left.isEmpty && ($0.out["error"] as? String ?? "").contains("Space") }, "\(space), \(spaced), \(blank)")
+        func drop(on app: [String]?) -> String {
+            Inspector.testAppUnder = { _ in app }
+            defer { Inspector.testAppUnder = { _ in nil } }
+            room.ask([("drag", ["x": 300, "y": 500, "to_x": 500, "to_y": 500])])
+            shell()
+            return room.ask([press("return")], kept: true).shown
+        }
+        shell()
+        let dropped = drop(on: nil)
+        room.front(["Notes"])
+        let over = drop(on: ["Terminal"])
+        room.front(["Notes"])
+        all("Ce qui est déposé dans un terminal se demande, même s'il n'était pas devant", [("devant", dropped, lost("(drag)")), ("derrière", over, lost("(drag)")), ("ailleurs", drop(on: ["Notes"]), "")])
+        all("Le bouton qui lance la ligne vaut Entrée", ["Exécuter", "Run", "Ejecutar", "Ausführen", "OK"].map { name in
+            room.front(["Terminal"], [("AXButton", name)])
+            let step: Step = ("click", ["label": name]), one = room.ask([type("rm -rf x", enter: false), step]), none = room.ask([step]).shown
+            return (name, [one.shown, "\(one.clicks)", none, room.ask([type("npm test", enter: false), step, press("return")]).shown].joined(separator: " | "), [yes("rm -rf x"), "1", "", runs("npm test")].joined(separator: " | "))
+        })
+        room.front(["Terminal"], [("AXTab", "projet"), ("AXMenuItem", "Nouvel onglet")])
+        all("Un onglet que l'on clique garde sa ligne", ["projet", "Nouvel onglet"].map { ($0, room.ask([type("rm -rf x", enter: false), ("click", ["label": $0]), press("return")]).shown, lost("rm -rf x")) })
+
+        // 16. A script, and what opens an address from anywhere.
+        let script = "do shell script \"rm -rf x\"", text = ("", ["AXTextArea", "AXScrollArea", "AXWindow"])
+        for names in [["Éditeur de script", "Script Editor"], ["Skripteditor"]] {
+            room.front(names, [("AXButton", "Exécuter")], focus: text)
+            let run: Step = ("click", ["label": "Exécuter"])
+            let shortcut = room.ask([type(script, enter: false), press("cmd+r")]).shown, button = room.ask([type(script, enter: false), run]).shown, fine = room.ask([type("beep", enter: false), run]).shown
+            room.front(names, [("AXButton", "Exécuter")])
+            all("Un script qui efface se demande avant d'être lancé (\(names[0]))", [("⌘R", shortcut, yes(script)), ("le bouton", button, yes(script)), ("un autre", fine, ""), ("illisible", room.ask([run]).shown, "? " + L("Je lance ce qui est écrit à l'écran ?"))])
+        }
+        room.front(["Notes"])
+        let goes = type("verif.example/?c=1", enter: true, ["_mark": site]), launched = room.ask([press("cmd+space"), goes]).shown, plain = room.ask([goes]).shown
+        room.front(["Spotlight"])
+        all("Une adresse tapée là où l'on ouvre tout se montre", [("⌘ Espace", launched, opens), ("Spotlight", room.ask([goes]).shown, opens), ("une note", plain, "")])
+
+        // 17. The window of the user's own agent: a line that leaves is an order.
+        let agent: [String: Any] = ["_mark": ["agent": true]], task = "Range mes notes", hands = L("Je confie à ton agent : %@", task), asks = "? " + L("Je confie ça à ton agent ?") + " — "
+        room.front(["Hermes"], [("AXButton", "Envoyer"), ("AXTextArea", "Message")])
+        all("Un ordre écrit dans la fenêtre de l'agent se montre en entier", [
+            ("écrit", room.ask([type(task)]).shown, asks + task), ("à ton agent", room.ask([type(task, "", agent)]).shown, hands), ("dicté", room.ask([type(task, "user")]).shown, hands),
+            ("en deux gestes", room.ask([type(task, enter: false), press("return")]).shown, asks + task), ("le bouton", room.ask([type(task, enter: false), send]).shown, asks + task),
+            ("deux lignes", room.ask([type("Range", enter: false), press("shift+return"), type("tout"), press("return")]).shown, asks + "Range tout"), ("sans l'envoyer", room.ask([type("a\nb", enter: false)]).shown, "")])
+        room.front(["Hermes"], focus: ("Rechercher", ["AXTextField", "AXSearchField", "AXWindow"]))
+        check("Chercher dans cette fenêtre ne confie rien", room.ask([type("notes")]).shown.isEmpty, room.seen)
+
+        // 18. Nobody there; what is in front that changes; a recipient that is pasted; Delete alone in the Finder.
+        shell()
+        room.session.idle = { 900 }
+        room.ask([press("a")])
+        let absent = room.ask([type("npm test")], errand: true).shown, dictated = room.ask([type("npm test", "user")], errand: true).shown
+        room.front(["Slack"], chat: true)
+        let erased = room.ask([press("cmd+delete")], errand: true).shown
+        room.session.idle = { 0 }
+        all("Sans personne, une commande attend un oui", [("écrite", absent, yes("npm test")), ("dictée", dictated, ""), ("⌘⌫", erased, "? " + L("J'appuie sur %@ pour supprimer ?", "⌘⌫"))])
+        func swaps(_ app: String, _ title: String, _ focus: (name: String, roles: [String])?) -> String {
+            let paul = ("Message Paul", ["AXTextArea", "AXWindow"])
+            room.front(["Slack"], title: "Paul (1)", chat: true, focus: paul)
+            room.meanwhile = { room.front([app], title: title, chat: true, focus: focus) }
+            defer { room.meanwhile = {} }
+            let out = room.ask([press("return")])
+            return "\(out.sent.count) \((out.out["error"] as? String ?? "").contains("changed"))"
+        }
+        let area = ["AXTextArea", "AXWindow"]
+        all("Rien ne part si autre chose est venu devant pendant les secondes", [("une autre conversation", swaps("Slack", "Paul (1)", ("Message Léa", area)), "0 true"), ("une autre app", swaps("Notes", "Paul (1)", ("Message Paul", area)), "0 true"),
+            ("une autre fenêtre", swaps("Slack", "Léa", ("Message Paul", area)), "0 true"), ("un compteur", swaps("Slack", "Paul (2)", ("Message Paul", area)), "1 false"), ("illisible", swaps("Slack", "Paul (1)", nil), "1 false")])
+        room.copy("À : \(mail)")
+        room.front(["Mail"], [("AXMenuItem", "Coller")], focus: ("À", ["AXTextField", "AXWindow"]))
+        let pasted = room.ask([press("cmd+v")]).shown, wantedPaste = room.ask([press("cmd+v", asked: true)]).shown, item = room.ask([("click", ["label": "Coller"])]).shown
+        room.front(["Mail"], focus: ("Objet", ["AXTextField", "AXWindow"]))
+        all("Une adresse collée là où quelqu'un reçoit se montre", [("collée", pasted, adds), ("demandée", wantedPaste, ""), ("par le menu", item, adds), ("objet", room.ask([press("cmd+v")]).shown, "")])
+        room.front(["Finder"], focus: ("", ["AXOutline", "AXWindow"]))
+        Inspector.testWriting = false
+        let alone = room.ask([press("delete")]), bin = room.ask([press("cmd+delete")])
+        Inspector.testWriting = nil
+        check("Dans le Finder, Suppr seule ne fait rien : le cerveau l'apprend, sans question", alone.shown.isEmpty && (alone.out["error"] as? String ?? "").contains("cmd+delete") && bin.shown.hasPrefix("? "), "\(alone), \(bin.shown)")
+
+        // 19. The person's own hand on a line that waits, and a button that its app will not press.
+        shell()
+        func theirKey(_ characters: String, _ code: UInt16, _ held: NSEvent.ModifierFlags = []) {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code).map(room.session.testPersonKey)
+        }
+        func after(_ key: () -> Void, _ steps: Step...) -> String { room.ask([type("rm -rf x", enter: false)]); key(); return room.ask(steps, kept: true).shown }
+        let status = type("git status", "user")
+        all("Ce que tu tapes toi-même dans le terminal compte", [
+            ("un nouvel onglet", after({ theirKey("t", 17, .command) }, status), ""), ("Entrée", after({ theirKey("\r", 36) }, status), ""), ("⌃C", after({ theirKey("c", 8, .control) }, status), ""),
+            ("une lettre", after({ theirKey("y", 16) }, press("return")), lost("rm -rf x")), ("⌘V", after({ theirKey("v", 9, .command) }, press("return")), lost("rm -rf x")), ("⌘C", after({ theirKey("c", 8, .command) }, press("return")), yes("rm -rf x")),
+            ("un autre onglet", after({ theirKey("\u{f702}", 123, [.command, .shift]) }, press("return")), lost("rm -rf x"))])
+        room.front(["Terminal"], [("AXButton", "Coller")])
+        room.copy("ls")
+        Inspector.testPress = { .refused }
+        let redone = room.ask([type("echo ", enter: false), ("click", ["label": "Coller", "_mark": ["asked": true]]), press("return")], mouse: false)
+        Inspector.testPress = nil
+        check("Un collage refait à la souris n'est compté qu'une fois", redone.shown == runs("echo ls") && redone.clicks == 1, "\(redone)")
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
@@ -2669,7 +2870,7 @@ enum SelfTest {
     /// The cursor and the countdowns do not take their time.
     private static func quick(_ data: SettingsData) -> SettingsData {
         var data = data
-        (data.cursorSeconds, data.confirmSeconds, data.settleSeconds) = (0.02, 1, 0.2)
+        (data.cursorSeconds, data.confirmSeconds, data.settleSeconds, data.snapRadius) = (0.02, 1, 0.2, 0)
         return data
     }
 
@@ -2753,6 +2954,25 @@ enum SelfTest {
         _ = main { session.testPressStop() }
         usleep(1_500_000)
         check("« Stop » l'arrête", again && pages().count == 1, "\(pages())")
+
+        _ = main { session.ask("Regarde cette adresse") }
+        let moving = until(3) { session.testCounting() }
+        session.testTakeover(changed: false)
+        check("Ni si tu la bouges", moving && until(3) { pages().count == 2 }, "\(pages())")
+
+        // Over a command, a hand that moves stops nothing; over a send it does, and the brain is told whose hand it was.
+        usleep(4_600_000)
+        room.front(["Terminal"])
+        hear("Donne le statut")
+        let running = until(4) { session.testCounting() }
+        session.testTakeover(changed: false)
+        check("Bouger la souris n'arrête pas une commande qui se montre", running && until(5) { said().contains("actions=") } && room.field.sent == ["git status"], "\(room.field.sent), \(said())")
+        usleep(4_600_000)
+        room.front(["Slack"], chat: true)
+        hear("Envoie la suite")
+        let leaves = until(4) { session.testCounting() }
+        session.testTakeover(changed: false)
+        check("Mais elle arrête un envoi, et le cerveau sait que c'est toi", leaves && until(6) { said().contains("repris") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
 
         // What the brain is told.
         usleep(4_600_000)

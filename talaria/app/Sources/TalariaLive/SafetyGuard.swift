@@ -21,6 +21,12 @@ enum Inspector {
         return nil
     }
 
+    /// The names of the app whose window is at this point; nil when nothing tells.
+    static func appUnder(_ point: CGPoint) -> [String]? {
+        if let testAppUnder { return testAppUnder(point) }
+        return pidUnder(point).flatMap { NSRunningApplication(processIdentifier: $0) }.map { Judge.names(of: $0) }
+    }
+
     /// Whether this app has a visible window of its own at the point, at any level: Notification Center's banners,
     /// floating panels and popovers live above the normal windows, in the levels pidUnder leaves out.
     static func owns(_ pid: pid_t, at point: CGPoint) -> Bool {
@@ -114,10 +120,11 @@ enum Inspector {
         return nil
     }
 
-    static func pressable(at point: CGPoint) -> AXUIElement? { element(at: point).flatMap { pressable($0) } }
+    static func pressable(at point: CGPoint) -> AXUIElement? { testPress != nil ? AXUIElementCreateSystemWide() : element(at: point).flatMap { pressable($0) } }
 
     /// The control is in the window the user works in: a real click elsewhere would bring its window forward, a press may not.
     static func inFront(_ control: AXUIElement) -> Bool {
+        if testPress != nil { return true }
         var pid: pid_t = 0
         guard AXUIElementGetPid(control, &pid) == .success, pid == frontApp()?.processIdentifier else { return false }
         var window: CFTypeRef?, focused: CFTypeRef?
@@ -132,6 +139,7 @@ enum Inspector {
     /// Pressed by its app, the pointer left where it is. Only `refused` is sure to have done nothing: some apps answer
     /// an error after having pressed, and a real click on top would press twice.
     static func press(_ control: AXUIElement) -> Press {
+        if let testPress { return testPress() }
         AXUIElementSetMessagingTimeout(control, 1)
         switch AXUIElementPerformAction(control, kAXPressAction as CFString) {
         case .success: return .done
@@ -140,9 +148,10 @@ enum Inspector {
         }
     }
 
-    static func role(at point: CGPoint) -> String? { element(at: point).flatMap { string($0, kAXRoleAttribute) } }
+    static func role(at point: CGPoint) -> String? { testUnder.map { $0(point).roles.first } ?? element(at: point).flatMap { string($0, kAXRoleAttribute) } }
 
     static func label(at point: CGPoint) -> String {
+        if let testUnder { return testUnder(point).names.map(\.name).joined(separator: " ") }
         guard let element = element(at: point) else { return "" }
         var parts = texts(of: element)
         let role = string(element, kAXRoleAttribute) ?? ""
@@ -159,6 +168,7 @@ enum Inspector {
     /// What a click at this point lands on, for the choice between a yes and a few seconds: the smallest control, then the
     /// buttons, links and menus that hold it. Not what a field or a text area contains. And the roles up to its window.
     static func names(at point: CGPoint) -> (names: [Consent.Named], roles: [String]) {
+        if let testUnder { return testUnder(point) }
         guard var node = element(at: point) else { return ([], []) }
         var names: [Consent.Named] = [], roles: [String] = []
         for depth in 0..<40 {
@@ -219,6 +229,7 @@ enum Inspector {
     /// Whether the control that has the keyboard takes text (a field, a text area, an editable web page). Where none
     /// does (a calculator, a game, a canvas), only real key presses reach the app: Unicode strings are dropped.
     static func textHasFocus() -> Bool {
+        if let testWriting { return testWriting }
         if testField != nil { return true }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.3)
@@ -236,6 +247,10 @@ enum Inspector {
     static var testField: (() -> String?)?  // self-test: what the field that has the keyboard holds
     static var testWriting: Bool?
     static var testFocus: (() -> (name: String, roles: [String])?)?
+    static var testUnder: ((CGPoint) -> (names: [Consent.Named], roles: [String]))?   // what is at a point, and whose window it is
+    static var testAppUnder: ((CGPoint) -> [String]?)?
+    static var testTitle: String?
+    static var testPress: (() -> Press)?   // what an app answers when it is asked to press its button
 
     private static func focused() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
@@ -261,8 +276,9 @@ enum Inspector {
     static func focus() -> (name: String, roles: [String])? {
         if let testFocus { return testFocus() }
         guard let element = focused() else { return nil }
-        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
-        return (own.compactMap { string(element, $0) }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? "", roles(from: element))
+        let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute], roles = roles(from: element)
+        return (own.compactMap { string(element, $0) }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    ?? (["bouton", "lien"].contains(ElementMap.kind(roles.first ?? "")) ? Snapper.childText(of: element) : ""), roles)
     }
 
     private static func roles(from element: AXUIElement) -> [String] {
@@ -327,6 +343,7 @@ enum Inspector {
 
     /// Title of the focused window of the front app.
     static func frontWindowTitle() -> String {
+        if let testTitle { return testTitle }
         guard let app = frontApp() else { return "" }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         var window: CFTypeRef?
@@ -433,7 +450,7 @@ enum Verdict {
     case block(String)
     case confirm(String)  // what is about to happen, for the countdown banner
     case ask(String, control: String)  // the question the user says yes to first, and the control's own name beside it
-    case hold(String)     // Return could be this button, which pays: not pressed, the brain is told to click the one it means
+    case hold(String)     // Return, or a space, could be this button, which pays ("" for one that was not read): not pressed, the brain is told to click the one it means
     case end(String)      // not done, and what is said of it ends the request (validations off: there is no question to ask)
 
     private var weight: Int {
@@ -637,7 +654,7 @@ final class SafetyGuard {
             case CGEventFlags.maskControl?: held.insert("ctrl")
             case .some: break   // fn changes nothing of what a key sent does
             case nil:
-                let name = Actuator.keyName(piece), known = Actuator.named[name] != nil
+                let name = Actuator.keyName(piece), known = Actuator.named[name] != nil || name.count == 1   // « vkey » is V
                 if whole, !known, piece.count > 1 {
                     piece.split { "- ".contains($0) }.forEach { read(String($0), whole: false) }
                 } else {
@@ -682,7 +699,8 @@ final class SafetyGuard {
     }
 
     /// The button that Return could be, in the page in front: one that pays an amount. `field`: where it is pressed, by its name and
-    /// its roles up to the window; nil when nothing tells, and it may be anywhere in the page.
+    /// its roles up to the window; nil when nothing tells, and it may be anywhere in the page. "": the page shows a sum to pay, and was
+    /// not read to its end.
     private func paid(in field: (name: String, roles: [String])?, _ page: () -> Front) -> String? {
         let here = here
         guard here.web else { return nil }
@@ -691,7 +709,8 @@ final class SafetyGuard {
             if field.roles.contains("AXSearchField") || field.roles.first == "AXTextArea" || Judge.looksFor(field.name) { return nil }
             if field.roles.contains("AXWindow"), !field.roles.contains("AXWebArea") { return nil }
         }
-        return Consent.paysHere(page().window, title: here.title)
+        let seen = page()
+        return Consent.paysHere(seen.window, title: here.title) ?? (seen.cut && Consent.totals(seen.window, title: here.title) ? "" : nil)
     }
 
     /// The bin that something dragged from `start` is let go on, by its name; nil anywhere else, and inside the bin's own window.
@@ -752,7 +771,16 @@ final class SafetyGuard {
             guard let button = paid(in: field, page) else { return nil }
             guard Mark(args).asked else { return .hold(button) }
             _ = front()   // what they say yes to
-            return .ask(L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", Consent.short(button)), control: "")
+            return .ask(button.isEmpty ? L("J'appuie sur %@ pour envoyer ?", Activity.keys("return")) : L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", Consent.short(button)), control: "")
+        }
+        /// The control that has the keyboard: when it is a button, a space presses it, and in a page Return does too. That is a click on
+        /// it; one with no name, or where nothing tells, could be the one that pays.
+        func pressed(_ focus: (name: String, roles: [String])?, space: Bool) -> Verdict? {
+            let kind = focus.map { ElementMap.kind($0.roles.first ?? "") } ?? ""
+            if let focus, !["bouton", "lien", "menu", "case", "onglet"].contains(kind) || !space && !focus.roles.contains("AXWebArea") { return space ? nil : held(in: focus) }
+            guard let name = focus?.name, !name.isEmpty else { return space ? paid(in: focus, page).map { .hold($0) } : held(in: focus) }
+            let word = confirmWord(in: name)
+            return asked([(kind, name)], waits: word != nil) ?? word.map { _ in .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) }
         }
         /// What a click lands on: the control aimed at, and what is really under the point.
         func landed() -> (names: [Consent.Named], roles: [String]) {
@@ -779,10 +807,13 @@ final class SafetyGuard {
             }
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
-            let under = landed()
-            if (args["submit"] as? Bool) == true {
-                let aimed = own.map { (name: $0.name, roles: [$0.role] + under.roles) } ?? (point == nil ? Inspector.focus() : (called, under.roles))
-                if let held = held(in: aimed) { return held }
+            let under = landed(), submit = (args["submit"] as? Bool) == true
+            if own == nil, point == nil {
+                let focus = Inspector.focus(), blank = text.allSatisfy(\.isWhitespace)
+                if text.contains(where: \.isWhitespace), focus != nil || blank, let pressed = pressed(focus, space: true) { return pressed }
+                if submit, let pressed = pressed(focus, space: false) { return pressed }
+            } else if submit, let held = held(in: own.map { ($0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)) {   // what is there, not what the model calls it
+                return held
             }
             if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : text) { return ask }
             if point != nil || !called.isEmpty, let ask = asked(under.names, waits: word != nil, called: called) { return ask }
@@ -794,7 +825,8 @@ final class SafetyGuard {
             if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
-            if Judge.endsLine(combo), !combo.contains("shift"), let held = held(in: Inspector.focus()) { return held }
+            let space = ["space", "shift+space"].contains(combo)
+            if space || Judge.endsLine(combo), let pressed = pressed(Inspector.focus(), space: space) { return pressed }
             if combo == "delete", !Inspector.writes(), erasesHere() {
                 _ = front()
                 // An amount of the model's own is not said.

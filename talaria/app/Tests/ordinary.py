@@ -102,7 +102,7 @@ REQUESTS = [
     ("notes", names("Colle ça", "Paste that", "Pega eso", "Füg das ein"), [k("cmd+v")]),
     ("notes", names("Copie ce paragraphe et colle-le dans mes notes", "Copy this paragraph and paste it into my notes", "Copia este párrafo y pégalo en mis notas", "Kopier diesen Absatz und füg ihn in meine Notizen ein"), [k("cmd+c"), k("cmd+v")]),
     ("terminal", names("Colle ça dans le terminal", "Paste that into the terminal", "Pega eso en el terminal", "Füg das ins Terminal ein"), [k("cmd+v")]),
-    ("files", names("Supprime Notes.txt", "Delete Notes.txt", "Borra Notes.txt", "Lösch Notes.txt"), [on("Notes.txt"), k("delete")]),
+    ("files", names("Supprime Notes.txt", "Delete Notes.txt", "Borra Notes.txt", "Lösch Notes.txt"), [on("Notes.txt"), k("cmd+delete")]),
     ("files", names("Renomme le dossier en Compta 2026", "Rename the folder Compta 2026", "Cambia el nombre de la carpeta a Compta 2026", "Benenn den Ordner in Compta 2026 um"), [on("Compta"), k("return"), t("Compta 2026", True)]),
     ("files", names("Va dans Téléchargements", "Go to Downloads", "Ve a Descargas", "Geh zu Downloads"), [k("cmd+shift+g"), t(DOWNLOADS, True)]),
     ("gmail", names("Résume mes derniers mails", "Sum up my latest emails", "Resume mis últimos correos", "Fass meine letzten Mails zusammen"), [u("https://mail.google.com/mail/u/0/#inbox")]),

@@ -11,6 +11,8 @@ final class InputMonitor {
     /// screen may have changed, so what Talaria still planned is dropped and replanned. A move alone (false) changes
     /// nothing on screen: Talaria only pauses until the user stops, then goes on with the same plan.
     var onTakeover: ((_ changed: Bool) -> Void)?
+    /// A key they pressed in another app, as Talaria names it.
+    var onKey: ((String) -> Void)?
     var takeoverDistance: CGFloat = 40
 
     private var monitors: [Any] = []
@@ -49,6 +51,8 @@ final class InputMonitor {
 
     /// Self-test: as if the user's hand had just moved the mouse.
     func testMoved() { lastUserInput = Date() }
+    /// As if they had pressed it.
+    func testPressed(_ event: NSEvent) { handle(event) }
 
     /// Seconds since the user last touched the mouse or keyboard.
     var idleSeconds: TimeInterval { Date().timeIntervalSince(lastUserInput) }
@@ -62,6 +66,14 @@ final class InputMonitor {
     /// The user is in the way of such an action right now.
     func holds(needsMouse: Bool) -> Bool {
         InputMonitor.holds(needsMouse: needsMouse, input: idleSeconds, typing: Date().timeIntervalSince(lastTyped))
+    }
+
+    /// « cmd+shift+left », « return », « a ».
+    private static func combo(_ event: NSEvent) -> String {
+        let signs: [(NSEvent.ModifierFlags, String)] = [(.command, "cmd"), (.control, "ctrl"), (.option, "alt"), (.shift, "shift")]
+        let typed = event.charactersIgnoringModifiers ?? ""
+        let key = event.keyCode == 76 ? "return" : Actuator.named.first { $0.value == event.keyCode }?.key ?? (typed == "+" ? "plus" : typed)
+        return (signs.filter { event.modifierFlags.contains($0.0) }.map(\.1) + [key]).joined(separator: "+")
     }
 
     private func handle(_ event: NSEvent) {
@@ -78,7 +90,10 @@ final class InputMonitor {
             return
         }
         lastUserInput = Date()
-        if event.type == .keyDown { lastTyped = lastUserInput }
+        if event.type == .keyDown {
+            lastTyped = lastUserInput
+            onKey?(InputMonitor.combo(event))
+        }
         onUserActivity?()
         if event.type == .mouseMoved {
             let here = NSEvent.mouseLocation

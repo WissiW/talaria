@@ -93,6 +93,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **It says what is wrong**
 
+- With the Claude subscription plugin of Hermes, every request was refused ("the model turned the request down"). Talaria now
+  speaks to it its own way.
 - A model that is signed out, gone, outside your plan, or that cannot see the screen or use tools: Talaria says which, and
   what to do, instead of asking you to put it another way. A usage limit names the account that reached it.
 - No Internet, or no access to GPT-Live with your key: said as such, in your language.

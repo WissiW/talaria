@@ -749,8 +749,9 @@ class Brain:
             results.update(invalid)
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
-                self._remember(text, "(bloqué)")
-                send({"type": "done", "id": task_id, "text": spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")})
+                asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
+                self._remember(text, asked)
+                send({"type": "done", "id": task_id, "text": asked})
                 return
             value = _read_value(results, wire_calls)
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks

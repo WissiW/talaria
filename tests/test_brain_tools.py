@@ -62,6 +62,16 @@ def test_yes_to_its_question_about_a_long_request_comes_with_the_question():
     assert {"role": "assistant", "content": asked} in complete.seen[1]
 
 
+def test_an_answer_to_where_it_is_stuck_comes_with_that_question():
+    click = [call(1, "click", {"label": "Envoyer"})]
+    complete = model(NS(content="", tool_calls=click), NS(content="", tool_calls=click), NS(content="J'essaie.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    asked = go(brain, [{"call_id": "c1", "result": {"ok": False, "error": "introuvable"}}])[-1]["text"]
+    assert "envoyer" in asked and asked.endswith("?")
+    brain.run({"id": "t2", "text": "Le bouton est grisé"}, lambda m: None, lambda i: None)
+    assert {"role": "assistant", "content": asked} in complete.seen[2]
+
+
 def test_a_failing_tool_is_a_result_not_the_end():
     def boom(n, a):
         raise RuntimeError("offline")

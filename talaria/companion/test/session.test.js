@@ -2111,3 +2111,81 @@ test('the answer to a typed request, then read aloud, is shown once', () => {
   answered('Notes est ouvert.')
   r.session.onVoiceText('C’est fait, Notes est là.'); assert.equal(seen(), 'C’est fait, Notes est là.', 'in its own words: what is said')
 })
+
+// ── A gesture done without the model (the computer's volume): shown, never said ──
+
+/** Asked aloud, done by the brain. */
+function gesture (r, words, text = 'Son : 38 %') {
+  const task = working(r, words)
+  r.session.onBrain({ type: 'done', id: task.id, text, quiet: true })
+  return task
+}
+
+test('a quiet result is written, and nothing is said', () => {
+  const r = rig(); live(r)
+  gesture(r, 'Baisse le son')
+  assert.equal(r.session.snapshot().said, 'Son : 38 %')
+  assert.deepEqual(r.spoken, [])
+  assert.deepEqual(r.notes, ['Done. Say nothing.'])
+  assert.equal(r.session.active, null)
+  const g = rig(); live(g)
+  g.session.onUserText('Baisse le son')
+  g.session.onGeminiCall('g-1', 'do', { request: 'Lower the volume' })
+  g.session.onBrain({ type: 'done', id: 'g-1', text: 'Son : 38 %', quiet: true })
+  assert.deepEqual(g.responses, [['g-1', 'do', 'Done. Say nothing.']])
+  assert.equal(g.session.snapshot().said, 'Son : 38 %')
+})
+
+test('a question that waits still waits after a gesture', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Écris à Paul')
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Je l’envoie ?' })
+  gesture(r, 'Baisse le son')
+  assert.equal(working(r, 'ok').text, 'ok', 'the answer, not small talk')
+})
+
+test('« Annule » just after a gesture is for the gesture: the brain puts the sound back', () => {
+  const tasks = r => r.sent.filter(m => m.type === 'task').map(m => m.text)
+  const r = rig(); live(r)
+  gesture(r, 'Baisse le son')
+  gesture(r, 'Annule', 'Son : 50 %')
+  assert.deepEqual(tasks(r), ['Baisse le son', 'Annule'])
+  assert.deepEqual(r.spoken, [])
+  working(r, 'Stop')
+  assert.deepEqual([tasks(r).length, r.spoken.at(-1)[0]], [2, L('okay')], '« stop » is never for the sound')
+  gesture(r, 'Baisse le son')
+  r.tick(10000)
+  working(r, 'Annule')
+  assert.deepEqual([tasks(r).length, r.spoken.at(-1)[0]], [3, L('okay')], 'too late')
+  const g = rig(); live(g)
+  for (const [id, words, name] of [['g-1', 'Baisse le son', 'do'], ['g-2', 'Annule', 'stop']]) {
+    g.session.onUserText(words)
+    g.session.onGeminiCall(id, name, name === 'do' ? { request: words } : {})
+    g.session.onBrain({ type: 'done', id, text: 'Son', quiet: true })
+    g.tick(3000)
+  }
+  assert.deepEqual(g.sent.filter(m => m.type === 'task').map(m => [m.text, m.said]), [['Baisse le son', 'Baisse le son'], ['Annule', 'Annule']])
+  assert.deepEqual(g.responses.at(-1), ['g-2', 'stop', 'Done. Say nothing.'])
+})
+
+test('« Annule » after another request is for that request, never for the gesture before it', () => {
+  const r = rig(); live(r)
+  gesture(r, 'Baisse le son')
+  const task = working(r, 'Écris un mail à Paul')
+  r.tick(2000)
+  r.session.onUserText('Annule')
+  r.session.onDelegation('dlg-annule')
+  r.tick(700)
+  assert.deepEqual(r.sent.filter(m => m.type === 'task').map(m => m.text), ['Baisse le son', task.text])
+  assert.equal(r.spoken.at(-1)[0], L('okay'))
+})
+
+test('just after a gesture, the brain is told when the words are clearly another request', () => {
+  const r = rig(); live(r)
+  assert.equal('own' in gesture(r, 'Coupe le son'), false)
+  assert.equal(gesture(r, 'ce soir').own, false)
+  assert.equal(gesture(r, 'Ouvre Notes').own, true)
+  assert.equal(gesture(r, 'Quelle heure est-il ?').own, true)
+  r.tick(10000)
+  assert.equal('own' in working(r, 'Ouvre Mail'), false)
+})

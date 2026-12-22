@@ -591,3 +591,51 @@ def test_a_command_with_an_address_and_a_message_that_holds_one_keep_their_own_s
 def test_after_a_key_the_field_is_no_longer_known():
     steps = [("click", {"label": "À"}), ("type_text", {"text": "Paul"}), ("press_keys", {"keys": "tab"}), ("type_text", {"text": ADDRESS})]
     assert not Room("Thunderbird", "Rédaction", [("Edit", "À"), ("Edit", "Objet")]).ask(("Écris à Paul", [act(*steps)])).waits
+
+
+# ── 6. An errand the Hermes agent hands over ─────────────────────────────────
+
+SLACK = dict(app="Slack", title="Paul - Slack", controls=[("Edit", "Message"), ("Button", "Envoyer")])
+HELLO = ("type_text", {"label": "Message", "text": "Bonjour Paul", "submit": True})
+
+
+def errand(*steps, idle=0, said="Écris bonjour à Paul", answer=None, snap=None, **room):
+    made = Room(**{**SLACK, **room}, answer=answer)
+    if snap is not None:
+        made.driver.snap = lambda: {"image": "AAAA", "width": 1000, "height": 500, "scale": 1, "idle": snap(made)}
+    return made.ask((said, [act(*steps)]), task={"errand": True, "idle": idle})
+
+
+def test_an_errand_s_words_are_not_the_user_s():
+    room = errand(line("npm test"), said="Lance npm test", app="Windows PowerShell", title="", controls=PROMPT)
+    assert room.waits == ["Je lance : npm test"]
+    room = errand(("type_text", {"label": "Cc", "text": ADDRESS}), said=f"Réponds à Paul et mets {ADDRESS} en copie", controls=[("Edit", "Cc")])
+    assert room.waits == [f"J'ajoute {ADDRESS}"]
+
+
+def test_with_somebody_there_a_send_keeps_its_three_seconds():
+    for idle in (0, 60, None):
+        room = errand(HELLO, idle=idle)
+        assert room.waits == ["Bonjour Paul"] and not room.questions and ("key", "return") in room.done
+
+
+@pytest.mark.parametrize("step, question", [(HELLO, "J'envoie « Bonjour Paul » ?"), (("click", {"label": "Envoyer"}), "Je clique sur « Envoyer » ?"),
+                                            (("press_keys", {"keys": "cmd+return"}), "J'appuie sur ctrl+return pour envoyer ?")])
+def test_with_nobody_there_for_two_minutes_silence_is_a_no(step, question):
+    room = errand(step, idle=130)
+    assert room.questions == [question] and not room.waits and not [d for d in room.done if d[0] == "key" or d == ("click", "Envoyer")]
+    assert room.says[0].startswith("Je n'ai pas eu ton accord") and next(m for m in room.sent if m["type"] == "done")["ended"] is True
+    agreed = errand(step, idle=130, answer="yes")
+    assert agreed.done and agreed.says[0] in ("C'est fait.", "Voilà.")
+
+
+def test_the_two_minutes_go_on_during_the_errand_and_talaria_s_own_gestures_are_not_the_user_s():
+    slow = [("wait", {"seconds": 5})] * 5
+    assert errand(*slow, HELLO, idle=110).questions and not errand(*slow, HELLO, idle=10).questions
+    assert errand(("click", {"label": "Message"}), HELLO, idle=130, snap=lambda room: 0.0).questions      # idle since the click just made
+    assert not errand(("click", {"label": "Message"}), *slow, HELLO, idle=130, snap=lambda room: 3.0).questions   # they came back
+
+
+def test_a_request_of_the_user_s_own_is_never_an_errand():
+    room = Room(**SLACK).ask(("Écris bonjour à Paul", [act(HELLO)]), task={"idle": 500})
+    assert room.waits == ["Bonjour Paul"] and not room.questions

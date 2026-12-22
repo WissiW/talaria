@@ -658,6 +658,10 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
     "ask_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
                  "de": "Soll ich zum Löschen {name} drücken?"},
+    # A send during an errand of the agent's, with nobody at the computer.
+    "ask_send": {"fr": "J'envoie « {name} » ?", "en": "Shall I send “{name}”?", "es": "¿Envío «{name}»?", "de": "Soll ich „{name}“ senden?"},
+    "ask_send_keys": {"fr": "J'appuie sur {name} pour envoyer ?", "en": "Shall I press {name} to send?", "es": "¿Pulso {name} para enviar?",
+                      "de": "Soll ich zum Senden {name} drücken?"},
     "ask_hermes": {"fr": "Hermes demande : Talaria peut utiliser la souris et le clavier pour cette séance ?",
                    "en": "Hermes asks: may Talaria use the mouse and keyboard for this session?",
                    "es": "Hermes pregunta: ¿puede Talaria usar el ratón y el teclado en esta sesión?",
@@ -844,7 +848,7 @@ class Brain:
         text = str(task.get("text") or "").strip() or "(demande inaudible)"
         context = _on_screen(task.get("context") or "").strip()
         self.marks = bool(task.get("marks"))
-        self.said = text
+        self.said = "" if task.get("errand") else text   # an errand's words are the agent's
         self._hear(self.notes[-4:])
         self._see(task.get("context"), task.get("elements"), task.get("background"))
         notes = "\n".join(self.notes[-4:])
@@ -870,7 +874,7 @@ class Brain:
             rest = self.more.pop(task_id, "")
             if rest:
                 text = f"{text} {rest}"
-                self.said = f"{self.said} {rest}"
+                self.said = f"{self.said} {rest}".strip()
                 said_now = f"{CONTINUED} Demande complète : « {text} ». Elle remplace ce que tu avais compris.]"
                 last = turn[-1]
                 if step == 0 or len(turn) == 1:
@@ -1764,6 +1768,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 if "session" in voice:
                     driver.new_session()
                 voice["session"] = task["session"]
+            driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
             if not task.get("image"):
                 task = {**task, **driver.look()}

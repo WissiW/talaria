@@ -38,6 +38,7 @@ LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
 COUNTDOWN = 3.0           # seconds before a send or a publication runs (approvals on)
 ASK = 60.0                # seconds a payment or a deletion waits for a yes; none said, it is not done
+ABSENT = 120.0            # seconds without a touch of the user's: during an errand, nobody is there to stop a send
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
 SHOWN_COMMAND = 80        # characters of a command
@@ -568,6 +569,9 @@ class Driver:
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
         self._ax_fresh_at = 0.0
+        self.errand = False          # the request comes from the Hermes agent, not from the user
+        self._touched = 0.0          # when the user last touched the computer
+        self._acted: list[float] = []   # when Talaria did, in this request: the system may count it as a touch
         self._field = ""             # the last thing clicked: where the next text goes
         self._lines: dict[str, list[tuple[str, str]]] = {}   # per app that runs what is typed: the line under way, whose words
         self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
@@ -584,6 +588,8 @@ class Driver:
         before, under = self.screen, self._under(args)
         self._answer = ""
         out = self.raw_call(args)
+        if action in INPUT_ACTIONS:
+            self._acted.append(self.clock())
         if not self._answer:
             if asks:
                 self._unasked.add(action)
@@ -594,7 +600,10 @@ class Driver:
             self._find_again(before, under, args, self._cancelled)
         if again is not None:
             again()
-        return self.raw_call(args)
+        out = self.raw_call(args)
+        if action in INPUT_ACTIONS:
+            self._acted.append(self.clock())
+        return out
 
     def hermes_asks(self, command: str, description: str, **kw: Any) -> str:
         """Hermes's own question, inside a call of computer_use: may Talaria drive this computer? Asked once a session,
@@ -967,8 +976,28 @@ class Driver:
             self._asked = "yes"
             return self._agree(cu, needs, what, called, cancelled)
         self._asked = "count"
-        self._count(what, COUNTDOWN, cancelled)
+        if self._alone():
+            before, under, typed = self.screen, self._under(cu), cu.get("action") == "set_value" or keys == "return" != what
+            self._ask(_say("ask_send" if typed else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled)
+            self._find_again(before, under, cu, cancelled)
+        else:
+            self._count(what, COUNTDOWN, cancelled)
         return None
+
+    def person(self, idle: Any, errand: Optional[bool] = None) -> None:
+        """`idle`: seconds since the computer was last touched, as the companion reads it. `errand`: a request begins."""
+        now = self.clock()
+        if errand is not None:
+            self.errand, self._acted = errand, []
+            self._touched = now if not isinstance(idle, (int, float)) else now - idle
+        elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
+            self._touched = max(self._touched, now - idle)
+
+    def _alone(self) -> bool:
+        """An errand, and nobody at the computer for a while: silence is not an agreement."""
+        if self.errand and self.snap is not None:
+            self.person((self.snap() or {}).get("idle"))
+        return self.errand and self.clock() - self._touched >= ABSENT
 
     def _verdict(self, cu: dict[str, Any], policy: Policy) -> Any:
         return policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,

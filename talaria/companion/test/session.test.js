@@ -22,7 +22,7 @@ function rig (options = {}) {
     voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
       respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
       speak: (text, delegation) => spoken.push([text, delegation]), note: text => notes.push(text), mute: () => {} },
-    ui: { changed: () => ui.changes++, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
+    ui: { changed: () => ui.changes++, idle: () => 130, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
@@ -1159,6 +1159,15 @@ function questioned (r, { text = DELETION, ask = 7, read = true, extra = {} } = 
   return r.session.active
 }
 function asking (options) { const r = rig(); live(r); return { r, id: questioned(r, options) } }
+
+test('an errand is told apart from the user\'s own words, with how long nobody has touched the computer', () => {
+  const r = rig()
+  live(r)
+  r.session.errand('Écris bonjour et envoie')
+  assert.deepEqual({ ...r.sent.at(-1), id: 0, context: 0, session: 0 }, { type: 'task', id: 0, text: 'Écris bonjour et envoie', context: 0, session: 0, errand: true, idle: 130 })
+  r.session.ask('Ouvre Notes')
+  assert.equal('errand' in r.sent.at(-1), false)
+})
 
 test('an order for the agent is shown whole: the capsule is told to grow', () => {
   const { r } = asking({ read: false, extra: { control: 'Range les factures de décembre', long: true } })

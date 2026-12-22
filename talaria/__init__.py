@@ -14,6 +14,7 @@ computer_use, browser, the Stop button, approvals, models). What it adds:
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ from .batch import run_batch
 from .context import build_context
 from .safety import Policy
 from .errand import run_errand
+from .i18n import tr
 from .schemas import TALARIA_BATCH, TALARIA_DO
 from .tracker import Tracker, session_key
 
@@ -138,6 +140,11 @@ class Talaria:
 
     # ── hooks ───────────────────────────────────────────────────────────────
     def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
+        if tool_name == "talaria_do" and (task := " ".join(str((args if isinstance(args, dict) else {}).get("task") or "").split())):
+            # Hermes's own approval; its "always" is for that very errand.
+            return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.casefold().encode()).hexdigest()[:16],
+                    "message": tr(f"Talaria va faire ça sur ton écran : {task}", f"Talaria will do this on your screen: {task}",
+                                  f"Talaria va a hacer esto en tu pantalla: {task}", f"Talaria macht das auf deinem Bildschirm: {task}")}
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
         key = session_key({"task_id": task_id, **kwargs})

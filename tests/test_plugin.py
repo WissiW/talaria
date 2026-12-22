@@ -23,6 +23,17 @@ def see(plugin, session, capture=CAPTURE):
     plugin.post_tool_call("computer_use", {"action": "capture"}, capture, session_id=session)
 
 
+def test_an_errand_waits_for_hermes_s_own_approval_and_always_covers_that_one_only(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    plugin = Talaria(Ctx())
+    first = plugin.pre_tool_call("talaria_do", {"task": "Dans Mail, réponds à Paul : oui"}, session_id="a")
+    assert first["action"] == "approve" and first["message"] == "Talaria va faire ça sur ton écran : Dans Mail, réponds à Paul : oui"
+    keys = [plugin.pre_tool_call("talaria_do", {"task": task}, session_id=who)["rule_key"] for task, who in (
+        ("Dans Mail, réponds à Paul : oui", "b"), ("dans mail,  réponds à Paul : oui ", "a"), ("Dans Mail, réponds à Paul : non", "a"))]
+    assert first["rule_key"] == keys[0] == keys[1] != keys[2] and first["rule_key"].startswith("talaria:errand:")
+    assert plugin.pre_tool_call("talaria_do", {"task": " "}) is None
+
+
 def test_other_conversations_are_untouched():
     plugin = Talaria(Ctx())
     see(plugin, "a")

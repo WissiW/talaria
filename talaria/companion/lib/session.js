@@ -561,7 +561,8 @@ class Session {
 
   // ── Requests ──────────────────────────────────────────────────────────────
 
-  sendTask (id, text, { typed = false } = {}) {
+  /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
+  sendTask (id, text, { typed = false, errand = false } = {}) {
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     this.active = id
     this.problem = ''  // even one told while this request was being said
@@ -572,7 +573,7 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
     this.changed()
   }
 
@@ -633,7 +634,7 @@ class Session {
     const id = `hermes-${this.errandCount}`
     this.errands[id] = { done: false, text: '', steps: [], planned: {} }
     if (this.active) this.cancelTask(this.active)
-    this.sendTask(id, words, { typed: true })
+    this.sendTask(id, words, { typed: true, errand: true })
     return { ok: true, id }
   }
 

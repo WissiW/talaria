@@ -96,7 +96,7 @@ async function snap () {
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: wide, height: Math.round(wide * height / width) } })
   const source = sources.find(s => String(s.display_id) === String(display.id)) || sources[0]
   if (!source || source.thumbnail.isEmpty()) return {}
-  return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor }
+  return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor, idle: powerMonitor.getSystemIdleTime() }
 }
 
 function setEscape (on) {
@@ -138,6 +138,7 @@ function start () {
       if (link) link.publish()
     },
     chime: () => toCapsule('chime'),
+    idle: () => powerMonitor.getSystemIdleTime(),
     show: () => { capsule.setBounds(capsuleBounds()); capsule.showInactive(); overlay.showInactive() },
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },

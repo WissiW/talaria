@@ -427,9 +427,12 @@ final class SafetyGuard {
         return nil
     }
 
-    func confirmWord(in label: String) -> String? {
-        let text = fold(label)
-        for word in settings.confirmWords.map(fold) where !word.isEmpty {
+    /// The last button of a form. In a field's name (« Confirm email ») they send nothing.
+    private static let formWords = Set(["confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen"].map(fold))
+
+    func confirmWord(in label: String, field: Bool = false) -> String? {
+        let text = fold(label).replacingOccurrences(of: "\\ba valider\\b", with: "", options: .regularExpression)  // still to be done: a status, not a button
+        for word in settings.confirmWords.map(fold) where !word.isEmpty && !(field && Self.formWords.contains(word)) {
             let escaped = NSRegularExpression.escapedPattern(for: word)
             if text.range(of: "(?<![a-z0-9])\(escaped)(?![a-z0-9])", options: .regularExpression) != nil { return word }
         }
@@ -532,7 +535,7 @@ final class SafetyGuard {
             if let domain = blockedDomain(in: text) {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
             }
-            if declared == nil, let word = confirmWord(in: field) {
+            if declared == nil, let word = confirmWord(in: field, field: true) {
                 return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
             }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }

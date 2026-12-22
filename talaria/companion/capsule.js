@@ -106,7 +106,8 @@ function renderPlan (stages, why) {
   planBox.replaceChildren(...stages.map(stage => {
     const row = document.createElement('li')
     row.dataset.state = stage.state
-    row.setAttribute('aria-label', `${stage.text}, ${(state.stage_names || {})[stage.state] || stage.state}`)
+    const reason = stage.state === 'doing' ? why : ''
+    row.setAttribute('aria-label', `${stage.text}, ${(state.stage_names || {})[stage.state] || stage.state}${reason ? '. ' + reason : ''}`)
     const sign = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     sign.setAttribute('viewBox', '0 0 24 24')
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
@@ -115,10 +116,10 @@ function renderPlan (stages, why) {
     const text = document.createElement('span')
     text.textContent = tied(stage.text)
     row.append(sign, text)
-    if (stage.state === 'doing' && why) {
-      const reason = document.createElement('small')
-      reason.textContent = tied(why)
-      row.append(reason)
+    if (reason) {
+      const small = document.createElement('small')
+      small.textContent = tied(reason)
+      row.append(small)
     }
     return row
   }))

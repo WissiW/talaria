@@ -272,7 +272,7 @@ def test_each_thing_a_route_refuses_is_learned_whatever_the_order():
 @pytest.mark.parametrize("plan", (True, False))
 def test_a_tool_s_name_nearly_right_is_understood_alone_as_in_a_plan(plan, name, args, reached, given):
     made = call("act", {"steps": [{"tool": name, "args": args}], "say": "Fait."}) if plan else call(name, args)
-    action, = ran(run(session(whole(made), whole(content="Fait.")))) 
+    action, = ran(run(session(whole(made), whole(content="Fait."))))
     assert (action["name"], action["args"]) == (reached, given)
 
 
@@ -296,6 +296,41 @@ def test_a_name_nearly_right_gets_the_same_mark(name):
 def test_hermes_tools_keep_their_name_and_their_arguments():
     ask = {"task": "Prépare le rapport", "intent": "none"}
     assert b._expand(b._wire(call("ask_agent", ask)), {"click"}) == [{"call_id": "c1", "name": "ask_agent", "args": ask}]
+
+
+# ── 9. What a streamed reply cost ────────────────────────────────────────────
+
+COST = {"prompt_tokens": 9000, "completion_tokens": 40, "prompt_tokens_details": {"cached_tokens": 7000}}
+
+
+def test_a_streamed_reply_says_what_it_cost():
+    mind = session(pieces(content="Il est midi.", usage=COST))
+    timing = next(m for m in run(mind) if m["type"] == "timing")
+    assert mind.asked[0]["stream_options"] == {"include_usage": True}
+    assert (timing["tokens_in"], timing["tokens_cached"], timing["tokens_out"]) == (9000, 7000, 40)
+
+
+@pytest.mark.parametrize("no", [
+    Refusal("Unrecognized request argument supplied: stream_options"), ValueError("Unsupported stream_options"),
+    type("Unprocessable", (Exception,), {"status_code": 422})("body.stream_options: extra inputs are not permitted"),
+    TypeError("create() got an unexpected keyword argument 'stream_options'")], ids=["400", "Hermes", "422", "python"])
+def test_a_route_that_refuses_the_count_goes_on_streaming_without_it(no):
+    asked = []
+
+    def create(**kw):
+        asked.append((kw.get("stream", False), "stream_options" in kw))
+        if "stream_options" in kw:
+            raise no
+        return pieces(content="Il est midi.")
+    mind = Brain(client(create))
+    assert [run(mind)[-1]["text"] for _ in range(2)] == ["Il est midi."] * 2
+    assert asked == [(True, True), (True, False), (True, False)]   # in the same request, then never again
+
+
+def test_a_plain_request_asks_for_no_count():
+    mind = session(whole(content="Il est midi."), streamed=False)
+    run(mind)
+    assert "stream_options" not in mind.asked[0]
 
 
 # ── 13. An effort that is refused ────────────────────────────────────────────

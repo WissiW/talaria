@@ -1312,7 +1312,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
     with low, then without."""
     state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True,
-                             "cache": True, "require": True}
+                             "cache": True, "require": True, "count": True}
 
     def extra() -> dict[str, Any]:
         return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
@@ -1337,6 +1337,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         kwargs["messages"] = marked = cached(plain, name)
         if state["parallel"] and kwargs.get("tools"):
             kwargs["parallel_tool_calls"] = True  # several actions in one reply: each turn saved is 1.5 to 2.5 s
+        if state["count"] and kwargs.get("stream"):
+            kwargs["stream_options"] = {"include_usage": True}
         try:
             return made.chat.completions.create(model=name, **kwargs, **extra())
         except Exception as exc:
@@ -1350,6 +1352,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 return create(made, name, **kwargs)
             if refused and "tool_choice" in text.replace(" ", "_") and kwargs["tool_choice"] != "auto":
                 state["require"] = False  # this route refuses a required tool (Claude while it thinks): asked in words, from now on
+                return create(made, name, **kwargs)
+            if "stream_options" in kwargs and ("stream_options" in text or "include_usage" in text):
+                state["count"] = False  # this route does not count a streamed reply: never ask it again
+                del kwargs["stream_options"]
                 return create(made, name, **kwargs)
             if refused and "parallel" in text and state["parallel"]:
                 state["parallel"] = False  # this provider refuses it: never send it again
@@ -1495,13 +1501,13 @@ def _stop(choice: Any) -> str:
 
 def _stream_calls(chunks: Any):
     """OpenAI-style stream chunks → ("text", str) and ("call", call-like) items, each call once complete; an `act`
-    call being written also comes as ("partial", call-like with the arguments so far). At the end, before
-    the last call, ("stop", why it ended)."""
+    call being written also comes as ("partial", call-like with the arguments so far). At the end ("stop", why it ended),
+    before the last call, and ("usage", the tokens it cost)."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     pending: dict[int, dict[str, str]] = {}
     current: Optional[int] = None
-    stop, refusal, wrote = "", False, False
+    stop, usage, refusal, wrote = "", {}, False, False
 
     def done(index: int) -> Any:
         entry = pending.pop(index)
@@ -1509,6 +1515,7 @@ def _stream_calls(chunks: Any):
                                function=SimpleNamespace(name=entry["name"], arguments=entry["arguments"] or "{}"))
 
     for chunk in chunks:
+        usage = _usage(getattr(chunk, "usage", None)) or usage   # in the last chunk, which may hold no choice
         choices = getattr(chunk, "choices", None) or []
         if not choices:
             continue
@@ -1544,6 +1551,7 @@ def _stream_calls(chunks: Any):
     yield ("stop", stop)
     for index in sorted(pending) if stop not in REFUSED else ():
         yield ("call", done(index))
+    yield ("usage", usage)
 
 
 def hermes_tool_schemas(names: tuple[str, ...] = HERMES_TOOLS) -> list[dict[str, Any]]:

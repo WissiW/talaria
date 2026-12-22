@@ -154,7 +154,7 @@ function unwrap (words) {
 }
 
 const STOPS = new Set(['stop', 'arrete', 'arretes', 'arreter', 'stoppe', 'stopper', 'annule', 'annuler', 'pause', 'halt',
-  'para', 'parar', 'stopp'])
+  'cancel', 'para', 'parar', 'cancela', 'stopp', 'abbrechen'])
 const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 't', 'te', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no',
   'wait', 'now', 'maintenant', 'merci', 'thanks', 'thank', 'you', 'gracias', 'danke'])
 
@@ -172,9 +172,9 @@ function isStop (words) {
 
 /** Said while something is about to be sent, paid, deleted or published: any of these stops it (four languages). */
 const REFUSALS = new Set([...STOPS, 'non', 'pas', 'attends', 'attend', 'attendez', 'laisse', 'jamais', 'moment', 'instant', 'seconde',
-  'no', 'not', 'don', 'dont', 'nope', 'cancel', 'wait', 'hold', 'never', 'second',
-  'espera', 'esperate', 'cancela', 'cancelar', 'anula', 'nunca', 'momento', 'segundo', 'todavia',
-  'nein', 'nicht', 'nichts', 'warte', 'warten', 'abbrechen', 'abbruch', 'nie', 'lass', 'sekunde'])
+  'no', 'not', 'don', 'dont', 'nope', 'wait', 'hold', 'never', 'second',
+  'espera', 'esperate', 'cancelar', 'anula', 'nunca', 'momento', 'segundo', 'todavia',
+  'nein', 'nicht', 'nichts', 'warte', 'warten', 'abbruch', 'nie', 'lass', 'sekunde'])
 /** They hold one of those words and mean yes. */
 const NOT_REFUSALS = ['pas de probleme', 'pas de souci', 'pourquoi pas', 'no problem', 'no worries', 'why not', 'no hay problema',
   'sin problema', 'por que no', 'kein problem', 'warum nicht']

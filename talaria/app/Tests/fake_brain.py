@@ -73,6 +73,9 @@ def start(task):
                 send(act(task_id, "B", 3))
                 send({"type": "actions_end", "id": task_id})
         threading.Thread(target=trip, daemon=True).start()
+    elif "le mot" in text:   # a send, which waits for its countdown
+        later(0.4, task_id, act(task_id, "Envoyer", 1))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():

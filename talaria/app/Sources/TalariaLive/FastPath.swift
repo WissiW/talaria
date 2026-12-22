@@ -92,14 +92,50 @@ enum FastPath {
     private static let stops = ["stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause",
                                 "arreter", "t arreter", "stopper", "annuler"]   // « tu peux t'arrêter ? »
 
+    // The five lists below are those of words.js: a test there compares them.
+    private static let stopWords: Set<String> = [
+        "stop", "arrete", "arretes", "arreter", "stoppe", "stopper", "annule", "annuler", "pause", "halt", "cancel",
+        "para", "parar", "cancela", "stopp", "abbrechen"]
+    private static let stopFiller: Set<String> = [
+        "non", "mais", "bon", "toi", "t", "te", "ca", "tout", "ok", "attends", "attend", "c", "est", "no", "wait",
+        "now", "maintenant", "merci", "thanks", "thank", "you", "gracias", "danke"]
+    /// Said while something is about to be sent, paid, deleted or published: any of these stops it (four languages).
+    private static let refusals = stopWords.union([
+        "non", "pas", "attends", "attend", "attendez", "laisse", "jamais", "moment", "instant", "seconde", "no",
+        "not", "don", "dont", "nope", "wait", "hold", "never", "second", "espera", "esperate", "cancelar", "anula",
+        "nunca", "momento", "segundo", "todavia", "nein", "nicht", "nichts", "warte", "warten", "abbruch", "nie",
+        "lass", "sekunde"])
+    /// They hold one of those words and mean yes.
+    private static let notRefusals = [
+        "pas de probleme", "pas de souci", "pourquoi pas", "no problem", "no worries", "why not", "no hay problema",
+        "sin problema", "por que no", "kein problem", "warum nicht"]
+    /// What may stand around a refusal without asking for anything else (« ne l'envoie pas », « don't send it »).
+    private static let aroundRefusal = stopFiller.union([
+        "ne", "n", "l", "le", "la", "les", "un", "une", "surtout", "encore", "tomber", "du", "envoie", "envoies",
+        "envoyer", "paie", "paye", "payer", "supprime", "supprimer", "efface", "effacer", "publie", "publier",
+        "fais", "faire", "it", "that", "this", "a", "on", "yet", "mind", "do", "please", "send", "pay", "delete",
+        "publish", "post", "lo", "los", "las", "eso", "esto", "envies", "enviar", "pagues", "pagar", "borres",
+        "borrar", "publiques", "publicar", "hagas", "por", "favor", "es", "das", "noch", "mal", "bitte", "einen",
+        "senden", "sende", "bezahlen", "loschen", "veroffentlichen", "machen", "mach"])
+
+    /// « Non », « ne l'envoie pas », « don't send it », « warte »: during the countdown, it stops the send at once.
+    static func isRefusal(_ utterance: String) -> Bool {
+        var text = " " + Snapper.normalize(utterance) + " "
+        for yes in notRefusals { text = text.replacingOccurrences(of: " \(yes) ", with: " ") }
+        return text.split(separator: " ").contains { refusals.contains(String($0)) }
+    }
+
+    /// A refusal and nothing else: no request in it. « Non, envoie-le à Paul » is one.
+    static func isBareRefusal(_ utterance: String) -> Bool {
+        isRefusal(utterance) && Snapper.normalize(utterance).split(separator: " ").allSatisfy { refusals.contains(String($0)) || aroundRefusal.contains(String($0)) }
+    }
+
     /// "Non, stop, arrête", "bon stop", "stop stop": a few words that are all a stop or filler, one of them a stop.
     /// Four words at most and never "pas", so "n'arrête pas de défiler" still goes to the brain.
     static func isShortStop(_ text: String) -> Bool {
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, words.count <= 4 else { return false }
-        let stopWords: Set<String> = ["stop", "arrete", "arretes", "arreter", "stoppe", "stopper", "annule", "annuler", "pause"]
-        let filler: Set<String> = ["non", "mais", "bon", "toi", "t", "te", "ca", "tout", "ok", "attends", "attend", "c", "est"]
-        return words.contains(where: stopWords.contains) && words.allSatisfy { stopWords.contains($0) || filler.contains($0) }
+        return words.contains(where: stopWords.contains) && words.allSatisfy { stopWords.contains($0) || stopFiller.contains($0) }
     }
 
     /// The command in an utterance, or nil when the brain is needed.

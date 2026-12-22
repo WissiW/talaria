@@ -161,6 +161,8 @@ enum SelfTest {
         check("Textes de la capsule propres",
               Activity.spaced(after: "Ça va bien, merci !", "Salut") == " Salut" && Activity.spaced(after: "Je", " vois") == " vois"
                   && Activity.clean("— Ah, pas de souci.") == "Ah, pas de souci." && Activity.clean(". J’y vais.") == "J’y vais."
+                  && ["-12 °C", "−3 degrés", "-.5", "-45,20 €", "-€45", ".5"].allSatisfy { Activity.clean($0) == $0 }
+                  && Activity.clean("- 12 pommes") == "12 pommes"
                   && Activity.clean("en bas à gauche.\n\n Je remonte") == "en bas à gauche.\nJe remonte"
                   && Activity.tidy("Super . Fin de session") == "Super. Fin de session"
                   && Activity.tidy("Hein ouais ouais .") == "Hein ouais ouais."
@@ -1291,6 +1293,12 @@ enum SelfTest {
                                  ("Ouvre Notes", false), ("Top merci", true)] {
             check("« \(said) » \(reaction ? "simple réaction" : "pas une réaction")", FastPath.isAcknowledgement(said) == reaction, "")
         }
+        for (said, refused, bare) in [("Non, attends !", true, true), ("Ne l’envoie pas", true, true), ("Don't send it", true, true),
+                                      ("No lo envíes", true, true), ("Nicht senden", true, true), ("Non, envoie-le à Paul", true, false),
+                                      ("Oui, vas-y", false, false), ("Pas de problème", false, false), ("No problem", false, false)] {
+            check("« \(said) » \(refused ? "arrête un envoi" : "ne l'arrête pas")\(bare ? ", sans rien demander d'autre" : "")",
+                  FastPath.isRefusal(said) == refused && FastPath.isBareRefusal(said) == bare, "")
+        }
         let gate = Gate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.open() }
         let t = Date()
@@ -1501,6 +1509,37 @@ enum SelfTest {
         let done9d = Array(session.testActions.dropFirst(before))
         check("« Stop » empêche une ouverture prévue", done9d == ["click «A»"], done9d.joined(separator: ", "))
         pause(4.5)
+
+        // 8e. During the three seconds before a send: a refusal stops it, other words hold it, a yes lets it go.
+        func sends(_ said: String?, after seconds: Double) -> (at: Double?, voice: String?) {
+            let count = session.testActionTimes.count
+            session.testHear("Envoie le mot à Paul")
+            pause(0.9)
+            session.testDelegate("s\(count)")
+            let limit = Date().addingTimeInterval(4)
+            while !session.testCounting(), Date() < limit { usleep(20_000) }
+            let began = Date()
+            var voice: String?
+            if let said {
+                pause(seconds)
+                session.testHear(said)
+                pause(1.0)
+                if FastPath.isRefusal(said) { session.testDelegate("r\(count)"); voice = waitFor("r\(count)", 2) }
+            }
+            pause(max(0, 6.5 - Date().timeIntervalSince(began)))
+            let at = session.testActionTimes.count > count ? session.testActionTimes[count].timeIntervalSince(began) : nil
+            pause(4.5)
+            return (at, voice)
+        }
+        let plain = sends(nil, after: 0).at
+        check("Sans un mot, l'envoi part après le décompte", plain.map { $0 > 2.5 && $0 < 3.8 } == true, "\(plain.map { "\($0) s" } ?? "jamais")")
+        let no = sends("Ne l'envoie pas", after: 1)
+        check("« Ne l'envoie pas » pendant le décompte arrête l'envoi", no.at == nil && no.voice == L("D'accord."),
+              "\(no.at.map { "parti à \($0) s" } ?? "pas parti") ; voix : « \(no.voice ?? "rien") »")
+        let held = sends("c'est pour Marie", after: 2.4).at
+        check("D'autres mots retiennent l'envoi, le temps de les comprendre", held.map { $0 > 3.9 } != false, "\(held.map { "\($0) s" } ?? "jamais")")
+        let yes = sends("Oui, vas-y", after: 1).at
+        check("« Oui, vas-y » le laisse partir", yes.map { $0 < 3.8 } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
 
         // 9. Small talk, then an order: the voice's delegation goes to the order, not to the small talk.
         session.testHear("Bonjour")

@@ -1678,8 +1678,10 @@ enum SelfTest {
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { session.testConnecting() }
+        DispatchQueue.main.sync { session.testOpened(3, touched: 3) }  // the shortcut, then nothing
         session.testVoiceFails("La voix ne passe pas sur ce réseau.")
-        pause(0.3)
+        pause(0.5)
+        let typing = DispatchQueue.main.sync { session.testTyping() }
         func capsuleNow() -> (words: String, mode: Activity.Mode, sphere: Bool, field: Bool) {
             DispatchQueue.main.sync { (Activity.shared.words.text, Activity.shared.mode, Activity.shared.restsAsSphere, session.testFieldOpen()) }
         }
@@ -1687,6 +1689,12 @@ enum SelfTest {
         check("Sans la voix, la séance continue à l'écrit, champ ouvert",
               session.phase == .live && lost.words.contains("réseau") && lost.words.contains("écris-moi") && lost.mode == .muted && lost.field,
               "\(session.phase), \(lost)")
+        if typing || DispatchQueue.main.sync(execute: { session.testTakeKeys() }) {
+            check("Ouverte à l'instant, on écrit sans cliquer dans le champ", typing, "")
+        } else {
+            line("  – On écrit sans cliquer dans le champ : non vérifié, aucune fenêtre ne peut prendre le clavier ici (écran verrouillé)")
+        }
+        DispatchQueue.main.sync { session.testCloseField() }
         before = session.testActions.count
         let spokenBefore = allSaid()
         DispatchQueue.main.sync { session.ask("Cherche les factures de mai") }
@@ -1707,8 +1715,11 @@ enum SelfTest {
               session.phase == .idle && DispatchQueue.main.sync { Activity.shared.failed }, "\(session.phase)")
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { session.testConnecting() }
+        DispatchQueue.main.sync { session.testOpened(20, touched: 2) }  // you went on writing somewhere else
         session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true, provider: "openai")
-        pause(0.3)
+        pause(0.5)
+        check("Tu écris déjà ailleurs : le champ s'ouvre sans prendre le clavier",
+              DispatchQueue.main.sync { session.testFieldOpen() && !session.testTyping() }, "")
         check("Voix sans quota, cerveau ailleurs : on continue à l'écrit", session.phase == .live, "\(session.phase)")
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)

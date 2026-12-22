@@ -174,8 +174,11 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
-    /// The field opens by itself (no voice to talk to); the keys stay with the app in front until it is clicked.
-    func write() { DispatchQueue.main.async { self.layout.typing = true } }
+    /// The field opens by itself (no voice to talk to). The keys stay with the app in front until it is clicked,
+    /// unless you have just opened Talaria: you are waiting for it.
+    func write(takeKeys: Bool) {
+        DispatchQueue.main.async { self.layout.takesKeys = takeKeys; self.layout.typing = true }
+    }
 
     /// A request typed in the capsule's field.
     private func submitted(_ text: String) {
@@ -203,6 +206,8 @@ final class Pill: NSObject, NSWindowDelegate {
         return NSSize(width: panel.frame.minX - origin.x, height: panel.frame.minY - origin.y)
     }
     func testHasKeys() -> Bool { panel?.isKeyWindow ?? false }
+    /// What you type goes into the field.
+    func testTyping() -> Bool { testHasKeys() && panel?.firstResponder is NSText }
     /// Where the mouse is on the screen; the self-test puts its own.
     var mouse: () -> NSPoint = { NSEvent.mouseLocation }
     func testPoint(inGlass inside: Bool) -> NSPoint {
@@ -351,6 +356,8 @@ final class PillLayout: ObservableObject {
     @Published var hover = false
     /// A request is being typed.
     @Published var typing = false { didSet { if oldValue && !typing { typed?() } } }
+    /// The field takes the keyboard when it appears.
+    var takesKeys = false
     /// Told when the field closes: sent, Esc, or its button.
     var typed: (() -> Void)?
 
@@ -450,6 +457,12 @@ struct PillView: View {
                                 .background(.white.opacity(0.1), in: Capsule())
                                 .padding(.horizontal, 3)
                                 .padding(.bottom, 3)
+                                .onAppear {
+                                    guard layout.takesKeys else { return }
+                                    layout.takesKeys = false
+                                    focus()
+                                    DispatchQueue.main.async { fieldFocused = true }
+                                }
                                 .onSubmit(send)
                                 .onExitCommand { layout.typing = false }
                         }

@@ -103,6 +103,12 @@ final class SessionController {
     private var micOn = true
     private var speaking = false
     private var mediaRunning = false
+    private var startedAt = Date.distantPast
+    /// Seconds since the last key or click, wherever it went.
+    private var lastTouch: () -> TimeInterval = {
+        min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown))
+    }
 
     init() {
         wire()
@@ -126,6 +132,10 @@ final class SessionController {
     func testKept(_ answer: [String: Any]) { kept(answer) }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
     func testFieldOpen() -> Bool { pill.testLayout().typing }
+    func testTyping() -> Bool { pill.testTyping() }
+    func testTakeKeys() -> Bool { pill.testTakeKeys() }
+    func testCloseField() { pill.testLayout().typing = false }
+    func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
 
     /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
@@ -163,11 +173,13 @@ final class SessionController {
             self.pill.unhost()
             if let id = self.releaseID { self.releaseID = nil; HermesBridge.rtcClose(id) }
             Activity.main { $0.dropped = false }
+            // Nothing touched since the key or click that opened Talaria (half a second for it): the field takes the keyboard.
+            let waiting = self.phase == .connecting && self.lastTouch() > Date().timeIntervalSince(self.startedAt) - 0.5
             if self.phase == .connecting { self.goLive() }
             self.pill.setMic(on: false)
             self.rest()
             self.pill.appendTalaria(reason + (again ? "" : " " + L("En attendant, écris-moi ta demande.")) + " ")
-            self.pill.write()
+            self.pill.write(takeKeys: waiting)
         }
     }
 
@@ -211,6 +223,7 @@ final class SessionController {
         // (screen sharing refused, for one) and left the journal switched off.
         if resume == nil && !testFeed { quiet = false; Journal.skip = false }
         if resume == nil {
+            startedAt = Date()
             live.forget()
             pill.show()
             overlay.show()

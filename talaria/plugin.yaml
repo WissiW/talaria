@@ -124,12 +124,12 @@ config_schema:
   blocked_apps:
     type: list
     label: "Blocked apps"
-    description: "Apps the agent may never look at or drive (names or bundle IDs). Empty = built-in list."
+    description: "Apps the agent may never look at or drive (names or bundle IDs), added to the built-in list."
     default: []
   blocked_domains:
     type: list
     label: "Blocked websites"
-    description: "Domains the agent may never open or type (subdomains included). Empty = built-in list."
+    description: "Domains the agent may never open or type (subdomains included), added to the built-in list."
     default: []
   extra_blocked_domains:
     type: list
@@ -139,5 +139,5 @@ config_schema:
   confirm_words:
     type: list
     label: "Words that need your OK"
-    description: "A click on a button whose label contains one of these always asks you first. Empty = built-in list."
+    description: "A click on a button whose label contains one of these always asks you first. Added to the built-in list."
     default: []

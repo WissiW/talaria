@@ -129,7 +129,7 @@ def setup_cli(subparser: Any) -> None:
 
 def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     policy = Policy.from_settings(setting)
-    return {"blocked_apps": list(policy.blocked_apps), "blocked_domains": list(policy.blocked_domains),
+    return {"blocked_apps": list(policy.blocked_apps), "bank_apps": list(safety.BANK_APPS), "blocked_domains": list(policy.blocked_domains),
             "confirm_words": list(policy.confirm_words),
             "terminals": safety.TERMINALS, "editors": safety.EDITORS, "risky": list(safety.RISKY)}
 

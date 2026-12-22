@@ -1,4 +1,6 @@
 """The rails: what Talaria refuses, what it asks about, and what it must leave alone."""
+from pathlib import Path
+
 import pytest
 
 from talaria.safety import DEFAULT_BLOCKED_DOMAINS, Policy, contains_payment_secret
@@ -73,6 +75,24 @@ def test_extra_domains_add_to_the_list_and_an_empty_setting_keeps_it():
     policy = Policy.from_settings(lambda key, default: settings.get(key, default))
     assert policy.host_blocked("shop.example.com") == "example.com"
     assert set(DEFAULT_BLOCKED_DOMAINS) < set(policy.blocked_domains)
+
+
+def test_a_list_of_the_user_s_adds_to_ours_never_replaces_it():
+    settings = {"blocked_apps": ["Signal"], "blocked_domains": ["example.com"], "confirm_words": ["lancer la fusée"]}
+    policy = Policy.from_settings(lambda key, default: settings.get(key, default))
+    assert policy.app_blocked("Signal") and policy.app_blocked("Bitwarden")
+    assert policy.host_blocked("example.com") and policy.host_blocked("www.paypal.com")
+    assert policy.confirm_word_in("Lancer la fusée") and policy.confirm_word_in("Supprimer")
+    labels = (Path(__file__).resolve().parent.parent / "talaria/plugin.yaml").read_text(encoding="utf-8")
+    assert "Empty = built-in list" not in labels and labels.count("dded to the built-in list") == 3
+
+
+@pytest.mark.parametrize("host", ["secure.chase.com", "www.bankofamerica.com", "online.citi.com", "bank.barclays.co.uk", "firstdirect.com", "www.discover.com", "sofi.com",
+                                  "www.bbva.es", "ibercaja.es", "sede.agenciatributaria.gob.es", "www.sparkasse.de", "norisbank.de", "www.elster.de",
+                                  "erstebank.at", "george.sparkasse.at", "www.bankaustria.at", "mein.elba.raiffeisen.at", "www.bawag.at", "easybank.at", "oberbank.at",
+                                  "finanzonline.bmf.gv.at", "www.tax.service.gov.uk", "bforbank.com"])
+def test_the_banks_of_the_four_languages_are_off_limits(host):
+    assert POLICY.host_blocked(host)
 
 
 def test_click_by_coordinates_on_a_send_button():

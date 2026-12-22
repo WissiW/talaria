@@ -24,20 +24,62 @@ DEFAULT_BLOCKED_APPS: tuple[str, ...] = (
     "Dashlane", "LastPass", "Proton Pass", "Enpass", "KeePassXC", "org.keepassxc.keepassxc",
 )
 
-# Banks, payment services and tax/social-charges portals (subdomains included).
+# The banks' and payment services' own apps: these very names, « Cap » is not Capital One.
+BANK_APPS: tuple[str, ...] = (
+    "Revolut", "Revolut Business", "PayPal", "N26", "Qonto", "BoursoBank", "Lydia", "Wise", "Monzo", "Starling Bank", "Barclays", "HSBC",
+    "HSBC UK", "NatWest", "Lloyds Bank", "Chase", "Chase Mobile", "Bank of America", "Wells Fargo", "Capital One", "Venmo", "Cash App", "BBVA", "CaixaBank", "CaixaBankNow",
+    "Bankinter", "Sparkasse", "Commerzbank", "Deutsche Bank", "Trade Republic", "Crédit Agricole", "BNP Paribas", "Société Générale",
+)
+
+# Banks, payment services and tax/social-charges portals (subdomains included). Those of other countries are known by
+# their address, and in a page's title by BANK_TITLES: many are named with a word that is also a place, or a hall.
+_BANKS_BY_ADDRESS: tuple[str, ...] = (
+    "bforbank.com", "bred.fr", "axabanque.fr", "ccf.fr", "credit-cooperatif.coop", "hsbc.fr", "nickel.eu", "sumeria.eu", "lydia-app.com",
+    "paypal.me", "revolut.me", "dashboard.stripe.com", "venmo.com", "cash.app", "payoneer.com", "skrill.com", "pay.google.com", "wallet.google.com",
+    "chase.com", "bankofamerica.com", "wellsfargo.com", "citi.com", "citibank.com", "capitalone.com", "usbank.com", "pnc.com", "truist.com",
+    "td.com", "tdbank.com", "schwab.com", "fidelity.com", "americanexpress.com", "discover.com", "sofi.com", "citizensbankonline.com",
+    "navyfederal.org", "usaa.com", "ally.com", "irs.gov", "eftps.gov",
+    "barclays.co.uk", "hsbc.co.uk", "hsbc.com", "lloydsbank.co.uk", "lloydsbank.com", "natwest.com", "rbs.co.uk", "halifax.co.uk",
+    "halifax-online.co.uk", "bankofscotland.co.uk", "nationwide.co.uk", "santander.co.uk", "tsb.co.uk", "firstdirect.com", "monzo.com", "starlingbank.com",
+    "tax.service.gov.uk",
+    "bbva.es", "caixabank.es", "caixabank.com", "santander.es", "bancosantander.es", "bancsabadell.com", "bankinter.com", "ing.es",
+    "kutxabank.es", "unicajabanco.es", "ibercaja.es", "openbank.es", "abanca.com", "imagin.com", "agenciatributaria.gob.es", "agenciatributaria.es",
+    "sparkasse.de", "commerzbank.de", "deutsche-bank.de", "postbank.de", "dkb.de", "ing.de", "ing.com", "comdirect.de", "volksbank.de", "vr.de", "norisbank.de",
+    "hypovereinsbank.de", "targobank.de", "consorsbank.de", "santander.de", "traderepublic.com", "elster.de",
+    "erstebank.at", "sparkasse.at", "bankaustria.at", "raiffeisen.at", "bawag.at", "easybank.at", "oberbank.at", "volksbank.at", "bank99.at", "dad.at",
+    "finanzonline.bmf.gv.at",
+)
 DEFAULT_BLOCKED_DOMAINS: tuple[str, ...] = (
     "caisse-epargne.fr", "credit-agricole.fr", "bnpparibas", "bnpparibas.fr", "societegenerale.fr", "sg.fr",
     "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
     "boursorama.com", "fortuneo.fr", "hellobank.fr", "monabanq.com", "qonto.com", "shine.fr",
     "paypal.com", "revolut.com", "n26.com", "wise.com",
-    "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
+    "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr", *_BANKS_BY_ADDRESS,
 )
 
 # Names of these sites as their pages' titles write them, where the domain does not say it (the Mac app's list).
 BLOCKED_TITLES: tuple[str, ...] = (
     "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
-    "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
+    "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf", "tax account gov.uk",
 )
+# The other banks: a whole part of the title is their name, with nothing but the words of a bank around it ("Barclays
+# Online Banking", never "Barclays Center").
+BANK_TITLES: tuple[str, ...] = (
+    "chase", "bank of america", "wells fargo", "capital one", "citi", "citibank", "u s bank", "pnc", "truist", "td", "charles schwab", "fidelity",
+    "american express", "discover card", "discover bank", "sofi", "ally", "usaa", "navy federal", "barclays", "hsbc", "lloyds", "natwest", "royal bank of scotland",
+    "halifax", "bank of scotland", "nationwide", "santander", "tsb", "first direct", "monzo", "starling",
+    "bbva", "caixabank", "caixabanknow", "banco sabadell", "bankinter", "kutxabank", "unicaja", "ibercaja", "openbank", "abanca", "agencia tributaria",
+    "commerzbank", "deutsche bank", "postbank", "dkb", "ing", "comdirect", "norisbank", "hypovereinsbank", "targobank", "consorsbank", "trade republic", "elster",
+    "erste bank", "bank austria", "bawag", "easybank", "oberbank", "bank99", "finanzonline",
+    "venmo", "cash app", "payoneer", "skrill", "bforbank", "credit cooperatif",
+)
+# Of these, words that are also something else: alone, they are the bank only when the rest of the title speaks of money.
+_ORDINARY = frozenset({"chase", "citi", "td", "fidelity", "sofi", "ally", "halifax", "nationwide", "santander", "starling", "ing", "elster", "pnc", "first direct"})
+_OF_A_BANK = (r"(?:online|internet|mobile|e|banking|bank|banco|login|log|in|sign|on|uk|us|usa|com|personal|business|investments?|building|society|to|go|app|my|mein|meine|konto"
+              r"|the|welcome|your|accounts?|secure|privatkunden|particulares|empresas|credit|union|cards?|consumer|ag|plc|group)")
+_MONEY_RE = re.compile(r"bank|banque|\bbanca\b|money|\bcards?\b|credit|comptes?\b|\baccounts?\b|konto|cuenta|log ?in\b|sign in|anmeld|acceso|\bpay|\bsede\b")
+# German and Austrian banks that carry a town's name, and what else is called after them.
+_WITH_A_TOWN_RE = re.compile(r"\b(?:sparkasse|(?:volks|raiffeisen(?:landes)?)bank|raiffeisen)\b(?!.*\b(?:arena|park|stadion|halle|jobs|karriere|markt|lagerhaus|cup|open)\b)")
 # Sites named with an ordinary word: only a whole part of the title counts, the last one, or the first before "|" or ":"
 # ("Shine • Collective Soul" is a song).
 _COMMON_WORDS = frozenset({"wise", "shine", "sg"})
@@ -458,6 +500,9 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     return intent if intent in ("pay", "delete") else ""
 
 
+_BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
+
+
 @dataclass(frozen=True)
 class Policy:
     blocked_apps: tuple[str, ...] = DEFAULT_BLOCKED_APPS
@@ -470,18 +515,16 @@ class Policy:
 
     @classmethod
     def from_settings(cls, get: Any) -> "Policy":
-        """Build from plugin settings; ``get(key, default)`` is ``ctx.get_config``."""
+        """Build from plugin settings; ``get(key, default)`` is ``ctx.get_config``. The user's lists add to ours."""
         def as_tuple(value: Any) -> tuple[str, ...]:
             if isinstance(value, str):
                 value = [value]
             return tuple(str(v).strip() for v in (value or []) if str(v).strip())
 
-        apps = as_tuple(get("blocked_apps", [])) or DEFAULT_BLOCKED_APPS
-        domains = (as_tuple(get("blocked_domains", [])) or DEFAULT_BLOCKED_DOMAINS) + as_tuple(
-            get("extra_blocked_domains", []))
-        words = as_tuple(get("confirm_words", [])) or DEFAULT_CONFIRM_WORDS
-        return cls(blocked_apps=apps, blocked_domains=tuple(d.lower().lstrip(".") for d in domains),
-                   confirm_words=words)
+        domains = as_tuple(get("blocked_domains", [])) + as_tuple(get("extra_blocked_domains", []))
+        return cls(blocked_apps=DEFAULT_BLOCKED_APPS + as_tuple(get("blocked_apps", [])),
+                   blocked_domains=DEFAULT_BLOCKED_DOMAINS + tuple(d.lower().lstrip(".") for d in domains),
+                   confirm_words=DEFAULT_CONFIRM_WORDS + as_tuple(get("confirm_words", [])))
 
     def for_field(self) -> "Policy":
         """The same rails for a click that only puts the cursor in a field."""
@@ -496,6 +539,8 @@ class Policy:
             return False
         squeeze = lambda text: "".join(ch for ch in text if ch.isalnum())  # noqa: E731
         short = squeeze(folded)
+        if short in _BANK_APPS:
+            return True
         for blocked in self._apps_folded:
             # Exact name or bundle ID, a versioned name ("1Password 8"), the start of a name that an app search
             # would complete ("1Pass", "bitwarde"), or an ID that carries the name ("AgileBits.1Password").
@@ -545,7 +590,17 @@ class Policy:
             return name
         cut = _CUT_RE.search(title or "")
         own = site + (parts[:1] if cut and cut.group().strip() in ("|", ":") else [])
+        for part in map(_plain, own):
+            rest = _plain(" ".join(other for other in parts if _plain(other) != part))
+            for name in BANK_TITLES:
+                if re.fullmatch(rf"(?:{_OF_A_BANK} )*{name}(?: {_OF_A_BANK})*", part) and (
+                        part != name or len(parts) == 1 or _MONEY_RE.search(rest) or name not in _ORDINARY and part == _plain(parts[-1])):
+                    return name
+        if (town := next((found for part in site if (found := _WITH_A_TOWN_RE.search(_plain(part)))), None)) is not None:
+            return town.group()
         for domain in self.blocked_domains:
+            if domain in _BANKS_BY_ADDRESS:
+                continue
             name = domain.rsplit(".", 1)[0]
             if any(_squeeze(part) in (_squeeze(domain), _squeeze(name)) for part in (own if name in _COMMON_WORDS else parts)):
                 return domain

@@ -250,6 +250,13 @@ NEXT = [(1, "Button", "Continuer", BOX), (2, "Text", "hunter2-Correct-Horse", (1
     ("chrome", "Mon espace - Recherche - Crédit Agricole - Google Chrome"),
     ("chrome", "Shine - Google Chrome"), ("chrome", "Accueil | Wise - Google Chrome"),
     ("chrome", "Wise: Send money - Google Chrome"), ("chrome", "SG | Banque et assurances - Google Chrome"),
+    *(("chrome", f"{title} - Google Chrome") for title in (
+        "Credit Card, Mortgage, Banking, Auto | Chase Online & Mobile | Chase.com", "Sign in | Chase", "Bank of America | Online Banking", "Barclays Online Banking",
+        "Account summary - Capital One", "Citi Login", "Ally Bank", "Fidelity Investments", "Nationwide Building Society", "Internet Banking | Nationwide",
+        "Halifax UK | Home", "TSB Bank", "Santander UK", "Banco Santander | Particulares", "Your tax account - GOV.UK", "Área personal | CaixaBank", "Mi cuenta - BBVA",
+        "Internet-Filiale | Sparkasse KölnBonn", "Online-Banking - Volksbank Mittelhessen eG", "Übersicht - Commerzbank", "ING Banking to go", "Mein ELSTER",
+        "Mein Konto - Raiffeisen", "Login | Raiffeisenbank Wien", "Internetbanking | Bank Austria", "Mein Konto - BAWAG", "Login - easybank", "Erste Bank | Login", "FinanzOnline")),
+    ("Revolut", "Revolut"), ("Chase.exe", "Chase"),
 ])
 def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(app, title):
     d, calls, shown, seen = make(app, title, NEXT, snap=lambda: {"image": "AAAA"})
@@ -275,6 +282,13 @@ def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(ap
     ("chrome", "Shine • Collective Soul - Google Chrome"), ("chrome", "Shine | Spotify - Google Chrome"),
     ("chrome", "Qonto | LinkedIn - Google Chrome"), ("chrome", "Qonto - Notion - Google Chrome"),
     ("chrome", "Qonto – Figma - Google Chrome"), ("chrome", "Crédit Agricole - Google Maps - Google Chrome"),
+    *(("chrome", f"{title} - Google Chrome") for title in (
+        "Brooklyn Nets at Barclays Center | Ticketmaster", "Hotels near Barclays Center", "Concerts at Capital One Arena - Songkick", "Bank of America Stadium parking - Yelp",
+        "Eintracht Frankfurt - Deutsche Bank Park", "Wells Fargo Center seating chart | SeatGeek", "Volksbank Arena Hamburg", "Barclays Premier League 2010 - Eurosport",
+        "Sparkasse Jobs – Karriere | StepStone", "Gartenmöbel | Raiffeisen-Markt", "Hurt - Johnny Cash", "Petty cash", "Born and Bred", "Price of Nickel", "Nickel | Price per kilo",
+        "Mon tableau | Banque en ligne", "Comparatif banque en ligne", "Meilleure banque en ligne", "Best online banking", "Chase | PAW Patrol Wiki", "Santander | Weather",
+        "Halifax | City news", "Fidelity | Dictionary", "Discover | Flathub", "Citi Bike NYC", "Deutsche Bank | Handelsblatt")),
+    *((app, app) for app in ("Cap", "Cash", "Trade", "Star", "Bar", "Wells", "Cash Register", "Chase the Ace", "Wiser", "Wise Care 365")),
 ])
 def test_a_mail_a_search_or_a_page_about_a_bank_stays_open_to_talaria(app, title):
     d, calls, shown, seen = make(app, title, NEXT)

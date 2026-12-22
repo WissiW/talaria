@@ -77,7 +77,11 @@ final class SessionController {
     private var turnStops = 0
     private var turnID = ""
     private var turnInterrupted = false
-    private var requestedAt = Date.distantPast         // when the brain was last asked (actions queue only)
+    private var requestedAt = Date.distantPast {       // when the brain was last asked (actions queue only)
+        didSet { seenPID = frontPID() }
+    }
+    private var seenPID: pid_t?                        // the app in front then
+    var frontPID: () -> pid_t? = { Inspector.frontApp()?.processIdentifier }
     private let safety = SafetyGuard()
     // Gemini Live: the numbered controls go with the frames, when nobody is talking and nothing runs.
     private var controlsTold = ""
@@ -1835,6 +1839,12 @@ final class SessionController {
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
                 return
             }
+            // With no target, it goes to the app in front: not to one that came there by itself since the brain was asked.
+            if ["type_text", "press_keys"].contains(name), !self.turnActed, args["element"] == nil, args["label"] == nil, args["x"] == nil,
+               self.frontPID() != self.seenPID {
+                self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": "Nothing typed: another app came to the front. Look at the new screenshot."]])
+                return
+            }
             let result = self.run(name, args, generation: self.turnGeneration)
             if (result["took_over"] as? Bool) == true {
                 self.turnInterrupted = true  // replanned once they let go
@@ -1928,6 +1938,7 @@ final class SessionController {
             }
             if quick && !interrupted && Self.allOK(results) {
                 guard !self.stopRequested, self.isActive(id) else { return }
+                self.seenPID = self.frontPID()  // the one this turn opened, if it did
                 self.brain.send(["type": "results", "id": id, "results": results])
                 return
             }

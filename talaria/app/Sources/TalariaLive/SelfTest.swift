@@ -2000,6 +2000,19 @@ enum SelfTest {
         let fitted = DispatchQueue.main.sync { session.testOverlay().testFrames }
         check("Les dessins suivent la taille de l'écran", fitted.count == 2 && fitted.allSatisfy { $0.size == desk.size }, "\(fitted.map(\.size)), écran \(desk.size)")
 
+        // 36. Typed with no target: never into an app that came forward by itself since the look.
+        for (request, fronts, expected) in [("Écris bonjour", [100, 200], []), ("Écris bonjour encore", [100, 100], ["type_text"]),
+                                            ("Écris bonjour dans Notes", [100, 200], ["open_app Notes", "type_text"]),
+                                            ("Écris bonjour dans Notes en deux temps", [100, 200], ["open_app Notes", "type_text"])] as [(String, [pid_t], [String])] {
+            var looks = 0
+            session.frontPID = { looks += 1; return fronts[min(looks, fronts.count) - 1] }
+            before = session.testActions.count
+            _ = answer(request)
+            let typed = Array(session.testActions.dropFirst(before))
+            check("« \(request) », \(fronts[0] == fronts[1] ? "même app" : "une autre app devant")", typed == expected, "\(typed)")
+        }
+        session.frontPID = { nil }
+
         // 37. Just woken, the network not back yet: the voice is called again, 8 s at most, then the session goes on in writing.
         DispatchQueue.main.sync { session.testConnecting(); session.testOpened(0, touched: 0); session.testNoRoute() }
         let calls = session.testCalls

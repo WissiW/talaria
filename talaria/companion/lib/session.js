@@ -273,15 +273,18 @@ class Session {
     }
   }
 
-  keep (journal) {
-    if (!this.startedAt || !this.items.some(item => item.kind === 'you')) { this.startedAt = null; return }
+  /** Kept on this computer as it goes, in one file: a computer that shuts down loses nothing already done. */
+  save () {
+    if (!this.startedAt || !this.items.some(item => item.kind === 'you')) return ''
     const session = { id: String(this.sessionId), at: this.sessionId, ended_at: this.clock(), voice: this.engine,
       brain: this.about.model || '', items: this.items.map(item => ({ ...item })) }
+    try { this.history.save(session); return session.id } catch (e) { return '' }
+  }
+
+  keep (journal) {
+    const id = this.save()
     this.startedAt = null
-    try {
-      this.history.save(session)
-      if (journal) this.hermes.journal(session.id)
-    } catch (e) {}
+    if (id && journal) this.hermes.journal(id)
   }
 
   toggleMic () {
@@ -421,6 +424,7 @@ class Session {
     this.later(() => {
       if (this.mode === 'speaking' && this.clock() >= this.speakingUntil) {
         this.mode = this.active ? 'acting' : this.rest()
+        this.save()  // with the answer, now that it is said
         this.changed()
       }
     }, 1300)
@@ -587,6 +591,7 @@ class Session {
     if (this.quiet && this.phase === 'live') {
       this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
     }
+    this.save()
     this.changed()
   }
 

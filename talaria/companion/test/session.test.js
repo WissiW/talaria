@@ -25,7 +25,7 @@ function rig (options = {}) {
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }), locked: () => false },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
-    history: { save: s => saved.push(s) },
+    history: { save: s => { const at = saved.findIndex(old => old.id === s.id); saved.splice(at < 0 ? saved.length : at, 1, s) } },  // one file each
     clock: () => now,
     later: (fn, ms) => timers.push([now + ms, fn]),
     folds: options.folds !== false
@@ -310,6 +310,24 @@ test('the session is kept and written in Hermes when it ends', () => {
   r.session.stop()
   assert.equal(r.saved.length, 1)
   assert.deepEqual(r.saved[0].items.map(i => i.kind), ['you', 'talaria'])
+  assert.deepEqual(r.journals, [r.saved[0].id])
+})
+
+test('the conversation is kept as it goes: a computer that shuts down loses nothing already done', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Ouvre Notes')
+  r.session.onDelegation('del-1')
+  r.tick(700)
+  r.session.onBrain({ type: 'done', id: 'del-1', text: 'Notes est ouvert.' })
+  assert.equal(r.session.phase, 'live')
+  assert.equal(r.saved.length, 1)
+  r.session.onVoiceText('Notes est ouvert.')  // the answer comes back as the voice says it
+  r.tick(1400)
+  assert.deepEqual(r.saved.at(-1).items.map(i => i.text), ['Ouvre Notes', 'Notes est ouvert.'])
+  assert.deepEqual(r.journals, [], 'written in Hermes once, at the end')
+  r.session.stop()
+  assert.equal(r.saved.length, 1, 'one and the same conversation')
   assert.deepEqual(r.journals, [r.saved[0].id])
 })
 

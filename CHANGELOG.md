@@ -22,17 +22,23 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **A real yes**
 
-- Windows and Linux: before paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said or
-  typed after the question. No answer in a minute means no. Sending and publishing keep their three seconds, and "yes, go
-  ahead" no longer holds them back.
+- Before paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said or typed after the
+  question. No answer in a minute means no. Sending and publishing keep their three seconds, and "yes, go ahead" no longer
+  holds them back.
+- The question names the right thing, and your yes holds for that thing only: a yes to deleting one photo can no longer
+  delete the next, "delete it" never pays, "pay it" never deletes, and an amount that is not the total is never said.
+- The yes people really say counts ("ben oui", "absolutely", "genau"). One said too early makes the voice ask again. A
+  notification that passes, or scrolling to check, no longer undoes it.
+- A web page's own "delete for good?" dialog asks for your yes too. Everyday clicks (shop pages, signing out, a right
+  click) no longer do.
 - Windows and Linux: a command you dictate runs at once, and one Talaria wrote itself is shown for three seconds. One that
   erases, sends a file out, runs something downloaded, or was only read on the screen waits for your yes.
 - Windows and Linux: before anything goes to your Hermes agent, the capsule shows the whole order. If you never spoke of
   your agent, it waits for your yes.
 - Windows and Linux: when Hermes wants your approval for the mouse and keyboard, the capsule asks you, once a session.
   Talaria no longer answers for you.
-- Windows and Linux: "stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, and
-  Talaria tells you once it has stopped.
+- "Stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, even one that was just
+  starting, and Talaria tells you once it has stopped.
 - Windows and Linux: the Delete key on a file, a mail or a photo waits for your yes, and on a page with a button that pays,
   Talaria no longer presses Return in a field.
 - "Don't save" and "Anyone with the link" wait three seconds.

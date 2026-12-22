@@ -1,5 +1,6 @@
 """How a reply ends (cut at its limit, refused), what a route cannot do, and a tool's name nearly right: nothing half
 written ever runs, and the model or the user is told. The clients answer as Hermes's own do."""
+import itertools
 import json
 from types import SimpleNamespace as NS
 
@@ -87,7 +88,9 @@ def told(mind, turn=1):
     lambda: pieces(call("type_text", LETTER), end="length"),
     lambda: pieces(call("type_text", LETTER), end=None),        # the provider hung up without a word
     lambda: pieces(call("type_text", ""), end="length"),
-], ids=["whole", "claude", "streamed", "hung up", "no argument yet"])
+    lambda: pieces(call("type_text", ""), end=None),            # its name had come, not its text
+    lambda: whole(call("type_text", "{}"), end="MAX_TOKENS"),   # Gemini's own word, that some gateways pass on
+], ids=["whole", "claude", "streamed", "hung up", "no argument yet", "hung up before the text", "capitals"])
 def test_a_call_cut_short_never_runs_and_the_model_is_told(reply):
     mind = session(reply(), whole(content="Je reprends en deux fois."))
     sent = run(mind)
@@ -134,6 +137,109 @@ def test_a_plan_cut_by_a_client_that_closes_its_json_never_starts():
     assert not ran(run(mind)) and "was not run" in told(mind)
 
 
+def test_nothing_of_a_plan_written_after_a_call_that_could_not_be_read_runs():
+    # Its finished steps leave while it is written.
+    mind = session(pieces(call("type_text", LETTER), call("act", PLAN, "c2"), end="tool_calls"), whole(content="Je recommence."))
+    assert not ran(run(mind)) and mind.asked[1]["messages"][-1]["role"] == "tool"
+
+
+def test_what_a_provider_says_was_whole_runs_even_without_the_reason_of_the_end():
+    mind = session(pieces(call("open_app", {"name": "Notes"}), end=None), pieces(content="C'est ouvert.", end=None, usage=COST))
+    sent = run(mind)
+    assert [c["name"] for c in ran(sent)] == ["open_app"] and sent[-1]["text"] == "C'est ouvert." and len(mind.asked) == 2
+
+
+def dropped(made, upto):
+    """The same stream, the line lost once the arguments have come up to these words."""
+    raw = made.function.arguments
+    yield from itertools.islice(pieces(call("act", raw[:raw.index(upto)])), 1 + -(-raw.index(upto) // 7))
+    raise ConnectionError("peer closed connection without sending complete message body")
+
+
+def test_a_line_lost_in_the_middle_of_a_plan_goes_on_from_the_screen():
+    mind = session(dropped(call("act", PLAN), "je t'écris"), whole(call("type_text", {"text": "Cher Camille"}, "c2")), whole(content="C'est écrit."))
+    sent = run(mind, "Ouvre Notes et écris la lettre")
+    assert [c["name"] for c in ran(sent)] == ["open_app", "click", "type_text"] and sent[-1]["text"] == "C'est écrit."
+    answer, = [m for m in mind.asked[1]["messages"] if m.get("role") == "tool"]
+    steps = json.loads(answer["content"])["steps"]
+    assert [s["result"]["ok"] for s in steps] == [True, True, False] and "nothing after" in steps[-1]["result"]["error"]
+
+
+def test_a_line_lost_for_good_in_the_middle_says_so_and_what_had_begun_is_remembered(monkeypatch):
+    monkeypatch.setattr(b.live_rtc, "_online", lambda: True)
+    replies = [lambda: dropped(call("act", PLAN), "je t'écris")]
+
+    def create(**kw):
+        asked.append(kw)
+        if replies:
+            return replies.pop()()
+        raise ConnectionError("no route to host")
+    asked = []
+    mind = Brain(client(create))
+    sent = run(mind)
+    assert sent[-1]["type"] == "error" and sent[-1]["error"] == b.spoken("busy") and [c["name"] for c in ran(sent)] == ["open_app", "click"]
+    assert "déjà" in mind.history[-1]["content"]
+
+
+def test_slips_spread_over_a_long_request_do_not_end_it():
+    slip = lambda: whole(call("act", {"steps": [{"tool": "web_search", "args": {}}], "say": "Fait."}))
+    click = lambda i: whole(call("click", {"label": f"Case {i}"}))
+    mind = session(slip(), click(1), click(2), slip(), click(3), click(4), slip(), click(5), whole(content="Fini."))
+    sent = run(mind, "Remplis le formulaire")
+    assert len(ran(sent)) == 5 and sent[-1]["text"] == "Fini."
+
+
+# What a model writes as text instead of a list or an object
+
+@pytest.mark.parametrize("streamed", (True, False))
+@pytest.mark.parametrize("made", [
+    call("act", {**PLAN, "steps": json.dumps(PLAN["steps"])}),
+    call("act", {**PLAN, "steps": [{**step, "args": json.dumps(step["args"])} for step in PLAN["steps"]]}),
+    call("act", json.dumps(json.dumps(PLAN))),
+], ids=["steps", "args", "all"])
+def test_a_plan_written_as_text_runs(made, streamed):
+    sent = run(session((pieces if streamed else whole)(made), streamed=streamed))
+    assert [(c["name"], {k: v for k, v in c["args"].items() if k != "_baseline"}) for c in ran(sent)] == [(s["tool"], s["args"]) for s in PLAN["steps"]]
+    assert sent[-1]["text"] == "C'est écrit."
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+@pytest.mark.parametrize("made", [
+    call("act", {**PLAN, "steps": PLAN["steps"][0]}), call("act", {**PLAN, "steps": "open Notes, then type"}),
+    call("act", {**PLAN, "steps": [{"tool": "type_text", "args": "Cher Camille"}]}), call("type_text", '"Cher Camille"'), call("type_text", '["Cher Camille"]'),
+], ids=["one step", "words", "args", "a string", "a list"])
+def test_what_is_neither_runs_nothing_and_is_never_said_done(made, streamed):
+    mind = session((pieces if streamed else whole)(made), whole(content="Je recommence."), streamed=streamed)
+    sent = run(mind)
+    assert not ran(sent) and [m["text"] for m in sent if m["type"] == "done"] == ["Je recommence."]
+    assert '\\"ok\\": false' in told(mind)
+
+
+# Calls that a server numbers its own way
+
+def numbered(*parts):
+    """Each part: (index, id, name, arguments)."""
+    for index, i, name, arguments in parts:
+        yield NS(choices=[NS(delta=NS(content=None, tool_calls=[NS(index=index, id=i, function=NS(name=name, arguments=arguments))]), finish_reason=None)], usage=None)
+    yield NS(choices=[NS(delta=NS(content=None, tool_calls=None), finish_reason="tool_calls")], usage=None)
+
+
+@pytest.mark.parametrize("index", (0, None))
+def test_calls_that_share_a_number_are_told_apart_by_their_id(index):
+    mind = session(numbered((index, "a", "open_app", '{"name": "Notes"}'), (index, "b", "click", '{"label": "Un"}'), (index, "c", "click", '{"label": "Deux"}')),
+                   whole(content="Voilà."))
+    assert [(c["call_id"], c["name"], c["args"].get("name") or c["args"]["label"]) for c in ran(run(mind))] == [
+        ("a", "open_app", "Notes"), ("b", "click", "Un"), ("c", "click", "Deux")]
+
+
+@pytest.mark.parametrize("name", (None, "act"))
+def test_a_call_whose_id_changes_at_each_piece_is_one_call(name):
+    raw = json.dumps(PLAN, ensure_ascii=False)
+    mind = session(numbered((0, "i0", "act", ""), *[(0, f"i{i}", name, raw[i:i + 30]) for i in range(0, len(raw), 30)]))
+    sent = run(mind)
+    assert [c["name"] for c in ran(sent)] == ["open_app", "click", "type_text"] and sent[-1]["text"] == "C'est écrit."
+
+
 def test_a_model_always_cut_hands_back_instead_of_going_round():
     mind = session(*[whole(call("type_text", "{}"), end="length") for _ in range(9)])
     sent = run(mind)
@@ -165,8 +271,9 @@ def test_a_refusal_is_said_once_and_never_asked_again(reply, streamed):
     # Hermes's subscription client closes the JSON of the refused call, for it to parse.
     lambda: pieces(call("act", '{"steps": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "type_text", "args": {"text": "la moi'),
                    end="content_filter", last=['"}}]}'], refusal=REFUSED),
+    lambda: pieces(call("open_app", {"name": "Notes"}), call("type_text", {"text": "la moitié"}, "c2"), end="CONTENT_FILTER"),   # whole, then refused
     lambda: pieces(call("open_app", {"name": "Notes"}), call("type_text", '{"text": "la moi', "c2"), end="content_filter", last=['"}'], refusal=REFUSED),
-], ids=["plan", "apart"])
+], ids=["plan", "whole", "apart"])
 def test_a_refusal_in_the_middle_of_a_call_never_runs_that_call(reply):
     mind = session(reply())
     sent = run(mind)
@@ -187,15 +294,15 @@ def test_what_was_refused_does_not_have_the_next_request_refused_too():
     assert "La demande refusée" not in json.dumps(mind.asked[1]["messages"], ensure_ascii=False)
 
 
-@pytest.mark.parametrize("streamed", (True, False))
-def test_a_sentence_cut_at_the_limit_is_asked_again_shorter_never_said(streamed):
+@pytest.mark.parametrize("streamed, end", [(True, "length"), (False, "length"), (True, "MAX_TOKENS"), (False, "MAX_TOKENS"), (True, None)])
+def test_a_sentence_cut_at_the_limit_is_asked_again_shorter_never_said(streamed, end):
     make = pieces if streamed else whole
-    mind = session(make(content="Voici la liste complète des", end="length"), make(content="Tu as trois rendez-vous."), streamed=streamed)
+    mind = session(make(content="Voici la liste complète des", end=end), make(content="Tu as trois rendez-vous."), streamed=streamed)
     sent = run(mind, "Qu'est-ce que j'ai demain ?")
     assert [m["text"] for m in sent if m["type"] == "done"] == ["Tu as trois rendez-vous."]
     assert "cut" in told(mind, 1) or "cut" in json.dumps(mind.asked[1]["messages"][-1])
     assert "Voici la liste" not in json.dumps(sent, ensure_ascii=False)
-    assert [m.get("stop") for m in sent if m["type"] == "timing"] == ["length", None]   # in the trace, only when it was not the ordinary end
+    assert [m.get("stop") for m in sent if m["type"] == "timing"] == [(end or "dropped").lower(), None]   # in the trace, only when it was not the ordinary end
 
 
 def test_the_closing_sentence_of_a_plan_cut_at_the_limit_is_not_said():
@@ -227,6 +334,29 @@ def test_where_a_tool_cannot_be_required_the_second_request_says_what_is_expecte
         assert len(run(mind, "Ouvre une app pour dessiner", f"t{i}")[-1]["choices"]) == 2
     assert [choice for choice, _ in asked] == ["auto", "required", "auto", "auto", "auto"]   # refused once, never tried again
     assert asked[0][1] == asked[1][1] != asked[2][1]                                          # not the same request a third time
+
+
+REFUSALS = {
+    "tool_choice": (lambda kw: kw["tool_choice"] == "required", "tool_choice: Input should be 'auto'"),
+    "effort": (lambda kw: "extra_body" in kw, "reasoning: Extra inputs are not permitted"),
+    "parallel": (lambda kw: "parallel_tool_calls" in kw, "parallel_tool_calls: Extra inputs are not permitted"),
+    "cache": (lambda kw: not isinstance(kw["messages"][0]["content"], str), "cache_control: Extra inputs are not permitted"),
+    "count": (lambda kw: "stream_options" in kw, "stream_options: Extra inputs are not permitted")}
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+@pytest.mark.parametrize("status", (400, 422))
+@pytest.mark.parametrize("what", [*[(name,) for name in REFUSALS], tuple(REFUSALS)], ids=[*REFUSALS, "all"])
+def test_what_a_route_refuses_never_ends_the_request(what, status, streamed):
+    def create(**kw):
+        for name in what:
+            if REFUSALS[name][0](kw):
+                raise type("Refused", (Exception,), {"status_code": status})(REFUSALS[name][1])
+        return whole(content="Laquelle j'ouvre ?")
+    mind = Brain(client(create, "claude-x", effort="low"))
+    if not streamed:
+        mind.stream = None
+    assert [run(mind, i=f"t{i}")[-1].get("text") for i in range(2)] == ["Laquelle j'ouvre ?"] * 2
 
 
 def test_a_route_that_requires_a_tool_gets_no_words_with_it():

@@ -180,7 +180,7 @@ def streams(asked, first):
         if len(asked) == 1:
             return first()
         if kw.get("stream"):
-            return iter([NS(choices=[NS(delta=NS(content="Salut.", tool_calls=None))])])
+            return iter([NS(choices=[NS(delta=NS(content="Salut.", tool_calls=None), finish_reason="stop")])])
         return NS(choices=[NS(message=NS(content="Salut.", tool_calls=None))])
     return create
 

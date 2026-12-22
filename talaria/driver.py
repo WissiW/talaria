@@ -690,12 +690,16 @@ class Driver:
             if copied and _clipboard() == text:   # else the user has copied something meanwhile
                 _copy(copied)
 
-    def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
+    def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
+               called: str = "") -> Optional[dict[str, Any]]:
+        """Refuses, or waits for the countdown. `called`: the control's name in the model's words, for one with no
+        name of its own (a send button drawn as an icon)."""
         verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        if (verdict is not None or intent in INTENTS) and self.approvals != "off" and not self._asked:
+        sends = verdict is not None or intent in INTENTS or self.policy.confirm_word_in(called) is not None
+        if sends and self.approvals != "off" and not self._asked:
             self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
             end = self.clock() + COUNTDOWN
@@ -723,7 +727,8 @@ class Driver:
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
             if (held := _held(args.get("modifiers"))):
                 cu["modifiers"] = held
-            if (refused := self._guard(cu, intent, (control.label if control else str(args.get("label") or "")), cancelled)):
+            called = str(args.get("label") or "")
+            if (refused := self._guard(cu, intent, (control.label if control else "") or called, cancelled, called)):
                 return refused
             self._glide(control, args)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
@@ -743,7 +748,8 @@ class Driver:
                     return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
                 # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
-                if (refused := self._guard(click, "none", control.label if control else str(args.get("label") or ""), cancelled)):
+                called = str(args.get("label") or "")
+                if (refused := self._guard(click, "none", (control.label if control else "") or called, cancelled, called)):
                     return refused
                 self._glide(control, args)
                 if cancelled():

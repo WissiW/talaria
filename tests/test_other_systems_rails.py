@@ -222,3 +222,24 @@ def test_the_countdown_before_enter_shows_what_is_sent():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, ("type_text", {"text": "ok pour demain", "submit": True}))
     assert countdowns(shown)[0]["text"] == "ok pour demain"
+
+
+# ── A button with no name ────────────────────────────────────────────────────
+
+ICONS = [(1, "Pane", "Conversation", (0, 0, 1000, 500)), (2, "Button", "", (900, 450, 40, 40)), (3, "Edit", "", BOX)]
+
+
+@pytest.mark.parametrize("step", [
+    ("click", {"element": 2, "label": "Envoyer"}),
+    ("click", {"label": "Bouton Envoyer", "x": 920, "y": 940}),
+    ("type_text", {"element": 3, "label": "Envoyer", "text": "ok"}),
+])
+def test_a_button_without_a_name_is_what_the_model_calls_it(step):
+    d, calls, shown, _ = make("Notes", "", ICONS)
+    assert run(d, step)[0]["ok"]
+    assert [m["text"] for m in countdowns(shown)] == [step[1]["label"]]
+
+
+def test_an_ordinary_nameless_button_is_clicked_at_once():
+    d, calls, shown, _ = make("Notes", "", ICONS)
+    assert run(d, ("click", {"element": 2, "label": "Emoji"}))[0]["ok"] and not countdowns(shown)

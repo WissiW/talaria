@@ -248,7 +248,7 @@ final class ElementMap {
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier || testRoot != nil,
               // In front or behind, whoever asks: nothing of a protected app is read.
-              !Veil.rules.protects([app.localizedName ?? "", app.bundleIdentifier ?? ""]) else { return [] }
+              !Veil.protects(app) else { return [] }
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.3)
@@ -275,19 +275,16 @@ final class ElementMap {
         let deadline = Date().addingTimeInterval(budget)
         var found: [(Snapper.Values, CGRect, String)] = []
         var texts: [(Snapper.Values, CGRect, String)] = []
-        var queue: [(AXUIElement, Int, CGRect?)] = starts.map { ($0, 0, nil) }
+        var queue: [(AXUIElement, Int, CGRect?, inPage: Bool)] = starts.map { ($0, 0, nil, false) }
         var visited = 0, asking = false
-        var title = "", bar = "", page: Veil.Page?   // of the window, as this list is read: it may have changed since it was last checked
+        var title = "", page = Veil.Page()   // of the window, as this list is read: it may have changed since it was last checked
         while !queue.isEmpty, visited < 2500, Date() < deadline, found.count < limit * 2 {
-            let (node, depth, clip) = queue.removeFirst()
+            let (node, depth, clip, inPage) = queue.removeFirst()
             visited += 1
             let values = Snapper.attributes(of: node)
             if depth == 0, values.role == "AXWindow" { title = values.name }
-            if page == nil, bar.isEmpty { bar = Veil.typed(in: values) }
-            if page == nil, values.role == "AXWebArea" {
-                page = Veil.read(node, until: deadline)
-                if Veil.reason(title: title, browser: Veil.browses(app), page: page!) != nil { return [] }
-            }
+            if !inPage, page.typed.isEmpty { page.typed = Veil.typed(in: values) }
+            if !inPage, values.role == "AXWebArea" { page.meet(node, named: values.name, until: deadline) }
             if whole, values.role == "AXSheet", !asking {   // a dialog over the window: it alone asks
                 asking = true
                 found = []; texts = []; queue = queue.filter { $0.1 == 0 }
@@ -315,10 +312,10 @@ final class ElementMap {
                 descend = (selected as? Bool) == true
             }
             if descend {
-                for child in values.children { queue.append((child, depth + 1, visible)) }
+                for child in values.children { queue.append((child, depth + 1, visible, inPage || values.role == "AXWebArea")) }
             }
         }
-        if Veil.reason(title: title, browser: Veil.browses(app), page: page ?? Veil.Page(typed: bar)) != nil { return [] }
+        if Veil.reason(title: title, browser: Veil.browses(app), page: page) != nil { return [] }
         // Buttons and fields first; texts only where no control already carries that name.
         let names = Set(found.map { Snapper.normalize($0.2) })
         let extra = texts.filter { !names.contains(Snapper.normalize($0.2)) }

@@ -48,6 +48,15 @@ enum Inspector {
     /// The accessibility element under a screen point, looking through Talaria's own overlay.
     static func element(at point: CGPoint) -> AXUIElement? {
         if Veil.owner(at: point) != nil { return nil }
+        guard let found = found(at: point) else { return nil }
+        var pid: pid_t = 0   // a see-through window may have hidden whose it is
+        return AXUIElementGetPid(found, &pid) == .success && NSRunningApplication(processIdentifier: pid).map(Veil.protects) == true ? nil : found
+    }
+
+    private static func found(at point: CGPoint) -> AXUIElement? {
+        if let tree = Snapper.testTree {   // the smallest one there
+            return tree.filter { $0.value.frame?.contains(point) == true }.min { $0.value.frame!.width * $0.value.frame!.height < $1.value.frame!.width * $1.value.frame!.height }?.key
+        }
         var element: AXUIElement?
         // The menu bar is drawn by the system: the window list gives whatever lies behind it, so ask its app.
         if let pid = menuBarPid(at: point) ?? pidUnder(point) {
@@ -374,7 +383,7 @@ final class SafetyGuard {
     /// The front window is a password manager, a bank or a tax portal: hide it from the model.
     func frontIsProtected() -> String? {
         guard let app = Inspector.frontApp() else { return nil }
-        if protects([app.localizedName ?? "", app.bundleIdentifier ?? ""]) {
+        if Veil.protects(app) {
             return app.localizedName ?? app.bundleIdentifier ?? "app"
         }
         let title = Inspector.frontWindowTitle(), page = currentPage(of: app)
@@ -386,8 +395,11 @@ final class SafetyGuard {
         if let url, let domain = blockedDomain(in: url) { return domain }
         let folded = fold(title)
         if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && folded.contains($0) }) { return word }
-        return browser && url == nil ? protectedTitle(title) : nil
+        return browser && !Self.fromWeb(url) ? protectedTitle(title) : nil
     }
+
+    /// Not one of the browser's own (a side panel, an extension), which says nothing of the page beside it.
+    static func fromWeb(_ url: String?) -> Bool { url?.range(of: "^(https?|file):", options: [.regularExpression, .caseInsensitive]) != nil }
 
     private static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
     private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
@@ -426,8 +438,9 @@ final class SafetyGuard {
     }
 
     /// True when one of these names is a password app: exact name or bundle ID, a versioned name ("1Password 8"),
-    /// the start of a name an app search would complete ("1Pass"), or an ID that carries the name.
-    func protects(_ names: [String]) -> Bool {
+    /// the start of a name an app search would complete ("1Pass"), or an ID that carries the name. `running`: the full names of
+    /// an app that is there, so the start of another's says nothing: Dash is not Dashlane.
+    func protects(_ names: [String], running: Bool = false) -> Bool {
         let squeeze = { (text: String) in String(text.filter { $0.isLetter || $0.isNumber }) }
         let blocked = settings.blockedApps.map(fold).filter { !$0.isEmpty }
         for raw in names {
@@ -437,7 +450,7 @@ final class SafetyGuard {
             for item in blocked {
                 if name == item || name.hasPrefix(item + " ") { return true }
                 let whole = squeeze(item)
-                if short.count >= 3 && whole.hasPrefix(short) { return true }
+                if !running && short.count >= 3 && whole.hasPrefix(short) { return true }
                 if whole.count >= 6 && !item.contains(".") && short.contains(whole) { return true }
             }
         }

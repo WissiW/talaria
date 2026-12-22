@@ -82,16 +82,17 @@ final class ScreenStreamer {
     private func leaveOut(_ cover: Veil.Cover, of content: SCShareableContent) {
         let own = ProcessInfo.processInfo.processIdentifier
         leftApps = content.applications.filter {
-            $0.processID == own || cover.apps.contains($0.processID) || Veil.rules.protects([$0.applicationName, $0.bundleIdentifier])
+            $0.processID == own || cover.apps.contains($0.processID) || Veil.rules.protects([$0.applicationName, $0.bundleIdentifier], running: true)
         }
         leftWindows = content.windows.filter { cover.windows.contains($0.windowID) }
         veiled = Veil.Cover(apps: Set(leftApps.map(\.processID)), windows: Set(leftWindows.map(\.windowID)))
     }
 
     /// Whether what is protected on the screen now is what the filter leaves out. If not, the filter is made again. On `queue`.
-    private func covered(fresh: Bool) -> Bool {
+    /// `more`: it may leave out more than that. A picture without a window that has just become ordinary shows nothing it must not.
+    private func covered(fresh: Bool, more: Bool = false) -> Bool {
         let now = Veil.now(fresh: fresh)
-        if now.apps.isSubset(of: veiled.apps), now.windows == veiled.windows { return true }
+        if now.apps.isSubset(of: veiled.apps), more ? now.windows.isSubset(of: veiled.windows) : now.windows == veiled.windows { return true }
         if Self.testShot != nil { veiled = now; filter = SCContentFilter(); return false }
         let done = DispatchSemaphore(value: 0)
         var content: SCShareableContent?
@@ -173,7 +174,8 @@ final class ScreenStreamer {
         var still: CGImage?, taken: SCContentFilter?
         while Date().timeIntervalSince(started) < maxWait {
             taken = queue.sync { _ = self.covered(fresh: false); return self.filter }
-            guard let filter = taken, let image = grab(filter) else { break }
+            // The photo before this one may show what has come up since: it does not stand in for one that failed.
+            guard let filter = taken, let image = grab(filter) else { still = nil; break }
             let thumb = Self.thumbnail(image)
             still = image
             if let first {
@@ -234,7 +236,7 @@ final class ScreenStreamer {
     }
 
     private func shoot(_ filter: SCContentFilter, _ done: @escaping (CGImage?) -> Void) {
-        if let testShot = Self.testShot { done(testShot(veiled)); return }
+        if let testShot = Self.testShot { let left = veiled; DispatchQueue.global().async { done(testShot(left)) }; return }
         SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, _ in done(image) }
     }
 
@@ -289,7 +291,7 @@ final class ScreenStreamer {
         // Only a frame the model will look at moves to the other screen: between two looks, its x,y stay on the one
         // it saw.
         if force { followFrontWindow() }
-        _ = covered(fresh: false)
+        _ = covered(fresh: false, more: tries > 0)   // a page that answers late one time in two would come and go
         guard let filter = self.filter else { busy = false; completion?(); return }
         shoot(filter) { [weak self] image in
             guard let self else { completion?(); return }
@@ -303,8 +305,9 @@ final class ScreenStreamer {
                 let signature = Self.signature(jpeg)
                 let stale = Date().timeIntervalSince(self.lastSent) > 6
                 if force || stale || signature != self.lastSignature {
-                    // Something protected came up while it was taken: that picture goes nowhere, another one is taken.
-                    again = !(self.covered(fresh: true) && self.mayShow?() ?? true)
+                    // Something protected came up while it was taken: that picture goes nowhere, another one is taken. The filter
+                    // may have been made again for it meanwhile, by a look after an action: this one was taken with the old one.
+                    again = !(self.covered(fresh: true, more: true) && filter === self.filter && self.mayShow?() ?? true)
                     guard !again else { return }
                     self.lastSignature = signature
                     self.lastSent = Date()

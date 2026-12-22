@@ -2518,18 +2518,20 @@ final class SessionController {
         }
         if let target { point = target.center }
         if name == "scroll", point == nil { point = scrollPoint() }  // "scroll down", nowhere in particular
-        // Where a protected window is, and the pictures do not show it: neither read nor touched.
-        let end = name == "drag" ? number(args["to_x"]).flatMap { x in number(args["to_y"]).map { screen.point(x: x, y: $0) } } : nil
-        if let owner = [point, end].compactMap({ $0 }).compactMap(Veil.owner(at:)).first {
-            let reason = L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", owner)
-            pill.note(reason, seconds: 5)
-            return ["ok": false, "blocked": true, "error": reason]
-        }
         // Aim at the control the model named, not just near it.
         if name == "click", target == nil, let aim = point, !label.isEmpty, data.snapRadius > 0 {
             snapped = Snapper.snap(aim, label: label, radius: CGFloat(data.snapRadius * screen.pointsPerFramePixel))
             if let snapped { point = snapped.point }
         }
+        // Where a protected window is, and the pictures do not show it: neither read nor touched. Once it is known where the click goes.
+        let end = name == "drag" ? number(args["to_x"]).flatMap { x in number(args["to_y"]).map { screen.point(x: x, y: $0) } } : nil
+        func offLimits() -> [String: Any]? {
+            guard let owner = [point, end].compactMap({ $0 }).compactMap(Veil.owner(at:)).first else { return nil }
+            let reason = L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", owner)
+            pill.note(reason, seconds: 5)
+            return ["ok": false, "blocked": true, "error": reason]
+        }
+        if let no = offLimits() { return no }
         if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
             let there = Inspector.label(at: aim)
             if Snapper.opposed(label, there) {
@@ -2601,6 +2603,7 @@ final class SessionController {
             break
         }
         if let gone = late() { return gone }
+        if sends, let no = offLimits() { return no }   // it may have come up during the question or the countdown
         if sends || Self.leaves(name, args) { leaveField() }
 
         switch name {
@@ -3140,7 +3143,7 @@ final class SessionController {
         // ("Calculatrice" opens Calculette).
         let (found, suggestions) = AppFinder.find(trimmed)
         // The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
-        if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""]) {
+        if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""], running: true) {
             return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas. L'utilisateur le fait lui-même."]
         }
         var opened: String?

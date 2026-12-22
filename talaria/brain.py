@@ -286,6 +286,23 @@ ALIASES: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 
+# What a model writes for the four words of the schema; any other word it declares counts as a send.
+_DECLARED = {"delete": ("delet", "remov", "eras", "trash"), "pay": ("pay", "buy", "purchas", "order", "checkout", "transfer"),
+             "publish": ("publish", "post", "share")}
+
+
+def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
+    """The args with `intent` in a word the app knows, taken from `beside` when the model wrote it next to them: a
+    declared send is never dropped for its spelling."""
+    if "intent" not in args and beside is None:
+        return args
+    said = next((word for word in (str(raw or "").strip().lower() for raw in (args.get("intent"), beside))
+                 if word not in ("", "none")), "none")
+    if said not in live.INTENTS:
+        said = next((known for known, stems in _DECLARED.items() if any(stem in said for stem in stems)), "send")
+    return {**args, "intent": said}
+
+
 def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     """One step of a plan: (tool, args, "") once its name is known (aliases folded), or ("", {}, why) when no tool
     runs it, so the plan stops there instead of saying it did what it skipped."""
@@ -301,7 +318,7 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
                         "A Hermes tool (web_search…) is called on its own, outside act.")
-    return tool, args, ""
+    return tool, _declared(args, step.get("intent")), ""
 
 
 def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]]:
@@ -310,7 +327,7 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`, no
     sentence either: the screen comes back."""
     if wire["name"] != "act":
-        return [wire]
+        return [{**wire, "args": _declared(wire["args"])} if wire["name"] in screen_tools else wire]
     args = wire["args"]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]

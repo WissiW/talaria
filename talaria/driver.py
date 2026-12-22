@@ -36,7 +36,6 @@ COUNTDOWN = 3.0           # seconds before a send, payment, deletion or publicat
 APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
-INTENTS = {"send", "delete", "pay", "publish"}
 # There ctrl+v is not a paste, or asks first; a line break only runs the command, which is what was asked.
 _TERMINAL_RE = re.compile(r"(?i)terminal|konsole|xterm|kitty|alacritty|wezterm|ghostty|tilix|powershell|pwsh|^cmd(\.exe)?$")
 
@@ -698,7 +697,7 @@ class Driver:
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        sends = verdict is not None or intent in INTENTS or self.policy.confirm_word_in(called) is not None
+        sends = verdict is not None or intent != "none" or self.policy.confirm_word_in(called) is not None
         if sends and self.approvals != "off" and not self._asked:
             self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
@@ -717,7 +716,7 @@ class Driver:
                 self._look(with_image=False)
             if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
                 return refused
-        intent = str(args.get("intent") or "none")
+        intent = str(args.get("intent") or "none").strip().lower()   # any word but "none" is a reason to wait
         if name == "click":
             control, point = self._target(args)
             if control is None and point is None:

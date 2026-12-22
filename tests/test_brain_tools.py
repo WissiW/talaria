@@ -537,3 +537,24 @@ def test_a_note_about_the_first_look_reaches_the_model():
     task = {"id": "t", "text": "clique sur Continuer", "note": "Une app ou un site protégé est au premier plan (écran masqué)."}
     Brain(complete).run(task, lambda m: None, lambda i: None)
     assert "écran masqué" in json.dumps(seen[0][-1], ensure_ascii=False)
+
+
+def step_args(step, name="act"):
+    """What an action reaches the app with, once the brain has read the model's call."""
+    from talaria.brain import _expand, _wire
+    args = {"steps": [step], "say": ""} if name == "act" else step
+    return _expand(_wire(call(1, name, args)), {"click", "press_keys"})[0]["args"]
+
+
+def test_a_send_declared_beside_the_args_is_kept():
+    step = {"tool": "click", "intent": "send", "args": {"label": "Valider"}}
+    assert step_args(step) == {"label": "Valider", "intent": "send"}
+    assert step_args({**step, "args": {"label": "Valider", "intent": "none"}})["intent"] == "send"
+
+
+def test_a_send_said_in_another_word_reaches_the_app_as_one_it_knows():
+    for said, known in {"Send": "send", "submit": "send", "forward": "send", "accept": "send", "purchase": "pay",
+                        "Remove": "delete", "post": "publish", "none": "none", "": "none", None: "none", "None": "none"}.items():
+        assert step_args({"tool": "press_keys", "args": {"keys": "return", "intent": said}})["intent"] == known, said
+        assert step_args({"keys": "return", "intent": said}, "press_keys")["intent"] == known, said
+    assert "intent" not in step_args({"tool": "press_keys", "args": {"keys": "return"}})

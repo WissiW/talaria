@@ -157,6 +157,19 @@ test('a countdown shows and counts down; Esc cancels the request', () => {
   assert.equal(r.session.snapshot().countdown, undefined)
 })
 
+test('a countdown that comes after Esc shows nothing and leaves the Esc key to the other apps', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Écris bonjour à Paul et envoie')
+  r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c0', name: 'type_text', args: { text: 'Bonjour' } } })
+  r.session.cancelCurrent()
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Entrée' })
+  assert.equal(r.session.snapshot().countdown, undefined)
+  for (let i = 0; i < 60; i++) r.tick(1000)
+  assert.equal(r.ui.escape, false)
+  assert.equal(r.session.mode, 'listening')
+})
+
 test('the brain asks for a screenshot: the companion answers with it', async () => {
   const r = rig()
   live(r)

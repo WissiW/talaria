@@ -111,6 +111,22 @@ def test_cancelled_during_the_countdown_nothing_is_clicked():
     assert out[0]["result"].get("skipped") and len(hands.calls) == before
 
 
+def test_cancelled_while_it_types_the_send_is_not_even_announced():
+    shown, gone = [], []
+
+    class Typing(Hands):
+        def __call__(self, args):
+            if args["action"] == "type":
+                gone.append(True)   # Esc, in the middle of the words
+            return super().__call__(args)
+
+    hands = Typing()
+    d = driver(hands, show=shown.append)
+    out = d.run([{"call_id": "c", "name": "type_text", "args": {"text": "Bonjour", "submit": True, "intent": "send"}}], lambda: bool(gone))
+    assert out[0]["result"]["cancelled"] and hands.calls[-1]["action"] == "type"
+    assert [m["text"] for m in shown if m["type"] == "countdown"] == ["Bonjour"]
+
+
 def test_the_three_refusals_hold():
     d = driver()
     out = d.run([{"call_id": "a", "name": "open_app", "args": {"name": "1Password"}}], lambda: False)

@@ -626,6 +626,8 @@ class Driver:
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
         if (verdict is not None or intent in INTENTS) and self.approvals != "off":
+            if cancelled():  # stopped just before: nothing to announce
+                raise Stopped()
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
             end = self.clock() + COUNTDOWN
             while self.clock() < end:

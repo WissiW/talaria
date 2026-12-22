@@ -566,6 +566,7 @@ class Session {
         break
       }
       case 'countdown': {
+        if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
         this.countdown = { text: String(message.text || ''), left: total, total }
         this.mode = 'confirm'

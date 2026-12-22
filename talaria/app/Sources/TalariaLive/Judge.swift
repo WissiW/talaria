@@ -126,6 +126,8 @@ enum Judge {
 
     private static func blank(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isWhitespace || (0x1c...0x1f).contains(scalar.value) }
     private static func ends(_ scalar: Unicode.Scalar) -> Bool { scalar == "\n" || scalar == "\r" }
+    /// A text line by line, whichever sign ends them.
+    static func rows(_ text: String) -> [String] { text.unicodeScalars.split(omittingEmptySubsequences: false, whereSeparator: ends).map { String($0) } }
 
     /// On one line, without the signs nobody sees (one of them turns the writing round) nor, by default, the marks that frame a
     /// name. No more than one sign over `limit`.
@@ -281,5 +283,55 @@ enum Judge {
                 ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
         }
         return mark.asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order)
+    }
+}
+
+/// The line under way in each terminal and editor, by the app's names: what was typed or pasted there since its last Return, and
+/// whose words they are.
+struct Lines {
+    private var under: [[String]: [Judge.Piece]] = [:]
+    private var agreed: (app: [String], line: String)?   // shown as it is: its Return shows nothing more
+    private(set) var ran = Set<String>()                 // what Talaria ran in this session
+
+    subscript(app: [String]) -> [Judge.Piece] { under[app] ?? [] }
+
+    static func text(_ pieces: [Judge.Piece]) -> String { pieces.map(\.text).joined() }
+    static func blank(_ pieces: [Judge.Piece]) -> Bool { text(pieces).allSatisfy(\.isWhitespace) }
+
+    /// A new request: by now, an editor's cursor may be anywhere.
+    mutating func begin() { under = under.filter { Judge.place($0.key) == .terminal } }
+
+    func isAgreed(_ app: [String], _ pieces: [Judge.Piece]) -> Bool { agreed.map { $0.app == app && $0.line == Self.text(pieces) } ?? false }
+
+    mutating func put(_ app: [String], _ pieces: [Judge.Piece], agreed line: String? = nil) {
+        under[app] = pieces
+        if let line { agreed = (app, line) }
+    }
+
+    /// The line ran, or was dropped: `rest`, typed after its end, begins the next one.
+    mutating func end(_ app: [String], _ rest: String = "", ran: Bool) {
+        let line = Self.text(self[app]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if ran, !line.isEmpty { self.ran.insert(line) }
+        under[app] = Judge.left(self[app], rest)
+        agreed = nil
+    }
+
+    /// A key that neither ends the line nor pastes: what is shown of the line stays what was pressed.
+    mutating func press(_ keys: String, in app: [String], _ place: Judge.Place) {
+        let combo = SafetyGuard.normalizedCombo(keys), held = Set(combo.split(separator: "+").dropLast().map(String.init)), key = combo.split(separator: "+").last.map(String.init) ?? ""
+        var pieces = self[app]
+        if keys.count == 1 || held.isEmpty && (key.count == 1 || key == "space") {
+            pieces.append(.init(keys.count == 1 ? keys : key == "space" ? " " : key, .model))
+        } else if combo == "delete", Actuator.keyName(String(keys.split(separator: "+").last ?? "")) != "forwarddelete", let last = pieces.last, !last.text.hasSuffix(")\n") {
+            while pieces.last?.text.isEmpty == true { pieces.removeLast() }
+            if !pieces.isEmpty { pieces[pieces.count - 1].text.removeLast() }
+        } else if place == .editor {   // the cursor, or what is in front, is elsewhere
+            if !held.isDisjoint(with: ["ctrl", "alt", "cmd"]) || key.range(of: "^(?:escape|up|down|page\\w*|f\\d+)$", options: .regularExpression) != nil { return end(app, ran: false) }
+        } else if combo == "ctrl+c" || combo == "ctrl+u" && !pieces.contains(where: { $0.text.hasPrefix("\n(") }) {
+            return end(app, ran: false)
+        } else if !(held.contains("cmd") && key.count == 1), !held.contains("shift") || key.count == 1 {   // ⌘C is for the terminal itself
+            pieces.append(.init("\n(\(keys))\n", .model))   // on a line of its own: what follows may be a command
+        }
+        under[app] = pieces
     }
 }

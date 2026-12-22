@@ -142,6 +142,9 @@ final class Settings {
         if lists["risky"] is [String] { rules = Rules(lists) }
     }
 
+    /// Self-test: these settings and no rules, never saved.
+    func testData(_ data: SettingsData) { (self.data, rules) = (data, Rules()) }
+
     func setGuided(_ on: Bool) {
         data.guided = on
         save()

@@ -435,6 +435,14 @@ enum Verdict {
     case ask(String, control: String)  // the question the user says yes to first, and the control's own name beside it
     case hold(String)     // Return could be this button, which pays: not pressed, the brain is told to click the one it means
     case end(String)      // not done, and what is said of it ends the request (validations off: there is no question to ask)
+
+    private var weight: Int {
+        switch self { case .allow: 0; case .confirm: 1; case .ask: 2; case .end: 3; case .hold: 4; case .block: 5 }
+    }
+    var shows: Bool { weight > 0 }
+
+    /// Only one is shown before a step: the strongest, and this one of two alike.
+    func over(_ other: Verdict) -> Verdict { weight >= other.weight ? self : other }
 }
 
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can

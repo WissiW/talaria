@@ -10,6 +10,7 @@ const { Session } = require('./lib/session')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
 const { useLanguage } = require('./lib/words')
+const { described, trace } = require('./lib/trace')
 
 const VERSION = require('./package.json').version
 const FOLDER = supportDir()
@@ -25,15 +26,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (event, argv) => { if (!argv.includes('--background') && session) session.toggle() })
 }
 
-function log (line) {
-  try {
-    fs.mkdirSync(FOLDER, { recursive: true })
-    const d = new Date()
-    const two = n => String(n).padStart(2, '0')
-    const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`
-    fs.appendFileSync(path.join(FOLDER, 'trace.log'), `${stamp} ${line}\n`)
-  } catch (e) {}
-}
+const log = trace(FOLDER)
 
 function config () {
   try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')) } catch (e) { return {} }
@@ -155,7 +148,7 @@ function start () {
     voice, ui, hermes: tools, history, version: VERSION })
   brain = new Brain(brainCommand, {
     onMessage: message => {
-      if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${JSON.stringify((message.call || {}).args || {}).slice(0, 200)}`)
+      if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${described((message.call || {}).args).slice(0, 300)}`)
       if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${String(message.detail).slice(0, 300)}`)
       if (message.type === 'done') log(`FIN ${message.id} : « ${message.text} »`)
       session.onBrain(message)
@@ -175,7 +168,7 @@ function start () {
         if (data.delegation && data.delegation.id) { log(`DÉLÉGATION ${data.delegation.id}`); session.onDelegation(data.delegation.id) }
         break
       case 'gemini.call':
-        log(`GEMINI ${data.name} ${data.id} : ${JSON.stringify(data.args || {}).slice(0, 200)}`)
+        log(`GEMINI ${data.name} ${data.id} : ${described(data.args).slice(0, 300)}`)
         session.onGeminiCall(String(data.id || ''), String(data.name || ''), data.args || {})
         break
       case 'gemini.renew': log('GEMINI nouvelle session (reprise)'); session.onGeminiRenew(String(data.handle || '')); break

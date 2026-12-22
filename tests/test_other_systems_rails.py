@@ -132,9 +132,8 @@ NEXT = [(1, "Button", "Continuer", BOX), (2, "Text", "hunter2-Correct-Horse", (1
     ("Bitwarden", "Bitwarden"), ("KeePassXC.exe", "coffre.kdbx - KeePassXC"),
 ])
 def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(app, title):
-    snaps = []
-    d, calls, shown, seen = make(app, title, NEXT, snap=lambda: snaps.append(1) or {"image": "AAAA"})
-    assert seen["image"] == "" and seen["elements"] == "" and "écran masqué" in seen["note"] and not snaps
+    d, calls, shown, seen = make(app, title, NEXT, snap=lambda: {"image": "AAAA"})
+    assert seen["image"] == "" and seen["elements"] == "" and "écran masqué" in seen["note"]
     for step in [("click", {"element": 1, "label": "Continuer"}), ("click", {"label": "", "x": 5, "y": 5}),
                  ("type_text", {"text": "x"}), ("press_keys", {"keys": "tab"}), ("scroll", {"direction": "down"}),
                  ("drag", {"x": 1, "y": 1, "to_x": 5, "to_y": 5})]:

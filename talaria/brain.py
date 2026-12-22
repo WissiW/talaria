@@ -13,7 +13,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     brain → app   {"type": "stage", "id", "call_id", "part"?, "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "part"?, "name", "ok", "skipped"?, "proved"?}  (Windows and Linux) how it ended
-                  "proved": false when the user stopped it, or gave no yes: its stage is neither done nor failed
+                  "proved": false when the user stopped it or gave no yes, when a read found nothing, when no window came for
+                  an app: its stage is neither done nor failed
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
                   "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
@@ -2614,8 +2615,11 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         about = {"id": task_id, "call_id": call.get("call_id"), **({"part": call["part"]} if call.get("part") else {})}
 
         def told(call: dict[str, Any], out: Optional[dict[str, Any]]) -> None:
-            send({"type": "stage", **about, "state": "start"} if out is None else
-                 {"type": "result", **about, "name": call.get("name"), "ok": bool(out.get("ok", True)), **({"proved": False} if out.get("cancelled") or out.get("ended") else {})})
+            if out is None:
+                send({"type": "stage", **about, "state": "start"})
+                return
+            unproved = out.get("cancelled") or out.get("ended") or out.get("found") is False or out.get("seen") is False
+            send({"type": "result", **about, "name": call.get("name"), "ok": bool(out.get("ok", True)), **({"proved": False} if unproved else {})})
         result = driver.run([call], lambda: failed or task_id in cancelled, told)[0]
         done.append((call, result))
         if (result.get("result") or {}).get("skipped"):  # written in the plan, never run

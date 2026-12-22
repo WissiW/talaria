@@ -98,8 +98,10 @@ def test_on_windows_and_linux_each_stage_is_told_as_it_really_runs():
         def step(name, args, cancelled):
             if name in ("scroll", "drag"):
                 raise Stopped()
+            if name in ("read", "open_app"):
+                return {"ok": True, **({"value": "42 €", "seen": True} if args else {"found": False} if name == "read" else {"seen": False})}
             return {"ok": name != "press_keys", **({"ended": "Je n'ai rien payé."} if args.get("keys") else {})}
-        steps = [{"part": i, "tool": name, "args": {"keys": "return"} if name == "press_keys" and ended else {}} for i, (name, ended) in enumerate(names, 1)]
+        steps = [{"part": i, "tool": name, "args": {"keys": "return"} if name == "press_keys" and ended else {"label": "Total", "name": "Mail"} if ended else {}} for i, (name, ended) in enumerate(names, 1)]
         reply = NS(content="", tool_calls=[NS(id="a", function=NS(name="act", arguments=json.dumps({"plan": plan, "steps": steps, "say": "Voilà."})))])
         d, out, replies = driver(), io.StringIO(), iter([reply, NS(content="Vu.", tool_calls=[])])
         d.step = step
@@ -111,4 +113,7 @@ def test_on_windows_and_linux_each_stage_is_told_as_it_really_runs():
     click, bad, no, stop = ("click", 0), ("press_keys", 0), ("press_keys", 1), ("scroll", 0)
     assert told(click, bad, click) == [(1, "start"), (1, True), (2, "start"), (2, False)]
     assert told(stop, click) == [(1, "start"), (1, None)] and told(no, click) == [(1, "start"), (1, None)]
+    # Nothing to read there, an app whose window never came: neither done nor failed until something proves it.
+    for name in ("read", "open_app"):
+        assert told((name, 0)) == [(1, "start"), (1, None)] and told((name, 1)) == [(1, "start"), (1, True)]
     assert told(click, plan=()) == [(None, "start"), (None, True)]

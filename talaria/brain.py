@@ -772,10 +772,13 @@ class Brain:
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
+            elif _all_ok(results, wire_calls) and (self.more.get(task_id) or self.notes):
+                not_said["why"] = "every action succeeded, but the user has said more meanwhile: read it first"
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
             turn.extend(self._replies(planned, results, finish, not_said))
-            follow = [{"type": "text", "text": "Écran après ces actions."}]
+            follow = [{"type": "text", "text": "Écran après ces actions." if answer.get("image") or answer.get("elements")
+                       else "Pas de nouvelle capture de l'écran après ces actions."}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
             if answer.get("elements"):

@@ -202,3 +202,22 @@ def test_a_provider_that_refuses_to_stream_is_not_asked_to_again():
     brain = b.Brain(client(streams(asked, refused)))
     assert [run(brain, "Salut")[-1]["text"] for _ in range(2)] == ["Salut.", "Salut."]
     assert asked == [True, False, False]
+
+
+def test_a_turn_that_goes_on_after_a_success_is_told_the_truth():
+    """The end of the sentence came while a quick plan ran: all went well, and the app took no screenshot."""
+    asked = []
+
+    def create(**kw):
+        asked.append(kw["messages"])
+        return NS(choices=[NS(message=NS(content=None, tool_calls=[
+            call("act", OPEN) if len(asked) == 1 else call("finish", {"text": "C'est écrit."}, "c2")]))])
+    brain = b.Brain(client(create))
+
+    def receive(task_id):
+        brain.more[task_id] = "et écris bonjour"
+        return {"results": [{"call_id": "c1.0", "result": {"ok": True}}]}
+    brain.run({"id": "t1", "text": "Ouvre Notes"}, lambda m: None, receive)
+    after = json.dumps(asked[1][-2:], ensure_ascii=False)
+    assert "et écris bonjour" in after and "every action succeeded" in after
+    assert "not every action succeeded" not in after and "Écran après ces actions" not in after

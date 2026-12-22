@@ -97,6 +97,8 @@ final class SessionController {
     private var toolsRunning = false
     private var heardAt = Date.distantPast
     private var heardText = ""
+    private var saidToGemini = ""   // heard or typed since its last turn (under talk)
+    private var geminiRequests = 0   // (under talk)
     private var saidText = ""
     /// Self-test: a recorded request instead of the microphone (and no voice out loud).
     var testFeed = false
@@ -455,7 +457,7 @@ final class SessionController {
         }
         live.onUserText = { [weak self] text in
             guard let self else { return }
-            self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.talk.unlock()
+            self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.saidToGemini += text; self.talk.unlock()
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
@@ -471,6 +473,7 @@ final class SessionController {
             self.talk.lock()
             let heard = self.heardText, said = self.saidText
             self.heardText = ""; self.saidText = ""
+            self.saidToGemini = ""; self.geminiRequests += 1
             self.talk.unlock()
             if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit « \(said) »") }
             self.pill.newTurn()
@@ -581,6 +584,7 @@ final class SessionController {
     private func request(_ text: String) {
         if useGPT { typed(text); return }
         if asking { cancelAll() }
+        talk.lock(); saidToGemini += " " + text; talk.unlock()
         live.sendText(text)
     }
 
@@ -1309,6 +1313,7 @@ final class SessionController {
         live.testSent = sent
     }
     func testGeminiHears(_ words: String) { live.onUserText?(words) }
+    func testGeminiTurn() { live.onTurnComplete?() }
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
@@ -2171,11 +2176,12 @@ final class SessionController {
             return
         }
         let startGeneration = currentGeneration
-        talk.lock(); toolsRunning = true; talk.unlock()
+        talk.lock(); toolsRunning = true; let said = saidToGemini, request = "gemini-\(geminiRequests)"; talk.unlock()
         actions.async {
             defer { self.talk.lock(); self.toolsRunning = false; self.talk.unlock() }
             self.turnActed = false
             self.forgetTyped()
+            self.begin(request)
             var failed = false
             var responses: [[String: Any]] = []
             var acted = false
@@ -2183,7 +2189,7 @@ final class SessionController {
             for call in calls {
                 let id = (call["id"] as? String) ?? ""
                 let name = (call["name"] as? String) ?? ""
-                let args = (call["args"] as? [String: Any]) ?? [:]
+                let args = Judge.marked(name, (call["args"] as? [String: Any]) ?? [:], said: said)
                 if self.stopRequested { break }
                 if self.wasCancelled(id) { continue }  // Gemini withdrew it: no answer expected
                 if self.currentGeneration != startGeneration {

@@ -465,7 +465,7 @@ final class SafetyGuard {
         return page.browser && page.url == nil ? protectedTitle(title) : nil
     }
 
-    private static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
+    static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
     private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
 
     /// The parts of a page's title (« Résumé », « PayPal »), folded, without the browser's own name nor the « (3) » of unread messages.

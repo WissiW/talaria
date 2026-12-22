@@ -195,8 +195,58 @@ enum Judge {
 
     /// E-mail addresses and nothing else: what is typed in « À », not in a text.
     private static func onlyAddresses(_ text: String) -> Bool {
-        let rest = text.replacingOccurrences(of: "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+", with: "", options: .regularExpression)
+        let rest = text.replacingOccurrences(of: mail, with: "", options: .regularExpression)
         return rest != text && rest.allSatisfy { $0.isWhitespace || ",;<>".contains($0) }
+    }
+
+    // MARK: With no brain between the voice and the hands
+
+    /// What the Gemini voice asks for, with the mark that safety.py gives elsewhere: what it writes is its own, unless the words heard in
+    /// this request plainly hold it.
+    static func marked(_ name: String, _ args: [String: Any], said: String) -> [String: Any] {
+        var args = args.filter { !$0.key.hasPrefix("_") }   // a mark is never the model's to write
+        let heard = " " + Snapper.normalize(said) + " ", folded = fold(said)
+        func told(_ text: String) -> Bool { let words = Snapper.normalize(text); return !words.isEmpty && heard.contains(" \(words) ") }
+        func asked(_ words: String) -> Bool { folded.range(of: "\\b(?:\(words))\\b", options: .regularExpression) != nil }
+        var mark: [String: Any] = [:]
+        switch name {
+        case "type_text":
+            let text = (args["text"] as? String) ?? ""
+            if told(text), text.trimmingCharacters(in: .whitespacesAndNewlines).allSatisfy({ !"\n;|&<>`$".contains($0) || said.contains($0) }) { mark["from"] = Whose.user.rawValue }
+            let strangers = places(of: mail, in: text).filter { !told($0) }
+            if !strangers.isEmpty { mark["to"] = strangers.joined(separator: ", ") }
+            if text.range(of: "^\\s*(?:https?://\\S+|(?:[\\w-]+\\.)+[a-zA-Z]{2,}(?:[/?#:]\\S*)?)\\s*$", options: .regularExpression) != nil { mark.merge(unnamed(text, heard)) { $1 } }
+        case "open_url": mark = unnamed((args["url"] as? String) ?? "", heard)
+        case "press_keys", "click":
+            let enter = name == "press_keys" && endsLine((args["keys"] as? String) ?? "")
+            if asked(enter ? "entree|enter|return|intro|eingabe\\w*" : "coll(?:e|er|ez)|paste|peg(?:a|ar|alo|ue)|einfugen|fuge?") { mark["asked"] = true }
+        default: break
+        }
+        if !mark.isEmpty { args["_mark"] = mark }
+        return args
+    }
+
+    private static let mail = "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+"
+    private static func places(of pattern: String, in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+    }
+
+    /// "show" and "site", for the address of a site whose name was not said; nothing for a search, whose words go to a search engine.
+    private static func unnamed(_ address: String, _ heard: String) -> [String: Any] {
+        let address = address.trimmingCharacters(in: .whitespacesAndNewlines), whole = address.contains("://") ? address : "https://" + address
+        guard let url = URL(string: whole), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased(), host != "localhost", host != "127.0.0.1" else { return [:] }
+        let rest = whole.range(of: host, options: .caseInsensitive).map { String(whole[$0.upperBound...]) } ?? "", place = host + "/" + rest.drop { $0 == "/" }
+        if place.range(of: "^(?:(?:www\\.)?google\\.(?:com|fr|es|de|at|ch|be|lu|it|pt|nl|ca|ie|co\\.uk|com\\.(?:mx|ar|co))/(?:(?:search|maps)\\b|$)|maps\\.(?:google|apple)\\.com/|(?:www\\.)?bing\\.com/(?:search|maps)\\b|duckduckgo\\.com/(?:\\?|$)"
+                                + "|(?:www\\.)?youtube\\.com/results\\b|(?:[a-z-]+\\.)?wikipedia\\.org/)", options: .regularExpression) != nil { return [:] }
+        let parts = host.split(separator: ".").map(String.init), own = parts.count > 2 && parts[parts.count - 1].count == 2 && ["co", "com", "org", "net", "ac", "gov", "gob", "gouv"].contains(parts[parts.count - 2]) ? 3 : 2
+        let site = parts.suffix(own).joined(separator: "."), name = SafetyGuard.squeeze(parts.suffix(own).first ?? "")
+        // There, anybody has a page or a way to theirs: the name of the site says nothing.
+        let anybody = place.range(of: "^(?:(?:script|sites)\\.google\\.com/|docs\\.google\\.com/forms\\b|(?:www\\.)?google\\.[a-z.]+/(?:url|amp)\\b)", options: .regularExpression) != nil
+        // « Ouvre Le Monde » names lemonde.fr and its www; mail.example.com says one more thing, that is shown.
+        if !anybody, host == site || host == "www." + site, name.count > 3 ? SafetyGuard.squeeze(heard).contains(name) : heard.contains(" \(name) ") { return [:] }
+        func short(_ text: String, _ before: String) -> String { text.count <= 40 ? text : before + text.suffix(39) }
+        return ["show": short(host, "…") + (rest == "/" ? "" : short(rest, "/…")), "site": anybody ? "" : site]
     }
 
     // MARK: What is shown of it

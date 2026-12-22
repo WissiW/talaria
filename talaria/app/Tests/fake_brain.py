@@ -6,11 +6,13 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "raté" in the request: the Hermes agent could not finish what it was handed;
 - "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
+- "total" in the request: an app opened, then, once its window is sent back, two readings with an action between them;
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
 - "juin": Hermes's approvals, off at the start, are said to be back on;
 - anything else: one action, then "Fait".
 """
 import json
+import re
 import sys
 import threading
 import time
@@ -73,6 +75,10 @@ def start(task):
                 send(act(task_id, "B", 3))
                 send({"type": "actions_end", "id": task_id})
         threading.Thread(target=trip, daemon=True).start()
+    elif "total" in text:
+        later(0.4, task_id, {"type": "action", "id": task_id, "call": {
+            "call_id": "c1", "name": "open_app", "args": {"name": "Numbers", "_baseline": True}}})
+        later(0.5, task_id, {"type": "actions_end", "id": task_id})
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():
@@ -96,6 +102,18 @@ def finish(results):
     states = ",".join("ok" if (r.get("result") or {}).get("ok") else "non" for r in results.get("results") or [])
     note = "oui" if results.get("note") else "non"
     text = plans.get(task_id, "")
+    if "total" in text:
+        if results.get("elements") and len(results["results"]) == 1:
+            for call in ({"call_id": "r1", "name": "read", "args": {}}, {"call_id": "c2", "name": "click", "args": {"label": "X"}},
+                         {"call_id": "r2", "name": "read", "args": {}}):
+                send({"type": "action", "id": task_id, "call": call})
+            send({"type": "actions_end", "id": task_id})
+            return
+        text += " | lu=" + ", ".join((r.get("result") or {}).get("value") or "rien" for r in results["results"] if r["call_id"] != "c2")
+    if "qui change" in text:   # the controls of the screen sent back after the action
+        text += " | écran=" + " / ".join(re.findall("«(.*?)»", results.get("elements") or ""))
+    if "main" in text:   # what the app told the brain besides the results
+        text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 

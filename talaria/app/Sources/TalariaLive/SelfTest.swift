@@ -1671,6 +1671,48 @@ enum SelfTest {
         check("Une erreur du cerveau reste jusqu'à la demande suivante",
               problem25.contains("Quota Hermes") && !DispatchQueue.main.sync { Activity.shared.restsAsSphere }, problem25)
 
+        // 29. A click whose page arrives half a second later: the controls sent are those of that page.
+        ElementMap.testWindow = {
+            let since = session.testActions.last == "click «X»" ? session.testActionTimes.last.map { Date().timeIntervalSince($0) } ?? 0 : 0
+            return [ScreenControl(id: 1, role: "AXButton", label: (0.5..<3).contains(since) ? "Page neuve" : "Ancienne page",
+                                  frame: CGRect(x: 0, y: 0, width: 80, height: 20))]
+        }
+        ScreenStreamer.testSettle = 0.7
+        pause(3)
+        session.testHear("Cherche la page qui change")
+        pause(0.9)
+        session.testDelegate("d29")
+        let s29 = waitFor("d29", 4)
+        ElementMap.testWindow = nil
+        ScreenStreamer.testSettle = nil
+        check("Après un clic, la liste des contrôles est celle de l'écran montré", s29?.contains("écran=Page neuve") == true, s29 ?? "rien dit")
+
+        // 30. A hand that brushes the mouse: the app waits for it to stop by itself. Told to the brain, it cost one more
+        // trip to the model, with no screenshot, for a task already done.
+        session.testHandOnMouse()
+        session.testHear("Cherche dans mes mails de main")
+        pause(0.9)
+        session.testDelegate("d30")
+        let s30 = waitFor("d30", 4)
+        check("Une main qui frôle la souris ne coûte pas un aller-retour de plus", s30?.contains("remarques=0") == true, s30 ?? "rien dit")
+
+        // 31. An app opened, then its result read in a later turn: only what is new since the list the brain was sent.
+        ElementMap.testWindow = {
+            let since = session.testActionTimes.last.map { Date().timeIntervalSince($0) } ?? 0
+            let shown = session.testActions.last == "click «X»" ? ["45", "2 150"] : since < 0.2 ? ["Chargement"] : ["45"]
+            return shown.enumerated().map { ScreenControl(id: $0.offset + 1, role: "AXStaticText", label: $0.element,
+                                                          frame: CGRect(x: 0, y: 30 * $0.offset, width: 80, height: 20)) }
+        }
+        ScreenStreamer.testSettle = 0.3
+        pause(3)
+        session.testHear("Cherche le total du tableau")
+        pause(0.9)
+        session.testDelegate("d31")
+        let s31 = waitFor("d31", 5)
+        ElementMap.testWindow = nil
+        ScreenStreamer.testSettle = nil
+        check("Un nombre déjà montré au cerveau n'est jamais lu comme le résultat", s31?.contains("lu=rien, 2 150") == true, s31 ?? "rien dit")
+
         // 24. The stop button during a task: the task stops, the session goes on; with nothing running, it ends.
         before = session.testActions.count
         session.testHear("Cherche le long rapport du stop")

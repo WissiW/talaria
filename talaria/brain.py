@@ -26,7 +26,9 @@ renews that connection when it gets old or is refused.
 
 from __future__ import annotations
 
+import contextvars
 import ipaddress
+import itertools
 import json
 import os
 import queue
@@ -436,6 +438,11 @@ def _read_value(results: dict[str, Any], calls: list[dict[str, Any]]) -> Optiona
     return None
 
 
+def _streamed(call: dict[str, Any]) -> dict[str, Any]:
+    """A step as it leaves while the rest of the reply is not known: a `read` may follow any app opened."""
+    return _with_baseline([_bare(call), {"name": "read"}])[0]
+
+
 def _with_baseline(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A plan that reads a result after opening an app: the app notes what that app shows once open, to tell
     what the plan made appear."""
@@ -530,6 +537,7 @@ def _status(exc: BaseException) -> Any:
     return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
 
 
+_NO_STREAM = (400, 404, 405, 415, 422, 501)   # a request refused as it is, maybe because it was streamed
 _PASSING = ("timeout", "timed out", "temporarily", "overloaded", "upstream", "connection", "admission", "unavailable",
             "bad gateway", "reset by peer", "eof")
 
@@ -882,10 +890,13 @@ class Brain:
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
+            elif _all_ok(results, wire_calls) and (self.more.get(task_id) or self.notes):
+                not_said["why"] = "every action succeeded, but the user has said more meanwhile: read it first"
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
             turn.extend(self._replies(planned, results, finish, not_said))
-            follow = [{"type": "text", "text": "Écran après ces actions."}]
+            follow = [{"type": "text", "text": "Écran après ces actions." if answer.get("image") or answer.get("elements")
+                       else "Pas de nouvelle capture de l'écran après ces actions."}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
             if answer.get("elements"):
@@ -923,6 +934,8 @@ class Brain:
              choice: str = "auto") -> tuple[list[dict[str, Any]], str, bool]:
         """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
         each is complete, so the Mac starts on the first while the model writes the next."""
+        if task_id in self.cancelled:  # stopped while the screen was read: there was no reply to cut yet
+            raise _Withdrawn()
         started = time.monotonic()
         first: list[float] = []
 
@@ -930,8 +943,10 @@ class Brain:
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {})})
+        refused = False
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
+            usage: dict[str, int] = {}
             partial: dict[str, dict[str, Any]] = {}
             said = ""
             try:
@@ -946,6 +961,8 @@ class Brain:
                         raise _Amended()
                     if kind == "text":
                         said += item
+                    elif kind == "usage":
+                        usage = item
                     elif kind == "partial":  # the plan's first steps act while the model writes the rest
                         sent = {c["call_id"] for c in calls}
                         steps = _finished_steps(item.function.arguments)
@@ -960,7 +977,7 @@ class Brain:
                                 continue
                             wire["_origin"] = origin
                             calls.append(wire)
-                            send({"type": "action", "id": task_id, "call": _bare(wire)})
+                            send({"type": "action", "id": task_id, "call": _streamed(wire)})
                     else:
                         early = {c["call_id"]: c for c in calls}
                         for wire in _expand(_wire(item, len(calls)), self.screen_tools):
@@ -969,8 +986,8 @@ class Brain:
                                 continue
                             calls.append(wire)
                             if wire["name"] not in self.local and wire["name"] not in self.inner:
-                                send({"type": "action", "id": task_id, "call": _bare(wire)})
-                timing()
+                                send({"type": "action", "id": task_id, "call": _streamed(wire)})
+                timing(usage)
                 if os.environ.get("TALARIA_DEBUG"):
                     print("REPLY", [c["name"] for c in calls], said[:60], file=sys.stderr, flush=True)
                 return calls, said.strip(), True
@@ -979,11 +996,16 @@ class Brain:
             except Exception as exc:
                 if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
                     raise _Withdrawn() from None
+                if self.more.get(task_id):  # the same, for the end of the sentence
+                    if calls:
+                        return calls, said.strip(), True
+                    raise _Amended() from None
                 if calls or isinstance(exc, Unavailable):
                     raise
-                if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
-                    self.stream = None  # this provider does not stream tool calls: plain requests from now on
+                refused = _status(exc) in _NO_STREAM  # anything else is retried plainly below, and streaming stays
         reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
+        if refused:
+            self.stream = None  # this provider does not stream tool calls: plain requests from now on
         timing(getattr(reply, "_talaria_usage", None))
         calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
                  for c in _expand(_wire(call, i), self.screen_tools)]
@@ -999,8 +1021,8 @@ class Brain:
         return text[:TOOL_RESULT_CHARS]
 
     def abort(self) -> None:
-        """Cut the model's reply under way (the request was cancelled): a reasoning model sends nothing while it
-        thinks, so waiting for its next word could take seconds. Called from the reader thread."""
+        """Cut the model's reply under way (the request was cancelled, or went on): a reasoning model sends nothing
+        while it thinks, so waiting for its next word could take seconds. Called from the reader thread."""
         close = getattr(self.stream, "abort", None)
         if callable(close):
             try:
@@ -1136,35 +1158,70 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         raise RuntimeError("unreachable")
 
     def abort() -> None:
-        chunks = state.get("chunks")
-        if chunks is not None and callable(getattr(chunks, "close", None)):
-            chunks.close()
+        """Called from the reader thread: the request stops waiting for its reply. Closing the reply from here would not
+        do: the thread that reads it would stay in its read, up to the 45 s timeout."""
+        items = state.get("items")
+        if items is not None:
+            items.put(ConnectionError("the reply is no longer wanted"))
 
     def stream(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto"):
         """Yields ("text", words) and ("call", call) as the reply comes; a call is yielded once complete.
         `choice` "required": a tool must be called (`finish` for words)."""
-        made, name = client()
-        choice = choice if state["require"] else "auto"
+        items: "queue.Queue[Any]" = queue.Queue()
+        state["items"] = items
+
+        def read() -> None:
+            """In a thread of its own: a reply nobody waits for any more is left there, and closed at its next chunk."""
+            chunks = None
+            try:
+                made, name = client()
+                wanted = choice if state["require"] else "auto"
+                try:
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                                    max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+                except Exception as exc:
+                    if _status(exc) not in (401, 403):
+                        raise
+                    made, name = client(fresh=True)
+                    chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
+                                    max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+                if getattr(chunks, "choices", None):
+                    found = _whole_reply(chunks)
+                else:
+                    found = _stream_calls(itertools.takewhile(lambda _: state["items"] is items, chunks))
+                for item in found:
+                    items.put(item)
+                items.put(None)
+            except BaseException as exc:  # noqa: BLE001 - raised again below, for the request that asked
+                items.put(exc)
+            finally:
+                if callable(getattr(chunks, "close", None)):
+                    chunks.close()
+        threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True).start()
         try:
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
-                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-        except Exception as exc:
-            status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-            if status not in (401, 403):
-                raise
-            made, name = client(fresh=True)
-            chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
-                            max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-        state["chunks"] = chunks
-        try:
-            yield from _stream_calls(chunks)
+            while (item := items.get()) is not None:
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
         finally:
-            state["chunks"] = None
+            if state["items"] is items:
+                state["items"] = None
 
     stream.abort = abort  # type: ignore[attr-defined]
     complete.warm = warm  # type: ignore[attr-defined]
     complete.stream = stream  # type: ignore[attr-defined]
     return complete
+
+
+def _whole_reply(response: Any):
+    """The same items, from a client that answers all at once even when asked to stream (Hermes's own for ChatGPT,
+    Claude, xAI and Bedrock); then ("usage", tokens)."""
+    message = response.choices[0].message
+    if getattr(message, "content", None):
+        yield ("text", message.content)
+    for call in getattr(message, "tool_calls", None) or []:
+        yield ("call", call)
+    yield ("usage", _usage(getattr(response, "usage", None)))
 
 
 def _stream_calls(chunks: Any):
@@ -1407,6 +1464,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "more":
                 more_id = str(message.get("id") or "")
                 brain.more[more_id] = f"{brain.more.get(more_id, '')} {str(message.get('text') or '')[:500]}".strip()
+                if more_id == current.get("id"):  # the reply to half a sentence is of no use
+                    brain.abort()
             elif kind == "note":
                 brain.notes.append(str(message.get("text") or "")[:500])
             elif kind == "quit":
@@ -1439,16 +1498,34 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         return replies.setdefault(task_id, queue.Queue()).get()
 
     pending: dict[str, list[dict[str, Any]]] = {}
+    ran: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}   # the steps of this turn done so far, with their results
     quick: set[str] = set()   # turns whose closing sentence is ready: no screenshot when all goes well
 
+    def act(task_id: str, call: dict[str, Any]) -> None:
+        """Runs one step, unless the request was stopped or a step before it failed."""
+        done = ran.setdefault(task_id, [])
+        failed = any(not (r.get("result") or {}).get("ok", True) for _, r in done)
+        about = {"id": task_id, "call_id": call.get("call_id")}
+
+        def told(call: dict[str, Any], out: Optional[dict[str, Any]]) -> None:
+            send({"type": "stage", **about, "state": "start"} if out is None else
+                 {"type": "result", **about, "name": call.get("name"), "ok": bool(out.get("ok", True))})
+        result = driver.run([call], lambda: failed or task_id in cancelled, told)[0]
+        done.append((call, result))
+        if (result.get("result") or {}).get("skipped"):  # written in the plan, never run
+            send({"type": "result", **about, "name": call.get("name"), "ok": False, "skipped": True})
+
     def tell(message: dict[str, Any]) -> None:
-        """Drive mode: the app is told each step (to show it); the calls stay here, to be run by the driver."""
+        """Drive mode: the app is told each step (to show it) and the driver runs it here: at once when it comes alone,
+        the model still writing the next ones."""
         kind = message.get("type")
         if kind in ("actions", "actions_end") and message.get("quick"):
             quick.add(str(message.get("id")))
         if kind == "action":
-            pending.setdefault(str(message.get("id")), []).append(message["call"])
-        elif kind == "actions":
+            send(message)
+            act(str(message.get("id")), message["call"])
+            return
+        if kind == "actions":
             pending.setdefault(str(message.get("id")), []).extend(message.get("calls") or [])
             for call in message.get("calls") or []:
                 send({"type": "action", "id": message.get("id"), "call": call})
@@ -1456,26 +1533,18 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         send(message)
 
     def run_here(task_id: str) -> Optional[dict[str, Any]]:
-        calls = pending.pop(task_id, [])
+        for call in pending.pop(task_id, []):
+            act(task_id, call)
+        done = ran.pop(task_id, [])
         if task_id in cancelled:
             return None
-        def told(call: dict[str, Any], out: Optional[dict[str, Any]]) -> None:
-            about = {"id": task_id, "call_id": call.get("call_id")}
-            send({"type": "stage", **about, "state": "start"} if out is None else
-                 {"type": "result", **about, "name": call.get("name"), "ok": bool(out.get("ok", True))})
-
-        results = driver.run(calls, lambda: task_id in cancelled, told)
-        for call, result in zip(calls, results):
-            if (result.get("result") or {}).get("skipped"):  # written in the plan, never run
-                send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-                      "ok": False, "skipped": True})
-        if task_id in cancelled:
-            return None
+        calls, results = [call for call, _ in done], [result for _, result in done]
         if task_id in quick:
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
                 return {"results": results}
-        return {"results": results, **getattr(driver, "look_after", driver.look)()}
+        seen = driver.look_after(lambda: task_id in cancelled)
+        return None if task_id in cancelled else {"results": results, **seen}
 
     while True:
         task = tasks.get()
@@ -1502,6 +1571,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 task = {**task, **driver.look()}
             brain.run(task, tell, run_here)
             pending.pop(task_id, None)
+            ran.pop(task_id, None)
         else:
             brain.run(task, send, receive)
         replies.pop(task_id, None)

@@ -47,6 +47,9 @@ final class InputMonitor {
         monitors.removeAll()
     }
 
+    /// Self-test: as if the user's hand had just moved the mouse.
+    func testMoved() { lastUserInput = Date() }
+
     /// Seconds since the user last touched the mouse or keyboard.
     var idleSeconds: TimeInterval { Date().timeIntervalSince(lastUserInput) }
 

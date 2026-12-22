@@ -43,6 +43,10 @@ _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # th
 _CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
 # A search field's name, once folded: its start only, a channel can be called « recherche ».
 _SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche|search|busca|busqueda|such)")
+# How long what a gesture opens may take to show and hold still, and after how long with nothing moved nothing will: a
+# browser that starts shows nothing at first.
+QUIET = 0.6
+SETTLE = {**dict.fromkeys(("click", "type_text", "press_keys", "scroll", "drag"), (1.5, QUIET)), "open_url": (3.0, 2.0)}
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -492,6 +496,8 @@ class Driver:
         self._pasted = ("", 0.0)     # the text of the last paste, and when
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
+        self._ax_fresh_at = 0.0
+        self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
 
     def call(self, args: dict[str, Any]) -> Any:
         return self.raw_call(args)
@@ -504,16 +510,28 @@ class Driver:
             screen.hidden, screen.controls, screen.image = True, {}, ""
         return screen
 
+    def _capture(self, mode: str) -> tuple[Screen, Any]:
+        """The window the user sees, read now; and the raw answer."""
+        raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
+        screen = self._seen(raw)
+        if not self.target and not screen.hidden and (is_overlay(screen.app) or not screen.controls):
+            # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
+            if (behind := front_window_app(self.call)) and behind != screen.app:
+                raw = self.call({"action": "capture", "mode": mode, "app": behind})
+                screen = self._seen(raw)
+        return screen, raw
+
     def _controls_now(self) -> Optional[str]:
+        self._ax_fresh_target = None
         try:
-            raw = self.call({"action": "capture", "mode": "ax", **({"app": self.target} if self.target else {})})
-            fresh = self._seen(raw)
+            fresh, _ = self._capture("ax")
             # computer_use numbers the controls of its latest capture: an element number sent from an older one
             # would hit another control. The labels are kept in step, and a number is checked against its label.
             if fresh.controls:
                 fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
             if fresh.controls or fresh.hidden:
                 self.screen = fresh
+                self._ax_fresh_target, self._ax_fresh_at = self.target, self.clock()
             return fresh.listing()
         except Exception:
             return None
@@ -547,20 +565,26 @@ class Driver:
         self.seen = [c.label for c in self.screen.controls.values() if c.label]   # a second read: what is new since
         return {"ok": True, "changed": changed[:8], **({"value": value} if value else {"found": False})}
 
-    def _until_settled(self, seconds: float, cancelled: Callable[[], bool]) -> float:
+    def _until_settled(self, seconds: float, cancelled: Callable[[], bool], *, since: Optional[float] = None,
+                       before: str = "", quiet: float = 0.0) -> float:
         """The model's `wait`, over as soon as the window's controls have changed and then held (the page loaded,
-        the panel opened); controls that never change wait the whole time: what is awaited has not come yet."""
-        start = self.clock()
-        first = previous = self._controls_now()
-        changed = False
+        the panel opened); controls that never change wait the whole time: what is awaited has not come yet.
+        After a gesture: from `since`, against the list `before` it; `quiet` seconds without a change are enough, and a
+        change before QUIET may be the window's own (it moved while the model was thinking): the effect may still come."""
+        start = self.clock() if since is None else since
+        previous = self._controls_now()
+        first = before or previous
+        changed = bool(previous) and previous != first
         while self.clock() - start < seconds and not cancelled():
+            if quiet and not changed and self.clock() - start >= quiet:
+                break
             self.sleep(0.25)
             now = self._controls_now()
             if now is None:
                 continue
             changed = changed or now != first
-            if changed and now == previous:
-                break
+            if changed and now and now == previous and self.clock() - start >= min(quiet, QUIET):
+                break   # an empty window is still being drawn
             previous = now
         return self.clock() - start
 
@@ -568,12 +592,19 @@ class Driver:
         """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no
         vision model) and a screenshot of the whole screen from the companion app. Its numbers are what the brain's
         `element` means until the next one."""
+        self._moved = None
         seen = self._look()
         self.shown = self.screen.labels()
         return seen
 
-    def look_after(self) -> dict[str, Any]:
-        """Post-batch observation: reuses a fresh open_app AX scan (taking only a fresh screenshot) when nothing else ran."""
+    def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+        """What the brain is shown after its actions, once what the last gesture opened is there. Controls read a moment
+        ago (that wait, an app that opened) are not read again: only the picture is taken."""
+        if self._moved is not None:
+            at, name, before = self._moved
+            seconds, quiet = SETTLE[name]
+            self._until_settled(seconds, cancelled, since=at, before=before, quiet=quiet)
+            self._moved = None
         seen = self._look(reuse_ax=True)
         self.shown = self.screen.labels()
         return seen
@@ -582,18 +613,23 @@ class Driver:
         mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
         note = ""
         can_reuse = (reuse_ax and self.snap is not None and self._ax_fresh_target is not None
-                     and self._ax_fresh_target == self.target and bool(self.screen.controls))
+                     and self._ax_fresh_target == self.target and bool(self.screen.controls)
+                     and self.clock() - self._ax_fresh_at < 0.5)
         self._ax_fresh_target = None
+        shot: dict[str, Any] = {}
+
+        def picture() -> None:
+            try:
+                shot.update(self.snap() or {})  # type: ignore[misc]
+            except Exception:  # noqa: BLE001 - the controls are enough to go on
+                pass
+        taking = threading.Thread(target=picture, daemon=True) if with_image and self.snap is not None else None
+        if taking is not None:  # while the controls are read: neither waits for the other
+            taking.start()
         if not can_reuse:
             try:
-                raw = self.call({"action": "capture", "mode": mode, **({"app": self.target} if self.target else {})})
-                self.screen = self._seen(raw)
+                self.screen, raw = self._capture(mode)
                 self.typed = []
-                if not self.target and not self.screen.hidden and (is_overlay(self.screen.app) or not self.screen.controls):
-                    # An invisible shell layer in front (Windows' Click to Do): the window the user sees is behind it.
-                    if (behind := front_window_app(self.call)) and behind != self.screen.app:
-                        raw = self.call({"action": "capture", "mode": mode, "app": behind})
-                        self.screen = self._seen(raw)
                 if self.screen.hidden:
                     note = HIDDEN
                 elif not self.screen.controls and not self.screen.image:
@@ -602,12 +638,12 @@ class Driver:
             except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
                 self.screen = Screen()
                 note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
-        if with_image and self.snap is not None and not self.screen.hidden:
-            try:
-                shot = self.snap() or {}
-            except Exception:
-                shot = {}
-            if shot.get("image"):
+        else:
+            self.typed = []
+            self.screen.image = ""   # the picture from before the actions never stands in for a new one
+        if taking is not None:
+            taking.join()
+            if shot.get("image") and not self.screen.hidden:   # taken before it was known what is in front: dropped here
                 self._last_shot = shot
                 self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
                 self.screen.extent = extent_for(self.screen, shot)
@@ -637,11 +673,22 @@ class Driver:
                 out = {"ok": False, "cancelled": True, "error": "The user cancelled this action. Do not retry it unless they ask."}
             except Exception as exc:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            self._note_move(str(c.get("name") or ""), out)
             if not out.get("ok", True):
                 stop = True
             told(c, out)
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
+
+    def _note_move(self, name: str, out: dict[str, Any]) -> None:
+        """A gesture that went through is waited for at the next look; an app opened or a `wait` was already."""
+        if not out.get("ok", True):
+            return
+        if name in SETTLE:
+            # After several gestures, the list may differ by what the first ones did: the last is judged on its own.
+            self._moved = (self.clock(), name, self.screen.listing() if self._moved is None else "")
+        elif name in ("open_app", "wait"):
+            self._moved = None
 
     def _target(self, args: dict[str, Any], *, wait: bool = True) -> tuple[Optional[Control], Optional[list[int]]]:
         """The control the call names (element checked against label), or its point."""
@@ -861,7 +908,7 @@ class Driver:
                         break
                     self.sleep(0.15)
                 if self.snap is not None and self.screen.controls:
-                    self._ax_fresh_target = self.target
+                    self._ax_fresh_target, self._ax_fresh_at = self.target, self.clock()
             return opened
         if name == "open_url":
             url = str(args.get("url") or "")

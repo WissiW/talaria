@@ -366,6 +366,14 @@ def test_two_sends_in_one_plan_wait_twice():
     assert [m["text"] for m in countdowns(shown)] == ["à demain", "bonne soirée"]
 
 
+@pytest.mark.parametrize("approvals", ["manual", "off"])
+def test_a_stop_while_the_message_is_typed_keeps_it_from_leaving(approvals):
+    d, calls, shown, _ = make("WhatsApp", "", FIELD, approvals=approvals)
+    step = {"call_id": "a", "name": "type_text", "args": {"text": "ok pour demain", "submit": True, "intent": "send"}}
+    out = d.run([step], lambda: any(c["action"] == "type" for c in calls))   # Esc in the middle of the words
+    assert out[0]["result"].get("cancelled") and calls[-1]["action"] == "type"
+
+
 @pytest.mark.parametrize("name", ["Envoyer un message dans #general", "Enviar mensaje a #general", "Nachricht an Paul senden"])
 def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name):
     d, calls, shown, _ = make("Discord", "", [(1, "Edit", name, BOX)])

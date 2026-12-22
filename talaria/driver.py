@@ -797,6 +797,8 @@ class Driver:
             elif out is None:
                 out = self.call(cu)
             if submit and _ok(out):
+                if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
+                    raise Stopped()
                 enter = {"action": "key", "keys": "return"}
                 # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
                 searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))

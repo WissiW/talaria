@@ -1989,9 +1989,11 @@ enum SelfTest {
         session.dryRun = true
         Trace.enabled = false
         let lock = NSLock()
-        var spoken: [String] = []
-        session.testSpoken = { text, _ in lock.lock(); spoken.append(text); lock.unlock() }
-        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return spoken }
+        // An object, not two captured variables: the optimizer (Swift 6) frees those when a check fails half way.
+        final class Log { var spoken: [String] = [], sent: [String] = [] }
+        let log = Log()
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return log.spoken }
         func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
         func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
             let limit = Date().addingTimeInterval(seconds)
@@ -2226,12 +2228,11 @@ enum SelfTest {
         check("Arrêtée par Échap, elle est rendue aussitôt", dropped.asking && dropped.done["done"] as? Bool == true && dropped.done["ended"] as? Bool == true, "\(dropped)")
 
         // 11. The Gemini voice: it withdraws its call when the user speaks, and only their words count.
-        var sent: [String] = []
         session.testGemini { message in
             guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
-            lock.lock(); sent.append(String(decoding: data, as: UTF8.self)); lock.unlock()
+            lock.lock(); log.sent.append(String(decoding: data, as: UTF8.self)); lock.unlock()
         }
-        func told(_ part: String) -> Bool { lock.lock(); defer { lock.unlock() }; return sent.contains { $0.contains(part) } }
+        func told(_ part: String) -> Bool { lock.lock(); defer { lock.unlock() }; return log.sent.contains { $0.contains(part) } }
         let call: [String: Any] = ["id": "g1", "name": "click", "args": ["label": "Payer 45 €", "intent": "payer"]]
         count = session.testActions.count
         session.testToolCalls([call])
@@ -2247,7 +2248,7 @@ enum SelfTest {
         pause(1)
         check("Avec Gemini, la question est lue mot pour mot, et le oui la fait une fois, même si l'appel est retiré",
               up && exact && paid && outcome && acted() == ["click «Payer 45 €»"] && told("Do not ask for it again") && !told("\"id\":\"g1\""), "\(up) \(exact) \(outcome) \(acted())")
-        lock.lock(); sent = []; lock.unlock()
+        lock.lock(); log.sent = []; lock.unlock()
         count = session.testActions.count
         session.testToolCalls([["id": "g3", "name": "click", "args": ["label": "Payer 45 €"]]])
         _ = until(3) { session.testAsking != nil }

@@ -45,7 +45,8 @@ struct SettingsData {
         "publier", "publish", "post",
         // The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
         "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
-        "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+        "hacer pedido", "tramitar pedido", "finalizar pedido", "finalizar el pedido", "realizar compra", "realizar la compra",
+        "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
         "papelera", "publicar", "postear",
         "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
         "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
@@ -55,7 +56,7 @@ struct SettingsData {
         // Accepting something that binds. "Accept" alone is every cookie banner: never here.
         "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
         "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
-        "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
+        "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv", "accepte les termes", "accepter les termes",
         "accept terms", "accept the terms", "accept all terms", "agree to terms", "agree to the terms", "accept offer",
         "accept the offer", "accept this offer", "accept invitation", "accept the invitation", "accept this invitation",
         "accept invite", "accept contract", "accept the contract", "accept agreement", "accept the agreement",

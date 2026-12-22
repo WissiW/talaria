@@ -205,13 +205,40 @@ enum SelfTest {
                   && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
                   && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
               "paypal.com, FR76… merci, 4111.1111…")
-        let named = ["PayPal: Résumé", "PayPal : Résumé — Navigation privée", "Virements | Qonto", "LCL - Banque et assurance", "Mon espace - impots.gouv.fr"]
-        let others = ["Votre reçu PayPal - Gmail", "Be wise about money - YouTube", "Impôts - Wikipédia", "Réglages", ""]
+        let named = ["PayPal: Résumé", "PayPal : Résumé — Navigation privée", "Virements | Qonto", "LCL - Banque et assurance", "Mon espace - impots.gouv.fr",
+                     "Connectez-vous à votre compte PayPal", "Connectez-vous à votre compte PayPal — Navigation privée", "Espace client | Fortuneo Banque",
+                     "Revolut Business", "Banque CIC", "Qonto | Transactions", "Search | PayPal - Google Chrome", "Connectez-vous à votre compte PayPal - Personnel - Microsoft\u{200B} Edge",
+                     "Shine", "Accueil | Wise", "Wise: Send money", "SG | Banque et assurances", "(2) PayPal", "Mon espace - impots.gouv.fr - Google Chrome - Camille"]
+        let others = ["Votre reçu PayPal - Gmail", "Be wise about money - YouTube", "Impôts - Wikipédia", "Réglages", "", "Shine - YouTube", "Wise — Wikipédia",
+                      "Shine • Collective Soul", "Shine | Spotify", "Be wise about money", "PayPal — Wikipédia", "paypal - Recherche Google", "Qonto | LinkedIn",
+                      "PayPal annonce ses résultats - Le Journal", "Virement Qonto - Google Docs - Google Chrome", "Votre reçu PayPal - camille@example.com - Gmail"]
         check("Garde-fous : un site protégé se reconnaît au titre de sa page",
               named.allSatisfy { guardian.protectedTitle($0) != nil } && others.allSatisfy { guardian.protectedTitle($0) == nil },
               (named.filter { guardian.protectedTitle($0) == nil } + others.filter { guardian.protectedTitle($0) != nil }).joined(separator: ", "))
         let openers = ["com.apple.Safari", "com.apple.finder"].map { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-        check("Garde-fous : tout navigateur est reconnu comme tel", Inspector.browses(openers[0]) && !Inspector.browses(openers[1]), "Safari, pas le Finder")
+        let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.googlecode.iterm2")  // takes https too, and shows no page
+        check("Garde-fous : tout navigateur est reconnu comme tel", Inspector.browses(openers[0]) && !Inspector.browses(openers[1]) && !Inspector.browses(terminal),
+              "Safari, pas le Finder ni iTerm")
+        let chats: [(String, String?, String?)] = [
+            ("Google Chrome", "https://web.whatsapp.com/", ""), ("Safari", "https://app.slack.com/client/T01/C01", ""), ("Safari", "https://www.messenger.com/t/12", ""),
+            ("Arc", "https://discord.com/channels/1/2", ""), ("Safari", "https://web.telegram.org/k/", ""), ("Safari", "https://teams.microsoft.com/v2/", ""),
+            ("Firefox", nil, "(3) WhatsApp"), ("Firefox", nil, "general (Canal) - Atelier - Slack"), ("Firefox", nil, "Telegram Web — Navigation privée"),
+            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil)]
+        let noChats: [(String, String?, String?)] = [
+            ("Google Chrome", "https://www.google.com/search?q=web.whatsapp.com", "whatsapp - Recherche Google"), ("Firefox", nil, "Agenda"), ("Notes", nil, nil),
+            ("Firefox", nil, "WhatsApp change ses conditions - Le Journal"), ("Safari", "https://example.com/?to=https://web.whatsapp.com/", "Exemple")]
+        let mistaken = chats.filter { !SafetyGuard.chats(app: $0.0, url: $0.1, title: $0.2) } + noChats.filter { SafetyGuard.chats(app: $0.0, url: $0.1, title: $0.2) }
+        check("Garde-fous : une messagerie se reconnaît, dans son app comme dans un navigateur", mistaken.isEmpty, mistaken.map { "\($0.0) \($0.1 ?? $0.2 ?? "")" }.joined(separator: ", "))
+        func waits(_ tool: String, _ args: [String: Any], _ role: String = "", _ name: String = "") -> Bool {
+            if case .confirm = guardian.check(tool: tool, args: args, at: nil, aimed: role.isEmpty ? nil : (role, name)) { return true }; return false
+        }
+        guardian.testChat = true
+        check("Garde-fous : dans une messagerie, Entrée attend ; chercher quelqu'un n'attend pas",
+              waits("press_keys", ["keys": "return"]) && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Message")
+                  && !waits("type_text", ["text": "Paul", "submit": true], "AXTextField", "Rechercher ou démarrer une discussion")
+                  && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Écrire dans #recherche")
+                  && waits("type_text", ["text": "ok", "submit": true, "label": "Rechercher"]), "")
+        guardian.testChat = nil
         let refused = { (field: String, text: String) -> Bool in
             if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
         check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",
@@ -223,14 +250,21 @@ enum SelfTest {
                     "Überweisung ausführen", "Veröffentlichen", "Enviar", "Eliminar", "Borrar", "Vaciar papelera", "Pagar ahora", "Comprar", "Transferir", "Publicar",
                     "Confirmer", "Valider", "Soumettre", "Confirm order", "Submit", "Confirmar", "Bestätigen", "Einreichen",
                     "J'accepte les conditions générales", "Accepter l’invitation", "Accept the terms", "Accept offer", "Aceptar el contrato", "AGB akzeptieren",
-                    "Ich stimme den AGB zu", "Kauf abschließen", "Accept this invitation", "Realizar el pedido"]
+                    "Ich stimme den AGB zu", "Kauf abschließen", "Accept this invitation", "Realizar el pedido",
+                    "J'accepte les termes du contrat", "Accepter les termes", "Finalizar pedido", "Finalizar el pedido", "Realizar compra", "Realizar la compra",
+                    "Posten", "Click to confirm", "Klicken, um zu bestätigen", "Confirmer mes choix et payer", "Confirmar pedido", "Submit answers"]
         let goes = ["Accepter", "Tout accepter", "J'accepte", "Accept all", "Accept cookies", "Aceptar", "Aceptar todo", "Akzeptieren", "Alle akzeptieren",
-                    "Annehmen", "Enviados", "Gesendet", "Zahlen", "Weiter", "OK", "Factures à valider", "Gastos de envío"]
+                    "Annehmen", "Enviados", "Gesendet", "Zahlen", "Weiter", "OK", "Factures à valider", "Gastos de envío",
+                    "Confirm My Choices", "Confirm cookie preferences", "Confirmer mes choix", "Valider ma sélection", "Auswahl bestätigen", "Confirmar mis preferencias",
+                    "RDV à confirmer", "Commandes à confirmer", "Dossiers à soumettre", "Pendiente de confirmar", "Pedidos por confirmar", "Noch zu bestätigen", "Offene Posten"]
         check("Garde-fous : envoyer, payer, supprimer, confirmer se reconnaissent dans les 4 langues",
               asks.allSatisfy { guardian.confirmWord(in: $0) != nil }, asks.filter { guardian.confirmWord(in: $0) == nil }.joined(separator: ", "))
-        let quiet = { (field: String) -> Bool in
-            if case .allow = guardian.check(tool: "type_text", args: ["label": field, "text": "paul"], at: nil) { return true }; return false }
-        check("Garde-fous : écrire dans « Confirm email » n'attend pas", quiet("Confirm email") && quiet("Confirmer le mot de passe") && !quiet("Envoyer"), "")
+        let into = { (tool: String, name: String, role: String) in waits(tool, ["label": name, "text": "paul"], role, name) }
+        check("Garde-fous : le champ « Confirm email » n'attend pas, qu'on y clique ou qu'on y écrive",
+              !["Confirm email", "Confirmer le mot de passe", "E-Mail bestätigen"].contains { into("type_text", $0, "AXTextField") || into("click", $0, "AXTextField") }
+                  && into("type_text", "Envoyer", "AXTextField"), "")
+        check("Garde-fous : un bouton de ce nom attend, même visé par erreur pour écrire",
+              ["Confirmer", "Submit", "Valider"].allSatisfy { into("type_text", $0, "AXButton") && into("click", $0, "AXButton") }, "")
         check("Garde-fous : un bandeau de cookies et un statut n'attendent pas", goes.allSatisfy { guardian.confirmWord(in: $0) == nil },
               goes.filter { guardian.confirmWord(in: $0) != nil }.joined(separator: ", "))
         check("Garde-fous : un clic « dans » Envoyer est confirmé",

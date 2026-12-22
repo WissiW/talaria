@@ -140,6 +140,8 @@ enum Inspector {
         }
     }
 
+    static func role(at point: CGPoint) -> String? { element(at: point).flatMap { string($0, kAXRoleAttribute) } }
+
     static func label(at point: CGPoint) -> String {
         guard let element = element(at: point) else { return "" }
         var parts = texts(of: element)
@@ -310,8 +312,9 @@ enum Inspector {
 
 extension Inspector {
     /// Whether this app opens web pages: macOS lists it among those that take an https address, whatever browser it is.
+    /// iTerm is on that list too, and its tabs' titles are not pages.
     static func browses(_ app: URL?) -> Bool {
-        guard let app, let web = URL(string: "https://example.com") else { return false }
+        guard let app, let web = URL(string: "https://example.com"), Bundle(url: app)?.bundleIdentifier != "com.googlecode.iterm2" else { return false }
         let path = app.resolvingSymlinksInPath().path
         return NSWorkspace.shared.urlsForApplications(toOpen: web).contains { $0.resolvingSymlinksInPath().path == path }
     }
@@ -373,15 +376,39 @@ final class SafetyGuard {
         return page.browser && page.url == nil ? protectedTitle(title) : nil
     }
 
-    /// The protected site that one whole piece of a browser's title names (« PayPal: Résumé », « Virements | Qonto »),
-    /// for a page whose address cannot be read. A title that only speaks of it (« Votre reçu PayPal - Gmail ») is another page.
+    private static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
+    private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+
+    /// The parts of a page's title (« Résumé », « PayPal »), folded, without the browser's own name nor the « (3) » of unread messages.
+    private static func titleParts(_ title: String) -> [String] {
+        let parts = fold(title).replacingOccurrences(of: "\\s+[-–—·•]\\s+|\\s*\\|\\s*|\\s*:\\s+", with: "\n", options: .regularExpression)
+            .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "^\\(\\d+\\)\\s*", with: "", options: .regularExpression) }.filter { !$0.isEmpty }
+        // Firefox writes « — Navigation privée » there; Chrome its name, then the profile's.
+        let browser = "^(google chrome( for testing)?|chromium|(mozilla )?firefox|safari|vivaldi|microsoft\\W+edge|brave|opera|arc"
+            + "|navigation privee|private browsing|navegacion privada|privater modus)$"
+        return Array(parts[..<(parts.indices.dropFirst().last { has(parts[$0], browser) } ?? parts.count)])
+    }
+
+    /// The protected site that a browser's title names, for a page whose address cannot be read: the rule of safety.py. A site signs
+    /// its pages at the end (« Espace client | Fortuneo Banque ») or gives its name a part of its own (« PayPal: Résumé »).
     func protectedTitle(_ title: String) -> String? {
-        let squeeze = { (text: String) in String(fold(text).filter { $0.isLetter || $0.isNumber }) }
-        let pieces = Set(title.replacingOccurrences(of: "\\s+[-–—|·:]\\s+|[|:]\\s+", with: "\n", options: .regularExpression)
-            .components(separatedBy: "\n").map(squeeze))
+        let parts = Self.titleParts(title)
+        // A mail, a search, a document or an article about a bank is not the bank.
+        let elsewhere = "\\b(gmail|outlook|hotmail|yahoo|proton ?mail|webmail|wikipedia|youtube|bing|duckduckgo|ecosia|qwant"
+            + "|google (search|suche|docs|sheets|slides|drive|maps)|(recherche|buscar con) google)\\b"
+        guard !parts.contains(where: { Self.has($0, elsewhere) }) else { return nil }
+        if let domain = blockedDomain(in: parts.joined(separator: " ")) { return domain }
+        let last = title.contains("Edge") ? 2 : 1  // Edge writes the profile's name after the site's
+        let site = parts.suffix(last)
+        let others = "^(search|recherche|buscar|suche|linkedin|facebook|instagram|reddit|notion|figma|trello|slack|github|trustpilot|spotify|deezer|apple music)$"
+        guard !parts.dropFirst().suffix(last).contains(where: { Self.has($0, others) }) else { return nil }
+        // Sites named with an ordinary word (« Shine • Collective Soul » is a song): only a whole part, the last, or the first before | or :.
+        let opens = Self.has(title, "^((?!\\s[-–—·•]\\s)[^|:])*(\\||:\\s)") ? parts.prefix(1) : []
         return settings.blockedDomains.first { domain in
-            let name = domain.split(separator: ".").dropLast().joined()
-            return pieces.contains(squeeze(domain)) || (!name.isEmpty && pieces.contains(squeeze(name)))
+            let name = domain.split(separator: ".").dropLast().joined(separator: "."), common = ["wise", "shine", "sg"].contains(name)
+            let whole = [domain, name].map(Self.squeeze).filter { !$0.isEmpty }
+            return (common ? site + opens : parts[...]).contains { whole.contains(Self.squeeze($0)) }
+                || (!common && !name.isEmpty && site.contains { Self.has($0, "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: name))(?![a-z0-9])") })
         }
     }
 
@@ -434,8 +461,14 @@ final class SafetyGuard {
     /// The last button of a form. In a field's name (« Confirm email ») they send nothing.
     private static let formWords = Set(["confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen"].map(fold))
 
+    /// What only looks like that button: something still to be done (« Factures à valider »), a cookie panel's « Confirm my choices »,
+    /// an accounting entry (« Offene Posten »).
+    private static let harmless = "\\ba (valider|confirmer|soumettre)\\b|\\b(por|pendientes? de) confirmar\\b|(?<!\\bum )\\bzu bestatigen\\b|\\boffene[nr]? posten\\b"
+        + "|\\b(confirm|confirmer|valider|confirmar)( (my|your|mes|ma|vos|les|la|mis|mi|tus|las))?( cookie)? (choices|choix|selection|seleccion|preferences|preferencias|cookies)\\b"
+        + "|\\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\\b"
+
     func confirmWord(in label: String, field: Bool = false) -> String? {
-        let text = fold(label).replacingOccurrences(of: "\\ba valider\\b", with: "", options: .regularExpression)  // still to be done: a status, not a button
+        let text = fold(label).replacingOccurrences(of: Self.harmless, with: "", options: .regularExpression)
         for word in settings.confirmWords.map(fold) where !word.isEmpty && !(field && Self.formWords.contains(word)) {
             let escaped = NSRegularExpression.escapedPattern(for: word)
             if text.range(of: "(?<![a-z0-9])\(escaped)(?![a-z0-9])", options: .regularExpression) != nil { return word }
@@ -512,26 +545,45 @@ final class SafetyGuard {
         return (Set(parts.filter(mods.contains)).sorted() + parts.filter { !mods.contains($0) }).joined(separator: "+")
     }
 
+    /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. Same names as safety.py.
+    static func chats(app: String, url: String?, title: String?) -> Bool {
+        let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"]
+        if names.contains(where: squeeze(app).contains) { return true }
+        if let url {
+            return has(url.lowercased(), "^https?://((www\\.)?(web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
+                       + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft))(?![a-z0-9.-])")
+        }
+        return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
+    }
+    var testChat: Bool?  // self-test: a chat is in front, or not
+
     private var frontIsMessaging: Bool {
-        guard let bundle = Inspector.frontApp()?.bundleIdentifier else { return false }
-        return settings.messagingApps.contains(bundle)
+        if let testChat { return testChat }
+        guard let app = Inspector.frontApp() else { return false }
+        if settings.messagingApps.contains(app.bundleIdentifier ?? "") { return true }
+        let page = currentPage(of: app)
+        return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil)
     }
 
-    func check(tool: String, args: [String: Any], at point: CGPoint?) -> Verdict {
+    /// `aimed`: the control under `point`, when it is known by name.
+    func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil) -> Verdict {
         if let protected = frontIsProtected() {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
         let intent = (args["intent"] as? String) ?? "none"
         let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
+        // Only where a text goes is « Confirm email » a name, not a button.
+        let field = ["click", "type_text"].contains(tool)
+            && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(aimed?.role ?? point.flatMap(Inspector.role(at:)) ?? "")
         switch tool {
         case "click":
             let label = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
             if let declared { return .confirm(L(declared, shortLabel(args))) }
-            if let word = confirmWord(in: label) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
+            if let word = confirmWord(in: label, field: field) { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed.
-            let field = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
+            let label = [(args["label"] as? String) ?? "", point.map(Inspector.label(at:)) ?? ""].joined(separator: " ")
             // What is never typed is refused first, whatever the field is called (« Payment card number »).
             if let secret = SafetyGuard.paymentSecret(in: text) {
                 return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
@@ -539,11 +591,13 @@ final class SafetyGuard {
             if let domain = blockedDomain(in: text) {
                 return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
             }
-            if declared == nil, let word = confirmWord(in: field, field: true) {
+            if declared == nil, let word = confirmWord(in: label, field: field) {
                 return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word)))
             }
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
-            if (args["submit"] as? Bool) == true && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            // Looking for someone in a chat: Return opens the conversation, it sends nothing.
+            let search = field && Self.has(fold(aimed?.name ?? ""), "^((champ|zone|barre|campo|barra|cuadro) de )?(recherche|search|busca|busqueda|such)")
+            if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = normalizedCombo((args["keys"] as? String) ?? "")
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }

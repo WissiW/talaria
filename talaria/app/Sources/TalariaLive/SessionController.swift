@@ -2109,7 +2109,8 @@ final class SessionController {
         if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
         var sends = false
-        switch safety.check(tool: name, args: args, at: point) {
+        let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
+        switch safety.check(tool: name, args: args, at: point, aimed: aimed) {
         case .block(let reason):
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]

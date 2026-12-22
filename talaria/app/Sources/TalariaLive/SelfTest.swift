@@ -339,7 +339,8 @@ enum SelfTest {
             ("compte à rebours long", { $0.action = ""; $0.countdown = ("J'envoie : « \(sentence)\(sentence)»", 2, 3) }),
             ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
             ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
-            ("fin de séance", { $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
+            ("sans voix", { $0.dropChoices(); $0.micOn = false; $0.says(L("La voix ne passe pas sur ce réseau.") + " " + L("En attendant, écris-moi ta demande.")) }),
+            ("fin de séance", { $0.micOn = true; $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
             ("erreur longue", { $0.failed = true; $0.status = "Le micro est indisponible : aucun micro n'a été trouvé sur ce Mac, branche-en un puis relance Talaria." }),
         ]
         // What the voice says is what is written, also while the brain still thinks.
@@ -1631,6 +1632,45 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
+        // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("La voix ne passe pas sur ce réseau.")
+        pause(0.3)
+        func capsuleNow() -> (words: String, mode: Activity.Mode, sphere: Bool, field: Bool) {
+            DispatchQueue.main.sync { (Activity.shared.words.text, Activity.shared.mode, Activity.shared.restsAsSphere, session.testFieldOpen()) }
+        }
+        let lost = capsuleNow()
+        check("Sans la voix, la séance continue à l'écrit, champ ouvert",
+              session.phase == .live && lost.words.contains("réseau") && lost.words.contains("écris-moi") && lost.mode == .muted && lost.field,
+              "\(session.phase), \(lost)")
+        before = session.testActions.count
+        let spokenBefore = allSaid()
+        DispatchQueue.main.sync { session.ask("Cherche les factures de mai") }
+        pause(3)
+        let answered = capsuleNow()
+        check("À l'écrit, la demande est faite et la réponse se lit",
+              session.testActions.count > before && answered.words.contains("Fait") && allSaid() == spokenBefore, "\(answered.words)")
+        session.testVoiceFails("Encore la même panne.")
+        pause(0.2)
+        check("Une panne déjà dite ne revient pas", !capsuleNow().words.contains("même panne"), capsuleNow().words)
+        DispatchQueue.main.sync { session.testVoiceBack() }
+        pause(0.2)
+        check("La voix revenue, le micro écoute de nouveau", capsuleNow().mode == .listening, "\(capsuleNow().mode)")
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true, provider: "nous")
+        pause(0.3)
+        check("Voix et cerveau sur le même quota épuisé : la séance se ferme et le dit",
+              session.phase == .idle && DispatchQueue.main.sync { Activity.shared.failed }, "\(session.phase)")
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        DispatchQueue.main.sync { session.testConnecting() }
+        session.testVoiceFails("Quota Hermes du jour épuisé.", quota: true, provider: "openai")
+        pause(0.3)
+        check("Voix sans quota, cerveau ailleurs : on continue à l'écrit", session.phase == .live, "\(session.phase)")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+        check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

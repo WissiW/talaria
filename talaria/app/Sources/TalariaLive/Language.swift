@@ -109,6 +109,14 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Listening", "Escuchando", "Hört zu"),
     "Micro coupé":
         ("Mic off", "Micrófono apagado", "Mikrofon aus"),
+    "La voix ne passe pas sur ce réseau.":
+        ("The voice cannot get through on this network.", "La voz no pasa por esta red.", "Die Stimme kommt in diesem Netz nicht durch."),
+    "En attendant, écris-moi ta demande.":
+        ("Meanwhile, type your request.", "Mientras tanto, escríbeme lo que necesitas.", "Schreib mir so lange deine Anfrage."),
+    "Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.":
+        ("I cannot use the microphone: allow it in System Settings → Privacy & Security → Microphone.",
+         "No tengo acceso al micrófono: permítelo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.",
+         "Ich habe keinen Zugriff auf das Mikrofon: Erlaube es in Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon."),
     "Bonjour !":
         ("Hello!", "¡Hola!", "Hallo!"),
     "Je m'en occupe…":

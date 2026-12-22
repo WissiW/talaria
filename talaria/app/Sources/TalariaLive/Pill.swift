@@ -174,6 +174,9 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
+    /// The field opens by itself (no voice to talk to); the keys stay with the app in front until it is clicked.
+    func write() { DispatchQueue.main.async { self.layout.typing = true } }
+
     /// A request typed in the capsule's field.
     private func submitted(_ text: String) {
         layout.typing = false  // sent: the field closes, the capsule can fold again

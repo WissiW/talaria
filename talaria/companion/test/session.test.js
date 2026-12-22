@@ -291,7 +291,8 @@ test('a slow Hermes start is waited for; the voice then gets its own 25 s', () =
   r.tick(20000)
   assert.equal(r.session.phase, 'connecting')
   r.tick(6000)
-  assert.equal(r.session.phase, 'idle')
+  assert.equal(r.session.phase, 'live')
+  assert.equal(r.session.snapshot().writing, true)
 })
 
 test('a brief drop of the voice says « Reconnexion… », then shows what was there', () => {
@@ -660,4 +661,67 @@ test('« Reconnexion… » lasts as long as the cut, even when a task ends meanw
   assert.match(r.session.snapshot().status, /…/)
   r.session.onVoiceReconnecting(false)
   assert.equal(r.session.snapshot().reconnecting, false)
+})
+
+test('the voice cannot connect: the session goes on in writing, and the microphone button tries the voice again', () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  r.session.onOffer('sdp')
+  r.tick(10000)
+  assert.equal(r.session.phase, 'live')
+  const shown = r.session.snapshot()
+  assert.equal(shown.mode, 'muted')
+  assert.equal(shown.writing, true)
+  assert.match(shown.items.at(-1).text, new RegExp(L('voiceNoWay').slice(0, 12)))
+  r.spoken.length = 0
+  r.session.ask('Ouvre Notes')
+  const task = r.sent.findLast(m => m.type === 'task')
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Notes est ouvert.' })
+  assert.deepEqual(r.spoken, [], 'nothing to say it with')
+  assert.equal(r.session.snapshot().items.at(-1).text, 'Notes est ouvert.')
+  r.voiceUsed.started = ''
+  r.session.toggleMic()
+  assert.equal(r.voiceUsed.started, 'gpt-live')
+  r.session.onVoiceReady()
+  assert.equal(r.session.snapshot().mode, 'listening')
+  assert.equal(r.session.snapshot().writing, false)
+  assert.equal(r.session.mic, true)
+})
+
+test('no microphone, no route, a call that drops: in writing too, told once', () => {
+  for (const break_ of [r => r.session.onVoiceError('no-route'), r => r.session.onVoiceError('no-mic'),
+    r => { r.session.onVoiceReady(); r.session.onVoiceClosed(L('voiceLost')) }]) {
+    const r = rig()
+    r.session.start()
+    r.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+    break_(r)
+    assert.equal(r.session.phase, 'live')
+    assert.equal(r.session.snapshot().writing, true)
+    const told = r.session.snapshot().items.length
+    r.session.onVoiceClosed(L('voiceLost'))
+    r.tick(30000)
+    assert.equal(r.session.snapshot().items.length, told)
+    r.session.stop()
+    assert.equal(r.session.mic, true)
+  }
+})
+
+test('the voice out of quota: in writing when the model is elsewhere, else the session ends and says so', () => {
+  for (const [provider, phase] of [['openai', 'live'], ['nous', 'idle']]) {
+    const r = rig()
+    r.session.start()
+    r.session.onBrain({ type: 'ready', model: 'm', provider, color: '' })
+    r.session.onBrain({ type: 'rtc', ok: false, quota: true, error: 'Quota Hermes du jour épuisé.' })
+    assert.equal(r.session.phase, phase)
+  }
+})
+
+test('the brain is not there either: the session ends, as before', () => {
+  const r = rig()
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.brainInfo = null  // it stopped meanwhile
+  r.session.onVoiceError('no-route')
+  assert.equal(r.session.phase, 'idle')
 })

@@ -60,6 +60,8 @@ class Session {
     this.question = ''
     this.problem = ''        // the brain could not do the request: kept in view until the next one
     this.reconnecting = false  // the voice dropped and is coming back
+    this.writing = false       // the voice cannot be there: requests are typed, answers read
+    this.voiceTrying = false   // from the call until the voice is there, or given up
     this.shownAt = 0         // when the last words shown changed, or what held the capsule open went away
     this.foldSeen = ''
     this.foldWatch = null
@@ -83,6 +85,7 @@ class Session {
     this.question = ''
     this.problem = ''
     this.reconnecting = false
+    this.writing = false
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
@@ -99,8 +102,8 @@ class Session {
     this.changed()
   }
 
-  /** Whatever happens on the way, a session never hangs in "connecting": the voice gets 25 s from when it starts,
-   * Hermes's brain 90 s before that. A newer watch replaces an older one. */
+  /** Whatever happens on the way, a session never hangs in "connecting": Hermes's brain gets 90 s, then the voice its
+   * own time (giveUpVoice). A newer watch replaces an older one. */
   watchConnecting (ms, message) {
     const mine = this.sessionId
     const watch = this.connectWatch = {}
@@ -112,25 +115,57 @@ class Session {
   startVoice () {
     this.voiceWaiting = false
     if (this.phase === 'idle' || this.quiet) return
-    this.watchConnecting(25000, L('voiceTimeout'))
+    this.voiceTrying = true
+    this.voiceWatch = {}
+    this.giveUpVoice(25000)
     this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
     this.voice.use(this.engine)
     if (this.engine === 'gpt-live') { this.voice.start(this.mic); return }
     this.openGemini('')
   }
 
+  /** Still no voice after that long: in writing. Only this attempt, not a later one. */
+  giveUpVoice (ms) {
+    const mine = this.sessionId
+    const watch = this.voiceWatch
+    this.later(() => {
+      if (this.voiceTrying && this.sessionId === mine && this.voiceWatch === watch) this.voiceFailed(L('voiceNoWay'))
+    }, ms)
+  }
+
+  /** The voice cannot be there (a network that lets no call through, no microphone, its quota used up): the session
+   * goes on in writing when the brain is there, else it ends on that error. */
+  voiceFailed (reason, { quota = false } = {}) {
+    if (this.phase === 'idle' || this.writing && !this.voiceTrying) return
+    const again = this.writing  // the microphone button tried once more
+    this.voiceTrying = false
+    // The voice and the brain on the same Hermes quota: neither answers.
+    if (this.quiet || !this.brainInfo || (quota && this.about.provider === 'nous')) { this.fail(reason); return }
+    this.writing = true
+    this.reconnecting = false
+    this.voice.close()
+    if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
+    if (this.phase === 'connecting') this.goLive()
+    if (!this.active) { this.mode = this.rest(); this.status = '' }
+    this.add('talaria', reason + (again ? '' : ' ' + L('writeMe')))
+    this.changed()
+  }
+
+  /** What the session does when nothing runs. */
+  rest () { return this.quiet || (this.mic && !this.writing) ? 'listening' : 'muted' }
+
   openGemini (handle) {
     Promise.resolve(this.hermes.token(handle)).then(ticket => {
       if (this.phase === 'idle') return
-      if (!ticket || !ticket.ok || !ticket.token) { this.fail('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
+      if (!ticket || !ticket.ok || !ticket.token) { this.voiceFailed('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
       this.voice.gemini(ticket, this.mic)
-    }, error => { if (this.phase !== 'idle') this.fail('Gemini Live : ' + String((error && error.message) || error)) })
+    }, error => this.voiceFailed('Gemini Live : ' + String((error && error.message) || error)))
   }
 
   goLive () {
     if (this.phase === 'idle') return
     this.phase = 'live'
-    this.mode = this.mic || this.quiet ? 'listening' : 'muted'
+    this.mode = this.rest()
     this.status = this.quiet ? '' : L('ready')
     this.changed()
   }
@@ -150,6 +185,8 @@ class Session {
     this.ui.escape(false)
     this.voice.close()
     this.voiceWaiting = false
+    this.voiceTrying = false
+    this.writing = false
     for (const id of Object.keys(this.calls)) delete this.calls[id]
     if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
     this.pendingOffer = null
@@ -197,9 +234,17 @@ class Session {
   }
 
   toggleMic () {
+    if (this.writing) {  // the button brings the voice back
+      if (this.voiceTrying) return
+      this.mic = true
+      this.status = L('connecting')
+      this.startVoice()
+      this.changed()
+      return
+    }
     this.mic = !this.mic
     this.voice.mute(!this.mic)
-    if (this.phase === 'live' && (this.mode === 'listening' || this.mode === 'muted')) this.mode = this.mic ? 'listening' : 'muted'
+    if (this.phase === 'live' && (this.mode === 'listening' || this.mode === 'muted')) this.mode = this.rest()
     this.changed()
   }
 
@@ -226,11 +271,24 @@ class Session {
 
   onOffer (sdp) {
     if (this.phase === 'idle') return
-    if (this.brainInfo) this.brain.send({ type: 'rtc', sdp })
+    if (this.brainInfo) this.offer(sdp)
     else this.pendingOffer = sdp
   }
 
+  /** The call goes out: a voice that can come is there within 2 or 3 s. */
+  offer (sdp) {
+    this.brain.send({ type: 'rtc', sdp })
+    this.giveUpVoice(10000)
+  }
+
   onVoiceReady () {
+    this.voiceTrying = false
+    if (this.writing) {  // back, with the microphone button
+      this.writing = false
+      if (!this.active) { this.mode = this.rest(); this.status = L('ready') }
+      this.changed()
+      return
+    }
     if (this.phase !== 'connecting') return
     this.goLive()
     this.voice.speak(L('hello'), null)
@@ -243,11 +301,12 @@ class Session {
     this.changed()
   }
 
-  onVoiceClosed (message) { if (this.phase !== 'idle') this.fail(message || L('voiceClosed')) }
+  onVoiceClosed (message) { this.voiceFailed(this.voiceTrying ? L('voiceNoWay') : message || L('voiceClosed')) }
 
   onVoiceError (message) {
-    const text = message === 'no-route' ? L('noRoute') : message  // the voice's page knows no language
-    if (this.phase === 'connecting') this.fail((this.engine === 'gemini' ? 'Gemini Live: ' : 'GPT-Live: ') + text)
+    if (!this.voiceTrying) return
+    const known = { 'no-route': L('noRoute'), 'no-mic': L('noMic') }[message]  // the voice's page knows no language
+    this.voiceFailed(known || (this.engine === 'gemini' ? 'Gemini Live: ' : 'GPT-Live: ') + message)
   }
 
   /** Gemini Live's session is ending (it lasts minutes): the same conversation goes on with a fresh token. */
@@ -301,7 +360,7 @@ class Session {
     this.speakingUntil = this.clock() + 1200
     this.later(() => {
       if (this.mode === 'speaking' && this.clock() >= this.speakingUntil) {
-        this.mode = this.active ? 'acting' : (this.mic ? 'listening' : 'muted')
+        this.mode = this.active ? 'acting' : this.rest()
         this.changed()
       }
     }, 1300)
@@ -449,12 +508,12 @@ class Session {
     if (!delegation || this.quiet) this.add('talaria', clean(text), turn)  // the voice's own words come back as its transcript
     const call = this.calls[id]
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
-    else if (!silent && !this.quiet) {
+    else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
       if (listed) this.voice.note(`Choices shown on screen, not said:\n${listed}\nThe user's answer is a request.`, delegation || null)
       this.voice.speak(text, delegation || null)
     }
-    if (this.phase === 'live') { this.mode = this.mic || this.quiet ? 'listening' : 'muted'; this.status = '' }
+    if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
     if (this.quiet && this.phase === 'live') {
       this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
     }
@@ -472,14 +531,14 @@ class Session {
         const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
-        if (this.pendingOffer) { this.brain.send({ type: 'rtc', sdp: this.pendingOffer }); this.pendingOffer = null }
+        if (this.pendingOffer) { this.offer(this.pendingOffer); this.pendingOffer = null }
         if (this.voiceWaiting) this.startVoice()
         this.changed()
         break
       }
       case 'rtc':
-        if (!message.ok || !message.sdp) { if (this.phase !== 'idle') this.fail(message.error || 'GPT-Live'); break }
-        if (this.phase === 'idle') { if (message.release_id) this.hermes.rtcClose(message.release_id); break }
+        if (!message.ok || !message.sdp) { this.voiceFailed(message.error || 'GPT-Live', { quota: Boolean(message.quota) }); break }
+        if (this.phase === 'idle' || !this.voiceTrying) { if (message.release_id) this.hermes.rtcClose(message.release_id); break }
         this.releaseId = message.release_id || null
         this.voice.answer(message.sdp)
         break
@@ -533,7 +592,7 @@ class Session {
         const text = String(message.text || '')
         if (!text || this.phase !== 'live') break
         this.add('action', L('agentDone'))
-        this.voice.speak(text, null)
+        if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(text, null)
         this.changed()
         break
       }
@@ -634,10 +693,10 @@ class Session {
     const said = this.last('talaria', this.turn)
     const action = this.last('action', this.turn)
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic, guided: false,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing, guided: false,
       you: you ? you.text : '', said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform,
-      form: this.form(), busy: Boolean(this.active), reconnecting: this.reconnecting,
+      form: this.form(), writing: this.writing, busy: Boolean(this.active), reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
@@ -648,7 +707,7 @@ class Session {
 
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
   form () {
-    if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic) return 'open'
+    if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic || this.writing) return 'open'
     if (this.reconnecting) return 'open'
     if (!this.items.length) return 'sphere'
     const last = this.items[this.items.length - 1]

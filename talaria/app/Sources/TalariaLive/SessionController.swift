@@ -116,6 +116,14 @@ final class SessionController {
     }
 
     func testMute() { micOn = false }
+    func testMicOn() -> Bool { micOn }
+    func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
+    func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
+        if let provider { talk.lock(); brainInfo?["provider"] = provider; talk.unlock() }
+        voiceFailed(reason, quota: quota)
+    }
+    func testVoiceBack() { voiceTrying = true; voice.onReady?() }
+    func testFieldOpen() -> Bool { pill.testLayout().typing }
     func testGreet() { helloDue = true; greet(); greet() }
 
     /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
@@ -125,6 +133,69 @@ final class SessionController {
         helloDue = false
         if useGPT { say(L("Bonjour !"), delegation: nil) }
         else { live.sendText("(Talaria, not the user) Say only: \(L("Bonjour !"))") }
+    }
+
+    // MARK: In writing
+
+    /// The voice cannot be there: requests are typed and answers read. The microphone button tries the voice again.
+    private var written = false      // main thread
+    private var voiceTrying = false  // main thread; from the call until the voice is there, or given up
+    /// Someone listens: the microphone is on, in a session that has a voice.
+    private var listens: Bool { micOn && !written && !quiet }
+    private func rest() { pill.setState(listens ? L("À l'écoute") : L("Micro coupé")) }
+
+    /// A network that lets no call through, no microphone, the voice's quota used up: the session goes on in writing
+    /// when the brain is there, else it ends on that error.
+    private func voiceFailed(_ reason: String, quota: Bool = false) {
+        DispatchQueue.main.async {
+            guard !self.stopRequested, self.phase != .idle, !self.written || self.voiceTrying else { return }
+            let again = self.written  // the microphone button tried once more
+            self.voiceTrying = false
+            self.talk.lock(); let info = self.brainInfo; self.talk.unlock()
+            // The voice and the brain on the same Hermes quota: neither answers.
+            guard self.useGPT, let info, !(quota && (info["provider"] as? String) == "nous") else { self.fail(reason); return }
+            Trace.log("À L'ÉCRIT : \(reason)")
+            self.written = true
+            self.helloDue = false
+            self.voice.close()
+            self.pill.unhost()
+            if let id = self.releaseID { self.releaseID = nil; HermesBridge.rtcClose(id) }
+            Activity.main { $0.dropped = false }
+            if self.phase == .connecting { self.goLive() }
+            self.pill.setMic(on: false)
+            self.rest()
+            self.pill.appendTalaria(reason + (again ? "" : " " + L("En attendant, écris-moi ta demande.")) + " ")
+            self.pill.write()
+        }
+    }
+
+    /// The voice's call: at the start of a session, and again with the microphone button.
+    private func callVoice() {
+        attempt += 1
+        voiceTrying = true
+        // 25 s: past that nobody is still waiting; the trace says which step never came.
+        giveUpVoice(after: 25)
+        voice.withMicrophone = true
+        voice.load()
+        if let view = voice.view { pill.host(view) }
+    }
+
+    /// Whatever happens on the way, a session never hangs in "connecting". Only this attempt: not a later one.
+    private func giveUpVoice(after seconds: Double) {
+        let mine = attempt
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            guard mine == self.attempt, self.voiceTrying, !self.stopRequested else { return }
+            self.talk.lock(); let ready = self.brainInfo != nil; self.talk.unlock()
+            Trace.log("CONNEXION : rien après \(Int(seconds)) s (cerveau \(ready ? "prêt" : "pas prêt"))")
+            if ready { self.voiceFailed(L("La voix ne passe pas sur ce réseau.")) }
+            else { self.fail(L("La voix ne répond pas. Vérifie ta connexion, puis réessaie.")) }
+        }
+    }
+
+    /// The call goes out to Hermes: a voice that can come is there within 2 or 3 s.
+    private func offer(_ sdp: String) {
+        brain.send(["type": "rtc", "sdp": sdp])
+        DispatchQueue.main.async { self.giveUpVoice(after: 10) }
     }
 
     // MARK: Lifecycle
@@ -142,6 +213,8 @@ final class SessionController {
             pill.show()
             overlay.show()
             pill.setState(L("Connexion…"))
+            written = false
+            pill.setMic(on: micOn)
             if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
             helloDue = !testFeed
         }
@@ -228,7 +301,7 @@ final class SessionController {
 
     /// Runs on the main thread. A resumed session keeps the mic and frames it already has.
     private func goLive() {
-        if !mediaRunning {
+        if !mediaRunning && !dryRun {
             controlsTold = ""
             if !useGPT && !testFeed {  // GPT-Live hears and speaks through its own WebRTC call
                 do {
@@ -253,7 +326,7 @@ final class SessionController {
             }
         }
         phase = .live
-        pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+        rest()
     }
 
     // MARK: Wiring
@@ -297,7 +370,7 @@ final class SessionController {
             self.talk.unlock()
             if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit « \(said) »") }
             self.pill.newTurn()
-            if self.phase == .live { self.pill.setState(self.micOn ? L("À l'écoute") : L("Micro coupé")) }
+            if self.phase == .live { self.rest() }
         }
         live.onToolCalls = { [weak self] calls in self?.runToolCalls(calls) }
         live.onToolCancel = { [weak self] ids in self?.cancel(ids: ids) }
@@ -366,11 +439,19 @@ final class SessionController {
     }
 
     func toggleMic() {
+        if quiet { return }  // opened by Hermes for an errand: no voice, nothing to listen with
+        if written {
+            guard !voiceTrying else { return }
+            micOn = true
+            pill.setState(L("Connexion…"))
+            callVoice()
+            return
+        }
         micOn.toggle()
         audio.muted = !micOn
         voice.setMuted(!micOn)
         pill.setMic(on: micOn)
-        if phase == .live { pill.setState(micOn ? L("À l'écoute") : L("Micro coupé")) }
+        if phase == .live { rest() }
     }
 
     /// A request typed on the Talaria page in Hermes: as if typed in the capsule.
@@ -409,7 +490,7 @@ final class SessionController {
             pill.show()
             overlay.show()
             goLive()
-            if micOn { toggleMic() }  // nothing listens in a quiet session
+            pill.setMic(on: false)  // nothing listens in a quiet session
         }
         talk.lock()
         errands[id] = (false, "", [])
@@ -510,21 +591,7 @@ final class SessionController {
             return
         }
         brain.send(["type": "warm"])  // its model connection opens while the voice connects
-        // Whatever happens on the way, a session never hangs in "connecting". Only this attempt: not a later one.
-        attempt += 1
-        let mine = attempt
-        // 25 s: past that nobody is still waiting; the trace says which step never came.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
-            guard mine == self.attempt, self.phase == .connecting, !self.stopRequested else { return }
-            Trace.log("CONNEXION : rien après 25 s (cerveau \(self.brainInfo == nil ? "pas prêt" : "prêt"))")
-            self.fail(L("La voix ne répond pas. Vérifie ta connexion, puis réessaie."))
-        }
-        DispatchQueue.main.async {
-            guard !self.stopRequested else { return }
-            self.voice.withMicrophone = true
-            self.voice.load()
-            if let view = self.voice.view { self.pill.host(view) }
-        }
+        DispatchQueue.main.async { if !self.stopRequested { self.callVoice() } }
     }
 
     /// The Hermes page chose another voice or another model: Hermes keeps the choice (the plugin's own settings),
@@ -630,11 +697,16 @@ final class SessionController {
             let ready = self.brainInfo != nil
             if !ready { self.pendingOffer = sdp }
             self.talk.unlock()
-            if ready { self.brain.send(["type": "rtc", "sdp": sdp]) }  // else sent once the brain is ready
+            if ready { self.offer(sdp) }  // else sent once the brain is ready
         }
         voice.onReady = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, !self.stopRequested else { return }
+                self.voiceTrying = false
+                if self.written {  // back, with the microphone button
+                    self.written = false
+                    self.pill.setMic(on: self.micOn)
+                }
                 self.goLive()
                 self.greet()
             }
@@ -699,12 +771,13 @@ final class SessionController {
         voice.onDelegation = { [weak self] id in self?.delegated(id) }
         voice.onClosed = { [weak self] message in
             guard let self, !self.stopRequested else { return }
-            self.fail(message ?? L("La session GPT-Live s'est terminée."))
+            self.voiceFailed(message ?? L("La session GPT-Live s'est terminée."))
         }
         voice.onError = { [weak self] message in
             NSLog("Talaria Live: GPT-Live: \(message)")
-            guard let self, self.phase == .connecting else { return }
-            self.fail("GPT-Live : \(message)")
+            guard let self, self.voiceTrying else { return }
+            self.voiceFailed(message == "no-mic" ? L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")
+                             : message.hasSuffix(".") ? message : "GPT-Live : \(message)")
         }
         brain.onMessage = { [weak self] message in self?.brainSaid(message) }
         brain.onExit = { [weak self] message in
@@ -745,10 +818,10 @@ final class SessionController {
     private func voiceOpened(_ message: [String: Any]) {
         let release = message["release_id"] as? String
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
-            if phase != .idle { fail((message["error"] as? String) ?? L("GPT-Live a refusé la session.")) }
+            voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)
             return
         }
-        if stopRequested || phase == .idle {  // stopped while Hermes was opening it: close it at once
+        if stopRequested || phase == .idle || !voiceTrying {  // stopped, or given up, while Hermes was opening it: close it at once
             if let release { HermesBridge.rtcClose(release) }
             return
         }
@@ -961,7 +1034,7 @@ final class SessionController {
     var testActionTimes: [Date] = []
 
     private func say(_ text: String, delegation: String?) {
-        if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
+        if written || quiet { pill.appendTalaria(text + " ") } else if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
     }
 
     /// Starts the brain (a stand-in script) and pretends the voice call is up.
@@ -1096,7 +1169,7 @@ final class SessionController {
         }
         if let command {
             if command == .stop {
-                pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+                rest()
             } else {
                 runFast(command, words: words, id: id)
             }
@@ -1172,7 +1245,7 @@ final class SessionController {
         let waitsForVoice = claims.contains(id) && voiceFor[id] == nil
         if waitsForVoice { heldResult[id] = text } else { gates[id] = nil }  // still unconfirmed: small talk, maybe
         talk.unlock()
-        defer { pill.setState(micOn ? L("À l'écoute") : L("Micro coupé")) }
+        defer { rest() }
         if waitsForVoice { return }
         if let target = voiceTarget(id) {
             // The voice reads only the question; the list is for it to know what « le deuxième » means.
@@ -1437,7 +1510,7 @@ final class SessionController {
         }
         talk.lock(); claims.removeAll { $0 == current }; let gate = gates.removeValue(forKey: current); talk.unlock()
         gate?.close()
-        pill.setState(micOn ? L("À l'écoute") : L("Micro coupé"))
+        rest()
     }
 
     private func isActive(_ id: String) -> Bool {
@@ -1465,7 +1538,7 @@ final class SessionController {
                 pill.note(String(format: L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@)."), mine, plugin), seconds: 10)
             }
             if let offer {
-                brain.send(["type": "rtc", "sdp": offer])
+                self.offer(offer)
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
                 brain.stop()  // Gemini is the engine: no brain needed
             }

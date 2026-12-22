@@ -6,6 +6,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Opening a session plays a soft sound at once, before the voice is connected, then Talaria says hello. You can talk
   over it. An errand handed by Hermes stays silent.
+- No voice, no problem: on a network that lets no call through (a train, an office), without a microphone, or when the
+  voice drops, the session goes on in writing instead of ending on an error. Talaria says so within 10 seconds, opens
+  its field and writes its answers; the microphone button tries the voice again. Same on Windows and Linux.
+- Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
 
 ## 0.17.0 — 2026-12-22
 

@@ -100,6 +100,7 @@ const LOCALES = {
     k2t: "stops Talaria",
     k3t: "move it and Talaria pauses",
     k4t: "of warning before it sends, pays or deletes",
+    toolsOff: "Hermes's computer_use and browser tools could not be turned on. Run this in a terminal:",
     ready: "Ready",
     closed: "Talaria Live is closed: the button opens it.",
     voice: "Voice: {m}",
@@ -205,6 +206,7 @@ const LOCALES = {
     k2t: "arrête Talaria",
     k3t: "bouge-la et Talaria se met en pause",
     k4t: "pour annuler avant un envoi, un paiement ou une suppression",
+    toolsOff: "Les outils computer_use et browser de Hermes n'ont pas pu être activés. Lance ceci dans un terminal :",
     ready: "Prête",
     closed: "Talaria Live est fermée : le bouton l'ouvre.",
     voice: "Voix : {m}",
@@ -348,6 +350,7 @@ const LOCALES = {
     k2t: "detiene Talaria",
     k3t: "muévelo y Talaria se pone en pausa",
     k4t: "para cancelar antes de enviar, pagar o eliminar",
+    toolsOff: "No se han podido activar las herramientas computer_use y browser de Hermes. Ejecuta esto en un terminal:",
     ready: "Lista",
     closed: "Talaria Live está cerrada: el botón la abre.",
     voice: "Voz: {m}",
@@ -481,6 +484,7 @@ const LOCALES = {
     k2t: "beendet Talaria",
     k3t: "beweg sie, und Talaria pausiert",
     k4t: "zum Abbrechen vor Senden, Zahlen oder Löschen",
+    toolsOff: "Die Werkzeuge computer_use und browser von Hermes ließen sich nicht einschalten. Führe dies im Terminal aus:",
     ready: "Bereit",
     closed: "Talaria Live ist geschlossen: Der Knopf öffnet sie.",
     voice: "Stimme: {m}",
@@ -1023,7 +1027,9 @@ function Home({ state, t, open }) {
         : null,
       missing.length ? null : !state.running ? jsx('p', { className: 'tal-ready', children: t('closed') })  // the shortcut does nothing yet
         : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t('toCall')] }),
-      jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') })
+      jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') }),
+      state.install_note === 'setup' ? jsx('p', { className: 'tal-hint', children: t('toolsOff') }) : null,
+      state.install_note === 'setup' ? jsx('code', { className: 'tal-hint', children: 'hermes talaria setup --apply' }) : null
     ]
   })
 }

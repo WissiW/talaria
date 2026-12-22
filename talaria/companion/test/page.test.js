@@ -58,3 +58,15 @@ test('ready, and its shortcut, only while the app runs', async () => {
     }
   }
 })
+
+test('Hermes tools left off by the install: the page says so and what to run, whether the app runs or not', async () => {
+  const { LOCALES } = await page()
+  for (const language of LANGUAGES) {
+    for (const state of [RUNNING, CLOSED]) {
+      const told = await shown({ ...state, install_note: 'setup' }, language)
+      assert.ok(told.includes('hermes talaria setup --apply'), told.slice(0, 300))
+      assert.ok(told.includes(LOCALES[language].toolsOff))
+      assert.ok(!(await shown(state, language)).includes('setup --apply'))
+    }
+  }
+})

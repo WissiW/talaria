@@ -388,13 +388,14 @@ class Session {
       this.voice.respond(id, name, L('okay'))
       return
     }
+    const said = this.utterance.trim()  // the request is the model's own wording: only this is the user's
     this.utterance = ''
     if (name !== 'do' || !words) { this.voice.respond(id, name, L('unheard')); return }
     if (this.active) this.cancelTask(this.active)
     if (!this.last('you', this.turn)) { this.turn += 1; this.problem = ''; this.add('you', words) }
     this.calls[id] = name
     this.voiceFor[id] = id
-    this.sendTask(id, this.answering(words).text)
+    this.sendTask(id, this.answering(words).text, { said })
   }
 
   onUserText (delta) {
@@ -562,7 +563,7 @@ class Session {
   // ── Requests ──────────────────────────────────────────────────────────────
 
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
-  sendTask (id, text, { typed = false, errand = false } = {}) {
+  sendTask (id, text, { typed = false, errand = false, said } = {}) {
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     this.active = id
     this.problem = ''  // even one told while this request was being said
@@ -573,7 +574,7 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(said === undefined ? {} : { said }), ...(errand ? { errand, idle: this.ui.idle() } : {}) })
     this.changed()
   }
 

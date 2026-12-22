@@ -280,3 +280,21 @@ def test_the_amounts_a_text_holds():
 def test_a_button_that_names_no_thing_is_told_from_one_that_does(label, thing):
     from talaria.safety import names_a_thing
     assert names_a_thing(label) is thing
+
+
+@pytest.mark.parametrize("app", ["bash.exe", "wsl.exe", "ubuntu.exe", "ubuntu2204.exe", "Ubuntu 22.04.3 LTS", "debian.exe", "ssh.exe", "nu.exe", "zsh", "Console", "Black Box", "terminology", "sakura",
+                                 "Termius", "SecureCRT", "MobaXterm", "Cmder", "Command Prompt", "Invite de commandes", "Eingabeaufforderung", "Símbolo del sistema", "Git Bash", "st", "cmd.exe", "WindowsTerminal.exe", "org.gnome.Console", "kgx"])
+def test_a_terminal_is_known_by_its_name_or_by_the_shell_s(app):
+    from talaria.safety import is_editor, is_terminal
+    assert is_terminal(app) and not is_editor(app)
+
+
+@pytest.mark.parametrize("app", ["Bashar", "Ubuntu Software", "Fishing Planet", "Consoles", "Notes", "Chrome", "Slack", "Excel"])
+def test_an_ordinary_app_is_no_terminal(app):
+    from talaria.safety import is_editor, is_terminal
+    assert not is_terminal(app) and not is_editor(app)
+
+
+def test_what_starts_any_command_may_be_a_terminal():
+    from talaria.safety import is_editor
+    assert all(is_editor(app) for app in ("krunner", "python.exe", "node.exe", "mstsc.exe", "", "explorer.exe", "Code.exe"))

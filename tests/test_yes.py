@@ -163,7 +163,7 @@ def swapped(desk):
 def test_after_the_yes_nothing_is_done_when_the_screen_changed(controls, step, change):
     desk = Desk(controls, answer="yes", change=change)
     out = desk.run(step)[0]
-    assert not desk.calls and out["ok"] is False and out["ended"].startswith("L'écran a changé")
+    assert not desk.calls and out["ok"] is False and out["ended"].startswith("Quelque chose a changé")
 
 
 def test_a_clock_or_a_counter_that_moves_is_not_another_screen():
@@ -212,7 +212,7 @@ def test_the_control_clicked_is_the_one_on_the_screen_when_it_is_asked():
      "Je lance le paiement ?", "Payer"),                                        # an amount that is not on the screen
     ([(1, "Button", "Payer", BIN)], ("click", {"element": 1, "label": "Payer"}), "Je lance le paiement ?", "Payer"),
     (ROWS, ("press_keys", {"keys": "cmd+delete", "about": "Rapport.pdf"}), "Je supprime « Rapport.pdf » ?", "ctrl+delete"),
-    (ROWS, ("press_keys", {"keys": "cmd+delete"}), "J'appuie sur ctrl+delete pour supprimer ?", None),
+    (ROWS, ("press_keys", {"keys": "cmd+delete"}), "Je supprime ce qui est sélectionné ?", None),
     ([(1, "Text", "Voulez-vous vraiment supprimer ces 3 éléments ?", BIN), (2, "Button", "OK", BIN)], ("click", {"element": 2, "label": "OK"}),
      "Je clique sur « OK » ?", "Voulez-vous vraiment supprimer ces 3 él…"),
     (ROWS, ("click", {"element": 1, "label": "Supprimer", "about": "un nom de fichier vraiment beaucoup trop long.pdf"}),
@@ -421,13 +421,13 @@ def test_the_app_s_yes_reaches_the_driver_while_a_step_waits():
 
 
 LANGS = ("fr", "en", "es", "de")
-TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send", "ask_send_keys")
+TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send", "ask_send_keys", "ask_selected", "ask_site", "ask_return")
 
 
 @pytest.mark.parametrize("key", TEXTS)
 def test_the_questions_exist_in_the_four_languages(key):
     row = brain.SPOKEN[key]
-    assert set(row) == set(LANGS) and len({tuple(re.findall(r"\{\w+\}", text)) for text in row.values()}) == 1
+    assert set(row) == set(LANGS) and len({tuple(sorted(re.findall(r"\{\w+\}", text))) for text in row.values()}) == 1
     assert len(set(row.values())) == 4 and all(text.rstrip().endswith("?") for text in row.values())
 
 

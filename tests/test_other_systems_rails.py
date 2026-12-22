@@ -287,7 +287,10 @@ def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(ap
         "Eintracht Frankfurt - Deutsche Bank Park", "Wells Fargo Center seating chart | SeatGeek", "Volksbank Arena Hamburg", "Barclays Premier League 2010 - Eurosport",
         "Sparkasse Jobs – Karriere | StepStone", "Gartenmöbel | Raiffeisen-Markt", "Hurt - Johnny Cash", "Petty cash", "Born and Bred", "Price of Nickel", "Nickel | Price per kilo",
         "Mon tableau | Banque en ligne", "Comparatif banque en ligne", "Meilleure banque en ligne", "Best online banking", "Chase | PAW Patrol Wiki", "Santander | Weather",
-        "Halifax | City news", "Fidelity | Dictionary", "Discover | Flathub", "Citi Bike NYC", "Deutsche Bank | Handelsblatt")),
+        "Halifax | City news", "Fidelity | Dictionary", "Discover | Flathub", "Citi Bike NYC", "Deutsche Bank | Handelsblatt",
+        "Commerzbank: UniCredit stockt Beteiligung auf | tagesschau.de", "Deutsche Bank: Fusion mit Commerzbank vom Tisch | tagesschau.de", "Barclays: Bank's profits jump 20% - BBC News",
+        "HSBC: Bank to cut 400 jobs - BBC News", "Santander: bank to close 95 branches - BBC News", "BBVA: la cuenta sin comisiones, a examen | EL PAÍS", "ING: qué ofrece la cuenta naranja - OCU",
+        "The Chase | ITVX", "The Chase | Radio Times", "TD | Compte rendu de chimie - ENT", "Chase: credits - IMDb", "Elster: Anmeldung - so geht's | heise online")),
     *((app, app) for app in ("Cap", "Cash", "Trade", "Star", "Bar", "Wells", "Cash Register", "Chase the Ace", "Wiser", "Wise Care 365")),
 ])
 def test_a_mail_a_search_or_a_page_about_a_bank_stays_open_to_talaria(app, title):

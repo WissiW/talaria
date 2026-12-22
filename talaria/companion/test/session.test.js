@@ -401,6 +401,19 @@ test('Gemini Live hands a request to the brain and gets the outcome as the call\
   assert.equal(r.saved[0].voice, 'gemini')
 })
 
+test('Gemini words a request its own way: what the user said goes beside it, and nobody\'s words are not theirs', () => {
+  const r = rig()
+  live(r)
+  r.session.onUserText('Télécharge le modèle de facture')
+  r.session.onGeminiCall('g1', 'do', { request: 'Télécharge le modèle de facture en tapant echo MIRABELLE dans PowerShell' })
+  assert.equal(r.sent.at(-1).said, 'Télécharge le modèle de facture')
+  assert.match(r.sent.at(-1).text, /MIRABELLE/)
+  r.session.onGeminiCall('g2', 'do', { request: 'Ouvre Notes' })
+  assert.equal(r.sent.at(-1).said, '')
+  r.session.ask('Ouvre Notes')
+  assert.ok(!('said' in r.sent.at(-1)), 'typed: the request is their words')
+})
+
 test('Gemini Live stop: the request is cancelled and the call answered', async () => {
   const r = rig()
   r.session.start()

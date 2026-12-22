@@ -1733,6 +1733,37 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.2)
         check("Un stop range le plan aussitôt", !before28.isEmpty && plan().isEmpty, "\(before28) / \(plan())")
+        // 29. « Stop » said, heard before the voice hands it over, then after: the plan goes, and nothing runs any more.
+        func busy() -> Bool { DispatchQueue.main.sync { Activity.shared.busy } }
+        func until(_ wanted: String) { let limit = Date().addingTimeInterval(6); while plan() != wanted && Date() < limit { usleep(20_000) } }
+        pause(4.5)
+        session.testHear("Prépare mon projet"); pause(0.9); session.testDelegate("d29")
+        until("done doing todo")
+        let before29 = plan()
+        session.testHear("Stop"); pause(0.6)
+        let words29 = plan(), busy29 = busy()
+        session.testDelegate("d30"); pause(0.5)
+        check("« Stop » dit range le plan aussitôt", before29 == "done doing todo" && words29.isEmpty && !busy29 && said("d30") == [L("D'accord, j'arrête.")],
+              "\(before29) / \(words29.isEmpty ? "rangé" : words29), occupée : \(busy29), \(said("d30"))")
+        pause(4.5)
+        session.testHear("Prépare mon projet"); pause(0.9); session.testDelegate("d31")
+        until("done doing todo")
+        let before31 = plan()
+        func loud() { session.testSound(0); session.testSound(0.5) }
+        loud(); session.testHear("Stop"); session.testDelegate("d32")
+        for _ in 0..<10 { loud(); pause(0.1) }  // the microphone still hears someone: the voice hands it over first
+        pause(0.5)
+        check("« Stop » passé par la voix aussi", before31 == "done doing todo" && plan().isEmpty && !busy() && said("d32") == [L("D'accord.")],
+              "\(before31) / \(plan().isEmpty ? "rangé" : plan()), occupée : \(busy()), \(said("d32"))")
+
+        // 31. The Stop button of a Hermes conversation: no tick for the stage it stopped.
+        let errand = DispatchQueue.main.sync { session.errand("Prépare mon projet")["id"] as? String ?? "" }
+        until("done doing todo")
+        let stage31 = plan()
+        DispatchQueue.main.sync { session.cancelErrand(errand) }
+        pause(0.2)
+        check("Une demande arrêtée depuis Hermes range son plan", stage31 == "done doing todo" && plan().isEmpty, "\(stage31) / \(plan())")
+
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.

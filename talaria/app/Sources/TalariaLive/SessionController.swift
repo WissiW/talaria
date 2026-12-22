@@ -499,10 +499,7 @@ final class SessionController {
         let previous = activeTask
         activeTask = id
         talk.unlock()
-        if let previous {
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }
         pill.typed(text)
         actions.async { self.sendTask(id: id, text: text) }
         return ["ok": true, "id": id]
@@ -522,8 +519,7 @@ final class SessionController {
     /// The conversation's Stop button.
     func cancelErrand(_ id: String) {
         guard isActive(id) else { return }
-        brain.send(["type": "cancel", "id": id])
-        cancelAll()
+        withdraw(id)
         finish(id, text: L("Arrêté."))
     }
 
@@ -923,10 +919,7 @@ final class SessionController {
         let previousGate = previous.flatMap { gates.removeValue(forKey: $0) }
         talk.unlock()
         previousGate?.close()
-        if let previous {  // a new request while one runs: the user redirected Talaria
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }  // a new request while one runs: the user redirected Talaria
         let settle = Settings.shared.data.delegationSettle
         actions.async {
             // The words trail the voice: wait until some have come and they pause (or 1.5 s without any).
@@ -950,6 +943,7 @@ final class SessionController {
             let reacted = Date().timeIntervalSince(self.acknowledgedAt) < 5
             self.talk.unlock()
             guard current == id, !self.stopRequested else { return }
+            if let previous { Activity.main { $0.worked(previous, answering: false) } }  // these words may only be a stop
             let asked = outcome.text.hasSuffix("?") && Date().timeIntervalSince(outcome.at) < 30
             if words.isEmpty ? reacted : (FastPath.isAcknowledgement(words) && !asked) {
                 self.finish(id, text: L("D'accord."))
@@ -1025,10 +1019,7 @@ final class SessionController {
         let previous = activeTask
         activeTask = id
         talk.unlock()
-        if let previous {
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }
         if !picked, Settings.shared.data.fastPath, let command = FastPath.parse(text), command != .stop {
             runFast(command, words: text, id: id)
             return
@@ -1068,6 +1059,7 @@ final class SessionController {
 
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
+    func testSound(_ level: Double) { voice.onLevels?(level, 0) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testPressStop() { pressStop() }
     func testShowCapsule() { pill.show() }
@@ -1173,12 +1165,10 @@ final class SessionController {
         let request = picked.map { "\(words) (\($0.number). \($0.title))" } ?? words
         NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.prefix(60))")
         expire(id)
-        if let previous {
-            brain.send(["type": "cancel", "id": previous])
-            cancelAll()
-        }
+        if let previous { withdraw(previous) }
         if let command {
             if command == .stop {
+                if let previous { Activity.main { $0.worked(previous, answering: false) } }
                 rest()
             } else {
                 runFast(command, words: words, id: id)
@@ -1503,6 +1493,13 @@ final class SessionController {
         let title = Inspector.frontWindowTitle()
         if !title.isEmpty { parts.append("fenêtre « \(title.prefix(80)) »") }
         return parts.joined(separator: ", ")
+    }
+
+    /// The request that ran gives way to what the user just said or typed: its plan folds at once.
+    private func withdraw(_ id: String) {
+        brain.send(["type": "cancel", "id": id])
+        cancelAll()
+        Activity.main { $0.dropPlan() }
     }
 
     private func cancelTask(say: String?) {

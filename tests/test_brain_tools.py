@@ -731,7 +731,7 @@ def test_of_several_calls_only_the_last_one_can_end_the_request():
     for after in (call(2, "click", {"label": "Nouvelle note"}), call(2, "type_text", {"text": "Lyon", "say": ""}), call(2, "press_keys", {"keys": "cmd+n"})):
         text, turns, sent, asked = ends([both[0], after], {"c1": OK, "c2": landed})
         assert (text, turns) == (LOOKED, 2) and not any(m.get("quick") for m in sent)
-        assert "look at the screen" in answers(asked)["c1"]["say"]["why"] and "say" not in answers(asked)["c2"]
+        assert "not the end of the request" in answers(asked)["c1"]["say"]["why"] and "say" not in answers(asked)["c2"]
     plan = call(1, "act", {"steps": [{"tool": "open_app", "args": NOTES}], "say": OPENED})
     assert ends([plan, call(2, "open_url", {"url": "example.com", "say": ""})], {"c1.0": OK, "c2": OK})[0] == LOOKED   # it wants to look
     assert ends([both[0], call(2, "finish", {"text": "Voilà."})], {"c1": OK})[:2] == ("Voilà.", 1)

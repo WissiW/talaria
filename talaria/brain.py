@@ -282,6 +282,7 @@ CONTROLS_MARK = "[Contrôles de la fenêtre"
 # How Hermes's clients say why a reply ended, when it is not over in the ordinary way (Claude's own word comes second).
 REFUSED = ("content_filter", "refusal")
 CUT = ("length", "max_tokens", "dropped")   # MAX_TOKENS is reached, thinking included; the last is ours: the line closed on a reply not over
+CLOSED = "closed"   # ours too: the line closed with no reason after a call that had come whole. It runs; another may have been coming
 
 
 def _read_json(value: Any) -> Any:
@@ -1151,7 +1152,7 @@ class Brain:
                 send({"type": "error", "id": task_id, "error": spoken("refused"), "detail": f"finish_reason: {self.stopped}"})
                 return
             finish = _closing(wire_calls)
-            if self.stopped in CUT and finish and (finish.get("_origin") or finish)["name"] in CLOSES:
+            if self.stopped in (*CUT, CLOSED) and finish and (finish.get("_origin") or finish)["name"] in CLOSES:
                 finish = None   # the line dropped after that call: more was coming
             wire_calls = [c for c in wire_calls if c["name"] != "finish"]
             # Steps no tool runs fail here, visibly; the plan stops there and its sentence is not said.
@@ -1354,7 +1355,7 @@ class Brain:
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {}),
-                  **({"stop": self.stopped} if self.stopped in REFUSED + CUT else {})})
+                  **({"stop": self.stopped} if self.stopped in (*REFUSED, *CUT, CLOSED) else {})})
         calls: list[dict[str, Any]] = []
 
         def take(item: Any, cut: bool) -> list[dict[str, Any]]:
@@ -2023,8 +2024,8 @@ def _stream_calls(chunks: Any):
                             name="act", arguments=entry["arguments"])))
     if refusal and not wrote:
         stop = REFUSED[0]
-    if wrote and not stop and not usage and (current not in pending or not pending[current]["arguments"]):
-        stop = CUT[-1]   # closed without a word: half a sentence, or a call whose arguments had not come
+    if wrote and not stop and not usage:   # closed without a word: half a sentence, or a call whose arguments had not come
+        stop = CLOSED if current in pending and pending[current]["arguments"] else CUT[-1]
     yield ("stop", stop)
     for index in sorted(pending) if stop not in REFUSED else ():
         yield ("call", done(index))

@@ -139,7 +139,8 @@ When the task is done, impossible, or needs the user (a password, a confirmation
 and say so in one sentence. To let the user pick between several things, call finish with `choices` \
 (above), never a plain question.
 The request can reach you before the voice has decided it is one: if it is not something to do on the Mac (a \
-greeting, small talk, a general question), call no tool and answer in one short sentence.
+greeting, small talk, a short reaction like « top » that answers nothing you asked, a general question), call no \
+tool and answer in one short sentence.
 If the user takes over the mouse or keyboard during your actions, the rest is not run: plan again from the new \
 screen, without redoing what is done.
 Hermes tools, for what is not on the screen:
@@ -171,7 +172,7 @@ def for_platform(text: str, platform: str = sys.platform) -> str:
 
 
 def instructions(extra: str = "", platform: str = sys.platform) -> str:
-    return for_platform(BRAIN_RULES + live.system_instruction(extra), platform)
+    return for_platform(BRAIN_RULES + live.brain_instruction(extra), platform)
 
 
 _ROUND = str.maketrans("[]", "()")
@@ -305,8 +306,8 @@ def with_choices(said: str, choices: list[dict[str, str]]) -> str:
 
 ACT = {"type": "function", "function": {
     "name": "act",
-    "description": "Several screen actions in order, in ONE call (this model sends one call per reply, so this is how "
-                   "a whole plan goes at once), and `say`: the sentence to say once they have all succeeded (no further "
+    "description": "Several screen actions in order, in ONE call (each of your replies costs the user seconds, so the whole "
+                   "plan goes in one), and `say`: the sentence to say once they have all succeeded (no further "
                    "screenshot then: the Mac checks each step landed, and a switch or a choice that did not change sends "
                    "you the screen instead). Set `look` only when the answer is something to read on the screen that "
                    "no `read` step can give (a list to choose from, a page to describe). Each step is {tool, args} with "

@@ -2000,6 +2000,16 @@ enum SelfTest {
         let fitted = DispatchQueue.main.sync { session.testOverlay().testFrames }
         check("Les dessins suivent la taille de l'écran", fitted.count == 2 && fitted.allSatisfy { $0.size == desk.size }, "\(fitted.map(\.size)), écran \(desk.size)")
 
+        // 37. Just woken, the network not back yet: the voice is called again, 8 s at most, then the session goes on in writing.
+        DispatchQueue.main.sync { session.testConnecting(); session.testOpened(0, touched: 0); session.testNoRoute() }
+        let calls = session.testCalls
+        pause(1.4)
+        check("Sans réseau au réveil, la voix est rappelée", session.phase == .connecting && session.testCalls == calls + 1 && !capsuleNow().field,
+              "\(session.phase), \(session.testCalls - calls) appel(s), \(capsuleNow())")
+        DispatchQueue.main.sync { session.testConnecting(); session.testOpened(9, touched: 9); session.testNoRoute() }
+        pause(0.5)
+        check("Après 8 s, on passe à l'écrit", session.phase == .live && capsuleNow().field, "\(session.phase), \(capsuleNow())")
+
         // 38. Left open and forgotten: it ends by itself, two minutes after Talaria's last word or act; never on somebody.
         func change(_ work: @escaping (Activity) -> Void) { DispatchQueue.main.sync { work(Activity.shared) } }
         var kept: [String] = []

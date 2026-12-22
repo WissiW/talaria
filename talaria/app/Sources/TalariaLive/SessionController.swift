@@ -170,6 +170,7 @@ final class SessionController {
     func testMicOn() -> Bool { micOn }
     func testVoiceMuted() -> Bool { voice.muted }
     func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
+    func testNoRoute() { voice.onError?(GPTLive.noRoute) }
     func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
         if let provider { testProvider(provider) }
         voiceFailed(reason, quota: quota)
@@ -244,6 +245,7 @@ final class SessionController {
     private func callVoice() {
         attempt += 1
         voiceTrying = true
+        if dryRun { testCalls += 1; return }
         // 25 s: past that nobody is still waiting; the trace says which step never came.
         giveUpVoice(after: 25)
         voice.withMicrophone = true
@@ -908,6 +910,14 @@ final class SessionController {
         voice.onError = { [weak self] message in
             NSLog("Talaria Live: GPT-Live: \(message)")
             guard let self, self.voiceTrying else { return }
+            // Just woken, its network is not back yet: called again each second, 8 s after the opening at most.
+            if message == GPTLive.noRoute, self.phase == .connecting, Date().timeIntervalSince(self.startedAt) < 8 {
+                let mine = self.attempt
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if mine == self.attempt, self.voiceTrying, !self.stopRequested { self.callVoice() }
+                }
+                return
+            }
             self.voiceFailed(message == "no-mic" ? L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")
                              : message.hasSuffix(".") ? message : "GPT-Live : \(message)")
         }
@@ -1166,6 +1176,7 @@ final class SessionController {
     var dryRun = false
     var testActions: [String] = []
     var testActionTimes: [Date] = []
+    var testCalls = 0  // times the voice was called
 
     private func say(_ text: String, delegation: String?) {
         if written || quiet { pill.appendTalaria(text + " ") } else if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }

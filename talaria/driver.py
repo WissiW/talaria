@@ -109,6 +109,11 @@ def _clipboard() -> Optional[str]:
     return None
 
 
+def _shown(text: str) -> str:
+    """A text of the screen as the brain reads it: on one line, without the marks that frame a name or the user's words."""
+    return " ".join(str(text).translate(str.maketrans("[]«»", "()\"\"")).split())
+
+
 @dataclass
 class Control:
     index: int
@@ -174,7 +179,7 @@ class Screen:
         for control in list(self.controls.values())[:MAX_CONTROLS]:
             centre = self.position(control)
             where = f" {round(centre[0])},{round(centre[1])}" if centre else ""
-            lines.append(f"{control.index} {kind(control.role)} «{control.label}»{where}")
+            lines.append(f"{control.index} {kind(control.role)} «{_shown(control.label)}»{where}")
         return "\n".join(lines)
 
     def find(self, label: str) -> Optional[Control]:
@@ -584,7 +589,7 @@ class Driver:
                     note = HIDDEN
                 elif not self.screen.controls and not self.screen.image:
                     text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
-                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({str(text)[:300]})."
+                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({_shown(text)[:300]})."
             except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
                 self.screen = Screen()
                 note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"

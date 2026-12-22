@@ -332,7 +332,7 @@ final class SessionController {
         }
         phase = .live
         rest()
-        tellUpdate()
+        DispatchQueue.main.async { self.tellUpdate() }  // once the capsule has begun: beginning clears its note
     }
 
     /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said

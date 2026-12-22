@@ -1976,6 +1976,11 @@ enum SelfTest {
         let told = capsuleNow().words
         check("Une app en retard sur son plugin le dit dans la séance, et à la page Hermes", told.contains("hermes talaria app") && told.contains("99.0.0")
                 && DispatchQueue.main.sync { Activity.shared.snapshot()["update"] as? String } == "99.0.0", told)
+        // A session opened for a Hermes conversation: the capsule's own start comes on the next turn of the main thread.
+        DispatchQueue.main.sync { DispatchQueue.main.async { Activity.shared.begin() }; session.testGoesLive() }
+        pause(0.3)
+        let handed = capsuleNow().words
+        check("Et dans une séance ouverte par une conversation Hermes", handed.contains("hermes talaria app"), handed)
         session.testBrainSays(["type": "ready", "engine": "gpt-live", "version": "0.0.1"])
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)

@@ -13,7 +13,8 @@ PLAN = ["Ouvrir Notes", "Trouver le prix", "Noter le résultat"]
 
 
 def test_a_plan_is_cleaned_and_needs_three_steps():
-    assert brain.plan_of(["  Ouvrir   Notes ", "ouvrir notes", "", 4, "Chercher", "Noter"]) == ["Ouvrir Notes", "Chercher", "Noter"]
+    assert brain.plan_of(["  Ouvrir   Notes ", "ouvrir notes", "", 4, "Chercher", "Noter"]) == ["Ouvrir Notes", "ouvrir notes", "Chercher", "Noter"]
+    assert brain.plan_of(["Ouvrir Notes", "ouvrir notes", "Écrire"]) == []
     assert brain.plan_of(["Ouvrir Notes", "Écrire"]) == []
     assert brain.plan_of("Ouvrir Notes") == [] and brain.plan_of(None) == []
     assert len(brain.plan_of([f"Étape {i}" for i in range(9)])) == 6
@@ -24,9 +25,9 @@ def test_the_plan_is_read_before_the_steps_are_written():
     raw = json.dumps({"plan": PLAN, "why": "Le site est en anglais", "steps": STEPS, "say": "Fait."}, ensure_ascii=False)
     assert brain._written_plan(raw[:raw.index("[") + 8]) is None          # still being written
     seen = brain._written_plan(raw[:raw.index('"steps"') + 9])
-    assert seen == {"items": PLAN, "why": "Le site est en anglais"}
+    assert seen == {"plan": PLAN, "why": "Le site est en anglais"}
     tricky = json.dumps({"plan": ['Lire "steps": [', "Deux", "Trois"], "steps": []})
-    assert brain._written_plan(tricky)["items"][0] == 'Lire "steps": ['
+    assert brain._written_plan(tricky)["plan"][0] == 'Lire "steps": ['
 
 
 def test_each_action_carries_its_step_and_the_arguments_do_not():

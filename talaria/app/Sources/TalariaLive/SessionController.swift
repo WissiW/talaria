@@ -2133,13 +2133,9 @@ final class SessionController {
                 }
             }
             let prior = Inspector.focusedText()
-            if text.count <= 80, !Inspector.textHasFocus(), actuator.keyNames(text) != nil {
-                // Nothing that takes text has the keyboard (a calculator, a game, a canvas): real keys, one by one.
-                if let error = actuator.typeKeys(text) { return ["ok": false, "error": error] }
-            } else if (args["paste"] as? Bool) == true {
-                actuator.paste(text)  // a table lands in its cells at once
-            } else {
-                actuator.type(text)
+            if let error = actuator.enter(text, keys: text.count <= 80 && !Inspector.textHasFocus(),
+                                          pasted: (args["paste"] as? Bool) == true) {  // a table lands in its cells at once
+                return ["ok": false, "error": error]
             }
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)

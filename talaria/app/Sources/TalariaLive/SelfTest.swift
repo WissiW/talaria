@@ -1167,6 +1167,29 @@ enum SelfTest {
         DispatchQueue.main.sync { window.close() }
     }
 
+    /// What goes in, key by key and through the clipboard: both are caught here, nothing reaches the Mac.
+    private static func handsTrial() {
+        line("")
+        line("Écrire dans un champ")
+        let hands = Actuator(), board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        hands.board = board
+        var codes: [Int64] = []
+        hands.testPost = { if $0.type == .keyDown { codes.append($0.getIntegerValueField(.keyboardEventKeycode)) } }
+        for (what, keys, text) in [("un champ", false, "Bonjour Paul,\nD'accord pour demain.\nMarie"), ("fins de ligne Windows", false, "Bonjour\r\nMarie"),
+                                   ("une app qui ne dit pas avoir de champ", true, "a\nb")] {
+            codes = []
+            _ = hands.enter(text, keys: keys)
+            check("Plusieurs lignes n'appuient jamais sur Entrée : \(what)", !codes.contains(36) && board.string(forType: .string) == text, "touches \(codes)")
+        }
+        codes = []
+        let count = board.changeCount
+        _ = hands.enter("12*3", keys: true)
+        let sum = codes.count
+        _ = hands.enter("Bonjour Marie")
+        check("Une seule ligne se tape sans toucher au presse-papiers", sum == 4 && codes.count == 5 && board.changeCount == count, "touches \(codes)")
+    }
+
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
     private static func accessTrial() {
         line("")
@@ -1212,6 +1235,7 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        handsTrial()
         line("")
         line("Aiguillage des demandes (sans modèle)")
         let cases: [(String, FastCommand?, Bool)] = [

@@ -329,6 +329,71 @@ enum SelfTest {
         }
         for (name, data) in pictures { try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png")) }
         check("marque de Talaria dessinée", pictures.count == 2 && pictures.allSatisfy { $0.1.count > 2000 }, "\(pictures.map { $0.1.count })")
+        // Only what moves is drawn again: 4 s of a glide over a box, a click, a ring that goes away, the mark that fades out.
+        let (wrong, whole, widest, last) = DispatchQueue.main.sync { () -> ([Int], Int, CGFloat, Int) in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+            var now = Date(timeIntervalSinceReferenceDate: 1_000), wrong: [Int] = [], times = 0, widest: CGFloat = 0
+            view.clock = { now }
+            let kept = view.blank(), whole = view.blank()
+            view.add(.box(CGPoint(x: 300, y: 300), CGPoint(x: 700, y: 500), "ici"), seconds: nil)
+            view.add(.ring(CGPoint(x: 430, y: 420), "là"), seconds: 1.5)
+            for step in 0..<240 {
+                now += 1.0 / 60
+                if step < 60 { view.cursor = CGPoint(x: 300 + 3 * CGFloat(step), y: 320 + 2 * CGFloat(step)) }
+                if step == 60 { view.add(.pulse(CGPoint(x: 440, y: 430), now), seconds: 0.6) }
+                if step == 90 { view.cursor = nil }
+                view.tick()
+                if view.asked.contains(view.bounds) { times += 1 }
+                for area in view.asked where area != view.bounds { widest = max(widest, area.width * area.height / (1200 * 800)) }
+                view.paint(kept, view.asked)
+                view.asked = []
+                view.paint(whole, [view.bounds])
+                let (a, b, size) = (kept.bitmapData!, whole.bitmapData!, kept.bytesPerRow * kept.pixelsHigh)
+                // Two levels out of 255 are the drawing's rounding under a clip, not a difference.
+                if memcmp(a, b, size) != 0, (0..<size).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 2 }) { wrong.append(step) }
+            }
+            return (wrong, times, widest, view.shapes.count)
+        }
+        check("Redessinée par morceaux, l'image est la même qu'en entier", wrong.isEmpty && last == 1, "\(wrong.count) image(s) différente(s) sur 240 \(wrong.prefix(5)), \(last) dessin resté")
+        check("La marque ne redessine que son coin", whole <= 4 && widest > 0 && widest < 0.1,
+              String(format: "%d fois l'écran entier sur 240, sinon %.1f %% au plus", whole, widest * 100))
+        let still = DispatchQueue.main.sync { () -> Painted in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+            view.add(.box(CGPoint(x: 300, y: 300), CGPoint(x: 700, y: 500), nil), seconds: nil)
+            return view
+        }
+        Thread.sleep(forTimeInterval: 1)
+        let asked = DispatchQueue.main.sync { () -> Int in
+            defer { still.add(.box(CGPoint(x: 10, y: 10), CGPoint(x: 70, y: 50), nil), seconds: 1) }
+            return still.asked.count
+        }
+        check("Un cadre immobile n'est plus redessiné", asked <= 2, "\(asked) fois en 1 s")
+        Thread.sleep(forTimeInterval: 1.4)
+        let left = DispatchQueue.main.sync { still.shapes.count }
+        check("Un cadre à durée limitée s'en va seul", left == 1, "\(left) cadre(s) après 1,4 s")
+    }
+
+    /// The overlay without a window: what it asks to have drawn again, and a picture kept as a window keeps it.
+    private final class Painted: OverlayView {
+        var asked: [NSRect] = []
+        override var needsDisplay: Bool { get { false } set { if newValue { asked.append(bounds) } } }
+        override func setNeedsDisplay(_ area: NSRect) { asked.append(area) }
+
+        func blank() -> NSBitmapImageRep {
+            NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width), pixelsHigh: Int(bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
+                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        }
+
+        /// As AppKit does: one drawing for all that was asked, nothing changed outside of it.
+        func paint(_ picture: NSBitmapImageRep, _ areas: [NSRect]) {
+            let area = areas.reduce(NSRect.null) { $0.union($1) }.intersection(bounds)
+            guard !area.isEmpty else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
+            NSGraphicsContext.current?.cgContext.clip(to: area)
+            draw(area)
+            NSGraphicsContext.restoreGraphicsState()
+        }
     }
 
     /// Every text the capsule can hold, short, long or unbreakable: none comes near the edge of the glass.

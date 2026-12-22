@@ -77,20 +77,23 @@ enum OverlayShape {
     case underline(CGPoint, CGPoint, String?)
 }
 
-final class OverlayView: NSView {
-    private var shapes: [(OverlayShape, Date?)] = []
+class OverlayView: NSView {
+    private(set) var shapes: [(OverlayShape, Date?)] = []
     /// Where Talaria holds the arrow; each move leaves a short trail. nil: Talaria's mark fades away.
     var cursor: CGPoint? {
         didSet {
-            if let cursor { trail.append((cursor, Date())); shown = Date() }
+            if let cursor { trail.append((cursor, clock())); shown = clock() }
             startTimer()
-            needsDisplay = true
+            redraw()
         }
     }
     private var trail: [(CGPoint, Date)] = []
     private var shown = Date.distantPast       // last time the mark was set; it fades out after
     private var fadeFrom: CGPoint?             // where it fades out
     private var timer: Timer?
+    private var drawn = NSRect.null            // where what moves was last drawn
+    /// The self-test puts its own.
+    var clock: () -> Date = { Date() }
     /// Talaria's colour, as the sphere has it (glass, sky, ice); the blue it always had when none is chosen.
     private var tones: (glass: NSColor, sky: NSColor, ice: NSColor, deep: NSColor) {
         func ns(_ c: Orb.RGB) -> NSColor { NSColor(calibratedRed: c.r, green: c.g, blue: c.b, alpha: 1) }
@@ -108,7 +111,7 @@ final class OverlayView: NSView {
     }
 
     func add(_ shape: OverlayShape, seconds: Double?) {
-        shapes.append((shape, seconds.map { Date().addingTimeInterval($0) }))
+        shapes.append((shape, seconds.map { clock().addingTimeInterval($0) }))
         startTimer()
         needsDisplay = true
     }
@@ -128,18 +131,48 @@ final class OverlayView: NSView {
 
     private func startTimer() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let now = Date()
-            self.shapes.removeAll { $0.1.map { $0 < now } ?? false }
-            self.trail.removeAll { now.timeIntervalSince($0.1) > Self.trailSeconds }
-            let fading = self.cursor == nil && now.timeIntervalSince(self.shown) < Self.fadeSeconds + 1.8
-            if self.shapes.isEmpty && self.trail.isEmpty && self.cursor == nil && !fading {
-                self.timer?.invalidate()
-                self.timer = nil
-            }
-            self.needsDisplay = true
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    func tick() {
+        let now = clock(), count = shapes.count
+        shapes.removeAll { $0.1.map { $0 < now } ?? false }
+        if shapes.count != count { needsDisplay = true }
+        trail.removeAll { now.timeIntervalSince($0.1) > Self.trailSeconds }
+        redraw()
+        // A box or an arrow stays as drawn, for hours if need be: nothing left to do, unless it is to go away by itself.
+        let fading = cursor == nil && now.timeIntervalSince(shown) < Self.fadeSeconds + 1.8
+        if trail.isEmpty && cursor == nil && !fading && !shapes.contains(where: { $0.1 != nil || Self.moves($0.0) != nil }) {
+            timer?.invalidate()
+            timer = nil
         }
+    }
+
+    /// Only the corner where something moves: the whole screen, 60 times a second, is work for nothing.
+    private func redraw() {
+        let area = moving
+        let both = area.union(drawn)
+        drawn = area
+        if !both.isNull { setNeedsDisplay(both) }
+    }
+
+    /// The mark with its trail (or where it fades out), the rings, a click's ripples.
+    private var moving: NSRect {
+        var area = shapes.reduce(NSRect.null) { $0.union(Self.moves($1.0) ?? .null) }
+        for (point, _) in trail { area = area.union(Self.around(point, 8)) }
+        if let mark = cursor ?? fadeFrom { area = area.union(Self.around(mark, 64)) }
+        return area.isNull ? area : area.integral
+    }
+
+    private static func moves(_ shape: OverlayShape) -> NSRect? {
+        switch shape {
+        case .ring(let point, _), .pulse(let point, _): return around(point, 42)
+        default: return nil
+        }
+    }
+
+    private static func around(_ point: CGPoint, _ reach: CGFloat) -> NSRect {
+        NSRect(x: point.x - reach, y: point.y - reach, width: reach * 2, height: reach * 2)
     }
 
     private static let trailSeconds = 0.38
@@ -149,7 +182,7 @@ final class OverlayView: NSView {
     /// riding beside the arrow's tip. Recognisable at a glance, in a video as on the desk.
     private func drawMark(at point: CGPoint, alpha: CGFloat) {
         let (glass, sky, ice, deep) = tones
-        let now = Date()
+        let now = clock()
         // trail: one continuous comet, thicker and brighter near the tip
         let points = trail.map { (p: $0.0, left: CGFloat(1 - now.timeIntervalSince($0.1) / Self.trailSeconds)) }
         if points.count > 1 {
@@ -198,7 +231,7 @@ final class OverlayView: NSView {
             // the feathers beat as on the capsule's sphere while Talaria works, each turning around the wing's root
             let scale = radius / 15.6
             let root = CGPoint(x: c.x - 0.5 * radius, y: c.y - 0.42 * radius)
-            let t = Date().timeIntervalSinceReferenceDate
+            let t = now.timeIntervalSinceReferenceDate
             for (index, feather) in Wing.feathers.enumerated() {
                 let beat = CGFloat(0.16 * sin(t * 7 + Double(index) * 1.2))
                 var place = CGAffineTransform(translationX: root.x, y: root.y).rotated(by: beat)
@@ -228,15 +261,15 @@ final class OverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
-        dirtyRect.fill()
-        let phase = CGFloat(Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2)
+        dirtyRect.fill(using: .copy)  // what was there goes, even when only a corner is drawn again
+        let phase = CGFloat(clock().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2)
         for (shape, _) in shapes {
             switch shape {
             case .ring(let p, let label):
                 ringPath(p, radius: 26 + 6 * sin(phase * .pi * 2)).stroke()
                 if let label { text(label, at: CGPoint(x: p.x + 34, y: p.y - 10)) }
             case .pulse(let p, let at):  // two ripples in Talaria's colour, the second a beat behind
-                let age = Date().timeIntervalSince(at)
+                let age = clock().timeIntervalSince(at)
                 for delay in [0.0, 0.12] {
                     let t = CGFloat(max(0, min(1, (age - delay) / 0.45)))
                     guard t > 0, t < 1 else { continue }
@@ -271,7 +304,7 @@ final class OverlayView: NSView {
             fadeFrom = cursor
             drawMark(at: cursor, alpha: 1)
         } else if let from = fadeFrom {
-            let gone = Date().timeIntervalSince(shown) - 1.8
+            let gone = clock().timeIntervalSince(shown) - 1.8
             let alpha = CGFloat(1 - gone / Self.fadeSeconds)
             if gone >= 0, alpha > 0 { drawMark(at: from, alpha: alpha) } else if gone >= 0 { fadeFrom = nil }
         }

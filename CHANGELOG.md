@@ -71,6 +71,18 @@ What changes for the person using Talaria, version by version. Dates are when th
   closed, when its shortcut is already taken, and when Hermes's tools are off, with the command to run.
 - A task handed by a Hermes conversation that stops or fails is told to it at once, with the reason and what was really done.
 
+**On all day**
+
+- A session you forgot ends by itself: two minutes after Talaria last said or did something, five when it was waiting for
+  your answer. Never while it works or while you type to it.
+- What you were typing on the Talaria page in Hermes is still there if the session ends meanwhile.
+- Mac: Talaria never answers from an old picture of your screen. When it cannot see the screen, it knows it, and "Screen
+  sharing refused" is said only when it is refused.
+- Mac: plug a screen in, remove it or resize it: the plan, the drawings and the capsule follow. The mark near the pointer
+  redraws only its own corner instead of the whole screen.
+- Mac: called right after waking, Talaria gives the network eight seconds before it goes on in writing. If another app comes
+  to the front by itself, it looks again instead of typing into it.
+
 **Windows and Linux**
 
 - Esc works in your other apps again, and Esc or the stop button shows that the task stopped. "Stop, open Mail instead"
@@ -80,9 +92,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The capsule names the action under way, and the steps show which one failed and none that never ran.
 - "Write this and paste what I copied" pastes what you copied, and an image or files you copied are no longer lost.
 - An update closes the running app and opens the new one.
-- A session you forgot ends by itself: two minutes after Talaria last said or did something, five when it was waiting for
-  your answer. Never while it works or while you type. Locking the computer ends it too, and a message about to be sent
-  is not sent.
+- Locking the computer ends the session, and a message about to be sent is not sent.
 - With nothing open, Talaria no longer draws in the background.
 - When your headset goes or the call drops, Talaria says so and writes the answer it was working on; the microphone button
   brings the voice back. Called right after the computer wakes, it waits a few seconds for the network.

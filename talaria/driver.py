@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import Policy
+from .safety import Policy, on_web
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -37,7 +37,12 @@ APP_WAIT = 3.0            # seconds an app just opened is watched for its window
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
 # There ctrl+v is not a paste, or asks first; a line break only runs the command, which is what was asked.
-_TERMINAL_RE = re.compile(r"(?i)terminal|konsole|xterm|kitty|alacritty|wezterm|ghostty|tilix|powershell|pwsh|^cmd(\.exe)?$")
+_TERMINAL_RE = re.compile(r"(?i)termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
+                          r"|gnome\.console|guake|yakuake|mintty|conemu|putty|powershell|pwsh|^(?:cmd|foot|tabby|hyper)(?:\.exe)?$")
+_WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
+_CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
+# A search field's name, once folded: its start only, a channel can be called « recherche ».
+_SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche|search|busca|busqueda|such)")
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -88,25 +93,28 @@ def _copy(text: str) -> bool:
 
 
 def _clipboard() -> Optional[str]:
-    """The text the user has copied, to give it back after a paste; None when there is none or it cannot be read."""
-    if sys.platform == "win32":
-        commands = [["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
-                     "[Console]::Out.Write((Get-Clipboard -Raw))"]]
-        extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
-    else:
-        commands = [c for c in (["wl-paste", "--no-newline", "--type", "text"], ["xclip", "-selection", "clipboard", "-o"])
-                    if shutil.which(c[0])]
-        extra = {}
-    for command in commands:
-        try:
-            done = subprocess.run(command, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, **extra)
-            if done.returncode == 0:
-                return done.stdout.decode("utf-8").replace("\r\n", "\n")
-        except (OSError, ValueError, subprocess.SubprocessError):
-            continue
-    return None
+    """The text the user has copied ("" when nothing is), to give it back after a paste. None for an image or files, or
+    when it cannot be read: a paste would lose it."""
+    def ask(*command: str, **extra: Any) -> Optional[str]:
+        done = subprocess.run(command, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, **extra)
+        return done.stdout.decode("utf-8").replace("\r\n", "\n") if done.returncode == 0 else None
+    try:
+        if sys.platform == "win32":
+            return ask("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                       "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $t = Get-Clipboard -Raw; "
+                       "if ($null -ne $t) { [Console]::Out.Write($t) } "
+                       "elseif ((Get-Clipboard -Format Image) -or (Get-Clipboard -Format FileDropList)) { exit 3 }",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for kinds, text in ((["wl-paste", "--list-types"], ["wl-paste", "--no-newline", "--type", "text"]),
+                            (["xclip", "-selection", "clipboard", "-o", "-t", "TARGETS"], ["xclip", "-selection", "clipboard", "-o"])):
+            held = ask(*kinds) if shutil.which(kinds[0]) else None
+            if held and held.strip():   # else nothing is copied, or this is not the session's tool
+                is_text = re.search(r"text/plain|STRING", held) and not re.search(r"uri-list|copied-files", held)
+                return ask(*text) if is_text else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return ""
 
 
 def _shown(text: str) -> str:
@@ -481,6 +489,7 @@ class Driver:
         self._clip = threading.Lock()
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
+        self._pasted = ("", 0.0)     # the text of the last paste, and when
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
 
@@ -674,35 +683,48 @@ class Driver:
 
     def _paste(self, text: str) -> Any:
         """Put the text in at once through the clipboard, then give the user back what they had copied. None when the
-        clipboard cannot be set."""
+        clipboard cannot be set, or holds something that could not be given back."""
         with self._clip:
-            copied = self._copied if self._copied is not None else _clipboard() or ""   # two in a row: theirs, not ours
-            if not _copy(text):
+            copied = self._copied if self._copied is not None else _clipboard()   # two in a row: theirs, not ours
+            if copied is None or not _copy(text):
                 return None
             self._copied, self._pastes = copied, self._pastes + 1
-            out = self.call({"action": "key", "keys": "ctrl+v"})
-            later = threading.Timer(CLIP_HOLD, self._give_back, args=(text, self._pastes))
-        later.daemon = True
-        later.start()
-        return out
+            later = threading.Timer(CLIP_HOLD, self._give_back, args=(self._pastes,))
+            later.daemon = True
+            try:
+                return self.call({"action": "key", "keys": "ctrl+v"})
+            finally:
+                self._pasted = (text.replace("\r\n", "\n"), self.clock())   # as _clipboard() reads it
+                later.start()
 
-    def _give_back(self, text: str, paste: int) -> None:
+    def _give_back(self, paste: int) -> None:
         with self._clip:
-            if paste != self._pastes:
-                return   # pasted again since: the last one gives it back
+            if paste != self._pastes or self._copied is None:
+                return   # pasted again since: the last one gives it back; or already done
             copied, self._copied = self._copied, None
-            if copied and _clipboard() == text:   # else the user has copied something meanwhile
+            if _clipboard() == self._pasted[0]:   # else the user has copied something meanwhile
                 _copy(copied)
 
+    def _type_lines(self, text: str) -> Any:
+        """Typed line by line with shift+return in between: a new line in a mail and in a web chat alike."""
+        out: Any = {"ok": True}
+        for n, line in enumerate(re.split(r"\r\n|\r|\n", text)):
+            if n and not _ok(out := self.call({"action": "key", "keys": "shift+return"})):
+                break
+            if line and not _ok(out := self.call({"action": "type", "text": line})):
+                break
+        return out
+
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
-               called: str = "") -> Optional[dict[str, Any]]:
+               called: str = "", policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         """Refuses, or waits for the countdown. `called`: the control's name in the model's words, for one with no
         name of its own (a send button drawn as an icon)."""
-        verdict = self.policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
-                                                 label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
+        policy = policy or self.policy
+        verdict = policy.check_computer_use(cu, target_app=self.screen.app or None, target_title=self.screen.title,
+                                            label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        sends = verdict is not None or intent != "none" or self.policy.confirm_word_in(called) is not None
+        sends = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
         if sends and self.approvals != "off" and not self._asked:
             self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
@@ -743,6 +765,7 @@ class Driver:
         if name == "type_text":
             text = str(args.get("text") or "")
             cu = {"action": "type", "text": text}
+            submit, control = bool(args.get("submit")), None
             # Judged as text put in at once: its line breaks are never typed as Returns in a chat (below).
             if (refused := self._guard({"action": "set_value", "value": text}, intent, text[:40], cancelled)):
                 return refused
@@ -753,7 +776,9 @@ class Driver:
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
                 # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
                 called = str(args.get("label") or "")
-                if (refused := self._guard(click, "none", (control.label if control else "") or called, cancelled, called)):
+                what = (submit and text[:40]) or (control.label if control else "") or called
+                rails = self.policy.for_field() if control is not None and kind(control.role) == "champ" else None
+                if (refused := self._guard(click, "none", what, cancelled, called, rails)):
                     return refused
                 self._glide(control, args)
                 if cancelled():
@@ -762,15 +787,20 @@ class Driver:
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
+            app, title = self.screen.app, self.screen.title
             lines = "\n" in text or "\r" in text
-            out = self._paste(text) if args.get("paste") or (lines and not _TERMINAL_RE.search(self.screen.app)) else None
-            if out is None:   # the clipboard cannot be set: typed, and in a chat on one line, that nothing sends
-                if lines and self.policy.in_chat(self.screen.app, self.screen.title):
-                    cu = {**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()}
+            out = self._paste(text) if (args.get("paste") or lines) and not _TERMINAL_RE.search(app) else None
+            if out is None and lines and self.policy.in_chat(app, title):   # typed, on one line, that nothing sends
+                out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
+            elif out is None and lines and on_web(app, title) and not _WEB_SHEET_RE.search(title):   # any site may be a chat
+                out = self._type_lines(text)
+            elif out is None:
                 out = self.call(cu)
-            if args.get("submit") and _ok(out):
+            if submit and _ok(out):
                 enter = {"action": "key", "keys": "return"}
-                if (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
+                # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
+                searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
+                if not searches and (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
                     return refused
                 out = self.call(enter)
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
@@ -781,6 +811,12 @@ class Driver:
             if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled)
                     or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
+            if self._copied is not None and _CLIP_KEYS_RE.search(cu["keys"]):
+                # Talaria's own paste has just gone: these keys are about what the user had copied.
+                self.sleep(max(0.0, self._pasted[1] + CLIP_HOLD - self.clock()))
+                self._give_back(self._pastes)
+                if cancelled():
+                    raise Stopped()
             out = self.call(cu)
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
         if name == "scroll":

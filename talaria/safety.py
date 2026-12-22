@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Optional
 
 Verdict = Optional[tuple[str, str]]
@@ -38,12 +38,21 @@ BLOCKED_TITLES: tuple[str, ...] = (
     "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
     "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
 )
-_COMMON_WORDS = frozenset({"wise", "shine", "sg"})   # sites named with an ordinary word: only a title's whole part counts
+# Sites named with an ordinary word: only a whole part of the title counts, the last one, or the first before "|" or ":"
+# ("Shine • Collective Soul" is a song).
+_COMMON_WORDS = frozenset({"wise", "shine", "sg"})
 # A mail, a search, a document or an article about a bank is not the bank.
 _ELSEWHERE_RE = re.compile(
     r"\b(?:gmail|outlook|hotmail|yahoo|proton ?mail|webmail|wikipedia|youtube|bing|duckduckgo|ecosia|qwant"
-    r"|google (?:search|suche|docs|sheets|slides|drive)|(?:recherche|buscar con) google)\b"
-    r"|^(?:search|recherche|buscar|suche)$")
+    r"|google (?:search|suche|docs|sheets|slides|drive|maps)|(?:recherche|buscar con) google)\b")
+# The same, where a site signs its pages only: a bank's own page can be named "Search".
+_ELSEWHERE_SITE_RE = re.compile(r"^(?:search|recherche|buscar|suche|linkedin|facebook|instagram|reddit|notion|figma|trello|slack"
+                                r"|github|trustpilot|spotify|deezer|apple music)$")
+
+# The last button of a form. In a field's name ("Confirm email") they send nothing: see Policy.for_field().
+FORM_WORDS: tuple[str, ...] = (
+    "confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen",
+)
 
 # A click on a control whose label contains one of these is confirmed by the human first.
 DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
@@ -53,26 +62,31 @@ DEFAULT_CONFIRM_WORDS: tuple[str, ...] = (
     "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
     "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
     "publier", "publish", "post",
-    # The same in Spanish, then in German ("zahlen" alone is also "numbers").
-    "enviar", "envío", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "hacer pedido",
-    "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir", "papelera", "publicar",
-    "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "zahlung",
-    "zahlungspflichtig", "überweisen", "überweisung", "kaufen", "bestellen", "zur kasse", "löschen", "papierkorb",
-    "veröffentlichen", "posten",
-    # The last button of a form.
-    "confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen",
+    # The same in Spanish ("envío" is a delivery), then in German ("zahlen" alone is also "numbers").
+    "enviar", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
+    "hacer pedido", "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir",
+    "papelera", "publicar", "postear",
+    "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "paypal zahlen",
+    "zahlung", "zahlungspflichtig", "kostenpflichtig", "überweisen", "überweisung", "kaufen", "kauf abschließen", "bestellen",
+    "bestellung aufgeben", "bestellung abschließen", "zur kasse", "löschen", "papierkorb", "veröffentlichen", "posten",
+    *FORM_WORDS,
     # Accepting something that binds. "Accept" alone is every cookie banner: never here.
     "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
     "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
     "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
-    "accept terms", "accept the terms", "agree to the terms", "accept offer", "accept the offer",
-    "accept this offer", "accept invitation", "accept the invitation", "accept invite", "accept contract", "accept the contract",
+    "accept terms", "accept the terms", "accept all terms", "agree to terms", "agree to the terms", "accept offer",
+    "accept the offer", "accept this offer", "accept invitation", "accept the invitation", "accept this invitation",
+    "accept invite", "accept contract", "accept the contract", "accept agreement", "accept the agreement",
+    "accept the license agreement",
     "aceptar términos", "aceptar los términos", "acepto los términos", "aceptar condiciones", "aceptar las condiciones",
-    "acepto las condiciones", "aceptar oferta", "aceptar la oferta", "aceptar invitación", "aceptar la invitación",
-    "aceptar contrato", "aceptar el contrato",
+    "acepto las condiciones", "aceptar oferta", "aceptar la oferta", "acepto la oferta", "aceptar invitación",
+    "aceptar la invitación", "acepto la invitación", "aceptar contrato", "aceptar el contrato", "acepto el contrato",
     "bedingungen akzeptieren", "akzeptiere die bedingungen", "nutzungsbedingungen akzeptieren",
-    "akzeptiere die nutzungsbedingungen", "agb akzeptieren", "akzeptiere die agb", "angebot annehmen",
-    "einladung annehmen", "vertrag annehmen",
+    "akzeptiere die nutzungsbedingungen", "stimme den nutzungsbedingungen", "geschäftsbedingungen akzeptieren",
+    "akzeptiere die geschäftsbedingungen", "akzeptiere die allgemeinen geschäftsbedingungen", "stimme den geschäftsbedingungen",
+    "stimme den allgemeinen geschäftsbedingungen", "teilnahmebedingungen akzeptieren", "agb akzeptieren",
+    "akzeptiere die agb", "stimme den agb", "agb zustimmen", "angebot annehmen", "angebot akzeptieren",
+    "einladung annehmen", "einladung akzeptieren", "vertrag annehmen", "vertrag akzeptieren", "akzeptiere den vertrag",
 )
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
@@ -134,15 +148,23 @@ def _is_browser(name: str) -> bool:
     return _BROWSER_RE.search(_plain(name)) is not None
 
 
+_CUT_RE = re.compile(r"\s+[-\u2013\u2014\u00b7\u2022]\s+|\s*\|\s*|\s*:\s+")   # between the parts of a page's title
+
+
 def _page_title(app: str, title: str) -> Optional[list[str]]:
     """The parts of a web page's title ("Résumé", "PayPal"), the browser's own name left out; None when the window is
     not a browser's."""
-    parts = [p for p in re.split(r"\s+[-\u2013\u2014\u00b7\u2022]\s+|\s*\|\s*|\s*:\s+", title) if p.strip()]
+    parts = [p for p in _CUT_RE.split(title) if p.strip()]
     own = next((i for i in range(len(parts) - 1, 0, -1) if _is_browser(parts[i])), None)
     if own is None and not _is_browser(app):
         return None
     # "(3) WhatsApp": three unread; "PayPal and 2 more pages": Edge counts the other tabs
     return [re.sub(r"^\(\d+\)\s*|\s+(?:and|et|und|y)\s+\d+\s+\w+\s+\w+$", "", p.strip()) for p in parts[:own]]
+
+
+def on_web(app: str, title: str) -> bool:
+    """A web page is in front."""
+    return _page_title(app, title) is not None
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -222,6 +244,10 @@ class Policy:
         return cls(blocked_apps=apps, blocked_domains=tuple(d.lower().lstrip(".") for d in domains),
                    confirm_words=words)
 
+    def for_field(self) -> "Policy":
+        """The same rails for a click that only puts the cursor in a field."""
+        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS))
+
     # ── primitives ──────────────────────────────────────────────────────────
     def app_blocked(self, app: Optional[str]) -> bool:
         if not app:
@@ -270,14 +296,19 @@ class Policy:
             return None
         if (domain := self.blocked_domain_in(" ".join(parts))) is not None:
             return domain
+        # A site signs its pages at the end of the title; Edge writes the profile's name after it.
+        signed = 2 if "edge" in _fold(f"{app} {title}") else 1
+        site = parts[-signed:]
+        if any(_ELSEWHERE_SITE_RE.search(_plain(part)) for part in parts[1:][-signed:]):
+            return None
         whole = _fold(" ".join(parts))
         if (name := next((n for n in BLOCKED_TITLES if _match_word(whole, n)), None)) is not None:
             return name
-        # A site signs its pages at the end of the title; Edge writes the profile's name after it.
-        site = parts[-2:] if "edge" in _fold(f"{app} {title}") else parts[-1:]
+        cut = _CUT_RE.search(title or "")
+        own = site + (parts[:1] if cut and cut.group().strip() in ("|", ":") else [])
         for domain in self.blocked_domains:
             name = domain.rsplit(".", 1)[0]
-            if any(_squeeze(part) in (_squeeze(domain), _squeeze(name)) for part in parts):
+            if any(_squeeze(part) in (_squeeze(domain), _squeeze(name)) for part in (own if name in _COMMON_WORDS else parts)):
                 return domain
             if name not in _COMMON_WORDS and any(_match_word(_fold(part), name) for part in site):
                 return domain
@@ -286,7 +317,7 @@ class Policy:
     def confirm_word_in(self, label: Optional[str]) -> Optional[str]:
         if not label:
             return None
-        folded = _fold(label)
+        folded = _fold(re.sub(r"(?i)\bà valider\b", "", label))   # still to be done: a status, not a button
         for word in self.confirm_words:
             if _match_word(folded, word):
                 return word

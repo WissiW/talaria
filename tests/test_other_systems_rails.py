@@ -77,10 +77,35 @@ def test_with_no_clipboard_a_chat_gets_one_line_that_nothing_sends(monkeypatch, 
     assert calls == [{"action": "type", "text": "Bonjour Paul, D'accord pour demain. Camille"}]
 
 
-def test_a_terminal_takes_no_ctrl_v_so_its_lines_are_typed(clipboard):
-    d, calls, *_ = make("gnome-terminal-server", "Terminal", [])
-    run(d, ("type_text", {"text": "cd /tmp\nls"}))
+@pytest.mark.parametrize("title", ["Messagerie | LinkedIn", "Paul Martin - Chat", "Rédaction - Gmail"])
+def test_with_no_clipboard_a_web_page_gets_new_lines_that_never_send(monkeypatch, title):
+    monkeypatch.setattr(module, "_copy", lambda text: False)
+    d, calls, *_ = make("chrome", title + " - Google Chrome", FIELD)
+    assert run(d, ("type_text", {"text": "Bonjour,\r\n\nCamille"}))[0]["ok"]
+    new_line = {"action": "key", "keys": "shift+return"}
+    assert calls == [{"action": "type", "text": "Bonjour,"}, new_line, new_line, {"action": "type", "text": "Camille"}]
+
+
+def test_with_no_clipboard_a_web_spreadsheet_still_goes_down_the_cells(monkeypatch):
+    monkeypatch.setattr(module, "_copy", lambda text: False)
+    d, calls, *_ = make("chrome", "Budget - Google Sheets - Google Chrome", FIELD)
+    run(d, ("type_text", {"text": "12\n15"}))   # shift+return goes up there, over the cell above
+    assert calls == [{"action": "type", "text": "12\n15"}]
+
+
+@pytest.mark.parametrize("app", ["gnome-terminal-server", "ptyxis", "org.gnome.Ptyxis", "kgx", "org.gnome.Console", "terminator",
+                                 "foot", "urxvt", "mintty.exe", "guake", "yakuake", "tilda", "ConEmu64.exe", "putty.exe", "cmd.exe"])
+@pytest.mark.parametrize("more", [{}, {"paste": True}])
+def test_a_terminal_takes_no_ctrl_v_so_its_lines_are_typed(clipboard, app, more):
+    d, calls, *_ = make(app, "Terminal", [])
+    run(d, ("type_text", {"text": "cd /tmp\nls", **more}))
     assert calls == [{"action": "type", "text": "cd /tmp\nls"}]
+
+
+def test_an_app_whose_name_only_looks_like_a_terminal_s_is_pasted_into(clipboard):
+    d, calls, *_ = make("Football Manager", "", [])
+    run(d, ("type_text", {"text": "a\nb"}))
+    assert calls == [{"action": "key", "keys": "ctrl+v"}]
 
 
 def test_what_the_user_had_copied_comes_back_after_the_last_paste(clipboard):
@@ -99,6 +124,97 @@ def test_what_the_user_copies_meanwhile_is_kept(clipboard):
     clipboard["text"] = "copié entre-temps"
     clipboard["later"][0]()
     assert clipboard["text"] == "copié entre-temps"
+
+
+def each_paste(d, clipboard):
+    """What the clipboard holds at each key that pastes, copies or cuts."""
+    held, hands = [], d.raw_call
+
+    def call(args):
+        if args.get("keys") in ("ctrl+v", "ctrl+c", "ctrl+x", "ctrl+shift+v"):
+            held.append(clipboard["text"])
+        return hands(args)
+    d.raw_call = call
+    return held
+
+
+@pytest.mark.parametrize("keys", ["cmd+v", "ctrl+c", "cmd+x", "cmd+shift+v"])
+def test_a_plan_that_writes_then_pastes_pastes_what_the_user_had_copied(clipboard, keys):
+    d, *_ = make("Thunderbird", "", FIELD)
+    held = each_paste(d, clipboard)
+    assert all(r["ok"] for r in run(d, ("type_text", {"text": CHAT}), ("press_keys", {"keys": keys})))
+    assert held == [CHAT, "ce que j'avais copié"] and d.clock() >= module.CLIP_HOLD   # the first paste had its time
+    clipboard["text"] = CHAT   # what a copy of the text just written leaves
+    clipboard["later"][0]()
+    assert clipboard["text"] == CHAT   # given back once
+
+
+def test_other_keys_do_not_wait_for_the_clipboard(clipboard):
+    d, *_ = make("Thunderbird", "", FIELD)
+    run(d, ("type_text", {"text": CHAT}), ("press_keys", {"keys": "tab"}))
+    assert d.clock() == 0
+
+
+def test_with_nothing_copied_nothing_is_left_on_the_clipboard(clipboard):
+    clipboard["text"] = ""
+    d, *_ = make("Thunderbird", "", FIELD)
+    held = each_paste(d, clipboard)
+    run(d, ("type_text", {"text": CHAT}), ("press_keys", {"keys": "cmd+v"}))
+    assert held == [CHAT, ""]
+
+
+def test_a_copied_image_is_not_lost_the_text_is_typed(clipboard, monkeypatch):
+    monkeypatch.setattr(module, "_clipboard", lambda: None)
+    clipboard["text"] = "une image"
+    d, calls, *_ = make("Thunderbird", "", FIELD)
+    run(d, ("type_text", {"text": CHAT}))
+    assert calls == [{"action": "type", "text": CHAT}] and clipboard["text"] == "une image"
+
+
+def test_a_text_with_windows_line_ends_is_replaced_by_the_user_s_copy_too(clipboard, monkeypatch):
+    monkeypatch.setattr(module, "_clipboard", lambda: clipboard["text"].replace("\r\n", "\n"))   # as the real one reads
+    d, *_ = make("WhatsApp", "", FIELD)
+    run(d, ("type_text", {"text": "a\r\nb"}))
+    clipboard["later"][0]()
+    assert clipboard["text"] == "ce que j'avais copié"
+
+
+def test_a_paste_that_fails_gives_the_user_s_copy_back_too(clipboard):
+    d, *_ = make("WhatsApp", "", FIELD)
+    hands = d.raw_call
+
+    def broken(args):
+        if args.get("keys") == "ctrl+v":
+            raise RuntimeError("computer_use")
+        return hands(args)
+    d.raw_call = broken
+    assert not run(d, ("type_text", {"text": "a\nb"}))[0]["ok"]
+    clipboard["later"][0]()
+    assert clipboard["text"] == "ce que j'avais copié"
+
+
+@pytest.mark.parametrize("tool", ["wl-paste", "xclip"])
+@pytest.mark.parametrize("kinds,held,read", [
+    ("TARGETS\nUTF8_STRING\ntext/plain", "café\n", "café\n"),
+    ("text/html\nimage/png", "<img>", None),                                # an image copied in a browser
+    ("text/uri-list\nx-special/gnome-copied-files\ntext/plain", "/tmp/a", None),   # files
+    (None, "", ""),                                                         # nothing copied
+])
+def test_on_linux_only_a_copied_text_is_read(monkeypatch, tool, kinds, held, read):
+    def fake_run(command, **kw):
+        asks_kinds = "--list-types" in command or "TARGETS" in command
+        out = kinds if asks_kinds else held
+        return type("Done", (), {"returncode": 1 if kinds is None else 0, "stdout": (out or "").encode()})
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module.shutil, "which", lambda name: name if name == tool else None)
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    assert module._clipboard() == read
+
+
+def test_the_windows_clipboard_with_an_image_is_not_read_as_empty(monkeypatch):
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    monkeypatch.setattr(module.subprocess, "run", lambda command, **kw: type("Done", (), {"returncode": 3, "stdout": b""}))
+    assert module._clipboard() is None
 
 
 def test_the_windows_clipboard_is_read_as_utf8_without_flashing_a_console(monkeypatch):
@@ -130,6 +246,10 @@ NEXT = [(1, "Button", "Continuer", BOX), (2, "Text", "hunter2-Correct-Horse", (1
     ("", "Accueil - Banque Populaire Rives de Paris - Brave"),
     ("chromium-browser", "Qonto | Transactions"),
     ("Bitwarden", "Bitwarden"), ("KeePassXC.exe", "coffre.kdbx - KeePassXC"),
+    ("chrome", "Recherche - Crédit Agricole - Google Chrome"), ("chrome", "Search | PayPal - Google Chrome"),
+    ("chrome", "Mon espace - Recherche - Crédit Agricole - Google Chrome"),
+    ("chrome", "Shine - Google Chrome"), ("chrome", "Accueil | Wise - Google Chrome"),
+    ("chrome", "Wise: Send money - Google Chrome"), ("chrome", "SG | Banque et assurances - Google Chrome"),
 ])
 def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(app, title):
     d, calls, shown, seen = make(app, title, NEXT, snap=lambda: {"image": "AAAA"})
@@ -152,6 +272,9 @@ def test_a_password_app_or_a_bank_page_in_front_is_neither_shown_nor_operated(ap
     ("chrome", "Virement Qonto - Google Docs - Google Chrome"),
     ("chrome", "Votre relevé Crédit Agricole - camille@example.com - Gmail - Google Chrome"),
     ("chrome", "Be wise about money"), ("Word", "PayPal - Word"), ("Thunderbird", "PayPal: votre reçu"),
+    ("chrome", "Shine • Collective Soul - Google Chrome"), ("chrome", "Shine | Spotify - Google Chrome"),
+    ("chrome", "Qonto | LinkedIn - Google Chrome"), ("chrome", "Qonto - Notion - Google Chrome"),
+    ("chrome", "Qonto – Figma - Google Chrome"), ("chrome", "Crédit Agricole - Google Maps - Google Chrome"),
 ])
 def test_a_mail_a_search_or_a_page_about_a_bank_stays_open_to_talaria(app, title):
     d, calls, shown, seen = make(app, title, NEXT)
@@ -171,6 +294,20 @@ def test_once_the_protected_page_has_gone_the_plan_goes_on():
     assert run(d, ("open_url", {"url": "https://example.com"}), ("click", {"label": "Continuer"}))[1]["ok"]
 
 
+def test_a_bank_page_that_comes_up_during_a_wait_is_not_operated():
+    d, calls, *_ = make("chrome", "Agenda - Google Chrome", NEXT)
+    bank, *_ = make("chrome", "PayPal: Résumé - Google Chrome", NEXT)
+    d.raw_call = lambda args: calls.append(args) or bank.raw_call(args)
+    waited, clicked = run(d, ("wait", {"seconds": 1}), ("click", {"label": "Continuer"}))
+    assert waited["ok"] and clicked.get("refused") and {c["action"] for c in calls} == {"capture"}
+
+
+def test_an_app_that_opens_on_a_bank_page_is_not_waited_for():
+    d, *_ = make("chrome", "PayPal: Résumé - Google Chrome", NEXT, launch=lambda name, **kw: {"ok": True, "opened": name})
+    run(d, ("open_app", {"name": "Chrome"}))
+    assert d.clock() == 0
+
+
 def test_a_shell_layer_over_a_password_app_does_not_uncover_it():
     replies = {"": ("ClickToDo.exe", ""), "Bitwarden": ("Bitwarden", "Bitwarden")}
 
@@ -188,7 +325,7 @@ def test_a_shell_layer_over_a_password_app_does_not_uncover_it():
 # ── Enter in a chat ──────────────────────────────────────────────────────────
 
 CHATS = [("WhatsApp.Root", ""), ("ms-teams.exe", ""), ("Slack", "general (Canal) - Atelier - Slack"),
-         ("firefox", "(3) WhatsApp — Mozilla Firefox")]
+         ("firefox", "(3) WhatsApp — Mozilla Firefox"), ("chrome", "Telegram Web - Google Chrome")]
 
 
 @pytest.mark.parametrize("app,title", CHATS)
@@ -221,6 +358,55 @@ def test_the_countdown_before_enter_shows_what_is_sent():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, ("type_text", {"text": "ok pour demain", "submit": True}))
     assert countdowns(shown)[0]["text"] == "ok pour demain"
+
+
+def test_two_sends_in_one_plan_wait_twice():
+    d, calls, shown, _ = make("WhatsApp", "", FIELD)
+    run(d, *[("type_text", {"text": text, "submit": True}) for text in ("à demain", "bonne soirée")])
+    assert [m["text"] for m in countdowns(shown)] == ["à demain", "bonne soirée"]
+
+
+@pytest.mark.parametrize("name", ["Envoyer un message dans #general", "Enviar mensaje a #general", "Nachricht an Paul senden"])
+def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name):
+    d, calls, shown, _ = make("Discord", "", [(1, "Edit", name, BOX)])
+    run(d, ("type_text", {"label": name, "text": "ok pour demain", "submit": True}))
+    assert [m["text"] for m in countdowns(shown)] == ["ok pour demain"]
+
+
+@pytest.mark.parametrize("name", ["Rechercher ou démarrer une discussion", "Search", "Champ de recherche", "Buscar un chat", "Suchen"])
+def test_looking_for_someone_in_a_chat_app_does_not_wait(name):
+    d, calls, shown, _ = make("WhatsApp.Root", "", [(1, "Edit", name, BOX), (2, "Edit", "Message", (10, 400, 80, 30))])
+    run(d, ("type_text", {"label": name, "text": "Paul", "submit": True}),
+        ("type_text", {"label": "Message", "text": "ok pour demain", "submit": True, "intent": "send"}))
+    assert [m["text"] for m in countdowns(shown)] == ["ok pour demain"]
+
+
+@pytest.mark.parametrize("name,said,intent", [
+    ("Envoyer un message dans #recherche", "", "none"),   # a channel's name
+    ("", "Rechercher", "none"),                           # only the model says so
+    ("Rechercher", "", "send"),
+])
+def test_a_field_not_known_to_be_a_search_still_waits(name, said, intent):
+    d, calls, shown, _ = make("Slack", "", [(1, "Edit", name, BOX)])
+    run(d, ("type_text", {"element": 1, "label": said, "text": "ok", "submit": True, "intent": intent}))
+    assert len(countdowns(shown)) == 1
+
+
+CONFIRM_FIELDS = ["Confirmer l'adresse e-mail", "Confirm email", "E-Mail bestätigen", "Confirmar correo"]
+
+
+@pytest.mark.parametrize("name", CONFIRM_FIELDS)
+def test_filling_the_second_email_field_of_a_form_does_not_wait(name):
+    d, calls, shown, _ = make("chrome", "Inscription - Google Chrome", [(1, "Edit", name, BOX)])
+    assert run(d, ("type_text", {"label": name, "text": "camille@example.com"}))[0]["ok"] and not countdowns(shown)
+
+
+@pytest.mark.parametrize("name", CONFIRM_FIELDS)
+def test_a_button_of_that_name_still_waits(name):
+    for step in (("click", {"label": name}), ("type_text", {"label": name, "text": "x"})):
+        d, calls, shown, _ = make("chrome", "Inscription - Google Chrome", [(1, "Button", name, BOX)])
+        run(d, step)
+        assert len(countdowns(shown)) == 1
 
 
 # ── A button with no name ────────────────────────────────────────────────────

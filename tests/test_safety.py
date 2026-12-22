@@ -124,6 +124,15 @@ def test_a_line_break_typed_into_a_chat_is_asked_like_a_return():
     "J'accepte les CGU", "I agree to the Terms", "I accept the terms and conditions", "Accept offer", "Accept invitation", "Accept the contract",
     "Acepto los términos y condiciones", "Aceptar la oferta", "Aceptar invitación", "Aceptar el contrato",
     "AGB akzeptieren", "Ich akzeptiere die Nutzungsbedingungen", "Angebot annehmen", "Einladung annehmen", "Vertrag annehmen",
+    "Geschäftsbedingungen akzeptieren", "Allgemeine Geschäftsbedingungen akzeptieren",
+    "Ich akzeptiere die Allgemeinen Geschäftsbedingungen", "Ich stimme den Nutzungsbedingungen zu", "Ich stimme den AGB zu",
+    "Ich stimme den Allgemeinen Geschäftsbedingungen zu", "AGB zustimmen", "Teilnahmebedingungen akzeptieren",
+    "Ich akzeptiere den Vertrag", "Einladung akzeptieren", "Angebot akzeptieren",
+    "Acepto la oferta", "Acepto la invitación", "Acepto el contrato",
+    "Accept all terms", "Agree to terms", "Accept this invitation", "I accept the license agreement",
+    # paying and publishing, as shops and networks write it
+    "Kauf abschließen", "Bestellung aufgeben", "Bestellung abschließen", "Kostenpflichtig bestellen", "Mit PayPal zahlen",
+    "Realizar el pedido", "Posten", "Postear",
 ])
 def test_the_same_buttons_are_asked_in_the_four_languages(label):
     assert click(label) is not None and click(label)[0] == "approve"
@@ -133,6 +142,7 @@ def test_the_same_buttons_are_asked_in_the_four_languages(label):
     "Tout accepter", "Accepter", "Accepter les cookies", "J'accepte", "Accept all", "Accept", "Accept cookies", "Allow",
     "Aceptar", "Aceptar todo", "Alle akzeptieren", "Akzeptieren", "Zustimmen", "OK",
     "Gesendet", "Enviados", "Zahlen", "Mis pedidos", "Posteingang", "Confirmation", "Bestätigungen", "Validation", "Termine",
+    "Envío gratis", "Gastos de envío", "À valider", "Devis à valider", "Allgemeine Geschäftsbedingungen", "Vertrag", "Bestellungen",
 ])
 def test_cookie_banners_and_ordinary_names_never_wait(label):
     assert click(label) is None

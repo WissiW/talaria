@@ -388,6 +388,22 @@ enum SelfTest {
         check("La glisser ne l'ouvre pas", !DispatchQueue.main.sync { layout.clicked }, "")
         let stayed = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: 1, height: 1)) }
         check("Un clic qui tremble reste un clic", stayed == .zero && DispatchQueue.main.sync { layout.clicked }, "\(stayed)")
+        // Open, its buttons take a press that trembles; and nothing is dragged while it counts down to a send.
+        Thread.sleep(forTimeInterval: 0.6)
+        let beside = DispatchQueue.main.sync { layout.glass.midX - Pill.size.width / 2 }
+        let button = DispatchQueue.main.sync { pill.testDrag(from: beside, by: NSSize(width: 6, height: 2)) }
+        check("Sur les boutons, un clic qui tremble reste un clic", button == .zero, "\(button)")
+        pill.countdown("J'envoie : « Bonjour »", left: 3, total: 3)
+        Thread.sleep(forTimeInterval: 0.6)
+        let counting = DispatchQueue.main.sync { pill.testDrag(from: beside, by: NSSize(width: 40, height: 0)) }
+        check("Pendant un compte à rebours, « Annuler » n'est jamais pris pour un glisser", counting == .zero, "\(counting)")
+        pill.setState("À l'écoute")
+        let desk = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        check("Lâchée hors de l'écran, la sphère y revient",
+              Pill.settled(NSPoint(x: 1800, y: 100), in: desk) == NSPoint(x: 1411, y: 100)
+                  && Pill.settled(NSPoint(x: -300, y: -200), in: desk) == NSPoint(x: 29, y: 0)
+                  && Pill.settled(NSPoint(x: 700, y: 890), in: desk).y == 900 - Pill.size.height
+                  && Pill.settled(NSPoint(x: 700, y: 100), in: desk) == NSPoint(x: 700, y: 100), "")
         // Once the request is sent, the keyboard goes back to the app in front.
         let had = DispatchQueue.main.sync { layout.typing = true; return pill.testTakeKeys() }
         DispatchQueue.main.sync { pill.testSubmit("Ouvre Notes") }

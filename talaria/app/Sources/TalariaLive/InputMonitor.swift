@@ -34,7 +34,8 @@ final class InputMonitor {
                 self?.handle(event)
                 return nil
             }
-            self?.lastTyped = Date()  // typing to Talaria itself: an app opening would take the rest of the words
+            // Return sends the request: nothing more is being typed.
+            if ![36, 76].contains(event.keyCode) { self?.lastTyped = Date() }  // typing to Talaria itself: an app opening would take the rest of the words
             return event
         }) {
             monitors.append(local)

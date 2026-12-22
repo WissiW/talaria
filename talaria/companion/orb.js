@@ -17,7 +17,7 @@ vec3 w=wing(k);float lit=.93+.12*sin(t*.8-q.x*2.4+q.y*1.2);float a=clamp((w.r*1.
 vec3 body=mix(mix(sky,mid,.12),ice,smoothstep(-.75,.45,q.x*.75+q.y*.75+.15+e*.25));c=mix(c,body,a*(.90+.08*e));
 float fr=pow(1.-z,2.6);c+=mix(sky,vec3(1.),.25)*fr*(.30+.75*smoothstep(-.35,1.,u.y*.9-u.x*.35));c+=lil*fr*.35*smoothstep(0.,1.,-u.y);
 vec2 l=(u-vec2(-.40,.62))*mat2(.83,.56,-.56,.83);c+=.42*exp(-dot(l*vec2(2.6,7.),l*vec2(2.6,7.)));
-float g=exp(-max(r-1.,0.)*5.2)*(.36+.12*sin(t*1.7)+e*.45)*(1.-smoothstep(1.18,1.48,r));
+float g=exp(-max(r-1.,0.)*5.2)*(.36+.12*sin(t*1.7)+e*.45)*(1.-smoothstep(1.05,1.30,r));
 gl_FragColor=vec4(mix(mid*1.2*g,c,inside),mix(g,1.,inside));}`
 const WING = ['M3.5 18.5C3.5 9.5 10.5 3.5 21.5 2.5 20.8 9.5 14 14.2 3.5 18.5Z', 'M6.8 19C11.5 17.2 16.5 14.8 20.3 10.8 20 15.8 14.5 19.4 6.8 19Z', 'M9.8 21C13.5 20.9 16.8 19.8 19 17.2 17.9 21.4 13.6 22.8 9.8 21Z']
 const SPEED = { acting: 2, connecting: 2, speaking: 1.7, listening: 1.05, confirm: 0.8 }

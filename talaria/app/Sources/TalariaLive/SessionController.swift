@@ -1573,7 +1573,10 @@ final class SessionController {
                 return
             }
             let result = self.run(name, args, generation: self.turnGeneration)
-            if (result["took_over"] as? Bool) == true { self.turnInterrupted = true }  // replanned once they let go
+            if (result["took_over"] as? Bool) == true {
+                self.turnInterrupted = true  // replanned once they let go
+                if name == "click" { self.uncount(args) }
+            }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
             if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
@@ -1589,12 +1592,23 @@ final class SessionController {
     /// else three times (unless the user said "trois fois").
     private var clicked: (task: String, counts: [String: Int]) = ("", [:])
 
+    private func clickKey(_ args: [String: Any]) -> String? {
+        let label = (args["label"] as? String) ?? number(args["element"]).flatMap { elements.control(Int($0)) }?.label ?? ""
+        guard !label.isEmpty else { return nil }
+        return Snapper.normalize(label).isEmpty ? label : Snapper.normalize(label)
+    }
+
+    /// A click the user's hand stopped did not happen: it may be asked again.
+    private func uncount(_ args: [String: Any]) {
+        guard let key = clickKey(args), let count = clicked.counts[key] else { return }
+        clicked.counts[key] = max(0, count - 1)
+    }
+
     private func repeated(_ args: [String: Any], id: String) -> String? {
         if clicked.task != id { clicked = (id, [:]) }
         let control = number(args["element"]).flatMap { elements.control(Int($0)) }
         let label = (args["label"] as? String) ?? control?.label ?? ""
-        guard !label.isEmpty else { return nil }
-        let key = Snapper.normalize(label).isEmpty ? label : Snapper.normalize(label)
+        guard let key = clickKey(args) else { return nil }
         let count = (clicked.counts[key] ?? 0) + 1
         clicked.counts[key] = count
         guard count > (control?.role == "AXCheckBox" ? 1 : 3) else { return nil }
@@ -1902,6 +1916,7 @@ final class SessionController {
                     self.currentGeneration != started || self.stopRequested
                 }
                 if target == nil {
+                    if let gone = late() { return gone }  // the search was cut short: the name may well be there
                     return ["ok": false, "error": "No control named «\(label)» appeared within \(patience) s. "
                                                    + "Look at the new screenshot and list of controls."]
                 }
@@ -1969,8 +1984,8 @@ final class SessionController {
             if press != .refused {
                 Trace.log("SANS SOURIS : « \(target?.label ?? snapped?.label ?? "?") »" + (press == .unsure ? " (sans réponse sûre)" : ""))
             } else if !actuator.click(at: point, right: right, count: count, flags: held,
-                                      proceed: { !self.stopRequested }) {
-                return ["ok": false, "error": "Stopped by the user."]  // stopped while the pointer was on its way
+                                      proceed: { late() == nil }) {
+                return late() ?? ["ok": false, "error": "Stopped by the user."]  // stopped while the pointer was on its way
             }
             // Not sure it was pressed: the brain looks at the screen before saying it was.
             var state: [String: Any] = press == .unsure

@@ -12,6 +12,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: the capsule is dragged from anywhere on it, and opens when you click it, not while you move it.
 - The sphere is alive: it breathes, its feathers beat, and it swells with your voice and its own, with waves around it
   on the Mac. It stays still when the system asks for less motion.
+- A thin rainbow turns slowly around the capsule's glass, as on a soap bubble; copper when it is about to act.
 
 ## 0.16.0 — 2026-12-21
 

@@ -87,6 +87,13 @@ final class Pill: NSObject, NSWindowDelegate {
         screens.contains { $0.insetBy(dx: 20, dy: 0).contains(NSPoint(x: point.x, y: point.y + 30)) }
     }
 
+    /// Where a released capsule settles (bottom of the panel, under the sphere's centre): the sphere whole on the
+    /// screen, and room above for the exchange.
+    static func settled(_ point: NSPoint, in area: NSRect) -> NSPoint {
+        NSPoint(x: min(max(point.x, area.minX + 29), area.maxX - 29),
+                y: max(min(point.y, area.maxY - Pill.size.height), area.minY))
+    }
+
     func windowDidMove(_ notification: Notification) {
         guard let panel, NSEvent.pressedMouseButtons & 1 == 1 else { return }  // moved by the user, not by us
         keepOnScreen()
@@ -102,9 +109,11 @@ final class Pill: NSObject, NSWindowDelegate {
             guard let self, self.settling == mine, let panel = self.panel else { return }
             if NSEvent.pressedMouseButtons & 1 == 1 { return self.keepOnScreen() }
             self.side(panel)  // once released: never flips while it is being dragged
-            guard let area = self.area(panel), panel.frame.maxY > area.maxY else { return }
+            guard let area = self.area(panel) else { return }
             var frame = panel.frame
-            frame.origin.y = area.maxY - frame.height
+            let settled = Pill.settled(NSPoint(x: frame.midX, y: frame.minY), in: area)
+            guard settled != NSPoint(x: frame.midX, y: frame.minY) else { return }
+            frame.origin = NSPoint(x: settled.x - frame.width / 2, y: settled.y)
             panel.setFrame(frame, display: true, animate: true)
             UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.midX, y: frame.minY)), forKey: Pill.positionKey)
         }
@@ -120,12 +129,14 @@ final class Pill: NSObject, NSWindowDelegate {
         case .leftMouseDown:
             // Not from the text field, where a drag selects words.
             let field = layout.typing && Pill.size.height - at.y > layout.glass.minY + 58
-            held = inGlass(at) && !field ? (mouse(), panel.frame.origin) : nil
+            // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
+            held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
         case .leftMouseDragged:
             guard let held else { return false }
             let now = mouse(), by = NSSize(width: now.x - held.mouse.x, height: now.y - held.mouse.y)
             if !layout.dragging {
-                guard hypot(by.width, by.height) >= 4 else { return true }
+                // Away from the sphere are the buttons: a click that trembles stays a click.
+                guard hypot(by.width, by.height) >= (abs(at.x - Pill.size.width / 2) <= 29 ? 4 : 12) else { return true }
                 layout.dragging = true
                 panel.letGo(event)  // a button it was held by must not take this for a click
             }
@@ -224,6 +235,7 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             self.showing += 1
             self.onScreen = true
+            self.held = nil
             self.layout.rest()  // a new session: nothing the mouse or the keyboard opened before still holds
             let panel = self.panel ?? self.build()
             self.panel = panel
@@ -431,6 +443,7 @@ struct PillView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 29, style: .continuous))  // words sliding in or out never show beside the glass
                 .modifier(Glass(alert: alert))
+                .overlay(Rim(alert: alert, live: activity.phase != .idle))
                 .background(GeometryReader { box in
                     Color.clear
                         .onAppear { layout.glass = box.frame(in: .global) }
@@ -718,6 +731,31 @@ private struct RoundButton: View {
 
 /// Liquid Glass on macOS 26 and later; the classic translucent material before. Darkened a little so that white
 /// text stays readable over a white page as well as over a dark one.
+/// The edge of the capsule: a thin rainbow that turns slowly, as on a soap bubble. Copper when it is about to act.
+private struct Rim: View {
+    let alert: Bool
+    let live: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+    private static let rainbow = [Color(red: 1, green: 0.45, blue: 0.60), Color(red: 1, green: 0.72, blue: 0.42), Color(red: 0.98, green: 0.93, blue: 0.52),
+                                  Color(red: 0.45, green: 0.93, blue: 0.68), Color(red: 0.38, green: 0.78, blue: 1), Color(red: 0.68, green: 0.55, blue: 1),
+                                  Color(red: 1, green: 0.45, blue: 0.60)]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still || !live)) { time in
+            let turn = still ? 0 : (time.date.timeIntervalSinceReferenceDate / 12).truncatingRemainder(dividingBy: 1)
+            let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
+            let paint = AngularGradient(colors: alert ? [Color(red: 1, green: 0.63, blue: 0.43)] : Rim.rainbow, center: .center, angle: .degrees(360 * turn))
+            ZStack {
+                shape.strokeBorder(paint, lineWidth: 4).blur(radius: 3).opacity(0.55)
+                shape.strokeBorder(paint, lineWidth: 1.5).opacity(0.9)
+            }
+            .clipShape(shape)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct Glass: ViewModifier {
     let alert: Bool
     var radius: CGFloat = 29

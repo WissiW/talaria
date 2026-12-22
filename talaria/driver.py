@@ -372,15 +372,21 @@ def parse_capture(result: Any) -> Screen:
     return screen
 
 
-def extent_for(screen: Screen, shot: dict[str, Any]) -> Optional[tuple[float, float]]:
-    """The screen in element coordinates. The companion gives its logical size and scale factor; elements come in
-    logical points (macOS, most Linux) or in physical pixels (Windows with scaling): their reach tells which."""
+def extent_for(screen: Screen, shot: dict[str, Any], *, platform: Optional[str] = None) -> Optional[tuple[float, float]]:
+    """The screen in element coordinates. The companion gives its logical size and scale factor; Windows UIA and
+    mouse coordinates use physical pixels regardless of front-window width, macOS AX uses logical points, and Linux
+    uses element reach to distinguish scaled X11 from logical Wayland."""
     try:
         width, height, factor = float(shot.get("width") or 0), float(shot.get("height") or 0), float(shot.get("scale") or 1)
     except (TypeError, ValueError):
         return None
     if not (width and height):
         return None
+    os_name = sys.platform if platform is None else platform
+    if os_name == "win32":
+        return (width * factor, height * factor) if factor > 1 else (width, height)
+    if os_name == "darwin":
+        return (width, height)
     reach = max((c.box[0] + c.box[2] for c in screen.controls.values() if c.box), default=0.0)
     if factor > 1 and reach > width * 1.05:
         return (width * factor, height * factor)
@@ -937,12 +943,12 @@ class Driver:
         if taking is not None:
             taking.join()
             if shot.get("image") and not self.screen.hidden:   # taken before it was known what is in front: dropped here
-                self._last_shot = shot
+                self._last_shot = {"width": shot.get("width"), "height": shot.get("height"), "scale": shot.get("scale")}
                 self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
-                self.screen.extent = extent_for(self.screen, shot)
+                self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
         elif not with_image and self._last_shot is not None:
             # Keep display extent across control-only polls so coordinate clicks and cursor glides stay scaled.
-            self.screen.extent = extent_for(self.screen, self._last_shot)
+            self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
         self.seen = [c.label for c in self.screen.controls.values() if c.label]
         return {"image": self.screen.image, "mime": self.screen.mime, "elements": self.screen.listing(),
                 **({"note": note} if note else {})}

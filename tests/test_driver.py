@@ -67,9 +67,23 @@ def test_positions_follow_the_whole_screen_when_the_companion_sends_it():
     screen.extent = extent_for(screen, {"width": 2000, "height": 1000, "scale": 1})
     assert screen.listing().splitlines()[1] == "1 bouton «Écrire» 25,25"
     assert screen.to_native(500, 500) == [1000, 500]
-    # Windows with 150 % scaling: elements in physical pixels reach past the logical width
+    # Linux X11 with 150 % scaling: elements in physical pixels reach past the logical width
     wide = parse_capture("capture mode=ax 10x10\n  #1 AXButton 'X' @ (2800, 0, 50, 50)\n")
-    assert extent_for(wide, {"width": 1920, "height": 1080, "scale": 1.5}) == (2880.0, 1620.0)
+    assert extent_for(wide, {"width": 1920, "height": 1080, "scale": 1.5}, platform="linux") == (2880.0, 1620.0)
+    # Windows 150 % scaling with a narrow or empty front window must still use physical pixels
+    narrow = parse_capture("capture mode=ax 10x10\n  #1 Button 'Ok' @ (200, 100, 80, 40)\n")
+    assert extent_for(narrow, {"width": 1664, "height": 1110, "scale": 1.5}, platform="win32") == (2496.0, 1665.0)
+    assert extent_for(Screen(), {"width": 1664, "height": 1110, "scale": 1.5}, platform="win32") == (2496.0, 1665.0)
+    # Driver._look() forwards self.platform so narrow Windows windows stay physical on any host OS
+    hands_win = Hands("capture mode=ax 10x10\n  #1 Button 'Ok' @ (200, 100, 80, 40)\n")
+    d_win = Driver(hands_win, Policy(), platform="win32", sleep=lambda _: None, approvals="off",
+                   snap=lambda: {"image": "AA==", "mime": "image/jpeg", "width": 1664, "height": 1110, "scale": 1.5})
+    d_win.look()
+    assert d_win.screen.extent == (2496.0, 1665.0)
+    d_win._look(with_image=False)
+    assert d_win.screen.extent == (2496.0, 1665.0)
+    # macOS Retina stays in logical points even if a control extends past width * 1.05
+    assert extent_for(wide, {"width": 1920, "height": 1080, "scale": 2.0}, platform="darwin") == (1920.0, 1080.0)
 
 
 def test_a_click_by_element_checks_the_label_and_follows_the_name():

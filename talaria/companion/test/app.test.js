@@ -86,6 +86,38 @@ async function launch (t, { alone = true, platform = process.platform } = {}) {
     } }
 }
 
+test('asleep or locked: the session ends, a request under way with it', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  for (const event of ['suspend', 'lock-screen']) {
+    await r.errand()
+    assert.equal((await r.state()).busy, true)
+    r.electron.powerMonitor.emit(event)
+    assert.equal((await r.state()).phase, 'idle', event)
+    assert.equal(r.brain.sent.at(-1).type, 'cancel')
+  }
+})
+
+test('Linux says nothing when it locks: Talaria looks', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  await r.errand()
+  r.pass(10)
+  assert.equal((await r.state()).phase, 'live')
+  r.idle.state = 'locked'
+  r.pass(5)
+  assert.equal((await r.state()).phase, 'idle')
+})
+
+test('Linux locked during a countdown: the send does not go', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  await r.errand()
+  r.pass(5)
+  r.idle.state = 'locked'
+  r.brain.tell({ type: 'countdown', id: 'hermes-1', text: 'Envoyer', seconds: 3 })
+  r.pass(1)
+  assert.equal((await r.state()).phase, 'idle')
+  assert.equal(r.brain.sent.at(-1).type, 'cancel')
+})
+
 test('you are writing in the capsule: the session waits for you', async t => {
   const r = await launch(t)
   await r.talk()

@@ -22,7 +22,7 @@ function rig (options = {}) {
       respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
       speak: (text, delegation) => spoken.push([text, delegation]), note: () => {}, mute: () => {} },
     ui: { changed: () => ui.changes++, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
-      escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }) },
+      escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }), locked: () => false },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
     history: { save: s => saved.push(s) },

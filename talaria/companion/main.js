@@ -137,6 +137,7 @@ function start () {
     show: () => { capsule.setBounds(capsuleBounds()); capsule.showInactive(); overlay.showInactive() },
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
+    locked: () => process.platform === 'linux' && powerMonitor.getSystemIdleState(60) === 'locked',  // no 'lock-screen' there
     escape: setEscape,
     snap
   }
@@ -288,8 +289,8 @@ app.whenReady().then(() => {
   webSession.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(permission === 'media'))
   webSession.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'media')
   start()
-  // Asleep, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
-  powerMonitor.on('suspend', () => { if (session && session.phase !== 'idle') session.stop() })
+  // Asleep or locked, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
+  for (const event of ['suspend', 'lock-screen']) powerMonitor.on(event, () => session.stop())
 })
 
 app.on('window-all-closed', () => {})  // lives in the background, like the Mac app

@@ -30,7 +30,7 @@ class Session {
     this.brain = brain       // { send(message), start(), stop(), running() }
     this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
                              //   speak(text, delegation), note(text, delegation), mute(bool) }
-    this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise }
+    this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
     this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
     this.clock = clock
@@ -192,7 +192,8 @@ class Session {
     this.changed()
   }
 
-  /** A session nobody uses any more ends as when the user closes it. */
+  /** A session nobody uses any more ends as when the user closes it; one on a locked computer too, where the system
+   * does not say it (Linux). Looked at every 5 s, every second when something is about to be sent. */
   watchForgotten () {
     const watch = this.forgottenWatch = {}
     this.later(() => {
@@ -200,9 +201,9 @@ class Session {
       const now = this.clock()
       if (this.held()) this.doneAt = now
       const silent = now - this.doneAt
-      if (silent >= FORGOTTEN_MAX_MS || (silent >= FORGOTTEN_MS && now - this.lastWords >= PAUSE_MS)) this.stop()
+      if (this.ui.locked() || silent >= FORGOTTEN_MAX_MS || (silent >= FORGOTTEN_MS && now - this.lastWords >= PAUSE_MS)) this.stop()
       else this.watchForgotten()
-    }, 5000)
+    }, this.countdown ? 1000 : 5000)
   }
 
   /** Something is under way or waited for. */
@@ -654,6 +655,7 @@ class Session {
           this.changed()
         }
         this.later(tick, 1000)
+        this.watchForgotten()
         this.changed()
         break
       }

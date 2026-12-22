@@ -461,7 +461,8 @@ def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
 
 def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     """One step of a plan, or a call on its own: (tool, args, "") once its name is known (aliases folded), or ("", {}, why)
-    when no tool runs it, so the plan stops there instead of saying it did what it skipped."""
+    when no tool runs it, so the plan stops there instead of saying it did what it skipped. The same, with the tool's name,
+    for text to type that has nothing in it: the hands would call that done."""
     if not isinstance(step, dict):
         return "", {}, "A step must be {tool, args}."
     tool, args = str(step.get("tool") or "").strip(), _read_json(step.get("args") or {})
@@ -477,6 +478,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
                         "A Hermes tool (web_search…) is called on its own, outside act.")
+    if tool == "type_text" and args.get("text") in (None, ""):
+        return tool, {}, "`text` was empty: nothing was typed. Send the text, or press_keys for a key alone."
     if step.get("about") and "about" not in args:
         args["about"] = step["about"]
     return tool, _declared(args, step.get("intent")), ""
@@ -493,8 +496,8 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     if wire["name"] != "act":
         say = args.get("say")
         tool, args, why = _step({"tool": wire["name"], "args": args}, screen_tools)
-        if why:
-            return [wire]   # none of the screen's: Hermes's, or `finish`
+        if why:   # with no tool, none of the screen's: Hermes's, or `finish`
+            return [{"call_id": wire["call_id"], "name": INVALID, "args": {"error": why}, "_origin": wire}] if tool else [wire]
         alone = {**wire, "name": tool, "args": args}
         if tool not in CLOSES or not isinstance(say, str):
             return [alone]

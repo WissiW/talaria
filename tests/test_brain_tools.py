@@ -774,3 +774,25 @@ def test_a_plan_whose_app_did_not_come_in_front_is_not_said_done():
     text, turns, _, asked = ends([plan], {"c1.0": {"ok": True, "seen": False}})
     assert (text, turns) == (LOOKED, 2) and "no window of it" in answers(asked)["c1"]["say"]["why"]
     assert ends([plan], {"c1.0": {"ok": True, "seen": True}})[:2] == ends([plan], {"c1.0": OK})[:2] == (OPENED, 1)   # an app that says nothing of it: as before
+
+
+# ── Text with nothing in it ──────────────────────────────────────────────────
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("args", [{}, {"text": ""}, {"text": None}, {"text": "", "submit": True, "say": "C'est écrit."}])
+def test_typing_nothing_is_not_done_and_the_model_is_told(args, streamed):
+    text, turns, sent, asked = ends([call(1, "type_text", args)], {}, streamed=streamed)
+    assert (text, turns) == (LOOKED, 2) and not any(m["type"] in ("action", "actions") for m in sent)
+    assert answers(asked)["c1"]["ok"] is False and "nothing was typed" in answers(asked)["c1"]["error"]
+
+
+def test_a_plan_stops_where_it_types_nothing():
+    steps = [{"tool": "click", "args": {"label": "Titre"}}, {"tool": "type_text", "args": {"label": "Titre"}}, {"tool": "press_keys", "args": {"keys": "return"}}]
+    text, turns, sent, asked = ends([call(1, "act", {"steps": steps, "say": "C'est écrit."})], {"c1.0": OK})
+    assert [c["name"] for m in sent for c in m.get("calls") or []] == ["click"] and text == LOOKED
+    assert "nothing was typed" in answers(asked)["c1"]["steps"][1]["result"]["error"]
+
+
+def test_a_space_a_line_break_or_a_zero_is_text():
+    for text in (" ", "\n", 0):
+        assert ends([call(1, "type_text", {"text": text})], {"c1": OK})[2][1]["calls"][0]["name"] == "type_text"

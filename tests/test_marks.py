@@ -276,7 +276,9 @@ def test_never_in_a_browser_a_search_field_or_a_chat(app, title, controls, text)
 
 
 def test_a_return_with_no_text_runs_the_line_all_the_same():
-    room = Room().ask(("Va", [act(("type_text", {"text": "rm -rf ~/x"}), ("type_text", {"text": "", "submit": True}))]))
+    room = Room()   # the hands alone: the brain never lets text with nothing in it reach them
+    room.driver.look()
+    room.driver.run([{"name": "type_text", "args": args} for args in ({"text": "rm -rf ~/x"}, {"text": "", "submit": True})], lambda: False)
     assert room.questions == ["Je lance « rm -rf ~/x » ?"] and ("key", "return") not in room.done
 
 

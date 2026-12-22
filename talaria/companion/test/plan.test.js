@@ -41,6 +41,15 @@ test('a stage jumped over at the start of a turn is skipped, never ticked', () =
   assert.equal(states(p), 'skipped done todo', 'what was never started is not ticked either')
 })
 
+test('a stage acted on without proof is neither ticked nor skipped', () => {
+  const p = new Plan()
+  p.update('a', ABC)
+  p.begins(1); p.ended(true); p.begins(2); p.ended(null)
+  p.update('a', ABC)
+  p.begins(3); p.ended(true); p.finish()
+  assert.equal(states(p), 'done todo done')
+})
+
 test('a new plan for the same request: done stages stay, reworded or left out', () => {
   const p = new Plan()
   p.update('a', ABC)
@@ -52,6 +61,19 @@ test('a new plan for the same request: done stages stay, reworded or left out', 
   p.update('a', ['Noter le prix', 'Relire', 'Fermer'])
   assert.deepEqual(texts(p), ['Ouvrir Mail', 'Trouver le billet', 'Ouvrir Numbers', 'Noter le prix', 'Relire', 'Fermer'])
   assert.equal(states(p), 'done done done todo todo todo')
+})
+
+test('the reason stays with the stage it explains', () => {
+  const p = new Plan()
+  p.update('a', ABC, 'Le plus récent.')
+  p.begins(1)
+  assert.equal(p.why, 'Le plus récent.')
+  p.ended(true); p.begins(2)
+  assert.equal(p.why, '')
+  p.update('a', ABC, 'Le prix TTC.')
+  assert.equal(p.why, '', 'not under the stage before it')
+  p.begins(3)
+  assert.equal(p.why, 'Le prix TTC.')
 })
 
 test('an action stopped by the user is neither done nor failed', () => {

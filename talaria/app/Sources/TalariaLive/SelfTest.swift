@@ -396,6 +396,90 @@ enum SelfTest {
         return near
     }
 
+    /// The list of stages opens above the sphere's row: the sphere and the stop button stay where they are when the
+    /// list comes, when the user has the mouse, and when the list goes.
+    private static func planLayoutTrial(_ pill: Pill) {
+        func after(_ work: @escaping (Activity) -> Void) -> (sphere: Int, glass: CGRect) {
+            DispatchQueue.main.sync { work(Activity.shared) }
+            Thread.sleep(forTimeInterval: 0.8)
+            return DispatchQueue.main.sync { (sphereHeight(MainActor.assumeIsolated { pill.testPhoto() }), pill.testLayout().glass.integral) }
+        }
+        let alone = after { $0.begin(); $0.phase = .live; $0.asked("Note le prix de mon billet"); $0.working("r"); $0.action = "Je lis le prix" }
+        let listed = after { $0.planned("r", ["Ouvrir Mail", "Trouver le billet", "Lire le prix", "Le noter dans Dépenses"], why: "Le plus récent."); $0.stageBegins(2, of: "r") }
+        let held = after { $0.paused = true; $0.status = L("Tu as la main. Je reprends quand tu t'arrêtes.") }
+        let finished = after { $0.paused = false; $0.status = ""; $0.action = ""; $0.stageEnded(true, of: "r"); $0.worked("r"); $0.finishPlan("r"); $0.says("C'est noté.") }
+        Thread.sleep(forTimeInterval: 2.5)
+        let folded = after { _ in }
+        let all = [alone, listed, finished, folded]  // grey while the user has the mouse: its glass says it then
+        check("La sphère ne bouge pas quand le plan s'ouvre, avance ou se replie", alone.sphere > 0 && listed.glass.height > folded.glass.height + 60
+              && all.allSatisfy { abs($0.sphere - alone.sphere) <= 4 && $0.glass.maxY == alone.glass.maxY }, "hauteurs \(all.map(\.sphere)), verre \(all.map { Int($0.glass.height) })")
+        check("Bouger la souris ne replie pas le plan : le stop reste sous elle", held.glass == listed.glass, "\(listed.glass) puis \(held.glass)")
+        DispatchQueue.main.sync { let a = Activity.shared; a.begin(); a.phase = .live }
+    }
+
+    /// The mouse rests on the stop button: a click there still stops once the list has opened, moved on or folded,
+    /// whichever side the capsule opens to.
+    private static func stopTrial(_ pill: Pill, photos: String?) {
+        let layout = DispatchQueue.main.sync { pill.testLayout() }
+        var stops = 0
+        DispatchQueue.main.sync { pill.onStop = { stops += 1 } }
+        for left in [false, true] {
+            func after(_ seconds: Double = 0.8, _ work: @escaping (Activity) -> Void) {
+                DispatchQueue.main.sync { work(Activity.shared) }
+                Thread.sleep(forTimeInterval: seconds)
+            }
+            /// The stop button at the outer end of the row: from the sphere's centre to its own, as it is now.
+            func stop() -> CGFloat { DispatchQueue.main.sync { (left ? layout.glass.minX + 29 : layout.glass.maxX - 29) - Pill.size.width / 2 } }
+            func answers(at x: CGFloat) -> Bool {
+                DispatchQueue.main.sync { stops = 0; _ = pill.testDrag(from: x, up: 29, by: .zero) }
+                Thread.sleep(forTimeInterval: 0.2)
+                return DispatchQueue.main.sync { stops == 1 }
+            }
+            func photo(_ name: String) {
+                guard let photos, let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto(opensLeft: left, hover: true) } }) else { return }
+                try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name)\(left ? " gauche" : "").png"))
+            }
+            let stages = ["Ouvrir Mail", "Trouver le billet", "Lire le prix", "Le noter dans Dépenses"], side = left ? ", à gauche" : ""
+            // The mouse is there before the list opens.
+            after { layout.rest(); layout.opensLeft = left; $0.begin(); $0.phase = .live; $0.asked("Note le prix de mon billet"); $0.working("s"); $0.action = "Je clique sur « Billet Paris-Lyon »" }
+            after { _ in layout.hover = true }
+            let early = stop()
+            var opening = [answers(at: early)]
+            after { $0.planned("s", stages, why: ""); $0.stageBegins(1, of: "s") }
+            opening.append(answers(at: early))
+            photo("stop plan ouvert")
+            after { $0.action = "J'écris" }
+            opening.append(answers(at: early))
+            let opened = DispatchQueue.main.sync { layout.glass.height > 120 }
+            check("Le stop reste sous la souris quand le plan s'ouvre\(side)", opened && opening == [true, true, true], "avant, ouvert, geste suivant : \(opening)")
+            // The mouse comes while the list is open, and stays while it folds.
+            after(0.8) { _ in layout.hover = false; layout.clicked = false }
+            after { _ in layout.hover = true }
+            let late = stop()
+            var folding = [answers(at: late)]
+            after(3.8) { $0.action = ""; $0.stageEnded(true, of: "s"); $0.worked("s"); $0.finishPlan("s"); $0.says("C'est noté.") }
+            folding.append(answers(at: late))
+            photo("stop plan replie")
+            let folded = DispatchQueue.main.sync { layout.glass.height < 80 }
+            check("Le stop reste sous la souris quand le plan se replie\(side)", folded && folding == [true, true], "ouvert, replié : \(folding)")
+            after { _ in layout.hover = false; layout.clicked = false }
+            check("La souris partie, la capsule reprend sa largeur\(side)", DispatchQueue.main.sync { layout.glass.width < 300 }, "\(DispatchQueue.main.sync { layout.glass })")
+        }
+        DispatchQueue.main.sync { pill.onStop = nil; layout.rest(); layout.opensLeft = false; let a = Activity.shared; a.begin(); a.phase = .live }
+    }
+
+    /// How far above the bottom of the picture the sphere's centre is, in points: the blue of its column. Its light
+    /// moves, so within a few points.
+    private static func sphereHeight(_ png: Data?) -> Int {
+        guard let image = png.flatMap(NSBitmapImageRep.init(data:))?.cgImage, let bytes = image.dataProvider?.data as Data? else { return -1 }
+        let blue = (0..<image.height).filter { y in
+            let i = y * image.bytesPerRow + image.width / 2 * 4
+            return bytes[i + 3] > 200 && Int(bytes[i + 2]) > Int(bytes[i]) + 70
+        }
+        guard !blue.isEmpty else { return -1 }
+        return (image.height - blue[blue.count / 2]) / 2
+    }
+
     private static func capsuleTrial(offscreen: Bool, photos: String?) {
         let pill = Pill()
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
@@ -413,10 +497,12 @@ enum SelfTest {
             ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris 16:00", "Typing 16:00")); $0.add("action", w("Je clique sur « Envoyer »", "Clicking “Send”")); $0.says(w("C'est fait : ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.", "Done. Your call with Sarah is tomorrow at 4 pm, and she has the update.")); $0.voice(0.14, seconds: 3) }),
             ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
             ("plan", { $0.voiceCut(); $0.asked(w("Trouve le prix de mon billet de train et note-le dans mes dépenses", "Find the price of my train ticket and add it to my expenses")); $0.working("p")
-                $0.planned("p", [w("Ouvrir Mail", "Open Mail"), w("Trouver le billet de train", "Find the train ticket"), w("Lire le prix", "Read the price"), w("L'ajouter dans Dépenses", "Add it to Expenses")],
-                           why: w("Trois billets : je prends le plus récent.", "Three tickets: I take the latest one."))
-                $0.stageBegins(2, of: "p"); $0.stageEnded(true, of: "p"); $0.stageBegins(3, of: "p"); $0.action = w("Je lis « Total »", "Reading “Total”") }),
-            ("plan fini", { $0.action = ""; $0.stageEnded(true, of: "p"); $0.stageBegins(4, of: "p"); $0.stageEnded(false, of: "p"); $0.worked("p"); $0.finishPlan("p")
+                let stages = [w("Ouvrir Mail", "Open Mail"), w("Trouver le billet de train", "Find the train ticket"), w("Lire le prix", "Read the price"), w("L'ajouter dans Dépenses", "Add it to Expenses")]
+                $0.planned("p", stages, why: ""); $0.stageBegins(1, of: "p"); $0.stageEnded(true, of: "p")
+                $0.planned("p", stages, why: w("Trois billets : je prends le plus récent.", "Three tickets: I take the latest one."))
+                $0.stageBegins(2, of: "p"); $0.action = w("Je clique sur « Billet Paris-Lyon »", "Clicking “Paris-Lyon ticket”") }),
+            ("plan souris", { $0.paused = true; $0.status = L("Tu as la main. Je reprends quand tu t'arrêtes.") }),
+            ("plan fini", { $0.paused = false; $0.status = ""; $0.action = ""; $0.stageEnded(true, of: "p"); $0.stageBegins(3, of: "p"); $0.stageEnded(true, of: "p"); $0.stageBegins(4, of: "p"); $0.stageEnded(false, of: "p"); $0.worked("p"); $0.finishPlan("p")
                 $0.says(w("Ton billet coûte 42 €, mais je n'ai pas pu l'ajouter dans Dépenses.", "Your ticket is €42, but I could not add it to Expenses.")) }),
             ("choix cartes", { $0.voiceCut(); $0.asked(w("Est-ce que mon Mac a une application pour dessiner ?", "Is there an app on my Mac for drawing?"))
                 $0.offer(w("Trois apps savent dessiner. Laquelle j'ouvre ?", "Three apps can draw. Which one should I open?"), Choices.make([
@@ -447,6 +533,8 @@ enum SelfTest {
             }
         }
         textTrial(pill, photos: photos)
+        planLayoutTrial(pill)
+        stopTrial(pill, photos: photos)
         let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
         check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
         for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),
@@ -521,6 +609,30 @@ enum SelfTest {
         check("Une sphère contre le bord garde sa place",
               Pill.keeps(NSPoint(x: 30, y: 0), on: [screen]) && Pill.keeps(NSPoint(x: 1410, y: 0), on: [screen])
                   && !Pill.keeps(NSPoint(x: -300, y: 0), on: [screen]), "")
+        // The field open under a plan: the row above it still drags, the field does not (a drag there selects words).
+        pill.countdown(nil)
+        DispatchQueue.main.sync { let a = Activity.shared; a.phase = .live; a.working("g"); a.planned("g", ["Un", "Deux", "Trois"], why: ""); a.stageBegins(1, of: "g"); layout.typing = true }
+        Thread.sleep(forTimeInterval: 0.6)
+        let byRow = DispatchQueue.main.sync { pill.testDrag(from: 0, up: 75, by: NSSize(width: 0, height: 40)) }
+        let byField = DispatchQueue.main.sync { pill.testDrag(from: 60, up: 26, by: NSSize(width: 0, height: 40)) }
+        check("Un plan affiché, la sphère se glisse encore et le champ non", byRow.height == 40 && byField == .zero, "\(byRow) / \(byField)")
+        // The session failed with the field open: it is gone, the sphere drags the error away.
+        DispatchQueue.main.sync { let a = Activity.shared; a.dropPlan(); a.failed = true; a.status = "Le cerveau s'est arrêté"; a.phase = .idle }
+        Thread.sleep(forTimeInterval: 0.6)
+        let byError = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: 0, height: 40)) }
+        check("Une erreur arrivée pendant la saisie se glisse par la sphère", byError.height == 40, "\(byError)")
+        DispatchQueue.main.sync { layout.typing = false; let a = Activity.shared; a.failed = false; a.phase = .live; a.worked("g", answering: false) }
+        // Left high on a larger screen: it opens whole on this one. The place is given to this run only.
+        let defaults = UserDefaults.standard, given = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        let (area, frame) = DispatchQueue.main.sync { () -> (NSRect, NSRect) in
+            let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+            defaults.setVolatileDomain(given.merging(["capsulePosition": NSStringFromPoint(NSPoint(x: area.midX, y: area.maxY - 124))]) { $1 },
+                                       forName: UserDefaults.argumentDomain)
+            return (area, Pill().testPlace())
+        }
+        defaults.setVolatileDomain(given, forName: UserDefaults.argumentDomain)
+        check("Une place gardée d'un écran plus grand reste sur celui-ci", frame.maxY <= area.maxY && frame.minY >= area.minY && frame.midX == area.midX,
+              "haut du panneau à \(frame.maxY), écran jusqu'à \(area.maxY)")
     }
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so
@@ -1199,6 +1311,9 @@ enum SelfTest {
               "\(failed) / \(states(p))")
         p = Plan(); p.update("a", abc); p.begins(2); p.ended(true); p.finish()
         check("Une étape sautée porte son propre signe", states(p) == "skipped done todo", states(p))
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(nil)
+        p.update("a", abc); p.begins(3); p.ended(true); p.finish()
+        check("Une étape faite sans preuve n'est ni cochée ni sautée", states(p) == "done todo done", states(p))
         p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(true)
         p.update("a", ["Mail est ouvert", " trouver  le BILLET ", "Ouvrir Numbers", "Noter le prix"])
         let reworded = p.stages.map(\.text) == ["Ouvrir Mail", "Trouver le billet", "Ouvrir Numbers", "Noter le prix"] && states(p) == "done doing todo todo"
@@ -1211,6 +1326,27 @@ enum SelfTest {
         p.update("b", ["Un", "Deux", "Trois"])
         check("Arrêtée : ni faite ni ratée ; une autre demande repart de zéro", stopped == "todo todo todo" && unknown == "doing todo todo"
               && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
+        p = Plan(); p.update("a", abc, why: "Le plus récent."); p.begins(1)
+        let given = p.why
+        p.ended(true); p.begins(2)
+        let next = p.why
+        p.update("a", abc, why: "Le prix TTC.")
+        let early = p.why
+        p.begins(3)
+        check("La raison reste à l'étape qu'elle explique", given == "Le plus récent." && next.isEmpty && early.isEmpty && p.why == "Le prix TTC.",
+              "« \(given) » / « \(next) » / « \(early) » / « \(p.why) »")
+        p.update("c", abc, why: "Le plus récent."); p.begins(1)
+        let read = p.stages.map { StageList.spoken($0, why: p.why) }
+        check("VoiceOver lit la raison de l'étape en cours", read == ["Ouvrir Mail, en cours. Le plus récent.", "Trouver le billet, à venir", "Noter le prix, à venir"],
+              read.joined(separator: " | "))
+        let outcome = SessionController.stageOutcome
+        check("Un geste réussi coche, un geste raté non", outcome(["ok": true], ["label": "OK"]) == true && outcome(["ok": false, "error": "x"], [:]) == false
+              && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false], ["_try": true]) == nil, "")
+        check("Un interrupteur qui n'a pas bougé ne coche pas son étape", outcome(["ok": true, "clicked": "Réduire les animations", "unchanged": true], [:]) == nil, "")
+        check("Une lecture qui n'a rien trouvé non plus", outcome(["ok": true, "changed": [String](), "found": false], [:]) == nil
+              && outcome(["ok": true, "changed": ["42 €"], "value": "42 €"], [:]) == true, "")
+        check("Un clic tombé sur autre chose que le nom demandé non plus", outcome(["ok": true, "under_cursor": "Annuler"], ["label": "Envoyer"]) == nil
+              && outcome(["ok": true, "under_cursor": "Annuler"], ["x": 10, "y": 20]) == true, "")
     }
 
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
@@ -1733,6 +1869,84 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.2)
         check("Un stop range le plan aussitôt", !before28.isEmpty && plan().isEmpty, "\(before28) / \(plan())")
+        // 29. « Stop » said, heard before the voice hands it over, then after: the plan goes, and nothing runs any more.
+        func busy() -> Bool { DispatchQueue.main.sync { Activity.shared.busy } }
+        func until(_ wanted: String) { let limit = Date().addingTimeInterval(6); while plan() != wanted && Date() < limit { usleep(20_000) } }
+        pause(4.5)
+        session.testHear("Prépare mon projet"); pause(0.9); session.testDelegate("d29")
+        until("done doing todo")
+        let before29 = plan()
+        session.testHear("Stop"); pause(0.6)
+        let words29 = plan(), busy29 = busy()
+        session.testDelegate("d30"); pause(0.5)
+        check("« Stop » dit range le plan aussitôt", before29 == "done doing todo" && words29.isEmpty && !busy29 && said("d30") == [L("D'accord, j'arrête.")],
+              "\(before29) / \(words29.isEmpty ? "rangé" : words29), occupée : \(busy29), \(said("d30"))")
+        pause(4.5)
+        session.testHear("Prépare mon projet"); pause(0.9); session.testDelegate("d31")
+        until("done doing todo")
+        let before31 = plan()
+        func loud() { session.testSound(0); session.testSound(0.5) }
+        loud(); session.testHear("Stop"); session.testDelegate("d32")
+        for _ in 0..<10 { loud(); pause(0.1) }  // the microphone still hears someone: the voice hands it over first
+        pause(0.5)
+        check("« Stop » passé par la voix aussi", before31 == "done doing todo" && plan().isEmpty && !busy() && said("d32") == [L("D'accord.")],
+              "\(before31) / \(plan().isEmpty ? "rangé" : plan()), occupée : \(busy()), \(said("d32"))")
+
+        // 30. Words the voice never takes as a request: no plan for them, not even for a moment.
+        pause(4.5)
+        before = session.testActions.count
+        session.testHear("Demain il faudra que je prépare mon projet")
+        var shown30 = Set<String>()
+        for _ in 0..<200 { shown30.insert(plan()); pause(0.03) }
+        check("Pas de plan pour des mots qui ne sont pas une demande", shown30 == [""] && session.testActions.count == before,
+              "\(shown30.sorted()), \(session.testActions.count - before) action(s)")
+
+        // 31. The Stop button of a Hermes conversation: no tick for the stage it stopped.
+        let errand = DispatchQueue.main.sync { session.errand("Prépare mon projet")["id"] as? String ?? "" }
+        until("done doing todo")
+        let stage31 = plan()
+        DispatchQueue.main.sync { session.cancelErrand(errand) }
+        pause(0.2)
+        check("Une demande arrêtée depuis Hermes range son plan", stage31 == "done doing todo" && plan().isEmpty, "\(stage31) / \(plan())")
+
+        // 32. A stop while the plan arrives: it does not come back after it.
+        pause(1)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        pause(0.2)
+        let busy32 = busy()
+        DispatchQueue.main.sync { usleep(1_500_000); session.testPressStop() }
+        pause(1)
+        check("Un stop pendant l'arrivée du plan ne le ramène pas", busy32 && plan().isEmpty && !busy(), "occupée avant : \(busy32), \(plan())")
+        // 33. The user takes the request back by hand: the plan folds while they are at it, then comes back with its ticks.
+        // A mere move leaves it there.
+        func paused() -> Bool { DispatchQueue.main.sync { Activity.shared.paused } }
+        func hands(_ seconds: Double, _ each: () -> Void) { let limit = Date().addingTimeInterval(seconds); while Date() < limit { session.testInput(); each(); pause(0.05) } }
+        pause(1)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        until("doing todo todo")
+        DispatchQueue.main.sync { session.testTakeover() }
+        var during33 = Set<String>()
+        hands(3.2) { if paused() { pause(0.05); during33.insert(plan()) } }
+        while paused() { usleep(20_000) }
+        let after33 = plan()
+        check("Une demande reprise à la main range son plan, puis le ramène", during33 == [""] && after33 == "doing todo todo", "\(during33.sorted()) puis \(after33)")
+        pause(4.5)
+        DispatchQueue.main.sync { session.ask("Prépare mon projet") }
+        until("doing todo todo")
+        var moved = Set<String>(), clicked = Set<String>()
+        session.testInput()
+        let wait = DispatchGroup()
+        DispatchQueue.global().async(group: wait) { session.testWaitForUser() }
+        pause(0.2)
+        hands(0.4) { if paused() { moved.insert(plan()) } }
+        DispatchQueue.main.sync { session.testTakeover() }
+        hands(0.4) { if paused() { clicked.insert(plan()) } }
+        wait.wait()
+        pause(0.05)
+        let resumed = plan()
+        check("Un geste qui attend la souris : le plan reste, sauf si tu cliques", moved == ["doing todo todo"] && clicked == [""] && !resumed.isEmpty,
+              "bougée : \(moved.sorted()), cliquée : \(clicked.sorted()), ensuite : \(resumed)")
+        if busy() { DispatchQueue.main.sync { session.testPressStop() }; pause(1) }
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         // 28. The voice cannot connect (a train's network, no microphone): the session goes on in writing.

@@ -11,8 +11,9 @@ class Plan {
 
   clear () {
     this.request = ''
-    this.stages = []     // { text, state: 'todo' | 'doing' | 'done' | 'skipped' | 'failed' }
-    this.why = ''
+    this.stages = []     // { text, state: 'todo' | 'doing' | 'done' | 'skipped' | 'failed', tried: an action ran for it }
+    this.why = ''        // under the stage it came with, gone when the next one starts
+    this.reason = ''     // the same, before an action has started that stage
     this.numbered = []   // the stage behind each number the brain uses
     this.current = null
     this.worked = null   // the latest action of the current stage: true, false, or null when none ended
@@ -37,7 +38,8 @@ class Plan {
     })
     this.stages = [...this.stages.filter(s => settled(s) && !taken.has(s)), ...next].slice(-KEPT)
     this.numbered = next
-    this.why = why
+    this.why = ''
+    this.reason = why
     this.fresh = true
   }
 
@@ -45,12 +47,13 @@ class Plan {
   begins (part) {
     const stage = this.numbered[part - 1]
     if (!stage) return
-    if (this.fresh) this.skipBefore(stage)
+    if (this.fresh) { this.skipBefore(stage); this.why = this.reason } else if (this.current !== stage) this.why = ''
     this.fresh = false
     if (this.current !== stage) this.settle()
     this.current = stage
     this.worked = null
     stage.state = 'doing'
+    stage.tried = true
   }
 
   /** It ended: true, false, or null when the user stopped it. */
@@ -75,7 +78,7 @@ class Plan {
   skipBefore (stage) {
     for (const s of this.stages) {
       if (s === stage) break
-      if (s.state === 'todo') s.state = 'skipped'
+      if (s.state === 'todo' && !s.tried) s.state = 'skipped'
     }
   }
 }

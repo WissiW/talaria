@@ -8,6 +8,7 @@ struct Plan: Equatable {
         let id: Int
         let text: String
         var state = State.todo
+        var tried = false  // an action ran for it
         var settled: Bool { state == .done || state == .skipped }
     }
 
@@ -15,7 +16,8 @@ struct Plan: Equatable {
 
     private(set) var request = ""
     private(set) var stages: [Stage] = []
-    private(set) var why = ""
+    private(set) var why = ""         // under the stage it came with, gone when the next one starts
+    private var reason = ""           // the same, before an action has started that stage
     private var numbered: [Int] = []  // the stage behind each number the brain uses
     private var current: Int?
     private var worked: Bool?         // the latest action of the current stage; nil when none ended
@@ -45,7 +47,8 @@ struct Plan: Equatable {
         }
         stages = Array((stages.filter { $0.settled && !taken.contains($0.id) } + next).suffix(Self.kept))
         numbered = next.map(\.id)
-        self.why = why
+        self.why = ""
+        reason = why
         fresh = true
     }
 
@@ -53,12 +56,12 @@ struct Plan: Equatable {
     mutating func begins(_ part: Int) {
         guard numbered.indices.contains(part - 1), at(numbered[part - 1]) != nil else { return }
         let id = numbered[part - 1]
-        if fresh { skip(before: id) }
+        if fresh { skip(before: id); why = reason } else if current != id { why = "" }
         fresh = false
         if current != id { settle() }
         current = id
         worked = nil
-        if let now = at(id) { stages[now].state = .doing }
+        if let now = at(id) { stages[now].state = .doing; stages[now].tried = true }
     }
 
     /// It ended; nil when the user stopped it.
@@ -83,7 +86,7 @@ struct Plan: Equatable {
     private mutating func skip(before id: Int) {
         for index in stages.indices {
             if stages[index].id == id { break }
-            if stages[index].state == .todo { stages[index].state = .skipped }
+            if stages[index].state == .todo, !stages[index].tried { stages[index].state = .skipped }
         }
     }
 }

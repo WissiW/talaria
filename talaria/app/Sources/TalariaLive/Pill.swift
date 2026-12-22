@@ -59,6 +59,11 @@ final class Pill: NSObject, NSWindowDelegate {
             let point = NSPointFromString(saved)
             if Pill.keeps(point, on: NSScreen.screens.map(\.visibleFrame)) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
+                // Left higher on a larger screen: whole on this one for now, its place there is kept.
+                if let area = area(panel) {
+                    let settled = Pill.settled(point, in: area)
+                    panel.setFrameOrigin(NSPoint(x: settled.x - size.width / 2, y: settled.y))
+                }
                 side(panel)
                 return
             }
@@ -127,8 +132,8 @@ final class Pill: NSObject, NSWindowDelegate {
         let at = event.locationInWindow
         switch event.type {
         case .leftMouseDown:
-            // Not from the text field, where a drag selects words.
-            let field = layout.typing && Pill.size.height - at.y > layout.glass.minY + 58
+            // Not from the text field at the bottom, where a drag selects words.
+            let field = layout.typing && activity.phase == .live && Pill.size.height - at.y > layout.glass.maxY - 46
             // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
             held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
         case .leftMouseDragged:
@@ -188,11 +193,12 @@ final class Pill: NSObject, NSWindowDelegate {
     func testLayout() -> PillLayout { layout }
     func testSubmit(_ text: String) { submitted(text) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
-    /// The mouse pressed on the sphere, moved, released: through the panel, as the real one.
-    func testDrag(from start: CGFloat, by move: NSSize) -> NSSize {
+    /// The mouse pressed on the sphere, moved, released: through the panel, as the real one. `up`: from the bottom of
+    /// the glass, else its middle.
+    func testDrag(from start: CGFloat, up: CGFloat? = nil, by move: NSSize) -> NSSize {
         guard let panel else { return .zero }
         let origin = panel.frame.origin, before = mouse
-        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - layout.glass.midY)
+        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - (up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
         let first = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
         for (type, part) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1)] {
             mouse = { NSPoint(x: first.x + move.width * part, y: first.y + move.height * part) }
@@ -218,12 +224,21 @@ final class Pill: NSObject, NSWindowDelegate {
     /// Self-test: away from the screen, to be photographed without being in the way.
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
 
+    /// Self-test: where a new session puts the panel, without showing it.
+    func testPlace() -> NSRect {
+        let panel = self.panel ?? build()
+        self.panel = panel
+        place(panel)
+        return panel.frame
+    }
+
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> Data? {
         let side = PillLayout()
         side.opensLeft = opensLeft
         side.hover = hover
         side.typing = typing
+        side.row = layout.row
         let view = PillView(activity: activity, layout: side, submit: { _ in }, stop: {}, toggleMic: {}, cancel: {}, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
         let renderer = ImageRenderer(content: view)
@@ -360,6 +375,9 @@ final class PillLayout: ObservableObject {
     /// Where the capsule's glass is in the panel, from its top left corner.
     var glass = CGRect.zero
 
+    /// The sphere's row as it is now: its width, and whether its two ends are apart. The mouse on it, it keeps both.
+    var row: (width: CGFloat, wide: Bool) = (0, false)
+
     func rest() {
         if hover { hover = false }
         if clicked { clicked = false }
@@ -397,8 +415,12 @@ struct PillView: View {
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
         let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
-        // Something wider below: the sphere and the buttons stay at the two ends of their row.
-        let wide = !choices.isEmpty || !stages.isEmpty || layout.typing && live
+        // Something wider above or below: the sphere and the buttons stay at the two ends of their row.
+        let list = !choices.isEmpty || !stages.isEmpty
+        // The mouse on it, the row keeps its shape and never gets narrower: a list that opens or folds, a shorter text
+        // must not take the stop button from under it.
+        let wide = layout.typing && live || (layout.hover ? layout.row.wide : list)
+        let held = layout.hover && !wide
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
@@ -412,28 +434,37 @@ struct PillView: View {
                 }
                 Hug(width: 505) {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: long ? .top : .center, spacing: 10) {
-                            if left && !sphere {
-                                // Above a list or a field, the words start where they do, and the buttons of the mouse
-                                // come beside the sphere: nothing moves under it.
-                                controls(extras: !wide).padding(.leading, 6)
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
-                                if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
-                            }
-                            Orb(activity: activity).frame(width: 46, height: 46)
-                            if !left && !sphere {
-                                if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
-                                if wide { Spacer(minLength: 0) }
-                                controls(extras: true).padding(.trailing, 6)
-                            }
-                        }
+                        // Above the sphere's row, which stays where it is: the capsule is held by its bottom.
                         if !stages.isEmpty {
                             StageList(stages: stages, why: activity.plan.why)
                                 .padding(.leading, left ? 50 : 56)
                                 .padding(.trailing, 16)
-                                .padding(.bottom, 12)
+                                .padding(.top, 12)
                                 .transition(.opacity)
                         }
+                        Hug(width: held ? layout.row.width : 493) {  // all of the glass inside its padding
+                            HStack(alignment: long ? .top : .center, spacing: 10) {
+                                if left && !sphere {
+                                    // With a list or a field, the words start where they do, and the buttons of the mouse
+                                    // come beside the sphere: nothing moves under it.
+                                    controls(extras: !wide).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
+                                    if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
+                                }
+                                Orb(activity: activity).frame(width: 46, height: 46)
+                                if !left && !sphere {
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.trailing, bare ? 14 : 0) }
+                                    if wide { Spacer(minLength: 0) }
+                                    controls(extras: true).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
+                                }
+                            }
+                        }
+                        .background(GeometryReader { box in
+                            Color.clear
+                                .onAppear { layout.row.width = box.size.width }
+                                .onChange(of: box.size.width) { _, now in layout.row.width = now }
+                        })
+                        .frame(maxWidth: list ? .infinity : nil, alignment: left ? .trailing : .leading)
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
                                 .padding(.leading, left ? 40 : 46)
@@ -478,6 +509,7 @@ struct PillView: View {
             if left { Spacer().frame(width: Pill.size.width / 2 - 29) } else { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: wide, initial: true) { _, now in layout.row.wide = now }
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
@@ -626,7 +658,7 @@ struct Words: View {
 // MARK: The plan
 
 /// The stages of the request: what is done, what is under way (and why, when it is not obvious), what is left.
-private struct StageList: View {
+struct StageList: View {
     let stages: [Plan.Stage]
     let why: String
 
@@ -647,13 +679,19 @@ private struct StageList: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(stage.text), \(name(stage.state))")
+                .accessibilityLabel(StageList.spoken(stage, why: why))
+                .accessibilityAddTraits(.isStaticText)
             }
         }
         .frame(maxWidth: 400, alignment: .leading)
     }
 
-    private func name(_ state: Plan.State) -> String {
+    /// What VoiceOver reads of a stage: all that is written there, and its sign in words.
+    static func spoken(_ stage: Plan.Stage, why: String) -> String {
+        "\(stage.text), \(name(stage.state))" + (stage.state == .doing && !why.isEmpty ? ". \(why)" : "")
+    }
+
+    private static func name(_ state: Plan.State) -> String {
         switch state {
         case .todo: return L("à venir")
         case .doing: return L("en cours")

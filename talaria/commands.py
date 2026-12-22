@@ -225,7 +225,7 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
     and the rails' lists; the session itself opens through `hermes talaria rtc`. On Gemini: the single-use
     token too. The rails' lists come from the plugin so the app and the plugin share one source of truth."""
     if engine(setting) == "gpt-live":
-        return {"ok": True, "engine": "gpt-live", "guard": _guard(setting)}
+        return {"ok": True, "engine": "gpt-live", "guard": _guard(setting), "approvals": approvals_mode()}
     mint = mint or live.mint_token
     result = mint(model=str(setting("live_model", live.DEFAULT_MODEL) or live.DEFAULT_MODEL),
                   voice=str(setting("live_voice", live.DEFAULT_VOICE) or live.DEFAULT_VOICE),
@@ -235,6 +235,7 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
     if result.get("ok"):
         result["engine"] = "gemini"
         result["guard"] = _guard(setting)
+        result["approvals"] = approvals_mode()   # no brain runs with this voice on the Mac to say when they change
     return result
 
 

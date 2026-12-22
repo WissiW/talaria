@@ -218,6 +218,17 @@ enum SelfTest {
               refused("Payment card number", "4111 1111 1111 1111") && refused("IBAN du virement", "FR7630006000011234567890189")
                   && refused("Paiement", "https://www.paypal.com/") && !refused("Paiement", "24 euros"),
               "Payment card number, IBAN du virement, Paiement")
+        Settings.shared.applyGuard(["confirm_words": SettingsData().confirmWords])  // the app's own list, not the one kept on this Mac
+        let asks = ["Senden", "Nachricht senden", "Absenden", "Löschen", "Papierkorb leeren", "Bezahlen", "Zahlungspflichtig bestellen", "Jetzt kaufen",
+                    "Überweisung ausführen", "Veröffentlichen", "Enviar", "Eliminar", "Borrar", "Vaciar papelera", "Pagar ahora", "Comprar", "Transferir", "Publicar",
+                    "Confirmer", "Valider", "Soumettre", "Confirm order", "Submit", "Confirmar", "Bestätigen", "Einreichen",
+                    "J'accepte les conditions générales", "Accepter l’invitation", "Accept the terms", "Accept offer", "Aceptar el contrato", "AGB akzeptieren"]
+        let goes = ["Accepter", "Tout accepter", "J'accepte", "Accept all", "Accept cookies", "Aceptar", "Aceptar todo", "Akzeptieren", "Alle akzeptieren",
+                    "Annehmen", "Enviados", "Gesendet", "Zahlen", "Weiter", "OK"]
+        check("Garde-fous : envoyer, payer, supprimer, confirmer se reconnaissent dans les 4 langues",
+              asks.allSatisfy { guardian.confirmWord(in: $0) != nil }, asks.filter { guardian.confirmWord(in: $0) == nil }.joined(separator: ", "))
+        check("Garde-fous : un bandeau de cookies n'attend pas", goes.allSatisfy { guardian.confirmWord(in: $0) == nil },
+              goes.filter { guardian.confirmWord(in: $0) != nil }.joined(separator: ", "))
         check("Garde-fous : un clic « dans » Envoyer est confirmé",
               { if case .confirm = guardian.check(tool: "type_text", args: ["label": "Envoyer", "text": "x"], at: nil) { return true }; return false }()
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),

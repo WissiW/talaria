@@ -36,10 +36,33 @@ struct SettingsData {
         "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
         "la banque postale", "credit mutuel", "boursobank", "impots.gouv", "urssaf",
     ]
-    var confirmWords: [String] = [
-        "envoyer", "envoi", "send", "payer", "paiement", "pay", "payment", "régler", "virement", "transfer",
-        "transférer", "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
-        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin", "publier", "publish", "post",
+    var confirmWords: [String] = [  // the list of safety.py, whose own wins as soon as Hermes has sent it
+        "envoyer", "envoi", "send",
+        "payer", "paiement", "pay", "payment", "régler",
+        "virement", "transfer", "transférer",
+        "acheter", "buy", "purchase", "commander", "passer la commande", "place order", "checkout",
+        "supprimer", "delete", "effacer", "erase", "corbeille", "trash", "recycle bin",
+        "publier", "publish", "post",
+        // The same in Spanish, then in German ("zahlen" alone is also "numbers").
+        "enviar", "envío", "pagar", "pago", "transferir", "transferencia", "comprar", "realizar pedido", "hacer pedido",
+        "tramitar pedido", "finalizar compra", "finalizar la compra", "eliminar", "borrar", "suprimir", "papelera", "publicar",
+        "senden", "absenden", "abschicken", "verschicken", "versenden", "bezahlen", "jetzt zahlen", "zahlung",
+        "zahlungspflichtig", "überweisen", "überweisung", "kaufen", "bestellen", "zur kasse", "löschen", "papierkorb",
+        "veröffentlichen", "posten",
+        // The last button of a form.
+        "confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen",
+        // Accepting something that binds. "Accept" alone is every cookie banner: never here.
+        "accepte les conditions", "accepter les conditions", "accepte l'offre", "accepter l'offre", "accepter cette offre",
+        "accepte l'invitation", "accepter l'invitation", "accepte le contrat", "accepter le contrat",
+        "accepte les cgu", "accepter les cgu", "accepte les cgv", "accepter les cgv",
+        "accept terms", "accept the terms", "agree to the terms", "accept offer", "accept the offer",
+        "accept this offer", "accept invitation", "accept the invitation", "accept invite", "accept contract", "accept the contract",
+        "aceptar términos", "aceptar los términos", "acepto los términos", "aceptar condiciones", "aceptar las condiciones",
+        "acepto las condiciones", "aceptar oferta", "aceptar la oferta", "aceptar invitación", "aceptar la invitación",
+        "aceptar contrato", "aceptar el contrato",
+        "bedingungen akzeptieren", "akzeptiere die bedingungen", "nutzungsbedingungen akzeptieren",
+        "akzeptiere die nutzungsbedingungen", "agb akzeptieren", "akzeptiere die agb", "angebot annehmen",
+        "einladung annehmen", "vertrag annehmen",
     ]
     var messagingApps: [String] = [
         "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",

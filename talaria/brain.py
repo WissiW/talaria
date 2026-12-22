@@ -1404,7 +1404,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             quick.discard(task_id)
             if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
                 return {"results": results}
-        return {"results": results, **getattr(driver, "look_after", driver.look)()}
+        seen = driver.look_after(lambda: task_id in cancelled)
+        return None if task_id in cancelled else {"results": results, **seen}
 
     while True:
         task = tasks.get()

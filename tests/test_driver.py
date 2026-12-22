@@ -542,3 +542,131 @@ def test_look_after_reuses_fresh_open_app_ax_scan_until_another_action_or_target
     d.target = ""
     d.look_after()
     assert sum(1 for c in hands.calls if c["action"] == "capture") == c_mid + 1
+
+
+class Opening(Hands):
+    """A window that changes `after` seconds after a gesture: a folder opens, a page arrives."""
+
+    def __init__(self, after, name="Facture mars.pdf"):
+        super().__init__(SUMMARY.replace("Écrire", "Documents"))
+        self.after, self.then, self.at, self.clock = after, SUMMARY.replace("Écrire", name), None, None
+
+    def __call__(self, args):
+        if args["action"] != "capture":
+            self.at = self.clock()
+        elif self.at is not None and self.clock() - self.at >= self.after:
+            self.summary = self.then
+        return super().__call__(args)
+
+
+def after(hands, *steps, **kw):
+    """What the brain is shown once these steps ran, and how long after the last gesture."""
+    hands.clock = lambda: 0.0
+    d = driver(hands, **kw)
+    hands.clock = d.clock
+    out = d.run([{"call_id": str(i), "name": name, "args": args} for i, (name, args) in enumerate(steps)], lambda: False)
+    assert all(r["result"]["ok"] for r in out)
+    start = d.clock()
+    return d.look_after()["elements"], d.clock() - start
+
+
+DOCUMENTS = ("click", {"element": 1, "label": "Documents"})
+
+
+def test_the_screen_shown_after_a_click_is_the_one_it_opened():
+    for late in (0.0, 0.4):
+        seen, waited = after(Opening(late), DOCUMENTS)
+        assert "Facture mars" in seen and waited <= late + 0.6
+
+
+def test_a_click_that_changes_nothing_is_not_waited_for_long():
+    seen, waited = after(Hands(), ("click", {"element": 1, "label": "Écrire"}))
+    assert "Écrire" in seen and waited <= 0.8
+
+
+def test_a_page_that_comes_late_after_an_address_is_waited_for():
+    hands = Opening(1.4)
+    hands.clock = lambda: 0.0
+    d = driver(hands)
+    hands.clock = d.clock
+    d.browser = lambda url: setattr(hands, "at", d.clock())
+    d.run([{"call_id": "u", "name": "open_url", "args": {"url": "example.org"}}], lambda: False)
+    assert "Facture mars" in d.look_after()["elements"]
+
+
+def test_after_several_gestures_the_last_one_is_waited_for():
+    """What the first one changed must not pass for the effect of the second."""
+    class Twice(Opening):
+        def __call__(self, args):
+            if args["action"] == "click" and args["element"] == 1:
+                out = super().__call__(args)
+                self.summary, self.at = SUMMARY.replace("Écrire", "Barre ouverte"), None
+                return out
+            return super().__call__(args)
+    seen, _ = after(Twice(0.4), DOCUMENTS, ("click", {"element": 2, "label": "Rechercher"}))
+    assert "Facture mars" in seen
+
+
+def test_a_picture_is_never_older_than_its_controls():
+    order = []
+
+    class Noted(Opening):
+        def __call__(self, args):
+            order.append(args["action"])
+            return super().__call__(args)
+    pictures = iter(["avant", None])
+
+    def snap():
+        order.append("snap")
+        return {"image": picture, "width": 1000, "height": 500} if (picture := next(pictures)) else {}
+    hands = Noted(0.4)
+    hands.clock = lambda: 0.0
+    d = driver(hands, snap=snap)
+    hands.clock = d.clock
+    d.run([{"call_id": "c", "name": DOCUMENTS[0], "args": DOCUMENTS[1]}], lambda: False)
+    seen = d.look_after()
+    assert "Facture mars" in seen["elements"] and order[-2:] == ["capture", "snap"]   # taken once settled, with no read more
+    assert not seen["image"]   # none came: the one from before the click is not shown in its place
+
+
+def drive(hands, complete, *messages, **kw):
+    """`serve` in drive mode with real time; `hands.tell(message)` plays the companion. Returns what it was sent, timed."""
+    import queue
+    import time
+    lines, out = queue.Queue(), []
+    hands.tell = lambda message: lines.put(json.dumps(message))
+
+    class Out:
+        def write(self, line):
+            out.append((time.monotonic(), json.loads(line)))
+            if out[-1][1]["type"] in ("done", "error"):
+                lines.put(None)
+
+        def flush(self):
+            pass
+    for message in messages:
+        hands.tell(message)
+    d = Driver(hands, POLICY, platform="linux", browser=lambda u: None,
+               launch=lambda name, **k: {"ok": True, "opened": name, "name": name}, **kw)
+    b.serve(lambda key, default: default, stdin=iter(lines.get, None), stdout=Out(), complete=complete, drive=True, driver=d)
+    return out
+
+
+def test_a_stop_while_the_window_settles_asks_the_model_nothing_more():
+    asked = []
+
+    class Stopping(Hands):
+        def __call__(self, args):
+            if args["action"] == "click":
+                self.tell({"type": "cancel", "id": "t1"})
+                self.tell({"type": "task", "id": "t2", "text": "Et là ?"})
+            return super().__call__(args)
+
+    def complete(messages, tools):
+        asked.append(messages[-1]["content"][0]["text"])
+        if len(asked) == 1:
+            return NS(content="", tool_calls=[NS(id="c1", function=NS(name="click", arguments='{"element": 1, "label": "Écrire"}'))])
+        return NS(content="Voilà.", tool_calls=[])
+    out = drive(Stopping(), complete, {"type": "task", "id": "t1", "text": "Écris"})
+    assert [m["id"] for _, m in out if m["type"] == "done"] == ["t2"]
+    assert len(asked) == 2 and asked[1].startswith("Et là ?")

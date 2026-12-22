@@ -66,6 +66,20 @@ def test_the_screen_in_front_stays_whole_after_a_web_search():
     assert seen[1][1] == seen[0][1] and "SU1H" in json.dumps(seen[1])
 
 
+def test_an_older_screen_is_not_taken_for_the_one_in_front():
+    seen = []
+
+    def complete(messages, tools, *_):
+        seen.append(messages)
+        return call(len(seen), *(("open_app", {"name": "Banque"}) if len(seen) == 1 else ("finish", {"text": "À toi."})))
+    brain.Brain(complete, stream=None).run(
+        {"id": "t1", "text": "Ouvre ma banque", "image": "SU1H", "elements": MAIL}, lambda m: None,
+        lambda _id: {"results": [{"call_id": "c1", "result": {"ok": True}}], "note": "The screen is hidden"})   # a protected app
+    sent = json.dumps(seen[1][1:], ensure_ascii=False)
+    assert "SU1H" not in sent and "«Répondre»" not in sent and "700,300" not in sent
+    assert "129,40" in sent and "The screen is hidden" in sent
+
+
 def test_the_rules_say_where_to_note_what_only_the_picture_shows():
     rules = brain.BRAIN_RULES.replace("\\\n", "")
     assert "picture is gone" in rules and "note it in `say` with look=true" in rules

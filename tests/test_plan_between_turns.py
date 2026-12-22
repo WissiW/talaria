@@ -32,8 +32,9 @@ def act(plan, steps, say="C'est noté.", look=False, **why):
     return "act", {"plan": plan, **why, "steps": steps, **({"look": True} if look else {"say": say})}
 
 
-def drive(replies, streamed, on=None, answer=None):
-    """Runs one request on a stand-in model, a reply a turn (the last one again after that), every action worked."""
+def drive(replies, streamed, on=None, answer=None, fails=None):
+    """Runs one request on a stand-in model, a reply a turn (the last one again after that). Every action works, but
+    those of `fails` (call id: result), and what comes after them in the same turn is not run."""
     asked, sent = [], []
 
     def reply():
@@ -61,8 +62,13 @@ def drive(replies, streamed, on=None, answer=None):
             on(b, message)
 
     def receive(_id):
-        calls = [c for m in sent for c in ([m["call"]] if m["type"] == "action" else m.get("calls") or [])]
-        return {"results": [{"call_id": c["call_id"], "result": {"ok": True}} for c in calls],
+        results, turn = [], f"a{len(asked)}"
+        for call in actions(sent):
+            stopped = any(r["call_id"].startswith(turn) and not r["result"]["ok"] for r in results)
+            skipped = call["call_id"].startswith(turn) and stopped
+            results.append({"call_id": call["call_id"], "result":
+                            {"ok": False, "skipped": True} if skipped else (fails or {}).get(call["call_id"], {"ok": True})})
+        return {"results": results,
                 "elements": answer(len(asked)) if answer else "", "image": "aW1n"}
     b.run({"id": "t1", "text": "Trouve le prix du billet et note-le"}, send, receive)
     return sent, asked, b
@@ -166,7 +172,7 @@ def test_it_is_asked_twice_at_most_without_progress_then_believed(streamed):
     sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], say="Mail est ouvert.")], streamed)
     assert len(asked) == 3 and said(sent) == ["Mail est ouvert."]
     sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "Je ne trouve pas ce billet."})], streamed)
-    assert len(asked) == 4 and said(sent) == ["Je ne trouve pas ce billet."]
+    assert len(asked) == 3 and said(sent) == ["Je ne trouve pas ce billet."]   # told so in answer to the reminder
     long = [f"Étape {i}" for i in range(1, 6)]   # each time a stage further: never counted
     sent, asked, _ = drive([act(long, [p(i, KEYS)], say=f"Étape {i} faite.") for i in range(1, 6)], streamed)
     assert len(asked) == 5 and said(sent) == ["Étape 5 faite."]
@@ -185,6 +191,72 @@ def test_a_question_reaches_the_user_whatever_is_left(streamed):
 def test_going_back_to_an_earlier_stage_does_not_reopen_the_later_ones(streamed):
     sent, asked, _ = drive([act(PLAN, [p(1, OPEN), p(2, CLICK), p(3, KEYS)], look=True), act([], [p(2, CLICK)], say="C'est corrigé.")], streamed)
     assert len(asked) == 2 and said(sent) == ["C'est corrigé."]
+
+
+NOT_THERE = {"ok": False, "error": "No control named «SNCF» appeared."}
+
+
+@both
+@pytest.mark.parametrize("then", [[act([], [p(2, CLICK)], say="J'ouvre le billet."), act([], [p(3, KEYS)])],
+                                  [act([], [CLICK], say="J'ouvre le billet."), act([], [p(3, KEYS)])],
+                                  [("finish", {"text": "J'ouvre le message de la SNCF."}), act([], [p(2, CLICK), p(3, KEYS)])]])
+def test_a_stage_that_failed_or_never_ran_is_still_to_do(streamed, then):
+    whole = act(PLAN, [p(1, OPEN), p(2, CLICK), p(3, KEYS)])
+    sent, asked, _ = drive([whole, *then], streamed, fails={"a1.1": NOT_THERE})
+    assert said(sent) == ["C'est noté."] and len(asked) == 3
+    assert "« Noter le prix »" in heard(asked[2]) and [c["part"] for c in actions(sent)][3:] == [2, 3]
+
+
+@both
+def test_the_last_stage_failed_half_way_is_still_to_do(streamed):
+    whole = act(PLAN, [p(1, OPEN), p(2, CLICK), p(3, OPEN), p(3, KEYS)])
+    sent, asked, _ = drive([whole, ("finish", {"text": "J'écris le prix."}), act([], [p(3, KEYS)])], streamed, fails={"a1.3": {"ok": False}})
+    assert said(sent) == ["C'est noté."] and len(asked) == 3
+
+
+REPLY = ["Ouvrir Mail", "Répondre à Sarah", "Envoyer la réponse"]
+SEND = {"tool": "press_keys", "args": {"keys": "cmd+shift+d", "intent": "send"}}
+
+
+@both
+def test_a_message_sent_by_a_step_with_no_number_is_not_asked_for_again(streamed):
+    steps = [p(1, OPEN), p(2, CLICK), SEND]
+    sent, asked, _ = drive([act(REPLY, steps, say="C'est envoyé.")], streamed)
+    assert len(asked) == 1 and said(sent) == ["C'est envoyé."]
+    sent, asked, _ = drive([act(REPLY, steps, look=True), ("finish", {"text": "C'est envoyé à Sarah."})], streamed)
+    assert len(asked) == 2 and said(sent) == ["C'est envoyé à Sarah."]
+    sent, asked, _ = drive([act(REPLY, steps, say="C'est envoyé."), ("finish", {"text": "J'envoie."}), act([], [p(3, SEND)], say="C'est envoyé.")],
+                           streamed, fails={"a1.2": {"ok": False}})   # it did not leave
+    assert len(asked) == 3 and said(sent) == ["C'est envoyé."]
+
+
+@both
+def test_what_the_steps_do_not_number_is_never_said_undone(streamed):
+    sent, asked, _ = drive([act(PLAN, [OPEN, CLICK, KEYS]), ("finish", {"text": "C'est noté."})], streamed)
+    assert len(asked) == 2 and said(sent) == ["C'est noté."]
+    sent, others, _ = drive([act([*REPLY, "Archiver le message"], [p(1, OPEN), p(2, CLICK), p(3, SEND)], say="C'est envoyé.")], streamed)
+    sent, words, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "J'ouvre le billet."})], streamed)
+    for told in (asked[1], others[1], words[2]):
+        assert "not done" not in heard(told) and "not finished" not in heard(told) and "never send or write again" in heard(told)
+    assert "« Archiver le message »" in heard(others[1])
+
+
+@both
+def test_two_promises_in_a_row_are_not_enough(streamed):
+    sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], say="Mail est ouvert."), ("finish", {"text": "J'ouvre le billet."}),
+                            act([], [p(2, CLICK), p(3, KEYS)])], streamed)
+    assert len(asked) == 3 and said(sent) == ["C'est noté."]
+
+
+@both
+def test_what_the_model_says_of_a_refusal_is_said_at_once(streamed):
+    whole, no = act(PLAN, [p(1, OPEN), p(2, CLICK), p(3, KEYS)]), ("finish", {"text": "C'est protégé : à toi de le faire."})
+    for why in ("refused", "blocked", "cancelled"):
+        sent, asked, _ = drive([whole, no], streamed, fails={"a1.0": {"ok": False, why: True, "error": "off limits"}})
+        assert len(asked) == 2 and said(sent) == [no[1]["text"]]
+    hand = {"ok": False, "cancelled": True, "error": "Not run: the user took over the mouse or keyboard."}   # not a no
+    sent, asked, _ = drive([whole, ("finish", {"text": "Je reprends."}), act([], [p(1, OPEN), p(2, CLICK), p(3, KEYS)])], streamed, fails={"a1.0": hand})
+    assert len(asked) == 3 and said(sent) == ["C'est noté."]
 
 
 def test_the_rules_say_that_the_sentence_ends_the_request():

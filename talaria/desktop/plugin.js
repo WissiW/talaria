@@ -592,6 +592,7 @@ const CSS = `
 const $state = atom(null) // the app's last state; null until the first answer
 const $down = atom('') // why the backend half does not answer; empty when it does
 const $sending = atom('')
+const $draft = atom('') // what is being typed: a session that ends meanwhile does not take it away
 let rest = null
 
 const isLive = state => Boolean(state) && state.phase !== 'idle'
@@ -1000,21 +1001,21 @@ function Stage({ state, t }) {
 
 /** Type instead of speaking, mute, stop. */
 function Bar({ state, t }) {
-  const [draft, setDraft] = useState('')
+  const draft = useValue($draft)
   const ready = state.phase === 'live'
   const submit = async event => {
     event.preventDefault()
     const text = draft.trim()
     if (!text || !ready) return
     const answer = await command('say', { text })
-    if (answer?.ok) setDraft('')
+    if (answer?.ok) $draft.set('')
     else host.notify({ kind: 'error', message: t('failed') })
   }
   return jsxs('form', {
     className: 'tal-bar', onSubmit: submit,
     children: [
       jsx('button', { type: 'button', className: 'tal-ico', disabled: !ready, 'aria-pressed': !state.mic, 'aria-label': state.mic ? t('micOn') : t('micOff'), title: state.mic ? t('micOn') : t('micOff'), onClick: () => command('mic'), children: jsx(Codicon, { name: state.mic ? 'mic' : 'mute', size: '1.1rem' }) }),
-      jsx('input', { value: draft, disabled: !ready, onChange: event => setDraft(event.target.value), placeholder: t('orType'), 'aria-label': t('ask'), maxLength: 4000 }),
+      jsx('input', { value: draft, disabled: !ready, onChange: event => $draft.set(event.target.value), placeholder: t('orType'), 'aria-label': t('ask'), maxLength: 4000 }),
       draft.trim()
         ? jsx('button', { type: 'submit', className: 'tal-stop', children: t('send') })
         : jsxs('button', { type: 'button', className: 'tal-stop', onClick: () => command('stop'), children: [jsx('i', { 'aria-hidden': true }), t('stopShort')] })

@@ -4,6 +4,10 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "Montre le Mont…": a question with two choices;
 - "ça va" / "heure" in the request: an answer in words, no action (small talk or a question);
 - "raté" in the request: the Hermes agent could not finish what it was handed;
+- "Confie le rapport": handed to the Hermes agent, which answers 4 s later;
+- "photo" or "introuvable": whether a picture and a note came with the request, and what picture came with the results;
+- "Pose-moi": the answer is a question;
+- "Écris bonjour": typed with no target, after opening Notes when the request names it ("deux temps": a turn for each);
 - "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - "total" in the request: an app opened, then, once its window is sent back, two readings with an action between them;
@@ -15,6 +19,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "silence": action A at once, then nothing, as during a long search;
 - anything else: one action, then "Fait".
 """
+import base64
 import json
 import re
 import sys
@@ -63,6 +68,11 @@ def start(task):
     plans[task_id] = text
     if "raté" in text:
         later(0.2, task_id, {"type": "announce", "failed": True, "task": text, "text": "Ton agent n'a pas pu finir.", "detail": "boom"})
+    if text.startswith("Confie le rapport"):
+        send({"type": "tool", "id": task_id, "name": "ask_agent", "about": "", "chars": 10})
+        later(4, task_id, {"type": "announce", "task": text, "text": "Ton rapport est prêt."})
+    if "photo" in text or "introuvable" in text:
+        plans[task_id] += f" | photo={'oui' if task.get('image') else 'non'}, mot={'oui' if task.get('note') else 'non'}"
     if "juin" in text:   # the approvals were turned back on in Hermes meanwhile
         send({"type": "approvals", "mode": "manual"})
     if text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
@@ -113,6 +123,15 @@ def start(task):
         later(0.4, task_id, {"type": "action", "id": task_id, "call": {
             "call_id": "c1", "name": "open_app", "args": {"name": "Numbers", "_baseline": True}}})
         later(0.5, task_id, {"type": "actions_end", "id": task_id})
+    elif text.startswith("Pose-moi"):
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": "Je l'envoie maintenant ?"})
+    elif text.startswith("Écris bonjour"):
+        steps = [{"name": "open_app", "args": {"name": "Notes"}}] if "Notes" in text else []
+        if "deux temps" not in text:
+            steps.append({"name": "type_text", "args": {"text": "bonjour"}})
+        for n, step in enumerate(steps):
+            later(0.4 + n / 10, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", **step}})
+        later(0.7, task_id, {"type": "actions_end", "id": task_id, "quick": "deux temps" in text})
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():
@@ -146,6 +165,12 @@ def finish(results):
         text += " | lu=" + ", ".join((r.get("result") or {}).get("value") or "rien" for r in results["results"] if r["call_id"] != "c2")
     if "qui change" in text:   # the controls of the screen sent back after the action
         text += " | écran=" + " / ".join(re.findall("«(.*?)»", results.get("elements") or ""))
+    if "deux temps" in text and results["results"][0]["call_id"] == "c0":
+        send({"type": "action", "id": task_id, "call": {"call_id": "c1", "name": "type_text", "args": {"text": "bonjour"}}})
+        send({"type": "actions_end", "id": task_id})
+        return
+    if "photo" in text or "introuvable" in text:
+        text += f", après={base64.b64decode(results.get('image') or '').decode(errors='replace') or 'non'}"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,

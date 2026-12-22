@@ -1199,6 +1199,48 @@ test('words heard hold a forgotten session until a pause, five minutes in all at
   assert.equal(television.session.phase, 'idle')
 })
 
+test('talking with Talaria without asking for anything: two minutes after its last answer, not after the first', () => {
+  const r = rig(); live(r)
+  for (let i = 0; i < 15; i++) {
+    r.session.onUserText('Raconte la suite')
+    pass(r, 3)
+    r.session.onVoiceText('Et le loup souffla.')
+    pass(r, 17)
+  }
+  assert.equal(r.session.phase, 'live')
+  pass(r, 115)
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('a question the voice asks by itself does not keep a forgotten session open', () => {
+  const greeting = r => r.session.onVoiceText('Bonjour ! Que puis-je faire pour toi ?')
+  const asked = {
+    'its greeting': greeting,
+    'a noise it did not understand': r => { r.session.onDelegation('del-1'); r.tick(5000); assert.equal(r.spoken.at(-1)[0], L('unheard')); r.session.onVoiceText(L('unheard')) },
+    'when the one of the request was answered': r => {
+      const { id } = working(r, 'Écris à Paul')
+      r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' })
+      r.tick(1000)
+      r.session.onUserText('Laisse, je verrai demain')
+      r.session.onVoiceText('D’accord. Autre chose ?')
+    },
+    'its greeting, after a session closed on a question': r => {
+      const { id } = working(r, 'Écris à Paul')
+      r.session.onBrain({ type: 'done', id, text: 'Quel Paul ?' })
+      r.tick(1000)
+      r.session.stop()
+      live(r)
+      greeting(r)
+    }
+  }
+  for (const [what, open] of Object.entries(asked)) {
+    const r = rig(); live(r)
+    open(r)
+    pass(r, 130)
+    assert.equal(r.session.phase, 'idle', what)
+  }
+})
+
 test('a session where something is under way or waited for is never a forgotten one', () => {
   const held = {
     'a request': r => working(r, 'Cherche un train'),

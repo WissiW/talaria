@@ -211,10 +211,14 @@ class Session {
 
   /** Something is under way or waited for. */
   held () {
-    return Boolean(this.active || this.countdown || this.choices.length || this.asking() || this.typing || this.writing) || this.clock() < this.agentUntil
+    return Boolean(this.active || this.countdown || this.choices.length || this.awaits() || this.typing || this.writing) || this.clock() < this.agentUntil
   }
 
-  /** Talaria's last words are a question: it waits for the answer. */
+  /** The last request ended on a question, and nothing was said since. One the voice asks by itself (« Autre chose ? »,
+   * « tu peux répéter ? » after a noise) is not waited for: the session would never end. */
+  awaits () { return isQuestion(this.lastSaid.text) && this.lastSaid.at > Math.max(this.lastWords, this.startedAt) }
+
+  /** Talaria's last words are a question: the capsule shows it until the answer. */
   asking () {
     const last = this.items[this.items.length - 1]
     return Boolean(last && last.kind === 'talaria' && isQuestion(last.text))
@@ -688,7 +692,6 @@ class Session {
         break
       case 'announce': {  // the Hermes agent finished a request handed to it (ask_agent)
         this.agentUntil = 0
-        this.doneAt = this.clock()
         const text = String(message.text || '')
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))

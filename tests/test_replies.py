@@ -246,6 +246,22 @@ def test_a_model_always_cut_hands_back_instead_of_going_round():
     assert len(mind.asked) == 3 and sent[-1]["type"] == "done" and sent[-1]["text"].startswith("Je bloque ici")
 
 
+# Every call gets its answer: a provider refuses the next request otherwise
+
+WEB = [{"type": "function", "function": {"name": name, "description": "", "parameters": {"type": "object"}}} for name in ("web_search", "memory")]
+
+
+@pytest.mark.parametrize("closing", [call("finish", {"text": "C'est noté."}, "c2"), call("act", {"steps": [], "say": "C'est noté."}, "c2")], ids=["finish", "act"])
+@pytest.mark.parametrize("first", [call("web_search", {"query": "piscine"}), call("click", {"label": "Aucun"})], ids=["a Hermes tool", "a gesture"])
+def test_a_sentence_that_could_not_be_said_is_answered_too(first, closing):
+    mind = session(whole(first, closing), whole(content="Voilà."), hermes_tools=WEB, run_tool=lambda name, args: {"ok": True})
+    sent = []
+    mind.run({"id": "t1", "text": "Cherche les horaires"}, sent.append, lambda _: {"results": [{"call_id": "c1", "result": {"ok": False}}]})
+    messages = mind.asked[1]["messages"]
+    made = [c["id"] for m in messages for c in m.get("tool_calls") or []]
+    assert made == ["c1", "c2"] and sorted(m["tool_call_id"] for m in messages if m.get("role") == "tool") == made and sent[-1]["text"] == "Voilà."
+
+
 # ── 2. Why the answer stopped ────────────────────────────────────────────────
 
 REFUSED = "Je n'ai pas le droit de lire ça"

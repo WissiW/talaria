@@ -499,34 +499,29 @@ final class SafetyGuard {
         return .allow
     }
 
-    /// This confirmed action sends: the model says so, or its button or its shortcut does.
-    func sends(_ tool: String, _ args: [String: Any], label: String) -> Bool {
+    /// This confirmed action sends: the model says so, or its button does, or its shortcut in a messaging app
+    /// (elsewhere it is a page break, a new line).
+    func sends(_ tool: String, _ args: [String: Any], label: String, messaging: Bool? = nil) -> Bool {
         let intent = (args["intent"] as? String) ?? "none"
         if intent != "none" { return intent == "send" }
-        let combo = normalizedCombo((args["keys"] as? String) ?? "")
-        switch tool {
-        case "click": return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter })
-        case "press_keys": return ["cmd+return", "ctrl+return", "cmd+shift+d"].contains(combo) || (combo == "return" && frontIsMessaging)
-        default: return tool == "type_text" && (args["submit"] as? Bool) == true && frontIsMessaging
-        }
+        if tool == "click" { return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter }) }
+        guard messaging ?? frontIsMessaging else { return false }
+        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(normalizedCombo((args["keys"] as? String) ?? "")) }
+        return tool == "type_text" && (args["submit"] as? Bool) == true
     }
 
     /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
-    /// when the screen shows that name; the window's title, which tells a wrong conversation. Nil: nothing to add.
-    static func leaving(_ text: String, to person: String, title: String, app: String, shown: [String]) -> String? {
+    /// only when the place they go to says so (the window's title, the field, a mail's address): the same name in a
+    /// list beside it proves nothing. Nil: nothing to add.
+    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40), name = "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: fold(to)))(?![a-z0-9])"
-        let named = { (text: String) in !to.isEmpty && fold(text).range(of: name, options: .regularExpression) != nil }
-        let known = named(place) || shown.contains(where: named), words = short(text, 60)
-        let what = words.isEmpty ? short(place, 60) : words
-        let elsewhere = !words.isEmpty && !place.isEmpty && !(known && named(place))
-        switch (known, elsewhere) {
-        case (true, true): return L("J'envoie à %@, dans « %@ » : « %@ »", to, short(place, 40), what)
-        case (false, true): return L("J'envoie dans « %@ » : « %@ »", short(place, 40), what)
-        case (true, false): return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what)
-        case (false, false): return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
-        }
+        let known = !to.isEmpty && ([place, field] + addressed).contains { fold($0).range(of: name, options: .regularExpression) != nil }
+        let what = short(text.isEmpty ? place : text, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
+        if known { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
+        if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it
+        return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
     }
 
     /// On one line, and at most that long: cut after a whole word, with « … ».

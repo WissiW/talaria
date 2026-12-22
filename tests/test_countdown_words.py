@@ -11,6 +11,17 @@ SLACK = """capture mode=ax 1000x500 app=Slack window='Paul Martin (DM) - Slack'
   #1 AXTextField 'Message Paul Martin' @ (300, 400, 300, 30)
   #2 AXButton 'Envoyer' @ (900, 450, 80, 40)
 """
+WHATSAPP = """capture mode=ax 1000x500 app=WhatsApp.exe window='WhatsApp'
+  #3 AXRow 'Paul Martin, hier, à demain' @ (10, 100, 200, 40)
+  #4 AXHeading 'Famille' @ (300, 10, 300, 30)
+  #1 AXTextField 'Écrire à Famille' @ (300, 400, 300, 30)
+  #2 AXButton 'Envoyer' @ (900, 450, 80, 40)
+"""
+WORD = """capture mode=ax 1000x500 app=WINWORD.EXE window='Rapport.docx - Word'
+  #1 AXTextArea 'Page 1' @ (300, 400, 300, 30)
+"""
+GMAIL = SLACK.replace("app=Slack window='Paul Martin (DM) - Slack'",
+                      "app=chrome.exe window='Boîte de réception (12) - sarah@exemple.fr - Gmail - Google Chrome'").replace("Message Paul Martin", "Corps du message")
 TEAM = SLACK.replace("Paul Martin (DM)", "Équipe").replace("Message Paul Martin", "Message Équipe")
 
 
@@ -42,6 +53,37 @@ def test_a_person_the_screen_does_not_show_is_not_named(monkeypatch):
     assert sends(TEAM, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Équipe » : « ok pour demain »"]
 
 
+def test_a_name_beside_the_open_conversation_is_not_who_gets_it(monkeypatch):
+    assert sends(WHATSAPP, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Écrire à Famille » : « ok pour demain »"]
+    at_once = ("type_text", {"element": 1, "text": "ok pour demain", "submit": True, "intent": "send", "to": "Paul Martin"})
+    assert sends(WHATSAPP, at_once, monkeypatch=monkeypatch) == ["J'envoie dans « Écrire à Famille » : « ok pour demain »"]
+    assert sends(WHATSAPP, ("type_text", {"text": "ok"}), SEND, monkeypatch=monkeypatch) == ["J'envoie : « ok »"]
+    web = WHATSAPP.replace("app=WhatsApp.exe window='WhatsApp'", "app=chrome.exe window='WhatsApp - Google Chrome'")
+    assert sends(web, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « WhatsApp » : « ok pour demain »"]
+    paul = WHATSAPP.replace("Famille", "Paul Martin")
+    for steps in ((TEXT, SEND), (at_once,)):
+        assert sends(paul, *steps, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
+
+
+def test_the_address_field_of_a_mail_says_who_gets_it(monkeypatch):
+    assert "Paul" not in sends(GMAIL + "  #3 AXRow 'À : Paul Martin, hier' @ (0, 0, 9, 9)\n", TEXT, SEND, monkeypatch=monkeypatch)[0]
+    for field in ("À : Paul Martin", "To: Paul Martin", "Destinataires Paul Martin"):
+        assert sends(GMAIL + f"  #3 AXTextField '{field}' @ (0, 0, 9, 9)\n", TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
+
+
+def test_the_message_can_be_read_in_the_two_lines_of_the_capsule(monkeypatch):
+    long = ("type_text", {"element": 1, "text": "Bonjour Paul, je te confirme le rendez-vous de vendredi à midi"})
+    for to in ("Paul Martin", ""):
+        said = sends(GMAIL.replace("Corps du message", "Message Paul Martin"), long, ("click", {**SEND[1], "to": to}), monkeypatch=monkeypatch)[0]
+        assert "je te confirme" in said[:78], said
+
+
+def test_a_page_break_is_not_a_send(monkeypatch):
+    text = ("type_text", {"element": 1, "text": "Fin du chapitre"})
+    assert sends(WORD, text, ("press_keys", {"keys": "cmd+return"}), monkeypatch=monkeypatch) == ["ctrl+return"]
+    assert sends(GMAIL, text, ("press_keys", {"keys": "cmd+return"}), monkeypatch=monkeypatch)[0].startswith("J'envoie dans « Boîte de réception (12)")
+
+
 def test_the_send_button_alone_and_the_return_key_say_it_too(monkeypatch):
     quiet = ("click", {"element": 2, "label": "Envoyer"})   # the model did not say it sends: the button does
     key = ("press_keys", {"keys": "return", "intent": "send"})
@@ -56,8 +98,8 @@ def test_one_message_typed_and_sent_at_once_counts_down_once(monkeypatch):
 
 def test_nothing_typed_by_talaria_the_window_says_what_leaves(monkeypatch):
     mail = SLACK.replace("Paul Martin (DM) - Slack", "Re: Billet - Thunderbird").replace("app=Slack", "app=Thunderbird")
-    assert sends(mail, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « Re: Billet »"]
-    assert sends(mail, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin, dans « Re: Billet » : « ok pour demain »"]
+    assert sends(mail, SEND, monkeypatch=monkeypatch) == ["J'envoie : « Re: Billet »"]
+    assert sends(mail, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
     bare = ("click", {"element": 2, "label": "Envoyer", "intent": "send"})
     assert sends(mail, bare, monkeypatch=monkeypatch) == ["J'envoie : « Re: Billet »"]
     assert sends(mail.replace(" window='Re: Billet - Thunderbird'", ""), bare, monkeypatch=monkeypatch) == ["Envoyer"]

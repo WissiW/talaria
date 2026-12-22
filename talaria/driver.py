@@ -36,7 +36,11 @@ APP_WAIT = 3.0            # seconds an app just opened is watched for its window
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 INTENTS = {"send", "delete", "pay", "publish"}
 SENDS = ("envoyer", "send", "enviar", "senden")   # the first word of a button that sends
-SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d"}
+SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d"}   # a send in the apps below; elsewhere a page break, a new line
+MESSAGING = {"outlook", "olk", "thunderbird", "mail", "geary", "evolution", "slack", "teams", "whatsapp", "telegram", "signal", "discord"}
+WEBMAIL = {"gmail", "outlook"}   # in the title of a browser's window
+ADDRESSED = {"a", "to", "para", "an", "destinataire", "destinataires", "recipient", "recipients", "destinatario", "destinatarios",
+             "empfanger"}   # the first word of a mail's field for who gets it, folded
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -443,7 +447,7 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
-        self.wrote = ("", "")        # the last words typed and not sent yet, and the app they are in: what a send sends
+        self.wrote = ("", "", "")    # the app, words and field of what was typed last and not sent yet: what a send sends
         self.sending = False         # the step under way sends them
         self._last_shot: Optional[dict[str, Any]] = None
         self._ax_fresh_target: Optional[str] = None
@@ -645,26 +649,29 @@ class Driver:
                     raise Stopped()
                 self.sleep(0.1)
         if self.sending:
-            self.wrote = ("", "")
+            self.wrote = ("", "", "")
         return None
 
     def _leaving(self, args: dict[str, Any], what: str, text: str = "") -> str:
         """The countdown's words. For a send: what leaves and to whom. The words typed last in this app; the person the
-        model names, when the screen shows that name; the window's title, which tells a wrong conversation."""
+        model names, only when the place they go to says so: the same name in a list beside it proves nothing."""
         named = fold(what).split()
         if args.get("intent") != "send" and (args.get("intent") in INTENTS or not named or named[0] not in SENDS):
             return what
         self.sending = not text or bool(args.get("submit"))
         app, title = re.sub(r"(?i)\.exe$", "", self.screen.app), self.screen.title
-        title = "" if fold(title) == fold(app) else re.sub(rf"(?i)\s*[-–—|]\s*{re.escape(app)}$", "", title) if app else title
+        title = "" if fold(title) == fold(app) else re.sub(rf"(?i)\s*[-–—|]\s*[\w ]*{re.escape(app)}$", "", title) if app else title
+        aimed = self._target(args, wait=False)[0] if text else None
+        text, field = (text, aimed.label if aimed else "") if text else self.wrote[1:] if self.wrote[0] == self.screen.app else ("", "")
+        places = [title, field, *(c.label for c in self.screen.controls.values()
+                                  if kind(c.role) == "champ" and fold(c.label).split(" ")[0] in ADDRESSED)]
         to = " ".join(str(args.get("to") or "").split())
-        if not fold(to) or not any(f" {fold(to)} " in f" {fold(name)} " for name in (title, *self.screen.labels().values())):
+        if not fold(to) or not any(f" {fold(to)} " in f" {fold(place)} " for place in places):
             to = ""
-        text = text or (self.wrote[1] if self.wrote[0] == self.screen.app else "")
-        where = title if text and not (to and fold(to) in fold(title)) else ""
+        where = short(title or field, 24) if text and not to else ""   # short: the message must fit after it
         said = tr("« {} »", "“{}”", "«{}»", "„{}“")
         words = tr("J'envoie", "I'm sending", "Envío", "Ich sende") + (tr(" à ", " to ", " a ", " an ") + to if to else "")
-        words += ("," if to else "") + tr(" dans ", " in ", " en ", " in ") + said.format(short(where, 40)) if where else ""
+        words += tr(" dans ", " in ", " en ", " in ") + said.format(where) if where else ""
         return words + tr(" : ", ": ", ": ", ": ") + said.format(short(text or title, 60)) if text or title else words if to else what
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
@@ -693,8 +700,10 @@ class Driver:
             cu = {"action": "type", "text": text}
             if (refused := self._guard(cu, intent, self._leaving(args, short(text, 40), text) if intent in INTENTS else text[:40], cancelled)):
                 return refused
+            field = ""
             if args.get("element") is not None or args.get("label") or args.get("x") is not None:
                 control, point = self._target(args)
+                field = control.label if control else ""
                 if control is None and point is None:  # never typed (nor sent) into whatever has the keyboard
                     return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
@@ -706,7 +715,7 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
-            self.wrote = ("", "") if args.get("submit") else (self.screen.app, text)
+            self.wrote = ("", "", "") if args.get("submit") else (self.screen.app, text, field)
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             if args.get("paste") and _copy(text):  # at once through the clipboard; typed when it cannot be set
                 out = self.call({"action": "key", "keys": "ctrl+v"})
@@ -723,7 +732,8 @@ class Driver:
             asked = str(args.get("keys") or "")
             cu = {"action": "key", "keys": keys_for(asked, self.platform)}
             self.sending = canon_keys(asked) == "return"
-            if intent not in INTENTS and canon_keys(asked) in SEND_KEYS:
+            if intent not in INTENTS and canon_keys(asked) in SEND_KEYS \
+                    and (MESSAGING & set(fold(self.screen.app).split()) or WEBMAIL & set(fold(self.screen.title).split())):
                 args = {**args, "intent": "send"}
             # Judged as asked (the brain speaks Mac shortcuts) and as sent (Ctrl on Windows and Linux), counted down once.
             judged = next((k for k in (asked, cu["keys"]) if self.policy.check_computer_use({"action": "key", "keys": k})), asked)

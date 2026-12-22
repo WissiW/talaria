@@ -278,8 +278,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
     "J'envoie dans « %@ » : « %@ »":
         ("I'm sending in “%@”: “%@”", "Envío en «%@»: «%@»", "Ich sende in „%@“: „%@“"),
-    "J'envoie à %@, dans « %@ » : « %@ »":
-        ("I'm sending to %@, in “%@”: “%@”", "Envío a %@, en «%@»: «%@»", "Ich sende an %@, in „%@“: „%@“"),
     "J'envoie : « %@ »":
         ("I'm sending: “%@”", "Envío: «%@»", "Ich sende: „%@“"),
     "Je supprime : « %@ »":

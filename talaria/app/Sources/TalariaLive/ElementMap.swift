@@ -77,10 +77,15 @@ final class ElementMap {
         return (sent.isEmpty ? latest : sent).map { ElementMap.text(of: $0) }
     }
 
-    /// Every name and value of that list: who a message can be said to go to.
-    func sentNames() -> [String] {
-        lock.lock(); defer { lock.unlock() }
-        return (sent.isEmpty ? latest : sent).flatMap { [$0.label, $0.value] }
+    /// What the window's fields for who gets a mail hold now (« À : Paul Martin »).
+    func addressed() -> [String] {
+        ElementMap.addressed(ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled))
+    }
+
+    static func addressed(_ list: [ScreenControl]) -> [String] {
+        let words: Set<Substring> = ["a", "to", "para", "an", "destinataire", "destinataires", "recipient", "recipients",
+                                     "destinatario", "destinatarios", "empfanger"]
+        return list.filter { kind($0.role) == "champ" && words.contains(fold($0.label).prefix { $0.isLetter }) }.map { "\($0.label) \($0.value)" }
     }
 
     static func text(of control: ScreenControl) -> String {

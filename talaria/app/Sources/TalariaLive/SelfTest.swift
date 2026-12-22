@@ -1242,19 +1242,28 @@ enum SelfTest {
     }
 
     private static func routing() {
-        let paul = ["Message Paul Martin", "Envoyer"]
-        let sent = [("ok pour demain", "Paul Martin", "Paul Martin (DM) - Slack", "Slack", paul, "J'envoie à Paul Martin : « ok pour demain »"),
-                    ("ok pour demain", "Paul Martin", "Équipe - Slack", "Slack", ["Envoyer"], "J'envoie dans « Équipe » : « ok pour demain »"),
-                    ("ok pour demain", "Paul Martin", "Re: Billet", "Mail", paul, "J'envoie à Paul Martin, dans « Re: Billet » : « ok pour demain »"),
-                    ("", "Paul", "Re: Billet", "Mail", paul, "J'envoie à Paul : « Re: Billet »"), ("", "Pau", "Mail", "Mail", paul, ""),
-                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", [], "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
-        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, shown: $0.4) ?? "" }
+        let ok = "ok pour demain", paul = "Paul Martin"
+        let sent = [(ok, paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin : « ok pour demain »"),
+                    (ok, paul, "Équipe - Slack", "Slack", "Message", "J'envoie dans « Équipe » : « ok pour demain »"),
+                    (ok, paul, "WhatsApp", "WhatsApp", "Écrire à Famille", "J'envoie dans « Écrire à Famille » : « ok pour demain »"),
+                    (ok, paul, "WhatsApp", "WhatsApp", "Écrire à Paul Martin", "J'envoie à Paul Martin : « ok pour demain »"),
+                    (ok, "", "Boîte de réception (12) - Mozilla Firefox", "Mail", "", "J'envoie dans « Boîte de réception (12)… » : « ok pour demain »"),
+                    ("", "Pau", "Re: Paul", "Mail", "", "J'envoie : « Re: Paul »"), ("", "Pau", "Mail", "Mail", "", ""),
+                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
+        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) ?? "" }
         check("Un envoi dit quoi et à qui", told == sent.map { $0.5 }, told.joined(separator: " / "))
-        let guardian = SafetyGuard()
+        let beside = [("AXRow", "Paul Martin, hier, à demain", ""), ("AXRow", "À : Paul Martin", ""), ("AXTextField", "Rechercher", paul),
+                      ("AXTextField", "À :", paul)].map { ScreenControl(id: 1, role: $0.0, label: $0.1, frame: .zero, value: $0.2) }
+        let addressed = ElementMap.addressed(beside)
+        check("Un nom à côté n'est pas le destinataire", addressed == ["À : Paul Martin"]
+                  && SafetyGuard.leaving(ok, to: paul, title: "Re: Billet", app: "Mail", field: "Message", addressed: addressed) == "J'envoie à Paul Martin : « ok pour demain »",
+              "\(addressed)")
+        let guardian = SafetyGuard(), send = ["keys": "Control-Enter"]
         check("Ce qui est un envoi",
               guardian.sends("click", ["intent": "send"], label: "OK") && guardian.sends("click", [:], label: "Envoyer (⌘↩)")
-                  && guardian.sends("press_keys", ["keys": "Control-Enter"], label: "") && !guardian.sends("click", ["intent": "delete"], label: "Envoyer")
-                  && !guardian.sends("click", [:], label: "Supprimer") && !guardian.sends("press_keys", ["keys": "cmd+delete"], label: ""),
+                  && guardian.sends("press_keys", send, label: "", messaging: true) && !guardian.sends("press_keys", send, label: "", messaging: false)
+                  && !guardian.sends("click", ["intent": "delete"], label: "Envoyer")
+                  && !guardian.sends("click", [:], label: "Supprimer") && !guardian.sends("press_keys", ["keys": "cmd+delete"], label: "", messaging: true),
               "")
         planCases()
         accessTrial()

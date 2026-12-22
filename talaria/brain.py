@@ -1058,9 +1058,9 @@ class Brain:
                     else:
                         early = {c["call_id"]: c for c in calls}
                         whole = _wire(item, len(calls))
-                        if whole["name"] == "act" and whole["call_id"] not in heads:
+                        if whole["call_id"] not in heads:
                             # Written after its own actions, it would show them undone: kept, not shown.
-                            self._plan(whole["args"], task_id, send, late=any(c["call_id"].startswith(whole["call_id"] + ".") for c in calls))
+                            self._plan(whole["args"] if whole["name"] == "act" else {}, task_id, send, late=any(c["call_id"].startswith(whole["call_id"] + ".") for c in calls))
                         for wire in self._acted(_expand(whole, self.screen_tools, self.shown)):
                             if wire["call_id"] in early:  # already sent while it was written: now the whole act
                                 early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
@@ -1087,8 +1087,7 @@ class Brain:
         calls = []
         for i, call in enumerate(getattr(reply, "tool_calls", None) or []):
             wire = _wire(call, i)
-            if wire["name"] == "act":
-                self._plan(wire["args"], task_id, send)
+            self._plan(wire["args"] if wire["name"] == "act" else {}, task_id, send)
             calls += self._acted(_expand(wire, self.screen_tools, self.shown))
         return calls, (getattr(reply, "content", None) or "").strip(), False
 

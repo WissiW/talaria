@@ -209,6 +209,9 @@ def test_a_corrected_request_that_needs_no_plan_drops_it(streamed, when):
     sent, asked, _ = drive([act(PLAN, [p(1, OPEN)], look=True), act([], [OPEN], say="Mail est ouvert.")], streamed, corrected(*when))
     assert replay(sent)["end"] == "" and said(sent) == ["Mail est ouvert."] and len(asked) == 2
     assert "part" not in actions(sent)[-1]
+    sent, _, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("open_app", {"name": "Mail"}), ("finish", {"text": "Mail est ouvert."})],
+                       streamed, corrected(*when))   # called alone, it serves no stage either
+    assert replay(sent)["end"] == "" and "part" not in actions(sent)[-1]
     sent, _, _ = drive([act(PLAN, [p(1, OPEN)], look=True), ("finish", {"text": "D'accord, j'arrête là."})], streamed, corrected(*when))
     assert replay(sent)["end"] == "" and said(sent) == ["D'accord, j'arrête là."]
 

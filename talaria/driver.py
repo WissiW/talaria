@@ -559,8 +559,9 @@ class Driver:
 
     # What the brain does
     def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool],
-            ended: Callable[[dict[str, Any], dict[str, Any]], None] = lambda call, out: None) -> list[dict[str, Any]]:
-        """The plan, in order, until a step fails; `ended(call, result)` as each step ends, never for one not run."""
+            told: Callable[[dict[str, Any], Optional[dict[str, Any]]], None] = lambda call, out: None) -> list[dict[str, Any]]:
+        """The plan, in order, until a step fails. `told(call, None)` as each step starts, `told(call, result)` as it
+        ends; never for one that did not run."""
         results = []
         stop = False
         for c in calls:
@@ -568,6 +569,7 @@ class Driver:
                 results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
                                                                          "error": "Not run: the rest of the plan was stopped."}})
                 continue
+            told(c, None)
             try:
                 out = self.step(str(c.get("name") or ""), dict(c.get("args") or {}), cancelled)
             except Stopped:
@@ -576,7 +578,7 @@ class Driver:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             if not out.get("ok", True):
                 stop = True
-            ended(c, out)
+            told(c, out)
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
 
@@ -629,6 +631,8 @@ class Driver:
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
         if (verdict is not None or intent in INTENTS) and self.approvals != "off":
+            if cancelled():  # stopped just before: nothing to announce
+                raise Stopped()
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
             end = self.clock() + COUNTDOWN
             while self.clock() < end:

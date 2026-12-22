@@ -57,6 +57,7 @@ const LOCALES = {
     source: "Source code on GitHub",
     spaceKey: "Space",
     toCall: "to call it",
+    keyTaken: "is already taken on this computer: start Talaria with the button.",
     tryNow: "Try it now",
     voiceSub: "The one that listens and answers",
     wayChatText: "Ask your agent to act on the screen: Talaria does the moves, the answer stays in the conversation.",
@@ -163,6 +164,7 @@ const LOCALES = {
     source: "Code source sur GitHub",
     spaceKey: "Espace",
     toCall: "pour l'appeler",
+    keyTaken: "est déjà pris sur cet ordinateur : lance Talaria avec le bouton.",
     tryNow: "Essayer maintenant",
     voiceSub: "Celle qui t’écoute et te répond",
     wayChatText: "Demande à ton agent d'agir sur l'écran : Talaria fait les gestes, la réponse reste dans la discussion.",
@@ -269,6 +271,7 @@ const LOCALES = {
     source: "Código fuente en GitHub",
     spaceKey: "Espacio",
     toCall: "para llamarla",
+    keyTaken: "ya está ocupado en este ordenador: inicia Talaria con el botón.",
     tryNow: "Probar ahora",
     voiceSub: "La que te escucha y te responde",
     wayChatText: "Pide a tu agente que actúe en la pantalla: Talaria hace los gestos y la respuesta queda en la conversación.",
@@ -403,6 +406,7 @@ const LOCALES = {
     source: "Quellcode auf GitHub",
     spaceKey: "Leertaste",
     toCall: "zum Aufrufen",
+    keyTaken: "ist auf diesem Computer schon belegt: Starte Talaria mit dem Knopf.",
     tryNow: "Jetzt ausprobieren",
     voiceSub: "Die Stimme, die zuhört und antwortet",
     wayChatText: "Bitte deinen Agenten, auf dem Bildschirm zu handeln: Talaria macht die Bewegungen, die Antwort bleibt im Gespräch.",
@@ -1012,6 +1016,7 @@ function Home({ state, t, open }) {
   const permissions = state.permissions
   const missing = permissions ? ['screen', 'accessibility', 'microphone'].filter(name => !permissions[name]) : []
   const starting = sending === 'start'
+  const taken = state.shortcut === null // another program, or macOS itself, holds the shortcut
   return jsxs('div', {
     className: 'tal-home',
     children: [
@@ -1026,7 +1031,7 @@ function Home({ state, t, open }) {
           })
         : null,
       missing.length ? null : !state.running ? jsx('p', { className: 'tal-ready', children: t('closed') })  // the shortcut does nothing yet
-        : jsxs('p', { className: 'tal-ready', children: [jsx('i', {}), t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t('toCall')] }),
+        : jsxs('p', { className: 'tal-ready', children: [taken ? null : jsx('i', {}), taken ? null : t('ready'), jsx('kbd', { children: (state.platform && state.platform !== 'darwin' ? 'Ctrl + Space' : '⌃ Space').replace('Space', t('spaceKey')) }), t(taken ? 'keyTaken' : 'toCall')] }),
       jsx('button', { className: 'tal-go', type: 'button', disabled: starting, onClick: () => void start(), children: starting ? t('starting') : t('tryNow') }),
       state.install_note === 'setup' ? jsx('p', { className: 'tal-hint', children: t('toolsOff') }) : null,
       state.install_note === 'setup' ? jsx('code', { className: 'tal-hint', children: 'hermes talaria setup --apply' }) : null

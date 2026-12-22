@@ -98,6 +98,64 @@ test('the brain acts, then answers: steps are shown, the answer is said in the d
   assert.equal(r.session.mode, 'listening')
 })
 
+const THREE = [['open_app', { name: 'Mail' }], ['click', { label: 'Billet' }], ['type_text', { text: 'x' }]]
+const three = (r, id) => THREE.forEach(([name, args], i) => r.session.onBrain({ type: 'action', id, call: { call_id: `a.${i}`, name, args } }))
+
+test('the capsule names the action that runs, not the last one planned', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail', 'none has started: the first')
+  const start = call_id => r.session.onBrain({ type: 'stage', id: 'del-w', call_id, state: 'start' })
+  start('a.0')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail')
+  start('a.1')
+  assert.equal(r.session.snapshot().action, 'Je clique sur « Billet »')
+  three(r, 'del-w')  // the next reply; some models number their calls the same way again
+  assert.equal(r.session.snapshot().action, 'Je clique sur « Billet »', 'until the next one starts')
+  start('a.0')
+  assert.equal(r.session.snapshot().action, 'J’ouvre Mail')
+})
+
+test('the action that failed is the one marked, and one that never ran is not among the steps', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  const result = (call_id, ok, more) => r.session.onBrain({ type: 'result', id: 'del-w', call_id, ok, ...more })
+  result('a.0', true)
+  result('a.1', false)
+  result('a.2', false, { skipped: true })
+  assert.deepEqual(r.session.items.filter(i => i.kind === 'action').map(i => [i.text, i.ok]),
+    [['J’ouvre Mail', true], ['Je clique sur « Billet »', false]])
+})
+
+test('a request cut short keeps only the steps that started, on the page and for the Hermes conversation', () => {
+  for (const cut of [r => r.session.cancelCurrent(), r => r.session.ask('Ouvre Notes'),
+    r => r.session.onBrain({ type: 'error', id: r.session.active, error: 'cut' }), r => r.session.stop()]) {
+    const r = rig()
+    live(r)
+    const { id } = r.session.errand('Écris à Paul et envoie')
+    three(r, id)
+    r.session.onBrain({ type: 'stage', id, call_id: 'a.0', state: 'start' })
+    cut(r)
+    assert.deepEqual(r.session.items.filter(i => i.kind === 'action').map(i => i.text), ['J’ouvre Mail'], String(cut))
+    assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail (unfinished)'], String(cut))
+  }
+})
+
+test('a step skipped because the one before it failed is not told to the Hermes conversation', () => {
+  const r = rig()
+  live(r)
+  const { id } = r.session.errand('Note le prix du billet')
+  three(r, id)
+  r.session.onBrain({ type: 'result', id, call_id: 'a.0', ok: true })
+  r.session.onBrain({ type: 'result', id, call_id: 'a.1', ok: false })
+  r.session.onBrain({ type: 'result', id, call_id: 'a.2', ok: false, skipped: true })
+  assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail', 'Je clique sur « Billet » (failed)'])
+})
+
 test('a reaction while it works is not a new request', () => {
   const r = rig()
   live(r)
@@ -109,6 +167,33 @@ test('a reaction while it works is not a new request', () => {
   r.tick(700)
   assert.equal(r.sent.filter(m => m.type === 'task').length, 1)
   assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0)
+})
+
+test('« oui » right after its own question is the answer, in any language; later, or after a statement, a reaction', () => {
+  const said = (r, words, delegation) => { r.session.onUserText(words); r.session.onDelegation(delegation); r.tick(700) }
+  const tasks = r => r.sent.filter(m => m.type === 'task')
+  for (const [question, yes] of [['Je m’arrête là : la tâche demande trop d’étapes. Tu veux que je continue ?', 'Oui'],
+    ['Do you want me to send it?', 'yes'], ['¿Quieres que siga?', 'Sí'], ['Soll ich weitermachen?', 'Ja']]) {
+    const r = rig()
+    live(r)
+    working(r, 'Range mes factures')
+    r.session.onBrain({ type: 'done', id: 'del-w', text: question })
+    r.tick(5000)
+    said(r, yes, 'del-2')
+    assert.equal(tasks(r).length, 2, question)
+    assert.equal(tasks(r).at(-1).text, yes)
+    assert.deepEqual(r.spoken.map(x => x[0]), [question], 'no « okay » on top')
+  }
+  for (const [answer, wait] of [['Tu veux que je continue ?', 31000], ['C’est rangé.', 5000]]) {
+    const r = rig()
+    live(r)
+    working(r, 'Range mes factures')
+    r.session.onBrain({ type: 'done', id: 'del-w', text: answer })
+    r.tick(wait)
+    said(r, 'Oui', 'del-2')
+    assert.equal(tasks(r).length, 1, answer)
+    assert.deepEqual(r.spoken.at(-1), [L('okay'), 'del-2'])
+  }
 })
 
 test('new words while it works replace the request', () => {
@@ -157,6 +242,31 @@ test('an errand reports the steps that ran, not the plan the brain has just writ
   assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail', `${L('type')} (failed)`])
 })
 
+test('a session that fails or is closed answers its errand at once, with the reason', () => {
+  for (const [end, why] of [[r => r.session.onBrain({ type: 'fatal', error: 'no driver' }), /no driver/],
+    [r => r.session.onBrainExit('code 1'), /code 1/], [r => r.session.toggle(), new RegExp(L('stopped'))]]) {
+    const r = rig()
+    const { id } = r.session.errand('Ouvre Notes et écris')
+    r.session.onBrain({ type: 'action', id, call: { call_id: 'c0', name: 'open_app', args: { name: 'Notes' } } })
+    r.session.onBrain({ type: 'action', id, call: { call_id: 'c1', name: 'type_text', args: { text: 'Bonjour' } } })
+    r.session.onBrain({ type: 'stage', id, call_id: 'c0', state: 'start' })
+    end(r)
+    const result = r.session.errandResult(id)
+    assert.equal(result.done, true)
+    assert.equal(result.failed, true)
+    assert.match(result.text, why)
+    assert.deepEqual(result.steps, ['J’ouvre Notes (unfinished)'])
+  }
+})
+
+test('an errand already answered keeps its answer when its session closes', () => {
+  const r = rig()
+  const { id } = r.session.errand('Ouvre Notes')
+  r.session.onBrain({ type: 'done', id, text: 'Notes est ouvert.' })
+  r.session.stop()
+  assert.deepEqual(r.session.errandResult(id), { ok: true, done: true, steps: [], text: 'Notes est ouvert.' })
+})
+
 test('a countdown shows and counts down; Esc cancels the request', () => {
   const r = rig()
   live(r)
@@ -169,6 +279,19 @@ test('a countdown shows and counts down; Esc cancels the request', () => {
   r.session.cancelCurrent()
   assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
   assert.equal(r.session.snapshot().countdown, undefined)
+})
+
+test('a countdown that comes after Esc shows nothing and leaves the Esc key to the other apps', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Écris bonjour à Paul et envoie')
+  r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c0', name: 'type_text', args: { text: 'Bonjour' } } })
+  r.session.cancelCurrent()
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Entrée' })
+  assert.equal(r.session.snapshot().countdown, undefined)
+  for (let i = 0; i < 60; i++) r.tick(1000)
+  assert.equal(r.ui.escape, false)
+  assert.equal(r.session.mode, 'listening')
 })
 
 test('the brain asks for a screenshot: the companion answers with it', async () => {
@@ -538,6 +661,60 @@ test('gemini.js: closing while getUserMedia is pending stops every late track an
   assert.equal(env.sent.filter(([ch]) => ch === 'voice:error').length, 0)
 })
 
+/** capsule.js with a stand-in page: the sentence it shows for the session's state. */
+function capsuleLine (session) {
+  const fs = require('fs')
+  const path = require('path')
+  const element = () => ({ dataset: {}, style: { setProperty () {} }, setAttribute () {}, toggleAttribute () {}, addEventListener () {}, replaceChildren () {} })
+  const elements = {}
+  const handlers = {}
+  require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'capsule.js'), 'utf8'), {
+    window: { talaria: { on: (channel, fn) => { handlers[channel] = fn }, send () {} }, TalariaOrb: { animate () {} } },
+    document: { getElementById: id => (elements[id] = elements[id] || element()), body: element(), documentElement: element() },
+    navigator: { language: 'fr' }
+  })
+  handlers.state(JSON.parse(JSON.stringify(session.snapshot())))
+  return elements.line.textContent
+}
+
+test('during a countdown too, the capsule names the action that runs', () => {
+  const r = rig()
+  live(r)
+  working(r, 'Note le prix du billet')
+  three(r, 'del-w')
+  r.session.onBrain({ type: 'stage', id: 'del-w', call_id: 'a.1', state: 'start' })
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Billet' })
+  assert.match(capsuleLine(r.session), /Je clique sur/)
+})
+
+/** Home, on the Talaria page of Hermes Desktop, with a stand-in for Hermes's own components: its words. */
+function home (state, language) {
+  const fs = require('fs')
+  const path = require('path')
+  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace('export default', 'const page =')
+  const element = (type, props) => ({ type, props })
+  const sdk = { atom: value => ({ get: () => value, set () {} }), useValue: atom => atom.get(), host: {} }
+  const { Home, LOCALES } = require('vm').runInNewContext(source + '\n;({ Home, LOCALES })', { sdk, jsx: element, jsxs: element, Fragment: '', useState: v => [v, () => {}], useEffect () {}, useRef: v => ({ current: v }) })
+  const words = node => Array.isArray(node) ? node.map(words).join(' ') : node && typeof node === 'object' ? words(node.props.children) : String(node ?? '')
+  return words(Home({ state, t: key => LOCALES[language][key], open () {} }))
+}
+
+test('the page offers the shortcut only when it works', () => {
+  for (const language of ['en', 'fr', 'es', 'de']) {
+    const r = rig()
+    r.session.shortcut = 'Control+Space'
+    const works = home({ ...r.session.snapshot(), running: true, platform: 'win32' }, language)
+    r.session.shortcut = null  // it could not be registered: another program holds it
+    const taken = home({ ...r.session.snapshot(), running: true, platform: 'win32' }, language)
+    assert.match(works, /Ctrl \+ /)
+    assert.notEqual(taken, works, language)
+    assert.ok(!taken.includes('undefined'), taken)
+  }
+  assert.match(home({ running: true, platform: 'darwin' }, 'fr'), /Prête ⌃ Espace pour l'appeler/)
+  assert.match(home({ running: true, platform: 'darwin', shortcut: null }, 'fr'), /⌃ Espace est déjà pris/)
+})
+
 // ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──
 
 /** A request the brain is still working on. */
@@ -603,6 +780,70 @@ test('stop during a task cancels the task and keeps the session', () => {
   assert.ok(r.sent.some(m => m.type === 'cancel' && m.id === 'task-1'))
   r.session.pressStop()
   assert.equal(r.session.phase, 'idle')
+})
+
+test('Esc or the stop button on a spoken request says it stopped, on the capsule', () => {
+  for (const stop of [r => r.session.cancelCurrent(), r => r.session.pressStop()]) {
+    const r = rig({ folds: false }); live(r)
+    working(r, 'Ouvre Mail et écris à Paul')
+    r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c0', name: 'open_app', args: { name: 'Mail' } } })
+    r.session.onBrain({ type: 'action', id: 'del-w', call: { call_id: 'c1', name: 'type_text', args: { text: 'Bonjour' } } })
+    r.session.onUserText('ok')  // a word meanwhile changes nothing
+    stop(r)
+    assert.equal(r.session.items.at(-1).text, L('stopped'))
+    assert.deepEqual(r.spoken, [])
+  }
+})
+
+test('« stop » said aloud stops at once, and the voice says okay: it did hear', () => {
+  const r = rig(); live(r)
+  working(r, 'Ouvre Mail')
+  r.session.onUserText('Stop')
+  assert.equal(r.session.active, null)
+  r.session.onDelegation('del-2')
+  r.tick(5000)
+  assert.deepEqual(r.spoken, [[L('okay'), 'del-2']])
+})
+
+test('« Stop, merci. » heard in two pieces is only a stop, in any language', () => {
+  for (const [first, rest] of [['Stop', ', merci.'], ['Stop', ', thanks.'], ['Stop', ', thank you.'], ['Para', ', gracias.'],
+    ['Stopp', ', danke.'], ['Stop', ' stop stop stop stop']]) {
+    const r = rig(); live(r)
+    working(r, 'Ouvre Mail')
+    r.sent.length = 0
+    r.session.onUserText(first)
+    r.session.onUserText(rest)
+    r.session.onDelegation('del-2')
+    r.tick(700)
+    assert.deepEqual(r.sent, [{ type: 'cancel', id: 'del-w' }], first + rest)
+    assert.deepEqual(r.spoken, [[L('okay'), 'del-2']], first + rest)
+  }
+})
+
+test('« Stop, ouvre Mail plutôt »: the capsule and the page follow the whole sentence', () => {
+  for (const begin of [r => working(r, 'Ouvre Notes'), r => r.session.ask('Ouvre Notes')]) {
+    const r = rig(); live(r)
+    begin(r)
+    for (const word of ['Stop', ', ouvre', ' Mail', ' plutôt']) r.session.onUserText(word)
+    assert.equal(r.session.active, null)
+    assert.equal(r.session.snapshot().you, 'Stop, ouvre Mail plutôt')
+    assert.equal(capsuleLine(r.session), 'Stop, ouvre Mail plutôt')
+    r.session.onDelegation('del-2')
+    r.tick(700)
+    assert.equal(r.sent.at(-1).text, 'Stop, ouvre Mail plutôt')
+  }
+})
+
+test('stopped with Esc, Gemini says it: nothing is written on top', async () => {
+  const g = rig()
+  g.session.start()
+  g.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini' })
+  await Promise.resolve(); await Promise.resolve()
+  g.session.onVoiceReady()
+  g.session.onGeminiCall('call-1', 'do', { request: 'Ouvre Mail' })
+  g.session.cancelCurrent()
+  assert.deepEqual(g.responses, [['call-1', 'do', L('stopped')]])
+  assert.ok(!g.session.items.some(i => i.text === L('stopped')))
 })
 
 test('an error that ends the session stays until closed', () => {
@@ -701,6 +942,37 @@ test('the voice cannot connect: the session goes on in writing, and the micropho
   assert.equal(r.session.snapshot().mode, 'listening')
   assert.equal(r.session.snapshot().writing, false)
   assert.equal(r.session.mic, true)
+})
+
+test('a request typed while it connects is shown, then done as soon as it can be, once', () => {
+  const tasks = r => r.sent.filter(m => m.type === 'task').map(m => m.text)
+  const r = rig()
+  r.session.start()
+  r.session.ask('Ouvre Mail')
+  assert.equal(r.session.ask('Ouvre Notes'), true)
+  assert.equal(capsuleLine(r.session), 'Ouvre Notes')
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  assert.deepEqual(tasks(r), [])
+  r.session.onVoiceReady()
+  assert.deepEqual(tasks(r), ['Ouvre Notes'])
+  assert.deepEqual(r.session.items.map(i => i.text), ['Ouvre Notes'])
+  r.session.stop()
+  live(r)
+  assert.deepEqual(tasks(r), ['Ouvre Notes'], 'not again in the next session')
+
+  const mute = rig()  // no voice: done in writing
+  mute.session.start()
+  mute.session.ask('Ouvre Notes')
+  mute.session.onBrain({ type: 'ready', model: 'm', provider: 'nous', color: '' })
+  mute.session.onVoiceError('no-mic')
+  assert.deepEqual(tasks(mute), ['Ouvre Notes'])
+
+  const cut = rig()  // closed before it connected: forgotten
+  cut.session.start()
+  cut.session.ask('Ouvre Notes')
+  cut.session.stop()
+  live(cut)
+  assert.deepEqual(tasks(cut), [])
 })
 
 test('no microphone, no route, a call that drops: in writing too, told once', () => {

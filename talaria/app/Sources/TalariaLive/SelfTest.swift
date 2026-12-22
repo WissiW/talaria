@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import ApplicationServices
 import AVFoundation
 
@@ -1203,6 +1204,17 @@ enum SelfTest {
     private static func routing() {
         accessTrial()
         line("")
+        line("Raccourci déjà pris")
+        let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }
+        check("⌃ Espace gardé par macOS se voit, un autre raccourci ou un réglage coupé non",
+              HotKey.keptByMacOS(49, UInt32(controlKey), among: held(true)) && !HotKey.keptByMacOS(49, UInt32(controlKey), among: held(false))
+              && !HotKey.keptByMacOS(49, UInt32(optionKey), among: held(true)), "")
+        let shown = DispatchQueue.main.sync { () -> [Bool] in
+            defer { Activity.shared.shortcutTaken = false }
+            return [false, true].map { Activity.shared.shortcutTaken = $0; return Activity.shared.snapshot()["shortcut"] is NSNull }
+        }
+        check("La page est prévenue d'un raccourci pris, et seulement alors", shown == [false, true], "\(shown)")
+        line("")
         line("Attendre l'utilisateur")
         for (what, needs, input, typing, expected) in [
             ("un clic attend que la souris s'arrête", true, 0.3, 60.0, true), ("un clic part au calme", true, 2.0, 2.0, false),
@@ -1739,6 +1751,19 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Le micro n'est pas resté coupé pour la séance suivante", session.testMicOn(), "")
+
+        // 29. An errand from a Hermes conversation, its session gone before the end: told at once, not after three minutes.
+        for (name, end) in [("échoue", { session.testFail("Partage d'écran refusé.") }), ("se ferme", { session.stop(reason: "Arrêté.") })] as [(String, () -> Void)] {
+            _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+            let result = DispatchQueue.main.sync { () -> [String: Any] in
+                let id = session.errand("Une tâche longue")["id"] as? String ?? ""
+                end()
+                return session.errandResult(id)
+            }
+            check("Une séance qui \(name) rend sa tâche à la conversation, avec la raison",
+                  result["done"] as? Bool == true && result["failed"] as? Bool == true && !(result["text"] as? String ?? "").isEmpty, "\(result)")
+            pause(0.5)
+        }
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

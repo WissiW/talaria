@@ -111,6 +111,22 @@ def test_cancelled_during_the_countdown_nothing_is_clicked():
     assert out[0]["result"].get("skipped") and len(hands.calls) == before
 
 
+def test_cancelled_while_it_types_the_send_is_not_even_announced():
+    shown, gone = [], []
+
+    class Typing(Hands):
+        def __call__(self, args):
+            if args["action"] == "type":
+                gone.append(True)   # Esc, in the middle of the words
+            return super().__call__(args)
+
+    hands = Typing()
+    d = driver(hands, show=shown.append)
+    out = d.run([{"call_id": "c", "name": "type_text", "args": {"text": "Bonjour", "submit": True, "intent": "send"}}], lambda: bool(gone))
+    assert out[0]["result"]["cancelled"] and hands.calls[-1]["action"] == "type"
+    assert [m["text"] for m in shown if m["type"] == "countdown"] == ["Bonjour"]
+
+
 def test_the_three_refusals_hold():
     d = driver()
     out = d.run([{"call_id": "a", "name": "open_app", "args": {"name": "1Password"}}], lambda: False)
@@ -232,7 +248,23 @@ def test_each_step_is_told_as_it_ends_and_a_step_that_never_ran_is_not():
     b.serve(lambda key, default: default, stdin=stdin, stdout=stdout, complete=lambda m, t: next(replies), drive=True, driver=d)
     assert told_before == [[], [True]]
     results = [m for m in map(json.loads, stdout.getvalue().splitlines()) if m["type"] == "result"]
-    assert [(m["call_id"], m["ok"]) for m in results] == [("c0", True), ("c1", False)]
+    assert [(m["call_id"], m["ok"], m.get("skipped", False)) for m in results] == [("c0", True, False), ("c1", False, False), ("c2", False, True)]
+
+
+def test_the_companion_is_told_which_action_starts_and_which_never_ran():
+    def call(i, name, args):
+        return NS(id=f"c{i}", function=NS(name=name, arguments=json.dumps(args)))
+    d = driver(launch=lambda name, **k: {"ok": name == "Mail", "opened": name})
+    replies = iter([NS(content="", tool_calls=[call(1, "open_app", {"name": "Mail"}), call(2, "open_app", {"name": "Billets"}),
+                                               call(3, "type_text", {"text": "x"})]),
+                    NS(content="Billets ne s'ouvre pas.", tool_calls=[])])
+    stdout = io.StringIO()
+    b.serve(lambda key, default: default, stdin=io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Note le billet"}) + "\n"),
+            stdout=stdout, complete=lambda m, t: next(replies), drive=True, driver=d)
+    out = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert [m for m in out if m["type"] == "stage"] == [{"type": "stage", "id": "t1", "call_id": c, "state": "start"} for c in ("c1", "c2")]
+    results = [(m["call_id"], m["ok"], m.get("skipped", False)) for m in out if m["type"] == "result"]
+    assert results == [("c1", True, False), ("c2", False, False), ("c3", False, True)]
 
 
 def test_a_drawn_cursor_glides_to_each_click():

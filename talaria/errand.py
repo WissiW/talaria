@@ -65,7 +65,7 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
     def cut_short(**out: Any) -> str:
         """Ended without its answer: what was already done on screen goes back too, else the agent would do it twice."""
         if steps:
-            out.update(steps=steps, note="These steps were already done on screen (the next one may have started): "
+            out.update(steps=steps, note="Already done on screen, unless marked failed or unfinished (the next one may have started): "
                                          "do not repeat them, look at the screen first.")
         return json.dumps({"ok": False, **out}, ensure_ascii=False)
 
@@ -80,6 +80,8 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         if answer is None:
             return cut_short(error="Talaria Live stopped answering (closed or restarted).")
         steps = answer.get("steps") or steps
+        if answer.get("failed"):  # the session ended first: its reason is not an answer
+            return cut_short(error=f"Talaria Live stopped before the end: {answer.get('text') or 'closed'}")
         if answer.get("done"):
             return json.dumps({"ok": True, "answer": answer.get("text") or "", "steps": answer.get("steps") or [],
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)

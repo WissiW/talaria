@@ -9,6 +9,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
+    brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
+    brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
@@ -821,8 +823,9 @@ class Brain:
             results.update(invalid)
             stuck = _stuck_on(failed, results, wire_calls)
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
-                self._remember(text, "(bloqué)")
-                send({"type": "done", "id": task_id, "text": spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")})
+                asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
+                self._remember(text, asked)
+                send({"type": "done", "id": task_id, "text": asked})
                 return
             value = _read_value(results, wire_calls)
             if READ in closing:  # the sentence waits for what the plan read: filled in, or the model looks
@@ -852,8 +855,9 @@ class Brain:
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
             turn.append({"role": "user", "content": follow})
-        self._remember(text, "(trop d'étapes)")
-        send({"type": "done", "id": task_id, "text": spoken("too_long")})
+        asked = spoken("too_long")
+        self._remember(text, asked)  # « oui » comes next: it must know to what
+        send({"type": "done", "id": task_id, "text": asked})
 
     @staticmethod
     def _replies(planned: list[dict[str, Any]], results: dict[str, Any], finish: Optional[dict[str, Any]],
@@ -1412,9 +1416,16 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         calls = pending.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled, lambda call, out: send(
-            {"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-             "ok": bool(out.get("ok", True))}))
+        def told(call: dict[str, Any], out: Optional[dict[str, Any]]) -> None:
+            about = {"id": task_id, "call_id": call.get("call_id")}
+            send({"type": "stage", **about, "state": "start"} if out is None else
+                 {"type": "result", **about, "name": call.get("name"), "ok": bool(out.get("ok", True))})
+
+        results = driver.run(calls, lambda: task_id in cancelled, told)
+        for call, result in zip(calls, results):
+            if (result.get("result") or {}).get("skipped"):  # written in the plan, never run
+                send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
+                      "ok": False, "skipped": True})
         if task_id in cancelled:
             return None
         if task_id in quick:

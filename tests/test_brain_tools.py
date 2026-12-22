@@ -53,6 +53,25 @@ def test_screen_actions_still_go_to_the_mac_and_hermes_ones_do_not():
     assert len(actions) == 1 and [c["name"] for c in actions[0]["calls"]] == ["open_app"]
 
 
+def test_yes_to_its_question_about_a_long_request_comes_with_the_question():
+    complete = model(NS(content="", tool_calls=[call(1, "open_app", {"name": "Notes"})]), NS(content="Je continue.", tool_calls=[]))
+    brain = Brain(complete, stream=None, max_steps=1)
+    asked = go(brain, [{"call_id": "c1", "result": {"ok": True}}])[-1]["text"]
+    assert asked.endswith("?")
+    brain.run({"id": "t2", "text": "Oui"}, lambda m: None, lambda i: None)
+    assert {"role": "assistant", "content": asked} in complete.seen[1]
+
+
+def test_an_answer_to_where_it_is_stuck_comes_with_that_question():
+    click = [call(1, "click", {"label": "Envoyer"})]
+    complete = model(NS(content="", tool_calls=click), NS(content="", tool_calls=click), NS(content="J'essaie.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    asked = go(brain, [{"call_id": "c1", "result": {"ok": False, "error": "introuvable"}}])[-1]["text"]
+    assert "envoyer" in asked and asked.endswith("?")
+    brain.run({"id": "t2", "text": "Le bouton est grisé"}, lambda m: None, lambda i: None)
+    assert {"role": "assistant", "content": asked} in complete.seen[2]
+
+
 def test_a_failing_tool_is_a_result_not_the_end():
     def boom(n, a):
         raise RuntimeError("offline")

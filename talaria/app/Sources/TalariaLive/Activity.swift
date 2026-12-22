@@ -163,7 +163,7 @@ final class Activity: ObservableObject {
         var text = said.replacingOccurrences(of: "[ \\t]*\\n\\s*", with: "\n", options: .regularExpression)
         text = text.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.replacingOccurrences(of: "^(?:(?![–-]\\d)[.,;:—–\\-\\s])+", with: "", options: .regularExpression)
+        return text.replacingOccurrences(of: "^(?:(?![–-][.,]?\\d)[.,;:—–\\-\\s])+", with: "", options: .regularExpression)
     }
 
     /// "merci !" + "Salut Otsoa" → "merci ! Salut Otsoa": two sentences given back to back keep their space.

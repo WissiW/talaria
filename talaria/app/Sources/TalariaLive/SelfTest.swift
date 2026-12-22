@@ -161,7 +161,7 @@ enum SelfTest {
         check("Textes de la capsule propres",
               Activity.spaced(after: "Ça va bien, merci !", "Salut") == " Salut" && Activity.spaced(after: "Je", " vois") == " vois"
                   && Activity.clean("— Ah, pas de souci.") == "Ah, pas de souci." && Activity.clean(". J’y vais.") == "J’y vais."
-                  && Activity.clean("-12 °C à Oslo.") == "-12 °C à Oslo." && Activity.clean("— -3 €") == "-3 €" && Activity.clean("- 12 œufs") == "12 œufs"
+                  && Activity.clean("-12 °C à Oslo.") == "-12 °C à Oslo." && Activity.clean("— -3 €") == "-3 €" && Activity.clean("-.5 point") == "-.5 point" && Activity.clean("- 12 œufs") == "12 œufs"
                   && Activity.clean("en bas à gauche.\n\n Je remonte") == "en bas à gauche.\nJe remonte"
                   && Activity.tidy("Super . Fin de session") == "Super. Fin de session"
                   && Activity.tidy("Hein ouais ouais .") == "Hein ouais ouais."

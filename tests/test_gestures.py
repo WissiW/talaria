@@ -6,6 +6,7 @@ from talaria.gestures import later, parse
 
 
 def by(n): return {"do": "sound", "by": n}
+def just(n): return {"do": "sound", "by": n, "exact": True}   # a number of the user's own
 def to(n): return {"do": "sound", "to": n}
 def music(act, named=True): return {"do": "music", "act": act, "named": named}
 def page(name=""): return {"do": "open", "settings": name}
@@ -45,7 +46,7 @@ PROMISED = {
         (DOWN, "baisse le son|OK, merci. Mais baisse le son|baisse encore le son|mets le son plus bas|moins fort|le son est trop fort|baisse la musique|Moins fort s'il te plaît"),
         (UP, "plus fort|le son est trop bas|monte le son"),
         (A_BIT_DOWN, "Salut, tu peux baisser un peu le son s'il te plaît ?|encore un peu moins fort"), (by(-25), "baisse beaucoup le son"),
-        (by(-30), "baisse le son de 30"), (by(-10), "Baisse le son de 10 %"), (by(20), "monte le volume de vingt"),
+        (just(-30), "baisse le son de 30"), (just(-10), "Baisse le son de 10 %"), (just(20), "monte le volume de vingt"),
         (to(30), "mets le son à 30 %|volume 30|Mets le volume à trente pour cent|mets le son à... euh, trente"), (to(35), "mets le son à trente-cinq"),
         (to(100), "mets le son à fond|Monte le son à fond"), (to(50), "mets le son à moitié"), (to(0), "mets le son à zéro|mets le son à 0"), (to(5), "mets le son à 5 %"),
         (MUTE, "coupe le son|tu peux couper le son ?"), (BACK, "remets le son"),
@@ -59,7 +60,7 @@ PROMISED = {
     ],
     "en": [
         (DOWN, "turn the volume down|turn it down|the volume is too loud"), (UP, "louder|turn it up"), (A_BIT_UP, "Can you turn the sound up a bit?"), (A_BIT_DOWN, "Could you turn it down a bit?"),
-        (to(40), "set the volume to 40"), (to(50), "volume at half"), (to(35), "set the volume to thirty-five percent"), (by(-20), "Turn the volume down by 20 percent"),
+        (to(40), "set the volume to 40"), (to(50), "volume at half"), (to(35), "set the volume to thirty-five percent"), (just(-20), "Turn the volume down by 20 percent"),
         (MUTE, "mute the sound"), (BACK, "turn the sound back on|unmute the sound"),
         (app("notes"), "open the Notes app|open Notes"), (app("good notes"), "open Good Notes"), (page("wifi"), "open the Wi-Fi settings"), (page(), "Hi, could you open the settings please"),
         (site("netflix"), "go to Netflix"), (PAUSE, "pause the music|Turn off the music"), (PLAY, "resume the music"), (NEXT, "next song|skip this song|play the next song"), (PREVIOUS, "previous song"),
@@ -274,14 +275,14 @@ LATER = [
     ("fr", "baisse le son", "s'il te plaît", "nothing", None), ("fr", "baisse le son", "merci", "nothing", None), ("fr", "baisse le son", "de l'ordinateur", "nothing", None),
     ("fr", "baisse le son", "encore", "again", DOWN), ("fr", "baisse le son", "encore plus bas", "again", DOWN), ("fr", "baisse le son", "baisse encore", "again", DOWN),
     ("fr", "baisse le son", "encore un peu", "again", A_BIT_DOWN), ("fr", "baisse le son", "encore moins fort", "again", DOWN), ("fr", "baisse le son", "plus bas", "again", DOWN),
-    ("fr", "baisse un peu le son", "encore", "again", A_BIT_DOWN), ("fr", "baisse le son de 20 %", "encore", "again", by(-20)), ("fr", "monte le son", "encore un peu plus fort", "again", A_BIT_UP),
+    ("fr", "baisse un peu le son", "encore", "again", A_BIT_DOWN), ("fr", "baisse le son de 20 %", "encore", "again", just(-20)), ("fr", "monte le son", "encore un peu plus fort", "again", A_BIT_UP),
     ("fr", "chanson suivante", "encore", "again", NEXT), ("fr", "mets le son à 30", "encore plus bas", "again", DOWN),
     ("fr", "baisse le son", "un peu", "change", A_BIT_DOWN), ("fr", "baisse le son", "à 20 %", "change", to(20)), ("fr", "mets le son à vingt", "cinq", "change", to(25)),
     ("fr", "mets le son à 20", "5", "change", to(25)), ("fr", "mets le son à soixante", "quinze", "change", to(75)), ("fr", "mets le son à 30", "non, 40", "change", to(40)),
-    ("fr", "mets le son à 30", "40", "change", to(40)), ("fr", "mets le son à 30", "non plutôt à 40 %", "change", to(40)), ("fr", "baisse le son de 30", "non, de 20", "change", by(-20)),
+    ("fr", "mets le son à 30", "40", "change", to(40)), ("fr", "mets le son à 30", "non plutôt à 40 %", "change", to(40)), ("fr", "baisse le son de 30", "non, de 20", "change", just(-20)),
     ("fr", "baisse le son", "non, monte", "change", UP), ("fr", "baisse le son", "non, plus fort", "change", UP), ("fr", "baisse le son", "non, un peu", "change", A_BIT_DOWN),
     ("fr", "monte le son", "à fond", "change", to(100)),
-    ("fr", "baisse le son", "non", "undo", None), ("fr", "coupe le son", "annule", "undo", None), ("fr", "baisse le son", "non non, merci", "undo", None),
+    ("fr", "baisse le son", "non", "undo", None), ("fr", "coupe le son", "annule", "undo", None), ("fr", "baisse le son", "non non, merci", "undo", None), ("fr", "baisse le son", "non, annule ça", "undo", None), ("en", "mute the sound", "no, undo that", "undo", None),
     ("fr", "baisse le son", "remets comme avant", "undo", None), ("fr", "mets pause", "non", "undo", None), ("fr", "ouvre Notes", "annule", "undo", None), ("en", "mute the sound", "cancel", "undo", None),
     ("fr", "baisse le son", "et mets pause", "new", JUST_PAUSE), ("fr", "baisse le son", "plus fort", "new", UP), ("fr", "mets le son à 30", "mets le son à 40", "new", to(40)),
     ("fr", "mets en pause", "la musique", "new", PAUSE), ("fr", "ouvre les réglages", "du son", "new", page("sound")), ("fr", "ouvre Notes", "baisse le son", "new", DOWN),
@@ -327,3 +328,10 @@ def test_a_change_then_again():
     """« Baisse le son », « un peu », « encore »: the brain keeps the first words and the last gesture."""
     then, now = later("baisse le son", DOWN, "un peu", "fr")
     assert later("baisse le son", now, "encore", "fr") == ("again", A_BIT_DOWN)
+
+
+def test_words_with_a_verb_of_their_own_are_another_request():
+    for lang, words in [("fr", "coupe la vidéo"), ("fr", "et mets ma playlist"), ("fr", "tu peux baisser Spotify ?"), ("en", "turn the lights off"), ("de", "mach das Fenster zu")]:
+        assert gestures.has_verb(words, lang), words
+    for lang, words in [("fr", "ce soir"), ("fr", "Spotify"), ("fr", "de la vidéo"), ("en", "on my mic"), ("es", "para la reunión"), ("fr", "")]:
+        assert not gestures.has_verb(words, lang), words

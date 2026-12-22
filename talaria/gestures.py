@@ -6,6 +6,7 @@ gesture costs the user's trust. So a doubtful word is left out of the tables on 
 
 parse() gives one of these, or None:
   {"do": "sound", "by": -12}, {"do": "sound", "to": 30} (points out of 100), {"do": "sound", "act": "mute" or "unmute"}
+  {"do": "sound", "by": -30, "exact": True} when the user said the number
   {"do": "music", "act": "pause", "play", "next" or "previous", "named": False when no music word was said}
   {"do": "open", "names": ["notes", …], "article": True for « ouvre les photos », "url": "" or a known site's}
   {"do": "open", "settings": "" or a key of PAGES}
@@ -20,6 +21,7 @@ Gesture = dict[str, Any]
 Tag = tuple[str, Any, str]   # what a phrase is, what it says, the phrase
 
 # The kinds a tester has seen work on a real machine, by sys.platform. One that is not here is never offered.
+# The sound: after one `python -m talaria.sound --try`.
 PROVEN: dict[str, tuple[str, ...]] = {"darwin": (), "win32": (), "linux": ()}
 STEP = {"small": 6, "": 12, "big": 25}   # points out of 100
 NEAR, AGAIN = 2.5, 10.0                  # seconds during which later words, or « encore », still speak of the last gesture
@@ -333,7 +335,7 @@ def _to_a_number(how: str, n: int, way: int, percent: bool) -> Optional[Gesture]
     if n > 100 or 0 < n <= 10 and not percent:   # out of ten, or a title
         return None
     if how == "by":
-        return {"do": "sound", "by": way * n} if way and way * n > -50 else None   # « by fifty percent »: half of it, or silence?
+        return {"do": "sound", "by": way * n, "exact": True} if way and way * n > -50 else None   # « by fifty percent »: half of it, or silence?
     if not how and way or way > 0 and n == 0 or way < 0 and n == 100:   # « baisse le son 30 »: to, or by?
         return None
     return {"do": "sound", "to": n}
@@ -431,7 +433,7 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
             return "again", again
     if own or not close:
         return other
-    if left in _split(UNDO):
+    if not _trim(left, UNDO):   # « non, annule »
         return "undo", None
     said = _trim(left, "|".join((NO, around)), "|".join((NO, t["polite"])))
     corrected, encore = said != left, _has(said, t["more"] + "|" + t["once_more"])
@@ -451,6 +453,14 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
         if whole.get("settings") and gesture.get("settings") == "":   # « ouvre les réglages », « du son »
             return "new", whole
     return ("" if _trim(fold(new), YES) != fold(new) else "rest"), None
+
+
+def has_verb(words: Any, language: str = "fr") -> bool:
+    """« Coupe la vidéo », just after a gesture: the words begin with a verb of their own. They are another request, not its end."""
+    code = str(language or "")[:2].lower()
+    t = T[code if code in T else "en"]
+    text = _trim(fold(words), "|".join((JOIN, t["before"], t["polite"], t["asks"])))
+    return any(f"{text} ".startswith(f"{verb} ") for kind, items in t["verb"].items() if kind != "halt" for verb in _split(items))   # « para la reunión »
 
 
 def _once_more(gesture: Gesture, words: str, code: str, bare: bool) -> Optional[Gesture]:

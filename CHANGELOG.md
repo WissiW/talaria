@@ -22,6 +22,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Safer**
 
+- Mac: a microphone you cut stays cut when you close Talaria and open it again. The capsule showed it cut while the new
+  session was listening.
+- Mac: when the screen locks, goes dark or another user takes the Mac, the session ends and nothing more is done. A task
+  handed by Hermes behind a locked screen is refused, and says why.
 - Windows and Linux: when a password app, or a page recognised as a bank, payment or tax site, is in front, Talaria
   neither shows it to the model nor acts in it.
 - Windows and Linux: a message of several lines goes into a chat as one text, a line break no longer sends it in pieces;

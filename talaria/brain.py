@@ -7,7 +7,8 @@ sends their results with a fresh screenshot; and so on until the model answers i
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
-    brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
+    brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
+    brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
@@ -81,6 +82,12 @@ and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
 that one step and `say` too.
+- A request that takes 3 stages or more (« trouve le prix du billet et note-le dans mes dépenses »): give `act` a `plan`, \
+the user reads it while you work. 3 to 6 stages in the language of the request, each an infinitive of 40 characters at \
+most, in plain words (never « cliquer sur l'élément 18 »), covering everything asked, also what comes after this act. \
+Put on each step the `part` it serves. Send the plan again with every act of the same request, the stages already done \
+kept as they were written. `why` only when a choice is not obvious. Never a plan for less: « ouvre X », one search, \
+one calculation.
 - A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
 {read} where the value goes, e.g. say="12 fois 8 font {read}." The value is filled in with no new look; when the \
@@ -216,6 +223,51 @@ def choices_of(finish: Optional[dict[str, Any]]) -> list[dict[str, str]]:
     return out[:MAX_CHOICES] if len(out) >= 2 else []
 
 
+MAX_PLAN = 6
+
+
+def plan_of(raw: Any) -> list[str]:
+    """The steps of the plan shown to the user, cleaned: 3 to MAX_PLAN short sentences; none when fewer are usable."""
+    out: list[str] = []
+    for item in raw if isinstance(raw, list) else []:
+        text = " ".join(item.split())[:60] if isinstance(item, str) else ""
+        if text and all(text.casefold() != seen.casefold() for seen in out):
+            out.append(text)
+    return out[:MAX_PLAN] if len(out) >= 3 else []
+
+
+def _plan_message(args: Any) -> Optional[dict[str, Any]]:
+    """What the app is told of an act's plan, or None when it has none worth showing."""
+    args = args if isinstance(args, dict) else {}
+    items = plan_of(args.get("plan"))
+    why = " ".join(args["why"].split())[:90] if isinstance(args.get("why"), str) else ""
+    return {"items": items, **({"why": why} if why else {})} if items else None
+
+
+_BEFORE_STEPS = re.compile(r'\s*(\{.*?),\s*"steps"\s*:', re.S)
+
+
+def _written_plan(raw: str) -> Optional[dict[str, Any]]:
+    """The plan of an `act` call still being written, once what comes before its steps is complete."""
+    head = _BEFORE_STEPS.match(raw)
+    try:
+        return _plan_message(json.loads(head.group(1) + "}", strict=False)) if head else None
+    except ValueError:
+        return None
+
+
+def _parts(steps: Any, plan: int) -> list[int]:
+    """The step of the plan (from 1) each action serves; an action that names none goes with the one before."""
+    out: list[int] = []
+    for step in steps if isinstance(steps, list) else []:
+        step = step if isinstance(step, dict) else {}
+        args = step.get("args") if isinstance(step.get("args"), dict) else {}
+        part = step.get("part", args.get("part"))
+        fits = isinstance(part, int) and not isinstance(part, bool) and 1 <= part <= plan
+        out.append(part if fits else out[-1] if out else 1)
+    return out
+
+
 _NUMBERED = re.compile(r"^\s*(\d{1,2})[.)]\s+(.+?)\s*$")
 _ITEM_SPLIT = re.compile(r"\s+[\u2014\u2013-]\s+|:\s+")
 
@@ -265,7 +317,12 @@ ACT = {"type": "function", "function": {
                    "no `read` step can give (a list to choose from, a page to describe). Each step is {tool, args} with "
                    "the same args as that tool alone.",
     "parameters": {"type": "object", "properties": {
+        "plan": {"type": "array", "items": {"type": "string"}, "description":
+                 "Only for a request that takes 3 stages or more: the whole of it as 3 to 6 stages the user reads while you "
+                 "work, written first, sent again with every act of the request"},
+        "why": {"type": "string", "description": "Rarely: one short sentence when a choice you made is not obvious"},
         "steps": {"type": "array", "items": {"type": "object", "properties": {
+            "part": {"type": "integer", "description": "With a plan: the number of the stage this step serves, from 1"},
             "tool": {"type": "string", "description": "click, type_text, press_keys, scroll, drag, open_app, open_url, wait, "
                                                       "read, point, draw, show_text or clear_drawings"},
             "args": {"type": "object"}}, "required": ["tool", "args"]}},
@@ -293,6 +350,7 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
         return "", {}, "A step must be {tool, args}."
     tool, args = str(step.get("tool") or "").strip(), step.get("args")
     args = dict(args) if isinstance(args, dict) else {}
+    args.pop("part", None)
     if tool not in screen_tools and tool.lower() in ALIASES:
         tool, extra = ALIASES[tool.lower()]
         args = {**extra, **args}
@@ -316,6 +374,8 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     out = []
     steps = args.get("steps") or []
+    parts = _parts(steps, len(plan_of(args.get("plan"))))
+    planned = bool(plan_of(args.get("plan")))
     for i, step in enumerate(steps if isinstance(steps, list) else []):
         tool, step_args, why = _step(step, screen_tools)
         if why:
@@ -323,7 +383,8 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
                 why += " The steps after it were not run."
             out.append({"call_id": f"{wire['call_id']}.{i}", "name": INVALID, "args": {"error": why}, "_origin": wire})
             return out
-        out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": step_args, "_origin": wire})
+        out.append({"call_id": f"{wire['call_id']}.{i}", "name": tool, "args": step_args,
+                    **({"part": parts[i]} if planned else {}), "_origin": wire})
     say = "" if args.get("look") is True else str(args.get("say") or "").strip()
     if say:
         out.append({"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say}, "_origin": wire})
@@ -737,6 +798,9 @@ class Brain:
             if streamed:
                 send({"type": "actions_end", "id": task_id, **({"say": said} if said else {}), **quick})
             else:
+                shown = next((m for c in originals if c["name"] == "act" and (m := _plan_message(c["args"]))), None)
+                if shown:
+                    send({"type": "plan", "id": task_id, **shown})
                 send({"type": "actions", "id": task_id, "calls": [_bare(c) for c in _with_baseline(wire_calls)],
                       **({"say": said} if said else {}), **quick})
             answer = receive(task_id)
@@ -814,6 +878,7 @@ class Brain:
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
             partial: dict[str, dict[str, Any]] = {}
+            plans: dict[str, dict[str, Any]] = {}  # the plan each act shows, sent once
             said = ""
             try:
                 for kind, item in self.stream(messages, self.tools, *([choice] if choice != "auto" else [])):
@@ -832,19 +897,30 @@ class Brain:
                         steps = _finished_steps(item.function.arguments)
                         # the act as far as it is written: the transcript needs it if the reply stops here
                         origin = partial.setdefault(item.id, {"call_id": item.id, "name": "act", "args": {}})
-                        origin["args"] = {"steps": steps}
+                        if item.id not in plans and (shown := _written_plan(item.function.arguments)):
+                            plans[item.id] = shown
+                            send({"type": "plan", "id": task_id, **shown})
+                        shown = plans.get(item.id)
+                        parts = _parts(steps, len(shown["items"])) if shown else []
+                        origin["args"] = {**({"plan": shown["items"]} if shown else {}), "steps": steps}
                         for i, step in enumerate(steps):
                             wire = _step_wire(item.id, i, step, self.screen_tools)
                             if wire is None:  # no tool runs it: nothing after it is sent either
                                 break
                             if wire["call_id"] in sent:
                                 continue
+                            if parts:
+                                wire["part"] = parts[i]
                             wire["_origin"] = origin
                             calls.append(wire)
                             send({"type": "action", "id": task_id, "call": _bare(wire)})
                     else:
                         early = {c["call_id"]: c for c in calls}
-                        for wire in _expand(_wire(item, len(calls)), self.screen_tools):
+                        whole = _wire(item, len(calls))
+                        if whole["name"] == "act" and whole["call_id"] not in plans and (shown := _plan_message(whole["args"])):
+                            plans[whole["call_id"]] = shown
+                            send({"type": "plan", "id": task_id, **shown})
+                        for wire in _expand(whole, self.screen_tools):
                             if wire["call_id"] in early:  # already sent while it was written: now the whole act
                                 early[wire["call_id"]]["_origin"] = wire.get("_origin") or early[wire["call_id"]].get("_origin")
                                 continue

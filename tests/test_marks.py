@@ -276,7 +276,9 @@ def test_never_in_a_browser_a_search_field_or_a_chat(app, title, controls, text)
 
 
 def test_a_return_with_no_text_runs_the_line_all_the_same():
-    room = Room().ask(("Va", [act(("type_text", {"text": "rm -rf ~/x"}), ("type_text", {"text": "", "submit": True}))]))
+    room = Room()   # the hands alone: the brain never lets text with nothing in it reach them
+    room.driver.look()
+    room.driver.run([{"name": "type_text", "args": args} for args in ({"text": "rm -rf ~/x"}, {"text": "", "submit": True})], lambda: False)
     assert room.questions == ["Je lance « rm -rf ~/x » ?"] and ("key", "return") not in room.done
 
 
@@ -656,7 +658,7 @@ def test_a_site_added_to_the_settings_is_off_limits_from_the_next_request():
         asked.append(key)
         return ["mabanque.example"] if key == "extra_blocked_domains" and asked.count(key) > 2 else default
     step = act(("open_url", {"url": "https://mabanque.example"}))
-    room = Room("Chrome", "Agenda - Google Chrome").ask(*[("Ouvre mabanque.example", [step])] * 4, setting=setting)
+    room = Room("Chrome", "Agenda - Google Chrome").ask(*[("Ouvre mabanque.example", [step, "C'est ouvert."])] * 4, setting=setting)
     assert 0 < len(room.done) < 4 and [m["ok"] for m in room.sent if m["type"] == "result"][-1] is False
 
 

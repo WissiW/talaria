@@ -173,6 +173,58 @@ def test_a_raise_that_was_cut_is_finished_when_the_voice_hands_over_that_sentenc
     assert mac.do(4, free=True) == told(4, "Son : 100 %", 60, 100)          # typed
 
 
+@pytest.mark.parametrize("whole", [False, True], ids=["the new words", "the sentence again"])
+@pytest.mark.parametrize("lang,first,after,finished", [
+    ("fr", "mets le son à fond", "s'il te plaît", True), ("fr", "mets le son à fond", "s'il vous plaît.", True), ("en", "turn the volume to max", "please", True),
+    ("es", "pon el volumen al máximo", "por favor", True), ("de", "stell den Ton auf Maximum", "bitte", True),
+    ("fr", "mets le son à fond", "ça suffit", False), ("fr", "mets le son à fond", "stop", False), ("fr", "mets le son à fond", "c'est bon", False),
+    ("fr", "mets le son à fond", "c'est bon, s'il te plaît", False), ("fr", "mets le son à fond", "merci", False)])
+def test_a_please_does_not_leave_a_raise_half_way_and_enough_does(app, monkeypatch, lang, first, after, finished, whole):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    for handed in (1, 2):   # the voice hands over the sentence as it was done, or with its last words
+        device = Device(5)
+        mac = app(device)
+        mac.ask(1, first)
+        assert mac.do(1)["to"] == 30
+        assert mac.ask(2, f"{first} {after}" if whole else after)["gesture"] is None and device.points == 30
+        assert mac.do(handed, free=True)["to"] == device.points == (100 if finished else 30), handed
+
+
+@pytest.mark.parametrize("pieces,finished", [
+    (["ça suffit", "s'il te plaît"], False), (["stop", "s'il te plaît"], False), (["non", "s'il te plaît"], False), (["ça", "ça suffit", "s'il", "s'il te plaît"], False),
+    (["ça suffit", ""], False), (["mets le son à fond ça suffit", "s'il te plaît"], False), (["mets le son à fond ça suffit", "mets le son à fond ça suffit s'il te plaît"], False),
+    (["s'il te plaît", "ça suffit"], False), (["s'il", "s'il te", "s'il te plaît"], True), (["s'il te plaît", ""], True), ([""], True),
+    (["mets le son à fond.", "mets le son à fond. S'il te plaît"], True), (["s'il te plaît", "s'il te plaît"], True)])
+def test_enough_said_apart_from_the_please_still_leaves_the_raise_where_it_is(app, pieces, finished):
+    for handed in {1, max([n for n, words in enumerate(pieces, 2) if words], default=1)}:   # the first words, or the last ones
+        device = Device(5)
+        mac = app(device)
+        mac.ask(1, "mets le son à fond")
+        assert mac.do(1)["to"] == 30
+        for n, words in enumerate(pieces, 2):
+            mac.ask(n, words)
+        assert mac.do(handed, free=True)["to"] == device.points == (100 if finished else 30), handed
+
+
+def test_a_please_finishes_nothing_but_the_raise_it_follows(app):
+    device = Device(5)
+    mac = app(device, model=[reply("", call("set_sound", to=100))])
+    mac.ask(1, "mets le son à fond")
+    mac.do(1)
+    mac.ask(2, "s'il te plaît")
+    assert mac.do(2)["to"] == 30                          # not handed over yet
+    mac.ask(3, "baisse le son")
+    mac.do(3)
+    mac.ask(4, "mets le son à fond")
+    mac.do(4)
+    was = device.points
+    assert mac.do(2, free=True)["to"] == device.points == was   # said of another one
+    mac.task("t1", "Mets le son au max")                  # the model's own raise keeps its limit
+    was = device.points
+    assert mac.ask(5, "s'il te plaît")["then"] == "nothing"
+    assert mac.do(5, free=True)["to"] == device.points == was < 100
+
+
 def test_a_level_said_in_two_pieces_is_reached_in_the_end(app):
     device = Device(10)
     mac = app(device)

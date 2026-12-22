@@ -57,6 +57,15 @@ def test_the_brain_is_told_what_is_true_of_it_and_keeps_every_limit(system):
     assert rules.endswith("The user's own instructions:\nTutoie-moi.")
 
 
+@pytest.mark.parametrize("system", ["darwin", "win32", "linux"])
+def test_a_no_is_answered_with_what_was_changed_and_a_question_not_with_an_undo(system):
+    rule = next(line for line in brain.instructions(platform=system).splitlines() if line.startswith("- « Non », « c'est pas ça »"))
+    assert "Undo it if it changed something" not in rule and "do not undo it on your own" in rule
+    assert "what you changed" in rule and "ask" in rule and "« annule »" in rule and "« remets comme avant »" in rule
+    assert "call finish" in rule   # a question in plain words is asked of the model a second time
+    assert "a question of yours" in rule and "leave things as they are" in rule   # « non » to « je remets comme avant ? »
+
+
 def test_a_plan_is_not_said_to_be_the_one_way_to_do_several_things():
     assert "one call per reply" not in brain.ACT["function"]["description"]
 

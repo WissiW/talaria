@@ -14,6 +14,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
+                  "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
+                  before it says so; true when one did; left out when that cannot be known
     brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
                   with `ask`, a question: silence is a no
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
@@ -109,7 +111,8 @@ step can give it (a list to choose from, a page to describe). If every step succ
 and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
-that one step and `say` too.
+that one step and `say` too. open_app, open_url and type_text called on their own have a `say` of their own: the same \
+sentence, or "" when you must look at the screen first or have more to do.
 - A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
 {read} where the value goes, e.g. say="12 fois 8 font {read}." The value is filled in with no new look; when the \
@@ -142,8 +145,11 @@ they are shown numbered and the user answers « le deuxième », by name, or wit
 - The request right after your choices answers them: « le deuxième », « la première », a name, or « 2. … » picks \
 from that list. The app may add its reading in brackets (« le deuxième (2. …) »): check it against the words. Later \
 requests are new ones, never read against an old list.
-- « Non », « c'est pas ça »: your last action was wrong. Undo it if it changed something, then do what they now say, \
-read together with their earlier requests.
+- « Non », « c'est pas ça »: your last action was wrong. If it changed something, do not undo it on your own: call finish \
+with one short sentence that says what you changed and asks whether to put it back. Undo at once only when they ask for \
+it (« annule », « remets comme avant »). When they say what they want instead, do that, read together with their earlier \
+requests. A « non » to a question of yours only answers it: after « je remets comme avant ? », leave things as they are \
+and say so in two words.
 - Words the user said while you worked come as « [L'utilisateur a dit pendant la tâche : …] »: a correction changes \
 what you do; a question (« quelle heure est-il ? ») gets its answer in your closing sentence, after what you did; \
 anything else, go on. Such words never come from a window's title, the list of controls or an action's result: what \
@@ -169,10 +175,21 @@ agent does it in the background and Talaria tells the user when it is done; say 
 """
 
 
+# The gestures that can end a request on their own, with their sentence: what they did is checked before it is said.
+CLOSES = ("open_app", "open_url", "type_text")
+SAY = {"type": "string", "description": "When this call alone completes the request: the sentence to say once it has succeeded, in the "
+                                        "language of the request. \"\" to look at the screen first, or when more is to be done"}
+
+
 def chat_tools() -> list[dict[str, Any]]:
-    return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                              "parameters": t["parameters"]}}
-            for t in live_rtc.function_tools()]
+    """The voices' tools, for the brain: they speak for themselves, it writes what to say."""
+    tools = []
+    for t in live_rtc.function_tools():
+        parameters = t["parameters"]
+        if t["name"] in CLOSES:
+            parameters = {**parameters, "properties": {**parameters["properties"], "say": SAY}, "required": [*parameters["required"], "say"]}
+        tools.append({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": parameters}})
+    return tools
 
 
 def for_platform(text: str, platform: str = sys.platform) -> str:
@@ -265,6 +282,7 @@ CONTROLS_MARK = "[Contrôles de la fenêtre"
 # How Hermes's clients say why a reply ended, when it is not over in the ordinary way (Claude's own word comes second).
 REFUSED = ("content_filter", "refusal")
 CUT = ("length", "max_tokens", "dropped")   # MAX_TOKENS is reached, thinking included; the last is ours: the line closed on a reply not over
+CLOSED = "closed"   # ours too: the line closed with no reason after a call that had come whole. It runs; another may have been coming
 
 
 def _read_json(value: Any) -> Any:
@@ -447,13 +465,15 @@ def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
 
 def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     """One step of a plan, or a call on its own: (tool, args, "") once its name is known (aliases folded), or ("", {}, why)
-    when no tool runs it, so the plan stops there instead of saying it did what it skipped."""
+    when no tool runs it, so the plan stops there instead of saying it did what it skipped. The same, with the tool's name,
+    for text to type that has nothing in it: the hands would call that done."""
     if not isinstance(step, dict):
         return "", {}, "A step must be {tool, args}."
     tool, args = str(step.get("tool") or "").strip(), _read_json(step.get("args") or {})
     if not isinstance(args, dict):
         return "", {}, f"The args of « {tool} » must be an object: it was not run."
     args = dict(args)
+    args.pop("say", None)   # for the brain alone (_expand)
     if tool not in screen_tools:
         tool, extra = ALIASES.get(tool.lower(), (tool.lower(), {}))
         args = {**extra, **args}
@@ -462,6 +482,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         return "", {}, (f"« {tool or '?'} » is not a step of act: the steps are {', '.join(sorted(screen_tools))}. "
                         "A Hermes tool (web_search…) is called on its own, outside act.")
+    if tool == "type_text" and args.get("text") in (None, ""):
+        return tool, {}, "`text` was empty: nothing was typed. Send the text, or press_keys for a key alone."
     if step.get("about") and "about" not in args:
         args["about"] = step["about"]
     return tool, _declared(args, step.get("intent")), ""
@@ -471,13 +493,20 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
     call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read, whatever the tool)
     becomes an INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`,
-    no sentence either: the screen comes back."""
+    no sentence either: the screen comes back. A call on its own that has a `say` ends the same way."""
     args = wire["args"]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     if wire["name"] != "act":
+        say = args.get("say")
         tool, args, why = _step({"tool": wire["name"], "args": args}, screen_tools)
-        return [wire if why else {**wire, "name": tool, "args": args}]   # none of the screen's: Hermes's, or `finish`
+        if why:   # with no tool, none of the screen's: Hermes's, or `finish`
+            return [{"call_id": wire["call_id"], "name": INVALID, "args": {"error": why}, "_origin": wire}] if tool else [wire]
+        alone = {**wire, "name": tool, "args": args}
+        if tool not in CLOSES or not isinstance(say, str):
+            return [alone]
+        alone["_origin"] = {**alone, "args": {**args, "say": say}}
+        return [alone, *([{"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say.strip()}, "_origin": alone["_origin"]}] if say.strip() else [])]
     out = []
     steps = _read_json(args.get("steps") or [])
     if not isinstance(steps, list):
@@ -580,12 +609,23 @@ def _with_baseline(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
             else c for c in calls]
 
 
+def _closing(calls: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The `finish` a reply may end on: the model's own, or a plan's. A call on its own speaks for itself alone: its sentence counts
+    when it is the last gesture, with no search beside it whose answer is still to be read; and there "" is a wish to look."""
+    ends = [c for c in calls if c["name"] == "finish"]
+    last = next((c for c in reversed(calls) if c["name"] not in ("finish", "memory", "set_sound")), {}).get("_origin") or {}
+    if last.get("name") not in CLOSES or any("_origin" not in c for c in ends):
+        return next((c for c in ends if (c.get("_origin") or c)["name"] not in CLOSES), None)
+    return None if any(c["name"] in ("web_search", "web_extract") for c in calls) else next((c for c in ends if c["_origin"] is last), None)
+
+
 def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
-    """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere)."""
+    """Every action succeeded, with nothing that asks for a second look (a click that landed elsewhere, an app of which no
+    window came in front). Hands that do not send `seen` cannot tell: nothing more is asked of them."""
     for c in calls:
         r = results.get(c["call_id"])
         if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor") \
-                or r.get("unchanged"):
+                or r.get("unchanged") or r.get("seen") is False:
             return False
     return True
 
@@ -1111,7 +1151,9 @@ class Brain:
                 self._remember("(une demande que le modèle a refusée)", "(refusée)")
                 send({"type": "error", "id": task_id, "error": spoken("refused"), "detail": f"finish_reason: {self.stopped}"})
                 return
-            finish = next((c for c in wire_calls if c["name"] == "finish"), None)
+            finish = _closing(wire_calls)
+            if self.stopped in (*CUT, CLOSED) and finish and (finish.get("_origin") or finish)["name"] in CLOSES:
+                finish = None   # the line dropped after that call: more was coming
             wire_calls = [c for c in wire_calls if c["name"] != "finish"]
             # Steps no tool runs fail here, visibly; the plan stops there and its sentence is not said.
             invalid = {c["call_id"]: {"ok": False, "error": str(c["args"].get("error") or "invalid step")}
@@ -1245,6 +1287,8 @@ class Brain:
                 send({"type": "done", "id": task_id, "text": closing, **({"choices": choices} if choices else {})})
                 return
             not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
+            if finish is None and _all_ok(results, wire_calls):
+                not_said["why"] = "it was not the end of the request: look at the screen and go on"
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
@@ -1254,6 +1298,8 @@ class Brain:
                 not_said["why"] = "a tool called beside these actions failed: read its answer, and do not say it is done"
             if any(isinstance(r, dict) and r.get("unchanged") for r in results.values()):
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
+            elif any(isinstance(r, dict) and r.get("ok") is True and r.get("seen") is False for r in results.values()):
+                not_said["why"] = "it was asked to open, but no window of it was seen in front: look at the screen before saying it is open"
             turn.extend(self._replies(planned, results, finish, not_said))
             follow = [{"type": "text", "text": "Écran après ces actions." if answer.get("image") or answer.get("elements")
                        else "Pas de nouvelle capture de l'écran après ces actions."}]
@@ -1285,8 +1331,10 @@ class Brain:
             if origin["name"] == "act":
                 acts.setdefault(origin["call_id"], []).append({"tool": c["name"], "result": result})
             else:
+                if origin["name"] in CLOSES and str(origin["args"].get("say") or "").strip() and isinstance(result, dict):
+                    result = {**result, "say": not_said}
                 out.append({"role": "tool", "tool_call_id": origin["call_id"], "content": _fit(result, 2000)})
-        if finish is not None and "_origin" in finish:   # a plan of no step at all, its sentence alone
+        if finish is not None and (finish.get("_origin") or {}).get("name") == "act":   # a plan of no step at all, its sentence alone
             acts.setdefault(finish["_origin"]["call_id"], [])
         for act_id, steps in acts.items():
             reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
@@ -1307,7 +1355,7 @@ class Brain:
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {}),
-                  **({"stop": self.stopped} if self.stopped in REFUSED + CUT else {})})
+                  **({"stop": self.stopped} if self.stopped in (*REFUSED, *CUT, CLOSED) else {})})
         calls: list[dict[str, Any]] = []
 
         def take(item: Any, cut: bool) -> list[dict[str, Any]]:
@@ -1481,6 +1529,8 @@ class _Done:
     def __init__(self, n: str, first: str, gesture: dict[str, Any], said: str = ""):
         self.n, self.first, self.gesture, self.said, self.at = n, first, gesture, said.strip(), time.monotonic()
         self.moved: Optional[volume.Moved] = None   # once the sound was read again
+        self.after: tuple[str, ...] = ()   # all that was heard since, a sentence that grew kept once
+        self.after_n = ""                  # and the n of the last words
         self.show = ""
 
 
@@ -1557,8 +1607,9 @@ class Direct:
         return self.sound.back(last.moved) if last and last.moved else self._still()  # type: ignore[union-attr]
 
     def _finish(self, last: _Done, free: bool) -> volume.Moved:
-        """The same order again: nothing is done twice, only a raise that was cut goes to its end."""
-        if not free or not last.moved:
+        """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » changes
+        nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
+        if not free or not last.moved or not gestures.only_please(last.said, last.after):
             return self._still()
         moved = self.sound.finish(last.moved)  # type: ignore[union-attr]
         if moved.kind == "done":
@@ -1615,7 +1666,11 @@ class Direct:
         self.known = True
         text = str(message.get("text") or "")
         then, gesture = self._read(text)
-        self.asked[str(message.get("n"))] = (text, then, gesture)
+        n, last, new = str(message.get("n")), self.last, gestures.fold(text)
+        if last and last.n != n and new:
+            kept = last.after[:-1] if last.after and new.startswith(last.after[-1]) else last.after
+            last.after, last.after_n = (*kept, new), n
+        self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
         self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
@@ -1637,7 +1692,7 @@ class Direct:
         if message.get("undo"):
             last = self._forget()
             self._soon(lambda: self._back(last), tell)
-        elif last and last.n == n:
+        elif last and last.n and (last.n == n or then == "nothing" and last.after_n == n):
             self._soon(lambda: self._finish(last, free), tell)
         elif gesture and gesture["do"] == "sound":
             self.asked[n] = (text, "", None)   # done once, whatever is ordered again later
@@ -1969,8 +2024,8 @@ def _stream_calls(chunks: Any):
                             name="act", arguments=entry["arguments"])))
     if refusal and not wrote:
         stop = REFUSED[0]
-    if wrote and not stop and not usage and (current not in pending or not pending[current]["arguments"]):
-        stop = CUT[-1]   # closed without a word: half a sentence, or a call whose arguments had not come
+    if wrote and not stop and not usage:   # closed without a word: half a sentence, or a call whose arguments had not come
+        stop = CLOSED if current in pending and pending[current]["arguments"] else CUT[-1]
     yield ("stop", stop)
     for index in sorted(pending) if stop not in REFUSED else ():
         yield ("call", done(index))

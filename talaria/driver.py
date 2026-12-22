@@ -43,7 +43,10 @@ ABSENT = 120.0            # seconds without a touch of the user's: during an err
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
 SHOWN_COMMAND = 80        # characters of a command
-APP_WAIT = 3.0            # seconds an app just opened is watched for its window (Windows, Linux)
+APP_WAIT = 3.3            # seconds an app just opened is watched for its window (Windows, Linux)
+APP_BEHIND = 1.0          # of them, for a window that shows but stays behind another
+APP_THERE = 0.3           # and for a second window, when the first was in front already
+PAGE_WAIT = 1.0           # seconds an address is given to show in a window, and its page to come before anything is done there
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
 _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
@@ -499,8 +502,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             if launcher is None:
                 return {"ok": False, "error": "gtk-launch is missing (package libgtk-3-bin): it opens applications."}
             run([launcher, found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        sleep(0.3)  # the driver then watches for the window itself (Driver.step), rather than a fixed wait
-        return {"ok": True, "opened": found, "name": name}
+        return {"ok": True, "opened": found, "name": name}   # the driver watches for the window (Driver._app_in_front)
     return {"ok": False, "error": "Opening applications is not supported here."}
 
 
@@ -560,6 +562,23 @@ def load_computer_use() -> bool:
     except Exception:
         return False
     return any(t.get("function", {}).get("name") == "computer_use" for t in found)
+
+
+OURS = ("Talaria", "Talaria overlay")   # the companion's own windows (main.js): always on top
+
+
+def front_windows(call: Callable[[dict[str, Any]], Any]) -> Optional[list[tuple[Any, str, str]]]:
+    """The window in front, shell layers and ours skipped: its number, app and title. All of them where the system gives no
+    order (X11). None when they cannot be listed, or do not say whose they are (some X11 desktops)."""
+    try:
+        raw = call({"action": "list_windows"})
+        rows = [w for w in (json.loads(raw) if isinstance(raw, str) else raw)["windows"] if not w.get("off_screen")]
+        rows = [w for w in rows if w.get("title") not in OURS and not is_overlay(str(w.get("app_name") or ""), str(w.get("title") or ""))]
+    except Exception:  # noqa: BLE001 - told as unknown
+        return None
+    tied = len(rows) > 1 and rows[0].get("z_index") is not None and len({w.get("z_index") for w in rows}) == 1
+    rows = rows if tied else rows[:1]
+    return [(w.get("window_id"), str(w["app_name"]), str(w.get("title") or "")) for w in rows] if all(w.get("app_name") for w in rows) else None
 
 
 # ── The driver ───────────────────────────────────────────────────────────────
@@ -682,6 +701,7 @@ class Driver:
         self._lines: dict[str, list[tuple[str, str]]] = {}
         self._agreed: Optional[str] = None   # that line, once shown or agreed to: its Return is not asked again
         self._ran: set[str] = set()  # the lines that went through: a terminal still shows them
+        self._page_at = 0.0   # when a page just opened has had its time to come
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
@@ -804,6 +824,39 @@ class Driver:
         value = changed[0] if len(changed) == 1 else numeric[0] if len(numeric) == 1 else None
         self.seen = [c.label for c in self.screen.controls.values() if c.label]   # a second read: what is new since
         return {"ok": True, "changed": changed[:8], **({"value": value} if value else {"found": False})}
+
+    def _app_in_front(self, name: str, before: Optional[list[tuple[Any, str, str]]]) -> Optional[bool]:
+        """Waits for the app just opened, ready once a window of its own is in front with its controls. Whether it was seen there;
+        None when that cannot be known."""
+        start, known = self.clock(), {number for number, _, _ in before or []}
+        while True:
+            front = front_windows(self.call)
+            self._look(with_image=False)
+            ready, waited = bool(self.screen.controls or self.screen.hidden), self.clock() - start
+            if front is None or before is None:   # its controls are all there is to go by
+                if ready or waited >= APP_WAIT:
+                    return None
+            else:
+                own = [w for w in front if w[1] == self.screen.app]
+                new = any(number not in known for number, _, _ in own)
+                # Windows can give it another name than the user's: its title has theirs, and its controls cannot be read by it.
+                if new and ready or not self.screen.app and any(number not in known and fold(name) in fold(title) for number, _, title in front):
+                    return True
+                if waited >= (APP_WAIT if not ready else APP_THERE if own else APP_BEHIND):
+                    return True if new or own and len(front) == 1 else None if own else False   # among several with no order: nobody knows
+            self.sleep(0.15)
+
+    def _address_in_front(self, before: Optional[list[tuple[Any, str, str]]], web: bool) -> Optional[bool]:
+        """Waits for the window an address opens in: another one in front, or the same with another title. Whether it was seen;
+        None when that cannot be known."""
+        self._page_at = self.clock() + PAGE_WAIT
+        while True:
+            front = front_windows(self.call)
+            if before is not None and any(w not in before and (not web or on_web(w[1], w[2])) for w in front or []):
+                return True
+            if (left := self._page_at - self.clock()) <= 0:
+                return None if before is None or front is None else False
+            self.sleep(min(0.1, left))
 
     def _until_settled(self, seconds: float, cancelled: Callable[[], bool], *, since: Optional[float] = None,
                        before: str = "", quiet: float = 0.0) -> float:
@@ -929,7 +982,7 @@ class Driver:
             return
         if name in SETTLE:
             # After several gestures, the list may differ by what the first ones did: the last is judged on its own.
-            self._moved = (self.clock(), name, self.screen.listing() if self._moved is None else "")
+            self._moved = (max(self.clock(), self._page_at), name, self.screen.listing() if self._moved is None else "")
         elif name in ("open_app", "wait"):
             self._moved = None
 
@@ -1375,6 +1428,10 @@ class Driver:
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
         self._asked, self._about = "", str(args.get("about") or "")
+        if name not in ("open_app", "open_url") and (left := self._page_at - self.clock()) > 0:
+            self.sleep(left)   # the window of a page is there before the page, with buttons of the browser's own
+            if cancelled():
+                raise Stopped()
         if name in ("click", "type_text", "press_keys", "scroll", "drag"):
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)
@@ -1560,17 +1617,12 @@ class Driver:
             if self.policy.app_blocked(app):
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {app} is off limits (password or banking app). Tell the user to do this part themselves."}
+            before = front_windows(self.call)
             opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep,
                                  refuse=self.policy.app_blocked)
             if opened.get("ok"):
                 self.target = str(opened.get("name") or app)
-                # Ready as soon as its window shows controls, 3 s at most: faster than a fixed wait.
-                deadline = self.clock() + APP_WAIT
-                while True:
-                    self._look(with_image=False)
-                    if self.screen.controls or self.screen.hidden or self.clock() >= deadline:
-                        break
-                    self.sleep(0.15)
+                opened = {**opened, **_seen_there(self._app_in_front(app, before))}
                 if self.snap is not None and self.screen.controls:
                     self._ax_fresh_target, self._ax_fresh_at = self.target, self.clock()
             return opened
@@ -1580,17 +1632,16 @@ class Driver:
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
             self._open_site(_mark(args), cancelled)
+            before = front_windows(self.call)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):
                     return {"ok": False, "error": "ms-settings: links open on Windows only."}
                 os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
-                self.sleep(1.0)
-                return {"ok": True, "opened": url}
+                return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, web=False))}
             if not re.match(r"^https?://", url):
                 url = "https://" + url
             self.browser(url)
-            self.sleep(1.0)
-            return {"ok": True, "opened": url}
+            return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, web=True))}
         if name == "wait":
             seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
             return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}
@@ -1639,6 +1690,11 @@ def _err(out: Any) -> dict[str, Any]:
         return {}
     text = out.get("error") if isinstance(out, dict) else str(out)
     return {"error": str(text)[:400]}
+
+
+def _seen_there(seen: Optional[bool]) -> dict[str, bool]:
+    """For the brain, which looks again when it was not seen: what cannot be known is not sent."""
+    return {} if seen is None else {"seen": seen}
 
 
 def _held(raw: Any) -> list[str]:

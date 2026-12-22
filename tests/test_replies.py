@@ -321,6 +321,17 @@ def test_a_sentence_cut_at_the_limit_is_asked_again_shorter_never_said(streamed,
     assert [m.get("stop") for m in sent if m["type"] == "timing"] == [(end or "dropped").lower(), None]   # in the trace, only when it was not the ordinary end
 
 
+def test_a_line_that_closes_without_a_word_after_a_call_was_perhaps_not_over():
+    """« Ouvre Notes et écris bonjour »: the first call had come whole, with a sentence; what was to follow never came."""
+    opened = {"name": "Notes", "say": "Notes est ouvert."}
+    for end, usage, turns in ((None, None, 2), ("tool_calls", None, 1), (None, NS(prompt_tokens=9, completion_tokens=3), 1)):
+        mind = session(pieces(call("open_app", opened), end=end, usage=usage), whole(content="Je continue."))
+        sent = run(mind, "Ouvre Notes et écris bonjour")
+        assert [c["name"] for c in ran(sent)] == ["open_app"]   # whole: it runs
+        assert (len(mind.asked), sent[-1]["text"]) == ((2, "Je continue.") if turns == 2 else (1, "Notes est ouvert.")), end
+    assert run(session(pieces(call("act", PLAN), end=None)))[-1]["text"] == "C'est écrit."   # a plan is all there, its sentence last
+
+
 def test_the_closing_sentence_of_a_plan_cut_at_the_limit_is_not_said():
     mind = session(whole(call("finish", {"text": "Tu as trois rendez-vous, le premier à"}), end="length"), whole(content="Trois rendez-vous."))
     assert run(mind)[-1]["text"] == "Trois rendez-vous."

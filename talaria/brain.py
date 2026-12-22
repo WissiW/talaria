@@ -57,7 +57,6 @@ MAX_STEPS = 30
 USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
 MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
-REQUEST_RULES = "\n\nFor this request:"  # what follows in the system prompt changes per request: kept out of the cache
 MAX_TOKENS = 2500  # room for a long text to type (a letter, a table); a plan of actions stays far below
 HERMES_TOOLS = ("web_search", "web_extract", "memory")   # run here, in Hermes, with no trip to the Mac
 TOOL_RESULT_CHARS = 6000
@@ -1319,17 +1318,13 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
 
     def cached(messages: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
-        """Claude: the fixed rules (~5-7k tokens, the same every turn) marked for its prompt cache, read again at a tenth
-        of the time; the rules of this request after the marker. Other models cache on their own or not at all."""
+        """Claude: the rules (~5-7k tokens, the same every turn) marked for its prompt cache, read again at a tenth of the
+        time. Other models cache on their own or not at all."""
         first = messages[0] if messages else {}
         if not state["cache"] or "claude" not in name.lower() or first.get("role") != "system" \
                 or not isinstance(first.get("content"), str):
             return messages
-        fixed, mark, rest = first["content"].partition(REQUEST_RULES)
-        parts = [{"type": "text", "text": fixed, "cache_control": {"type": "ephemeral"}}]
-        if mark:
-            parts.append({"type": "text", "text": mark + rest})
-        return [{**first, "content": parts}, *messages[1:]]
+        return [{**first, "content": [{"type": "text", "text": first["content"], "cache_control": {"type": "ephemeral"}}]}, *messages[1:]]
 
     def create(made: Any, name: str, **kwargs: Any) -> Any:
         if kwargs["tool_choice"] == "required" and not state["require"]:

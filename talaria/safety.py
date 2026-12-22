@@ -504,7 +504,7 @@ _NO_NAME = frozenset("""mail mails email courriel message page site web lien lin
     colis paquet paket paquete commande order pedido livraison delivery reservation booking reserva info news photo video code boite reception inbox bandeja entrada posteingang
     dernier derniere premier premiere suivant suivante last latest first next new nouveau nouvelle ultimo primer letzte erste neue this that""".split())
 # « ouvre mon », « va sur le »: what comes next is a site's name.
-_GOES = r"\b(?:va|vas|aller|ouvr\w+|open|go|visite?\w*|geh\w*|offne\w*|abr\w+|entra|sur|on|to|auf|zu|en|bei|chez)(?: (?:le|la|les|l|the|el|der|die|das|den|mon|ma|my|mi|mein\w*|site|de|du|of|von))* "
+_GOES = r"\b(?:va|vas|aller|ouvr\w+|open|go|visite?\w*|geh\w*|offne\w*|abr\w+|entra|sur|on|to|auf|zu|en|bei|chez)(?: (?:le|la|les|l|the|el|der|die|das|den|mon|ma|my|mi|mein\w*|site|de|du|d|of|von))* "
 _LINK_ASKED_RE = re.compile(r"\b(?:ouvr|cliqu|va\b|aller|visit|affich|montr|sui[sv]|open|click|go\b|follow|show|abr[eai]|pulsa|clic|entra|muestra|sig[ue]|offne|klick|geh|zeig|folg|tritt)"
                             r"\w*(?: \w+){0,4}? (?:liens?|links?|enlaces?|adresse|address|direccion|url)\b")
 _ADDRESS_RE = re.compile(r"(?i)(?:https?://\S+|(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?)")

@@ -52,7 +52,6 @@ _PASTE_RE = re.compile(r"^(?:coller|paste|pegar|einfugen|einsetzen)\b|\beinsetze
 _SELECTION_RE = re.compile(r"\b(?:selection|seleccion|auswahl)\b")   # it pastes what is selected, not what was copied
 # On a terminal's line: what leaves it alone, what recalls a command that is then shown as the key, what opens or changes its tab.
 _STILL_RE = re.compile(r"^(?:(?:ctrl|alt)\+)?(?:left|right|home|end|delete|backspace|forwarddelete)$|^ctrl\+[abdefhkw]$|^alt\+[bdf]$")
-_RECALLS = frozenset({"up", "down", "ctrl+p", "ctrl+n"})
 _NEW_TAB = frozenset({"cmd+t", "cmd+n", "ctrl+shift+t", "ctrl+shift+n"})
 _CLOSES_TAB = frozenset({"cmd+w", "ctrl+shift+w"})
 _TAB_RE = re.compile(r"^(?:alt|cmd|alt\+ctrl)\+\d$|^ctrl\+(?:shift\+)?(?:tab|page_?up|page_?down)$|^cmd\+(?:shift\+)?[][`{}d]$|^(?:(?:alt\+)?cmd|cmd\+shift)\+(?:left|right)$|^alt\+cmd\+(?:up|down)$")
@@ -1390,7 +1389,7 @@ class Driver:
                 self._unknown()
             self._write(" " if combo == "space" else keys, "", where, cancelled)
             return
-        if re.fullmatch(r"ctrl\+shift\+[abefhkrw]", combo):   # the same as without Shift
+        if re.fullmatch(r"ctrl\+shift\+[abefhkr]", combo):   # the same as without Shift
             combo = combo.replace("shift+", "")
         unread = ("", "unread") in parts
         if combo == "backspace" and parts and not unread and not parts[-1][0].endswith(")\n"):

@@ -462,6 +462,10 @@ def test_a_site_the_user_named_a_search_or_the_link_they_asked_for_opens_at_once
     assert [how for how, _ in room.done] == ["open"] and not room.waits + room.questions
 
 
+def test_a_site_that_a_page_names_too_opens_at_once_when_they_named_it():
+    assert not opens("https://acme.github.io/", "Ouvre le site d'Acme", controls=[("Text", "Notre site : https://acme.github.io/")]).waits
+
+
 def test_the_site_already_in_front_opens_at_once_but_a_mail_s_subject_is_not_the_site():
     assert not opens("https://github.com/acme/site/pulls", "Montre les demandes", "Issues · acme/site · GitHub - Google Chrome").waits
     assert not opens("https://github.com/acme/site/pulls", "Montre les demandes", "Issues · acme/site · GitHub - Personnel - Microsoft\u200b Edge").waits

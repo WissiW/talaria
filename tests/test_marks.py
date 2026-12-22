@@ -1027,6 +1027,37 @@ def test_the_page_in_front_is_read_on_a_mac_too():
         assert len(ran) == read, context
 
 
+def test_a_mac_that_knows_the_marks_says_what_is_in_front():
+    """Its line at the start of a request, and beside the results: the page in front is theirs to open, and their own terminal is no trap."""
+    url = "https://www.service-public.fr/particuliers/vosdroits/N360"
+    for context, read in (("App au premier plan : Safari, fenêtre « Carte d'identité | Service-Public.fr »", 1), ("App au premier plan : Mail, fenêtre « Service-Public.fr »", 0)):
+        ran, script = [], [NS(content=None, tool_calls=[call("web_extract", urls=[url])]), NS(content="Voilà.", tool_calls=None)]
+        thought = brain.Brain(lambda m, t, *_: script.pop(0), hermes_tools=WEB, run_tool=lambda name, args: ran.append(name) or {"ok": True})
+        thought.run({"id": "t", "text": "Résume cette démarche", "marks": True, "context": context, "elements": "Service-Public.fr Particuliers"}, lambda m: None, lambda i: {"results": []})
+        assert len(ran) == read, context
+    script = [NS(content=None, tool_calls=[act(("open_app", {"name": "Terminal"}), say="")]), NS(content=None, tool_calls=[act(line("make test"), say="")]), NS(content="Voilà.", tool_calls=None)]
+    sent, answers = [], [{"context": "App au premier plan : Terminal", "elements": '[1] texte «make test» 10,10'}, {}]
+    def receive(_):
+        return {"results": [{"call_id": c["call_id"], "result": {"ok": True, "found": False}} for m in sent[-1:] for c in m["calls"]], **answers.pop(0)}
+    thought = brain.Brain(lambda m, t, *_: script.pop(0))
+    def ask(context):
+        thought.run({"id": "t", "text": "Relance ça dans le terminal", "marks": True, "context": context}, lambda m: sent.append(m) if m["type"] == "actions" else None, receive)
+    ask("App au premier plan : Notes, fenêtre « Courses »")
+    assert thought.front == ("Terminal", "")
+    assert "screen" not in str(sent[-1]["calls"]), sent[-1]   # read in their own terminal: their work, not a page's words
+    script[:] = [NS(content="Voilà.", tool_calls=None)]
+    ask("Une app ou un site protégé est au premier plan (écran masqué).")
+    assert thought.front == ("", "")
+
+
+def test_a_brain_that_takes_the_screen_keeps_its_own_front():
+    """On Windows and Linux serve() looks at the window itself: its line for the model is not the Mac's."""
+    thought = brain.Brain(lambda m, t, *_: NS(content="Voilà.", tool_calls=None))
+    thought.front = ("Notepad", "Courses")
+    thought.run({"id": "t", "text": "Bonjour", "marks": True, "context": "Ordinateur : Windows."}, lambda m: None, lambda i: {"results": []})
+    assert thought.front == ("Notepad", "Courses")
+
+
 def test_a_result_without_its_tracking_is_the_same_result():
     found = {"web_search": json.dumps({"web": [{"url": "https://www.pancakes.example/recipes/easy-pancakes?srsltid=AfmBOo"}, {"url": "https://blog.example/crepes#comments"}]}), "web_extract": "300 g"}
     for url in ("https://www.pancakes.example/recipes/easy-pancakes", "https://blog.example/crepes", "https://www.pancakes.example/recipes/easy-pancakes?srsltid=AfmBOo", "https://blog.example"):

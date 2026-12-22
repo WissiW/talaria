@@ -16,6 +16,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
 - "veille": handed to the Hermes agent, which works until it is told to stop;
 - "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said; "cette adresse": a site to open;
+- "marques": what the request came with;
 - anything else: one action, then "Fait".
 """
 import json
@@ -72,6 +73,9 @@ def start(task):
         later(0.4, task_id, {"type": "done", "id": task_id, "text": "Il y a deux Mont-Saint-Michel. Lequel ?", "choices": [
             {"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},
             {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]})
+    elif "marques" in text:
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": f"marques={task.get('marks')} errand={task.get('errand')} "
+                             f"idle={'oui' if isinstance(task.get('idle'), (int, float)) else 'non'} | {task.get('context')}"})
     elif "terminal" in text:
         for wait, n, typed, whose in ((0.4, 1, "rm -rf Compta", {}), (1.6, 2, "ls", {"from": "user"})):
             later(wait, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "type_text", "args": {"text": typed, "submit": True, "_mark": whose}}})
@@ -173,6 +177,8 @@ def finish(results):
         text += " | lu=" + ", ".join((r.get("result") or {}).get("value") or "rien" for r in results["results"] if r["call_id"] != "c2")
     if "qui change" in text:   # the controls of the screen sent back after the action
         text += " | écran=" + " / ".join(re.findall("«(.*?)»", results.get("elements") or ""))
+    if "terminal" in text:
+        text += f" | devant={results.get('context') or 'rien'}"
     if "main" in text:   # what the app told the brain besides the results
         text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,

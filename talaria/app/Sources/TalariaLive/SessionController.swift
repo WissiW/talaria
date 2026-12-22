@@ -1723,7 +1723,12 @@ final class SessionController {
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
         talk.lock(); let frame = latestFrame; talk.unlock()
-        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine()]
+        // "marks": these hands show what the brain marks, and start no order for the agent before it is agreed to.
+        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true]
+        if errand {
+            task["errand"] = true
+            if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
+        }
         if let behind { task["background"] = behind }
         if let frame { task["image"] = frame.base64EncodedString() }
         let list = controlList()
@@ -1809,7 +1814,8 @@ final class SessionController {
         var parts: [String] = []
         if let app = Inspector.frontApp()?.localizedName { parts.append("App au premier plan : \(app)") }
         let title = Inspector.frontWindowTitle()
-        if !title.isEmpty { parts.append("fenêtre « \(title.prefix(80)) »") }
+        // A page signs at the end of its title: a long one is cut before.
+        if !title.isEmpty { parts.append("fenêtre « \(title.count > 80 ? title.prefix(50) + "…" + title.suffix(29) : title) »") }
         return parts.joined(separator: ", ")
     }
 
@@ -2104,7 +2110,7 @@ final class SessionController {
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
             self.talk.lock(); let frame = self.latestFrame; self.talk.unlock()
-            var reply: [String: Any] = ["type": "results", "id": id, "results": results]
+            var reply: [String: Any] = ["type": "results", "id": id, "results": results, "context": self.contextLine()]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "
                     + "pas été. Repars de cet écran, sans refaire ce qui est fait.]"

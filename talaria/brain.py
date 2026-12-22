@@ -6,13 +6,14 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
+                  "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "name", "ok", "skipped"?}  (Windows and Linux) how it ended
-    app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
+    app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?, "context"?}
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
     brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
                   with `ask`, a question: silence is a no
@@ -764,7 +765,7 @@ def _plain_error(exc: BaseException) -> str:
     return spoken("refused")
 
 
-_FRONT_RE = re.compile(r"App au premier plan : (.*?), fenêtre « (.*) »$", re.S)
+_FRONT_RE = re.compile(r"App au premier plan : (.*?)(?:, fenêtre « (.*) »)?$", re.S)
 _QUOTES = {ord(sign): '"' for sign in "«»“”„‟"}
 CONTINUED = "[L'utilisateur a continué sa phrase."
 # How the app frames what the user says during a task (session.js, SessionController.swift); its other notes are not theirs.
@@ -829,6 +830,12 @@ class Brain:
         if not screen or not (safety.is_terminal(app) or safety.is_code_editor(app) and not safety.on_web(app, title)):
             self.asks = f"{self.asks}\n{new}"[-SEEN_CHARS:]
 
+    def _in_front(self, context: Any) -> None:
+        """The window in front, that the Mac app says in its line; on Windows and Linux serve() has looked at it."""
+        if context and not str(context).startswith("Ordinateur : ") or not self.marks:
+            found = _FRONT_RE.match(str(context or ""))
+            self.front = (found[1], found[2] or "") if found else ("", "")
+
     def _hear(self, notes: list[str]) -> None:
         self.said = "\n".join([self.said, *(words for note in notes for words in _WORDS_RE.findall(note))]).strip()
 
@@ -879,9 +886,7 @@ class Brain:
         self.marks = bool(task.get("marks"))
         # An errand's words are the agent's. A voice that words the request its own way sends what it heard beside it.
         self.said = "" if task.get("errand") else str(task["said"] or "") if "said" in task else text
-        if not self.marks:   # the Mac app says it in the request's own line
-            said_front = _FRONT_RE.match(str(task.get("context") or ""))
-            self.front = (said_front[1], said_front[2]) if said_front else ("", "")
+        self._in_front(task.get("context"))
         self.page, self.field = self.front, ""
         before, ended = self.last
         self.offered = bool(self.said) and safety.agent_offered(ended, self.said)
@@ -1062,6 +1067,8 @@ class Brain:
                        else "Pas de nouvelle capture de l'écran après ces actions."}]
             if answer.get("note"):
                 follow.append({"type": "text", "text": str(answer["note"])[:500]})
+            if answer.get("context"):   # the Mac app's: what is in front now
+                self._in_front(answer["context"])
             if answer.get("elements"):
                 follow.append({"type": "text", "text": _on_screen(answer["elements"])})
                 self._see(answer["elements"], screen=True)

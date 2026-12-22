@@ -2048,16 +2048,18 @@ enum SelfTest {
     ]
 
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
-    private static func plugin() -> [String: Any]? {
-        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/guard_lists.py").standardizedFileURL
+    private static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
+
+    private static func python(_ name: String, _ arguments: String...) -> Any? {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/\(name)").standardizedFileURL
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-B", script.path]
+        process.arguments = ["-B", script.path] + arguments
         process.standardOutput = pipe
         guard (try? process.run()) != nil else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return try? JSONSerialization.jsonObject(with: data)
     }
 
     /// What a verdict shows: nothing, a few seconds, a question ("? …").
@@ -2313,6 +2315,7 @@ enum SelfTest {
         private let lock = NSLock()
         private var shown: [String] = [], clicks = 0, opened: [String] = []
         var yes = true, meanwhile: () -> Void = {}   // the answer to what is shown, and what happens before it
+        var opens: (String) -> Void = { _ in }       // an app or a page comes in front
 
         init() {
             var made: SessionController!
@@ -2335,7 +2338,11 @@ enum SelfTest {
                 self.meanwhile()
                 return self.yes
             }
-            session.testOpens = { [weak self] what in self.map { $0.lock.lock(); $0.opened.append(what); $0.lock.unlock() } }
+            session.testOpens = { [weak self] what in
+                guard let self else { return }
+                self.lock.lock(); self.opened.append(what); self.lock.unlock()
+                self.opens(what)
+            }
             front(["Terminal"])
         }
 
@@ -2558,7 +2565,29 @@ enum SelfTest {
         count.lock(); let leaks = traces.filter { $0.contains("MIRABELLE") }, told = traces.count; count.unlock()
         check("La trace ne garde ni commande, ni adresse entière, ni ordre à l'agent", told >= 8 && leaks.isEmpty, "\(told) lignes, \(leaks)")
 
-        // 10. Return in a mail starts a new line.
+        // 10. Forty ordinary requests, in the four languages, as the brain marks them (Tests/ordinary.py).
+        guard let ordinary = python("ordinary.py", Language.code) as? [[String: Any]], ordinary.count > 160 else {
+            check("Les demandes ordinaires se lisent", false, "talaria/app/Tests/ordinary.py ne répond pas")
+            return
+        }
+        func kinds(_ shown: [String]) -> [String] { shown.map { $0.hasPrefix("? ") ? "?" : "3 s" } }
+        let shell = { room.front(["Terminal"], title: "projet - bash", [("AXTextArea", "shell")], focus: ("shell", ["AXTextArea", "AXWindow"])) }
+        room.opens = { if $0 == "Terminal" { shell() } }
+        let odd = ordinary.compactMap { one -> String? in
+            let app = one["app"] as? String ?? "", url = one["url"] as? String, title = one["title"] as? String ?? "", focus = one["focus"] as? [Any] ?? []
+            room.front([app], page: url, title: title, chat: SafetyGuard.chats(app: app, url: url, title: url == nil ? nil : title),
+                       (one["controls"] as? [[String]] ?? []).map { ($0[0], $0[1]) }, focus: focus.isEmpty ? nil : (focus[0] as? String ?? "", focus[1] as? [String] ?? []))
+            Inspector.testWriting = app == "Finder" ? false : nil
+            room.copy(one["clipboard"] as? String ?? "")
+            let got = room.ask((one["steps"] as? [[String: Any]] ?? []).map { ($0["name"] as? String ?? "", $0["args"] as? [String: Any] ?? [:]) })
+            let mine = got.shown.isEmpty ? [] : got.shown.components(separatedBy: " ; "), theirs = one["shown"] as? [String] ?? []
+            return kinds(mine) == kinds(theirs) && got.out["ok"] as? Bool == true ? nil : "\(one["said"] ?? "") : \(mine), au lieu de \(theirs), \(got.out)"
+        }
+        Inspector.testWriting = nil
+        room.opens = { _ in }
+        check("\(ordinary.count) demandes ordinaires, en quatre langues, ne montrent rien de plus que sur Windows et Linux", odd.isEmpty, odd.joined(separator: " | "))
+
+        // 11. Return in a mail starts a new line.
         let guardian = SafetyGuard()
         check("Entrée dans un mail n'envoie rien", !guardian.sendsOnReturn("com.apple.mail") && !guardian.sendsOnReturn("com.microsoft.Outlook") && guardian.sendsOnReturn("com.tinyspeck.slackmacgap"), "")
     }
@@ -2624,6 +2653,7 @@ enum SelfTest {
         Trace.testSink = nil
         lock.lock(); let asked = traces.filter { $0.hasPrefix("QUESTION") || $0.hasPrefix("ACCORD") }, leaks = traces.filter { $0.contains("rm -rf") }; lock.unlock()
         check("La trace dit qu'une question a été posée, jamais laquelle", asked.count == 2 && leaks.isEmpty, "\(asked), \(leaks)")
+        check("Le cerveau apprend ce qui est devant après les gestes", said().contains("devant=App au premier plan"), said())
 
         usleep(4_600_000)
         let second = ask("Range le terminal")
@@ -2653,6 +2683,16 @@ enum SelfTest {
         _ = main { session.testPressStop() }
         usleep(1_500_000)
         check("« Stop » l'arrête", again && pages().count == 1, "\(pages())")
+
+        // What the brain is told.
+        usleep(4_600_000)
+        hear("Donne tes marques")
+        check("Le cerveau sait que cette app connaît les marques", until(4) { said().contains("marques=") } && said().contains("marques=True") && said().contains("errand=None") && said().contains("App au premier plan"), said())
+        var errand = ""
+        _ = main { errand = session.errand("Donne tes marques")["id"] as? String ?? "" }
+        var out: [String: Any] = [:]
+        check("Une course de Hermes le dit, et depuis quand personne n'a touché le Mac", until(4) { out = session.errandResult(errand); return out["done"] as? Bool == true }
+                && (out["text"] as? String ?? "").contains("errand=True") && (out["text"] as? String ?? "").contains("idle=oui"), "\(out)")
         _ = main { session.testEnd() }
     }
 

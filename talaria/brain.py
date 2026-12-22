@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import live, live_rtc
-from .i18n import tr
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -503,6 +502,26 @@ def _transient(exc: BaseException) -> bool:
     return "timeout" in name or "connection" in name or any(word in text for word in _PASSING)
 
 
+class Unavailable(RuntimeError):
+    """No model to ask at all. `said`: the sentence for the user, in their language; the text is for the trace."""
+
+    def __init__(self, said: str, detail: str):
+        super().__init__(detail)
+        self.said = said
+
+
+# How providers say that the model itself is the problem (it sees no images, takes no tools, is gone or not in the
+# plan): saying the request another way changes nothing.
+_WRONG_MODEL = re.compile(r"supports? (image|vision|multimodal)|(image|vision|multimodal)\w*( \w+)? (is|are) not supported"
+                          r"|variant .?image_url|only .?text.? content|(invalid|unknown|unsupported|no such) model"
+                          r"|not a (valid|multimodal) model|model_not_found|model\b.{0,80}(not found|not supported|does not exist)")
+
+
+def _wrong_model(exc: BaseException) -> bool:
+    status = _status(exc)
+    return status == 404 or isinstance(status, int) and bool(_WRONG_MODEL.search(str(exc).lower()))
+
+
 # What Talaria says itself when the model gives it nothing to say, in the user's language (TALARIA_LANG: the
 # language of the Talaria page in Hermes, else the computer's); a language not here reads English.
 SPOKEN: dict[str, dict[str, str]] = {
@@ -510,6 +529,18 @@ SPOKEN: dict[str, dict[str, str]] = {
                "en": "Hermes has lost access to the model (reconnect it in Hermes, then ask again)",
                "es": "Hermes ya no tiene acceso al modelo (vuelve a conectarlo en Hermes y pídemelo otra vez)",
                "de": "Hermes hat keinen Zugriff mehr auf das Modell (verbinde es in Hermes neu und frag noch einmal)"},
+    "no_access": {"fr": "Hermes n'a pas accès au modèle {model} : connecte son compte dans Hermes, ou choisis un autre modèle sur la page Talaria",
+                  "en": "Hermes has no access to the model {model}: connect its account in Hermes, or pick another model on the Talaria page",
+                  "es": "Hermes no tiene acceso al modelo {model}: conecta su cuenta en Hermes, o elige otro modelo en la página de Talaria",
+                  "de": "Hermes hat keinen Zugriff auf das Modell {model}: Verbinde sein Konto in Hermes oder wähle auf der Talaria-Seite ein anderes Modell"},
+    "wrong_model": {"fr": "le modèle choisi ne convient pas à Talaria ou n'existe plus : choisis-en un autre sur la page Talaria",
+                    "en": "the chosen model does not suit Talaria or no longer exists: pick another one on the Talaria page",
+                    "es": "el modelo elegido no sirve para Talaria o ya no existe: elige otro en la página de Talaria",
+                    "de": "das gewählte Modell passt nicht zu Talaria oder es gibt es nicht mehr: Wähle auf der Talaria-Seite ein anderes"},
+    "hermes_changed": {"fr": "Hermes a changé et cette version de Talaria ne le suit plus : mets Talaria à jour",
+                       "en": "Hermes has changed and this version of Talaria no longer follows: update Talaria",
+                       "es": "Hermes ha cambiado y esta versión de Talaria ya no lo sigue: actualiza Talaria",
+                       "de": "Hermes hat sich geändert und diese Version von Talaria kommt nicht mehr mit: Aktualisiere Talaria"},
     "busy": {"fr": "le modèle ne répond pas pour l'instant, redemande-moi dans un instant",
              "en": "the model is not answering right now, ask me again in a moment",
              "es": "el modelo no responde ahora mismo, pídemelo otra vez en un momento",
@@ -553,13 +584,14 @@ def spoken(key: str, **values: str) -> str:
 
 def _plain_error(exc: BaseException) -> str:
     """What the user hears when the model cannot answer: one sentence, no provider jargon."""
-    status = _status(exc)
-    if status in (401, 403):
+    if isinstance(exc, Unavailable):
+        return exc.said
+    if _status(exc) in (401, 403):
         return spoken("access")
+    if _wrong_model(exc):
+        return spoken("wrong_model")
     if _transient(exc):
         return spoken("busy")
-    if isinstance(exc, RuntimeError) and "aucun accès" in str(exc):
-        return live_rtc._scrub(exc)
     return spoken("refused")
 
 
@@ -860,7 +892,7 @@ class Brain:
             except Exception as exc:
                 if task_id in self.cancelled:  # the stream was cut on purpose (abort): not a provider failure
                     raise _Withdrawn() from None
-                if calls:
+                if calls or isinstance(exc, Unavailable):
                     raise
                 if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
                     self.stream = None  # this provider does not stream tool calls: plain requests from now on
@@ -972,14 +1004,12 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 try:  # no public seam yet: ctx.llm has no tool calls nor streaming (#3)
                     from agent.auxiliary_client import resolve_provider_client as resolver  # noqa: PLC0415
                 except ImportError as exc:
-                    raise RuntimeError("this Hermes no longer offers the model client Talaria uses "
-                                       "(agent.auxiliary_client): update Talaria") from exc
+                    raise Unavailable(spoken("hermes_changed"), "this Hermes no longer offers the model client Talaria "
+                                      "uses (agent.auxiliary_client)") from exc
             made, resolved = resolver(provider, model=model, is_vision=True)
             if made is None:
-                raise RuntimeError(tr(f"aucun accès au modèle {model} via {provider} dans Hermes",
-                                    f"no access to the model {model} through {provider} in Hermes",
-                                    f"sin acceso al modelo {model} a través de {provider} en Hermes",
-                                    f"kein Zugriff auf das Modell {model} über {provider} in Hermes"))
+                raise Unavailable(spoken("no_access", model=model.split("/")[-1]),
+                                  f"no access to the model {model} through {provider} in Hermes")
             state.update(client=made, name=resolved or model, at=time.monotonic())
         return state["client"], state["name"]
 

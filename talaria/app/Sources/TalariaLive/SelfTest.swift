@@ -1214,6 +1214,19 @@ enum SelfTest {
             _ = hands.enter(text, keys: keys)
             check("Plusieurs lignes n'appuient jamais sur Entrée : \(what)", !codes.contains(36) && board.string(forType: .string) == text, "touches \(codes)")
         }
+        let copy: (String) -> Void = { board.clearContents(); board.setString($0, forType: .string) }
+        Thread.sleep(forTimeInterval: 2)
+        copy("copié par toi")
+        hands.paste("un")
+        Thread.sleep(forTimeInterval: 0.5)
+        hands.paste("deux")
+        Thread.sleep(forTimeInterval: 2)
+        check("Deux collages de suite rendent ce que tu avais copié", board.string(forType: .string) == "copié par toi", board.string(forType: .string) ?? "rien")
+        hands.paste("trois")
+        copy("copié entre-temps")
+        hands.paste("quatre")
+        Thread.sleep(forTimeInterval: 2)
+        check("Ce que tu copies entre deux collages est gardé", board.string(forType: .string) == "copié entre-temps", board.string(forType: .string) ?? "rien")
         codes = []
         let count = board.changeCount
         _ = hands.enter("12*3", keys: true)

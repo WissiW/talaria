@@ -144,11 +144,16 @@ final class Actuator {
         return names
     }
 
+    private let clipboard = NSLock()
+    private var kept: (items: [NSPasteboardItem], count: Int)?  // what the user had copied, while the clipboard holds our text
+
     /// Puts the text in at once through the clipboard (⌘V), then gives the user back what they had copied.
     func paste(_ text: String) {
         let board = self.board
-        // Everything the user had copied (an image, a file, rich text), not only its plain text.
-        let before: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
+        clipboard.lock()
+        // Everything the user had copied (an image, a file, rich text), not only its plain text. Right after another
+        // paste the clipboard still holds Talaria's own text: what the user had copied is what that paste kept.
+        let before: [NSPasteboardItem] = kept?.count == board.changeCount ? kept?.items ?? [] : (board.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
             return copy
@@ -156,11 +161,15 @@ final class Actuator {
         board.clearContents()
         board.setString(text, forType: .string)
         let mine = board.changeCount
+        kept = (before, mine)
+        clipboard.unlock()
         _ = press("cmd+v")
         // A slow app (Electron, Word) reads the clipboard well after ⌘V: give it time; the user's own copy meanwhile
         // is never overwritten.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard board.changeCount == mine else { return }  // the user copied something meanwhile: leave it
+            self.clipboard.lock(); defer { self.clipboard.unlock() }
+            guard board.changeCount == mine else { return }  // the user copied something meanwhile, or another paste follows
+            self.kept = nil
             board.clearContents()
             if !before.isEmpty { board.writeObjects(before) }
         }

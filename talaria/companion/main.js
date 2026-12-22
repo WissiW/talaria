@@ -65,6 +65,10 @@ function makeWindows () {
   capsule.setContentProtection(true)  // never in Talaria's own screenshots (Windows; Linux ignores it)
   capsule.setIgnoreMouseEvents(true, { forward: true })
   capsule.loadFile(path.join(__dirname, 'capsule.html'))
+  capsule.webContents.on('did-finish-load', () => {  // called while its page was coming back: it was told nothing yet
+    session.changed()
+    if (session.voiceTrying) session.startVoice()
+  })
   capsule.on('close', event => {  // Alt+F4 in its field: the session ends, the window stays for the next one
     if (quitting) return
     event.preventDefault()
@@ -337,9 +341,9 @@ async function selftest (folder) {
   }
   await inside('window.old = true')
   await ends('page crashed', () => capsule.webContents.forcefullyCrashRenderer())
+  await again()  // at once: the page is not back yet
   check('page back', await until(async () => await inside("document.readyState === 'complete' && !window.old") === true))
-  await again()
-  check('page alive', await until(async () => /^Vu /.test(await inside('document.getElementById("line").textContent') || '')))
+  check('page alive', await until(async () => /^Vu /.test(await inside('document.getElementById("line").textContent') || ''), 2000))
   session.stop()
 
   // A second copy, started and gone: the first one still answers.

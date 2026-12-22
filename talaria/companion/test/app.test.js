@@ -151,6 +151,23 @@ test('the capsule\'s page crashed: the session ends and the page is loaded again
   assert.equal((await r.state()).phase, 'idle', 'the field that was open went with the page')
 })
 
+test('called again before the crashed page is back: it gets the state and the voice once it is loaded', async t => {
+  const r = await launch(t)
+  await r.talk()
+  r.capsule.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+  await r.link.ask('start', {})
+  r.pass(1)
+  assert.equal(r.capsule.reloads, 1)
+  r.capsule.sent.length = 0  // what went to the page that was gone is lost
+  r.capsule.webContents.emit('did-finish-load')
+  assert.equal(r.capsule.sent.findLast(([channel]) => channel === 'state')?.[1].phase, 'connecting')
+  assert.equal(r.capsule.sent.filter(([channel]) => channel === 'voice:start').length, 1)
+  r.electron.ipcMain.emit('voice:event', {}, { type: 'session.started' })
+  r.capsule.sent.length = 0
+  r.capsule.webContents.emit('did-finish-load')
+  assert.equal(r.capsule.sent.filter(([channel]) => channel === 'voice:start').length, 0, 'the voice is there already')
+})
+
 test('another screen: the overlay and the capsule follow it, at once and at the next session', async t => {
   const r = await launch(t)
   const fits = () => {

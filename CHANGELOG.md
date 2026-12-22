@@ -112,6 +112,19 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Approvals turned back on in Hermes count without a restart: from the next request, or the next session with the Gemini
   voice on the Mac.
 
+**What it does not look at**
+
+- Mac: a password app or a bank's page open beside the window you work in is no longer in the pictures Talaria looks at. It
+  is taken out and the rest of the screen stays visible, even when it opens while the picture is taken, moves, or shares a
+  browser window with another page. Its buttons and texts are not read, and Talaria does not click there.
+- Windows and Linux: while a password app or a bank's page is visible anywhere on the screen, no picture of the screen
+  leaves. Talaria goes on with the list of buttons and fields of the window in front, and tells you once.
+- An app whose name only begins like a protected one (Dash, Dashlane) is no longer taken for it once it is open.
+- Not covered: a payment form inside an ordinary page, your browser's own page of saved passwords, and, on Windows and
+  Linux, a bank whose window title does not name it.
+- The Talaria page in Hermes says it as it is: the microphone is only needed to talk. The waiting line no longer says
+  "almost ready" by the clock.
+
 **Quicker**
 
 - Say "stop" or ask for something else while Talaria is thinking: it moves on at once, where it could stay deaf for up to

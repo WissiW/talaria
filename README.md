@@ -141,7 +141,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the
   controls on it, your request, and what your Hermes agent knows about you (the head of its `USER.md` and `MEMORY.md`).
   Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
-  the session is open. A web search goes through Hermes. Nothing comes to us.
+  the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
+  and Linux, no picture leaves while one is visible. A web search goes through Hermes. Nothing comes to us.
 
 ### What Talaria installs and runs
 

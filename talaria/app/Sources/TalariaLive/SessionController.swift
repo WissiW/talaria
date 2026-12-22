@@ -1811,7 +1811,7 @@ final class SessionController {
         if let pointer = CGEvent(source: nil)?.location { overlay.click(pointer) }
         let lines: [(Double, String)] = [
             (0, L("Je regarde…")),
-            (1.4, L("Je prépare…")), (4.0, L("Je trouve le meilleur chemin…")), (9.0, L("Presque prêt…")),
+            (1.4, L("Je prépare…")),
         ]
         for (delay, line) in lines {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in

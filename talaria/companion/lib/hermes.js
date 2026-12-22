@@ -71,6 +71,7 @@ class Brain {
       return
     }
     this.child = child
+    child.stdin.on('error', () => {})  // it died while being written to: onExit tells it
     let errors = ''
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', chunk => {

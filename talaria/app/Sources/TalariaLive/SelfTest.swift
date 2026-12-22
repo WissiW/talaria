@@ -2553,6 +2553,7 @@ enum SelfTest {
         line("Un oui avant de payer ou de supprimer (session simulée)")
         var session: SessionController!
         DispatchQueue.main.sync { session = SessionController() }
+        session.locked = { false }  // this test also runs on a Mac left locked
         session.dryRun = true
         Trace.enabled = false
         let lock = NSLock()

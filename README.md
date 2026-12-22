@@ -119,6 +119,12 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   still stands before any send, payment, deletion or publication.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
   site, or type a card number or an IBAN.
+- **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
+  with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live conversation first shows
+  every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Open the card rather
+  than answering a system notification, which shows only the tool's name. Deleting, paying or sharing through it is not
+  available, nor is any write where the card would be cut (the terminal, chat apps), where Hermes would mask part of it
+  (a phone number, a key) or where Hermes would answer it by itself (approvals off, `/yolo`).
 - **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
 - **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
@@ -139,7 +145,7 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Talaria gives Hermes's `computer_use` an approval answer for that session (`set_approval_callback`), so clicks and typing do not wait on a prompt nobody sees. Hermes's hard blocks and `approvals.deny` rules still apply first; Talaria's countdown still guards sends, payments and deletions. | That session only |
-| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
+| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work (in every conversation only if you set `guard_scope: everywhere`), and to linked-account calls in Talaria's own work only; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
 | **macOS permissions** | Screen Recording, Accessibility and Microphone, asked by macOS. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment and tax sites. | macOS privacy settings |
 
 ## Develop
@@ -186,6 +192,7 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 | `agent.models_dev.get_model_capabilities` | Offers only models that see images | Every model is offered |
 | `speech.voice.live`, `speech.voice.gemini_live`, `agent.account_usage_nous`, `hermes_cli.urllib_security` | Live voice on the user's own Hermes accounts and quota | Live voice is unavailable; typing still works |
 | `persistence_assembly`, `persistence.conversation.*` | Writes the session into a Hermes conversation | The session is not journaled |
+| `approval.gate.is_approval_bypass_active`, `gateway.session_finite.unattended_turn`, `hermes_cli.config.load_config`, `agent.redact.redact_sensitive_text` | Sees when Hermes would answer or mask a linked-account card by itself | Linked-account sends, creations and changes are held |
 
 </details>
 

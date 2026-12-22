@@ -90,6 +90,13 @@ class Talaria:
         state = self.tracker.get(key)
         return state.live if state.live is not None else bool(self.setting("always_on", False))
 
+    def surface(self) -> str:
+        """Where the conversation runs (desktop, cli, telegram...), from Hermes; "" when this Hermes cannot say."""
+        try:
+            return str(self.ctx.session_surface() or "")
+        except Exception:
+            return ""
+
     def guards_apply(self, key: str) -> bool:
         """Talaria's rails cover its own work: its batches and conversations in live mode. Elsewhere Hermes's own
         rules alone decide, unless the user widened the scope to every conversation."""
@@ -141,9 +148,8 @@ class Talaria:
         if connector_policy.classify(tool_name):
             # Only Talaria's own work, whatever guard_scope says: holding every Hermes send would stop a night task
             # that mails a report. Protecting all of Hermes comes later, as its own switch (issue #15).
-            hold = connector_policy.verdict(tool_name)
             mine = _IN_BATCH.get() or self.live_for(session_key({"task_id": task_id, **kwargs}))
-            return hold if hold and mine else None
+            return connector_policy.verdict(tool_name, args, self.surface()) if mine else None
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
         key = session_key({"task_id": task_id, **kwargs})

@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import commands
+from . import commands, connector_policy
 from .batch import run_batch
 from .context import build_context
 from .safety import Policy
@@ -138,6 +138,12 @@ class Talaria:
 
     # ── hooks ───────────────────────────────────────────────────────────────
     def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
+        if connector_policy.classify(tool_name):
+            # Only Talaria's own work, whatever guard_scope says: holding every Hermes send would stop a night task
+            # that mails a report. Protecting all of Hermes comes later, as its own switch (issue #15).
+            hold = connector_policy.verdict(tool_name)
+            mine = _IN_BATCH.get() or self.live_for(session_key({"task_id": task_id, **kwargs}))
+            return hold if hold and mine else None
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
         key = session_key({"task_id": task_id, **kwargs})
@@ -187,7 +193,7 @@ class Talaria:
         key = session_key({"session_id": session_id, "task_id": task_id})
         if not self.live_for(key):
             return None
-        return {"context": build_context(guided=self.tracker.get(key).guided)}
+        return {"context": build_context(guided=self.tracker.get(key).guided) + "\n" + connector_policy.LIVE_NOTE}
 
     def on_session_finalize(self, session_id: str = "", **kwargs: Any) -> None:
         if session_id:

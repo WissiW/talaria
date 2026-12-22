@@ -96,7 +96,7 @@ final class AccessGuide: ObservableObject {
         return [L("Talaria Live est déjà dans la liste ? Retire-la avec −."),
                 L("Clique sur + sous la liste."),
                 L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria » ou glisse son icône."),
-                L("« Ignorer les protections système », puis confirme.")]
+                L("« Ignorer les protections du système », puis confirme.")]
     }
 
     static func payload(_ app: URL) -> NSPasteboardWriting { app as NSURL }

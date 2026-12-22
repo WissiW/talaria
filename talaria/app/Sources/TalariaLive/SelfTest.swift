@@ -1291,7 +1291,7 @@ enum SelfTest {
             AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
         let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
         check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
-              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+              now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && now[3].contains("« Ignorer les protections du système »") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
         check("Avant : glisser dans la liste", before.count == 3 && before[1].contains("Glisse son icône dedans") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
         // An update leaves Talaria switched on in the list, for the previous version only: macOS says no to the new one.
         let see = steps(.see, 27, 3)

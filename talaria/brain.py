@@ -8,6 +8,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
 
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
+    brain → app   {"type": "stage", "id", "part", "state": "start"|"ok"|"failed"|"stopped"}  (Windows and Linux) an action really starts or ends
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?}
@@ -1413,7 +1414,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         calls = pending.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled)
+        results = driver.run(calls, lambda: task_id in cancelled,
+                             lambda part, state: send({"type": "stage", "id": task_id, "part": part, "state": state}))
         for call, result in zip(calls, results):
             send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
                   "ok": bool((result.get("result") or {}).get("ok", True))})

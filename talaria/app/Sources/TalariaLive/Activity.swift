@@ -58,6 +58,11 @@ final class Activity: ObservableObject {
     var brain: [String: Any] = [:] { willSet { objectWillChange.send() } }
     @Published var choosing = false
     @Published var choiceError = ""
+    /// The stages of the request under way, when it takes three or more; still there a moment once it is done.
+    @Published private(set) var plan = Plan()
+    /// What the capsule shows of it: not under a question, nor while the user has the mouse.
+    var stages: [Plan.Stage] { choices.isEmpty && !paused && !failed && countdown == nil && phase == .live ? plan.stages : [] }
+
     /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.
     @Published private(set) var choices: [Choice] = []
     @Published private(set) var question = ""
@@ -105,7 +110,7 @@ final class Activity: ObservableObject {
     var busy: Bool { workTurn != 0 || !action.isEmpty }
 
     /// The session listens and there is nothing to read: the capsule is the sphere alone.
-    var restsAsSphere: Bool { phase == .live && words.text.isEmpty && choices.isEmpty && countdown == nil && !failed }
+    var restsAsSphere: Bool { phase == .live && words.text.isEmpty && choices.isEmpty && stages.isEmpty && countdown == nil && !failed }
 
     static func main(_ work: @escaping (Activity) -> Void) {
         if Thread.isMainThread { work(shared) } else { DispatchQueue.main.async { work(shared) } }
@@ -118,6 +123,7 @@ final class Activity: ObservableObject {
         you = ""; said = ""; note = ""; action = ""
         countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
         items = []
+        plan = Plan()
         dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0
         currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
@@ -129,6 +135,7 @@ final class Activity: ObservableObject {
     func ended() {
         action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false
         micLevel = 0; voiceLevel = 0
+        plan = Plan()
         dropChoices()
         if startedAt != nil { closeTurn() }
         startedAt = nil
@@ -179,6 +186,7 @@ final class Activity: ObservableObject {
 
     func working(_ id: String) {
         thinking = ""
+        if id != plan.request { plan = Plan() }
         if id != workID { problem = "" }  // an error of the request before, told while this one was being said
         if !choices.isEmpty { dropChoices(after: 0.35) }  // the picked one lights up first
         if id != workID || workTurn == 0 { workTurn = currentTurn }
@@ -195,11 +203,28 @@ final class Activity: ObservableObject {
         workTurn = 0; workID = ""
     }
 
+    // MARK: The plan
+
+    func planned(_ id: String, _ items: [String], why: String) { plan.update(id, items, why: why) }
+    func stageBegins(_ part: Int, of id: String) { if plan.request == id { plan.begins(part) } }
+    func stageEnded(_ ok: Bool?, of id: String) { if plan.request == id { plan.ended(ok) } }
+    func dropPlan() { plan = Plan() }
+
+    /// The request is done: the ticks stay in view a moment, then the list folds.
+    func finishPlan(_ id: String) {
+        guard plan.request == id, !plan.stages.isEmpty else { return }
+        plan.finish()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            if self?.plan.request == id, self?.workID != id { self?.plan = Plan() }
+        }
+    }
+
     // MARK: Choices
 
     func offer(_ text: String, _ list: [Choice]) {
         question = Self.clean(text)
         picked = 0
+        plan = Plan()
         choices = list
     }
 
@@ -420,6 +445,7 @@ final class Activity: ObservableObject {
             "permissions": Permissions.state(),
             "items": items.suffix(120).map(Self.plain),
             "brain": brain, "choosing": choosing, "choice_error": choiceError,
+            "plan": plan.stages.map { ["text": $0.text, "state": $0.state.rawValue] }, "why": plan.why,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
         ]
         if let startedAt { out["started_at"] = Int(startedAt.timeIntervalSince1970 * 1000) }

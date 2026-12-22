@@ -1153,7 +1153,7 @@ final class SessionController {
     /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
     private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
         Trace.log("FIN \(id) : « \(text) »")
-        Activity.main { $0.worked(id) }
+        Activity.main { $0.worked(id); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
@@ -1429,7 +1429,7 @@ final class SessionController {
         talk.unlock()
         guard let current else { return }
         Trace.log("ANNULÉ \(current)")
-        Activity.main { $0.worked(current, answering: say != nil) }
+        Activity.main { $0.worked(current, answering: say != nil); $0.dropPlan() }
         brain.send(["type": "cancel", "id": current])
         if let say {
             if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
@@ -1495,6 +1495,11 @@ final class SessionController {
             }
         case "fatal":
             if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
+        case "plan":  // the stages of the request, before the actions they cover
+            guard isActive(id), let items = message["items"] as? [String], items.count >= 3 else { return }
+            let why = message["why"] as? String ?? ""
+            Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
+            Activity.main { $0.planned(id, items, why: why) }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
@@ -1580,7 +1585,10 @@ final class SessionController {
                     ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
                 return
             }
+            let part = (call["part"] as? NSNumber)?.intValue
+            if let part { Activity.main { $0.stageBegins(part, of: id) } }
             if name == "click", let refusal = self.repeated(args, id: id) {
+                if part != nil { Activity.main { $0.stageEnded(false, of: id) } }
                 Trace.log("REFUSÉ \(id) : déjà cliqué \(Trace.describe(args))")
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
                 return
@@ -1589,6 +1597,12 @@ final class SessionController {
             if (result["took_over"] as? Bool) == true {
                 self.turnInterrupted = true  // replanned once they let go
                 if name == "click" { self.uncount(args) }
+            }
+            if part != nil {
+                // Stopped by the user, or a shortcut the brain does another way right after: neither done nor failed.
+                let ok = (result["ok"] as? Bool) == true
+                let open = !ok && ((result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || args["_try"] != nil)
+                Activity.main { $0.stageEnded(open ? nil : ok, of: id) }
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)

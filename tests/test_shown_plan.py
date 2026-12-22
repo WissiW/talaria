@@ -86,3 +86,23 @@ def test_a_short_plan_is_never_sent():
 
 def test_the_model_writes_the_plan_first():
     assert list(brain.ACT["function"]["parameters"]["properties"])[:3] == ["plan", "why", "steps"]
+
+
+def test_on_windows_and_linux_each_stage_is_told_as_it_really_runs():
+    from talaria.driver import Driver, Stopped
+
+    class Fake:
+        def step(self, name, args, cancelled):
+            if name == "stop":
+                raise Stopped()
+            return {"ok": name != "bad"}
+
+    def told(*names):
+        out = []
+        calls = [{"call_id": str(i), "name": n, "args": {}, **({"part": i + 1} if n != "plain" else {})} for i, n in enumerate(names)]
+        Driver.run(Fake(), calls, lambda: False, lambda part, state: out.append((part, state)))
+        return out
+
+    assert told("click", "bad", "click") == [(1, "start"), (1, "ok"), (2, "start"), (2, "failed")]
+    assert told("stop", "click") == [(1, "start"), (1, "stopped")]
+    assert told("plain") == []

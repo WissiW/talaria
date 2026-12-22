@@ -6,6 +6,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "quota" in the request: refused, as when the Hermes quota is used up;
 - "long" in the request: action A at once, action B 1.6 s later (time for the user to say stop or take the mouse);
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
+- "projet": a plan of three stages, an action for each of the first two;
 - anything else: one action, then "Fait".
 """
 import json
@@ -67,6 +68,19 @@ def start(task):
                 send(act(task_id, "B", 3))
                 send({"type": "actions_end", "id": task_id})
         threading.Thread(target=trip, daemon=True).start()
+    elif "projet" in text:   # three stages: the first two run, 1 s apart, then the results
+        def stages():
+            time.sleep(0.4)
+            send({"type": "plan", "id": task_id, "items": ["Ouvrir A", "Ouvrir B", "Conclure"], "why": "B est le plus récent."})
+            for n in (1, 2):
+                if task_id in cancelled:
+                    return
+                message = act(task_id, "AB"[n - 1], n)
+                message["call"]["part"] = n
+                send(message)
+                time.sleep(1.0)
+            send({"type": "actions_end", "id": task_id})
+        threading.Thread(target=stages, daemon=True).start()
     elif "long" in text:
         later(0.4, task_id, act(task_id, "A", 1))
         def rest():

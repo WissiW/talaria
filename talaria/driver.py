@@ -558,7 +558,10 @@ class Driver:
                 **({"note": note} if note else {})}
 
     # What the brain does
-    def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool]) -> list[dict[str, Any]]:
+    def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool],
+            told: Optional[Callable[[int, str], None]] = None) -> list[dict[str, Any]]:
+        """Runs them in order. `told(part, state)`: the stage of the plan an action serves, as it really starts and
+        ends (« start », then « ok », « failed » or « stopped »)."""
         results = []
         stop = False
         for c in calls:
@@ -566,6 +569,8 @@ class Driver:
                 results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
                                                                          "error": "Not run: the rest of the plan was stopped."}})
                 continue
+            tell = (lambda state, part=c["part"]: told(part, state)) if told and c.get("part") else (lambda state: None)
+            tell("start")
             try:
                 out = self.step(str(c.get("name") or ""), dict(c.get("args") or {}), cancelled)
             except Stopped:
@@ -574,6 +579,7 @@ class Driver:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             if not out.get("ok", True):
                 stop = True
+            tell("ok" if out.get("ok", True) else "stopped" if out.get("cancelled") else "failed")
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
 

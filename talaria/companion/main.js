@@ -130,7 +130,7 @@ function start () {
   const ui = {
     changed: () => {
       const state = session.snapshot()
-      fitCapsule(state.choices && state.choices.length ? 480 : capsuleBounds().height)
+      fitCapsule((state.choices && state.choices.length) || (state.plan && state.plan.length) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
       if (link) link.publish()
     },

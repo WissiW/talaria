@@ -339,6 +339,9 @@ enum SelfTest {
             ("compte à rebours long", { $0.action = ""; $0.countdown = ("J'envoie : « \(sentence)\(sentence)»", 2, 3) }),
             ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
             ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
+            ("plan long", { $0.dropChoices(); $0.asked("x"); $0.working("q"); $0.planned("q", (1...6).map { "\($0) \(String(repeating: "une étape au nom trop long ", count: 3))" }, why: sentence)
+                $0.stageBegins(2, of: "q"); $0.action = "Je clique sur « \(String(repeating: "Un bouton au nom très long ", count: 4))»" }),
+            ("plan et longue réponse", { $0.action = ""; $0.worked("q"); $0.finishPlan("q"); $0.says(String(repeating: sentence, count: 12)) }),
             ("fin de séance", { $0.dropChoices(); $0.asked("x"); $0.says("À bientôt."); $0.phase = .idle; $0.status = "Arrêté." }),
             ("erreur longue", { $0.failed = true; $0.status = "Le micro est indisponible : aucun micro n'a été trouvé sur ce Mac, branche-en un puis relance Talaria." }),
         ]
@@ -408,6 +411,12 @@ enum SelfTest {
             ("action", { $0.working("a"); $0.heard(w("Décale mon appel avec Sarah à demain 16 h et préviens-la", "Move my call with Sarah to 4 pm tomorrow and let her know")); $0.says(w("Je m'en occupe.", "On it.")); $0.add("action", w("J'ouvre Calendrier", "Opening Calendar")); $0.add("action", w("Je clique sur « Appel avec Sarah »", "Clicking “Call with Sarah”")); $0.action = w("Je déplace le rendez-vous", "Moving the event") }),
             ("reponse", { $0.worked("a"); $0.action = ""; $0.add("action", w("J'écris 16:00", "Typing 16:00")); $0.add("action", w("Je clique sur « Envoyer »", "Clicking “Send”")); $0.says(w("C'est fait : ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.", "Done. Your call with Sarah is tomorrow at 4 pm, and she has the update.")); $0.voice(0.14, seconds: 3) }),
             ("longue", { $0.asked("Explique-moi ce message"); $0.says(String(repeating: "Ce message dit que ton disque est presque plein, et propose de vider la corbeille. ", count: 7)); $0.voice(0.2, seconds: 3) }),
+            ("plan", { $0.voiceCut(); $0.asked(w("Trouve le prix de mon billet de train et note-le dans mes dépenses", "Find the price of my train ticket and add it to my expenses")); $0.working("p")
+                $0.planned("p", [w("Ouvrir Mail", "Open Mail"), w("Trouver le billet de train", "Find the train ticket"), w("Lire le prix", "Read the price"), w("L'ajouter dans Dépenses", "Add it to Expenses")],
+                           why: w("Trois billets : je prends le plus récent.", "Three tickets: I take the latest one."))
+                $0.stageBegins(2, of: "p"); $0.stageEnded(true, of: "p"); $0.stageBegins(3, of: "p"); $0.action = w("Je lis « Total »", "Reading “Total”") }),
+            ("plan fini", { $0.action = ""; $0.stageEnded(true, of: "p"); $0.stageBegins(4, of: "p"); $0.stageEnded(false, of: "p"); $0.worked("p"); $0.finishPlan("p")
+                $0.says(w("Ton billet coûte 42 €, mais je n'ai pas pu l'ajouter dans Dépenses.", "Your ticket is €42, but I could not add it to Expenses.")) }),
             ("choix cartes", { $0.voiceCut(); $0.asked(w("Est-ce que mon Mac a une application pour dessiner ?", "Is there an app on my Mac for drawing?"))
                 $0.offer(w("Trois apps savent dessiner. Laquelle j'ouvre ?", "Three apps can draw. Which one should I open?"), Choices.make([
                     ["title": "Freeform", "detail": w("Tableau blanc, dessin à main levée", "Whiteboard, freehand drawing"), "app": "Freeform"],
@@ -431,7 +440,7 @@ enum SelfTest {
                 try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name).png"))
             }
             // Near the right edge of the screen the capsule opens to the left of the sphere.
-            if let photos, ["tes mots", "choix cartes", "micro"].contains(name),
+            if let photos, ["tes mots", "plan", "choix cartes", "micro"].contains(name),
                let data = DispatchQueue.main.sync(execute: { MainActor.assumeIsolated { pill.testPhoto(opensLeft: true) } }) {
                 try? data.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(name) gauche.png"))
             }
@@ -1158,7 +1167,45 @@ enum SelfTest {
         DispatchQueue.main.sync { window.close() }
     }
 
+    /// The same cases as the companion's plan.test.js.
+    private static func planCases() {
+        line("")
+        line("Le plan affiché")
+        let abc = ["Ouvrir Mail", "Trouver le billet", "Noter le prix"]
+        func states(_ p: Plan) -> String { p.stages.map(\.state.rawValue).joined(separator: " ") }
+        var p = Plan()
+        p.update("a", abc, why: "Le plus récent.")
+        p.begins(1); p.ended(true); p.begins(1); p.ended(true)
+        let first = states(p)
+        p.begins(2)
+        let second = states(p)
+        p.ended(true); p.begins(3); p.ended(true); p.finish()
+        check("Une étape est cochée quand la suivante commence", first == "doing todo todo" && second == "done doing todo"
+              && states(p) == "done done done" && p.why.isEmpty, "\(first) / \(second) / \(states(p))")
+        p = Plan(); p.update("a", abc)
+        p.begins(1); p.ended(true); p.begins(2); p.ended(false)
+        let failed = states(p)
+        p.update("a", abc); p.begins(2); p.ended(true); p.begins(3); p.ended(false); p.finish()
+        check("Une étape ratée n'est jamais cochée, sauf si elle réussit ensuite", failed == "done failed todo" && states(p) == "done done failed",
+              "\(failed) / \(states(p))")
+        p = Plan(); p.update("a", abc); p.begins(2); p.ended(true); p.finish()
+        check("Une étape sautée porte son propre signe", states(p) == "skipped done todo", states(p))
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(true)
+        p.update("a", ["Mail est ouvert", " trouver  le BILLET ", "Ouvrir Numbers", "Noter le prix"])
+        let reworded = p.stages.map(\.text) == ["Ouvrir Mail", "Trouver le billet", "Ouvrir Numbers", "Noter le prix"] && states(p) == "done doing todo todo"
+        p.begins(3); p.ended(true); p.update("a", ["Noter le prix", "Relire", "Fermer"])
+        check("Un nouveau plan garde les étapes faites", reworded && states(p) == "done done done todo todo todo", "\(p.stages.map(\.text)) \(states(p))")
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(nil)
+        let stopped = states(p)
+        p.begins(1); p.ended(true); p.begins(9)
+        let unknown = states(p)
+        p.update("b", ["Un", "Deux", "Trois"])
+        check("Arrêtée : ni faite ni ratée ; une autre demande repart de zéro", stopped == "todo todo todo" && unknown == "doing todo todo"
+              && states(p) == "todo todo todo", "\(stopped) / \(unknown) / \(states(p))")
+    }
+
     private static func routing() {
+        planCases()
         line("")
         line("Attendre l'utilisateur")
         for (what, needs, input, typing, expected) in [
@@ -1631,6 +1678,25 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")
+
+        // 27. The plan of a request: ticked as it goes, folded a moment after the answer, gone at once on a stop.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        func plan() -> String { DispatchQueue.main.sync { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") } }
+        session.testHear("Prépare mon projet"); pause(0.5); session.testDelegate("d27")
+        var seen: [String] = []
+        let planEnd = Date().addingTimeInterval(9)
+        while Date() < planEnd { let now = plan(); if now != seen.last { seen.append(now) }; usleep(30_000) }
+        let wanted = ["doing todo todo", "done doing todo", "done done todo", ""]
+        check("Le plan avance avec les gestes, puis se range", Array(seen.filter { $0 != "todo todo todo" }.drop { $0.isEmpty }) == wanted, "\(seen)")
+        session.testHear("Prépare un autre projet"); pause(0.5); session.testDelegate("d28")
+        let started = Date().addingTimeInterval(5)
+        while plan().isEmpty && Date() < started { usleep(20_000) }
+        let before28 = plan()
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.2)
+        check("Un stop range le plan aussitôt", !before28.isEmpty && plan().isEmpty, "\(before28) / \(plan())")
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
 
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there

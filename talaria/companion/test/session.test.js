@@ -661,3 +661,44 @@ test('« Reconnexion… » lasts as long as the cut, even when a task ends meanw
   r.session.onVoiceReconnecting(false)
   assert.equal(r.session.snapshot().reconnecting, false)
 })
+
+test('the plan of a request: shown while it runs, ticked, then folded away', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Trouve le prix du billet et note-le')
+  const id = r.sent.find(m => m.type === 'task').id
+  r.session.onBrain({ type: 'plan', id, items: ['Ouvrir Mail', 'Trouver le billet', 'Noter le prix'], why: 'Le plus récent.' })
+  r.session.onBrain({ type: 'action', id, call: { call_id: '1', name: 'open_app', args: { name: 'Mail' }, part: 1 } })
+  r.session.onBrain({ type: 'action', id, call: { call_id: '2', name: 'click', args: { label: 'Billet' }, part: 2 } })
+  assert.deepEqual(r.session.snapshot().plan.map(s => s.state), ['todo', 'todo', 'todo'], 'written is not done')
+  r.session.onBrain({ type: 'stage', id, part: 1, state: 'start' })
+  r.session.onBrain({ type: 'stage', id, part: 1, state: 'ok' })
+  r.session.onBrain({ type: 'stage', id, part: 2, state: 'start' })
+  assert.deepEqual(r.session.snapshot().plan.map(s => s.state), ['done', 'doing', 'todo'])
+  assert.equal(r.session.snapshot().why, 'Le plus récent.')
+  r.session.onBrain({ type: 'stage', id, part: 2, state: 'ok' })
+  r.session.onBrain({ type: 'done', id, text: '42 €.' })
+  assert.deepEqual(r.session.snapshot().plan.map(s => s.state), ['done', 'done', 'todo'])
+  r.tick(3100)
+  assert.deepEqual(r.session.snapshot().plan, [])
+})
+
+test('a plan goes at once when the task is stopped, when choices come, or with another request', () => {
+  const items = ['Un', 'Deux', 'Trois']
+  for (const end of [
+    (r, id) => r.session.cancelCurrent(),
+    (r, id) => r.session.onBrain({ type: 'done', id, text: 'Lequel ?', choices: [{ title: 'A' }, { title: 'B' }] }),
+    (r, id) => r.session.ask('Ouvre Notes')
+  ]) {
+    const r = rig()
+    live(r)
+    r.session.ask('Une longue demande')
+    const id = r.sent.find(m => m.type === 'task').id
+    r.session.onBrain({ type: 'plan', id: 'autre', items })
+    assert.deepEqual(r.session.snapshot().plan, [], 'not the plan of a request that is over')
+    r.session.onBrain({ type: 'plan', id, items })
+    assert.equal(r.session.snapshot().plan.length, 3)
+    end(r, id)
+    assert.deepEqual(r.session.snapshot().plan, [])
+  }
+})

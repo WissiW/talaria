@@ -390,11 +390,12 @@ struct PillView: View {
         let lines = words.yours ? 2 : words.reply ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
+        let stages = long ? [] : activity.stages  // a long answer takes the room
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
         let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
         // Something wider below: the sphere and the buttons stay at the two ends of their row.
-        let wide = !choices.isEmpty || layout.typing && live
+        let wide = !choices.isEmpty || !stages.isEmpty || layout.typing && live
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
@@ -422,6 +423,13 @@ struct PillView: View {
                                 if wide { Spacer(minLength: 0) }
                                 controls(extras: true).padding(.trailing, 6)
                             }
+                        }
+                        if !stages.isEmpty {
+                            StageList(stages: stages, why: activity.plan.why)
+                                .padding(.leading, left ? 50 : 56)
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 12)
+                                .transition(.opacity)
                         }
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
@@ -470,6 +478,7 @@ struct PillView: View {
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
+        .animation(.spring(response: 0.34, dampingFraction: 0.9), value: stages)
         .animation(.easeOut(duration: 0.15), value: activity.picked)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: layout.typing)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: sphere)
@@ -608,6 +617,70 @@ struct Words: View {
             .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
             .contentTransition(.opacity)
+    }
+}
+
+// MARK: The plan
+
+/// The stages of the request: what is done, what is under way (and why, when it is not obvious), what is left.
+private struct StageList: View {
+    let stages: [Plan.Stage]
+    let why: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(stages) { stage in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    StageSign(state: stage.state).frame(width: 14, height: 14).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Words.tied(stage.text))
+                            .font(.system(size: 13.5, weight: stage.state == .doing ? .semibold : .regular))
+                            .foregroundStyle(.white.opacity(stage.state == .doing || stage.state == .failed ? 0.96 : 0.76))
+                            .lineLimit(1)
+                        if stage.state == .doing, !why.isEmpty {
+                            Text(Words.tied(why)).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.74)).lineLimit(2)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(stage.text), \(name(stage.state))")
+            }
+        }
+        .frame(maxWidth: 400, alignment: .leading)
+    }
+
+    private func name(_ state: Plan.State) -> String {
+        switch state {
+        case .todo: return L("à venir")
+        case .doing: return L("en cours")
+        case .done: return L("fait")
+        case .skipped: return L("sauté")
+        case .failed: return L("raté")
+        }
+    }
+}
+
+private struct StageSign: View {
+    let state: Plan.State
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        switch state {
+        case .todo: Circle().strokeBorder(.white.opacity(0.4), lineWidth: 1.5)
+        case .doing:
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
+                Circle().inset(by: 1).trim(from: 0, to: 0.7).stroke(.white.opacity(0.96), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(still ? 0 : (time.date.timeIntervalSinceReferenceDate / 1.1).truncatingRemainder(dividingBy: 1) * 360))
+            }
+        case .done: sign("checkmark", Color(red: 0.45, green: 0.93, blue: 0.68))
+        case .skipped: sign("minus", .white.opacity(0.5))
+        case .failed: sign("xmark", Color(red: 1, green: 0.63, blue: 0.43))
+        }
+    }
+
+    private func sign(_ symbol: String, _ color: Color) -> some View {
+        Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
     }
 }
 

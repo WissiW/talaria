@@ -109,6 +109,16 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Listening", "Escuchando", "Hört zu"),
     "Micro coupé":
         ("Mic off", "Micrófono apagado", "Mikrofon aus"),
+    "à venir":
+        ("to come", "pendiente", "steht an"),
+    "en cours":
+        ("under way", "en curso", "läuft"),
+    "fait":
+        ("done", "hecho", "erledigt"),
+    "sauté":
+        ("skipped", "omitido", "übersprungen"),
+    "raté":
+        ("failed", "fallido", "fehlgeschlagen"),
     "Bonjour !":
         ("Hello!", "¡Hola!", "Hallo!"),
     "Je m'en occupe…":

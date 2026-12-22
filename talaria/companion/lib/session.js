@@ -4,7 +4,9 @@
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
 const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { Plan } = require('./plan')
 
+const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
 const QUIET_CLOSE_MS = 6000  // a session opened by a Hermes conversation closes itself after its errand
@@ -56,6 +58,7 @@ class Session {
     this.engine = 'gpt-live' // the voice of this session, as chosen on the Talaria page
     this.voiceWaiting = false
     this.calls = {}          // Gemini tool call id → its name: each one gets its answer when the brain is done
+    this.plan = new Plan()   // the stages of the request under way
     this.choices = []        // the brain asked which one: its choices, shown numbered until the user answers
     this.question = ''
     this.problem = ''        // the brain could not do the request: kept in view until the next one
@@ -347,6 +350,7 @@ class Session {
   // ── Requests ──────────────────────────────────────────────────────────────
 
   sendTask (id, text, { typed = false } = {}) {
+    this.plan.clear()
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     this.active = id
     this.problem = ''  // even one told while this request was being said
@@ -423,6 +427,7 @@ class Session {
 
   cancelTask (id) {
     this.brain.send({ type: 'cancel', id })
+    this.plan.clear()
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
@@ -439,7 +444,11 @@ class Session {
   finish (id, text, { silent = false, choices = [] } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
-    if (choices.length) { this.choices = choices; this.question = clean(text) }
+    if (choices.length) { this.choices = choices; this.question = clean(text); this.plan.clear() }
+    if (this.plan.stages.length) {
+      this.plan.finish()
+      this.later(() => { if (this.plan.request === id && this.active !== id) { this.plan.clear(); this.changed() } }, PLAN_READ_MS)
+    }
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
@@ -486,6 +495,19 @@ class Session {
       case 'snap':
         Promise.resolve(this.ui.snap()).then(shot => this.brain.send({ type: 'snap', ...(shot || {}) }),
           () => this.brain.send({ type: 'snap' }))
+        break
+      case 'plan': {
+        const items = Array.isArray(message.items) ? message.items.filter(x => typeof x === 'string' && x.trim()) : []
+        if (id !== this.active || items.length < 3) break
+        this.plan.update(id, items, String(message.why || ''))
+        this.changed()
+        break
+      }
+      case 'stage':  // an action of the plan really starts, or ends (the actions themselves are told as they are written)
+        if (id !== this.active) break
+        if (message.state === 'start') this.plan.begins(message.part)
+        else this.plan.ended(message.state === 'ok' ? true : message.state === 'stopped' ? null : false)
+        this.changed()
         break
       case 'action': {
         if (id !== this.active || !message.call) break
@@ -640,6 +662,7 @@ class Session {
       form: this.form(), busy: Boolean(this.active), reconnecting: this.reconnecting,
       problem: this.problem,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice_error: this.choiceError,
+      plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: { ...this.countdown } } : {})

@@ -154,18 +154,18 @@ function unwrap (words) {
 const STOPS = new Set(['stop', 'arrete', 'arretes', 'arreter', 'stoppe', 'stopper', 'annule', 'annuler', 'pause', 'halt',
   'para', 'parar', 'stopp'])
 const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 't', 'te', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no',
-  'wait', 'now', 'maintenant'])
+  'wait', 'now', 'maintenant', 'merci', 'thanks', 'thank', 'you', 'gracias', 'danke'])
 
 /** Talaria asked something, with or without choices: the capsule stays open for the answer. */
 function isQuestion (text) {
   return /[?？][\s»"”'’)\]]*$/.test(String(text || ''))
 }
 
-/** « Stop », « non, stop, arrête », « tu peux t'arrêter ? »: four words at most once the polite ones are left out,
- * all a stop or a filler, one a stop. */
+/** « Stop », « non, stop, arrête », « tu peux t'arrêter ? », « stop, merci »: the polite ones left out, every word is a
+ * stop or a filler, one a stop. */
 function isStop (words) {
   const { list } = unwrap(words)
-  return list.length > 0 && list.length <= 4 && list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
+  return list.some(w => STOPS.has(w)) && list.every(w => STOPS.has(w) || STOP_FILLER.has(w))
 }
 
 /** Verbs that start an order: « ouvre… », « open… », « abre… », « öffne… ». After a polite opener the infinitive

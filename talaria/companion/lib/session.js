@@ -185,8 +185,7 @@ class Session {
     this.mode = reason ? 'error' : 'idle'
     this.status = reason
     this.reconnecting = false
-    if (this.active) this.brain.send({ type: 'cancel', id: this.active })
-    this.active = null
+    if (this.active) this.cancelTask(this.active)
     for (const errand of Object.values(this.errands)) {  // else its conversation waits three minutes for nothing
       if (!errand.done) Object.assign(errand, { done: true, failed: true, text: reason || L('stopped') })
     }
@@ -357,7 +356,7 @@ class Session {
     this.lastWords = now
     const item = this.last('you', this.turn)
     if (item) item.text = tidy(this.utterance)
-    if (isStop(this.utterance) && this.active) this.cancelCurrent()  // the words stay, for the voice to answer them
+    if (isStop(this.utterance) && this.active) this.cancelCurrent({ said: true })  // the words stay, for the voice to answer them
     this.changed()
   }
 
@@ -482,7 +481,7 @@ class Session {
   errandResult (id) {
     const errand = this.errands[id]
     if (!errand) return { ok: false, error: 'unknown_errand' }
-    const out = { ok: true, done: errand.done, steps: errand.steps.slice() }
+    const out = { ok: true, done: errand.done, steps: errand.steps.filter(item => this.items.includes(item)).map(item => item.text) }
     if (errand.done) { out.text = errand.text; if (errand.failed) out.failed = true; delete this.errands[id] }
     return out
   }
@@ -493,22 +492,27 @@ class Session {
     this.finish(id, L('stopped'))
   }
 
+  /** Cut short: what was planned and never started is not a step. */
+  dropUnstarted (id) { this.items = this.items.filter(item => !item.call || item.started || item.turn !== this.taskTurn[id]) }
+
   cancelTask (id) {
     this.brain.send({ type: 'cancel', id })
+    this.dropUnstarted(id)
     if (this.active === id) this.active = null
     this.countdown = null
     this.ui.escape(false)
   }
 
-  cancelCurrent () {
+  /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. */
+  cancelCurrent ({ said = false } = {}) {
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
     this.cancelTask(id)
-    this.finish(id, L('stopped'), { silent: true })
+    this.finish(id, L('stopped'), { silent: true, said })
   }
 
-  finish (id, text, { silent = false, choices = [] } = {}) {
+  finish (id, text, { silent = false, said = false, choices = [] } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
     const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
     if (choices.length) { this.choices = choices; this.question = clean(text) }
@@ -521,7 +525,7 @@ class Session {
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
-    if (!delegation || this.quiet || (silent && !call)) this.add('talaria', clean(text), turn)
+    if (!said && (!delegation || this.quiet || (silent && !call))) this.add('talaria', clean(text), turn)
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
@@ -565,8 +569,8 @@ class Session {
         if (id !== this.active || !message.call) break
         const call = message.call
         const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
-        const step = describe(call.name, call.args || {})
-        this.add('action', step, turn).call = call.call_id
+        const step = this.add('action', describe(call.name, call.args || {}), turn)
+        step.call = call.call_id
         if (this.errands[id]) this.errands[id].steps.push(step)
         this.mode = 'acting'
         this.ui.escape(true)
@@ -623,7 +627,10 @@ class Session {
       case 'done':
       case 'error':
         if (id !== this.active) break
-        if (kind === 'error') this.problem = L('failed', String(message.error || 'erreur').replace(/\.$/, ''))  // stays until the next request
+        if (kind === 'error') {
+          this.dropUnstarted(id)
+          this.problem = L('failed', String(message.error || 'erreur').replace(/\.$/, ''))  // stays until the next request
+        }
         this.finish(id, kind === 'done' ? String(message.text || L('done')) : this.problem,
           { choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break

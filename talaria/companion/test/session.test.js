@@ -131,6 +131,29 @@ test('the action that failed is the one marked, and one that never ran is not am
     [['J’ouvre Mail', true], ['Je clique sur « Billet »', false]])
 })
 
+test('a request cut short keeps only the steps that started, on the page and for the Hermes conversation', () => {
+  for (const cut of [r => r.session.cancelCurrent(), r => r.session.ask('Ouvre Notes'),
+    r => r.session.onBrain({ type: 'error', id: r.session.active, error: 'cut' }), r => r.session.stop()]) {
+    const r = rig()
+    live(r)
+    const { id } = r.session.errand('Écris à Paul et envoie')
+    three(r, id)
+    r.session.onBrain({ type: 'stage', id, call_id: 'a.0', state: 'start' })
+    cut(r)
+    assert.deepEqual(r.session.items.filter(i => i.kind === 'action').map(i => i.text), ['J’ouvre Mail'], String(cut))
+    assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail'], String(cut))
+  }
+})
+
+test('a step skipped because the one before it failed is not told to the Hermes conversation', () => {
+  const r = rig()
+  live(r)
+  const { id } = r.session.errand('Note le prix du billet')
+  three(r, id)
+  r.session.onBrain({ type: 'result', id, call_id: 'a.2', ok: false, skipped: true })
+  assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail', 'Je clique sur « Billet »'])
+})
+
 test('a reaction while it works is not a new request', () => {
   const r = rig()
   live(r)
@@ -207,8 +230,10 @@ test('a session that fails or is closed answers its errand at once, with the rea
   for (const [end, why] of [[r => r.session.onBrain({ type: 'fatal', error: 'no driver' }), /no driver/],
     [r => r.session.onBrainExit('code 1'), /code 1/], [r => r.session.toggle(), new RegExp(L('stopped'))]]) {
     const r = rig()
-    const { id } = r.session.errand('Ouvre Notes')
+    const { id } = r.session.errand('Ouvre Notes et écris')
     r.session.onBrain({ type: 'action', id, call: { call_id: 'c0', name: 'open_app', args: { name: 'Notes' } } })
+    r.session.onBrain({ type: 'action', id, call: { call_id: 'c1', name: 'type_text', args: { text: 'Bonjour' } } })
+    r.session.onBrain({ type: 'stage', id, call_id: 'c0', state: 'start' })
     end(r)
     const result = r.session.errandResult(id)
     assert.equal(result.done, true)
@@ -762,6 +787,35 @@ test('« stop » said aloud stops at once, and the voice says okay: it did hear'
   r.session.onDelegation('del-2')
   r.tick(5000)
   assert.deepEqual(r.spoken, [[L('okay'), 'del-2']])
+})
+
+test('« Stop, merci. » heard in two pieces is only a stop, in any language', () => {
+  for (const [first, rest] of [['Stop', ', merci.'], ['Stop', ', thanks.'], ['Stop', ', thank you.'], ['Para', ', gracias.'],
+    ['Stopp', ', danke.'], ['Stop', ' stop stop stop stop']]) {
+    const r = rig(); live(r)
+    working(r, 'Ouvre Mail')
+    r.sent.length = 0
+    r.session.onUserText(first)
+    r.session.onUserText(rest)
+    r.session.onDelegation('del-2')
+    r.tick(700)
+    assert.deepEqual(r.sent, [{ type: 'cancel', id: 'del-w' }], first + rest)
+    assert.deepEqual(r.spoken, [[L('okay'), 'del-2']], first + rest)
+  }
+})
+
+test('« Stop, ouvre Mail plutôt »: the capsule and the page follow the whole sentence', () => {
+  for (const begin of [r => working(r, 'Ouvre Notes'), r => r.session.ask('Ouvre Notes')]) {
+    const r = rig(); live(r)
+    begin(r)
+    for (const word of ['Stop', ', ouvre', ' Mail', ' plutôt']) r.session.onUserText(word)
+    assert.equal(r.session.active, null)
+    assert.equal(r.session.snapshot().you, 'Stop, ouvre Mail plutôt')
+    assert.equal(capsuleLine(r.session), 'Stop, ouvre Mail plutôt')
+    r.session.onDelegation('del-2')
+    r.tick(700)
+    assert.equal(r.sent.at(-1).text, 'Stop, ouvre Mail plutôt')
+  }
 })
 
 test('stopped with Esc, Gemini says it: nothing is written on top', async () => {

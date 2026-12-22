@@ -50,6 +50,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A model that is signed out, gone, outside your plan, or that cannot see the screen or use tools: Talaria says which, and
   what to do, instead of asking you to put it another way. A usage limit names the account that reached it.
 - No Internet, or no access to GPT-Live with your key: said as such, in your language.
+- Mac: seven sentences that stayed in French for everyone, the update notice among them, are in your language.
 - When Hermes has changed too much for this version, Talaria asks you to update it. The Talaria page says when the app is
   closed, when its shortcut is already taken, and when Hermes's tools are off, with the command to run.
 - A task handed by a Hermes conversation that stops or fails is told to it at once, with the reason and what was really done.

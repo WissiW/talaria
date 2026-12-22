@@ -57,6 +57,18 @@ hermes talaria app --open
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
 
+### Update
+
+```sh
+hermes plugins update talaria
+hermes talaria app
+```
+
+Both are needed: the first brings the new version, the second puts it in the app. Restart Hermes to refresh its Talaria
+page. Hermes does not announce new versions of a plugin installed from GitHub yet, so look at the
+[changelog](CHANGELOG.md) from time to time. After an update on a Mac, macOS may ask for the permissions again: remove
+Talaria Live from the list with −, then add it back with +.
+
 | System | Talaria Live | Notes |
 |---|---|---|
 | macOS 14 or later | Native Swift app, built on your Mac | Built with Apple's command line tools, installed on the way if missing. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings, with the app's icon to drag there. Every build is signed for your Mac alone, so no other program can pass itself off as Talaria to inherit them. |
@@ -122,8 +134,10 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
 - **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
-- **What leaves your computer:** screenshots go to the model you chose, your voice to the voice service you chose.
-  Nothing else, and nothing to us.
+- **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the
+  controls on it, your request, and what your Hermes agent knows about you (the head of its `USER.md` and `MEMORY.md`).
+  Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
+  the session is open. A web search goes through Hermes. Nothing comes to us.
 
 ### What Talaria installs and runs
 

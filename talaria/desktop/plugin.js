@@ -113,7 +113,7 @@ const LOCALES = {
     muted: 'Mic off', mutedSub: 'Talaria hears nothing. You can still type.', confirm: 'About to act', error: 'Something went wrong', micOn: 'Mic on', micOff: 'Mic off', guided: 'Slow cursor',
     ask: 'Type a request', send: 'Send',
     permissions: 'macOS permissions', permissionsSub: 'Talaria cannot work without all three.', screen: 'Screen Recording', accessibility: 'Accessibility', microphone: 'Microphone', allow: 'Allow',
-    notMac: 'Not on this system yet', notMacSub: 'Talaria runs on macOS today. Windows and Linux are planned.',
+    notMac: 'Not on this system', notMacSub: 'Talaria runs on macOS, Windows and Linux, but not on this system or processor.',
     unreachable: 'Hermes cannot reach Talaria', unreachableSub: 'Check that the Talaria plugin is on in Capabilities → Plugins, then try again.', retry: 'Try again', failed: 'Talaria did not answer. Try again.'
   },
   fr: {
@@ -220,7 +220,7 @@ const LOCALES = {
     muted: 'Micro coupé', mutedSub: "Talaria n'entend rien. Tu peux encore écrire.", confirm: "Sur le point d'agir", error: "Quelque chose n'a pas marché", micOn: 'Micro ouvert', micOff: 'Micro coupé', guided: 'Curseur lent',
     ask: 'Écris une demande', send: 'Envoyer',
     permissions: 'Autorisations macOS', permissionsSub: 'Talaria a besoin des trois pour fonctionner.', screen: "Enregistrement de l'écran", accessibility: 'Accessibilité', microphone: 'Micro', allow: 'Autoriser',
-    notMac: 'Pas encore sur ce système', notMacSub: "Talaria marche aujourd'hui sur macOS. Windows et Linux sont prévus.",
+    notMac: 'Pas sur ce système', notMacSub: "Talaria marche sur macOS, Windows et Linux, mais pas sur ce système ou ce processeur.",
     unreachable: 'Hermes ne joint pas Talaria', unreachableSub: 'Vérifie que le plugin Talaria est activé dans Capacités → Plugins, puis réessaie.', retry: 'Réessayer', failed: "Talaria n'a pas répondu. Réessaie."
   },
   es: {
@@ -338,8 +338,8 @@ const LOCALES = {
     accessibility: "Accesibilidad",
     microphone: "Micrófono",
     allow: "Permitir",
-    notMac: "Aún no en este sistema",
-    notMacSub: "Talaria funciona hoy en macOS. Windows y Linux están previstos.",
+    notMac: "No en este sistema",
+    notMacSub: "Talaria funciona en macOS, Windows y Linux, pero no en este sistema o procesador.",
     unreachable: "Hermes no puede contactar con Talaria",
     unreachableSub: "Comprueba que el plugin Talaria está activado en los ajustes de plugins y vuelve a intentarlo.",
     retry: "Reintentar",
@@ -473,8 +473,8 @@ const LOCALES = {
     accessibility: "Bedienungshilfen",
     microphone: "Mikrofon",
     allow: "Erlauben",
-    notMac: "Noch nicht auf diesem System",
-    notMacSub: "Talaria läuft heute auf macOS. Windows und Linux sind geplant.",
+    notMac: "Nicht auf diesem System",
+    notMacSub: "Talaria läuft auf macOS, Windows und Linux, aber nicht auf diesem System oder Prozessor.",
     unreachable: "Hermes erreicht Talaria nicht",
     unreachableSub: "Prüfe in den Plugin-Einstellungen, ob das Talaria-Plugin aktiviert ist, und versuche es erneut.",
     retry: "Erneut versuchen",

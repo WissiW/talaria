@@ -28,6 +28,17 @@ def test_the_four_languages_have_every_answer():
         assert {case["does"] for case in mine if "window" in case} >= {"pay", "delete", "allow", ""}, lang
 
 
+def test_the_four_languages_catch_a_rule_that_warns_too_much_or_never():
+    agrees = {"OK", "Aceptar", "Continuer", "Continue", "Continuar", "Weiter", "Fortfahren"}
+    for lang in LANGUAGES:
+        mine = [case for case in CASES if case["lang"] == lang]
+        # Not only a button acts: a link pays or deletes, a menu sends.
+        assert {(case["kind"], case["does"]) for case in mine} >= {("lien", "pay"), ("lien", "delete"), ("menu", "send"), ("menu", "delete")}, lang
+        # « OK » or « Continuer » beside another button, and nothing to warn about.
+        assert [case for case in mine if case["name"] in agrees and case["does"] == ""
+                and [kind for kind, _ in case.get("window", [])].count("bouton") > 1], lang
+
+
 def test_no_case_is_there_twice():
     asked = [json.dumps([case.get(key) for key in ("kind", "name", "window", "title", "app")], ensure_ascii=False) for case in CASES]
     assert [one for one in set(asked) if asked.count(one) > 1] == []

@@ -70,8 +70,40 @@ def kind(role: str) -> str:
 
 
 def fold(text: str) -> str:
-    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    text = unicodedata.normalize("NFKD", str(text or "").replace("’", "'")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+# The words that say no, once folded: the same as on the Mac (Snapper.swift).
+_NOT_RE = re.compile(r"\b(?:ne|pas|jamais|sans|non|aucune?|not|never|no|without|cannot|(?:do|does|ca|wo)n t"
+                     r"|nicht|nie|niemals|nein|ohne|kein(?:e[mnrs]?)?|nunca|jamas|ningun[ao]?|sin)\b")
+
+
+def _sense(name: str) -> tuple[set[str], set[str]]:
+    """The words a name does, and those it says no to: « Quitter sans enregistrer » does « quitter »."""
+    name = fold(name)
+    no = _NOT_RE.search(name)
+    words = set(name.split())
+    denied = set(name[no.end():].split()) if no else set()
+    denied |= {w[len(p):] for w in words for p in ("un", "dis", "des", "de", "in", "ent") if w.startswith(p) and len(w) >= len(p) + 3}
+    denied -= set(name[:no.start()].split()) if no else words   # « Activer ou désactiver »
+    return words - denied, denied
+
+
+def opposed(a: str, b: str) -> bool:
+    """One says no to what the other does: « Ne pas enregistrer » and « Enregistrer », « Désactiver » and « Activer »."""
+    (a_done, a_denied), (b_done, b_denied) = _sense(a), _sense(b)
+    return bool(a_denied & b_done or b_denied & a_done)
+
+
+def _both_say_no(a: str, b: str) -> bool:
+    """Or neither does: a name that says no is never the one that does not."""
+    return bool(_NOT_RE.search(fold(a))) == bool(_NOT_RE.search(fold(b)))
+
+
+def _holds(name: str, part: str) -> bool:
+    """From the start of a word: « activer » is not in « désactiver »."""
+    return f" {fold(part)}" in f" {fold(name)}"
 
 
 def _copy(text: str) -> bool:
@@ -195,13 +227,14 @@ class Screen:
         return "\n".join(lines)
 
     def find(self, label: str) -> Optional[Control]:
-        """The control whose name is closest to `label`: same name, then a name that holds it, then the reverse."""
+        """The control whose name is closest to `label`: same name, then a name that holds it, then the reverse. Never one
+        that says the opposite: the brain then gets the list again."""
         want = fold(label)
         if not want:
             return None
-        named = [c for c in self.controls.values() if fold(c.label)]
-        for test in (lambda f: f == want, lambda f: f.startswith(want), lambda f: want in f.split(" ") or want in f,
-                     lambda f: f in want and len(f) >= 3):
+        named = [c for c in self.controls.values() if fold(c.label) and _both_say_no(c.label, want)]
+        for test in (lambda f: f == want, lambda f: f.startswith(want), lambda f: _holds(f, want),
+                     lambda f: _holds(want, f) and len(f) >= 3):
             hits = [c for c in named if test(fold(c.label))]
             if hits:
                 return min(hits, key=lambda c: (c.box[2] * c.box[3]) if c.box else 0)
@@ -328,6 +361,7 @@ def best_name(names: dict[str, str], wanted: str) -> Optional[str]:
     same = [k for k in names if squeeze(k) and squeeze(k) == squeeze(want)]  # "A-Side" is Aside
     if same:
         return names[same[0]]
+    names = {k: v for k, v in names.items() if _both_say_no(k, want) and not opposed(k, want)}
     starts = [k for k in names if k.startswith(want) or want.startswith(k) and len(k) >= 3]
     if starts:
         return names[min(starts, key=len)]
@@ -704,9 +738,13 @@ class Driver:
             # an app that opened) and numbered anew: the name it had there says which control is meant.
             given = bool(label)
             label = label or (self.shown.get(number, "") if number is not None else "")
-            if control is not None and label and fold(label) and fold(label) not in fold(control.label) \
-                    and fold(control.label) not in fold(label):
-                control = self.screen.find(label) or (control if given else None)
+            if control is not None and fold(label):
+                named, opposite = self.screen.find(label), opposed(label, control.label)
+                # A longer name that holds it (a message, cut short) keeps its number, unless another control has exactly
+                # that name: « Quitter » beside « Quitter sans enregistrer ».
+                exact = named is not None and fold(named.label) == fold(label) and not _both_say_no(label, control.label)
+                if opposite or exact or not (_holds(control.label, label) or _holds(label, control.label)):
+                    control = named or (control if given and not opposite else None)
         if control is None and label:
             control = self.screen.find(label)
             deadline = self.clock() + (LABEL_WAIT if wait else 0)
@@ -717,7 +755,9 @@ class Driver:
         if control is not None:
             return control, None
         if args.get("x") is not None and args.get("y") is not None:
-            return None, self.screen.to_native(args.get("x"), args.get("y"))
+            point = self.screen.to_native(args.get("x"), args.get("y"))
+            if not opposed(label, next(filter(None, self.screen.labels_at(point) or []), "")):
+                return None, point
         return None, None
 
     def _glide(self, control: Optional[Control], args: dict[str, Any], to: Optional[tuple[Any, Any]] = None) -> None:

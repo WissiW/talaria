@@ -1,12 +1,14 @@
 """Windows and Linux: the brain acts through Hermes's computer_use, with the same words and rails as on the Mac."""
 import io
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
 from talaria import brain as b
-from talaria.driver import (Driver, Screen, best_name, extent_for, keys_for, linux_apps, open_app, parse_capture,
+from talaria.driver import (Control, Driver, Screen, best_name, extent_for, fold, keys_for, linux_apps, open_app, parse_capture,
                             windows_apps)
 from talaria.safety import Policy
 
@@ -75,6 +77,58 @@ def test_a_click_by_element_checks_the_label_and_follows_the_name():
     d = driver(hands)
     out = d.run([{"call_id": "c", "name": "click", "args": {"element": 1, "label": "Rechercher"}}], lambda: False)
     assert out[0]["result"]["ok"] and hands.calls[-1] == {"action": "click", "element": 2}
+
+
+SWIFT = Path(__file__).parents[1] / "talaria" / "app" / "Sources" / "TalariaLive"
+
+
+def table(name):
+    """A table of names written in the Mac app's self-test: the three systems answer the same."""
+    text = (SWIFT / "SelfTest.swift").read_text(encoding="utf-8").split(f"private static let {name}:", 1)[1]
+    rows = re.findall(r"^        \((.+)\),$", text.split("\n    ]\n", 1)[0], re.M)
+    return [json.loads(f"[{row}]") for row in rows]
+
+
+def among(*labels):
+    return Screen(controls={n: Control(n, "button", label, (0, 40 * n, 80, 20)) for n, label in enumerate(labels, 1)})
+
+
+@pytest.mark.parametrize("wanted, shown, expected", table("names"))
+def test_a_name_never_takes_its_opposite(wanted, shown, expected):
+    hit = among(*shown).find(wanted)
+    assert (hit.label if hit else "") == expected
+
+
+@pytest.mark.parametrize("wanted, shown, expected", table("numbered"))
+def test_a_number_and_a_name_that_disagree(wanted, shown, expected):
+    d = driver(Hands("capture mode=ax 100x200 app=X\n" + "".join(
+        f"  #{n} AXButton {label!r} @ (0, {40 * n}, 80, 20)\n" for n, label in enumerate(shown, 1))))
+    out = d.run([{"call_id": "c", "name": "click", "args": {"element": 1, "label": wanted}}], lambda: False)[0]["result"]
+    assert out.get("clicked", "") == expected
+
+
+@pytest.mark.parametrize("wanted, there, opposite", table("opposites"))
+def test_a_number_or_a_place_given_with_the_opposite_name_is_not_clicked(wanted, there, opposite):
+    for args in ({"element": 1, "label": wanted}, {"x": 100, "y": 200, "label": wanted}):
+        hands = Hands(f"capture mode=ax 100x100 app=X\n  #1 AXButton {there!r} @ (0, 10, 80, 20)\n")
+        out = driver(hands).run([{"call_id": "c", "name": "click", "args": args}], lambda: False)[0]["result"]
+        assert out["ok"] is not opposite
+        assert any(c["action"] == "click" for c in hands.calls) is not opposite
+        assert not opposite or "is not on the screen" in out["error"]   # the brain gets a new list and picture, as for any name not found
+
+
+def test_the_words_that_say_no_are_the_same_on_the_mac():
+    import talaria.driver as module
+    assert f'"{module._NOT_RE.pattern}"' in (SWIFT / "Snapper.swift").read_text(encoding="utf-8")
+
+
+def test_an_app_is_never_its_opposite_either():
+    apps = {fold(n): n for n in ("Désinstaller Zoom", "Uninstall Zoom", "Zoom", "Microsoft Word", "Google Chrome", "LibreOffice",
+                                 "WhatsApp", "Systemeinstellungen")}
+    assert best_name(apps, "install Zoom") is None and best_name(apps, "installer Zoom") is None
+    for said, name in (("Word", "Microsoft Word"), ("Chrome", "Google Chrome"), ("Office", "LibreOffice"), ("what's app", "WhatsApp"),
+                       ("Einstellungen", "Systemeinstellungen"), ("zoom", "Zoom")):
+        assert best_name(apps, said) == name
 
 
 def test_a_control_named_only_is_waited_for():

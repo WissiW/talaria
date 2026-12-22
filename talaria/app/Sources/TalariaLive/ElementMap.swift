@@ -173,6 +173,16 @@ final class ElementMap {
         return best?.1
     }
 
+    /// The control a number and a name point to. When they disagree, the name is what the brain meant. A longer name that
+    /// holds it (a message, cut short) keeps its number, unless another control has exactly that name: « Quitter » beside
+    /// « Quitter sans enregistrer ». nil: that control is the opposite of the name, and nothing else carries it.
+    static func meant(_ control: ScreenControl, _ label: String, named: ScreenControl?) -> ScreenControl? {
+        let wanted = Snapper.normalize(label), opposite = Snapper.opposed(label, control.label)
+        if label.isEmpty || (!opposite && best(label, in: [control]) != nil) { return control }
+        if let named, opposite || !Snapper.holds(Snapper.normalize(control.label), wanted) || Snapper.normalize(named.label) == wanted { return named }
+        return opposite ? nil : control
+    }
+
     // MARK: Reading the accessibility tree
 
     private static let clickable: Set<String> = [

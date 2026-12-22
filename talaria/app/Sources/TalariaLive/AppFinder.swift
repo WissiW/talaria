@@ -69,10 +69,9 @@ enum AppFinder {
     }
 
     /// The best app for a spoken name, or nil with up to three close names to suggest.
-    static func find(_ query: String) -> (Found?, [String]) {
+    static func find(_ query: String, among apps: [(String, URL)] = AppFinder.installed()) -> (Found?, [String]) {
         let wanted = Snapper.normalize(query)
         guard !wanted.isEmpty else { return (nil, []) }
-        let apps = installed()
         let candidates = [wanted] + (synonyms[wanted] ?? [])
         for candidate in candidates {
             if let hit = apps.first(where: { Snapper.normalize($0.0) == candidate }) {
@@ -89,8 +88,8 @@ enum AppFinder {
         var scored: [(Double, String, URL)] = []
         for (name, url) in apps {
             let folded = Snapper.normalize(name)
-            var score = candidates.map { Snapper.similarity(folded, $0) }.max() ?? 0
-            if folded.hasPrefix(wanted) || wanted.hasPrefix(folded) { score = max(score, 0.85) }
+            var score = candidates.map { Snapper.similarity(folded, $0, inside: true) }.max() ?? 0
+            if folded.hasPrefix(wanted) || wanted.hasPrefix(folded), Snapper.negated(folded) == Snapper.negated(wanted) { score = max(score, 0.85) }
             // Same beginning ("calcul…"): a likely suggestion, not a sure match.
             if score < 0.5, folded.prefix(5) == wanted.prefix(5), wanted.count >= 5 { score = 0.5 }
             if score > 0 { scored.append((score, name, url)) }

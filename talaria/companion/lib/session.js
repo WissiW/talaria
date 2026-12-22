@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, keepsTask, isFiller, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion, fold } = require('./words')
 
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
@@ -422,8 +422,10 @@ class Session {
     if (!delta) return
     const turn = this.turn
     const item = this.last('talaria', turn) || this.add('talaria', '', turn)
-    item.raw = (item.raw ?? item.text) + spaced(item.raw ?? item.text, delta)
-    item.text = clean(item.raw)
+    const before = item.raw ?? (item.written ? '' : item.text)
+    item.raw = before + spaced(before, delta)
+    // An answer already written, now read aloud, stays as it is until the voice says something else.
+    if (!item.written || !fold(item.written).startsWith(fold(item.raw))) item.text = clean(item.raw)
     this.mode = 'speaking'
     this.doneAt = this.clock()
     this.speakingUntil = this.clock() + 1200
@@ -586,7 +588,7 @@ class Session {
     if (this.errands[id]) { this.errands[id].done = true; this.errands[id].text = listed ? `${text}\n${listed}` : text }
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
-    if (!said && (!delegation || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn)
+    if (!said && (!delegation || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn).written = text
     if (call) { delete this.calls[id]; this.voice.respond(id, call, text) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.

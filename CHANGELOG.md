@@ -69,6 +69,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Esc works in your other apps again, and Esc or the stop button shows that the task stopped. "Stop, open Mail instead"
   is heard whole.
 - "Yes" right after Talaria asks you something is taken as your answer. A request typed while it connects is kept.
+- The answer to a request you typed is no longer shown twice when the voice reads it.
 - The capsule names the action under way, and the steps show which one failed and none that never ran.
 - "Write this and paste what I copied" pastes what you copied, and an image or files you copied are no longer lost.
 - An update closes the running app and opens the new one.

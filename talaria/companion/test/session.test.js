@@ -1328,3 +1328,20 @@ test('approvals changed in Hermes while the brain runs: the page shows the mode 
   r.session.onBrain({ type: 'approvals', mode: 'manual' })
   assert.equal(r.session.snapshot().brain.approvals, 'manual')
 })
+
+test('the answer to a typed request, then read aloud, is shown once', () => {
+  const r = rig(); live(r)
+  const answered = text => {
+    r.session.ask('Ouvre Notes'); r.tick(1500)
+    const { id } = r.sent.filter(m => m.type === 'task').at(-1)
+    r.session.onBrain({ type: 'done', id, text })
+  }
+  answered('Notes est ouvert.')
+  const seen = () => r.session.snapshot().said
+  assert.equal(seen(), 'Notes est ouvert.')
+  r.session.onVoiceText('Notes est'); assert.equal(seen(), 'Notes est ouvert.')
+  r.session.onVoiceText(' ouvert.'); assert.equal(seen(), 'Notes est ouvert.')
+  r.session.onVoiceText('Autre chose ?'); assert.equal(seen(), 'Notes est ouvert. Autre chose ?')
+  answered('Notes est ouvert.')
+  r.session.onVoiceText('C’est fait, Notes est là.'); assert.equal(seen(), 'C’est fait, Notes est là.', 'in its own words: what is said')
+})

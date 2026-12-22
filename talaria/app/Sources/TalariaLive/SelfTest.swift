@@ -1325,6 +1325,14 @@ enum SelfTest {
         streamer.captureNowAndWait()
         check("Une photo demandée pendant qu'une autre se prend vient après elle", Date().timeIntervalSince(shotAt) > 0.25,
               String(format: "%.0f ms", Date().timeIntervalSince(shotAt) * 1000))
+        // Less motion: the clock stands still, and the sphere turns copper all the same before a send.
+        let warmth = [true, false].map { still -> Double in
+            let motion = Orb.Motion()
+            motion.step(1, speed: 1, energy: 0, warm: false, grey: false, still: still)
+            motion.step(still ? 1 : 1.02, speed: 1, energy: 0, warm: true, grey: false, still: still)
+            return motion.warm
+        }
+        check("Avec moins d'animations, la sphère devient cuivre avant un envoi", warmth[0] == 1 && warmth[1] > 0 && warmth[1] < 1, "\(warmth)")
         check("Sans réseau, la voix parle d'abord de la connexion Internet", GPTLive.noRoute.contains("Internet"), GPTLive.noRoute)
         line("")
         line("Aiguillage des demandes (sans modèle)")

@@ -60,8 +60,8 @@ final class Activity: ObservableObject {
     @Published var choiceError = ""
     /// The stages of the request under way, when it takes three or more; still there a moment once it is done.
     @Published private(set) var plan = Plan()
-    /// What the capsule shows of it: not under a question, nor while the user has the mouse.
-    var stages: [Plan.Stage] { choices.isEmpty && !paused && !failed && countdown == nil && phase == .live ? plan.stages : [] }
+    /// What the capsule shows of it: not above a question. It stays while the user has the mouse, the task goes on after.
+    var stages: [Plan.Stage] { choices.isEmpty && !failed && countdown == nil && phase == .live ? plan.stages : [] }
 
     /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.
     @Published private(set) var choices: [Choice] = []

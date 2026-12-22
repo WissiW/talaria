@@ -396,6 +396,39 @@ enum SelfTest {
         return near
     }
 
+    /// The list of stages opens above the sphere's row: the sphere and the stop button stay where they are when the
+    /// list comes, when the user has the mouse, and when the list goes.
+    private static func planLayoutTrial(_ pill: Pill) {
+        func after(_ work: @escaping (Activity) -> Void) -> (sphere: Int, glass: CGRect) {
+            DispatchQueue.main.sync { work(Activity.shared) }
+            Thread.sleep(forTimeInterval: 0.8)
+            return DispatchQueue.main.sync { (sphereHeight(MainActor.assumeIsolated { pill.testPhoto() }), pill.testLayout().glass.integral) }
+        }
+        let alone = after { $0.begin(); $0.phase = .live; $0.asked("Note le prix de mon billet"); $0.working("r"); $0.action = "Je lis le prix" }
+        let listed = after { $0.planned("r", ["Ouvrir Mail", "Trouver le billet", "Lire le prix", "Le noter dans Dépenses"], why: "Le plus récent."); $0.stageBegins(2, of: "r") }
+        let held = after { $0.paused = true; $0.status = L("Tu as la main. Je reprends quand tu t'arrêtes.") }
+        let finished = after { $0.paused = false; $0.status = ""; $0.action = ""; $0.stageEnded(true, of: "r"); $0.worked("r"); $0.finishPlan("r"); $0.says("C'est noté.") }
+        Thread.sleep(forTimeInterval: 2.5)
+        let folded = after { _ in }
+        let all = [alone, listed, finished, folded]  // grey while the user has the mouse: its glass says it then
+        check("La sphère ne bouge pas quand le plan s'ouvre, avance ou se replie", alone.sphere > 0 && listed.glass.height > folded.glass.height + 60
+              && all.allSatisfy { abs($0.sphere - alone.sphere) <= 4 && $0.glass.maxY == alone.glass.maxY }, "hauteurs \(all.map(\.sphere)), verre \(all.map { Int($0.glass.height) })")
+        check("Bouger la souris ne replie pas le plan : le stop reste sous elle", held.glass == listed.glass, "\(listed.glass) puis \(held.glass)")
+        DispatchQueue.main.sync { let a = Activity.shared; a.begin(); a.phase = .live }
+    }
+
+    /// How far above the bottom of the picture the sphere's centre is, in points: the blue of its column. Its light
+    /// moves, so within a few points.
+    private static func sphereHeight(_ png: Data?) -> Int {
+        guard let image = png.flatMap(NSBitmapImageRep.init(data:))?.cgImage, let bytes = image.dataProvider?.data as Data? else { return -1 }
+        let blue = (0..<image.height).filter { y in
+            let i = y * image.bytesPerRow + image.width / 2 * 4
+            return bytes[i + 3] > 200 && Int(bytes[i + 2]) > Int(bytes[i]) + 70
+        }
+        guard !blue.isEmpty else { return -1 }
+        return (image.height - blue[blue.count / 2]) / 2
+    }
+
     private static func capsuleTrial(offscreen: Bool, photos: String?) {
         let pill = Pill()
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
@@ -447,6 +480,7 @@ enum SelfTest {
             }
         }
         textTrial(pill, photos: photos)
+        planLayoutTrial(pill)
         let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
         check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
         for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),
@@ -521,6 +555,14 @@ enum SelfTest {
         check("Une sphère contre le bord garde sa place",
               Pill.keeps(NSPoint(x: 30, y: 0), on: [screen]) && Pill.keeps(NSPoint(x: 1410, y: 0), on: [screen])
                   && !Pill.keeps(NSPoint(x: -300, y: 0), on: [screen]), "")
+        // The field open under a plan: the row above it still drags, the field does not (a drag there selects words).
+        pill.countdown(nil)
+        DispatchQueue.main.sync { let a = Activity.shared; a.phase = .live; a.working("g"); a.planned("g", ["Un", "Deux", "Trois"], why: ""); a.stageBegins(1, of: "g"); layout.typing = true }
+        Thread.sleep(forTimeInterval: 0.6)
+        let byRow = DispatchQueue.main.sync { pill.testDrag(from: 0, up: 75, by: NSSize(width: 0, height: 40)) }
+        let byField = DispatchQueue.main.sync { pill.testDrag(from: 60, up: 26, by: NSSize(width: 0, height: 40)) }
+        check("Un plan affiché, la sphère se glisse encore et le champ non", byRow.height == 40 && byField == .zero, "\(byRow) / \(byField)")
+        DispatchQueue.main.sync { layout.typing = false; Activity.shared.worked("g", answering: false); Activity.shared.dropPlan() }
     }
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so

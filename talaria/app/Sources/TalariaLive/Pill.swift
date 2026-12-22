@@ -127,8 +127,8 @@ final class Pill: NSObject, NSWindowDelegate {
         let at = event.locationInWindow
         switch event.type {
         case .leftMouseDown:
-            // Not from the text field, where a drag selects words.
-            let field = layout.typing && Pill.size.height - at.y > layout.glass.minY + 58
+            // Not from the text field at the bottom, where a drag selects words.
+            let field = layout.typing && Pill.size.height - at.y > layout.glass.maxY - 46
             // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
             held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
         case .leftMouseDragged:
@@ -188,11 +188,12 @@ final class Pill: NSObject, NSWindowDelegate {
     func testLayout() -> PillLayout { layout }
     func testSubmit(_ text: String) { submitted(text) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
-    /// The mouse pressed on the sphere, moved, released: through the panel, as the real one.
-    func testDrag(from start: CGFloat, by move: NSSize) -> NSSize {
+    /// The mouse pressed on the sphere, moved, released: through the panel, as the real one. `up`: from the bottom of
+    /// the glass, else its middle.
+    func testDrag(from start: CGFloat, up: CGFloat? = nil, by move: NSSize) -> NSSize {
         guard let panel else { return .zero }
         let origin = panel.frame.origin, before = mouse
-        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - layout.glass.midY)
+        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - (up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
         let first = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
         for (type, part) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1)] {
             mouse = { NSPoint(x: first.x + move.width * part, y: first.y + move.height * part) }
@@ -397,7 +398,7 @@ struct PillView: View {
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
         let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
         let left = layout.opensLeft
-        // Something wider below: the sphere and the buttons stay at the two ends of their row.
+        // Something wider above or below: the sphere and the buttons stay at the two ends of their row.
         let wide = !choices.isEmpty || !stages.isEmpty || layout.typing && live
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
@@ -412,9 +413,17 @@ struct PillView: View {
                 }
                 Hug(width: 505) {
                     VStack(alignment: .leading, spacing: 8) {
+                        // Above the sphere's row, which stays where it is: the capsule is held by its bottom.
+                        if !stages.isEmpty {
+                            StageList(stages: stages, why: activity.plan.why)
+                                .padding(.leading, left ? 50 : 56)
+                                .padding(.trailing, 16)
+                                .padding(.top, 12)
+                                .transition(.opacity)
+                        }
                         HStack(alignment: long ? .top : .center, spacing: 10) {
                             if left && !sphere {
-                                // Above a list or a field, the words start where they do, and the buttons of the mouse
+                                // With a list or a field, the words start where they do, and the buttons of the mouse
                                 // come beside the sphere: nothing moves under it.
                                 controls(extras: !wide).padding(.leading, 6)
                                 if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines).padding(.leading, bare ? 14 : 0) }
@@ -426,13 +435,6 @@ struct PillView: View {
                                 if wide { Spacer(minLength: 0) }
                                 controls(extras: true).padding(.trailing, 6)
                             }
-                        }
-                        if !stages.isEmpty {
-                            StageList(stages: stages, why: activity.plan.why)
-                                .padding(.leading, left ? 50 : 56)
-                                .padding(.trailing, 16)
-                                .padding(.bottom, 12)
-                                .transition(.opacity)
                         }
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)

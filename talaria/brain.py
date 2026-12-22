@@ -195,6 +195,43 @@ def _result(value: Any) -> Any:
     return {key: _result(item) for key, item in value.items()} if isinstance(value, dict) else value
 
 
+def _missing(count: int) -> str:
+    return f"… [cut here: {count} more characters not shown]"
+
+
+def _cut(text: str, limit: int) -> str:
+    """The text, or its start and how much is missing: a piece never passes for the whole."""
+    return text if len(text) <= limit else text[:limit] + _missing(len(text) - limit)
+
+
+def _shorter(value: Any, room: int) -> Any:
+    """The same answer with each text cut to ``room``, and each list of texts to its first ones."""
+    if isinstance(value, str):
+        return min(value, _cut(value, room), key=len)   # a short word stays: saying it was cut would be longer
+    if isinstance(value, dict):
+        return {key: _shorter(item, room) for key, item in value.items()}
+    if not isinstance(value, list):
+        return value
+    keep = room // 20 if all(isinstance(item, str) for item in value) else len(value)   # steps and results stay, all of them
+    return [_shorter(item, room) for item in value[:keep]] + ([f"… [{len(value) - keep} more not shown]"] if keep < len(value) else [])
+
+
+def _fit(value: Any, limit: int) -> str:
+    """An answer as JSON within ``limit``, never cut in the middle: its texts are, as little as it takes."""
+    def written(room: int) -> str:
+        return json.dumps(_shorter(value, room), ensure_ascii=False, default=str)
+    if len(text := json.dumps(value, ensure_ascii=False, default=str)) <= limit:
+        return text
+    text, low, high = written(0), 0, limit
+    while high - low > 1:
+        room = (low + high) // 2
+        if len(made := written(room)) <= limit:
+            text, low = made, room
+        else:
+            high = room
+    return text
+
+
 def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
     return {"type": "image_url", "image_url": {"url": f"data:{mime or 'image/jpeg'};base64," + b64}}
 
@@ -922,11 +959,11 @@ class Brain:
         first: list[dict[str, Any]] = [{"type": "text", "text": text}, {"type": "text", "text": (
             f"[Context: {today}. {context} Answer in the language of the request above.]")}, *self._noted()]
         if task.get("note"):  # the screen is hidden, or could not be read
-            first.append({"type": "text", "text": str(task["note"])[:500]})
+            first.append({"type": "text", "text": _cut(str(task["note"]), 500)})
         if task.get("elements"):
             first.append({"type": "text", "text": _on_screen(task["elements"])})
         if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply
-            first.append({"type": "text", "text": _on_screen(task["background"])[:4000]})
+            first.append({"type": "text", "text": _cut(_on_screen(task["background"]), 4000)})
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
@@ -1109,7 +1146,7 @@ class Brain:
             follow = [{"type": "text", "text": "Écran après ces actions." if answer.get("image") or answer.get("elements")
                        else "Pas de nouvelle capture de l'écran après ces actions."}]
             if answer.get("note"):
-                follow.append({"type": "text", "text": str(answer["note"])[:500]})
+                follow.append({"type": "text", "text": _cut(str(answer["note"]), 500)})
             if answer.get("elements"):
                 follow.append({"type": "text", "text": _on_screen(answer["elements"])})
                 self._see(answer["elements"], screen=True)
@@ -1136,10 +1173,10 @@ class Brain:
             if origin["name"] == "act":
                 acts.setdefault(origin["call_id"], []).append({"tool": c["name"], "result": result})
             else:
-                out.append({"role": "tool", "tool_call_id": origin["call_id"], "content": json.dumps(result, ensure_ascii=False)[:2000]})
+                out.append({"role": "tool", "tool_call_id": origin["call_id"], "content": _fit(result, 2000)})
         for act_id, steps in acts.items():
             reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}
-            out.append({"role": "tool", "tool_call_id": act_id, "content": json.dumps(reply, ensure_ascii=False)[:3000]})
+            out.append({"role": "tool", "tool_call_id": act_id, "content": _fit(reply, 3000)})
         return out
 
     def _ask(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
@@ -1264,7 +1301,12 @@ class Brain:
             out = self.run_tool(call["name"], args)  # type: ignore[misc]
         except Exception as exc:  # a tool that fails is a result, not the end of the request
             out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-        text = (out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))[:TOOL_RESULT_CHARS]
+        if isinstance(out, str) and len(out) > TOOL_RESULT_CHARS:
+            try:   # Hermes's tools answer in JSON
+                out = json.loads(out)
+            except ValueError:
+                pass
+        text = _cut(out, TOOL_RESULT_CHARS) if isinstance(out, str) else _fit(out, TOOL_RESULT_CHARS)
         if not call["name"].startswith("web_"):
             return text
         self._see(text)
@@ -1799,7 +1841,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 threading.Thread(target=open_voice, args=(str(message.get("sdp") or ""),), daemon=True).start()
             elif kind == "more":
                 more_id = str(message.get("id") or "")
-                brain.more[more_id] = f"{brain.more.get(more_id, '')} {str(message.get('text') or '')[:500]}".strip()
+                rest = str(message.get("text") or "")
+                rest = rest if len(rest) <= 500 else rest[:500] + " […]"   # no word of ours: this counts as said by the user
+                brain.more[more_id] = f"{brain.more.get(more_id, '')} {rest}".strip()
                 if more_id == current.get("id"):  # the reply to half a sentence is of no use
                     brain.abort()
             elif kind == "hold":
@@ -1812,7 +1856,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 if to_agent is not None:
                     to_agent.stop()
             elif kind == "note":
-                brain.notes.append(str(message.get("text") or "")[:500])
+                brain.notes.append(_cut(str(message.get("text") or ""), 500))
             elif kind == "quit":
                 break
         tasks.put(None)

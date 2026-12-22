@@ -22,6 +22,7 @@ final class ElementMap {
 
     /// Up to this many controls go to the brain (the list costs prompt tokens).
     var limit = 120
+    private var left = 0   // how many more were read, at least: the list says so
 
     var controls: [ScreenControl] {
         lock.lock(); defer { lock.unlock() }
@@ -68,9 +69,11 @@ final class ElementMap {
     /// are never the front app (the pill does not activate). Returns [] without accessibility permission.
     @discardableResult
     func capture(budget: TimeInterval = 0.3) -> [ScreenControl] {
-        let found = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled)
+        var left = 0
+        let found = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled, left: &left)
         lock.lock()
         latest = found
+        self.left = left
         lock.unlock()
         return found
     }
@@ -140,8 +143,9 @@ final class ElementMap {
 
     /// The list as the brain reads it: `12 button «Transactions» 312,45` (position 0-1000 across the frame).
     func describe(frame: (CGPoint) -> (Double, Double)) -> String {
-        lock.lock(); sent = latest; let list = sent; lock.unlock()
+        lock.lock(); sent = latest; let list = sent, left = left; lock.unlock()
         return ElementMap.describe(list, frame: frame)
+            + (left > 0 && !list.isEmpty ? "\n(au moins \(left) autres contrôles ne sont pas dans cette liste : cible-les par leur label)" : "")
     }
 
     static func describe(_ list: [ScreenControl], frame: (CGPoint) -> (Double, Double)) -> String {
@@ -241,7 +245,8 @@ final class ElementMap {
     static var testWindow: (() -> [ScreenControl])?
 
     private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
-                             app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false) -> [ScreenControl] {
+                             app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false,
+                             left: UnsafeMutablePointer<Int>? = nil) -> [ScreenControl] {
         if let testWindow { return testWindow() }
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
@@ -313,6 +318,7 @@ final class ElementMap {
         let chosen = (found + extra).prefix(limit).sorted {
             abs($0.1.minY - $1.1.minY) > 6 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX
         }
+        left?.pointee = found.count + extra.count - chosen.count
         return chosen.enumerated().map { ScreenControl(id: $0.offset + 1, role: $0.element.0.role, label: $0.element.2,
                                                        frame: $0.element.1,
                                                        value: $0.element.0.value.replacingOccurrences(of: "\n", with: " ")) }

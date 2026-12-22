@@ -119,3 +119,73 @@ def test_live_mode_goes_the_way_of_the_skill():
                  "Never touch banking, tax or password apps and sites, and never type card numbers, IBANs or passwords."):
         assert kept in text
     assert "not talaria_do" in build_context(guided=True), "a whole errand at once shows nobody how it is done"
+
+
+# ── What was cut ─────────────────────────────────────────────────────────────
+
+def answers(messages):
+    return [m["content"] for m in messages if m.get("role") == "tool"]
+
+
+def test_a_long_result_is_whole_json_that_says_what_is_missing():
+    long = {"ok": True, "value": "é\"\n" * 2000, "changed": [f"Ligne {i} du tableau" for i in range(300)]}
+    (told,) = answers(run(mind(call("read"), "Voilà."), lambda _: {"results": [{"call_id": "c1", "result": long}]})[1])
+    result = json.loads(told)
+    assert len(told) <= 2000 and result["ok"] is True and "more characters not shown" in result["value"]
+    assert result["changed"][0] == "Ligne 0 du tableau" and "more not shown" in result["changed"][-1]
+
+
+def test_a_plan_with_a_long_result_keeps_each_step_and_why_the_last_one_failed():
+    plan = call("act", steps=[{"tool": "read", "args": {}}, {"tool": "click", "args": {"label": "Envoyer"}}], say="Voilà.")
+    why = "No control named Envoyer in this window."
+    talks = mind(plan, "Je ne trouve pas le bouton.")
+    (told,) = answers(run(talks, lambda _: {"results": [{"call_id": "c1.0", "result": {"ok": True, "value": "x" * 9000}},
+                                                         {"call_id": "c1.1", "result": {"ok": False, "error": why}}]})[1])
+    steps = json.loads(told)["steps"]
+    assert len(told) <= 3000 and [step["tool"] for step in steps] == ["read", "click"] and steps[1]["result"]["error"] == why
+    assert len(steps[0]["result"]["value"]) > 2500, "what fits is kept"
+
+
+def hermes(name, out):
+    tool = {"type": "function", "function": {"name": name, "description": "", "parameters": {"type": "object"}}}
+    return answers(run(mind(call(name, query="x"), "Voilà.", hermes_tools=[tool], run_tool=lambda n, a: out))[1])[0]
+
+
+def test_a_long_answer_of_a_hermes_tool_keeps_every_result():
+    found = json.dumps({"data": {"web": [{"title": f"Page {i}", "description": "d" * 3000, "url": f"https://exemple.fr/{i}"} for i in range(5)]}}, indent=2)
+    told = hermes("web_search", found)
+    assert [i for i in range(5) if f"https://exemple.fr/{i}" in told] == [0, 1, 2, 3, 4] and told.count("more characters not shown") == 5
+    assert hermes("web_extract", "a" * 7000).count("1000 more characters not shown") == 1
+    assert "not shown" not in hermes("web_extract", "a" * 6000)
+
+
+def test_the_controls_of_the_app_behind_say_what_is_missing():
+    behind = "[Calendrier est déjà ouvert derrière : " + " ".join(f"«Bouton {i}»" for i in range(600)) + "]"
+    told = next(text for text in blocks(run(mind("Voilà."), background=behind)[0][-1]) if "Calendrier" in text)
+    assert f"{len(behind) - 4000} more characters not shown" in told
+
+
+def test_a_list_of_controls_past_its_limit_says_how_many_are_missing():
+    many = {i: Control(i, "button", f"Bouton {i}") for i in range(1, MAX_CONTROLS + 8)}
+    lines = Screen(controls=many).listing().splitlines()
+    assert len(lines) == MAX_CONTROLS + 2 and "7" in lines[-1] and "label" in lines[-1]
+    assert len(Screen(controls=dict(list(many.items())[:MAX_CONTROLS])).listing().splitlines()) == MAX_CONTROLS + 1
+    # Hermes gives the first hundred, and how many there are.
+    seen = parse_capture(json.dumps({"elements": [{"index": 1, "role": "button", "label": "Écrire"}], "total_elements": 41}))
+    assert "40" in seen.listing().splitlines()[-1]
+    seen = parse_capture("capture mode=som 100x100 app=Notes\n41 interactable element(s):\n  #1 button 'Écrire' @ (1, 1, 9, 9)\n  ... +40 more")
+    assert list(seen.controls) == [1] and "40" in seen.listing().splitlines()[-1]
+
+
+def test_long_words_of_the_user_say_that_they_were_cut():
+    asked, words = [], "très " * 150
+
+    def complete(messages, tools, *_):
+        asked.append(messages[-1])
+        return NS(content="Voilà.", tool_calls=None)
+    lines = ({"type": "note", "text": f"[L'utilisateur a dit pendant la tâche : « {words}»]"}, {"type": "more", "id": "t1", "text": words + "oublie"},
+             {"type": "task", "id": "t1", "text": "Écris un mot"})
+    brain.serve(lambda key, default: default, stdin=io.StringIO("\n".join(map(json.dumps, lines))), stdout=io.StringIO(), complete=complete)
+    request, _, note = blocks(asked[0])
+    assert request.startswith("Écris un mot très") and request.endswith("[…]") and "oublie" not in request
+    assert "more characters not shown" in note

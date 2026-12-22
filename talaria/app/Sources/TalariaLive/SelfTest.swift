@@ -380,6 +380,14 @@ enum SelfTest {
         check("Un clic sur une carte ne tient pas la capsule ouverte", !DispatchQueue.main.sync { layout.clicked }, "")
         DispatchQueue.main.sync { pill.pressed(at: NSPoint(x: layout.glass.midX, y: 50)) }
         check("Un clic sur la capsule l'ouvre", DispatchQueue.main.sync { layout.clicked }, "")
+        // Dragged by the sphere, it follows the mouse and does not open; pressed without moving, it opens.
+        DispatchQueue.main.sync { layout.rest() }
+        Thread.sleep(forTimeInterval: 0.6)
+        let went = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: -120, height: 80)) }
+        check("La capsule suit la souris quand on la glisse", went == NSSize(width: -120, height: 80), "\(went)")
+        check("La glisser ne l'ouvre pas", !DispatchQueue.main.sync { layout.clicked }, "")
+        let stayed = DispatchQueue.main.sync { pill.testDrag(from: 0, by: NSSize(width: 1, height: 1)) }
+        check("Un clic qui tremble reste un clic", stayed == .zero && DispatchQueue.main.sync { layout.clicked }, "\(stayed)")
         // Once the request is sent, the keyboard goes back to the app in front.
         let had = DispatchQueue.main.sync { layout.typing = true; return pill.testTakeKeys() }
         DispatchQueue.main.sync { pill.testSubmit("Ouvre Notes") }
@@ -1055,6 +1063,7 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 0.3)
         check("Un bouton est pressé, une seule fois", pressed != .refused && hand.presses == 1, "\(hand.presses) appui(s)")
         check("Le curseur n'a pas bougé", CGEvent(source: nil)?.location == before, "", counts: false)
+        check("Un bouton d'une fenêtre derrière garde le vrai clic", !Inspector.inFront(plain), "")
         check("Un bouton grisé ne l'est pas", Inspector.pressable(grey) == nil, "")
         check("Un bouton de page web garde le vrai clic", Inspector.pressable(inPage) == nil, "")
         check("Un menu garde le vrai clic", Inspector.pressable(menu) == nil, "")
@@ -1068,6 +1077,13 @@ enum SelfTest {
             ("un clic attend que la souris s'arrête", true, 0.3, 60.0, true), ("un clic part au calme", true, 2.0, 2.0, false),
             ("une ouverture n'attend pas la souris", false, 0.3, 60.0, false), ("une ouverture attend la fin de la frappe", false, 0.3, 0.3, true)] {
             check(what, InputMonitor.holds(needsMouse: needs, input: input, typing: typing) == expected, "")
+        }
+        for (what, changed, counting, already, expected) in [
+            ("bouger la souris arrête un compte à rebours", false, true, false, true),
+            ("même juste après une première reprise", false, true, true, true),
+            ("bouger la souris n'arrête rien d'autre", false, false, false, false),
+            ("cliquer arrête le plan", true, false, false, true), ("une seule fois", true, false, true, false)] {
+            check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
         line("")
@@ -1586,6 +1602,12 @@ enum SelfTest {
             return false
         }
         guard act("open_app", ["name": "Calculatrice"]) else { return }
+        // Planned before the user took over, or said stop: not pressed.
+        for stopped in [false, true] {
+            let late = session.testPerformLate("click", ["label": "1"], stopped: stopped)
+            check(stopped ? "Un clic prévu avant un « stop » n'a pas lieu" : "Un clic prévu avant une reprise n'a pas lieu",
+                  (late["ok"] as? Bool) == false && (late["cancelled"] as? Bool) == true, Trace.describe(late))
+        }
         let front = Inspector.frontApp()?.bundleIdentifier ?? "?"
         check("Calculette devant", front == "com.apple.calculator", front)
         guard front == "com.apple.calculator" else { return }

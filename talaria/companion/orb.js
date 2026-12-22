@@ -5,9 +5,9 @@ const GLASS = `precision highp float;uniform float t,e,s;uniform vec3 deep,mid,s
 float h(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.5);return fract(p.x*p.y);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*f*(f*(f*6.-15.)+10.);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 float fb(vec2 p){return .72*n(p)+.28*n(p*1.9+7.);}
-vec3 wing(vec2 q){vec3 r;for(int i=0;i<3;i++){float k=float(i)*1.2;float a=.09*sin(t*.9+k)*(.45+e*1.7);float C=cos(a),S=sin(a);vec2 o=vec2(-.5,-.42);vec2 v=mat2(C,S,-S,C)*(q-o)+o;vec3 x=texture2D(tex,clamp(v*.5+.5,0.,1.)).rgb;if(i==0)r.r=x.r;else if(i==1)r.g=x.g;else r.b=x.b;}return r;}
+vec3 wing(vec2 q){vec3 r;for(int i=0;i<3;i++){float k=float(i)*1.2;float a=.16*sin(t*1.7+k*.67)*(.8+e*1.2);float C=cos(a),S=sin(a);vec2 o=vec2(-.5,-.42);vec2 v=mat2(C,S,-S,C)*(q-o)+o;vec3 x=texture2D(tex,clamp(v*.5+.5,0.,1.)).rgb;if(i==0)r.r=x.r;else if(i==1)r.g=x.g;else r.b=x.b;}return r;}
 void main(){vec2 p=(gl_FragCoord.xy/s*2.-1.)*1.5;float ang=atan(p.y,p.x);
-float R=1.+.012*sin(t*1.1)+e*(.05+.012*sin(ang*3.+t*2.4)+.008*sin(ang*5.-t*2.));vec2 u=p/R;float r=length(u);
+float R=.98+.04*sin(t*1.7)+e*(.11+.012*sin(ang*3.+t*2.4)+.008*sin(ang*5.-t*2.));vec2 u=p/R;float r=length(u);
 float px=3./s;float inside=1.-smoothstep(1.-px*1.2,1.+px*.4,r);float z=sqrt(max(0.,1.-r*r));vec2 q=u*(.72+.28*(1.-z));
 vec2 f=vec2(fb(q*.95+vec2(t*.16,2.)),fb(q*.95+vec2(5.,-t*.14)));float m=fb(q*.8+f*1.1+t*.05);
 vec3 c=mix(deep,mid,smoothstep(.02,.98,m*.75+.16+.34*u.y-.12*u.x));
@@ -17,7 +17,7 @@ vec3 w=wing(k);float lit=.93+.12*sin(t*.8-q.x*2.4+q.y*1.2);float a=clamp((w.r*1.
 vec3 body=mix(mix(sky,mid,.12),ice,smoothstep(-.75,.45,q.x*.75+q.y*.75+.15+e*.25));c=mix(c,body,a*(.90+.08*e));
 float fr=pow(1.-z,2.6);c+=mix(sky,vec3(1.),.25)*fr*(.30+.75*smoothstep(-.35,1.,u.y*.9-u.x*.35));c+=lil*fr*.35*smoothstep(0.,1.,-u.y);
 vec2 l=(u-vec2(-.40,.62))*mat2(.83,.56,-.56,.83);c+=.42*exp(-dot(l*vec2(2.6,7.),l*vec2(2.6,7.)));
-float g=exp(-max(r-1.,0.)*5.2)*(.36+e*.35)*(1.-smoothstep(1.18,1.48,r));
+float g=exp(-max(r-1.,0.)*5.2)*(.36+.12*sin(t*1.7)+e*.45)*(1.-smoothstep(1.18,1.48,r));
 gl_FragColor=vec4(mix(mid*1.2*g,c,inside),mix(g,1.,inside));}`
 const WING = ['M3.5 18.5C3.5 9.5 10.5 3.5 21.5 2.5 20.8 9.5 14 14.2 3.5 18.5Z', 'M6.8 19C11.5 17.2 16.5 14.8 20.3 10.8 20 15.8 14.5 19.4 6.8 19Z', 'M9.8 21C13.5 20.9 16.8 19.8 19 17.2 17.9 21.4 13.6 22.8 9.8 21Z']
 const SPEED = { acting: 2, connecting: 2, speaking: 1.7, listening: 1.05, confirm: 0.8 }

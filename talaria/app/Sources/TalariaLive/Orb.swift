@@ -52,9 +52,12 @@ struct Orb: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: still || activity.phase == .idle)) { time in
             Canvas { context, size in draw(&context, size, time.date.timeIntervalSinceReferenceDate) }
+                .padding(-Orb.margin)  // room for the waves, up to the capsule's edge
         }
         .accessibilityHidden(true)
     }
+
+    private static let margin = 6.0
 
     private func draw(_ context: inout GraphicsContext, _ size: CGSize, _ now: Double) {
         let mode = activity.mode
@@ -76,25 +79,34 @@ struct Orb: View {
         let ice = tone(own?[3] ?? RGB(0.90, 0.95, 1.00), RGB(1.00, 0.93, 0.87))
 
         let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-        let reach = size.width / 2
-        let radius = reach * (0.80 + 0.008 * sin(t * 1.1) + energy * 0.06)
+        let reach = size.width / 2 - Orb.margin
+        let radius = reach * (0.80 + 0.035 * sin(t * 1.7) + energy * 0.13)
         func disc(_ centre: CGPoint, _ r: Double) -> Path { Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: r * 2, height: r * 2)) }
         func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: middle.x + x * radius, y: middle.y + y * radius) }
         let ball = disc(middle, radius)
 
-        context.fill(disc(middle, reach), with: .radialGradient(Gradient(colors: [glass.color(0.7 + energy * 0.3), glass.color(0)]),
-                                                               center: middle, startRadius: radius * 0.92, endRadius: reach))
+        let glow = reach + Orb.margin * (0.5 + 0.5 * energy)
+        context.fill(disc(middle, glow), with: .radialGradient(Gradient(colors: [glass.color(0.6 + 0.2 * sin(t * 1.7) + energy * 0.2), glass.color(0)]),
+                                                              center: middle, startRadius: radius * 0.92, endRadius: glow))
+        // Waves leave the sphere with a voice, yours or its own.
+        if energy > 0.04 {
+            for index in 0..<2 {
+                let part = (now * 0.9 + Double(index) * 0.5).truncatingRemainder(dividingBy: 1)
+                context.stroke(disc(middle, radius + (reach + Orb.margin - 1 - radius) * part),
+                               with: .color(sky.color(min(1, energy * 1.6) * 0.8 * (1 - part))), lineWidth: 1.4)
+            }
+        }
         context.drawLayer { inside in
             inside.clip(to: ball)
             inside.fill(ball, with: .linearGradient(Gradient(colors: [glass.mix(sky, 0.25).color(), glass.mix(deep, 0.45).color(), deep.color()]),
                                                     startPoint: at(-0.35, -1), endPoint: at(0.3, 1)))
             // A slow light inside the glass.
-            let drift = at(0.45 * cos(t * 0.5), 0.35 + 0.2 * sin(t * 0.7))
+            let drift = at(0.55 * cos(t * 0.9), 0.25 + 0.4 * sin(t * 1.2))
             inside.fill(ball, with: .radialGradient(Gradient(colors: [glass.mix(sky, 0.35).color(0.55), glass.color(0)]), center: drift, startRadius: 0, endRadius: radius * 0.9))
 
             for (index, feather) in Wing.feathers.enumerated() {
                 // Each feather turns around the root of the wing.
-                let beat = -0.09 * sin(t * 0.9 + Double(index) * 1.2) * (0.45 + energy * 1.7)
+                let beat = -0.16 * sin(t * 1.7 + Double(index) * 0.8) * (0.8 + energy * 1.2)
                 let scale = radius / 15.6
                 let root = at(-0.5, 0.42)
                 let place = CGAffineTransform(translationX: root.x, y: root.y).rotated(by: beat)

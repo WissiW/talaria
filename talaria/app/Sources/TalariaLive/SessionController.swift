@@ -1238,7 +1238,7 @@ final class SessionController {
                 }
                 return
             }
-            if (result["cancelled"] as? Bool) == true || (result["blocked"] as? Bool) == true {
+            if ((result["cancelled"] as? Bool) == true && (result["took_over"] as? Bool) != true) || (result["blocked"] as? Bool) == true {
                 self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("Je ne peux pas faire ça ici.")) : L("D'accord, j'annule."))
                 return
             }
@@ -1256,22 +1256,25 @@ final class SessionController {
         return frame.contains(mouse) ? mouse : CGPoint(x: frame.midX, y: frame.midY)
     }
 
+    /// Whether what the user just did stops what is running.
+    static func yields(changed: Bool, counting: Bool, already: Bool) -> Bool {
+        counting || (changed && !already)  // a countdown before a send always gives way
+    }
+
     /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: what
     /// was still planned is dropped, and the brain replans from the screen once they let go.
     private func takeover(changed: Bool) {
         guard useGPT, phase == .live else { return }
         // A move alone leaves the screen as it was: the plan stands, each action waits for the user to stop
         // (waitForUser). Only a countdown before a send or a deletion is cancelled by it, as before.
-        if !changed {
-            lock.lock(); let counting = countingDown; lock.unlock()
-            guard counting else { return }
-        }
+        lock.lock(); let counting = countingDown; lock.unlock()
+        guard changed || counting else { return }
         talk.lock()
         let busy = activeTask != nil
         let already = Date().timeIntervalSince(takeoverAt) < 1
         if busy { takeoverAt = Date() }
         talk.unlock()
-        guard busy, !already else { return }
+        guard busy, Self.yields(changed: changed, counting: counting, already: already) else { return }
         Trace.log("REPRISE : tu as pris la souris ou le clavier, le plan en cours est abandonné")
         cancelAll(byTakeover: true)  // a countdown or a wait for a control stops too
     }
@@ -1541,7 +1544,8 @@ final class SessionController {
             self.talk.lock(); var tookOver = self.takeoverAt > self.requestedAt; self.talk.unlock()
             // Opening an app or a page needs neither the mouse nor the screen the user has changed: it goes on, and
             // what follows was planned for what it opens.
-            if tookOver, Self.opens(name), self.currentStops == self.turnStops {
+            if tookOver, Self.opens(name), self.currentStops == self.turnStops,
+               !self.turnResults.contains(where: { (($0["result"] as? [String: Any])?["ok"] as? Bool) == false }) {
                 self.requestedAt = Date()
                 self.turnGeneration = self.currentGeneration
                 tookOver = false
@@ -1569,6 +1573,7 @@ final class SessionController {
                 return
             }
             let result = self.run(name, args, generation: self.turnGeneration)
+            if (result["took_over"] as? Bool) == true { self.turnInterrupted = true }  // replanned once they let go
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
             if SessionController.acting.contains(name), (result["ok"] as? Bool) == true {
@@ -1792,6 +1797,12 @@ final class SessionController {
 
     /// Self-test: one real action, through the same path as the brain's.
     func testPerform(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
+    /// The same, planned before the user took over (or said stop).
+    func testPerformLate(_ name: String, _ args: [String: Any], stopped: Bool) -> [String: Any] {
+        let planned = currentGeneration
+        cancelAll(byTakeover: !stopped)
+        return run(name, args, generation: planned)
+    }
 
     /// Nothing but the desktop under this point, while some app is in front.
     private func onDesktop(_ point: CGPoint) -> Bool {
@@ -1858,7 +1869,15 @@ final class SessionController {
         // shows the pointer going there, on purpose.
         let plain = name == "click" && !data.guided && args["_mouse"] == nil && (args["button"] as? String ?? "left") != "right"
             && Int(number(args["clicks"]) ?? 1) == 1 && ((args["modifiers"] as? String) ?? "").isEmpty
-        if let busy = waitForUser(needsMouse: !plain && !Self.opens(name)) { return busy }
+        let stops = currentStops
+        /// Planned before a stop, or on a screen the user has changed since: not done. An opening only minds a stop.
+        func late() -> [String: Any]? {
+            if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+            if currentStops != stops { return ["ok": false, "cancelled": true, "error": "Cancelled before it ran (the user pressed Esc or spoke)."] }
+            guard !Self.opens(name), currentGeneration != started else { return nil }
+            return ["ok": false, "cancelled": true, "took_over": true, "error": "Not run: the user took over the mouse or keyboard."]
+        }
+        if let busy = waitForUser(needsMouse: !plain && !Self.opens(name)) ?? late() { return busy }
 
         // The target: a listed control by number (exact), a control by name (waited for), or x,y.
         var snapped: Snapper.Hit?
@@ -1909,10 +1928,10 @@ final class SessionController {
             if let snapped { point = snapped.point }
         }
 
-        let button = plain && (target != nil || snapped != nil) ? point.flatMap { Inspector.pressable(at: $0) } : nil
-        if plain, button == nil, monitor.holds(needsMouse: true) {  // the mouse is needed after all: once it is free, aim again
-            return perform(name, args.merging(["_mouse": true]) { $1 }, generation: started)
-        }
+        let button = plain && (target != nil || snapped != nil) ? point.flatMap { Inspector.pressable(at: $0) }.flatMap { Inspector.inFront($0) ? $0 : nil } : nil
+        /// The mouse is needed after all: once it is free, aim and check again.
+        func withMouse() -> [String: Any] { perform(name, args.merging(["_mouse": true]) { $1 }, generation: started) }
+        if plain, button == nil, monitor.holds(needsMouse: true) { return withMouse() }
 
         switch safety.check(tool: name, args: args, at: point) {
         case .block(let reason):
@@ -1924,13 +1943,15 @@ final class SessionController {
             talk.lock(); let approvals = brainInfo?["approvals"] as? String; talk.unlock()
             if approvals == "off" {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
+            } else if plain, monitor.holds(needsMouse: true) {
+                return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
             } else if !countdown(what, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             }
         case .allow:
             break
         }
-        if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+        if let gone = late() { return gone }
 
         switch name {
         case "click":
@@ -1944,6 +1965,7 @@ final class SessionController {
             // A box, a switch or a choice: its state is read before and after, so "done" rests on what changed.
             let before = right || count != 1 || !held.isEmpty ? nil : Inspector.toggle(at: point)
             let press = button.map { Inspector.press($0) } ?? .refused
+            if button != nil, press == .refused { return withMouse() }  // it may have gone: never a blind click where it was
             if press != .refused {
                 Trace.log("SANS SOURIS : « \(target?.label ?? snapped?.label ?? "?") »" + (press == .unsure ? " (sans réponse sûre)" : ""))
             } else if !actuator.click(at: point, right: right, count: count, flags: held,
@@ -1972,6 +1994,7 @@ final class SessionController {
                     Trace.log("INCHANGÉ : « \(target?.label ?? snapped?.label ?? "?") » (\(before.role)) n'a pas changé d'état")
                 }
             }
+            if press == .unsure, state["state"] == nil { state["unchanged"] = true }  // nothing seen that proves it
             if let target {
                 return ["ok": true, "clicked": target.label].merging(state) { $1 }
             }

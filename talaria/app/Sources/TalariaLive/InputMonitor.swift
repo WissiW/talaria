@@ -34,6 +34,7 @@ final class InputMonitor {
                 self?.handle(event)
                 return nil
             }
+            self?.lastTyped = Date()  // typing to Talaria itself: an app opening would take the rest of the words
             return event
         }) {
             monitors.append(local)

@@ -26,11 +26,11 @@ final class Pill: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear
         panel.level = .floating
         panel.hasShadow = false  // the glass casts its own
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false  // the capsule drags itself: macOS did not, over its views
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.title = "Talaria"
-        panel.onMouseDown = { [weak self] at in self?.pressed(at: at) }
+        panel.onMouse = { [weak self, weak panel] event in panel.map { self?.dragging(event, $0) ?? false } ?? false }
         let view = PillView(activity: activity, layout: layout,
                             submit: { [weak self] text in self?.submitted(text) },
                             stop: { [weak self] in self?.onStop?() },
@@ -111,6 +111,41 @@ final class Pill: NSObject, NSWindowDelegate {
     }
     private var settling = 0
 
+    /// The capsule follows the mouse from wherever it is held; a press that does not move is a click. True when the
+    /// event was the drag's own, not for the buttons below.
+    private var held: (mouse: NSPoint, origin: NSPoint)?
+    private func dragging(_ event: NSEvent, _ panel: KeyablePanel) -> Bool {
+        let at = event.locationInWindow
+        switch event.type {
+        case .leftMouseDown:
+            // Not from the text field, where a drag selects words.
+            let field = layout.typing && Pill.size.height - at.y > layout.glass.minY + 58
+            held = inGlass(at) && !field ? (mouse(), panel.frame.origin) : nil
+        case .leftMouseDragged:
+            guard let held else { return false }
+            let now = mouse(), by = NSSize(width: now.x - held.mouse.x, height: now.y - held.mouse.y)
+            if !layout.dragging {
+                guard hypot(by.width, by.height) >= 4 else { return true }
+                layout.dragging = true
+                panel.letGo(event)  // a button it was held by must not take this for a click
+            }
+            panel.setFrameOrigin(NSPoint(x: held.origin.x + by.width, y: held.origin.y + by.height))
+            return true
+        case .leftMouseUp:
+            defer { held = nil }
+            guard layout.dragging else {
+                if held != nil { pressed(at: at) }
+                return false
+            }
+            layout.dragging = false
+            keepOnScreen()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.checkMouse() }  // it may have left meanwhile
+            return true
+        default: break
+        }
+        return false
+    }
+
     /// A click on the capsule opens it at once; on a card above it, no.
     func pressed(at point: NSPoint) {
         if inGlass(point) { layout.clicked = true }
@@ -139,6 +174,20 @@ final class Pill: NSObject, NSWindowDelegate {
     func testLayout() -> PillLayout { layout }
     func testSubmit(_ text: String) { submitted(text) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
+    /// The mouse pressed on the sphere, moved, released: through the panel, as the real one.
+    func testDrag(from start: CGFloat, by move: NSSize) -> NSSize {
+        guard let panel else { return .zero }
+        let origin = panel.frame.origin, before = mouse
+        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - layout.glass.midY)
+        let first = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
+        for (type, part) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1)] {
+            mouse = { NSPoint(x: first.x + move.width * part, y: first.y + move.height * part) }
+            if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { panel.sendEvent(event) }
+        }
+        mouse = before
+        return NSSize(width: panel.frame.minX - origin.x, height: panel.frame.minY - origin.y)
+    }
     func testHasKeys() -> Bool { panel?.isKeyWindow ?? false }
     /// Where the mouse is on the screen; the self-test puts its own.
     var mouse: () -> NSPoint = { NSEvent.mouseLocation }
@@ -253,11 +302,18 @@ final class Pill: NSObject, NSWindowDelegate {
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    /// A click on the capsule, seen before anything handles it: a gesture on the sphere would stop it being dragged.
-    var onMouseDown: ((NSPoint) -> Void)?
+    /// The mouse on the capsule, seen before anything handles it. True: nothing else has to.
+    var onMouse: ((NSEvent) -> Bool)?
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown { onMouseDown?(event.locationInWindow) }
+        if [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type), onMouse?(event) == true { return }
         super.sendEvent(event)
+    }
+    /// The views are told the button was released far from them: whatever was pressed is not clicked.
+    func letGo(_ event: NSEvent) {
+        if let away = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -9_000, y: -9_000), modifierFlags: [], timestamp: event.timestamp,
+                                         windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 0) {
+            super.sendEvent(away)
+        }
     }
 }
 
@@ -281,12 +337,16 @@ final class PillLayout: ObservableObject {
     /// Told when the field closes: sent, Esc, or its button.
     var typed: (() -> Void)?
 
+    /// Being dragged: it keeps the shape it was taken in.
+    var dragging = false
+
     /// Where the capsule's glass is in the panel, from its top left corner.
     var glass = CGRect.zero
 
     func rest() {
         if hover { hover = false }
         if clicked { clicked = false }
+        dragging = false
         if typing { typing = false }
     }
 }
@@ -395,6 +455,7 @@ struct PillView: View {
     private func hovered(_ inside: Bool) {
         hoverWork?.cancel()
         let work = DispatchWorkItem { [layout] in
+            guard !layout.dragging else { return }
             layout.hover = inside
             if !inside { layout.clicked = false }
         }

@@ -9,6 +9,9 @@ What changes for the person using Talaria, version by version. Dates are when th
   pointer.
 - Mac: opening an app or a page no longer waits for you to let go of the mouse, nor starts the whole plan again. It
   waits only while you are typing, so your words do not land in the new window.
+- Mac: the capsule is dragged from anywhere on it, and opens when you click it, not while you move it.
+- The sphere is alive: it breathes, its feathers beat, and it swells with your voice and its own, with waves around it
+  on the Mac. It stays still when the system asks for less motion.
 
 ## 0.16.0 — 2026-12-21
 

@@ -116,6 +116,17 @@ enum Inspector {
 
     static func pressable(at point: CGPoint) -> AXUIElement? { element(at: point).flatMap { pressable($0) } }
 
+    /// The control is in the window the user works in: a real click elsewhere would bring its window forward, a press may not.
+    static func inFront(_ control: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(control, &pid) == .success, pid == frontApp()?.processIdentifier else { return false }
+        var window: CFTypeRef?, focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(control, kAXWindowAttribute as CFString, &window) == .success, let window,
+              AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused else { return false }
+        return CFEqual(window, focused)
+    }
+
     enum Press { case done, refused, unsure }
 
     /// Pressed by its app, the pointer left where it is. Only `refused` is sure to have done nothing: some apps answer

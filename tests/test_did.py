@@ -3,13 +3,16 @@ not checked. The cases are in did_cases.json, which the Mac reads too."""
 import datetime
 import json
 import random
+import time
 from pathlib import Path
 
 import pytest
 
 from talaria.did import KEEP, ROWS, Did
 
-CASES = json.loads((Path(__file__).parent / "did_cases.json").read_text(encoding="utf-8"))["cases"]
+TABLE = json.loads((Path(__file__).parent / "did_cases.json").read_text(encoding="utf-8"))["cases"]
+CASES = [*TABLE, *(json.loads(json.dumps(case, ensure_ascii=False).replace(old, new))
+                   for case in TABLE for old, others in case.get("also", {}).items() for new in others)]
 LANGS = ("fr", "en", "es", "de")
 
 
@@ -156,8 +159,13 @@ def test_a_send_is_not_checked_until_something_was_read():
     assert not sent(chat("J'arrive"), None)
     assert not sent(chat("J'arrive"), {"app": "Finder", "window": "Photos", "controls": []})
     assert sent(chat("J'arrive"), None, then=[chat("", "J'arrive")])
-    assert sent(chat("J'arrive"), chat("", window="Boîte de réception")), "the window of the mail closed"
-    assert not sent(chat("J'arrive"), None, then=[chat("", window="Boîte de réception")]), "that window may have been there all along"
+    assert sent(chat("J'arrive"), chat("", window="Nouveau titre")), "its very field, empty"
+    inbox = {"app": "Messages", "window": "Reçus", "controls": [{"kind": "champ", "id": "r", "name": "Rechercher", "value": ""}]}
+    assert not sent(chat("J'arrive"), inbox), "nobody read that the window of the message is no longer there"
+    assert sent(chat("J'arrive"), {**inbox, "closed": True})
+    assert not sent(chat("J'arrive"), None, then=[{**inbox, "closed": True}]), "another window was closed since"
+    assert not sent(chat("J'arrive"), None, then=[{**inbox, "window": "Léa", "closed": True}]), "and this one says nothing of the sending"
+    assert not sent(chat("J'arrive"), None, then=[chat("", window="Reçus")]), "that window may have been there all along"
     assert sent(chat("J'arrive"), chat("", "J'arrive"), then=[chat("", "Non distribué", window="Paul")]), "another conversation"
 
 
@@ -206,7 +214,7 @@ def test_an_undo_outlives_the_change_it_may_have_undone():
     one(did, "box", 1)
     clock.now = hour("10:50")
     did.note({"do": "press_keys", "keys": "cmd+z"}, on, on)
-    assert did.answer("en")["lines"] == [["Not checked", "“n1”: off → on, then undone or closed · Notes, W"]]
+    assert did.answer("en")["lines"] == [["Not checked", "“n1”: off → on, then undone or closed · Notes, W", "Pressed, with nothing more to read: “cmd+z”"]]
     clock.now = hour("11:05")   # the change is more than an hour old
     assert did.answer("en")["lines"] == [["Not checked", "Pressed, with nothing more to read: “cmd+z”"]]
 
@@ -231,6 +239,11 @@ def test_what_is_read_again_three_windows_and_the_sound():
     did.note({"do": "click", "on": 0, "not": "protected"}, box("coffre", "off"))
     did.note({"do": "click", "on": 0}, box("rien", "off"), box("rien", "off"))
     assert did.again() == [("Notes", "d"), ("Notes", "c"), ("Notes", "b"), ("", "")]
+    did = Did(Clock(hour("10:42")))
+    did.note({"do": "click", "on": 1, "send": {"to": "", "text": "J'arrive"}}, chat("J'arrive"), None)
+    for window in "abcd":
+        did.note({"do": "click", "on": 0}, box(window, "off"), box(window, "on"))
+    assert did.again() == [("Messages", "Léa"), ("Notes", "d"), ("Notes", "c")], "a sending nothing proves yet comes before what was read"
     assert Did(Clock()).again() == []
 
 
@@ -242,6 +255,22 @@ def test_a_line_is_only_free_of_its_hour_when_it_was_read_for_this_very_question
     did.look(seen)
     assert "lu à" not in did.answer("fr")["lines"][0][1]
     assert "(lu à 10 h 42)" in did.answer("fr")["lines"][0][1]
+
+
+def test_a_long_table_without_ids_does_not_slow_the_gestures():
+    def stock(written):
+        rows = [({"kind": "texte", "name": f"Article {n}", "at": [20, 100 + 26 * n, 200, 20]},
+                 {"kind": "champ", "name": "Quantité", "at": [300, 100 + 26 * n, 60, 20], "value": written.get(n, "1")}) for n in range(100)]
+        return {"app": "stock", "window": "Inventaire", "controls": [c for row in rows for c in row]}
+    did, readings = Did(Clock(hour("10:42"))), [stock({k: str(k + 2) for k in range(n)}) for n in range(101)]
+    start = time.perf_counter()
+    for n in range(100):
+        did.note({"do": "type_text", "on": 2 * n + 1, "text": str(n + 2)}, readings[n], readings[n + 1])
+    did.again()
+    did.look(readings[100])
+    lines = did.answer("fr")["lines"]
+    assert time.perf_counter() - start < 5   # half a minute when the whole window was gone through for each row; well under a second now
+    assert lines[0][1] == "« Quantité » (« Article 0 ») : « 1 » → « 2 » · stock, Inventaire" and len(lines[0]) == 101
 
 
 # ── Five thousand invented sessions ──────────────────────────────────────────
@@ -256,12 +285,12 @@ class World:
         for app, title in (("Préau", "Élèves"), ("Atelier", "Stock")):
             rows = []
             for n in range(5):
-                beside = rng.choice(["", "", f"L{n}", f"L{n}", f"L{n}"])
+                beside, label = rng.choice(["", "", f"L{n}", f"L{n}", f"L{n}"]), rng.choice(["", "", f"R{n}"])   # far on the left; just on the right of the box
                 for kind, names in (("case", ["Actif", "Actif", ""]), ("champ", ["Quantité", "Quantité", ""])):
                     value = rng.choice(["on", "off"]) if kind == "case" else rng.choice(["", f"{app[0]}{n}"])
-                    rows.append({"key": (app, n, kind), "row": n, "beside": beside, "kind": kind, "name": rng.choice(names), "value": value})
-            files = [{"key": (app, n, "file"), "row": n, "beside": "", "kind": "file", "name": "", "value": f"{app[0]}_{n}.jpg"} for n in range(3)]
-            self.windows[app] = {"title": title, "rows": rows + files, "top": 0, "open": True, "field": "", "name": rng.choice(["Message", ""]), "thread": [], "undo": []}
+                    rows.append({"key": (app, n, kind), "row": n, "beside": beside, "label": label, "kind": kind, "name": rng.choice(names), "value": value})
+            files = [{"key": (app, n, "file"), "row": n, "beside": "", "label": "", "kind": "file", "name": "", "value": f"{app[0]}_{n}.jpg"} for n in range(3)]
+            self.windows[app] = {"title": title, "rows": rows + files, "top": 0, "open": True, "field": "", "name": rng.choice(["Message", ""]), "thread": [], "undo": [], "secret": rng.choice(["Mot de passe", ""])}
         self.first = {c["key"]: c["value"] for w in self.windows.values() for c in w["rows"]}
         self.had = {key: {value} for key, value in self.first.items()}
         self.wrote = {key: set() for key in self.first}   # what a field showed, taken or not
@@ -300,11 +329,13 @@ class World:
                 else:
                     add(c["key"], "ligne", text, [20, 400 + 30 * c["row"], 200, 20])
                 continue
-            if c["beside"] and c["row"] not in told:
-                told.add(c["row"])
-                add(("texte", c["row"]), "texte", c["beside"], [20, y, 60, 20])
-            add(c["key"], c["kind"], c["name"], [200 if c["kind"] == "case" else 300, y, 60, 20], c["value"])
+            for key, x in (("beside", 20), ("label", 266)):
+                if c[key] and c[key] not in told:
+                    told.add(c[key])
+                    add((key, c["row"]), "texte", c[key], [x, y, 60, 20])
+            add(c["key"], c["kind"], c["name"], [200 if c["kind"] == "case" else 400, y, 60, 20], c["value"])
         add("field", "champ", window["name"], [20, 600, 300, 20], window["field"])
+        add("secret", "champ", window["secret"], [20, 640, 300, 20])
         for n, name in enumerate(("Envoyer", "Suivant")):
             add(name, "bouton", name, [400, 600 + 40 * n, 60, 20])
         for n, text in enumerate(window["thread"][-4:]):
@@ -378,26 +409,37 @@ def session(rng, how, gestures=20):
                         world.late.append(lambda c=control, o=old: world.set(c, o))
                 did.note({"do": "press_keys", "keys": "return"}, typed, world.read(app)[0])
         elif what < .74:   # a message
-            text = f"m{i}"
+            if window["field"]:
+                continue
+            text, typed = f"l’m{i}", f"l'm{i}"   # the system turns the quotes round
             window["field"] = text
             full, place = world.read(app)
             if rng.random() < .5:
-                did.note({"do": "type_text", "on": place["field"], "text": text}, before, full)
-            fate = "stays" if luck < .2 else "fails" if luck < .4 else "fails later" if luck < .55 else "gone"
-            if fate != "stays":
+                did.note({"do": "type_text", "on": place["field"], "text": typed}, before, full)
+            fate = "stays" if luck < .2 else "fails" if luck < .4 else "fails later" if luck < .55 else "asks" if luck < .7 else "gone"
+            send, after = {"do": "click", "on": place["Envoyer"], "ask": "count", "send": {"to": "", "text": typed}}, None
+            if fate == "asks":   # a question comes, and the message stays where it is
+                after = {"app": app, "window": "", "controls": [{"kind": "texte", "name": "Envoyer sans objet ?"}, {"kind": "bouton", "name": "Oui"}]}
+            elif fate != "stays":
                 window["field"] = ""
                 window["thread"] += [text] + ["Non distribué"] * (fate == "fails")
                 if fate == "fails later":
                     world.late.append(lambda w=window: w["thread"].append("Non distribué"))
-            did.note({"do": "click", "on": place["Envoyer"], "ask": "count", "send": {"to": "", "text": text}}, full, world.read(app)[0])
+            did.note(send, full, after or world.read(app)[0])
             sends[text] = (app, fate)
-            window["field"] = ""
+            window["field"] = text if fate == "asks" else ""
         elif what < .84:   # undo, by Talaria
             if window["undo"]:
                 control, old = window["undo"].pop()
                 undo = lambda c=control, o=old: world.set(c, o)  # noqa: E731
                 world.late.append(undo) if luck < .3 else undo()
             note({"do": "press_keys", "keys": "cmd+z"})
+        elif what < .87:   # a password; at times the reading still gives the keyboard to the field before
+            if luck < .5:
+                before["controls"][place["field"]]["keyboard"] = True
+                note({"do": "type_text", "text": f"s3cret{i}"})
+            else:
+                note({"do": "type_text", "on": place["secret"], "text": f"s3cret{i}"})
         elif what < .92:
             window["top"] = rng.choice([0, 1, 2])
             note({"do": "scroll"})
@@ -434,8 +476,8 @@ def paired(left, right, fits):
 
 def labels(control):
     """What a line may call it."""
-    name, beside = control["name"], control["beside"]
-    return ["« ? »", *([f"« {name} »"] if name else []), *([f"« {beside} »"] if beside else []), *([f"« {name} » (« {beside} »)"] if name and beside else [])]
+    names = [control["name"]] if control["name"] else [t for t in (control["label"], control["beside"] if control["kind"] != "case" else "") if t]
+    return ["« ? »", *(f"« {name} »" for name in names), *(f"« {name} » (« {t} »)" for name in names for t in (control["beside"], control["label"]) if t and t != name)]
 
 
 def says(control, old, new):
@@ -466,7 +508,9 @@ def judged(world, how, control, line):
                     if line.endswith("mais maintenant c'est vide"):
                         return "doubt" if read or not now else None
                     return "doubt" if read or not known or known == {"on": "activé", "off": "désactivé"}.get(now, now) else None
-    for label in [*labels(control), *(f"« {text} »" for text in had | world.wrote[control["key"]] if control["kind"] != "case")]:
+    # On Windows and Linux a field with no name is called by its text.
+    own = [label for text in had | world.wrote[control["key"]] if control["kind"] != "case" for label in labels({**control, "name": text})]
+    for label in [*labels(control), *own]:
         if line.startswith(f"{label} : changé, puis remis comme avant, "):
             return "doubt"
         if line == f"{label} : écrit, mais je n'ai pas pu le relire":
@@ -491,7 +535,8 @@ def test_invented_sessions_no_false_line_and_no_change_left_out(how, sessions):
         true = lambda line, control: judged(world, how, control, line) in ("true", "past")  # noqa: E731
         false = paired(changed, controls, true) if how == "mac" else [line for line in changed if not any(true(line, c) for c in controls)]
         assert not false, f"false: {false}\n{why}"
-        own = [line for line in doubts if not line.startswith(("Appuyé", "« m"))]
+        assert "s3cret" not in json.dumps(said), why
+        own = [line for line in doubts if not line.startswith(("Appuyé", "« l’m", "« Message »", "« Mot de passe »", "« ? » · ", "« ? », "))]
         false = [line for line in own if not any(judged(world, how, c, line) for c in controls)]
         assert not false, f"of nothing: {false}\n{why}"
 
@@ -507,9 +552,12 @@ def test_invented_sessions_no_false_line_and_no_change_left_out(how, sessions):
                                        len(doubts) - bool(presses) + len(presses)) if n], f"counts\n{why}"
 
         for text, (app, fate) in sends.items():
-            gone, doubt = (sum(f"« {text} »" in line for line in groups.get(head, [])) for head in ("J'ai appuyé sur Envoyer", "Pas vérifié"))
-            assert gone + doubt == 1, f"{text}\n{why}"
-            if fate in ("stays", "fails") or fate == "fails later" and world.windows[app]["open"] and text in world.windows[app]["thread"][-4:]:
+            gone, doubt = (sum(line.startswith((f"« {text} » · ", f"« {text} », ")) for line in groups.get(head, [])) for head in ("J'ai appuyé sur Envoyer", "Pas vérifié"))
+            unread = sum(line.startswith(("« ? » · ", "« ? », ")) for line in doubts)
+            assert gone + doubt == 1 or gone + doubt == 0 < unread and how == "pc", f"{text}\n{why}"
+            if how == "pc" and not doubt and not gone:   # its words were read nowhere
+                continue
+            if fate in ("stays", "fails", "asks") or fate == "fails later" and world.windows[app]["open"] and text in world.windows[app]["thread"][-4:]:
                 assert doubt, f"{text} {fate}\n{why}"
         lines = len(groups.get("Pas fait", []))
         assert lines == len(refused) if how == "mac" else lines >= len(refused), f"not done: {refused}\n{why}"

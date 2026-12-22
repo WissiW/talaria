@@ -563,6 +563,17 @@ enum SelfTest {
         let byField = DispatchQueue.main.sync { pill.testDrag(from: 60, up: 26, by: NSSize(width: 0, height: 40)) }
         check("Un plan affiché, la sphère se glisse encore et le champ non", byRow.height == 40 && byField == .zero, "\(byRow) / \(byField)")
         DispatchQueue.main.sync { layout.typing = false; Activity.shared.worked("g", answering: false); Activity.shared.dropPlan() }
+        // Left high on a larger screen: it opens whole on this one. The place is given to this run only.
+        let defaults = UserDefaults.standard, given = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        let (area, frame) = DispatchQueue.main.sync { () -> (NSRect, NSRect) in
+            let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+            defaults.setVolatileDomain(given.merging(["capsulePosition": NSStringFromPoint(NSPoint(x: area.midX, y: area.maxY - 124))]) { $1 },
+                                       forName: UserDefaults.argumentDomain)
+            return (area, Pill().testPlace())
+        }
+        defaults.setVolatileDomain(given, forName: UserDefaults.argumentDomain)
+        check("Une place gardée d'un écran plus grand reste sur celui-ci", frame.maxY <= area.maxY && frame.minY >= area.minY && frame.midX == area.midX,
+              "haut du panneau à \(frame.maxY), écran jusqu'à \(area.maxY)")
     }
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so

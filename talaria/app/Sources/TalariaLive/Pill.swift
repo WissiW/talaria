@@ -59,6 +59,11 @@ final class Pill: NSObject, NSWindowDelegate {
             let point = NSPointFromString(saved)
             if Pill.keeps(point, on: NSScreen.screens.map(\.visibleFrame)) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
+                // Left higher on a larger screen: whole on this one for now, its place there is kept.
+                if let area = area(panel) {
+                    let settled = Pill.settled(point, in: area)
+                    panel.setFrameOrigin(NSPoint(x: settled.x - size.width / 2, y: settled.y))
+                }
                 side(panel)
                 return
             }
@@ -218,6 +223,14 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: away from the screen, to be photographed without being in the way.
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
+
+    /// Self-test: where a new session puts the panel, without showing it.
+    func testPlace() -> NSRect {
+        let panel = self.panel ?? build()
+        self.panel = panel
+        place(panel)
+        return panel.frame
+    }
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> Data? {

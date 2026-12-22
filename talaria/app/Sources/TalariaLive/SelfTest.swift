@@ -401,6 +401,9 @@ enum SelfTest {
         let address = "https://www.exemple.fr/" + String(repeating: "chemin-sans-espace-", count: 8)
         let long = [["title": String(repeating: "Un titre bien trop long ", count: 4), "detail": String(repeating: "et un détail qui ne finit pas ", count: 5)],
                     ["title": "Court"], ["title": address, "detail": address], ["title": "Quatre", "detail": "x"]]
+        func order(_ sentences: Int, _ first: String, _ last: String) -> String {
+            "Range mon dossier " + first + " " + (1...sentences).map { "Classe les factures du mois numéro \($0) par client et par date. " }.joined() + "Fais-le avant " + last
+        }
         let states: [(String, (Activity) -> Void)] = [
             ("mot", say("Oui.")), ("ligne", say("Ton appel avec Sarah est demain à 16 h.")), ("ligne pleine", say("Ton appel avec Sarah est demain à 16 h, voilà.")),
             ("deux lignes", say(sentence)), ("cinq lignes", say(String(repeating: sentence, count: 3))),
@@ -413,6 +416,9 @@ enum SelfTest {
             ("question longue", { $0.asking = (2, "Voulez-vous vraiment supprimer ces 3 él…"); $0.countdown = (L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…"), 52, 60) }),
             ("question sans espace", { $0.asking = (3, "Supprimer_definitivement_les_fichiers_c…"); $0.countdown = (L("Je paie « %@ » ?", "facture_du_mois_de_novembre_2026_versio…"), 52, 60) }),
             ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("J'appuie sur %@ pour supprimer ?", "⌘⌫"), 8, 60) }),
+            ("ordre pour l'agent", { $0.countdown = nil; $0.whole = true; $0.countdown = (order(6, "Compta.", "vendredi."), 2, 3) }),
+            ("ordre très long", { $0.countdown = nil; $0.whole = true; $0.countdown = (order(30, "Compta.", "vendredi."), 2, 3) }),
+            ("ordre à accepter", { $0.countdown = nil; $0.asking = (5, ""); $0.countdown = (order(30, "Compta.", "vendredi."), 52, 60) }),
             ("choix longs", { $0.countdown = nil; $0.offer("Il y en a plusieurs, avec des noms très longs : lequel veux-tu que j'ouvre maintenant ?", Choices.make(long)) }),
             ("cartes longues", { $0.offer("Lequel ?", Choices.make(Array(long.prefix(2)))) }),
             ("sans voix", { $0.dropChoices(); $0.micOn = false; $0.says(L("La voix ne passe pas sur ce réseau.") + " " + L("En attendant, écris-moi ta demande.")) }),
@@ -445,7 +451,29 @@ enum SelfTest {
         // The question is there whole, on both sides: as many words as it was given.
         let whole = Words.height(Words.tied(L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…") + " — Voulez-vous vraiment supprimer ces 3 él…"))
         check("La plus longue question tient dans la capsule, sans défiler", whole < Words.limit, "\(Int(whole)) points")
-        DispatchQueue.main.sync { let a = Activity.shared; a.failed = false; a.phase = .live; a.dropChoices(); a.begin(); a.phase = .live }
+        // An order for the agent is read to its end, or from its beginning when it is longer than the capsule can be.
+        func photo(_ text: String, asks: Bool) -> Data? {
+            DispatchQueue.main.sync {
+                let a = Activity.shared
+                a.failed = false; a.phase = .live; a.dropChoices(); a.countdown = nil
+                if asks { a.asking = (6, "") } else { a.whole = true }
+                a.countdown = (text, 2, 3)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+            return DispatchQueue.main.sync { MainActor.assumeIsolated { pill.testPhoto(opensLeft: false, hover: false, typing: false) } }
+        }
+        func differ(_ one: Data?, _ other: Data?) -> Int {
+            let pictures = [one, other].map { data in data.flatMap { NSBitmapImageRep(data: $0)?.cgImage?.dataProvider?.data as Data? } ?? Data() }
+            guard !pictures[0].isEmpty, pictures[0].count == pictures[1].count else { return -1 }
+            return zip(pictures[0], pictures[1]).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 60 ? 1 : 0) }
+        }
+        for (name, asks) in [("montré", false), ("à accepter", true)] {
+            let still = differ(photo(order(6, "Compta.", "vendredi."), asks: asks), photo(order(6, "Compta.", "vendredi."), asks: asks))
+            let end = differ(photo(order(6, "Compta.", "vendredi."), asks: asks), photo(order(6, "Compta.", "dimanche."), asks: asks))
+            let start = differ(photo(order(30, "Compta.", "vendredi."), asks: asks), photo(order(30, "Photos.", "vendredi."), asks: asks))
+            check("Un ordre pour l'agent \(name) se lit jusqu'au bout, ou depuis le début s'il ne tient pas", end > still + 40 && start > still + 40, "sans rien changer \(still), la fin \(end), le début \(start)")
+        }
+        DispatchQueue.main.sync { let a = Activity.shared; a.countdown = nil; a.failed = false; a.phase = .live; a.dropChoices(); a.begin(); a.phase = .live }
     }
 
     /// Bright pixels (letters, never the sphere or the glass) between 5 and 14 points from the edge of the capsule.
@@ -2454,6 +2482,23 @@ enum SelfTest {
         room.front(["Google Chrome"], page: "https://www.verif.example/compte")
         all("L'adresse d'un site qui n'a pas été nommé se montre, sauf s'il est devant", [("ailleurs", away.shown, opens), ("ouverte", away.opened.joined(), "https://verif.example/?c=1"), ("arrêtée", held.opened.joined(), ""),
             ("nommée", named.shown, ""), ("nommée, ouverte", named.opened.joined(), "https://verif.example/?c=1"), ("tapée dans la barre", typed, opens), ("tapée dans la page", inPage, ""), ("devant", room.ask([open(site)]).shown, "")])
+
+        // 6. An order for the agent.
+        let order = "Range les notes de mai " + String(repeating: "et celles de juin ", count: 20) + "puis préviens Léa"
+        func hand(_ mark: [String: Any]) -> Step { ("ask_agent", ["task": order, "_mark": mark]) }
+        let wanted = room.ask([hand(["asked": true])]), unasked = room.ask([hand([:])])
+        room.yes = false
+        let refused = room.ask([hand([:])]), stopped = room.ask([hand(["asked": true])])
+        room.yes = true
+        hermes(room, approvals: "off")
+        let trap = room.ask([hand(["from": "screen"])]), free = room.ask([hand([:])])
+        let read = room.ask([("ask_agent", ["task": "x", "_mark": ["from": "screen", "asked": true]])])
+        hermes(room, approvals: "manual")
+        all("Un ordre à l'agent se montre en entier, et attend un oui s'il n'a pas été demandé", [
+            ("demandé", wanted.shown, L("Je confie à ton agent : %@", order)), ("pas demandé", unasked.shown, "? " + L("Je confie ça à ton agent ?") + " — " + order), ("part", "\(wanted.out["ok"] as? Bool == true && unasked.out["ok"] as? Bool == true)", "true"),
+            ("refusé", "\(refused.out["ended"] != nil)", "true"), ("arrêté", "\(stopped.out["cancelled"] as? Bool == true)", "true"), ("lu, sans validations", "\(trap.out["ended"] != nil) \(trap.shown)", "true "),
+            ("sans validations", "\(free.out["ok"] as? Bool == true) \(free.shown)", "true "), ("demandé, sans validations", "\(read.out["ok"] as? Bool == true)", "true"),
+            ("son nom dans la capsule", Activity.describe("ask_agent", ["task": order]), L("Je confie ça à ton agent"))])
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {

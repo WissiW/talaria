@@ -36,9 +36,11 @@ final class Activity: ObservableObject {
     @Published var problem = ""
     /// The voice dropped and is coming back: said as long as it lasts, whatever ends meanwhile.
     @Published var dropped = false
-    @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil, asking != nil { asking = nil } } }
+    @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil { if asking != nil { asking = nil }; if whole { whole = false } } } }
     /// The countdown waits for a yes, and silence is a no: its number, and the control's own name beside the question.
     @Published var asking: (number: Int, control: String)?
+    /// This one is read to its end, an order for the agent, without a question.
+    @Published var whole = false
     /// The Hermes agent works in the background on what it was handed.
     @Published var agent = false
     @Published private(set) var items: [Item] = []
@@ -489,6 +491,7 @@ final class Activity: ObservableObject {
         case "drag": return on("Je fais glisser « %@ »", "Je fais glisser")
         case "point", "draw": return on("Je te montre « %@ »", "Je te montre à l'écran")
         case "show_text": return L("J'affiche un message")
+        case "ask_agent": return L("Je confie ça à ton agent")
         default: return name.replacingOccurrences(of: "_", with: " ")
         }
     }

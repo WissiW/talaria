@@ -366,4 +366,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Handing to your agent: %@", "Le encargo a tu agente: %@", "Ich gebe deinem Agenten: %@"),
     "Je confie ça à ton agent ?":
         ("Shall I hand this to your agent?", "¿Se lo encargo a tu agente?", "Soll ich das deinem Agenten geben?"),
+    "Je confie ça à ton agent":
+        ("Handing this to your agent", "Se lo encargo a tu agente", "Ich gebe das deinem Agenten"),
 ]

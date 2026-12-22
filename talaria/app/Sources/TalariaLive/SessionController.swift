@@ -2431,6 +2431,21 @@ final class SessionController {
             break
         }
 
+        // Shown here, or agreed to; the brain starts it.
+        if name == "ask_agent", useGPT {
+            switch Judge.order((args["task"] as? String) ?? "", Mark(args), free: approvals == "off") {
+            case .confirm(let what):
+                guard countdown(what, generation: started, hands: false, whole: true) else {
+                    return ["ok": false, "cancelled": true, "error": "The user cancelled this (Esc). Do not retry it unless they ask."]
+                }
+            case .ask(let text, let control):
+                if let no = consent(text, control: control, needsMouse: false, same: { _ in true }) { return no }
+            case .end(let text):
+                return ["ok": false, "ended": text, "error": "Not done. Do not retry it."]
+            default: break
+            }
+            return ["ok": true]
+        }
         // Everything below acts on the Mac.
         if dryRun, name != "read" {  // self-test: what would run, nothing done
             let shown = args["label"] as? String ?? "", intent = Consent.declared(args["intent"] as? String ?? ""), under = [(kind: "bouton", name: shown)]
@@ -3006,8 +3021,8 @@ final class SessionController {
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words) }
 
     /// A pause before sending. Esc or a refusal cancels; returns true when the action may run. `hands`: so does the user taking the
-    /// mouse or the keyboard.
-    private func countdown(_ what: String, generation started: Int, hands: Bool = true) -> Bool {
+    /// mouse or the keyboard. `whole`: it is shown to its end, however long.
+    private func countdown(_ what: String, generation started: Int, hands: Bool = true, whole: Bool = false) -> Bool {
         if let testShown { return testShown(false, what) }
         talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); (countingDown, countsHands) = (true, hands); lock.unlock()
@@ -3015,7 +3030,7 @@ final class SessionController {
         let stops = currentStops
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
         for remaining in stride(from: seconds, to: 0, by: -1) {
-            pill.countdown(what, left: remaining, total: seconds)
+            pill.countdown(what, left: remaining, total: seconds, whole: whole)
             var tenths = 0
             while tenths < 10 {
                 usleep(100_000)

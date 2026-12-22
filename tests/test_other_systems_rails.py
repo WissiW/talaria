@@ -359,6 +359,15 @@ def test_no_picture_leaves_while_a_protected_window_is_visible_beside(beside):
     assert d.look_after()["image"] == ""
 
 
+def test_an_open_app_whose_name_begins_like_a_password_app_is_an_ordinary_one():
+    d, calls, shown, seen = make("Agenda", "Agenda", NEXT, [("Dash.exe", "Swift")])
+    assert seen["image"] == "AAAA" and not shown
+    d, *_, seen = make("Dash", "Swift", NEXT)
+    assert seen["image"] == "AAAA" and "Continuer" in seen["elements"]
+    assert run(d, ("click", {"element": 1, "label": "Continuer"}))[0]["ok"]
+    assert run(d, ("open_app", {"name": "1Pass"}))[0].get("refused")   # a name asked for may be the start of one
+
+
 def test_the_user_is_told_once_in_one_sentence_and_again_only_if_it_comes_back():
     d, calls, shown, _ = make("Agenda", "Agenda", NEXT, beside := [PASSWORDS])
     d.look()

@@ -740,7 +740,7 @@ class Driver:
     def _seen(self, raw: Any) -> Screen:
         """A capture, emptied when a password app or a bank's page is in front: what is on it never leaves here."""
         screen = parse_capture(raw)
-        if self.policy.app_blocked(screen.app) or self.policy.page_blocked(screen.app, screen.title):
+        if self.policy.app_blocked(screen.app, running=True) or self.policy.page_blocked(screen.app, screen.title):
             screen.hidden, screen.controls, screen.image = True, {}, ""
         return screen
 
@@ -751,7 +751,7 @@ class Driver:
             windows = visible_windows(self.call)
         except Exception:  # noqa: BLE001 - not known is not the same as none
             windows = []
-        if any(self.policy.app_blocked(app or title) or self.policy.page_blocked(app, title) for app, title in windows):
+        if any(self.policy.app_blocked(app or title, running=True) or self.policy.page_blocked(app, title) for app, title in windows):
             return BESIDE
         return "" if windows else UNLISTED
 

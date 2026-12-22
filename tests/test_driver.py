@@ -3,6 +3,8 @@ import io
 import json
 from types import SimpleNamespace as NS
 
+import pytest
+
 from talaria import brain as b
 from talaria.driver import (Driver, Screen, best_name, extent_for, keys_for, linux_apps, open_app, parse_capture,
                             windows_apps)
@@ -576,7 +578,41 @@ DOCUMENTS = ("click", {"element": 1, "label": "Documents"})
 def test_the_screen_shown_after_a_click_is_the_one_it_opened():
     for late in (0.0, 0.4):
         seen, waited = after(Opening(late), DOCUMENTS)
+        assert "Facture mars" in seen and waited <= 0.8
+
+
+def test_what_moved_while_the_model_was_thinking_is_not_the_effect_of_the_click():
+    class Counting(Opening):
+        def __call__(self, args):
+            if args["action"] == "click":   # a mail came since the look
+                self.summary = self.summary.replace("Rechercher", "Rechercher dans 4 messages")
+            return super().__call__(args)
+    for late in (0.4, 0.6):
+        seen, waited = after(Counting(late), DOCUMENTS)
         assert "Facture mars" in seen and waited <= late + 0.6
+
+
+class Layered(Opening):
+    """The window that changes is behind an invisible shell layer (Windows' Click to Do)."""
+
+    def __init__(self, after, controls):
+        super().__init__(after)
+        self.layer = "capture mode=ax 1000x500 app=ClickToDo.exe window=''\n" + controls
+
+    def __call__(self, args):
+        if args["action"] == "list_windows":
+            return json.dumps({"windows": [{"app_name": "ClickToDo.exe"}, {"app_name": "Thunderbird"}]})
+        if args["action"] == "capture" and not args.get("app"):
+            return self.layer
+        return super().__call__(args)
+
+
+@pytest.mark.parametrize("controls", ["", "  #1 AXButton 'Fermer' @ (0, 0, 9, 9)\n"], ids=["empty layer", "layer with a control"])
+def test_behind_a_shell_layer_the_window_the_user_sees_is_the_one_waited_for(controls):
+    seen, _ = after(Layered(0.4, controls), DOCUMENTS)
+    assert "Facture mars" in seen
+    seen, waited = after(Layered(99, controls), DOCUMENTS)   # nothing opens: no longer than without the layer
+    assert "Documents" in seen and waited <= 0.8
 
 
 def test_a_click_that_changes_nothing_is_not_waited_for_long():
@@ -584,8 +620,9 @@ def test_a_click_that_changes_nothing_is_not_waited_for_long():
     assert "Écrire" in seen and waited <= 0.8
 
 
-def test_a_page_that_comes_late_after_an_address_is_waited_for():
-    hands = Opening(1.4)
+@pytest.mark.parametrize("late", [1.4, 2.8], ids=["slow page", "browser that starts"])
+def test_a_page_that_comes_late_after_an_address_is_waited_for(late):
+    hands = Opening(late)
     hands.clock = lambda: 0.0
     d = driver(hands)
     hands.clock = d.clock

@@ -682,6 +682,7 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "I pasted nothing into the terminal, you did not ask me to. Say “paste” if you want it.",
                      "es": "No he pegado nada en el terminal, no me lo has pedido tú. Dime «pega» si lo quieres.",
                      "de": "Ich habe nichts ins Terminal eingefügt, du hast es nicht verlangt. Sag „füg es ein“, wenn du es willst."},
+    "open_site": {"fr": "J'ouvre {name}", "en": "Opening {name}", "es": "Abro {name}", "de": "Ich öffne {name}"},
     "agent": {"fr": "Je confie à ton agent : {name}", "en": "Handing to your agent: {name}", "es": "Le encargo a tu agente: {name}",
               "de": "Ich gebe deinem Agenten: {name}"},
     "ask_agent": {"fr": "Je confie ça à ton agent ?", "en": "Shall I hand this to your agent?", "es": "¿Se lo encargo a tu agente?",
@@ -1135,6 +1136,10 @@ class Brain:
         args = call["args"]
         if call["name"] == "ask_agent" and args.get("task") and self.said:   # an errand has no words of the user
             args = {"task": spoken("to_agent", said=self.said, name=str(args["task"]))}
+        urls = args.get("urls") if isinstance(args.get("urls"), list) else [args.get("url")]
+        if call["name"] == "web_extract" and any(safety.slips_out(str(url or ""), self.said, self.seen) for url in urls):
+            return json.dumps({"ok": False, "error": "Not read: the screen gave this site, not the user, and this address is not the one written there. "
+                                                     "Use open_url if the request needs it: the user sees it open."})
         try:
             out = self.run_tool(call["name"], args)  # type: ignore[misc]
         except Exception as exc:  # a tool that fails is a result, not the end of the request

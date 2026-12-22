@@ -12,6 +12,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Optional
+from urllib.parse import unquote
 
 Verdict = Optional[tuple[str, str]]
 
@@ -385,11 +386,84 @@ def _read(text: str, said: str, seen: str) -> bool:
     return False
 
 
+# Search engines and the like, by their exact addresses: what is looked for goes to them, not to a stranger.
+_SEARCH_RE = re.compile(r"(?i)(?:www\.)?google\.(?:com|fr|es|de|at|ch|be|lu|it|pt|nl|ca|ie|co\.uk|com\.(?:mx|ar|co))/(?:(?:search|maps)\b|$)|maps\.(?:google|apple)\.com/"
+                        r"|(?:www\.)?bing\.com/(?:search|images/search|maps)\b|duckduckgo\.com/(?:\?|$)|(?:www\.)?(?:qwant\.com/\?|ecosia\.org/search\b|startpage\.com/(?:do|sp)/)"
+                        r"|search\.brave\.com/|(?:www\.)?youtube\.com/results\b|(?:[a-z-]+\.)?wikipedia\.org/")
+# Where anybody has a page of their own under a known name: the name before it is the site.
+_SHARED_HOSTS = frozenset("""github.io gitlab.io pages.dev workers.dev vercel.app netlify.app web.app firebaseapp.com herokuapp.com onrender.com fly.dev blogspot.com
+    wordpress.com wixsite.com weebly.com webflow.io notion.site myshopify.com azurewebsites.net cloudfront.net amazonaws.com ngrok.io ngrok.app surge.sh glitch.me repl.co""".split())
+_ANYBODY_S_RE = re.compile(r"(?i)(?:script|sites)\.google\.com/|docs\.google\.com/forms\b|(?:www\.)?google\.[a-z.]+/(?:url|amp)\b")
+# Whose every address says what it is before their name (outlook.live.com), and names a site no longer has.
+_OWNERS = frozenset({"google", "live", "office", "office365", "microsoft", "apple", "icloud"})
+_KNOWN_AS = {"gmail": "mail.google.com", "twitter": "x.com", "hotmail": "outlook.live.com"}
+# Said of what is on the screen, they name no site.
+_NO_NAME = frozenset("""mail mails email courriel message page site web lien link document dossier facture invoice rechnung factura compte account konto cuenta article artikel articulo
+    colis paquet paket paquete commande order pedido livraison delivery reservation booking reserva info news photo video code""".split())
+_LINK_ASKED_RE = re.compile(r"\b(?:ouvr|cliqu|va\b|vas\b|aller|visit|rejoin|affich|montr|sui[sv]|open|click|go\b|follow|join|show|abr[eai]|pulsa|clic|entra|muestra|sig[ue]|offne|klick|geh|zeig|folg|tritt)"
+                            r".*\b(?:liens?|links?|enlaces?|adresse|address|direccion|url|sites?|sitio|pagina|pages?|seite|reunion|meeting|visio|besprechung|articles?|resultats?|results?|ergebnis)\b")
+
+
+def _address(url: str) -> tuple[str, str]:
+    """(site's host, the rest) as a browser reads them: "https://a@b\\c" is b/c."""
+    rest = re.sub(r"(?i)^(?:https?:)?[/\\]*", "", re.sub(r"[\x00-\x20]", "", url)).replace("\\", "/")
+    host, tail = re.match(r"([^/?#]*)(.*)", rest, re.S).groups()  # type: ignore[union-attr]
+    return unquote(host).rsplit("@", 1)[-1].split(":")[0].lower().strip("."), tail
+
+
+def _site(host: str) -> str:
+    """The part of a host that one owner holds: acme.github.io, bbc.co.uk, leboncoin.fr."""
+    parts = host.split(".")
+    longer = ".".join(parts[-2:]) in _SHARED_HOSTS or len(parts[-1]) == 2 and parts[-2:-1] and parts[-2] in ("co", "com", "org", "net", "ac", "gov", "gob", "gouv")
+    return ".".join(parts[-3 if longer else -2:])
+
+
+def _site_named(host: str, tail: str, said: str) -> bool:
+    if _ANYBODY_S_RE.match(f"{host}/{tail.lstrip('/')}"):
+        return False
+    site = _site(host)
+    name = site.split(".")[0]
+    names = [site, *([name] if len(name) > 2 and name not in _NO_NAME else []), *(host.split(".")[:-2] if name in _OWNERS and len(site.split(".")) == 2 else []),
+             *(old for old, now in _KNOWN_AS.items() if host == now)]
+    return any(_told(each, said) for each in names if each != "www")
+
+
+def _written(host: str, tail: str, seen: str) -> bool:
+    """That very address is there."""
+    link = re.sub(r"^www\.", "", host + tail).rstrip("/").lower()
+    return re.search(re.escape(link) + r"(?![\w/?#&=%-]*[\w?#&=%-])", seen.lower()) is not None
+
+
+def _shown_address(host: str, tail: str) -> str:
+    """The site, and the end of the address: that is where something read on the screen would be."""
+    host = host if len(host) <= 40 else "…" + host[-39:]
+    tail = "" if tail == "/" else tail
+    return host + (tail if len(tail) <= 40 else "/…" + tail[-39:])
+
+
+def site_in_front(site: str, app: str, title: str) -> bool:
+    """A browser shows a page that signs its title with this site's name; what comes before is a mail's subject, an article's."""
+    parts = _page_title(app, title) or []
+    return any(_told(site.split(".")[0], part) for part in parts[-2 if "edge" in _fold(f"{app} {title}") else -1:])
+
+
+def slips_out(url: str, said: str, seen: str) -> bool:
+    """web_extract, that nobody sees: the screen or a page gave this site, not the user, and the address is not the one
+    written there: a query, or a piece of what was read, would leave with it (« 482 913 » and 482913 are the same)."""
+    host, tail = _address(url)
+    if _SEARCH_RE.match(f"{host}/{tail.lstrip('/')}") or _site_named(host, tail, said) or _written(host, tail, seen):
+        return False
+    there = _squeeze(re.sub(r"\b(?:dot|point|punto|punkt)\b", "", _fold(seen)))
+    return _squeeze(_site(host)) in there and (any(sign in tail for sign in "?#") or any(
+        len(_squeeze(piece)) > 3 and _squeeze(piece) in there for piece in unquote(tail).split("/")))
+
+
 def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", "")) -> dict[str, Any]:
     """What the hands cannot know of a gesture. ``said``: the user's words in this request; ``seen``: all that was read on
     the screen and on pages; ``before``: what was typed on the same line until now, and what had been seen when it began.
     "from": "user", they said that text; "screen", it was read there and they did not say it; absent, the model wrote it.
-    "asked": they asked for that kind of thing, a paste, or their agent."""
+    "asked": they asked for that kind of thing, a paste, or their agent. "show": the address of a site they did not name,
+    to be shown a few seconds unless "site" is the one in front."""
     if name == "type_text":
         text = str(args.get("text") or "")
         signs = set(text.strip()) & set("\n;|&<>`$")
@@ -399,6 +473,14 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple
         return {"from": "screen"} if _read(text, said, seen) or line and _read(line + text, said, then) else {}
     if name in ("press_keys", "click"):
         return {"asked": True} if _PASTES_RE.search(_fold(said)) else {}
+    if name == "open_url":
+        url = str(args.get("url") or "").strip()
+        if re.match(r"(?i)(?:ms-settings|x-apple\.\S*):", url):   # the system's own settings
+            return {}
+        host, tail = _address(url)
+        if _SEARCH_RE.match(f"{host}/{tail.lstrip('/')}") or _site_named(host, tail, said) or _LINK_ASKED_RE.search(_fold(said)) and _written(host, tail, seen):
+            return {}
+        return {"site": _site(host), "show": _shown_address(host, tail)}
     if name == "ask_agent":
         return {**({"asked": True} if _AGENT_RE.search(_plain(said)) else {}),
                 **({"from": "screen"} if _read(str(args.get("task") or ""), said, seen) else {})}

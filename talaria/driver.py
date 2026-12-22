@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, is_editor, is_terminal,
-                     names_a_thing, on_web, risky, yes_for)
+                     names_a_thing, on_web, risky, site_in_front, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -1306,6 +1306,8 @@ class Driver:
             if (domain := self.policy.blocked_domain_in(url)) is not None:
                 return {"ok": False, "refused": True,
                         "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
+            if (show := _mark(args).get("show")) and self.approvals != "off" and not site_in_front(str(_mark(args).get("site")), self.screen.app, self.screen.title):
+                self._count(_say("open_site", name=str(show)), COUNTDOWN, cancelled)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):
                     return {"ok": False, "error": "ms-settings: links open on Windows only."}

@@ -350,14 +350,14 @@ def _declared(args: dict[str, Any], beside: Any = None) -> dict[str, Any]:
 
 
 def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
-    """One step of a plan: (tool, args, "") once its name is known (aliases folded), or ("", {}, why) when no tool
-    runs it, so the plan stops there instead of saying it did what it skipped."""
+    """One step of a plan, or a call on its own: (tool, args, "") once its name is known (aliases folded), or ("", {}, why)
+    when no tool runs it, so the plan stops there instead of saying it did what it skipped."""
     if not isinstance(step, dict):
         return "", {}, "A step must be {tool, args}."
     tool, args = str(step.get("tool") or "").strip(), step.get("args")
     args = dict(args) if isinstance(args, dict) else {}
-    if tool not in screen_tools and tool.lower() in ALIASES:
-        tool, extra = ALIASES[tool.lower()]
+    if tool not in screen_tools:
+        tool, extra = ALIASES.get(tool.lower(), (tool.lower(), {}))
         args = {**extra, **args}
     if tool == "press_keys" and "keys" not in args:
         args["keys"] = args.pop("key", None) or args.pop("combo", None) or args.pop("text", "")
@@ -378,7 +378,8 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     if wire["name"] != "act":
-        return [{**wire, "args": _declared(wire["args"])} if wire["name"] in screen_tools else wire]
+        tool, args, why = _step({"tool": wire["name"], "args": args}, screen_tools)
+        return [wire if why else {**wire, "name": tool, "args": args}]   # none of the screen's: Hermes's, or `finish`
     out = []
     steps = args.get("steps") or []
     for i, step in enumerate(steps if isinstance(steps, list) else []):

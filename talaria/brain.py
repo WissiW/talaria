@@ -396,6 +396,11 @@ def _read_value(results: dict[str, Any], calls: list[dict[str, Any]]) -> Optiona
     return None
 
 
+def _streamed(call: dict[str, Any]) -> dict[str, Any]:
+    """A step as it leaves while the rest of the reply is not known: a `read` may follow any app opened."""
+    return _with_baseline([_bare(call), {"name": "read"}])[0]
+
+
 def _with_baseline(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A plan that reads a result after opening an app: the app notes what that app shows once open, to tell
     what the plan made appear."""
@@ -490,6 +495,7 @@ def _status(exc: BaseException) -> Any:
     return getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
 
 
+_NO_STREAM = (400, 404, 405, 415, 422, 501)   # a request refused as it is, maybe because it was streamed
 _PASSING = ("timeout", "timed out", "temporarily", "overloaded", "upstream", "connection", "admission", "unavailable",
             "bad gateway", "reset by peer", "eof")
 
@@ -813,8 +819,10 @@ class Brain:
             end = time.monotonic()
             send({"type": "timing", "id": task_id, "first_ms": int(((first[0] if first else end) - started) * 1000),
                   "total_ms": int((end - started) * 1000), **(usage or {})})
+        refused = False
         if self.stream is not None:
             calls: list[dict[str, Any]] = []
+            usage: dict[str, int] = {}
             partial: dict[str, dict[str, Any]] = {}
             said = ""
             try:
@@ -829,6 +837,8 @@ class Brain:
                         raise _Amended()
                     if kind == "text":
                         said += item
+                    elif kind == "usage":
+                        usage = item
                     elif kind == "partial":  # the plan's first steps act while the model writes the rest
                         sent = {c["call_id"] for c in calls}
                         steps = _finished_steps(item.function.arguments)
@@ -843,7 +853,7 @@ class Brain:
                                 continue
                             wire["_origin"] = origin
                             calls.append(wire)
-                            send({"type": "action", "id": task_id, "call": _bare(wire)})
+                            send({"type": "action", "id": task_id, "call": _streamed(wire)})
                     else:
                         early = {c["call_id"]: c for c in calls}
                         for wire in _expand(_wire(item, len(calls)), self.screen_tools):
@@ -852,8 +862,8 @@ class Brain:
                                 continue
                             calls.append(wire)
                             if wire["name"] not in self.local and wire["name"] not in self.inner:
-                                send({"type": "action", "id": task_id, "call": _bare(wire)})
-                timing()
+                                send({"type": "action", "id": task_id, "call": _streamed(wire)})
+                timing(usage)
                 if os.environ.get("TALARIA_DEBUG"):
                     print("REPLY", [c["name"] for c in calls], said[:60], file=sys.stderr, flush=True)
                 return calls, said.strip(), True
@@ -868,9 +878,10 @@ class Brain:
                     raise _Amended() from None
                 if calls:
                     raise
-                if not _transient(exc):  # a network hiccup is retried plainly below; streaming stays for the next turns
-                    self.stream = None  # this provider does not stream tool calls: plain requests from now on
+                refused = _status(exc) in _NO_STREAM  # anything else is retried plainly below, and streaming stays
         reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
+        if refused:
+            self.stream = None  # this provider does not stream tool calls: plain requests from now on
         timing(getattr(reply, "_talaria_usage", None))
         calls = [c for i, call in enumerate(getattr(reply, "tool_calls", None) or [])
                  for c in _expand(_wire(call, i), self.screen_tools)]
@@ -1050,7 +1061,11 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                     made, name = client(fresh=True)
                     chunks = create(made, name, messages=messages, tools=tools, tool_choice=wanted,
                                     max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
-                for item in _stream_calls(itertools.takewhile(lambda _: state["items"] is items, chunks)):
+                if getattr(chunks, "choices", None):
+                    found = _whole_reply(chunks)
+                else:
+                    found = _stream_calls(itertools.takewhile(lambda _: state["items"] is items, chunks))
+                for item in found:
                     items.put(item)
                 items.put(None)
             except BaseException as exc:  # noqa: BLE001 - raised again below, for the request that asked
@@ -1072,6 +1087,17 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     complete.warm = warm  # type: ignore[attr-defined]
     complete.stream = stream  # type: ignore[attr-defined]
     return complete
+
+
+def _whole_reply(response: Any):
+    """The same items, from a client that answers all at once even when asked to stream (Hermes's own for ChatGPT,
+    Claude, xAI and Bedrock); then ("usage", tokens)."""
+    message = response.choices[0].message
+    if getattr(message, "content", None):
+        yield ("text", message.content)
+    for call in getattr(message, "tool_calls", None) or []:
+        yield ("call", call)
+    yield ("usage", _usage(getattr(response, "usage", None)))
 
 
 def _stream_calls(chunks: Any):

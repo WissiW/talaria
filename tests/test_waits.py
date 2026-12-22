@@ -120,3 +120,85 @@ def test_the_rest_of_a_sentence_never_waits_for_the_reply_to_its_first_half(sile
     assert len(done) == 1 and done[0] < 1.5
     assert len(provider.asked) == 2 and "ouvre Notes et écris bonjour" in str(provider.asked[1]["messages"][-1])
     assert all(kw.get("stream") for kw in provider.asked)   # cut on purpose: the provider still streams
+
+
+def call(name, args, i="c1"):
+    return NS(id=i, function=NS(name=name, arguments=json.dumps(args)))
+
+
+def client(create):
+    """`hermes_complete` on a stand-in client."""
+    return b.hermes_complete("m", resolve=lambda *a, **k: (NS(chat=NS(completions=NS(create=create))), "m"))
+
+
+def run(brain, text="Ouvre Notes"):
+    """One request to its end, every step a success; returns what the app was sent."""
+    sent = []
+    brain.run({"id": "t1", "text": text}, sent.append, lambda i: {"results": [
+        {"call_id": c["call_id"], "result": {"ok": True, "landed": True}} for m in sent for c in m.get("calls") or [m.get("call")] if c]})
+    return sent
+
+
+OPEN = {"steps": [{"tool": "open_app", "args": {"name": "Notes"}}], "say": "Notes est ouvert."}
+
+
+def test_a_client_that_answers_all_at_once_is_asked_once():
+    """Hermes's clients for ChatGPT, Claude or Bedrock take stream=True and hand back the whole reply."""
+    asked = []
+
+    def create(**kw):
+        asked.append(bool(kw.get("stream")))
+        return NS(choices=[NS(message=NS(content=None, tool_calls=[call("act", OPEN)]))],
+                  usage=NS(prompt_tokens=900, completion_tokens=40))
+    brain = b.Brain(client(create))
+    for _ in range(2):
+        sent = run(brain)
+        assert sent[-1] == {"type": "done", "id": "t1", "text": "Notes est ouvert."}
+    assert len(asked) == 2                                                    # one per request
+    assert next(m for m in sent if m["type"] == "timing")["tokens_in"] == 900   # what it cost is still in the trace
+
+
+def test_a_plan_that_opens_an_app_and_reads_its_result_needs_no_second_trip():
+    """The app must note what Calculator shows once open: else `read` cannot tell the result, and the model looks."""
+    raw = json.dumps({"steps": [{"tool": "open_app", "args": {"name": "Calculatrice"}}, {"tool": "type_text", "args": {"text": "12*8="}},
+                                {"tool": "read", "args": {}}], "say": "12 fois 8 font {read}."})
+    pieces = [NS(choices=[NS(delta=NS(content=None, tool_calls=[NS(index=0, id="a" if i == 0 else None, function=NS(
+        name="act" if i == 0 else None, arguments=raw[i:i + 9]))]))]) for i in range(0, len(raw), 9)]
+    whole = NS(choices=[NS(message=NS(content=None, tool_calls=[call("act", json.loads(raw))]))])
+    apart = NS(choices=[NS(message=NS(content=None, tool_calls=[call("open_app", {"name": "Calculatrice"}), call("read", {}, "c2"),
+                                                                call("finish", {"text": "Fait."}, "c3")]))])
+    for reply in (pieces, whole, apart):
+        sent = run(b.Brain(client(lambda **kw: reply)))
+        opened = next(m["call"] for m in sent if m["type"] == "action")
+        assert opened["name"] == "open_app" and opened["args"] == {"name": "Calculatrice", "_baseline": True}
+
+
+def streams(asked, first):
+    """A provider whose first streamed reply is `first()`; later ones, and plain ones, are fine."""
+    def create(**kw):
+        asked.append(bool(kw.get("stream")))
+        if len(asked) == 1:
+            return first()
+        if kw.get("stream"):
+            return iter([NS(choices=[NS(delta=NS(content="Salut.", tool_calls=None))])])
+        return NS(choices=[NS(message=NS(content="Salut.", tool_calls=None))])
+    return create
+
+
+def test_one_odd_error_does_not_turn_streaming_off_for_the_session():
+    def broken():
+        raise RuntimeError("An error occurred while processing your request. You can retry your request.")
+        yield  # pragma: no cover
+    asked = []
+    brain = b.Brain(client(streams(asked, broken)))
+    assert [run(brain, "Salut")[-1]["text"] for _ in range(2)] == ["Salut.", "Salut."]
+    assert asked == [True, False, True]
+
+
+def test_a_provider_that_refuses_to_stream_is_not_asked_to_again():
+    def refused():
+        raise type("BadRequest", (Exception,), {"status_code": 400})("streaming with tools is not supported")
+    asked = []
+    brain = b.Brain(client(streams(asked, refused)))
+    assert [run(brain, "Salut")[-1]["text"] for _ in range(2)] == ["Salut.", "Salut."]
+    assert asked == [True, False, False]

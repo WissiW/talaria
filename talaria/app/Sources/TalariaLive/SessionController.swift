@@ -1883,7 +1883,7 @@ final class SessionController {
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
             agent(false)
-            Trace.log("AGENT « \(message["task"] as? String ?? "") » → « \((message["detail"] as? String ?? text).prefix(300)) »")
+            Trace.log("AGENT \(Trace.size(message["task"] as? String ?? "")) → \(Trace.size(message["detail"] as? String ?? text))")
             guard !text.isEmpty else { return }
             DispatchQueue.main.async {
                 guard self.phase == .live, !self.stopRequested else { return }  // its own Hermes conversation keeps it
@@ -2624,7 +2624,7 @@ final class SessionController {
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
-                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
+                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(Trace.size(what))")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
             } else if !countdown(what, generation: started, hands: !Self.opens(name)) {
@@ -2635,7 +2635,7 @@ final class SessionController {
         case .ask(let text, let control):
             if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
             if approvals == "off" {
-                Trace.log("SANS ACCORD (validations Hermes coupées) : \(text)")
+                Trace.log("SANS ACCORD (validations Hermes coupées) : \(Trace.size(text))")
                 break
             }
             known = target.flatMap { aimed in
@@ -2921,11 +2921,11 @@ final class SessionController {
             return cancelled
         }
         guard yes else {
-            Trace.log("SANS RÉPONSE : « \(text) »")
+            Trace.log("SANS RÉPONSE : \(Trace.size(text))")
             return ["ok": false, "ended": L("Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
                     "error": "Not done: it needed the user's yes. Do not retry it."]
         }
-        Trace.log("ACCORD : « \(text) »")
+        Trace.log("ACCORD : \(Trace.size(text))")
         if !dryRun {
             pill.releaseKeys()
             // The hand that said it leaves the mouse or the keys first.
@@ -2955,7 +2955,7 @@ final class SessionController {
             talk.lock(); question = nil; talk.unlock()
             pill.countdown(nil)
         }
-        Trace.log("QUESTION : « \(text) »" + (control.isEmpty ? "" : " (\(control))"))
+        Trace.log("QUESTION : \(Trace.size(text))" + (control.isEmpty ? "" : " (\(Trace.size(control)))"))
         var tenths = 0
         pill.countdown(text, left: testAskSeconds, total: testAskSeconds, asking: (number, control))
         read(number)

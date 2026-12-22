@@ -83,8 +83,8 @@ struct SettingsData {
         "jeder mit dem link", "alle mit dem link",
     ]
     var messagingApps: [String] = [
-        "com.apple.mail", "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
-        "com.microsoft.teams2", "ru.keepcoder.Telegram", "com.hnc.Discord", "com.microsoft.Outlook",
+        "com.apple.MobileSMS", "net.whatsapp.WhatsApp", "com.tinyspeck.slackmacgap",
+        "com.microsoft.teams2", "ru.keepcoder.Telegram", "com.hnc.Discord",
     ]
 }
 

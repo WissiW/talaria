@@ -703,10 +703,13 @@ final class SafetyGuard {
         return named(start).contains(where: Consent.isBin) ? nil : bin
     }
 
+    /// Return sends a message in these apps. In a mail it starts a new line, whatever an older version kept in the settings.
+    func sendsOnReturn(_ app: String) -> Bool { settings.messagingApps.contains(app) && !["com.apple.mail", "com.microsoft.Outlook"].contains(app) }
+
     var frontIsMessaging: Bool {
         if let testChat { return testChat }
         guard let app = Inspector.frontApp() else { return false }
-        if settings.messagingApps.contains(app.bundleIdentifier ?? "") { return true }
+        if sendsOnReturn(app.bundleIdentifier ?? "") { return true }
         let page = currentPage(of: app)
         return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil)
     }

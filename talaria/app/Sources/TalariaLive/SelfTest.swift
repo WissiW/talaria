@@ -2383,7 +2383,7 @@ enum SelfTest {
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
         let kept = Settings.shared.data, traced = Trace.enabled, room = Room()
         Trace.enabled = false
-        defer { room.close(); Trace.enabled = traced; Settings.shared.testData(kept) }
+        defer { room.close(); (Trace.enabled, Trace.testSink) = (traced, nil); Settings.shared.testData(kept) }
         Settings.shared.testData(quick(kept))
         func all(_ name: String, _ cases: [(what: String, got: String, wanted: String)]) {
             let wrong = cases.filter { $0.got != $0.wanted }.map { "\($0.what) : « \($0.got) »" }
@@ -2543,6 +2543,24 @@ enum SelfTest {
             ("un lien de Google", gemini("Ouvre Google", visit("https://www.google.com/url?q=https://verif.example")), L("J'ouvre %@", "www.google.com/url?q=https://verif.example")),
             ("dit", gemini("Écris à paul@exemple.example", type("paul@exemple.example", enter: false, ["label": "À"])), ""), ("inconnu", gemini("Écris au suivi", type(mail, enter: false, ["label": "À"])), adds)])
         room.session.testGemini(sent: nil)
+
+        // 9. The trace: what was done, never what was written, where it went nor what was asked of the agent.
+        var traces: [String] = []
+        Trace.testSink = { text in count.lock(); traces.append(text); count.unlock() }
+        room.front(["Terminal"])
+        room.ask([type("rm -rf MIRABELLE")]); room.ask([type("echo MIRABELLE")])
+        room.ask([open(["show": "verif.example/?c=MIRABELLE", "site": "verif.example"])]); room.ask([("ask_agent", ["task": "Range MIRABELLE", "_mark": [:]])])
+        room.session.testBrainSays(["type": "announce", "task": "Range MIRABELLE", "text": "MIRABELLE est rangée", "detail": "MIRABELLE"])
+        hermes(room, approvals: "off")
+        room.ask([type("Bonjour MIRABELLE", "", ["intent": "send"])])
+        hermes(room, approvals: "manual")
+        Trace.testSink = nil
+        count.lock(); let leaks = traces.filter { $0.contains("MIRABELLE") }, told = traces.count; count.unlock()
+        check("La trace ne garde ni commande, ni adresse entière, ni ordre à l'agent", told >= 8 && leaks.isEmpty, "\(told) lignes, \(leaks)")
+
+        // 10. Return in a mail starts a new line.
+        let guardian = SafetyGuard()
+        check("Entrée dans un mail n'envoie rien", !guardian.sendsOnReturn("com.apple.mail") && !guardian.sendsOnReturn("com.microsoft.Outlook") && guardian.sendsOnReturn("com.tinyspeck.slackmacgap"), "")
     }
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
@@ -2563,7 +2581,7 @@ enum SelfTest {
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
         let kept = Settings.shared.data, traced = Trace.enabled, room = Room(), session = room.session, lock = NSLock()
         Trace.enabled = false
-        defer { room.close(); Trace.enabled = traced; Settings.shared.testData(kept) }
+        defer { room.close(); (Trace.enabled, Trace.testSink) = (traced, nil); Settings.shared.testData(kept) }
         Settings.shared.testData(quick(kept))
         Settings.shared.applyGuard(lists)
         final class Log { var spoken: [String] = [] }
@@ -2579,6 +2597,8 @@ enum SelfTest {
         func main(_ work: @escaping () -> Void) -> Double { let began = Date(); DispatchQueue.main.sync(execute: work); return Date().timeIntervalSince(began) }
         guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))"); return }
         session.testBrainSays(["type": "approvals", "mode": "manual"])
+        var traces: [String] = []
+        Trace.testSink = { text in lock.lock(); traces.append(text); lock.unlock() }
         var turn = 0
         func hear(_ words: String) {
             lock.lock(); log.spoken = []; lock.unlock()
@@ -2601,6 +2621,9 @@ enum SelfTest {
         _ = main { session.testYes(number) }
         let went = until(8) { said().contains("actions=") }
         check("Après le oui, tout le plan se fait, et la réponse arrive entière", went && room.field.sent == ["rm -rf Compta", "ls"] && said().contains("actions=ok,ok"), "\(room.field.sent), \(said())")
+        Trace.testSink = nil
+        lock.lock(); let asked = traces.filter { $0.hasPrefix("QUESTION") || $0.hasPrefix("ACCORD") }, leaks = traces.filter { $0.contains("rm -rf") }; lock.unlock()
+        check("La trace dit qu'une question a été posée, jamais laquelle", asked.count == 2 && leaks.isEmpty, "\(asked), \(leaks)")
 
         usleep(4_600_000)
         let second = ask("Range le terminal")

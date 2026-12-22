@@ -406,8 +406,9 @@ final class PillLayout: ObservableObject {
     /// Where the capsule's glass is in the panel, from its top left corner.
     var glass = CGRect.zero
 
-    /// The sphere's row as it is now: its width, and whether its two ends are apart. The mouse on it, it keeps both.
-    var row: (width: CGFloat, wide: Bool) = (0, false)
+    /// The sphere's row as it is now: its width, whether its two ends are apart, and whether the stop button is there with
+    /// no other beside it. The mouse on it, it keeps all three.
+    var row: (width: CGFloat, wide: Bool, alone: Bool) = (0, false, false)
 
     func rest() {
         if hover { hover = false }
@@ -456,6 +457,9 @@ struct PillView: View {
         // must not take the stop button from under it.
         let wide = layout.typing && live || (layout.hover ? layout.row.wide : list)
         let held = layout.hover && !wide
+        // The buttons the mouse brings come past the stop button, never in its place.
+        let alone = layout.hover ? layout.row.alone : !sphere && !wide && !text.isEmpty && !alert && activity.micOn
+        let past = held && alone
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
@@ -482,7 +486,7 @@ struct PillView: View {
                                 if left && !sphere {
                                     // With a list or a field, the words start where they do, and the buttons of the mouse
                                     // come beside the sphere: nothing moves under it.
-                                    controls(extras: !wide).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
+                                    controls(extras: !wide, past: past).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
                                     if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.leading, bare ? 14 : 0) }
                                     if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                                 }
@@ -490,7 +494,7 @@ struct PillView: View {
                                 if !left && !sphere {
                                     if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.trailing, bare ? 14 : 0) }
                                     if wide { Spacer(minLength: 0) }
-                                    controls(extras: true).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
+                                    controls(extras: true, past: past).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
                                 }
                             }
                         }
@@ -552,6 +556,7 @@ struct PillView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: wide, initial: true) { _, now in layout.row.wide = now }
+        .onChange(of: alone, initial: true) { _, now in layout.row.alone = now }
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: activity.choices)
@@ -590,7 +595,7 @@ struct PillView: View {
         }
     }
 
-    @ViewBuilder private func controls(extras: Bool) -> some View {
+    @ViewBuilder private func controls(extras: Bool, past: Bool) -> some View {
         if activity.countdown != nil {
             HStack(spacing: 6) {
                 if let asking = activity.asking { answer(L("Oui")) { yes(asking.number) } }
@@ -602,9 +607,10 @@ struct PillView: View {
             RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
-                if extras { extraButtons }
+                if extras && !past { extraButtons }
                 RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.agent ? L("Arrêter ton agent") : L("Arrêter Talaria (⌃Espace)"),
                             on: true, action: stop)
+                if extras && past { extraButtons }
             }
             .environment(\.layoutDirection, layout.opensLeft ? .rightToLeft : .leftToRight)  // the stop button on the outer edge
         }

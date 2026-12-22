@@ -598,9 +598,10 @@ enum SelfTest {
             let stages = ["Ouvrir Mail", "Trouver le billet", "Lire le prix", "Le noter dans Dépenses"], side = left ? ", à gauche" : ""
             // The mouse is there before the list opens.
             after { layout.rest(); layout.opensLeft = left; $0.begin(); $0.phase = .live; $0.asked("Note le prix de mon billet"); $0.working("s"); $0.action = "Je clique sur « Billet Paris-Lyon »" }
-            after { _ in layout.hover = true }
             let early = stop()
+            after { _ in layout.hover = true }
             var opening = [answers(at: early)]
+            check("Le stop reste sous la souris quand elle arrive\(side)", opening == [true], "")
             after { $0.planned("s", stages, why: ""); $0.stageBegins(1, of: "s") }
             opening.append(answers(at: early))
             photo("stop plan ouvert")
@@ -619,6 +620,11 @@ enum SelfTest {
             let folded = DispatchQueue.main.sync { layout.glass.height < 80 }
             check("Le stop reste sous la souris quand le plan se replie\(side)", folded && folding == [true, true], "ouvert, replié : \(folding)")
             after { _ in layout.hover = false; layout.clicked = false }
+            after { $0.micOn = false }  // both buttons are there already: they stay where they are
+            let muted = stop()
+            after { _ in layout.hover = true }
+            check("Micro coupé, le stop reste aussi sous la souris\(side)", answers(at: muted), "")
+            after { $0.micOn = true; layout.hover = false; layout.clicked = false }
             check("La souris partie, la capsule reprend sa largeur\(side)", DispatchQueue.main.sync { layout.glass.width < 300 }, "\(DispatchQueue.main.sync { layout.glass })")
         }
         DispatchQueue.main.sync { pill.onStop = nil; layout.rest(); layout.opensLeft = false; let a = Activity.shared; a.begin(); a.phase = .live }

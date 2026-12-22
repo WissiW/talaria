@@ -101,3 +101,10 @@ def test_capture_keeps_where_each_element_is():
             "  #2 AXButton 'Annuler' @ bounds-unknown (click by element index)\n")
     screen = parse_capture(text)
     assert screen.boxes == {1: (100.0, 50.0, 40.0, 20.0)} and screen.labels_at([110, 60]) == ["Envoyer"]
+
+
+def test_a_line_break_typed_into_a_chat_is_asked_like_a_return():
+    for args in ({"action": "type", "text": "Bonjour,\nd'accord"}, {"action": "key", "keys": "Enter"}):
+        assert POLICY.check_computer_use(args, target_app="WhatsApp")[0] == "approve"
+        assert POLICY.check_computer_use(args, target_app="Notes") is None
+    assert POLICY.check_computer_use({"action": "type", "text": "Bonjour"}, target_app="WhatsApp") is None

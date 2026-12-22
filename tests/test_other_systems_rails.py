@@ -184,3 +184,41 @@ def test_a_shell_layer_over_a_password_app_does_not_uncover_it():
     d = Driver(hands, Policy(), platform="win32", snap=lambda: {"image": "AAAA"})
     seen = d.look()
     assert not seen["image"] and "hunter2" not in seen["elements"]
+
+
+# ── Enter in a chat ──────────────────────────────────────────────────────────
+
+CHATS = [("WhatsApp.Root", ""), ("ms-teams.exe", ""), ("Slack", "general (Canal) - Atelier - Slack"),
+         ("firefox", "(3) WhatsApp — Mozilla Firefox")]
+
+
+@pytest.mark.parametrize("app,title", CHATS)
+@pytest.mark.parametrize("step", [("type_text", {"text": "ok pour demain", "submit": True}),
+                                  ("press_keys", {"keys": "Enter"})])
+def test_enter_in_a_chat_waits_even_when_the_model_did_not_say_it_sends(app, title, step):
+    d, calls, shown, _ = make(app, title, FIELD)
+    assert run(d, step)[0]["ok"] and len(countdowns(shown)) == 1
+    assert calls[-1] == {"action": "key", "keys": "return"}
+
+
+@pytest.mark.parametrize("app,title", [("Notes", ""), ("Thunderbird", "Rédaction : Devis"), ("chrome", "Agenda - Google Chrome")])
+def test_enter_elsewhere_stays_free(app, title):
+    d, calls, shown, _ = make(app, title, FIELD)
+    run(d, ("type_text", {"text": "météo", "submit": True}), ("press_keys", {"keys": "return"}))
+    assert not countdowns(shown)
+
+
+@pytest.mark.parametrize("step", [
+    ("type_text", {"text": "ok pour demain", "submit": True, "intent": "send"}),
+    ("type_text", {"text": "ok", "label": "Envoyer un message", "submit": True}),
+    ("press_keys", {"keys": "cmd+return", "intent": "send"}),
+])
+def test_one_gesture_is_counted_down_once(step):
+    d, calls, shown, _ = make("Discord", "", [(1, "Edit", "Envoyer un message", BOX)])
+    assert run(d, step)[0]["ok"] and len(countdowns(shown)) == 1
+
+
+def test_the_countdown_before_enter_shows_what_is_sent():
+    d, calls, shown, _ = make("WhatsApp", "", FIELD)
+    run(d, ("type_text", {"text": "ok pour demain", "submit": True}))
+    assert countdowns(shown)[0]["text"] == "ok pour demain"

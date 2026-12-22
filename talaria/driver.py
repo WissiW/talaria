@@ -473,6 +473,7 @@ class Driver:
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
+        self._asked = False          # this step has had its countdown: its second half does not wait again
         self._clip = threading.Lock()
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
@@ -694,7 +695,8 @@ class Driver:
                                                  label_for=self.screen.labels().get, labels_at=self.screen.labels_at)
         if verdict is not None and verdict[0] == "block":
             return {"ok": False, "refused": True, "error": verdict[1]}
-        if (verdict is not None or intent in INTENTS) and self.approvals != "off":
+        if (verdict is not None or intent in INTENTS) and self.approvals != "off" and not self._asked:
+            self._asked = True
             self.show({"type": "countdown", "seconds": COUNTDOWN, "text": what})
             end = self.clock() + COUNTDOWN
             while self.clock() < end:
@@ -705,6 +707,7 @@ class Driver:
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
+        self._asked = False
         if name in ("click", "type_text", "press_keys", "scroll", "drag"):
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)
@@ -731,7 +734,8 @@ class Driver:
         if name == "type_text":
             text = str(args.get("text") or "")
             cu = {"action": "type", "text": text}
-            if (refused := self._guard(cu, intent, text[:40], cancelled)):
+            # Judged as text put in at once: its line breaks are never typed as Returns in a chat (below).
+            if (refused := self._guard({"action": "set_value", "value": text}, intent, text[:40], cancelled)):
                 return refused
             if args.get("element") is not None or args.get("label") or args.get("x") is not None:
                 control, point = self._target(args)
@@ -756,7 +760,7 @@ class Driver:
                 out = self.call(cu)
             if args.get("submit") and _ok(out):
                 enter = {"action": "key", "keys": "return"}
-                if (refused := self._guard(enter, intent if intent in INTENTS else "none", "Entrée", cancelled)):
+                if (refused := self._guard(enter, intent, text[:40] or "return", cancelled)):
                     return refused
                 out = self.call(enter)
             return {"ok": _ok(out), "typed": len(text), **_err(out)}

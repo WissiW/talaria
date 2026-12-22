@@ -298,6 +298,12 @@ class Policy:
             if (domain := self.blocked_domain_in(text)) is not None:
                 return ("block", f"Talaria: {domain} is a blocked site (bank, payment or tax portal). "
                                  "The user handles it themselves.")
+        # Typed key by key, a line break is a Return too.
+        if ((action == "key" and canon_keys(str(args.get("keys") or "")) == "return")
+                or (action == "type" and re.search(r"[\r\n]", str(args.get("text") or "")))) \
+                and self.in_chat(target_app, target_title):
+            return ("approve", f"Talaria: Return sends the message in {target_app or target_title}. "
+                               "Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is not None and callable(label_for):
             try:
                 label = label_for(int(args["element"]))

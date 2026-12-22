@@ -88,10 +88,14 @@ final class ScreenStreamer {
         _ = done.wait(timeout: .now() + 1.0)
     }
 
+    /// Self-test: a screen that takes this long to settle.
+    static var testSettle: Double?
+
     /// After an action: watch the screen until it stops changing (a page loading, a menu opening), up to
     /// `maxWait`, then send that frame. Returns how long it took. Blocks: call it off the main thread.
     @discardableResult
     func captureSettled(maxWait: Double) -> Double {
+        if let seconds = Self.testSettle { usleep(useconds_t(seconds * 1_000_000)); return seconds }
         let started = Date()
         queue.sync { self.followFrontWindow() }   // the frame the model is about to see: the screen the work is on
         guard let filter, mayShow?() ?? true else {

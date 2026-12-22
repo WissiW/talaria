@@ -215,8 +215,12 @@ final class ElementMap {
             .filter { seen.insert(Snapper.normalize($0)).inserted }
     }
 
+    /// Self-test: a stand-in for the window in front.
+    static var testWindow: (() -> [ScreenControl])?
+
     private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
                              app chosen: NSRunningApplication? = nil, menus: Bool = true) -> [ScreenControl] {
+        if let testWindow { return testWindow() }
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return [] }
         let pid = app.processIdentifier

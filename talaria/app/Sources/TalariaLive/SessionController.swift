@@ -1070,6 +1070,8 @@ final class SessionController {
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
     func testPressStop() { pressStop() }
+    /// The user's hand moves the mouse, then comes an action that needs it.
+    func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
     func testShowCapsule() { pill.show() }
     func testFail(_ message: String) { fail(message) }
     func testCapsuleVisible() -> Bool { pill.testVisible() }
@@ -1765,14 +1767,15 @@ final class SessionController {
                 return
             }
             Activity.main { $0.thinking = L("Je vérifie…") }
-            let reading = self.readControls()
+            // The controls of the screen the picture shows: read once it has settled.
+            let early = self.turnActed ? nil : self.readControls()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
                 Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
             } else {
                 self.screen.captureNowAndWait()
             }
-            _ = reading.wait(timeout: .now() + 0.6)
+            _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
             self.talk.lock(); let frame = self.latestFrame; self.talk.unlock()
             var reply: [String: Any] = ["type": "results", "id": id, "results": results]
@@ -2231,7 +2234,8 @@ final class SessionController {
         guard monitor.holds(needsMouse: needsMouse) else { return nil }
         if !userTookOver {
             userTookOver = true
-            noteToModel("[Talaria] The user took control of the mouse or keyboard. Wait; you can go on once they stop.")
+            // Not to the brain: it has nothing to do about it, and would take one more look, without a picture.
+            if !useGPT { live.sendNote("[Talaria] The user took control of the mouse or keyboard. Wait; you can go on once they stop.") }
             pill.setState(L("Tu as la main. Je reprends quand tu t'arrêtes."), paused: true)
         }
         let deadline = Date().addingTimeInterval(15)

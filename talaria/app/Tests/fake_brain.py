@@ -9,6 +9,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - anything else: one action, then "Fait".
 """
 import json
+import re
 import sys
 import threading
 import time
@@ -90,6 +91,10 @@ def finish(results):
     states = ",".join("ok" if (r.get("result") or {}).get("ok") else "non" for r in results.get("results") or [])
     note = "oui" if results.get("note") else "non"
     text = plans.get(task_id, "")
+    if "qui change" in text:   # the controls of the screen sent back after the action
+        text += " | écran=" + " / ".join(re.findall("«(.*?)»", results.get("elements") or ""))
+    if "main" in text:   # what the app told the brain besides the results
+        text += f" | remarques={sum(n.startswith('[Talaria]') for n in notes)}"
     later(0.2, task_id, {"type": "done", "id": task_id,
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 

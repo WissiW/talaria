@@ -20,6 +20,45 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: Talaria Live has its own icon.
 - Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
 
+**Safer**
+
+- Windows and Linux: when a password app, or a page recognised as a bank, payment or tax site, is in front, Talaria
+  neither shows it to the model nor acts in it.
+- Windows and Linux: a message of several lines goes into a chat as one text, a line break no longer sends it in pieces;
+  Enter in a chat app and a send button drawn as a plain icon wait for the countdown, which shows the message about to leave.
+- Buttons that send, pay, delete or publish are recognised in Spanish and German too. Accepting terms, an offer, an
+  invitation or a contract waits for the countdown; a cookie banner does not.
+- A page's title, a button's name or a text read on screen can no longer imitate your own words.
+- Approvals turned back on in Hermes count without a restart: from the next request, or the next session with the Gemini
+  voice on the Mac.
+
+**Quicker**
+
+- Say "stop" or ask for something else while Talaria is thinking: it moves on at once, where it could stay deaf for up to
+  45 seconds. Pause in the middle of a sentence and go on: it starts again with the whole sentence.
+- With a ChatGPT or Claude subscription, the first request of a session no longer pays for two full replies, and one
+  passing error no longer slows down the rest of the session.
+- Windows and Linux: each step is done as soon as it is written, and each look at the screen is shorter.
+- After a click that opens something, Talaria waits for the new screen and aims at its controls, no longer at the old ones.
+
+**It says what is wrong**
+
+- A model that is signed out, gone, outside your plan, or that cannot see the screen or use tools: Talaria says which, and
+  what to do, instead of asking you to put it another way. A usage limit names the account that reached it.
+- No Internet, or no access to GPT-Live with your key: said as such, in your language.
+- When Hermes has changed too much for this version, Talaria asks you to update it. The Talaria page says when the app is
+  closed, when its shortcut is already taken, and when Hermes's tools are off, with the command to run.
+- A task handed by a Hermes conversation that stops or fails is told to it at once, with the reason and what was really done.
+
+**Windows and Linux**
+
+- Esc works in your other apps again, and Esc or the stop button shows that the task stopped. "Stop, open Mail instead"
+  is heard whole.
+- "Yes" right after Talaria asks you something is taken as your answer. A request typed while it connects is kept.
+- The capsule names the action under way, and the steps show which one failed and none that never ran.
+- "Write this and paste what I copied" pastes what you copied, and an image or files you copied are no longer lost.
+- An update closes the running app and opens the new one.
+
 ## 0.17.0 — 2026-12-22
 
 - Mac: Talaria leaves you the mouse when it can. A button, a box or a choice of a native app is pressed without moving

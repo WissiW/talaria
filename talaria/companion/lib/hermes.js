@@ -62,7 +62,8 @@ class Brain {
     let child
     try {
       const [file, ...args] = Array.isArray(this.hermes) ? this.hermes : [this.hermes, 'talaria', 'brain', '--drive']
-      if (path.isAbsolute(file) && !fs.existsSync(file)) { refused(L('noHermes')); return }  // a .cmd runs in a shell: no ENOENT
+      // A launcher that moved: run by the shell, it would only end with code 1.
+      if (/\.(cmd|bat)$/i.test(file) && path.isAbsolute(file) && !fs.existsSync(file)) { refused(L('noHermes')); return }
       const env = Array.isArray(this.hermes) ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env
       child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env, ...hidden(file) })
     } catch (e) {

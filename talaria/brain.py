@@ -109,7 +109,8 @@ step can give it (a list to choose from, a page to describe). If every step succ
 and no new screenshot is taken; if one fails you get the screen and go on. \
 Shape: « ouvre <app> et écris <texte> »: act steps=[open_app <app>, click label "<the control that starts a new \
 one>", type_text "<texte>"], say="<what is now done>". A single action that completes the request: `act` with \
-that one step and `say` too.
+that one step and `say` too. open_app, open_url and type_text called on their own have a `say` of their own: the same \
+sentence, or "" when you must look at the screen first or have more to do.
 - A result the request asks for that will appear on screen (a calculation, a total, a count, a conversion): end \
 the steps with read (no args: it returns what is new on screen; or label: that control) and write `say` with \
 {read} where the value goes, e.g. say="12 fois 8 font {read}." The value is filled in with no new look; when the \
@@ -169,10 +170,21 @@ agent does it in the background and Talaria tells the user when it is done; say 
 """
 
 
+# The gestures that can end a request on their own, with their sentence: what they did is checked before it is said.
+CLOSES = ("open_app", "open_url", "type_text")
+SAY = {"type": "string", "description": "When this call alone completes the request: the sentence to say once it has succeeded, in the "
+                                        "language of the request. \"\" to look at the screen first, or when more is to be done"}
+
+
 def chat_tools() -> list[dict[str, Any]]:
-    return [{"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                              "parameters": t["parameters"]}}
-            for t in live_rtc.function_tools()]
+    """The voices' tools, for the brain: they speak for themselves, it writes what to say."""
+    tools = []
+    for t in live_rtc.function_tools():
+        parameters = t["parameters"]
+        if t["name"] in CLOSES:
+            parameters = {**parameters, "properties": {**parameters["properties"], "say": SAY}, "required": [*parameters["required"], "say"]}
+        tools.append({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": parameters}})
+    return tools
 
 
 def for_platform(text: str, platform: str = sys.platform) -> str:
@@ -454,6 +466,7 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if not isinstance(args, dict):
         return "", {}, f"The args of « {tool} » must be an object: it was not run."
     args = dict(args)
+    args.pop("say", None)   # for the brain alone (_expand)
     if tool not in screen_tools:
         tool, extra = ALIASES.get(tool.lower(), (tool.lower(), {}))
         args = {**extra, **args}
@@ -471,13 +484,20 @@ def _expand(wire: dict[str, Any], screen_tools: set[str]) -> list[dict[str, Any]
     """`act` → its steps as ordinary calls (ids act.0, act.1…), then `finish` with its sentence; each keeps the act
     call as `_origin`, for the transcript. A step no tool runs (or arguments that could not be read, whatever the tool)
     becomes an INVALID call: the steps after it are dropped and so is the sentence, which would claim them. With `look`,
-    no sentence either: the screen comes back."""
+    no sentence either: the screen comes back. A call on its own that has a `say` ends the same way."""
     args = wire["args"]
     if args.get("_unreadable"):
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     if wire["name"] != "act":
+        say = args.get("say")
         tool, args, why = _step({"tool": wire["name"], "args": args}, screen_tools)
-        return [wire if why else {**wire, "name": tool, "args": args}]   # none of the screen's: Hermes's, or `finish`
+        if why:
+            return [wire]   # none of the screen's: Hermes's, or `finish`
+        alone = {**wire, "name": tool, "args": args}
+        if tool not in CLOSES or not isinstance(say, str):
+            return [alone]
+        alone["_origin"] = {**alone, "args": {**args, "say": say}}
+        return [alone, *([{"call_id": f"{wire['call_id']}.say", "name": "finish", "args": {"text": say.strip()}, "_origin": alone["_origin"]}] if say.strip() else [])]
     out = []
     steps = _read_json(args.get("steps") or [])
     if not isinstance(steps, list):
@@ -578,6 +598,16 @@ def _with_baseline(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return calls
     return [{**c, "args": {**c["args"], "_baseline": True}} if c.get("name") == "open_app" and isinstance(c.get("args"), dict)
             else c for c in calls]
+
+
+def _closing(calls: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The `finish` a reply may end on: the model's own, or a plan's. A call on its own speaks for itself alone: its sentence counts
+    when it is the last gesture, with no search beside it whose answer is still to be read; and there "" is a wish to look."""
+    ends = [c for c in calls if c["name"] == "finish"]
+    last = next((c for c in reversed(calls) if c["name"] not in ("finish", "memory", "set_sound")), {}).get("_origin") or {}
+    if last.get("name") not in CLOSES or any("_origin" not in c for c in ends):
+        return next((c for c in ends if (c.get("_origin") or c)["name"] not in CLOSES), None)
+    return None if any(c["name"] in ("web_search", "web_extract") for c in calls) else next((c for c in ends if c["_origin"] is last), None)
 
 
 def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
@@ -1111,7 +1141,9 @@ class Brain:
                 self._remember("(une demande que le modèle a refusée)", "(refusée)")
                 send({"type": "error", "id": task_id, "error": spoken("refused"), "detail": f"finish_reason: {self.stopped}"})
                 return
-            finish = next((c for c in wire_calls if c["name"] == "finish"), None)
+            finish = _closing(wire_calls)
+            if self.stopped in CUT and finish and (finish.get("_origin") or finish)["name"] in CLOSES:
+                finish = None   # the line dropped after that call: more was coming
             wire_calls = [c for c in wire_calls if c["name"] != "finish"]
             # Steps no tool runs fail here, visibly; the plan stops there and its sentence is not said.
             invalid = {c["call_id"]: {"ok": False, "error": str(c["args"].get("error") or "invalid step")}
@@ -1245,6 +1277,8 @@ class Brain:
                 send({"type": "done", "id": task_id, "text": closing, **({"choices": choices} if choices else {})})
                 return
             not_said = {"ok": False, "said": False, "why": "not every action succeeded: look at the screen and go on"}
+            if finish is None and _all_ok(results, wire_calls):
+                not_said["why"] = "it was not the end of the request: look at the screen and go on"
             if _all_ok(results, wire_calls) and _unchecked(results, wire_calls):
                 not_said["why"] = ("text was typed: check on the screen that it is where it was asked (a field must be "
                                    "in edit mode, often a double click) before saying it is done")
@@ -1285,8 +1319,10 @@ class Brain:
             if origin["name"] == "act":
                 acts.setdefault(origin["call_id"], []).append({"tool": c["name"], "result": result})
             else:
+                if origin["name"] in CLOSES and str(origin["args"].get("say") or "").strip() and isinstance(result, dict):
+                    result = {**result, "say": not_said}
                 out.append({"role": "tool", "tool_call_id": origin["call_id"], "content": _fit(result, 2000)})
-        if finish is not None and "_origin" in finish:   # a plan of no step at all, its sentence alone
+        if finish is not None and (finish.get("_origin") or {}).get("name") == "act":   # a plan of no step at all, its sentence alone
             acts.setdefault(finish["_origin"]["call_id"], [])
         for act_id, steps in acts.items():
             reply = {"steps": steps, **({"say": not_said} if finish is not None and "_origin" in finish else {})}

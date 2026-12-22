@@ -640,3 +640,129 @@ def test_words_really_said_during_the_task_still_reach_the_model():
     brain.notes.append("[L'utilisateur a dit pendant la tâche : « plutôt demain »]")
     brain.run({"id": "t", "text": "écris à Paul"}, lambda m: None, lambda i: None)
     assert "[L'utilisateur a dit pendant la tâche : « plutôt demain »]" in seen[0]
+
+
+# ── A call on its own that ends the request ──────────────────────────────────
+
+OK, NOTES, OPENED = {"ok": True}, {"name": "Notes"}, "Notes est ouvert."
+LOOKED = "Je vois la fenêtre."
+
+
+def ends(calls, results, *, streamed=False, answer=None, before=None, **brain):
+    """One reply of the model, what its calls gave, and how the request ended: (what is said, turns of the model, the app's messages, its last question)."""
+    complete = model(message("", calls), message(LOOKED))
+    if streamed:
+        plain = complete
+
+        def stream(messages, tools):
+            reply = plain(messages, tools)
+            yield from (("call", c) for c in reply.tool_calls)
+            if reply.content:
+                yield "text", reply.content
+    talks = Brain(complete, stream=stream if streamed else None, **brain)
+    sent = []
+
+    def receive(_):
+        if before:
+            before(talks)
+        return {"results": [{"call_id": i, "result": r} for i, r in results.items()], "elements": "", **(answer or {})}
+    talks.run({"id": "t1", "text": "Ouvre Notes"}, sent.append, receive)
+    return sent[-1]["text"], len(complete.seen), sent, complete.seen[-1]
+
+
+def answers(messages):
+    return {m["tool_call_id"]: json.loads(m["content"]) for m in messages if m.get("role") == "tool" and m["content"].startswith("{")}
+
+
+def test_only_the_three_calls_that_can_end_a_request_ask_for_its_sentence():
+    from talaria import live_rtc
+    from talaria.brain import chat_tools
+    own = {t["function"]["name"]: t["function"]["parameters"] for t in chat_tools()}
+    for name, schema in own.items():
+        assert ("say" in schema["properties"], "say" in schema["required"]) == ((name in ("open_app", "open_url", "type_text"),) * 2), name
+    assert not any("say" in t["parameters"]["properties"] for t in live_rtc.function_tools())   # the voices speak for themselves
+    assert chat_tools() == chat_tools()   # the same bytes at each request: the prompt cache
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize("name,args,result", [
+    ("open_app", NOTES, OK), ("launch_app", NOTES, OK), ("open_url", {"url": "https://example.com"}, OK), ("type_text", {"text": "Lyon"}, {"ok": True, "landed": True})])
+def test_a_call_on_its_own_says_its_sentence_with_no_second_turn(name, args, result, streamed):
+    text, turns, sent, _ = ends([call(1, name, {**args, "say": OPENED})], {"c1": result}, streamed=streamed)
+    assert (text, turns) == (OPENED, 1)
+    left = [c for m in sent for c in m.get("calls") or [m.get("call")] if c]
+    assert [c["args"].get("say") for c in left] == [None]   # the hands have no use for it
+    assert next(m for m in sent if m["type"] in ("actions", "actions_end"))["quick"] is True
+
+
+@pytest.mark.parametrize("say", [{}, {"say": ""}, {"say": "  "}, {"say": None}, {"say": True}])
+def test_without_its_sentence_the_model_looks_first(say):
+    text, turns, sent, _ = ends([call(1, "open_app", {**NOTES, **say})], {"c1": OK})
+    assert (text, turns) == (LOOKED, 2) and not any(m.get("quick") for m in sent)
+
+
+@pytest.mark.parametrize("result,more,why", [
+    ({"ok": False, "error": "introuvable"}, {}, "not every action succeeded"),
+    (OK, {"answer": {"note": "écran masqué"}}, "look at the screen"),
+    (OK, {"before": lambda b: b.notes.append("[L'utilisateur a dit pendant la tâche : « et Mail »]")}, "said more"),
+    (OK, {"before": lambda b: b.more.update(t1="et Mail")}, "said more")])
+def test_its_sentence_is_not_said_when_there_is_something_to_look_at(result, more, why):
+    text, turns, _, asked = ends([call(1, "open_app", {**NOTES, "say": OPENED})], {"c1": result}, **more)
+    assert (text, turns) == (LOOKED, 2)
+    told = answers(asked)["c1"]   # one answer to the one call: what it did, and that nothing was said
+    assert told["ok"] is result["ok"] and told["say"]["said"] is False and why in told["say"]["why"]
+    called = next(m for m in asked if m.get("tool_calls"))["tool_calls"]
+    assert [json.loads(c["function"]["arguments"]) for c in called] == [{**NOTES, "say": OPENED}]
+
+
+def test_text_not_found_back_in_its_field_is_looked_at_first():
+    text, turns, _, asked = ends([call(1, "type_text", {"text": "Lyon", "say": "C'est écrit."})], {"c1": OK})
+    assert (text, turns) == (LOOKED, 2) and "text was typed" in answers(asked)["c1"]["say"]["why"]
+
+
+def test_of_several_calls_only_the_last_one_can_end_the_request():
+    landed = {"ok": True, "landed": True}
+    both = [call(1, "open_app", {**NOTES, "say": OPENED}), call(2, "type_text", {"text": "Lyon", "say": "C'est écrit."})]
+    text, turns, sent, _ = ends(both, {"c1": OK, "c2": landed})
+    assert (text, turns) == ("C'est écrit.", 1) and [m["type"] for m in sent].count("done") == 1
+    text, turns, _, asked = ends(both, {"c1": {"ok": False, "error": "x"}, "c2": {"ok": False, "skipped": True}})
+    assert text == LOOKED and all(told["say"]["said"] is False for told in answers(asked).values()) and len(answers(asked)) == 2
+    for after in (call(2, "click", {"label": "Nouvelle note"}), call(2, "type_text", {"text": "Lyon", "say": ""}), call(2, "press_keys", {"keys": "cmd+n"})):
+        text, turns, sent, asked = ends([both[0], after], {"c1": OK, "c2": landed})
+        assert (text, turns) == (LOOKED, 2) and not any(m.get("quick") for m in sent)
+        assert "look at the screen" in answers(asked)["c1"]["say"]["why"] and "say" not in answers(asked)["c2"]
+    plan = call(1, "act", {"steps": [{"tool": "open_app", "args": NOTES}], "say": OPENED})
+    assert ends([plan, call(2, "open_url", {"url": "example.com", "say": ""})], {"c1.0": OK, "c2": OK})[0] == LOOKED   # it wants to look
+    assert ends([both[0], call(2, "finish", {"text": "Voilà."})], {"c1": OK})[:2] == ("Voilà.", 1)
+
+
+def test_what_a_search_beside_it_found_is_read_before_anything_is_said():
+    search = dict(hermes_tools=[WEB], run_tool=lambda name, args: {"r": "pluie"})
+    for calls in ([call(1, "web_search", {"query": "x"}), call(2, "open_app", {**NOTES, "say": OPENED})],
+                  [call(2, "open_app", {**NOTES, "say": OPENED}), call(1, "web_search", {"query": "x"})]):
+        text, turns, _, asked = ends(calls, {"c2": OK}, **search)
+        assert (text, turns) == (LOOKED, 2) and answers(asked)["c2"]["say"]["said"] is False
+
+
+def test_a_reply_that_stops_after_it_was_not_over():
+    complete = model(message(LOOKED))
+
+    def stream(messages, tools):
+        stream.asked += 1
+        if stream.asked > 1:
+            yield "text", LOOKED
+            return
+        yield "call", call(1, "open_app", {**NOTES, "say": OPENED})
+        raise ConnectionError("dropped")
+    stream.asked, sent = 0, []
+    Brain(complete, stream=stream).run({"id": "t1", "text": "Ouvre Notes et écris"}, sent.append, lambda i: {"results": [{"call_id": "c1", "result": OK}]})
+    assert sent[-1]["text"] == LOOKED
+
+
+def test_a_sentence_written_with_another_gesture_is_never_said():
+    for name, args in (("click", {"label": "OK"}), ("press_keys", {"keys": "return"}), ("scroll", {"direction": "down"})):
+        text, turns, sent, _ = ends([call(1, name, {**args, "say": "C'est fait."})], {"c1": OK})
+        assert (text, turns) == (LOOKED, 2) and "say" not in sent[0].get("calls", sent[1].get("calls"))[0]["args"]
+    step = {"tool": "open_app", "args": {**NOTES, "say": OPENED}}   # copied into a step: the plan has its own
+    text, turns, sent, _ = ends([call(1, "act", {"steps": [step], "say": ""})], {"c1.0": OK})
+    assert (text, turns) == (LOOKED, 2)

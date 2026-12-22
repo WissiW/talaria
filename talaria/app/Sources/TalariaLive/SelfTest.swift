@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import ApplicationServices
 import AVFoundation
+import ScreenCaptureKit
 
 /// `TalariaLive --selftest [--live]`: checks what can be checked without a person, through the app's
 /// own code. Never clicks, types or asks for a permission.
@@ -1237,6 +1238,12 @@ enum SelfTest {
             check(what, SessionController.yields(changed: changed, counting: counting, already: already) == expected, "")
         }
         pressTrial()
+        // A screen that sleeps is not a permission refused.
+        let asleep = L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria."), refused = L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran.")
+        let declined = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+        let whys = [SessionController.unshared(TalariaError(asleep), allowed: true), SessionController.unshared(TalariaError(asleep), allowed: false),
+                    SessionController.unshared(declined, allowed: true)]
+        check("« Partage d'écran refusé » seulement quand il est refusé", whys == [asleep, refused, refused], "\(whys.map { $0.prefix(30) })")
         let streamer = ScreenStreamer()
         streamer.testBusy(true)
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { streamer.testBusy(false) }

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import ScreenCaptureKit  // SCStreamError
 
 /// One Talaria Live session: Gemini Live hears you and watches the screen, and its tool calls drive the
 /// Mac through the Actuator, behind the SafetyGuard.
@@ -356,6 +357,25 @@ final class SessionController {
         DispatchQueue.main.async { self.monitor.stop() }
     }
 
+    private func watchScreen() {
+        let data = Settings.shared.data
+        // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
+        let interval = useGPT ? 3600 : data.frameInterval
+        Task {
+            do {
+                try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
+            } catch {
+                self.fail(Self.unshared(error, allowed: CGPreflightScreenCaptureAccess()))
+            }
+        }
+    }
+
+    /// Why the screen cannot be seen: the permission only when it is the permission. A screen that sleeps, or none, says so.
+    static func unshared(_ error: Error, allowed: Bool) -> String {
+        if allowed, (error as? SCStreamError)?.code != .userDeclined { return error.localizedDescription }
+        return L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran.")
+    }
+
     /// Runs on the main thread. A resumed session keeps the mic and frames it already has.
     private func goLive() {
         if !mediaRunning && !dryRun {
@@ -371,16 +391,7 @@ final class SessionController {
             monitor.takeoverDistance = CGFloat(Settings.shared.data.takeoverDistance)
             monitor.start()
             mediaRunning = true
-            let data = Settings.shared.data
-            // GPT-Live's brain gets a screenshot with each request and after each action: no idle stream.
-            let interval = useGPT ? 3600 : data.frameInterval
-            Task {
-                do {
-                    try await self.screen.start(interval: interval, maxWidth: data.maxFrameWidth)
-                } catch {
-                    self.fail(L("Partage d'écran refusé. Autorise Talaria Live dans Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran."))
-                }
-            }
+            watchScreen()
         }
         phase = .live
         rest()

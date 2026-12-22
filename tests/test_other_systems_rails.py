@@ -243,3 +243,43 @@ def test_a_button_without_a_name_is_what_the_model_calls_it(step):
 def test_an_ordinary_nameless_button_is_clicked_at_once():
     d, calls, shown, _ = make("Notes", "", ICONS)
     assert run(d, ("click", {"element": 2, "label": "Emoji"}))[0]["ok"] and not countdowns(shown)
+
+
+# ── Hermes's approvals, changed while Talaria runs ───────────────────────────
+
+def two_requests(monkeypatch, modes, **kw):
+    """Two requests that click « OK », declared a send, with Hermes's approval mode read as `modes`, one a request."""
+    import io
+    from types import SimpleNamespace as NS
+
+    from talaria import brain, commands
+    left = list(modes)
+    monkeypatch.setattr(commands, "approvals_mode", lambda: left.pop(0) if len(left) > 1 else left[0])
+    turns = iter([1, 2, 1, 2])
+
+    def complete(messages, tools):
+        if next(turns) == 2:
+            return NS(content="Fait.", tool_calls=[])
+        return NS(content="", tool_calls=[NS(id="c", function=NS(name="click", arguments=json.dumps({"label": "OK", "intent": "send"})))])
+    lines = [{"type": "task", "id": "a", "text": "envoie"}, {"type": "results", "id": "a", "results": []},
+             {"type": "task", "id": "b", "text": "envoie"}, {"type": "results", "id": "b", "results": []}]
+    out = io.StringIO()
+    brain.serve(lambda key, default: default, stdin=io.StringIO("".join(json.dumps(m) + "\n" for m in lines)), stdout=out,
+                complete=complete, **kw)
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def test_approvals_turned_back_on_count_from_the_next_request(monkeypatch):
+    d, *_ = make("Mail", "", [(1, "Button", "OK", BOX)])
+    shown = []
+    d.show = lambda message: shown.append(message)
+    d.approvals = "off"
+    two_requests(monkeypatch, ["off", "off", "manual"], drive=True, driver=d)   # at start, first request, second one
+    assert len(countdowns(shown)) == 1
+
+
+def test_the_app_is_told_when_the_approvals_change_and_only_then(monkeypatch):
+    out = two_requests(monkeypatch, ["off", "off", "manual"])
+    kinds = [(m["type"], m.get("id") or m.get("mode")) for m in out if m["type"] in ("approvals", "done", "actions")]
+    assert out[0]["approvals"] == "off"
+    assert kinds == [("actions", "a"), ("done", "a"), ("approvals", "manual"), ("actions", "b"), ("done", "b")]

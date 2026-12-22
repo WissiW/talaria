@@ -1230,7 +1230,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
-    send({"type": "ready", **commands.choices(setting), "guard": commands._guard(setting), "version": plugin_version(),
+    about = commands.choices(setting)
+    approvals = about["approvals"]   # as the app knows it
+    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(),
           **({"drive": True} if driver is not None else {})})
 
     def open_voice(sdp: str) -> None:
@@ -1365,7 +1367,12 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if swap.get("complete") is not None:
             brain.complete = swap.pop("complete")
             brain.stream = getattr(brain.complete, "stream", None)
+        # Hermes's approvals can be turned back on while this process lives (days, on Windows and Linux).
+        if (mode := commands.approvals_mode()) != approvals:
+            approvals = mode
+            send({"type": "approvals", "mode": mode})
         if driver is not None:
+            driver.approvals = mode
             driver.target = ""   # each request starts from the window in front
             if not task.get("image"):
                 task = {**task, **driver.look()}

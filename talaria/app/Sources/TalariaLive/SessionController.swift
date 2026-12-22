@@ -902,6 +902,7 @@ final class SessionController {
                 let gate = gates[previous]
                 talk.unlock()
                 gate?.open()
+                working(previous)  // the stop button now stops it, not the session
                 Trace.log("VOIX : rien de nouveau demandé, \(previous) continue")
                 return
             }
@@ -923,6 +924,7 @@ final class SessionController {
                 let gate = gates[previous]
                 talk.unlock()
                 gate?.open()
+                working(previous)
                 if !FastPath.isFiller(words) {
                     brain.send(["type": "note", "text": "[L'utilisateur a dit pendant la tâche : « \(words) »]"])
                 }

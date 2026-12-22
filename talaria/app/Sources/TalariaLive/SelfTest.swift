@@ -1735,6 +1735,25 @@ enum SelfTest {
         check("Le stop arrête la tâche, pas la séance",
               wasBusy && session.phase == .live && !DispatchQueue.main.sync { Activity.shared.busy } && done24 == ["click «A»"],
               "occupée avant : \(wasBusy), \(session.phase), \(done24.joined(separator: ", "))")
+        // 24b. « Merci » or « Et aussi dans… » said while a request still waits for the voice, which then hands over: that
+        // request is being done, and the stop button stops it.
+        for (word, delegation) in [("Merci", "d24b"), ("Et aussi dans…", "d24c")] {
+            pause(4.5)
+            DispatchQueue.main.sync { Activity.shared.begin() }
+            before = session.testActions.count
+            session.testHear("Le long rapport de mardi")
+            pause(1)
+            session.testHear(word)
+            session.testDelegate(delegation)
+            pause(1.4)
+            let busy = DispatchQueue.main.sync { Activity.shared.busy }
+            DispatchQueue.main.sync { session.testPressStop() }
+            pause(2.5)
+            let done = Array(session.testActions.dropFirst(before))
+            check("Après « \(word) », le stop arrête la tâche, pas la séance", busy && session.phase == .live && done == ["click «A»"],
+                  "occupée : \(busy), \(session.phase), \(done.joined(separator: ", "))")
+            if session.phase != .live { _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) }
+        }
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
         check("Sans tâche, le stop ferme la séance", session.phase == .idle, "\(session.phase)")

@@ -721,7 +721,7 @@ class Driver:
                 self._look(with_image=False)
             if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
                 return refused
-        intent = str(args.get("intent") or "none").strip().lower()   # any word but "none" is a reason to wait
+        intent = str(args.get("intent") or "").strip().lower() or "none"   # any word but "none" is a reason to wait
         if name == "click":
             control, point = self._target(args)
             if control is None and point is None:

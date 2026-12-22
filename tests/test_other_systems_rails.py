@@ -286,7 +286,7 @@ def test_the_app_is_told_when_the_approvals_change_and_only_then(monkeypatch):
 
 
 @pytest.mark.parametrize("said,waits", [("submit", True), ("Forward", True), ("accept", True), ("Send", True),
-                                        ("none", False), ("None", False), ("", False), (None, False)])
+                                        ("none", False), ("None", False), ("", False), (" ", False), (None, False)])
 def test_whatever_the_model_declares_counts_but_none(said, waits):
     d, calls, shown, _ = make("Notes", "", FIELD)
     run(d, ("press_keys", {"keys": "return", "intent": said}))

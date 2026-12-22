@@ -65,7 +65,7 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
     def cut_short(**out: Any) -> str:
         """Ended without its answer: what was already done on screen goes back too, else the agent would do it twice."""
         if steps:
-            out.update(steps=steps, note="These steps were already done on screen (the last one may be unfinished): "
+            out.update(steps=steps, note="These steps were already done on screen (the next one may have started): "
                                          "do not repeat them, look at the screen first.")
         return json.dumps({"ok": False, **out}, ensure_ascii=False)
 

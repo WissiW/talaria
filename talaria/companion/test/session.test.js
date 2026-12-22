@@ -130,7 +130,8 @@ test('an errand from a Hermes conversation opens a quiet session, reports its st
   const started = r.session.errand('Ouvre Calendrier')
   assert.equal(started.ok, true)
   r.session.onBrain({ type: 'ready', model: 'm' })
-  r.session.onBrain({ type: 'action', id: started.id, call: { name: 'open_app', args: { name: 'Calendrier' } } })
+  r.session.onBrain({ type: 'action', id: started.id, call: { call_id: 'c1', name: 'open_app', args: { name: 'Calendrier' } } })
+  r.session.onBrain({ type: 'result', id: started.id, call_id: 'c1', name: 'open_app', ok: true })
   assert.deepEqual(r.session.errandResult(started.id), { ok: true, done: false, steps: ['J’ouvre Calendrier'] })
   r.session.onBrain({ type: 'done', id: started.id, text: 'Calendrier est ouvert.' })
   assert.equal(r.spoken.length, 0, 'a quiet session says nothing')
@@ -141,6 +142,19 @@ test('an errand from a Hermes conversation opens a quiet session, reports its st
   assert.equal(r.session.phase, 'idle')
   assert.equal(r.saved.length, 1)
   assert.equal(r.journals.length, 0, 'its own Hermes conversation already keeps it')
+})
+
+test('an errand reports the steps that ran, not the plan the brain has just written', () => {
+  const r = rig()
+  const { id } = r.session.errand('Écris bonjour et envoie')
+  r.session.onBrain({ type: 'ready', model: 'm' })
+  const plan = [['c1', 'open_app', { name: 'Mail' }], ['c2', 'type_text', { text: 'bonjour' }], ['c3', 'click', { label: 'Envoyer' }]]
+  for (const [call, name, args] of plan) r.session.onBrain({ type: 'action', id, call: { call_id: call, name, args } })
+  assert.deepEqual(r.session.errandResult(id).steps, [], 'nothing has run yet')
+  r.session.onBrain({ type: 'result', id, call_id: 'c1', name: 'open_app', ok: true })
+  assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail'])
+  r.session.onBrain({ type: 'result', id, call_id: 'c2', name: 'type_text', ok: false })
+  assert.deepEqual(r.session.errandResult(id).steps, ['J’ouvre Mail', `${L('type')} (failed)`])
 })
 
 test('a countdown shows and counts down; Esc cancels the request', () => {

@@ -44,7 +44,7 @@ class Session {
     this.lastWords = 0
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
-    this.errands = {}        // id → { done, text, steps }
+    this.errands = {}        // id → { done, text, steps, planned }
     this.typedCount = 0
     this.errandCount = 0
     this.countdown = null
@@ -460,7 +460,7 @@ class Session {
     if (this.phase === 'idle') this.start({ quiet: true })
     this.errandCount += 1
     const id = `hermes-${this.errandCount}`
-    this.errands[id] = { done: false, text: '', steps: [] }
+    this.errands[id] = { done: false, text: '', steps: [], planned: {} }
     if (this.active) this.cancelTask(this.active)
     this.sendTask(id, words, { typed: true })
     return { ok: true, id }
@@ -552,14 +552,18 @@ class Session {
         const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
         const step = describe(call.name, call.args || {})
         this.add('action', step, turn)
-        if (this.errands[id]) this.errands[id].steps.push(step)
+        if (this.errands[id]) this.errands[id].planned[call.call_id] = step  // a step once it has run: its 'result'
         this.mode = 'acting'
         this.ui.escape(true)
         this.changed()
         break
       }
       case 'result': {
-        if (id !== this.active || message.ok !== false) break
+        if (id !== this.active) break
+        const errand = this.errands[id]
+        const ran = errand && errand.planned[message.call_id]
+        if (ran) errand.steps.push(ran + (message.ok === false ? ' (failed)' : ''))
+        if (message.ok !== false) break
         const item = this.last('action', this.taskTurn[id])
         if (item) item.ok = false
         this.changed()

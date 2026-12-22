@@ -558,7 +558,9 @@ class Driver:
                 **({"note": note} if note else {})}
 
     # What the brain does
-    def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool]) -> list[dict[str, Any]]:
+    def run(self, calls: list[dict[str, Any]], cancelled: Callable[[], bool],
+            ended: Callable[[dict[str, Any], dict[str, Any]], None] = lambda call, out: None) -> list[dict[str, Any]]:
+        """The plan, in order, until a step fails; `ended(call, result)` as each step ends, never for one not run."""
         results = []
         stop = False
         for c in calls:
@@ -574,6 +576,7 @@ class Driver:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             if not out.get("ok", True):
                 stop = True
+            ended(c, out)
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
 

@@ -216,6 +216,25 @@ def test_drive_mode_end_to_end():
     assert any("Thunderbird" not in str(p) and "Contrôles" in str(p.get("text", "")) for p in first)
 
 
+def test_each_step_is_told_as_it_ends_and_a_step_that_never_ran_is_not():
+    """A Hermes errand can be stopped at any moment: what the app was told by then must be what was really done."""
+    stdout = io.StringIO()
+    told_before = []
+
+    def launch(name, **k):
+        told_before.append([json.loads(line)["ok"] for line in stdout.getvalue().splitlines() if '"result"' in line])
+        return {"ok": name != "Mail", "error": "not found"}
+    d = Driver(Hands(), POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None, launch=launch)
+    plan = [NS(id=f"c{i}", function=NS(name="open_app", arguments=json.dumps({"name": name})))
+            for i, name in enumerate(("Notes", "Mail", "Agenda"))]
+    replies = iter([NS(content="", tool_calls=plan), NS(content="Mail manque.", tool_calls=[])])
+    stdin = io.StringIO(json.dumps({"type": "task", "id": "t1", "text": "Ouvre tout"}) + "\n")
+    b.serve(lambda key, default: default, stdin=stdin, stdout=stdout, complete=lambda m, t: next(replies), drive=True, driver=d)
+    assert told_before == [[], [True]]
+    results = [m for m in map(json.loads, stdout.getvalue().splitlines()) if m["type"] == "result"]
+    assert [(m["call_id"], m["ok"]) for m in results] == [("c0", True), ("c1", False)]
+
+
 def test_a_drawn_cursor_glides_to_each_click():
     shown = []
     d = driver(show=shown.append)

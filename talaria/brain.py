@@ -1390,10 +1390,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         calls = pending.pop(task_id, [])
         if task_id in cancelled:
             return None
-        results = driver.run(calls, lambda: task_id in cancelled)
-        for call, result in zip(calls, results):
-            send({"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
-                  "ok": bool((result.get("result") or {}).get("ok", True))})
+        results = driver.run(calls, lambda: task_id in cancelled, lambda call, out: send(
+            {"type": "result", "id": task_id, "call_id": call.get("call_id"), "name": call.get("name"),
+             "ok": bool(out.get("ok", True))}))
         if task_id in cancelled:
             return None
         if task_id in quick:

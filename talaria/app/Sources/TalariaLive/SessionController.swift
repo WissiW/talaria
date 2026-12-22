@@ -330,7 +330,19 @@ final class SessionController {
         }
         phase = .live
         rest()
+        tellUpdate()
     }
+
+    /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said
+    /// in a session, while the capsule is there to be read. Main thread.
+    private func tellUpdate() {
+        let plugin = Activity.shared.update
+        guard !plugin.isEmpty, phase == .live, updateTold != Activity.shared.sessionID else { return }
+        updateTold = Activity.shared.sessionID  // once a session, not each time the voice comes back
+        pill.note(L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).", Self.version, plugin), seconds: 10)
+    }
+    private var updateTold = 0
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     // MARK: Wiring
 
@@ -1070,6 +1082,7 @@ final class SessionController {
 
     func testHands(_ post: @escaping (CGEvent) -> Void) { actuator.testPost = post }
     func testGemini() { engine = "gemini"; phase = .live }
+    func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
     func testHear(_ words: String) { voice.onUserText?(words) }
     func testDelegate(_ id: String) { delegated(id) }
     func testTakeover(changed: Bool = true) { takeover(changed: changed) }
@@ -1546,12 +1559,10 @@ final class SessionController {
             let offer = pendingOffer
             pendingOffer = nil
             talk.unlock()
-            // A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other.
-            let mine = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            if let plugin = message["version"] as? String, !plugin.isEmpty, !mine.isEmpty, Self.older(mine, than: plugin) {
-                Trace.log("VERSION : plugin \(plugin), app \(mine)")
-                pill.note(String(format: L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@)."), mine, plugin), seconds: 10)
-            }
+            let plugin = message["version"] as? String ?? ""
+            let behind = !plugin.isEmpty && !Self.version.isEmpty && Self.older(Self.version, than: plugin)
+            if behind { Trace.log("VERSION : plugin \(plugin), app \(Self.version)") }
+            Activity.main { $0.update = behind ? plugin : ""; self.tellUpdate() }
             if let offer {
                 self.offer(offer)
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {

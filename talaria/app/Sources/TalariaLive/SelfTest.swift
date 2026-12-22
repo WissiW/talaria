@@ -1808,6 +1808,18 @@ enum SelfTest {
         DispatchQueue.main.sync { session.testPressStop(); session.testPressStop() }
         pause(0.5)
 
+        // 28c. The plugin was updated without its app: said once a session is there to be read, not to a hidden capsule.
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "version": "99.0.0"])
+        DispatchQueue.main.sync { Activity.shared.begin(); session.testConnecting(); session.testVoiceBack() }
+        pause(0.3)
+        let told = capsuleNow().words
+        check("Une app en retard sur son plugin le dit dans la séance, et à la page Hermes", told.contains("hermes talaria app") && told.contains("99.0.0")
+                && DispatchQueue.main.sync { Activity.shared.snapshot()["update"] as? String } == "99.0.0", told)
+        session.testBrainSays(["type": "ready", "engine": "gpt-live", "version": "0.0.1"])
+        DispatchQueue.main.sync { session.testPressStop() }
+        pause(0.5)
+
         // 26. An error that ends the session stays on screen until closed (it went away after 6 s before 0.16.0).
         if ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil {  // the capsule cannot be drawn there
             DispatchQueue.main.sync { session.testShowCapsule() }

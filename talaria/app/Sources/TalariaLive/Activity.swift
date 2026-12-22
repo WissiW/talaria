@@ -39,7 +39,7 @@ final class Activity: ObservableObject {
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
     private(set) var startedAt: Date?
-    private var sessionID = 0
+    private(set) var sessionID = 0
     /// The exchange the capsule shows; 0 when it has been read and the capsule is small again.
     @Published private(set) var shownTurn = 0
     private var currentTurn = 0
@@ -62,6 +62,8 @@ final class Activity: ObservableObject {
     @Published private(set) var choices: [Choice] = []
     @Published private(set) var question = ""
     @Published private(set) var picked = 0
+    /// The plugin's version when it is newer than this app, which then has to be built again.
+    @Published var update = ""
     /// The voice model of the latest session, for the Hermes page.
     var model = UserDefaults.standard.string(forKey: "model") ?? "" { didSet { UserDefaults.standard.set(model, forKey: "model") } }
 
@@ -417,7 +419,7 @@ final class Activity: ObservableObject {
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-            "permissions": Permissions.state(),
+            "update": update, "permissions": Permissions.state(),
             "items": items.suffix(120).map(Self.plain),
             "brain": brain, "choosing": choosing, "choice_error": choiceError,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,

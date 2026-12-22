@@ -771,7 +771,7 @@ class Session {
       case 'countdown': {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
-        const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '' }
+        const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
         if (message.ask) Object.assign(c, { ask: message.ask, control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
@@ -927,8 +927,8 @@ class Session {
   }
 
   shownCountdown () {
-    const { text, left, total, ask, control } = this.countdown
-    return { text, left, total, ...(ask ? { ask, control, yes: L('yes'), no: L('no') } : {}) }
+    const { text, left, total, ask, control, long } = this.countdown
+    return { text, left, total, ...(long ? { long } : {}), ...(ask ? { ask, control, yes: L('yes'), no: L('no') } : {}) }
   }
 
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */

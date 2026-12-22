@@ -919,10 +919,12 @@ class Driver:
         """The user said yes to that question, in the capsule: the only way a payment or a deletion runs."""
         self._yes = question
 
-    def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "") -> bool:
-        """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does."""
+    def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "",
+               long: bool = False) -> bool:
+        """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does.
+        `long`: the capsule grows, to show it whole."""
         self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what,
-                   **({"control": control} if control else {})})
+                   **({"control": control} if control else {}), **({"long": True} if long else {})})
         left, before = seconds, self.clock()
         while left > 0:
             if cancelled():
@@ -936,10 +938,10 @@ class Driver:
             before = now
         return not ask
 
-    def _ask(self, text: str, control: str, cancelled: Callable[[], bool]) -> None:
+    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], long: bool = False) -> None:
         """Comes back once the user has said yes."""
         self._questions, self._yes = self._questions + 1, 0
-        if not self._count(text, ASK, cancelled, self._questions, control):
+        if not self._count(text, ASK, cancelled, self._questions, control, long):
             raise Ended("no_yes")
 
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
@@ -1147,7 +1149,7 @@ class Driver:
         """A paste, by its keys or its menu."""
         self._own_clipboard(cancelled)
         if (where := self._runs()):
-            whose = "user" if _mark(args).get("from") == "user" else "paste" if where == "terminal" else ""
+            whose = "user" if _mark(args).get("asked") else "paste" if where == "terminal" else ""
             self._write(_clipboard() or "", whose, where, cancelled, paste=where == "terminal")
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
@@ -1232,6 +1234,16 @@ class Driver:
             if where and (submit or lines):
                 self._ended("" if submit else re.split(r"[\r\n]", text)[-1])
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
+        if name == "ask_agent":   # shown here, started by the brain
+            order, mark = " ".join(str(args.get("task") or "").split()), _mark(args)
+            if self.approvals == "off":
+                if mark.get("from") == "screen" and not mark.get("asked"):
+                    raise Ended("unsaid_order")
+            elif mark.get("asked"):
+                self._count(_say("agent", name=order), COUNTDOWN, cancelled, long=True)
+            else:
+                self._ask(_say("ask_agent"), order, cancelled, long=True)
+            return {"ok": True}
         if name == "press_keys":
             asked = str(args.get("keys") or "")
             if self.platform != "darwin" and _RUN_BOX_RE.search(asked):

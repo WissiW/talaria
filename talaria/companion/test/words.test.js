@@ -77,6 +77,7 @@ test('a search says what it looks for, any other page its site', () => {
   assert.equal(describe('open_url', { url: 'https://www.google.com/search?q=Mont-Saint-Michel&udm=2' }), 'Je cherche « Mont-Saint-Michel »')
   assert.equal(describe('open_url', { url: 'www.google.com/search?q=recette+des+cr%C3%AApes' }), 'Je cherche « recette des crêpes »')
   assert.equal(describe('open_url', { url: 'https://www.wikipedia.org/' }), 'J’ouvre www.wikipedia.org')
+  assert.equal(describe('ask_agent', { task: 'Range tout' }), 'Je confie ça à ton agent')
 })
 
 test('a refusal is heard in the four languages, a yes never is', () => {
@@ -159,7 +160,8 @@ test('a stop stops everything, « annule » only what is being asked, and the ag
 
 test('no sentence Talaria says itself around a question holds a yes', () => {
   const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
-  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped']
+  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped',
+    'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent']
   const texts = Object.values(WORDS).map(w => w.look)
   for (const key of wanted) {
     const row = new RegExp(`"${key}": \\{([^]*?)\\},?\\n`).exec(spoken)

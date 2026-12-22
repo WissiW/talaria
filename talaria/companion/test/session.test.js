@@ -1160,6 +1160,11 @@ function questioned (r, { text = DELETION, ask = 7, read = true, extra = {} } = 
 }
 function asking (options) { const r = rig(); live(r); return { r, id: questioned(r, options) } }
 
+test('an order for the agent is shown whole: the capsule is told to grow', () => {
+  const { r } = asking({ read: false, extra: { control: 'Range les factures de décembre', long: true } })
+  assert.equal(r.session.snapshot().countdown.long, true)
+})
+
 test('the question is said by the voice, shown for a minute, and only a yes sends a yes', () => {
   const { r } = asking({ read: false, extra: { control: 'Supprimer' } })
   assert.deepEqual(r.spoken, [[DELETION, null]])

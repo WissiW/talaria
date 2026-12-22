@@ -421,7 +421,7 @@ def test_the_app_s_yes_reaches_the_driver_while_a_step_waits():
 
 
 LANGS = ("fr", "en", "es", "de")
-TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved")
+TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent")
 
 
 @pytest.mark.parametrize("key", TEXTS)

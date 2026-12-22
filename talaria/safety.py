@@ -308,6 +308,8 @@ RISKY: tuple[str, ...] = (
 )
 _TERMINAL_RE, _EDITOR_RE = re.compile(TERMINALS, re.I), re.compile(EDITORS, re.I)
 _RISKY_RES = [re.compile(pattern, re.I | re.M) for pattern in RISKY]
+# The user speaks of their own agent; « un agent immobilier » is somebody else.
+_AGENT_RE = re.compile(r"\bhermes\b|(?:^|\b(?:mon|ton|l|my|your|the|mi|tu|el|al|mein\w*|dein\w*|de[rnm]) )agent(?:e|en)?\b(?! (?:immobili|commercial|d assur|de voyage|de la ))")
 _PASTES_RE = re.compile(r"\bcoll(?:e|er|ez)\b|\bpaste\b|\bpeg(?:a|ar|ue|alo|arlo)\b|\bfug\w* .*\bein\b|\beinfug")
 
 
@@ -341,11 +343,11 @@ def _read(text: str, said: str, seen: str) -> bool:
     return False
 
 
-def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", "")) -> dict[str, str]:
+def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple[str, str] = ("", "")) -> dict[str, Any]:
     """What the hands cannot know of a gesture. ``said``: the user's words in this request; ``seen``: all that was read on
     the screen and on pages; ``before``: what was typed on the same line until now, and what had been seen when it began.
-    "from": "user", they said that text (or asked for a paste); "screen", it was read there and they did not say it;
-    absent, the model wrote it."""
+    "from": "user", they said that text; "screen", it was read there and they did not say it; absent, the model wrote it.
+    "asked": they asked for that kind of thing, a paste, or their agent."""
     if name == "type_text":
         text = str(args.get("text") or "")
         signs = set(text.strip()) & set("\n;|&<>`$")
@@ -354,7 +356,10 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, before: tuple
         line, then = before
         return {"from": "screen"} if _read(text, said, seen) or line and _read(line + text, said, then) else {}
     if name in ("press_keys", "click"):
-        return {"from": "user"} if _PASTES_RE.search(_fold(said)) else {}
+        return {"asked": True} if _PASTES_RE.search(_fold(said)) else {}
+    if name == "ask_agent":
+        return {**({"asked": True} if _AGENT_RE.search(_plain(said)) else {}),
+                **({"from": "screen"} if _read(str(args.get("task") or ""), said, seen) else {})}
     return {}
 
 

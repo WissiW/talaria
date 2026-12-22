@@ -130,7 +130,7 @@ function start () {
   const ui = {
     changed: () => {
       const state = session.snapshot()
-      fitCapsule(state.choices && state.choices.length ? 480 : capsuleBounds().height)
+      fitCapsule((state.choices && state.choices.length) || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
       // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
       const asks = Boolean(state.countdown && state.countdown.ask)

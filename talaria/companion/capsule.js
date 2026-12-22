@@ -106,7 +106,8 @@ function render () {
   micButton.setAttribute('aria-pressed', state.mic === false ? 'true' : 'false')
   if (state.brain && /^#[0-9a-f]{6}$/i.test(state.brain.color || '')) document.documentElement.style.setProperty('--accent', state.brain.color)
   if (state.countdown) {
-    const { ask, control, text } = state.countdown
+    const { ask, control, text, long } = state.countdown
+    confirmBox.toggleAttribute('data-long', Boolean(long))
     confirmBox.hidden = false
     document.getElementById('confirm-text').textContent = control ? `${text} — ${control}` : text
     document.getElementById('confirm-hint').hidden = Boolean(ask)

@@ -14,7 +14,7 @@ NOTEPAD = """capture mode=ax 1000x500 app=Notepad.exe window='Sans titre'
 OVERLAY = "capture mode=ax 1000x500 app=ClickToDo.exe window=''\n0 interactable element(s):\n"
 
 
-def test_talaria_answers_the_desktop_prompts_for_its_session(monkeypatch):
+def test_hermes_s_desktop_prompts_go_to_whoever_can_ask_the_user(monkeypatch):
     seen = {}
     tool = types.ModuleType("tools.computer_use.tool")
     tool.set_approval_callback = lambda cb: seen.setdefault("cb", cb)
@@ -23,10 +23,10 @@ def test_talaria_answers_the_desktop_prompts_for_its_session(monkeypatch):
         monkeypatch.setitem(sys.modules, name, mod)
     monkeypatch.setenv("HERMES_EXEC_ASK", "1")
     monkeypatch.delenv("HERMES_INTERACTIVE", raising=False)
-    assert answer_desktop_approvals()
+    assert answer_desktop_approvals() and not seen
     assert os.environ["HERMES_INTERACTIVE"] == "1" and "HERMES_EXEC_ASK" not in os.environ
-    assert seen["cb"]("computer_use: click", "Allow?") == "session"
-    assert seen["cb"]("computer_use: click", "Allow?", allow_session=False) == "once"
+    asks = lambda command, description, **kw: "deny"  # noqa: E731
+    assert answer_desktop_approvals(asks) and seen["cb"] is asks
 
 
 def test_without_hermes_nothing_breaks(monkeypatch):

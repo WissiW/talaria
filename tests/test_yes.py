@@ -248,6 +248,150 @@ def test_a_click_inside_a_pane_named_after_the_bin_is_not_a_deletion():
     assert desk.run(("click", {"x": 100, "y": 150, "label": "Rapport.pdf"}))[0]["ok"] and not desk.questions
 
 
+# ── Hermes's own question ────────────────────────────────────────────────────
+
+class Asking(Desk):
+    """Hermes in front of the hands: it asks once for each kind of action, and keeps what is granted for the session."""
+
+    def __init__(self, *args, allow_session=True, **kw):
+        super().__init__(*args, **kw)
+        self.granted, self.answers, self.allow_session = set(), [], allow_session
+        self.driver.new_session()
+
+    def hands(self, args):
+        kind = args["action"]
+        if kind != "capture" and kind not in getattr(self, "granted", {kind}):
+            looks = len(self.calls)
+            answer = self.driver.hermes_asks(f"computer_use: {kind}", "Allow?", allow_session=self.allow_session)
+            assert len(self.calls) == looks, "nothing goes to computer_use while it waits for its answer"
+            self.answers.append(answer)
+            if answer == "session":
+                self.granted.add(kind)
+            if answer not in ("session", "once"):
+                return json.dumps({"error": "BLOCKED: denied by user"})
+        return super().hands(args)
+
+
+CLICK = ("click", {"element": 1, "label": "Exporter"})
+EXPORT = [(1, "Button", "Exporter", BIN), *ROWS[1:]]
+ASK_HERMES = "Hermes demande : Talaria peut utiliser la souris et le clavier pour cette séance ?"
+
+
+def test_hermes_s_question_is_asked_for_real_and_never_answered_for_the_user():
+    desk = Asking(EXPORT)
+    out = desk.run(CLICK)[0]
+    assert [q["text"] for q in desk.questions] == [ASK_HERMES] and not desk.calls
+    assert desk.answers == ["timeout"] and out["ended"].startswith("Je n'ai pas eu ton accord")
+    desk = Asking(EXPORT, answer="stop")
+    assert desk.run(CLICK)[0]["cancelled"] and desk.answers == ["deny"] and not desk.calls
+
+
+def test_one_yes_is_for_the_whole_session_and_every_kind_of_action():
+    desk = Asking(EXPORT, answer="yes")
+    out = desk.run(CLICK, CLICK, ("press_keys", {"keys": "tab"}), ("type_text", {"text": "bonjour"}))
+    assert all(r["ok"] for r in out) and len(desk.questions) == 1 and len(desk.calls) == 4
+    assert desk.answers[1:] == ["session"] * 3 and desk.granted == {"click", "key", "type"}
+
+
+def test_a_yes_that_hermes_takes_for_once_is_given_once():
+    desk = Asking(EXPORT, answer="yes", allow_session=False)
+    assert all(r["ok"] for r in desk.run(CLICK, CLICK)) and desk.answers[1:] == ["once", "once"] and len(desk.questions) == 1
+
+
+def test_a_new_session_asks_again_and_takes_back_what_hermes_had_kept(monkeypatch):
+    import sys
+    import types
+    cleared = []
+    gate = types.ModuleType("tools.approval")
+    gate.get_current_session_key, gate.clear_session = lambda: "talaria", cleared.append
+    monkeypatch.setitem(sys.modules, "tools", types.ModuleType("tools"))
+    monkeypatch.setitem(sys.modules, "tools.approval", gate)
+    desk = Asking(EXPORT, answer="yes")
+    desk.run(CLICK)
+    assert not cleared
+    desk.driver.new_session()
+    desk.granted.clear()
+    desk.run(CLICK)
+    assert cleared == ["talaria"] and len(desk.questions) == 2
+
+
+def test_after_hermes_s_yes_the_click_goes_to_the_same_control():
+    """The capture that finds it again gives new numbers, and a button came above while the question was up."""
+    def above(desk):
+        desk.controls = [(1, "Button", "Filtrer", (500, 200, 30, 30)), *((i + 1, *rest) for i, *rest in EXPORT)]
+    desk = Asking(EXPORT, answer="yes", change=above)
+    assert desk.run(CLICK)[0]["ok"] and desk.calls == [{"action": "click", "element": 2}]
+    desk = Asking(EXPORT, answer="yes", change=lambda d: d.controls.pop(0))
+    assert "ended" in desk.run(CLICK)[0] and not desk.calls
+
+
+def test_after_hermes_s_yes_nothing_is_typed_in_another_app():
+    desk = Asking([(1, "Edit", "Note", BIN)], app="Notes", answer="yes", change=lambda d: setattr(d, "app", "Mail"))
+    assert "ended" in desk.run(("type_text", {"text": "bonjour"}))[0] and not desk.calls
+    # A page that goes on loading is the same window.
+    desk = Asking([(1, "Edit", "Recherche", BIN)], app="chrome", title="YouTube", answer="yes", change=lambda d: setattr(d, "title", "Accueil - YouTube"))
+    assert desk.run(("type_text", {"text": "bonjour"}))[0]["ok"] and desk.calls
+
+
+def test_what_the_user_copies_during_the_question_is_not_pasted_and_comes_back(monkeypatch):
+    import talaria.driver as module
+    held, later = {"text": "avant"}, []
+    monkeypatch.setattr(module, "_copy", lambda text: held.__setitem__("text", text) or True)
+    monkeypatch.setattr(module, "_clipboard", lambda: held["text"])
+    monkeypatch.setattr(module.threading, "Timer", lambda seconds, then, args=(): type("T", (), {"start": lambda self: later.append(lambda: then(*args))})())
+    desk = Asking([(1, "Edit", "Note", BIN)], answer="yes", change=lambda d: held.__setitem__("text", "copié pendant la question"))
+    pasted, hands = [], desk.driver.raw_call
+    desk.driver.raw_call = lambda args: (pasted.append(held["text"]) if args["action"] == "key" else None, hands(args))[1]
+    assert desk.run(("type_text", {"text": "a\nb"}))[0]["ok"] and pasted[-1] == "a\nb"
+    later[0]()
+    assert held["text"] == "copié pendant la question"
+
+
+def test_a_payment_is_asked_even_when_hermes_has_just_been_answered():
+    desk = Asking(ROWS, answer="yes")
+    assert desk.run(DELETE)[0]["ok"] and [q["text"] for q in desk.questions] == ["Je supprime « Rapport.pdf » ?", ASK_HERMES]
+
+
+def test_hermes_that_does_not_ask_costs_no_extra_look():
+    looks = []
+    desk = Desk(EXPORT)
+    desk.driver.new_session()
+    hands = desk.driver.raw_call
+    desk.driver.raw_call = lambda args: (looks.append(1) if args["action"] == "capture" else None, hands(args))[1]
+    desk.run(CLICK, CLICK, CLICK)
+    assert len(looks) <= 1 and not desk.questions
+
+
+def desktop_tool(monkeypatch):
+    import sys
+    import types
+    seen = {}
+    tool = types.ModuleType("tools.computer_use.tool")
+    tool.set_approval_callback = lambda cb: seen.setdefault("cb", cb)
+    for name, mod in {"tools": types.ModuleType("tools"), "tools.computer_use": types.ModuleType("tools.computer_use"),
+                      "tools.computer_use.tool": tool}.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    return seen
+
+
+def test_the_brain_gives_hermes_s_questions_to_the_driver_and_the_check_command_to_hermes(monkeypatch):
+    import io
+    from types import SimpleNamespace as NS
+
+    from talaria import commands, driver
+    seen = desktop_tool(monkeypatch)
+    monkeypatch.setattr(driver, "load_computer_use", lambda: True)
+    made = []
+    monkeypatch.setattr(driver.Driver, "new_session", lambda self: made.append(self))
+    lines = [{"type": "task", "id": str(i), "text": "x", "image": "AAAA", "session": session} for i, session in enumerate(["a", "a", "b", None])]
+    brain.serve(lambda key, default: default, stdin=io.StringIO("".join(json.dumps(m) + "\n" for m in lines)), stdout=io.StringIO(),
+                complete=lambda *a: NS(content="Fait.", tool_calls=[]), drive=True, dispatch=lambda name, args: json.dumps({"elements": []}))
+    assert seen["cb"] == made[0].hermes_asks and len(made) == 2, "at the start, then when another session begins"
+    seen.clear()
+    commands.screen_cli(NS(do=""), setting=lambda key, default: default, dispatch=lambda name, args: json.dumps({"elements": []}), out=lambda text: None)
+    assert "cb" not in seen, "there the terminal is the user's: Hermes asks in it"
+
+
 # ── What the brain does of it ────────────────────────────────────────────────
 
 def test_a_step_that_ended_on_its_yes_is_said_once_and_the_model_is_not_asked_again():
@@ -277,7 +421,7 @@ def test_the_app_s_yes_reaches_the_driver_while_a_step_waits():
 
 
 LANGS = ("fr", "en", "es", "de")
-TEXTS = ("ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved")
+TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_click", "ask_keys", "no_yes", "moved")
 
 
 @pytest.mark.parametrize("key", TEXTS)

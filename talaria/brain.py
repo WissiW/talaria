@@ -6,7 +6,7 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?}
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args"}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     brain → app   {"type": "stage", "id", "call_id", "state": "start"}  (Windows and Linux) an action really starts
@@ -646,6 +646,10 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
     "ask_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
                  "de": "Soll ich zum Löschen {name} drücken?"},
+    "ask_hermes": {"fr": "Hermes demande : Talaria peut utiliser la souris et le clavier pour cette séance ?",
+                   "en": "Hermes asks: may Talaria use the mouse and keyboard for this session?",
+                   "es": "Hermes pregunta: ¿puede Talaria usar el ratón y el teclado en esta sesión?",
+                   "de": "Hermes fragt: Darf Talaria in dieser Sitzung Maus und Tastatur benutzen?"},
     "no_yes": {"fr": "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?",
                "en": "You didn't answer, so I left it alone. Do you still want it?",
                "es": "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?",
@@ -1370,9 +1374,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
             return 1
-        answer_desktop_approvals()  # else each click waits for a yes asked where nobody looks
         driver = Driver(lambda args: dispatch("computer_use", args), Policy.from_settings(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
+        if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
+            driver.new_session()
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
     send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(),
@@ -1449,6 +1454,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         inbox.put(None)
 
     brain.cancelled = cancelled
+    voice: dict[str, Any] = {}     # the voice session the last request came from
     current: dict[str, str] = {}   # the request being thought about, for abort
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
 
@@ -1531,6 +1537,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             send({"type": "approvals", "mode": mode})
         if driver is not None:
             driver.approvals = mode
+            if task.get("session") and task["session"] != voice.get("session"):
+                if "session" in voice:
+                    driver.new_session()
+                voice["session"] = task["session"]
             driver.target = ""   # each request starts from the window in front
             if not task.get("image"):
                 task = {**task, **driver.look()}

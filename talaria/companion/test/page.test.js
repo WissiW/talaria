@@ -150,3 +150,30 @@ test('the thinking effort has its own line, with every level the app takes, and 
     }
   }
 })
+
+test('where the capsule sits: offered once the Mac app says where it is, and one click moves it', async () => {
+  const module = await page()
+  const sent = []
+  const rest = async (path, options) => {
+    if (options) sent.push(options.body)
+    return { ok: true }
+  }
+  module.default.register({ rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket () {}, setInterval () {} })
+  for (const language of LANGUAGES) {
+    const words = module.LOCALES[language]
+    assert.ok(words.placeRow && words.placeSub && words.placeFree && words.placeTop, language)
+    const top = await shown({ ...RUNNING, place: 'top' }, language)
+    for (const name of ['placeRow', 'placeSub', 'placeFree', 'placeTop']) assert.ok(top.includes(words[name]), `${language} : ${name}`)
+    const choices = () => buttons(module.Page()).filter(b => [words.placeFree, words.placeTop].includes(text(b).trim()))
+    assert.deepStrictEqual(choices().map(b => b.props['aria-checked']), [false, true])
+    sent.length = 0
+    choices()[1].props.onClick()  // already there
+    choices()[0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepStrictEqual(sent, [{ cmd: 'place', which: 'free' }])
+    // Windows, Linux, and a Mac app older than the page: no such place.
+    for (const old of [RUNNING, { ...RUNNING, platform: 'win32' }]) assert.ok(!(await shown(old, language)).includes(words.placeRow), language)
+  }
+  const known = fs.readFileSync(path.join(__dirname, '..', '..', 'dashboard', 'plugin_api.py'), 'utf8').match(/COMMANDS = frozenset\(\{([^}]+)\}/)[1]
+  assert.ok(known.includes('"place"'), 'the page may send it')
+})

@@ -29,7 +29,7 @@ ARCH="$(uname -m)"
 say "→ Compilation de Talaria Live…" "→ Building Talaria Live…"
 xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
   -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
-  -framework ScreenCaptureKit -framework WebKit \
+  -framework ScreenCaptureKit -framework Speech -framework WebKit \
   "$HERE"/Sources/TalariaLive/*.swift -o "$BIN"
 
 say "→ Installation dans $APP" "→ Installing in $APP"
@@ -56,17 +56,26 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>NSMicrophoneUsageDescription</key><string>Talaria Live listens to you to act on your Mac when you speak to it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Talaria Live writes down what you say while you hold its shortcut. It is done on this Mac: your voice does not leave it.</string>
   <key>NSAppleEventsUsageDescription</key><string>Talaria Live reads the address of the open page so it never acts on a bank or tax site.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Talaria Live sets up its voice connection (WebRTC) from your Mac.</string>
 </dict>
 </plist>
 PLIST
-# The permission prompts in French for French users.
+# The permission prompts in the user's language.
 mkdir -p "$APP/Contents/Resources/fr.lproj"
 cat > "$APP/Contents/Resources/fr.lproj/InfoPlist.strings" <<'STRINGS'
 "NSMicrophoneUsageDescription" = "Talaria Live t'écoute pour agir sur ton Mac quand tu lui parles.";
+"NSSpeechRecognitionUsageDescription" = "Talaria Live écrit ce que tu dis pendant que tu tiens son raccourci. C'est fait sur ce Mac : ta voix n'en sort pas.";
 "NSAppleEventsUsageDescription" = "Talaria Live lit l'adresse de la page ouverte pour ne jamais agir sur un site de banque ou d'impôts.";
 "NSLocalNetworkUsageDescription" = "Talaria Live établit sa connexion vocale (WebRTC) depuis ton Mac.";
+STRINGS
+mkdir -p "$APP/Contents/Resources/es.lproj" "$APP/Contents/Resources/de.lproj"
+cat > "$APP/Contents/Resources/es.lproj/InfoPlist.strings" <<'STRINGS'
+"NSSpeechRecognitionUsageDescription" = "Talaria Live escribe lo que dices mientras mantienes su atajo. Se hace en este Mac: tu voz no sale de él.";
+STRINGS
+cat > "$APP/Contents/Resources/de.lproj/InfoPlist.strings" <<'STRINGS'
+"NSSpeechRecognitionUsageDescription" = "Talaria Live schreibt auf, was du sagst, während du ihr Tastenkürzel hältst. Das geschieht auf diesem Mac: Deine Stimme verlässt ihn nicht.";
 STRINGS
 
 # macOS ties the permissions to the signature. The default, ad-hoc, ties them to this exact build: they are granted

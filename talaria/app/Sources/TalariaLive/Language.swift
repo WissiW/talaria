@@ -347,4 +347,18 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Something changed in the meantime, so I did nothing. Shall I try again?", "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?", "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"),
     "Regarde l'écran : je le fais ?":
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
+    "Arrêter":
+        ("Stop", "Detener", "Stoppen"),
+    "C'est arrêté.":
+        ("Stopped.", "Detenido.", "Gestoppt."),
+    "Relâche quand tu as fini.":
+        ("Let go when you're done.", "Suelta cuando termines.", "Lass los, wenn du fertig bist."),
+    "J'écris ce que tu as dit…":
+        ("Writing down what you said…", "Escribo lo que has dicho…", "Ich schreibe auf, was du gesagt hast…"),
+    "Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles.":
+        ("I didn't hear anything. Hold ⌃ Space while you talk.", "No he oído nada. Mantén ⌃ Espacio mientras hablas.", "Ich habe nichts gehört. Halte ⌃ Leertaste gedrückt, während du sprichst."),
+    "La touche est restée enfoncée. Je n'ai rien gardé.":
+        ("The key stayed down. I kept nothing.", "La tecla se ha quedado pulsada. No he guardado nada.", "Die Taste blieb gedrückt. Ich habe nichts behalten."),
+    "Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande.":
+        ("I can't listen to you this way yet. Type your request instead.", "Todavía no puedo escucharte así. Escríbeme lo que necesitas.", "So kann ich dir noch nicht zuhören. Schreib mir deine Anfrage."),
 ]

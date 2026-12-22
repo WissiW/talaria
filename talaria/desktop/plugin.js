@@ -73,6 +73,10 @@ const LOCALES = {
     journalOff: "No",
     journalEach: "One per session",
     journalOne: "Just one",
+    placeRow: "Where the capsule sits",
+    placeSub: "At the top: under the notch if your screen has one, otherwise just below the menu bar.",
+    placeFree: "Where I put it",
+    placeTop: "Top of the screen",
     journalSubOne: "All in a row in the “Talaria” conversation, where you can also talk to your agent",
     journalSubOff: "Nothing is kept in Hermes",
     appMissing: "The Mac app still needs installing",
@@ -184,6 +188,10 @@ const LOCALES = {
     journalOff: "Non",
     journalEach: "Une par session",
     journalOne: "Une seule",
+    placeRow: "Place de la capsule",
+    placeSub: "En haut : sous l'encoche si ton écran en a une, sinon juste sous la barre des menus.",
+    placeFree: "Où je la pose",
+    placeTop: "En haut de l'écran",
     journalSubOne: "Toutes à la suite dans la discussion « Talaria », où tu peux aussi parler à ton agent",
     journalSubOff: "Rien n'est gardé dans Hermes",
     appMissing: "Il reste à installer l'app Mac",
@@ -295,6 +303,10 @@ const LOCALES = {
     journalOff: "No",
     journalEach: "Una por sesión",
     journalOne: "Solo una",
+    placeRow: "Lugar de la cápsula",
+    placeSub: "Arriba: bajo el notch si tu pantalla lo tiene; si no, justo debajo de la barra de menús.",
+    placeFree: "Donde la pongo",
+    placeTop: "Arriba de la pantalla",
     journalSubOne: "Todas seguidas en la conversación «Talaria», donde también puedes hablar con tu agente",
     journalSubOff: "No se guarda nada en Hermes",
     appMissing: "Falta instalar la app para Mac",
@@ -434,6 +446,10 @@ const LOCALES = {
     journalOff: "Nein",
     journalEach: "Eine pro Sitzung",
     journalOne: "Nur eine",
+    placeRow: "Platz der Kapsel",
+    placeSub: "Oben: unter der Notch, wenn dein Bildschirm eine hat, sonst direkt unter der Menüleiste.",
+    placeFree: "Wo ich sie hinlege",
+    placeTop: "Oben am Bildschirm",
     journalSubOne: "Alle nacheinander im Gespräch „Talaria“, wo du auch mit deinem Agenten sprechen kannst",
     journalSubOff: "In Hermes wird nichts gespeichert",
     appMissing: "Die Mac-App muss noch installiert werden",
@@ -1141,6 +1157,8 @@ function Foot({ state, t, open }) {
         const current = now.journal === false ? 'off' : now.journal_one ? 'one' : 'on'
         return jsx('button', { type: 'button', role: 'radio', 'aria-checked': current === id, disabled: busy, onClick: () => current !== id && void choose('journal', id, { journal: id !== 'off', ...(id !== 'off' ? { journal_one: id === 'one' } : {}) }), children: label }, id)
       }) }) }),
+      state.place && state.platform === 'darwin' ? jsx(Row, { title: t('placeRow'), sub: t('placeSub'), children: jsx('div', { className: 'tal-seg', role: 'radiogroup', 'aria-label': t('placeRow'), children: [['free', t('placeFree')], ['top', t('placeTop')]].map(([id, label]) =>
+        jsx('button', { type: 'button', role: 'radio', 'aria-checked': state.place === id, onClick: () => state.place !== id && void command('place', { which: id }), children: label }, id)) }) }) : null,
       state.platform && state.platform !== 'darwin' ? null : jsx(Switch, { title: t('guided'), sub: t('guidedSub'), on: Boolean(state.guided), onClick: () => command('guided') })
     ]
   })

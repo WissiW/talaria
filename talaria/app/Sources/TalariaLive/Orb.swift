@@ -61,11 +61,11 @@ struct Orb: View {
 
     private func draw(_ context: inout GraphicsContext, _ size: CGSize, _ now: Double) {
         let mode = activity.mode
-        let working = mode == .acting || mode == .connecting
+        let working = mode == .acting || mode == .connecting || mode == .behind
         let level = mode == .listening ? activity.micLevel : mode == .speaking ? activity.voiceLevel : 0
         let speed = working ? 2.0 : mode == .speaking ? 1.7 : mode == .listening ? 1.05 : 0.6
         motion.step(now, speed: speed, energy: min(1, level * 5), warm: mode == .confirm || mode == .error,
-                    grey: mode == .muted || mode == .paused || mode == .idle, still: still)  // less motion: the clock stands, the colour changes at once
+                    grey: mode == .muted || mode == .paused || mode == .idle || mode == .behind, still: still)  // less motion: the clock stands, the colour changes at once
         let t = motion.phase, energy = motion.energy
         func tone(_ cool: RGB, _ hot: RGB) -> RGB {
             let c = cool.mix(hot, motion.warm)

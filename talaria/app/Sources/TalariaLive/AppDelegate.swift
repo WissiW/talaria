@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var hotKey: HotKey?
     private let session = SessionController()
+    private lazy var behind = Behind(session)
     private var link: ControlServer?
 
     /// Opened again from the Finder or Spotlight: the same as ⌃ Space.
@@ -33,10 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if phase == .connecting && !AXIsProcessTrusted() { AccessGuide.shared.help(invite: true) }
         }
         let data = Settings.shared.data
-        hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] in
-            self?.session.toggle()
+        hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] down, at in
+            self?.behind.key(down: down, at: at)
         }
         Activity.shared.guided = data.guided
+        NotchEdge.shared.update()
         rebuildMenu()
         checkShortcut()
         Permissions.askAll()
@@ -61,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "mic": session.toggleMic()
         case "cancel": session.cancelCurrent()
         case "guided": toggleGuided()
+        case "place": session.setPlace(request["which"] as? String ?? "")
         case "permissions": Permissions.open(request["which"] as? String ?? "")
         case "say":
             let text = ((request["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

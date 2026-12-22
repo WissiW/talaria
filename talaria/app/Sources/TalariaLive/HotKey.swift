@@ -3,34 +3,53 @@ import Foundation
 
 /// A system-wide keyboard shortcut (Carbon hot key: works from any app, needs no permission).
 final class HotKey {
-    private static var handlers: [UInt32: () -> Void] = [:]
+    /// Down or up, and when (seconds since the Mac started).
+    typealias Handler = (_ down: Bool, _ at: TimeInterval) -> Void
+    private static var handlers: [UInt32: Handler] = [:]
     private static var installed = false
     private static var nextID: UInt32 = 1
     private var reference: EventHotKeyRef?
 
-    init?(keyCode: UInt32, modifiers: UInt32, handler: @escaping () -> Void) {
-        let identifier = HotKey.nextID
-        HotKey.nextID += 1
-        HotKey.handlers[identifier] = handler
-        if !HotKey.installed {
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    init?(keyCode: UInt32, modifiers: UInt32, handler: @escaping Handler) {
+        let identifier = HotKey.listen(handler)
+        guard HotKey.installed else { return nil }
+        let hotKeyID = EventHotKeyID(signature: OSType(0x5441_4C41), id: identifier)  // 'TALA'
+        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &reference)
+        if status != noErr { return nil }
+    }
+
+    private static func listen(_ handler: @escaping Handler) -> UInt32 {
+        let identifier = nextID
+        nextID += 1
+        handlers[identifier] = handler
+        if !installed {
+            let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map { EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0)) }
             let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
                 var hotKeyID = EventHotKeyID()
                 let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                                EventParamType(typeEventHotKeyID), nil,
                                                MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
                 if result == noErr {
-                    let id = hotKeyID.id
-                    DispatchQueue.main.async { HotKey.handlers[id]?() }
+                    let id = hotKeyID.id, down = GetEventKind(event) == UInt32(kEventHotKeyPressed), at = GetEventTime(event)
+                    DispatchQueue.main.async { HotKey.handlers[id]?(down, at) }
                 }
                 return noErr
-            }, 1, &spec, nil, nil)
-            if status != noErr { return nil }
-            HotKey.installed = true
+            }, kinds.count, kinds, nil, nil)
+            installed = status == noErr
         }
-        let hotKeyID = EventHotKeyID(signature: OSType(0x5441_4C41), id: identifier)  // 'TALA'
-        let status = RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &reference)
-        if status != noErr { return nil }
+        return identifier
+    }
+
+    /// Self-test: macOS's own events, sent to this app alone; no shortcut is taken from anyone.
+    static func test(_ handler: @escaping Handler) -> Handler {
+        let identifier = listen(handler)
+        return { down, at in
+            var event: EventRef?
+            var hotKeyID = EventHotKeyID(signature: OSType(0x5441_4C41), id: identifier)
+            CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(down ? kEventHotKeyPressed : kEventHotKeyReleased), at, 0, &event)
+            SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &hotKeyID)
+            SendEventToEventTarget(event, GetApplicationEventTarget())
+        }
     }
 
     /// A shortcut of macOS itself (⌃ Space changes the keyboard layout when there are several): registering it

@@ -3,6 +3,7 @@ import Carbon
 import ApplicationServices
 import AVFoundation
 import ScreenCaptureKit
+import SwiftUI
 
 /// `TalariaLive --selftest [--live]`: checks what can be checked without a person, through the app's
 /// own code. Never clicks, types or asks for a permission.
@@ -43,6 +44,8 @@ enum SelfTest {
                 replay(arguments[index + 1], offscreen: !arguments.contains("--visible"))
             } else if arguments.contains("--capsule") {
                 capsuleTrial(offscreen: !arguments.contains("--visible"), photos: arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
+            } else if arguments.contains("--top") {
+                topTrial(photos: arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil })
             } else if let index = arguments.firstIndex(of: "--mark"), arguments.count > index + 1 {
                 markTrial(folder: arguments[index + 1])
             } else if arguments.contains("--open") {
@@ -818,6 +821,427 @@ enum SelfTest {
         defaults.setVolatileDomain(given, forName: UserDefaults.argumentDomain)
         check("Une place gardée d'un écran plus grand reste sur celui-ci", frame.maxY <= area.maxY && frame.minY >= area.minY && frame.midX == area.midX,
               "haut du panneau à \(frame.maxY), écran jusqu'à \(area.maxY)")
+    }
+
+    /// A made-up ear: no microphone, no recogniser, no permission.
+    private final class FakeEar: Ear {
+        var onSound: ((Double) -> Void)?
+        var onEnd: ((Heard) -> Void)?
+        var isOpen = false, finished = false, dropped = false
+        func open() { isOpen = true }
+        func finish() { isOpen = false; finished = true }
+        func drop() { isOpen = false; dropped = true }
+    }
+
+    /// A MacBook Air's screen, as it describes itself, and one without a notch, both far from the real ones.
+    private static func airScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
+        TopScreen(frame: NSRect(x: x, y: 0, width: 1710, height: 1112), visible: NSRect(x: x, y: hidden ? 0 : 77, width: 1710, height: hidden ? 1112 : 997), safeTop: 37.5,
+                  left: NSRect(x: x, y: 1074.5, width: 751, height: 37.5), right: NSRect(x: x + 959, y: 1074.5, width: 751, height: 37.5), bar: 38)
+    }
+    private static func plainScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
+        TopScreen(frame: NSRect(x: x, y: 0, width: 1920, height: 1080), visible: NSRect(x: x, y: 0, width: 1920, height: hidden ? 1080 : 1050), bar: 30)
+    }
+
+    /// The top of the screen, and the key held down. On made-up screens far away, with a made-up ear: nothing shows, no
+    /// microphone opens.
+    private static func topTrial(photos: String?) {
+        line("\nLe haut de l'écran")
+        placeCases()
+        keyCases()
+        let edge = DispatchQueue.main.sync { NotchEdge() }
+        topCapsule(edge)
+        behindTrial(edge, photos: photos)
+        hushTrial()
+        if let photos { topPhotos(edge, photos) }
+    }
+
+    private static func placeCases() {
+        let air = airScreen(0), plain = plainScreen(1710), words = NSSize(width: 438, height: 58)
+        check("L'encoche est lue sur l'écran", air.notch == NSRect(x: 751, y: 1074.5, width: 208, height: 37.5) && plain.notch == nil, "\(String(describing: air.notch))")
+        check("Le verre pend au milieu, 8 points sous l'encoche ou sous la barre des menus", air.hang(words) == NSRect(x: 636, y: 1008, width: 438, height: 58)
+              && plain.hang(words) == NSRect(x: 2451, y: 984, width: 438, height: 58), "\(air.hang(words)), \(plain.hang(words))")
+        check("Quand il grandit, son haut ne bouge pas", air.hang(NSSize(width: 505, height: 240)).maxY == air.hang(words).maxY, "")
+        check("La barre des menus cachée garde sa place", plainScreen(0, hidden: true).hang(words).maxY == plainScreen(0).hang(words).maxY && airScreen(0, hidden: true).band >= 37.5, "\(airScreen(0, hidden: true).band)")
+        check("Sans encoche, la moitié basse de la sphère sort de la barre des menus", plain.half(NSSize(width: 58, height: 58)) == NSRect(x: 2641, y: 1021, width: 58, height: 29), "\(plain.half(NSSize(width: 58, height: 58)))")
+        let near = [NSPoint(x: 855, y: 1030), NSPoint(x: 760, y: 1000), NSPoint(x: 855, y: 1090)], far = [NSPoint(x: 855, y: 960), NSPoint(x: 700, y: 1030), NSPoint(x: 855, y: 1130)]
+        check("Assez près de l'encoche, elle s'y range ; plus loin, non", near.allSatisfy(air.takes) && !far.contains(where: air.takes), "")
+        let real = DispatchQueue.main.sync { NSScreen.screens.map(TopScreen.init) }
+        check("Les écrans de ce Mac se laissent lire", !real.isEmpty && real.allSatisfy { (20...80).contains($0.band) && $0.frame.contains($0.hang(words)) }, "\(real.map(\.band))")
+    }
+
+    private static func keyCases() {
+        /// The steps told; the clock advances by twentieths of a second as the app's does.
+        func steps(_ work: (HeldKey, (_ from: Double, _ to: Double, _ isDown: Bool) -> Void) -> Void) -> [HeldKey.Step] {
+            var told: [HeldKey.Step] = []
+            let key = HeldKey()
+            key.tell = { told.append($0) }
+            work(key) { from, to, isDown in for tick in stride(from: from, to: to, by: 0.05) { key.tick(tick, isDown: isDown) } }
+            return told
+        }
+        let cases: [(String, [HeldKey.Step], [HeldKey.Step])] = [
+            ("0,39 s : un appui court", [.pressed, .short], steps { $0.down(0); $1(0.05, 0.39, true); $0.up(0.39) }),
+            ("0,41 s : la touche est tenue, puis relâchée", [.pressed, .hold, .released], steps { $0.down(0); $1(0.05, 0.401, true); $0.up(0.41) }),
+            ("0,41 s, dit en retard par macOS : tenue aussi", [.pressed, .hold, .released], steps { key, _ in key.down(0); key.up(0.41) }),
+            ("La touche répétée n'est qu'un seul appui", [.pressed, .hold, .released], steps { $0.down(0); $1(0.05, 0.3, true); $0.down(0.3); $1(0.3, 2, true); $0.down(2); $0.up(2.1) }),
+            ("Relâchée sans que macOS le dise : fini quand même", [.pressed, .hold, .released], steps { $0.down(0); $1(0.05, 2, true); $1(2, 2.3, false) }),
+            ("Un appui court relâché sans que macOS le dise", [.pressed, .short], steps { $0.down(0); $1(0.05, 0.2, true); $1(0.2, 0.7, false) }),
+            ("Une touche que macOS ne laisse pas lire reste tenue", [.pressed, .hold, .released], steps { $0.down(0); $1(0.05, 2, false); $0.up(2) }),
+            ("Ni lue ni relâchée : l'appui suivant jette le premier", [.pressed, .hold, .dropped, .pressed], steps { $0.down(0); $1(0.05, 2, false); $0.down(5) }),
+            ("Une minute : personne ne la tient", [.pressed, .hold, .stuck], steps { $0.down(0); $1(0.05, 61, true); $0.down(61); $1(61, 70, true); $0.up(70) }),
+            ("Après une minute, relâchée, elle remarche", [.pressed, .hold, .stuck, .pressed, .short], steps { $0.down(0); $1(0.05, 61, true); $1(61, 61.3, false); $0.down(62); $0.up(62.2) }),
+            ("Plus personne : jeté, et la touche encore tenue ne relance rien", [.pressed, .hold, .dropped], steps { $0.down(0); $1(0.05, 2, true); $0.drop(); $1(2, 3, true); $0.up(3) }),
+        ]
+        for (name, wanted, told) in cases { check(name, told == wanted, "\(told)") }
+
+        var events: [String] = []
+        DispatchQueue.main.sync {
+            let send = HotKey.test { down, at in events.append("\(down ? "enfoncée" : "relâchée") \(at)") }
+            send(true, 10); send(false, 10.5)
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+        check("macOS dit quand la touche descend et quand elle remonte", DispatchQueue.main.sync { events } == ["enfoncée 10.0", "relâchée 10.5"], "\(events)")
+    }
+
+    /// The capsule itself, kept at the top: its window, its widths, in and out by hand.
+    private static func topCapsule(_ edge: NotchEdge) {
+        let air = airScreen(-9_000), pill = DispatchQueue.main.sync { Pill(edge: edge) }, shared = Activity.shared
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func after(_ work: @escaping (Activity) -> Void) -> NSRect { look { work(shared) }; Thread.sleep(forTimeInterval: 1); return look { pill.testPanel()?.frame ?? .zero } }
+        var looks: [NotchEdge.Look] = []
+        let voice = NSView()
+        look {
+            edge.screens = { [air] }
+            pill.mainScreen = { air }
+            pill.allScreens = { looks.append(edge.look); return [air] }
+            shared.atTop = true
+            edge.update()
+        }
+        let rest = look { (edge.look, edge.panel) }
+        check("Gardée en haut et repliée : le bord de l'encoche, pâle, sous lequel les clics passent",
+              rest.0 == .rest && look { rest.1?.ignoresMouseEvents == true && rest.1?.level == .statusBar && rest.1?.frame.insetBy(dx: 14, dy: 0).minX == air.notch?.minX && rest.1?.frame.maxY == 1112 },
+              "\(rest.0), \(look { rest.1?.frame ?? .zero })")
+        look { edge.screens = { [plainScreen(-9_000)] }; edge.update() }
+        check("Sans encoche, aucun bord", look { edge.panel?.isVisible != true }, "")
+        look { edge.screens = { [air] }; edge.update() }
+
+        pill.show()
+        pill.host(voice)
+        let sphere = after { $0.phase = .live; $0.micOn = true }
+        check("En haut, sa fenêtre est la sphère et rien d'autre : tout le reste se clique", sphere == air.hang(NSSize(width: 58, height: 58)), "\(sphere)")
+        check("Le bord s'éteint quand la capsule est là", look { edge.look == .off && edge.panel?.isVisible != true }, "")
+        let voiced = { look { voice.window.map { voice.convert(voice.bounds, to: nil).intersects(NSRect(origin: .zero, size: $0.frame.size)) } ?? false } }
+        check("La voix qu'elle héberge reste dans sa fenêtre", voiced(), "")
+        var tops = Set<CGFloat>(), spheres = Set<CGFloat>(), widths = Set<CGFloat>()
+        for text in ["Oui.", "Ton appel avec Sarah est demain à 16 h.", String(repeating: "Ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour. ", count: 3)] {
+            let frame = after { $0.asked("x"); $0.says(text) }
+            tops.insert(frame.maxY); widths.insert(frame.width); look { _ = spheres.insert(pill.testSphere().x) }
+            check("Sa fenêtre suit le verre au point près", look { let glass = pill.testLayout().glass; return abs(frame.height - glass.height) < 1 && abs(frame.width - glass.width) < 1 }, "\(frame.size)")
+        }
+        check("Les mots changent, ni la sphère ni le stop ne bougent", tops == [1066] && widths == [438] && spheres.count == 1, "\(tops), \(widths), \(spheres)")
+        var stops = 0
+        look { pill.onStop = { stops += 1 }; pill.testLayout().hover = true }
+        let hovered = after { _ in }
+        look { let glass = pill.testLayout().glass; _ = pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }
+        Thread.sleep(forTimeInterval: 0.2)
+        check("Sous la souris, d'autres boutons, sans que le stop bouge", hovered.width == 438 && hovered.maxY == 1066 && look { stops == 1 }, "\(hovered), \(stops) arrêt(s)")
+        look { pill.testLayout().rest() }
+        let list = after { $0.offer("Lequel ?", Choices.make([["title": "Un"], ["title": "Deux"], ["title": "Trois"]])) }
+        check("Une liste : 505 points, vers le bas", list.width == 505 && list.maxY == 1066 && list.height > 120, "\(list)")
+        look { pill.stepAside(true) }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Un seul verre à la fois : elle s'efface derrière la sphère de l'autre, sa voix toujours là",
+              look { pill.testPanel()?.alphaValue == 0 && pill.testPanel()?.frame == air.hang(NSSize(width: 58, height: 58)) } && voiced(), "\(look { pill.testPanel()?.frame ?? .zero })")
+        look { pill.stepAside(false) }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Puis elle revient", look { pill.testPanel()?.alphaValue == 1 && pill.testPanel()?.frame.width == 505 }, "")
+
+        // Out by hand, and in again.
+        look { Kept["capsulePosition"] = nil; shared.dropChoices(); shared.begin(); shared.phase = .live }
+        Thread.sleep(forTimeInterval: 1)
+        let before = look { pill.testSphere() }
+        look { _ = pill.testDrag(from: 0, by: NSSize(width: 40, height: -400)) }
+        Thread.sleep(forTimeInterval: 0.6)
+        let free = look { (pill.testSphere(), pill.testPanel()?.frame.size ?? .zero, shared.atTop) }
+        check("Tirée vers le bas, elle est libre, sa sphère là où on l'a lâchée", !free.2 && abs(free.0.x - before.x - 40) <= 1 && abs(free.0.y - before.y + 400) <= 1 && free.1 == Pill.size
+              && look { Kept["capsuleAtTop"] == nil }, "\(before) puis \(free)")
+        let place = look { Kept["capsulePosition"] }
+        look { looks = []; _ = pill.testDrag(from: 0, up: 29, by: NSSize(width: -30, height: 400)) }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Remontée assez près, le bord s'allume ; lâchée, elle s'y range", looks.contains(.turning) && look { shared.atTop && Kept["capsuleAtTop"] != nil && pill.testPanel()?.frame.maxY == 1066 && edge.look == .off },
+              "\(looks), \(look { pill.testPanel()?.frame ?? .zero })")
+        check("Son autre place n'est pas perdue", place != nil && look { Kept["capsulePosition"] } == place, "\(place ?? "rien")")
+        let said = look { shared.snapshot()["place"] as? String }
+        check("La page sait où elle est", said == "top", "\(said ?? "rien")")
+        look { pill.hide() }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Repliée, le bord de l'encoche revient", look { edge.look == .rest && pill.testPanel()?.isVisible == false }, "\(look { edge.look })")
+        look { edge.working = true }
+        check("Un travail derrière : le bord tourne", look { edge.look == .turning && edge.panel?.isVisible == true }, "")
+        look { edge.working = false; shared.atTop = false; edge.update() }
+        check("Posée ailleurs : plus de bord", look { edge.look == .off && edge.panel?.isVisible != true }, "")
+        // Where it is put down, nothing changes: the same large window as before.
+        look { shared.begin(); shared.phase = .live }
+        pill.show()
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Posée où on veut, sa fenêtre est celle d'avant", look { pill.testPanel()?.frame.size == Pill.size && pill.testPanel()?.hasShadow == false && NSStringFromPoint(NSPoint(x: pill.testPlace().x + 500, y: pill.testPlace().y)) == place },
+              "\(look { pill.testPlace() }), \(place ?? "")")
+        look { pill.hide() }
+    }
+
+    /// The key held down, from the press to the words, with everything that can go wrong on the way.
+    private static func behindTrial(_ edge: NotchEdge, photos: String?) {
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+        var ears: [FakeEar] = [], presses = 0, taken: [String] = [], cancelled = 0, hush: [String] = [], fields = 0, clock = 100.0, down = false
+        var ear: FakeEar { ears.first ?? FakeEar() }
+        let session = look { SessionController() }
+        let behind = look { () -> Behind in
+            let behind = Behind(edge: edge)
+            behind.pill.mainScreen = { airScreen(-9_000) }
+            behind.pill.allScreens = { [airScreen(-9_000)] }
+            behind.makeEar = { ears.append(FakeEar()); return ears[ears.count - 1] }
+            behind.press = { presses += 1 }
+            behind.hush = { on, shown in hush.append(on ? shown ? "coupé" : "sourd" : "écoute") }
+            behind.openField = { fields += 1 }
+            behind.now = { clock }
+            behind.isDown = { down }
+            behind.pace = 0.2
+            session.onNobody = { [weak behind] in behind?.drop() }
+            return behind
+        }
+        func text() -> String { look { behind.pill.testVisible() ? behind.activity.words.text : "" } }
+        func mode() -> Activity.Mode { look { behind.activity.mode } }
+        func press() { look { down = true; behind.key(down: true, at: clock); for _ in 0..<2 { clock += 0.05; behind.tick() } } }
+        func hold(_ seconds: Double) { look { for _ in 0..<Int(seconds / 0.05) { clock += 0.05; behind.tick() } } }
+        func letGo() { look { down = false; behind.key(down: false, at: clock) } }
+        func fresh() { look { behind.tuck(); ears = []; presses = 0; taken = []; cancelled = 0; hush = []; fields = 0 }; wait(0.4) }
+
+        press()
+        check("Tant que rien ne peut se faire derrière, la touche est l'appui court, tout de suite", look { presses == 1 && ears.isEmpty }, "\(presses)")
+        hold(1); letGo()
+        check("… et la tenir n'ouvre aucun micro", look { presses == 1 && ears.isEmpty && !behind.pill.testVisible() }, "")
+
+        look { behind.take = { taken.append($0) }; behind.cancel = { cancelled += 1 } }
+        fresh()
+        press(); hold(0.25)
+        check("Avant 0,4 s, rien ne se montre et aucun micro ne s'ouvre", look { presses == 0 && ears.isEmpty && !behind.pill.testVisible() }, "")
+        letGo(); wait(0.1)
+        check("Un appui court : le même appui qu'avant, au relâchement", look { presses == 1 && ears.isEmpty && !behind.pill.testVisible() && hush.last == "écoute" }, "\(presses), \(hush)")
+
+        fresh()
+        press(); hold(0.4); wait(0.1)
+        check("Tenue : elle écoute, en haut", look { ears.count == 1 && ear.isOpen } && text() == L("Relâche quand tu as fini."), text())
+        check("Grise tant que le micro n'entend pas vraiment", mode() == .idle, "\(mode())")
+        look { ear.onSound?(0.1); clock += 0.05; behind.tick() }
+        check("Bleue quand il entend", mode() == .listening && look { behind.activity.micLevel > 0 }, "\(mode())")
+        hold(0.8)
+        check("Plus aucun son : elle ne dit plus qu'elle écoute", mode() == .idle, "\(mode())")
+        check("La conversation ouverte n'entend plus, et le dit", look { hush } == ["sourd", "coupé"], "\(look { hush })")
+        letGo()
+        check("Relâchée : le micro est fermé aussitôt, le son est gardé pour l'écrire", look { !ear.isOpen && ear.finished && !ear.dropped } && mode() == .behind, "\(mode())")
+        check("La conversation entend de nouveau", look { hush.last } == "écoute", "\(look { hush })")
+        wait(0.5)
+        check("Les mots tardent : elle le dit", text() == L("J'écris ce que tu as dit…"), text())
+        look { ear.onEnd?(.words(" réponds à Sarah que c'est bon ")) }
+        wait(0.1)
+        check("Tes mots, tels qu'entendus, et le travail commence", look { taken.count == 1 && behind.activity.words.yours } && text().lowercased().contains("sarah"), "\(look { taken }) — \(text())")
+        wait(1)
+        check("Lus, ils s'en vont", !look { behind.pill.testVisible() }, "")
+
+        // Every way a hold ends without its release: the microphone closes, the sound is thrown away.
+        let ends: [(String, () -> Void)] = [
+            ("la session change", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil) }),
+            ("le Mac s'endort", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("l'écran s'éteint", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }),
+            ("le cerveau meurt", { behind.drop() }),
+        ]
+        for (name, end) in ends {
+            fresh()
+            press(); hold(0.6); look(end); wait(0.2)
+            let closed = look { ears.count == 1 && !ear.isOpen && ear.dropped && !ear.finished && !behind.pill.testVisible() }
+            look { ear.onEnd?(.words("trop tard")) }
+            letGo(); wait(0.1)
+            check("Le micro se ferme et rien n'est gardé : \(name)", closed && look { taken.isEmpty && presses == 0 && hush.last == "écoute" }, "\(look { hush })")
+        }
+        fresh()
+        press(); hold(1); look { down = false }; hold(0.3)
+        check("Relâchée sans que macOS le dise : le micro se ferme", look { ears.count == 1 && ear.finished && !ear.isOpen }, "")
+        fresh()
+        press(); hold(61); wait(0.1)
+        check("Une minute : le micro se ferme, rien n'est gardé, et elle le dit", look { ear.dropped && !ear.isOpen && taken.isEmpty } && text() == L("La touche est restée enfoncée. Je n'ai rien gardé."), text())
+        letGo()
+
+        fresh()
+        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("")) }; wait(0.1)
+        check("Rien entendu : elle dit comment faire", look { taken.isEmpty } && text().replacingOccurrences(of: "\u{a0}", with: " ") == L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), text())
+        fresh()
+        press(); hold(0.6); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
+        check("Pas de micro : elle le dit, et le relâchement n'y change rien", mode() == .error && look { taken.isEmpty && !ear.finished }, text())
+        fresh()
+        press(); hold(0.6); look { ear.onEnd?(.cannot) }; wait(0.1)
+        let early = look { fields }
+        letGo()
+        check("Elle ne sait pas écouter dans cette langue : un champ pour écrire, une fois la touche relâchée", early == 0 && look { fields == 1 && behind.activity.line?.field == true } && text() == L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), text())
+        look { behind.pill.testSubmit("Cherche un train pour Lyon") }; wait(0.1)
+        check("Écrite, la demande part de même", look { taken == ["Cherche un train pour Lyon"] && behind.activity.line?.field == false }, "\(look { taken })")
+        fresh()
+        press(); hold(0.6); look { ear.onEnd?(.asks) }; wait(0.4)
+        let hidden = look { !behind.pill.testVisible() }
+        letGo(); look { ear.onEnd?(.cannot) }; wait(0.1)
+        check("macOS pose sa question : elle laisse la place ; refusé, le champ", hidden && look { fields == 1 }, text())
+
+        fresh()
+        press(); hold(0.6); letGo(); wait(0.5)
+        look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.3)
+        look { ear.onEnd?(.words("trop tard")) }; wait(0.1)
+        check("Le carré arrête : ce qui s'écrivait ne part pas", look { taken.isEmpty && ear.dropped && cancelled == 0 } && text() == L("C'est arrêté."), text())
+        check("Elle ne se déplace pas à la main", look { let place = behind.pill.testPlace(); _ = behind.pill.testDrag(from: 0, by: NSSize(width: 60, height: -300)); return behind.pill.testPlace() == place }, "")
+        look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.4)
+        check("La croix ferme", !look { behind.pill.testVisible() }, text())
+
+        // Kept at the top, the open conversation leaves its place, and hears again only once it has it back.
+        fresh()
+        look { Activity.shared.atTop = true }
+        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("Cherche un train")) }; wait(0.1)
+        let deaf = look { hush.last }
+        wait(1)
+        check("Deux verres en haut : la conversation réentend quand sa capsule revient", deaf == "coupé" && look { hush.last } == "écoute", "\(look { hush })")
+        look { Activity.shared.atTop = false }
+
+        // Without a notch, at work.
+        look { behind.pill.hangsOn = plainScreen(-9_000); behind.say(.init(mode: .behind, half: true)) }; wait(0.6)
+        check("Au travail sans encoche : la moitié basse de la sphère, sous la barre", look { behind.pill.testPanel()?.frame == plainScreen(-9_000).half(NSSize(width: 58, height: 58)) }, "\(look { behind.pill.testPanel()?.frame ?? .zero })")
+        look { behind.pill.testLayout().hover = true }; wait(0.5)
+        check("La souris dessus ne l'ouvre pas", look { behind.pill.testLayout().glass.size == CGSize(width: 58, height: 58) }, "\(look { behind.pill.testLayout().glass.size })")
+        fresh()
+
+        // The four languages: whole, at the width of the words.
+        let before = Kept["language"]
+        for language in Language.known {
+            look { Language.use(language) }
+            let lines: [Activity.Line] = [
+                .init(mode: .idle, text: L("Relâche quand tu as fini.")), .init(mode: .behind, text: L("J'écris ce que tu as dit…"), button: .stop),
+                .init(mode: .muted, text: L("C'est arrêté."), button: .close), .init(mode: .muted, text: L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), button: .close),
+                .init(mode: .muted, text: L("La touche est restée enfoncée. Je n'ai rien gardé."), button: .close), .init(mode: .error, text: L("Micro indisponible : %@", L("aucun micro trouvé")), button: .close),
+                .init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true)]
+            for shown in lines {
+                look { behind.pill.hangsOn = airScreen(-9_000); behind.say(shown) }; wait(0.7)
+                let frame = look { behind.pill.testPanel()?.frame ?? .zero }, needs = Words.height(Words.tied(shown.text))
+                check("\(language) : « \(shown.text) »", frame.width == (shown.field ? 505 : 438) && frame.maxY == 1066 && needs <= 62 && frame.height >= max(58, needs + 18) - 1, "\(frame.size), \(needs)")
+            }
+        }
+        look { Language.use(before ?? "fr") }
+        fresh()
+
+        check("macOS sait quoi dire quand elle demandera à écouter", Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil, "")  // without it the app would be stopped
+        // What the recogniser is asked for, and what it says after a silence.
+        let known = ["fr-CA", "fr-FR", "en-GB", "en-US", "de-AT", "de-DE", "es-ES", "es-MX", "yue-CN"]
+        let picked = ["fr", "en", "de-AT", "es-419", "en_GB", "it"].map { MacEar.language($0, among: known) ?? "aucune" }
+        check("La langue de Talaria est demandée au Mac", picked == ["fr-FR", "en-US", "de-AT", "es-ES", "en-GB", "aucune"], "\(picked)")
+        func said(_ parts: [(String, Bool)]) -> String { var said = Said(); for part in parts { said.hear(part.0, ends: part.1) }; return said.text }
+        check("Après un silence, le début n'est ni perdu ni répété", said([("Réponds", false), ("Réponds à Sarah", true), ("que", false), ("que c'est bon", true)]) == "Réponds à Sarah que c'est bon"
+              && said([("Réponds", false), ("Réponds à Sarah", true), ("Réponds à Sarah que", false), ("Réponds à Sarah, que c'est bon.", true)]) == "Réponds à Sarah, que c'est bon.", "")
+    }
+
+    /// The open conversation while the key is held: its microphone, and what its capsule says of it.
+    private static func hushTrial() {
+        let session = DispatchQueue.main.sync { () -> SessionController in let s = SessionController(); s.dryRun = true; Activity.shared.begin(); s.testGoesLive(); return s }
+        func state(_ work: @escaping () -> Void) -> [Bool] {
+            DispatchQueue.main.sync(execute: work)
+            Thread.sleep(forTimeInterval: 0.2)
+            return DispatchQueue.main.sync { [session.testVoiceMuted(), Activity.shared.micOn] }
+        }
+        let all = [state { session.hush(true, shown: false) }, state { session.hush(true, shown: true) }, state { session.hush(false, shown: true) }]
+        check("La touche tenue coupe le micro de la conversation, puis le rend", all == [[true, true], [true, false], [false, true]], "\(all)")
+        let off = [state { session.toggleMic() }, state { session.hush(true, shown: true) }, state { session.hush(false, shown: true) }]
+        check("Coupé par toi, il le reste", off.allSatisfy { $0 == [true, false] }, "\(off)")
+        DispatchQueue.main.sync { session.stop(reason: "") }
+    }
+
+    /// What it looks like, on two made-up screens (with a notch, without), over a light and a dark window.
+    private static func topPhotos(_ edge: NotchEdge, _ folder: String) {
+        let air = airScreen(-9_000), plain = plainScreen(-9_000)
+        func scene(_ screen: TopScreen, dark: Bool, light: NotchEdge.Look, view: AnyView?, half: Bool = false, lower: CGFloat = 0, height: CGFloat) -> some View {
+            let ink = dark ? Color.white : Color.black, top = half ? screen.band - 29 : screen.band + TopScreen.gap + lower
+            return ZStack(alignment: .top) {
+                LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.13, blue: 0.22), Color(red: 0.05, green: 0.06, blue: 0.1)] : [Color(red: 0.55, green: 0.72, blue: 0.9), Color(red: 0.86, green: 0.9, blue: 0.95)], startPoint: .top, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(0..<9, id: \.self) { row in RoundedRectangle(cornerRadius: 3).fill(ink.opacity(0.16)).frame(width: [520, 600, 470, 560, 380, 590, 500, 420, 610][row], height: 9) }
+                }
+                .padding(28).frame(width: 690, alignment: .topLeading)
+                .background(dark ? Color(white: 0.13) : .white, in: RoundedRectangle(cornerRadius: 11)).padding(.top, screen.band + 6)
+                HStack(spacing: 16) { Text("Mail").bold(); Text("Fichier"); Text("Édition"); Spacer(); Text("mar. 22 déc.  09:41") }
+                    .font(.system(size: 13)).foregroundStyle(ink.opacity(0.85)).padding(.horizontal, 14).frame(height: screen.band).background(dark ? Color.black.opacity(0.35) : Color.white.opacity(0.45))
+                if let view {
+                    view.offset(y: top).frame(width: 720, height: height, alignment: .top).mask(alignment: .bottom) { Rectangle().frame(height: height - (half ? screen.band : 0)) }
+                }
+                if let notch = screen.notch {
+                    UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10).fill(.black).frame(width: notch.width, height: notch.height)
+                    if light != .off { EdgeView(turning: light == .turning).frame(width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin) }
+                }
+            }
+            .frame(width: 720, height: height, alignment: .top).clipped()
+        }
+        func photo(_ name: String, edge light: NotchEdge.Look = .off, half: Bool = false, lower: CGFloat = 0, height: CGFloat = 150, screens: [TopScreen]? = nil, _ view: @escaping () -> AnyView?) {
+            let data = DispatchQueue.main.sync { MainActor.assumeIsolated {
+                Pill.picture(VStack(spacing: 6) { ForEach(Array((screens ?? [air, plain]).enumerated()), id: \.offset) { _, screen in
+                    HStack(spacing: 6) { ForEach([false, true], id: \.self) { dark in scene(screen, dark: dark, light: light, view: view(), half: half, lower: lower, height: height) } }
+                } })
+            } }
+            check("Dessin : \(name)", (data?.count ?? 0) > 20_000, "\(data?.count ?? 0) octets")
+            try? data?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        let told = DispatchQueue.main.sync { () -> (Pill, Activity) in
+            let activity = Activity()
+            activity.phase = .live
+            let pill = Pill(activity: activity, second: true, edge: edge)
+            pill.mainScreen = { air }
+            _ = pill.testNewPlace()
+            return (pill, activity)
+        }
+        func line(_ name: String, _ line: Activity.Line, typing: Bool = false, edge: NotchEdge.Look = .off, height: CGFloat = 150, screens: [TopScreen]? = nil) {
+            DispatchQueue.main.sync { told.1.line = line; if line.mode == .listening { for _ in 0..<4 { told.1.mic(0.12) } } }
+            Thread.sleep(forTimeInterval: 0.3)
+            photo(name, edge: edge, half: line.half, height: height, screens: screens) { AnyView(told.0.testView(typing: typing)) }
+        }
+        photo("01 gardée en haut, au repos", edge: .rest, height: 110, screens: [air]) { nil }
+        photo("02 au travail, bord qui tourne", edge: .turning, height: 110, screens: [air]) { nil }
+        line("03 au travail, sans encoche", .init(mode: .behind, half: true), height: 110, screens: [plain])
+        line("04 tenue, le micro s'ouvre", .init(mode: .idle, text: L("Relâche quand tu as fini.")))
+        line("05 tenue, elle entend", .init(mode: .listening, text: L("Relâche quand tu as fini.")))
+        line("06 relâchée", .init(mode: .behind, button: .stop))
+        line("07 les mots tardent", .init(mode: .behind, text: L("J'écris ce que tu as dit…"), button: .stop))
+        line("08 tes mots", .init(mode: .behind, text: "Trouve un train pour Lyon demain matin, et dis-moi lequel arrive avant dix heures", yours: true, button: .stop))
+        line("09 arrêtée", .init(mode: .muted, text: L("C'est arrêté."), button: .close))
+        line("10 rien entendu", .init(mode: .muted, text: L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), button: .close))
+        line("11 touche restée enfoncée", .init(mode: .muted, text: L("La touche est restée enfoncée. Je n'ai rien gardé."), button: .close))
+        line("12 pas de micro", .init(mode: .error, text: L("Micro indisponible : %@", L("aucun micro trouvé")), button: .close))
+        line("13 à écrire", .init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true), typing: true, height: 180)
+        // The capsule itself, kept at the top.
+        let front = DispatchQueue.main.sync { () -> Pill in
+            Activity.shared.atTop = true
+            let pill = Pill(edge: edge)
+            pill.mainScreen = { air }
+            _ = pill.testNewPlace()
+            return pill
+        }
+        func capsule(_ name: String, hover: Bool = false, edge: NotchEdge.Look = .off, lower: CGFloat = 0, height: CGFloat = 150, screens: [TopScreen]? = nil, _ work: @escaping (Activity) -> Void) {
+            DispatchQueue.main.sync { let a = Activity.shared; a.dropChoices(); a.countdown = nil; a.micOn = true; a.begin(); a.phase = .live; a.status = L("À l'écoute"); work(a) }
+            Thread.sleep(forTimeInterval: 0.3)
+            photo(name, edge: edge, lower: lower, height: height, screens: screens) { AnyView(front.testView(hover: hover)) }
+        }
+        capsule("20 conversation en haut, à l'écoute") { $0.mic(0.12) }
+        capsule("21 conversation en haut, une phrase") { $0.asked("x"); $0.says("Ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour."); $0.voice(0.14, seconds: 3) }
+        capsule("22 conversation en haut, sous la souris", hover: true) { $0.asked("x"); $0.says("Ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour.") }
+        capsule("23 conversation en haut, une liste", height: 330) { $0.asked("Montre-moi le Mont-Saint-Michel")
+            $0.offer("Il y a plusieurs Mont-Saint-Michel. Lequel ?", Choices.make([["title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"],
+                ["title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée"], ["title": "St Michael's Mount", "detail": "L'île jumelle, en Cornouailles"]])) }
+        capsule("24 conversation en haut, une question", height: 170) { $0.asking = (1, "Supprimer"); $0.countdown = (L("Je supprime « %@ » ?", "Rapport.pdf"), 52, 60) }
+        capsule("25 conversation en haut, le plan", height: 260) { $0.asked("Note le prix de mon billet"); $0.working("z"); $0.planned("z", ["Ouvrir Mail", "Trouver le billet de train", "Lire le prix", "L'ajouter dans Dépenses"], why: "Trois billets : je prends le plus récent.")
+            $0.stageBegins(1, of: "z"); $0.stageEnded(true, of: "z"); $0.stageBegins(2, of: "z"); $0.action = "Je clique sur « Billet Paris-Lyon »" }
+        capsule("26 la touche tenue pendant la conversation") { $0.micOn = false; $0.status = L("Micro coupé") }
+        capsule("27 approchée à la main", edge: .turning, lower: 26, height: 170, screens: [air]) { $0.mic(0.12) }
+        DispatchQueue.main.sync { let a = Activity.shared; a.worked("z"); a.finishPlan("z"); a.dropChoices(); a.countdown = nil; a.begin(); a.atTop = false }
     }
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so

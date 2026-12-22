@@ -33,7 +33,7 @@ link = _load("link")
 companion = _load("companion_setup")
 steps = _load("setup_steps")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
-COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
+COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "place", "permissions", "say", "choose",
                       "history", "conversation", "forget", "install"})
 LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 

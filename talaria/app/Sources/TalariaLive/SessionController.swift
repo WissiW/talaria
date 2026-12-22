@@ -141,7 +141,19 @@ final class SessionController {
     private var reconnecting = false
     /// What the capsule shows is what both voices obey, in this session and in the next ones.
     private var micOn = true {
-        didSet { audio.muted = !micOn; voice.setMuted(!micOn) }
+        didSet { heeds() }
+    }
+    /// What is said while the key is held is for the top of the screen: this conversation does not hear it.
+    private var hushed = false { didSet { if hushed != oldValue { heeds() } } }
+    private func heeds() {
+        audio.muted = !micOn || hushed
+        voice.setMuted(!micOn || hushed)
+    }
+    /// `shown`: its capsule says « Micro coupé » meanwhile; a short press goes by without a word. Main thread.
+    func hush(_ on: Bool, shown: Bool) {
+        guard on || hushed else { return }
+        hushed = on
+        if shown, phase == .live, !written, !quiet { pill.setMic(on: micOn && !on); rest() }
     }
     private var speaking = false
     private var mediaRunning = false
@@ -192,8 +204,11 @@ final class SessionController {
         }
     }
 
+    /// Told too to the key held down.
+    var onNobody: () -> Void = {}
+
     @objc private func nobodyThere() {
-        DispatchQueue.main.async { if self.phase != .idle { self.stop(reason: L("Mac en veille")) } }
+        DispatchQueue.main.async { self.onNobody(); if self.phase != .idle { self.stop(reason: L("Mac en veille")) } }
     }
 
     /// Behind the lock the rails see the login window, not the app that would be clicked: nothing starts there.
@@ -252,7 +267,7 @@ final class SessionController {
     private var written = false      // main thread
     private var voiceTrying = false  // main thread; from the call until the voice is there, or given up
     /// Someone listens: the microphone is on, in a session that has a voice.
-    private var listens: Bool { micOn && !written && !quiet }
+    private var listens: Bool { micOn && !hushed && !written && !quiet }
     private func rest() { pill.setState(listens ? L("À l'écoute") : L("Micro coupé")) }
 
     /// A network that lets no call through, no microphone, the voice's quota used up: the session goes on in writing
@@ -566,7 +581,7 @@ final class SessionController {
         }
 
         audio.onMicChunk = { [weak self] pcm in
-            guard let self, self.micOn else { return }
+            guard let self, self.micOn, !self.hushed else { return }
             self.live.sendAudio(pcm)
         }
         screen.onFrame = { [weak self] jpeg in
@@ -632,6 +647,14 @@ final class SessionController {
         agent(false)
         brain.send(["type": "stop_agent"])  // its end is announced, and said
     }
+
+    /// Where the capsule is: put down anywhere, or kept at the top of the screen. Main thread.
+    func setPlace(_ place: String) {
+        guard ["free", "top"].contains(place) else { return }
+        Activity.shared.atTop = place == "top"
+        pill.changePlace()
+    }
+    func stepAside(_ on: Bool) { pill.stepAside(on) }
 
     func toggleMic() {
         if quiet { return }  // opened by Hermes for an errand: no voice, nothing to listen with

@@ -6,7 +6,23 @@ import Combine
 final class Activity: ObservableObject {
     static let shared = Activity()
 
-    enum Mode: String { case idle, connecting, listening, speaking, acting, paused, muted, confirm, error }
+    /// `behind`: at work with the microphone closed.
+    enum Mode: String { case idle, connecting, listening, speaking, acting, behind, paused, muted, confirm, error }
+
+    /// What the glass of the second door shows, told to it whole: nothing there comes from a conversation.
+    struct Line: Equatable {
+        enum Button { case none, stop, close }
+        var mode = Mode.muted
+        var text = ""
+        var yours = false  // the person's own words
+        var button = Button.none
+        var field = false  // to be answered in writing
+        var half = false   // without a notch, at work: the sphere alone, half under the menu bar
+    }
+    /// The capsule itself has none.
+    @Published var line: Line?
+    /// The capsule is kept at the top of the screen instead of where it was put down.
+    @Published var atTop = Kept["capsuleAtTop"] != nil { didSet { Kept["capsuleAtTop"] = atTop ? "yes" : nil } }
 
     struct Item: Identifiable {
         let id: Int
@@ -99,7 +115,7 @@ final class Activity: ObservableObject {
     private var notifying = false
     private var watch: AnyCancellable?
 
-    private init() {
+    init() {
         watch = objectWillChange.sink { [weak self] in
             guard let self, !self.notifying else { return }
             self.notifying = true
@@ -108,6 +124,7 @@ final class Activity: ObservableObject {
     }
 
     var mode: Mode {
+        if let line { return line.mode }
         if failed { return .error }
         switch phase {
         case .idle: return .idle
@@ -126,7 +143,10 @@ final class Activity: ObservableObject {
     var busy: Bool { workTurn != 0 || !action.isEmpty }
 
     /// The session listens and there is nothing to read: the capsule is the sphere alone.
-    var restsAsSphere: Bool { phase == .live && words.text.isEmpty && choices.isEmpty && stages.isEmpty && countdown == nil && !failed }
+    var restsAsSphere: Bool {
+        if let line { return line.half || line.text.isEmpty && line.button == .none }
+        return phase == .live && words.text.isEmpty && choices.isEmpty && stages.isEmpty && countdown == nil && !failed
+    }
 
     static func main(_ work: @escaping (Activity) -> Void) {
         if Thread.isMainThread { work(shared) } else { DispatchQueue.main.async { work(shared) } }
@@ -390,6 +410,7 @@ final class Activity: ObservableObject {
     /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the
     /// answer, then your own words while you speak. Nothing while it listens.
     var words: (text: String, yours: Bool, reply: Bool) {
+        if let line { return (line.text, line.yours, false) }
         if let countdown { return (countdown.text + (asking.map { $0.control.isEmpty ? "" : " — " + $0.control } ?? ""), false, false) }
         if failed || paused { return (status, false, false) }
         if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
@@ -472,6 +493,7 @@ final class Activity: ObservableObject {
             "items": items.suffix(120).map(Self.plain),
             "brain": brain, "choosing": choosing, "choice_error": choiceError,
             "plan": plan.stages.map { ["text": $0.text, "state": $0.state.rawValue] }, "why": plan.why,
+            "place": atTop ? "top" : "free",
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
         ]
         if shortcutTaken { out["shortcut"] = NSNull() }

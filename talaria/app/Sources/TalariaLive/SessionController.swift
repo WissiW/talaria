@@ -2187,7 +2187,7 @@ final class SessionController {
     /// A quiet session closes a few seconds after its last request, so the answer can be read. A question is waited for when it
     /// is the person who has to answer it.
     private func closeQuietSoon(after text: String = "") {
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(6, Behind.reading(text))) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(6, Behind.reading(text, front: true))) { [weak self] in
             guard let self, self.quiet, self.phase == .live else { return }
             self.talk.lock(); let busy = self.activeTask != nil, asks = Activity.isQuestion(self.lastOutcome.0); self.talk.unlock()
             if busy { return }

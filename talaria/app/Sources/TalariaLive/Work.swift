@@ -311,7 +311,7 @@ final class Work {
         let before: [String: Any] = ["said": request.words, "asked": ([text] + choices.map { "\($0.id). \($0.title)" }).joined(separator: "\n"), "personal": personal]
         if !failed, Activity.isQuestion(text) || !choices.isEmpty { asked = (before, clock()) }
         Trace.log(String(format: "DERRIÈRE \(request.id) : \(failed ? "échec" : personal ? "réponse prête, à ouvrir d'un clic" : "réponse montrée"), \(text.count) signes, %.1f s", clock().timeIntervalSince(request.began)))
-        var slip = Behind.Slip(id: request.id, line: .init(mode: failed ? .error : .muted, text: text, button: choices.isEmpty ? .close : .stop), choices: choices, personal: personal, folded: late(request.began))
+        var slip = Behind.Slip(id: request.id, line: .init(mode: failed ? .error : .muted, text: text, button: choices.isEmpty ? .close : .stop), choices: choices, personal: personal, plain: !failed && !personal && choices.isEmpty, folded: late(request.began))
         if !choices.isEmpty {
             slip.answer = { [weak self] reply in
                 if let self, case .pick(let number) = reply, let choice = choices.first(where: { $0.id == number }) {

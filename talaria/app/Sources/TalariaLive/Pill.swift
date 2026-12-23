@@ -380,12 +380,15 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// The field closed: the keyboard goes back to the app in front. A panel gives it up only by leaving the screen.
     private func giveKeysBack() {
-        guard let panel, panel.isKeyWindow else { return }
+        guard let panel, hasKeys else { return }
+        testKeys = nil
         panel.orderOut(nil)
         panel.orderFrontRegardless()
     }
 
-    var hasKeys: Bool { panel?.isKeyWindow ?? false }
+    var hasKeys: Bool { testKeys ?? panel?.isKeyWindow ?? false }
+    /// Self-test: a click gave it the keyboard; behind a locked screen no window can take it.
+    var testKeys: Bool?
 
     /// Before Talaria acts again: a click on « Oui » gave the capsule the keyboard.
     func releaseKeys() {

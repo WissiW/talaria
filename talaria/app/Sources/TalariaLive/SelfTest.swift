@@ -1312,6 +1312,7 @@ enum SelfTest {
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
         elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
+        elif "valide" in text.lower(): say({**done, "text": "", "needs": "screen"})
         elif "bouton" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Envoyer"}}})
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
         elif "mails" in text: say({**done, "text": "", "needs": "screen", "reach": "mail"})
@@ -1321,6 +1322,7 @@ enum SelfTest {
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
         elif "musée" in text or "Musée" in text: later(0.3, {**done, "text": "Le musée ouvre à 10 h demain."})
+        elif "train" in text: say({**done, "text": "Le train part à 8 h."})
         elif "raté" in text: say({"type": "error", "id": i, "error": "le site ne répond pas"})
         elif "meurs" in text: sys.exit(3)
     """
@@ -1407,7 +1409,11 @@ enum SelfTest {
         check("Sa fenêtre n'est plus là : elle le dit, et ne fait rien", session.testActions.count == before && look { session.phase == .idle } && text() == L("Je ne retrouve plus la fenêtre dont tu parlais."), text())
         fresh()
         ask("ferme la fenêtre"); _ = until { text() == screen }
-        yes(); yes()
+        look { behind.pill.testKeys = true }
+        yes()
+        check("« Vas-y » : le clavier est rendu avant le geste", !look { behind.pill.testHasKeys() }, "")
+        look { behind.pill.testKeys = nil }
+        yes()
         _ = until { session.testActions.count > before }
         wait(0.3)
         check("« Vas-y » : sa fenêtre revient, puis le geste se fait devant, une fois", session.testActions.count == before + 1 && look { spot.backs == 1 && session.phase == .live && Activity.shared.given }, "\(session.testActions.suffix(from: before))")
@@ -1567,9 +1573,45 @@ enum SelfTest {
         let ends = traces.filter { $0.contains("réponse montrée") }
         check("Le journal dit qu'une réponse s'est montrée, sa longueur et son temps, jamais ses mots", ends.count == 1 && ends[0].contains("29 signes") && !traces.contains { $0.contains("musée") }, "\(traces)")
         noted.unlock()
+        look { idle = 0.6 }  // their hands stopped while it was there
         wait(1.2)
         check("Lue, elle s'en va", gone(), text())
         fresh()
+        let museum = "Le musée ouvre à 10 h demain.", train = "Le train part à 8 h."
+        do {
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { text() == museum }
+            wait(1.2)
+            let stays = sphere()
+            click()
+            check("Ils tapaient ailleurs pendant qu'elle était là : sa sphère grise reste, et un clic la rend", stays && text() == museum, "\(stays), \(text())")
+            wait(1.2)
+            check("… ouverte d'un clic, elle s'en va pour de bon", gone(), text())
+            fresh()
+            ask("C'est quoi mon adresse ?"); _ = until { sphere() }
+            for (words, answer) in [("À quelle heure ouvre le musée demain ?", museum), ("Quand part le train ?", train)] { ask(words); _ = until { text() == answer }; _ = until(3) { sphere() } }
+            click()
+            let newest = text()
+            look { behind.tuck() }; wait(0.5)
+            let kept = sphere()
+            click()
+            let unopened = text()
+            look { behind.tuck() }; wait(0.5)
+            check("Une seule réponse déjà montrée attend, la dernière ; celle qu'ils n'ont jamais ouverte reste", newest == train && kept && unopened == "12 rue des Lilas, à Nantes." && gone(), "\(newest), \(kept), \(unopened), \(text())")
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == museum }
+            ask("Une demande lente")
+            let back = until(2) { sphere() }
+            click()
+            check("À peine montrée, la touche est tenue de nouveau : la réponse n'est pas perdue", back && text() == museum, "\(back), \(text())")
+            look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
+            ask("Un essai raté", reads: false); _ = until { mode() == .error }
+            ask("Une demande lente")
+            check("… un échec, lui, ne revient pas", gone(), "\(mode()), \(text())")
+            look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
+            let short = String(repeating: "un mot ", count: 24), long = String(repeating: "un mot ", count: 40), longer = String(repeating: "un mot ", count: 70)
+            check("En haut, une réponse reste le temps de la lire ; devant, une courte s'en va comme avant", Behind.reading(long) >= 20 && Behind.reading(short) < Behind.reading(long) && Behind.reading(long) < Behind.reading(longer) && Behind.reading(long, front: true) == 12,
+                  "\(Behind.reading(short)), \(Behind.reading(long)), \(Behind.reading(longer)), \(Behind.reading(long, front: true))")
+        }
         look { idle = 999 }
         ask("À quelle heure ouvre le musée demain ?"); _ = until { !text().isEmpty }
         check("Personne n'a touché au Mac : la sphère grise reste", until { sphere() } && mode() == .muted, "\(mode())")
@@ -1604,8 +1646,11 @@ enum SelfTest {
         ask("C'est quoi mon adresse ?")
         let neutral = L("J'ai ta réponse. Clique pour la lire.")
         let first = until { text() == neutral }
+        look { behind.pill.testKeys = true }
         click()
         check("Une réponse personnelle attend un clic", first && text() == "12 rue des Lilas, à Nantes.", text())
+        check("… et rend le clavier à l'app où ils écrivent", !look { behind.pill.testHasKeys() } && look { behind.pill.testVisible() }, "")
+        look { behind.pill.testKeys = nil }
         fresh()
         ask("Que dit cette fenêtre ?")
         let looking = until { text() == L("Je regarde ta fenêtre…") } || !sent("results").isEmpty

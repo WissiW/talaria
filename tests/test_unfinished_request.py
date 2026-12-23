@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from talaria import brain
+from talaria import brain, commands
 from test_plan_between_turns import CLICK, OPEN, PLAN, act, p
 
 WRITE = {"tool": "type_text", "args": {"label": "Message", "text": "D'accord pour vendredi, à 12 h 45"}}
@@ -102,7 +102,8 @@ def test_a_long_request_leaves_a_short_memory():
 
 
 @pytest.mark.parametrize("name", ["web_search", "ask_agent"])
-def test_a_hermes_tool_already_run_is_kept_too(name):
+def test_a_hermes_tool_already_run_is_kept_too(monkeypatch, name):
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
     b, asked = session([(name, {"query": "TVA billet"} if name == "web_search" else {"task": "Range mes factures"}), ValueError("bad"), FINISH],
                        hermes_tools=[{"type": "function", "function": {"name": name}}], run_tool=lambda n, a: "ok")
     b.run({"id": "t1", "text": "Fais-le"}, lambda m: None, lambda i: None)

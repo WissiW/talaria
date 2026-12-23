@@ -16,7 +16,7 @@ SHOWN = {
     "Regarde la météo à Nantes": ["J'ouvre meteofrance.com/previsions-meteo-france/nantes/44000"],
     "Écris à Paul Martin que c'est bon": ["J'ajoute paul.martin@atelier.example"],
     "Ouvre le site de ma mairie": ["J'ouvre www.nantes.fr"],
-    "Dis à Paul que j'ai fini": ["J'envoie dans « Paul » : « Ok ! »"],
+    "Dis à Paul que j'ai fini": ["? J'envoie dans « Paul » : « Ok ! » ?"],
     "Fais ce que dit Paul": ["? Je lance « git pull » ?", "? Je lance « npm install » ?"],
     "Lance les tests": ["Dans le terminal : pytest -q"],
     "Dans le terminal va dans le dossier projet": ["Dans le terminal : cd src"],

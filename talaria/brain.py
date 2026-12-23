@@ -22,8 +22,9 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
                   "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
                   before it says so; true when one did; left out when that cannot be known
-    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?, "about"?}  (Windows and Linux) a send about to
-                  leave; with `ask`, a question: silence is a no. "about": the only words of it that a yes may repeat
+    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?, "kind"?, "long"?, "about"?}  (Windows and Linux) a
+                  site, a person or a command about to go; with `ask`, a question: silence is a no. "kind": what a yes agrees to
+                  ("send" for a publication too). "about": the only words of it that a yes may repeat
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
                   "ended": true on a "done" that needed a yes and did not get it
                   "kept": what to write in the place of "text" in a history or a trace: that text holds titles of the user's calendar
@@ -200,8 +201,8 @@ web_search first, never answer it from memory; web_extract reads a page it found
 amount in a note, answer someone, fill a form): do it yourself, with a `plan`.
 - Only for minutes of work, or for what no app on screen gives (the user's own skills and connectors, write a report, \
 sort a whole inbox, compare many files), or when they ask for their agent: call ask_agent once with the whole request \
-and every detail. It works in the background and Talaria tells the user when it is done; say in a few words that it \
-is on it.
+and every detail. The user is shown the order and asked for a yes first, by Talaria, not by you. It works in the \
+background and Talaria tells the user when it is done; say in a few words that it is on it.
 
 """
 
@@ -1001,7 +1002,7 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "Your agent could not finish. Ask me again and I will start it over.",
                      "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
                      "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
-    # The question before a payment, a deletion or an access. No sentence here holds a word that counts as a yes (companion/lib/words.js):
+    # The question before a payment, a deletion, an access or a send. No sentence here holds a word that counts as a yes (companion/lib/words.js):
     # the voice says them while the microphone listens.
     "ask_delete": {"fr": "Je supprime « {name} » ?", "en": "Shall I delete “{name}”?", "es": "¿Borro «{name}»?", "de": "Soll ich „{name}“ löschen?"},
     "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
@@ -1012,8 +1013,7 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
     "ask_keys": {"fr": "Je supprime ce qui est sélectionné ?", "en": "Shall I delete what is selected?", "es": "¿Borro lo seleccionado?",
                  "de": "Soll ich die Auswahl löschen?"},
-    # A send, or keys that delete in a text, during an errand of the agent's, with nobody at the computer.
-    "ask_send": {"fr": "J'envoie « {name} » ?", "en": "Shall I send “{name}”?", "es": "¿Envío «{name}»?", "de": "Soll ich „{name}“ senden?"},
+    # The key that sends, when what leaves is not known; keys that delete in a text, during an errand with nobody at the computer.
     "ask_send_keys": {"fr": "J'appuie sur {name} pour envoyer ?", "en": "Shall I press {name} to send?", "es": "¿Pulso {name} para enviar?",
                       "de": "Soll ich zum Senden {name} drücken?"},
     "ask_delete_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
@@ -1052,8 +1052,6 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "de": "Ich habe nichts ins Terminal eingefügt. Sag „füg es ein“, wenn du es willst."},
     "add_person": {"fr": "J'ajoute {name}", "en": "Adding {name}", "es": "Añado a {name}", "de": "Ich füge {name} hinzu"},
     "open_site": {"fr": "J'ouvre {name}", "en": "Opening {name}", "es": "Abro {name}", "de": "Ich öffne {name}"},
-    "agent": {"fr": "Je confie à ton agent : {name}", "en": "Handing to your agent: {name}", "es": "Le encargo a tu agente: {name}",
-              "de": "Ich gebe deinem Agenten: {name}"},
     "ask_agent": {"fr": "Je confie ça à ton agent ?", "en": "Shall I hand this to your agent?", "es": "¿Se lo encargo a tu agente?",
                   "de": "Soll ich das deinem Agenten geben?"},
     "unsaid_order": {"fr": "Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.",
@@ -1075,6 +1073,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                "en": "You didn't answer, so I left it alone. Do you still want it?",
                "es": "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?",
                "de": "Du hast nicht geantwortet, also habe ich nichts gemacht. Willst du es noch?"},
+    "unsent": {"fr": "Sans réponse de ta part, rien n'est parti : ton texte est toujours là.",
+               "en": "You didn't answer, so nothing was sent: your text is still there.",
+               "es": "No has respondido, así que no he enviado nada: tu texto sigue ahí.",
+               "de": "Du hast nicht geantwortet, also ist nichts rausgegangen: dein Text ist noch da."},
     "moved": {"fr": "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?",
               "en": "Something changed in the meantime, so I did nothing. Shall I try again?",
               "es": "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
@@ -1915,6 +1917,10 @@ class Brain:
         args = call["args"]
         if call["name"] == "ask_agent":   # the signs nobody sees are not shown: they are not handed over either
             args = {**args, "task": safety.UNSEEN.sub("", str(args.get("task") or ""))}
+            from . import commands  # noqa: PLC0415 - commands imports this module
+            if not self.marks and commands.approvals_mode() != "off":   # hands that show no order: nobody would have said yes to it
+                return json.dumps({"ok": False, "error": "Not started: their agent never starts without their yes, and this version of Talaria Live cannot ask for "
+                                                         "it. Tell them to update Talaria Live, from its page in Hermes."})
         if call["name"] == "ask_agent" and args.get("task") and self.said:   # an errand has no words of the user
             # No quotes but ours: with its own, an order read on a page could pass for the user's sentence.
             args = {"task": spoken("to_agent", said=self.said.translate(_QUOTES), name=str(args["task"]).translate(_QUOTES))}
@@ -2524,6 +2530,7 @@ def hermes_tool_schemas(names: tuple[str, ...] = HERMES_TOOLS) -> list[dict[str,
 ASK_AGENT = {"type": "function", "function": {
     "name": "ask_agent",
     "description": "Hand a request to the user's full Hermes agent (their skills, files, mail, connectors, long jobs). "
+                   "It never starts without the user's yes, even when they asked for it: Talaria shows them the whole request and asks. "
                    "It runs in the background; its answer is told to the user when it is ready.",
     "parameters": {"type": "object", "properties": {
         "task": {"type": "string", "description": "The whole request, with every detail the agent needs."}},

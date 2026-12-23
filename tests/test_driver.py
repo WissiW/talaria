@@ -48,6 +48,7 @@ def driver(hands=None, **kw):
 
     def sleep(s):
         clock["t"] += s
+    kw.setdefault("show", lambda message: message.get("ask") and d.yes(message["ask"]))   # whatever is asked, they agree
     kw.setdefault("launch", lambda name, **k: {"ok": True, "opened": name})
     d = Driver(hands or Hands(), POLICY, sleep=sleep, clock=lambda: clock["t"], platform="linux", browser=lambda u: None, **kw)
     d.look()
@@ -178,12 +179,12 @@ def test_a_point_without_name_is_clicked_at_its_place():
     assert hands.calls[-1] == {"action": "click", "coordinate": [500, 250]}
 
 
-def test_a_send_waits_three_seconds_unless_hermes_approvals_are_off():
+def test_a_send_waits_for_a_yes_unless_hermes_approvals_are_off():
     shown = []
     hands = Hands()
     d = driver(hands, show=shown.append)
     d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
-    assert shown and shown[0]["type"] == "countdown" and hands.calls[-1]["element"] == 3
+    assert shown[0]["type"] == "countdown" and shown[0]["ask"] and not [c for c in hands.calls if c["action"] == "click"]
     shown.clear()
     d = driver(Hands(), show=shown.append, approvals="off")
     d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
@@ -212,7 +213,7 @@ def test_cancelled_while_it_types_the_send_is_not_even_announced():
     d = driver(hands, show=shown.append)
     out = d.run([{"call_id": "c", "name": "type_text", "args": {"text": "Bonjour", "submit": True, "intent": "send"}}], lambda: bool(gone))
     assert out[0]["result"]["cancelled"] and hands.calls[-1]["action"] == "type"
-    assert [m["text"] for m in shown if m["type"] == "countdown"] == ["I'm sending in “Inbox”: “Bonjour”"]
+    assert not [m for m in shown if m["type"] == "countdown"]
 
 
 def test_the_three_refusals_hold():

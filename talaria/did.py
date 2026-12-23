@@ -18,7 +18,7 @@ A gesture, given once it has run or was refused (one that failed did nothing: it
   "name" of what was opened, and "seen": True once it was seen in front
   "send": {"to", "text"} when it sends, the text left out when it is not known
   "thing": what it deletes, pays or publishes, always given when it is known: it alone tells that what was refused was then accepted
-  "ask", when it had to wait: "yes" after the user's yes, "count" after the countdown, "off" when approvals are off
+  "ask", when it had to wait: "yes" after the user's yes, "count" after the seconds it was shown, "off" when approvals are off
   "not", when it was not done: "yes" (they did not say it), "stopped" or "protected"
 """
 from __future__ import annotations

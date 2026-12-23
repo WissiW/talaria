@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from talaria import brain, companion_setup
+from talaria import brain, commands, companion_setup
 from talaria.brain import agent_runner
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for hermes")
@@ -222,6 +222,7 @@ def test_an_agent_never_starts_after_a_stop(monkeypatch, agent, during):
 
 
 def test_an_agent_that_starts_at_the_very_moment_of_the_stop_is_stopped(monkeypatch):
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
     stopped, app = [], []
 
     def runner(send):

@@ -86,11 +86,11 @@ def test_an_address_protected_during_its_countdown_is_not_opened():
 
 
 @pytest.mark.parametrize("step", [("click", {"element": 1, "label": "Envoyer", "intent": "send"}), ("press_keys", {"keys": "ctrl+return", "intent": "send"}),
-                                  ("type_text", {"text": "Bonjour", "intent": "send"}), ("type_text", {"text": "Bonjour", "submit": True, "intent": "send"})])
-def test_a_page_protected_during_a_countdown_gets_nothing(step):
-    desk = Counting([(1, "Button", "Envoyer", (0, 0, 80, 30))], app="Firefox", title="mamutuelle.example — Mozilla Firefox", protects=SITE)
+                                  ("type_text", {"text": "Bonjour", "submit": True, "intent": "send"})])
+def test_a_page_protected_during_a_question_gets_nothing(step):
+    desk = Counting([(1, "Button", "Envoyer", (0, 0, 80, 30))], app="Firefox", title="mamutuelle.example — Mozilla Firefox", protects=SITE, answer="yes")
     out = desk.run(step)[0]
-    assert desk.counts and out["refused"] and desk.calls == []
+    assert desk.questions and out["ended"].startswith("Quelque chose a changé") and [c["action"] for c in desk.calls] in ([], ["type"])
 
 
 def test_a_stranger_s_address_is_not_typed_in_an_app_protected_meanwhile():

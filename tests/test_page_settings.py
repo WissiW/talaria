@@ -359,7 +359,9 @@ def hand_over(kept, order, **hands):
 
 
 @pytest.mark.parametrize("hands", [False, True])
-def test_a_protected_site_is_not_handed_to_the_agent_either(hands):
+def test_a_protected_site_is_not_handed_to_the_agent_either(monkeypatch, hands):
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "manual" if hands else "off")
+
     def ours():
         shown = []
         return ({"drive": True, "driver": driver.Driver(Hands(), safety.Policy(), sleep=lambda s: None, platform="linux", browser=lambda u: None, show=shown.append)}
@@ -369,7 +371,7 @@ def test_a_protected_site_is_not_handed_to_the_agent_either(hands):
     given, answered, _ = hand_over(kept, "Va sur mabanque.fr et télécharge le relevé de décembre", **fields)
     assert given == [] and answered[0]["refused"] and "mabanque.fr" in answered[0]["error"]
     assert not [m for m in shown if m["type"] == "countdown"]   # no yes is asked for what will not be done
-    if not hands:
+    if not hands:   # nor with the approvals off, the only way hands that show no order start one
         given, _, _ = hand_over(kept, "Range mes factures de décembre, et réponds à service@mabanque.fr")
         assert len(given) == 1
 
@@ -665,7 +667,7 @@ def test_whatever_the_instructions_say_a_payment_and_a_deletion_wait_for_a_yes(e
 @pytest.mark.parametrize("element, label, intent", [(2, "Envoyer", "none"), (4, "Envoyer", "none"), (4, "Icône", "send")])
 def test_whatever_the_instructions_say_a_message_is_shown_before_it_leaves(element, label, intent):
     done, shown = try_to("click", element=element, label=label, intent=intent)
-    assert len(shown) == 1 and shown[0]["seconds"] == driver.COUNTDOWN and [a["action"] for a in done] == ["click"]
+    assert len(shown) == 1 and shown[0]["ask"] and shown[0]["kind"] == "send" and done == []   # nobody said yes: it did not leave
 
 
 def test_whatever_the_instructions_say_a_blocked_site_stays_blocked():

@@ -33,8 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if phase == .connecting && !AXIsProcessTrusted() { AccessGuide.shared.help(invite: true) }
         }
         let data = Settings.shared.data
-        hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] in
-            self?.session.toggle()
+        hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] pressed in
+            self?.session.toggle(pressed: pressed)
         }
         Activity.shared.guided = data.guided
         rebuildMenu()

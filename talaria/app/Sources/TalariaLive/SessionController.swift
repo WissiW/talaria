@@ -221,9 +221,9 @@ final class SessionController {
     var locked: () -> Bool = { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
     private static var asleep: String { L("Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.") }
 
-    func toggle() {
+    func toggle(pressed: Date = Date()) {
         switch phase {
-        case .idle: start()
+        case .idle: start(pressed: pressed)
         case .connecting, .live: stop(reason: L("Arrêté."))
         }
     }
@@ -257,12 +257,26 @@ final class SessionController {
     }
     func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
+    /// Opened by a press so many seconds ago, and not heard yet.
+    func testOpening(_ seconds: TimeInterval, gemini: Bool = false) {
+        wireGPT()
+        (engine, phase, stopRequested) = (gemini ? "gemini" : "gpt-live", .connecting, false)
+        (written, voiceTrying, helloDue, startedAt) = (false, true, true, Date(timeIntervalSinceNow: -seconds))
+    }
+    func testGeminiBack() { live.onReady?() }
 
-    /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
+    /// A session you open plays its sound once it really listens: a word said before that is lost. Then it says hello, unless you are
+    /// already talking. Not one that comes back, nor an errand from Hermes.
     private var helloDue = false  // main thread
     private func greet() {
-        guard helloDue else { return }
+        guard helloDue, phase == .live else { return }
         helloDue = false
+        if listens {
+            Trace.log("CONNEXION : à l'écoute \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms après l'appui")
+            Chime.play()
+        }
+        talk.lock(); let talking = Date().timeIntervalSince(micLoudAt) < 1; talk.unlock()
+        if talking { return }
         if useGPT { say(L("Bonjour !"), delegation: nil) }
         else { live.sendText("(Talaria, not the user) Say only: \(L("Bonjour !"))") }
     }
@@ -335,7 +349,7 @@ final class SessionController {
 
     // MARK: Lifecycle
 
-    func start(resume: String? = nil) {
+    func start(resume: String? = nil, pressed: Date = Date()) {
         guard phase == .idle || resume != nil else { return }
         if resume == nil, !testFeed, locked() {
             pill.show()
@@ -349,14 +363,13 @@ final class SessionController {
         // (screen sharing refused, for one) and left the journal switched off.
         if resume == nil && !testFeed { quiet = false; Journal.skip = false }
         if resume == nil {
-            startedAt = Date()
+            startedAt = pressed
             live.forget()
             pill.show()
             overlay.show()
             pill.setState(L("Connexion…"))
             written = false
             pill.setMic(on: micOn)
-            if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
             helloDue = !testFeed
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -588,6 +601,7 @@ final class SessionController {
             }
         }
 
+        audio.onLevel = { [weak self] in self?.hears($0) }
         audio.onMicChunk = { [weak self] pcm in
             guard let self, self.micOn else { return }
             self.live.sendAudio(pcm)
@@ -973,6 +987,16 @@ final class SessionController {
         }
     }
 
+    /// How loud the microphone is now.
+    private func hears(_ mic: Double) {
+        talk.lock(); defer { talk.unlock() }
+        // The room's level is learned fast over the first measures (a few seconds), then slowly.
+        micSamples += 1
+        let rate = micSamples < 40 ? 0.1 : 0.01
+        micFloor = mic < micFloor ? mic : micFloor + (mic - micFloor) * rate
+        if mic > max(0.015, micFloor * 4) { micLoudAt = Date() }
+    }
+
     private var gptWired = false
     private var attempt = 0
     private var micFloor = 0.01                 // the microphone's quiet level, learned as it goes
@@ -1058,14 +1082,8 @@ final class SessionController {
                 activity.mic(mic)
                 if out > 0.01 { activity.voice(out, seconds: 0.15) }
             }
-            self.talk.lock()
-            // The room's level is learned fast over the first measures (a few seconds), then slowly.
-            self.micSamples += 1
-            let rate = self.micSamples < 40 ? 0.1 : 0.01
-            self.micFloor = mic < self.micFloor ? mic : self.micFloor + (mic - self.micFloor) * rate
-            if mic > max(0.015, self.micFloor * 4) { self.micLoudAt = Date() }
-            if out > 0.01 { self.voiceUntil = Date() }
-            self.talk.unlock()
+            self.hears(mic)
+            if out > 0.01 { self.talk.lock(); self.voiceUntil = Date(); self.talk.unlock() }
         }
         voice.onDelegation = { [weak self] id in self?.delegated(id) }
         voice.onClosed = { [weak self] message in
@@ -1710,6 +1728,7 @@ final class SessionController {
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
     var testCountdownAbout: String { talk.lock(); defer { talk.unlock() }; return countdownText }
     func testSound(_ level: Double) { voice.onLevels?(level, 0) }
+    func testHeard(_ level: Double) { audio.onLevel?(level) }
     func testTakeover(changed: Bool = true, scrolled: Bool = false) { takeover(changed: changed, scrolled: scrolled) }
     func testInput() { monitor.testInput() }
     func testWaitForUser() { _ = waitForUser(needsMouse: true) }

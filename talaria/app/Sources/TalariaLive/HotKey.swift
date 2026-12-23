@@ -3,12 +3,12 @@ import Foundation
 
 /// A system-wide keyboard shortcut (Carbon hot key: works from any app, needs no permission).
 final class HotKey {
-    private static var handlers: [UInt32: () -> Void] = [:]
+    private static var handlers: [UInt32: (Date) -> Void] = [:]
     private static var installed = false
     private static var nextID: UInt32 = 1
     private var reference: EventHotKeyRef?
 
-    init?(keyCode: UInt32, modifiers: UInt32, handler: @escaping () -> Void) {
+    init?(keyCode: UInt32, modifiers: UInt32, handler: @escaping (_ pressed: Date) -> Void) {
         let identifier = HotKey.nextID
         HotKey.nextID += 1
         HotKey.handlers[identifier] = handler
@@ -20,8 +20,8 @@ final class HotKey {
                                                EventParamType(typeEventHotKeyID), nil,
                                                MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
                 if result == noErr {
-                    let id = hotKeyID.id
-                    DispatchQueue.main.async { HotKey.handlers[id]?() }
+                    let id = hotKeyID.id, pressed = Date(timeIntervalSinceNow: GetEventTime(event) - GetCurrentEventTime())
+                    DispatchQueue.main.async { HotKey.handlers[id]?(pressed) }
                 }
                 return noErr
             }, 1, &spec, nil, nil)

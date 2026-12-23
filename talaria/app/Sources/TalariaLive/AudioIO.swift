@@ -4,6 +4,7 @@ import AVFoundation
 /// system's echo cancellation so Talaria does not hear itself and you can talk over it.
 final class AudioIO {
     var onMicChunk: ((Data) -> Void)?
+    var onLevel: ((Double) -> Void)?   // how loud the microphone is (RMS, 0-1)
     var muted = false
 
     // Rebuilt at each start: an engine that failed to start keeps its tap, and a second tap crashes the app.
@@ -172,6 +173,7 @@ final class AudioIO {
                 return (sum / Double(max(1, values.count))).squareRoot()
             }
             Activity.main { $0.mic(level) }
+            onLevel?(level)
             onMicChunk?(Data(chunk))
         }
     }

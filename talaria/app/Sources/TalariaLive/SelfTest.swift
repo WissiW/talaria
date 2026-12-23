@@ -3512,6 +3512,44 @@ enum SelfTest {
         return data
     }
 
+    /// From the press to the first word heard: the sound, the hello, and the line of the trace.
+    private static func firstWordTrial() {
+        line("")
+        line("Le premier mot")
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var chimes = 0, spoken: [String] = [], lines: [String] = [] }
+        let log = Log()
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController(); session.dryRun = true }
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        session.testGemini { message in if "\(message)".contains("Say only") { lock.lock(); log.spoken.append(L("Bonjour !")); lock.unlock() } }
+        Trace.enabled = false
+        Trace.testSink = { text in lock.lock(); log.lines.append(text); lock.unlock() }
+        Chime.testPlay = { lock.lock(); log.chimes += 1; lock.unlock() }
+        defer { (Trace.enabled, Trace.testSink, Chime.testPlay) = (traced, nil, nil); DispatchQueue.main.sync { session.testEnd() } }
+        /// Pressed 1.5 s ago; `loud`: how long ago the microphone heard somebody; what came of it once the voice is there.
+        func opening(gemini: Bool = false, loud: Double? = nil, muted: Bool = false, twice: Bool = false) -> (before: Int, chimes: Int, spoken: [String], waits: [Int]) {
+            DispatchQueue.main.sync { session.testEnd(); session.testOpening(1.5, gemini: gemini); if muted { session.toggleMic() } }
+            lock.lock(); (log.chimes, log.spoken, log.lines) = (0, [], []); lock.unlock()
+            for level in Array(repeating: 0.004, count: 20) + (loud == nil ? [] : [0.2, 0.2, 0.2]) { gemini ? session.testHeard(level) : session.testSound(level) }
+            usleep(UInt32((loud ?? 0) * 1_000_000))
+            lock.lock(); let before = log.chimes; lock.unlock()
+            for _ in 0..<(twice ? 2 : 1) { DispatchQueue.main.sync { gemini ? session.testGeminiBack() : session.testVoiceBack() }; DispatchQueue.main.sync {}; usleep(50_000) }
+            if muted { DispatchQueue.main.sync { session.toggleMic() } }
+            lock.lock(); defer { lock.unlock() }
+            return (before, log.chimes, log.spoken, log.lines.compactMap { $0.hasPrefix("CONNEXION : à l'écoute") ? Int($0.filter(\.isNumber)) ?? -1 : nil })
+        }
+        let hello = [L("Bonjour !")]
+        for gemini in [false, true] {
+            let name = gemini ? " (Gemini)" : "", quiet = opening(gemini: gemini, twice: true), talking = opening(gemini: gemini, loud: 0), paused = opening(gemini: gemini, loud: 1.4)
+            check("Le son d'ouverture vient quand elle écoute vraiment, une fois\(name)", quiet.before == 0 && quiet.chimes == 1 && quiet.spoken == hello, "\(quiet)")
+            check("La trace dit combien de temps après l'appui, une fois\(name)", quiet.waits.count == 1 && (1_500...2_500).contains(quiet.waits.first ?? 0), "\(quiet.waits)")
+            check("Pas de bonjour à quelqu'un qui parle déjà ; s'il s'est tu, si\(name)", talking.spoken.isEmpty && talking.chimes == 1 && paused.spoken == hello, "\(talking), \(paused)")
+            let muted = opening(gemini: gemini, muted: true)
+            check("Micro coupé, elle n'écoute pas : ni son, ni ligne\(name)", muted.chimes == 0 && muted.waits.isEmpty && muted.spoken == hello, "\(muted)")
+        }
+    }
+
     /// The same with a brain that goes on writing: a step that waits a minute cuts nothing, frees nothing, and gives way at once to a stop.
     private static func waitsTrial(fakeBrain: String) {
         line("")
@@ -3680,6 +3718,7 @@ enum SelfTest {
         accessTrial()
         rulesTrial()
         gesturesTrial()
+        firstWordTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }
@@ -4139,7 +4178,9 @@ enum SelfTest {
         check("Le son d'ouverture est court, doux et finit en silence",
               NSSound(data: wav) != nil && samples.count < 44_100 * 7 / 10 && peak > 2_000 && peak < 10_000 && abs(Int(samples.last ?? 9_999)) < 60,
               "\(samples.count * 1000 / 44_100) ms, crête \(peak), fin \(samples.last ?? -1)")
+        Chime.testPlay = {}
         session.testGreet()
+        Chime.testPlay = nil
         check("Elle dit bonjour une fois à l'ouverture", spoken.map(\.text) == ["Bonjour !"], "\(spoken.map(\.text))")
         lock.lock(); spoken = []; lock.unlock()
 

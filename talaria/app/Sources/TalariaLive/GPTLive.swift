@@ -4,7 +4,7 @@ import WebKit
 /// GPT-Live, the voice of a Talaria session, over WebRTC. macOS has WebRTC only inside WebKit, so the
 /// call runs in a tiny page hosted in the pill (the same way Hermes's desktop app runs GPT-Live):
 /// microphone in and speech out with WebKit's echo cancellation, and the `oai-events` data channel for
-/// the session's events. Hermes opens the session on the user's account (`hermes talaria rtc`, the
+/// the session's events. Hermes opens the session on the user's account (the brain asks for it, on the
 /// Hermes subscription by default); the app only ever holds the WebRTC answer.
 ///
 /// GPT-Live runs in client delegation: it decides when the user asked for something and announces a
@@ -26,6 +26,8 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     var withMicrophone = true
     /// Off only for the self-test that speaks to the mic through the Mac's own speakers.
     var echoCancellation = true
+    /// Talaria's own, for a session Hermes opened with its own: sent before anything else is said.
+    var instructions: [String] = []
     private(set) var view: WKWebView?
     private var eventCount = 0
     private var closing = false
@@ -38,6 +40,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         if view != nil { tearDown() }  // the call before, still closing
         closing = false
         ready = false
+        instructions = []
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.userContentController.add(WeakScriptHandler(self), name: "talaria")
@@ -100,7 +103,11 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         return "talaria_\(kind)_\(eventCount)"
     }
 
+    var testSends: (([String: Any]) -> Void)?
+    func testEvent(_ raw: String) { handle(raw) }
+
     private func send(_ event: [String: Any]) {
+        testSends?(event)
         guard let data = try? JSONSerialization.data(withJSONObject: event),
               let json = String(data: data, encoding: .utf8) else { return }
         call("sendEvent(\(GPTLive.literal(json)))")
@@ -183,6 +190,9 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         case "session.started":
             if !ready {
                 ready = true
+                for part in instructions {
+                    send(["type": "session.instructions.append", "content": part, "delegation_id": NSNull(), "event_id": nextEventID("rules")])
+                }
                 onReady?()
             }
         case "session.input_transcript.delta":

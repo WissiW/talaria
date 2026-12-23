@@ -55,6 +55,7 @@ let link = null
 let escapeOn = false
 let asking = false
 let quitting = false
+let brainGone = false
 
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
@@ -155,6 +156,7 @@ function start () {
     gemini: (ticket, mic) => toCapsule('gemini:start', { ticket, mic }),
     respond: (id, name, text) => toCapsule('gemini:respond', { id, name, text }),
     answer: sdp => toCapsule('voice:answer', sdp),
+    instruct: parts => toCapsule('voice:instruct', parts),
     close: () => { toCapsule('voice:close'); toCapsule('gemini:close') },
     speak: (text, delegation, exact) => toCapsule(`${engine}:speak`, { text, delegation, exact }),
     note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
@@ -191,10 +193,9 @@ function start () {
   const tools = {
     choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input }),
     journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
-    rtcClose: id => { run(hermes, ['talaria', 'rtc-close', id], { timeout: 25000 }) },
     token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000 })
   }
-  session = new Session({ brain: { send: m => brain.send(m), start: () => brain.start(), stop: () => brain.stop(), running: () => brain.running() },
+  session = new Session({ brain: { send: m => brain.send(m), start: () => { if (!quitting) brain.start() }, stop: () => brain.stop(), running: () => brain.running() },
     voice, ui, hermes: tools, history, version: VERSION })
   brain = new Brain(brainCommand, {
     onMessage: message => {
@@ -430,9 +431,15 @@ if (alone) app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {})  // lives in the background, like the Mac app
-app.on('before-quit', () => {  // while its windows are still there
+app.on('before-quit', event => {  // while its windows are still there
+  if (!session || brainGone) { quitting = true; return }
+  event.preventDefault()
+  if (quitting) return
   quitting = true
-  if (session) session.stop()
+  session.stop()
+  // Windows ends the brain with this app, and a voice nobody closed stays billed: it goes first.
+  const late = new Promise(resolve => setTimeout(resolve, session.call ? 25000 : 1500))
+  Promise.race([session.brain.stop(), late]).then(() => { brainGone = true; app.quit() })
 })
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()

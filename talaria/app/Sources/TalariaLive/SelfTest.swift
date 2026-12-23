@@ -1435,6 +1435,14 @@ enum SelfTest {
         report["brain"] = ["ready_ms": Int(readyMs), "median_ms": Int(median), "mean_error_px": Int(mean), "trials": rows]
     }
 
+    /// The brain closes the voice it opened; how the gateway settled it.
+    private static func hungUp(_ brain: BrainProcess, _ events: EventBox) -> String {
+        brain.send(["type": "rtc_close"])
+        guard case .message(let closed)? = events.wait(for: { if case .message(let m) = $0 { return (m["type"] as? String) == "rtc_closed" }; return false },
+                                                       timeout: 45) else { return "sans réponse" }
+        return closed["outcome"] as? String ?? "sans réponse"
+    }
+
     /// The GPT-Live call on the Hermes subscription, the way the app opens it: a warm brain process opens
     /// the session for the page's offer; then started, a line said, closed and released.
     private static func voiceTrial() {
@@ -1496,6 +1504,7 @@ enum SelfTest {
         }
         check("Session ouverte par Hermes", true, String(format: "%.0f ms, %@, %@", Date().timeIntervalSince(opening) * 1000,
                                                          answer["via"] as? String ?? "?", answer["model"] as? String ?? "?"))
+        voice.instructions = answer["instructions"] as? [String] ?? []
         voice.answer(answerSDP)
         let readyEvent = events.wait(for: {
             if case .ready = $0 { return true }
@@ -1516,10 +1525,7 @@ enum SelfTest {
         voice.close()
         usleep(1_500_000)
         var released = "aucune (pas sur les crédits Nous)"
-        if let id = answer["release_id"] as? String, let hermes = HermesBridge.hermesPath() {
-            let result = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "rtc-close", id], timeout: 25))
-            released = (result?["outcome"] as? String) ?? "sans réponse"
-        }
+        if answer["release_id"] is String { released = hungUp(brain, events) }
         check("Session libérée", released != "sans réponse", released)
         report["voice"] = ["started": startedOK, "ready_ms": Int(total), "via": answer["via"] ?? "", "released": released]
     }
@@ -4415,6 +4421,7 @@ enum SelfTest {
         crossingsTrial()
         startTrial()
         pageTrial()
+        voiceSessionTrial()
         firstWordTrial()
         line("")
         line("Raccourci déjà pris")
@@ -6772,6 +6779,96 @@ enum SelfTest {
         session.testEnd()
     }
 
+    /// The voice Hermes opens on the Nous account: billed until the brain has closed it.
+    private static func voiceSessionTrial() {
+        line("")
+        line("La voix sur le compte Nous (cerveau et voix simulés)")
+        defer { DispatchQueue.main.sync { Activity.shared.brain = [:] } }
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: place) }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(20_000) }
+            return true
+        }
+        /// A session whose brain writes down what it hears, and takes 2.5 s to close the voice once told to quit.
+        final class Room {
+            let session: SessionController, heard: URL
+            var sent: [String] = []
+            init(_ heard: URL, opens: Double = 0) {
+                self.heard = heard
+                session = DispatchQueue.main.sync { SessionController() }
+                (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+                session.ticket = { _ in HermesBridge.read(#"{"ok": true, "engine": "gpt-live", "approvals": "off"}"#) }
+                session.testCall.testSends = { [weak self] in self?.sent.append(($0["type"] as? String ?? "") + " " + ($0["content"] as? String ?? "")) }
+                session.testBrain(["/bin/sh", "-c", """
+                    echo '{"type": "ready", "engine": "gpt-live", "approvals": "off"}'
+                    while read -r line; do
+                        echo "$line" >> '\(heard.path)'
+                        case "$line" in
+                            *'"rtc"'*) sleep \(opens); echo '{"type": "rtc", "ok": true, "sdp": "v=0", "release_id": "live_1", "instructions": ["Règle un", "Règle deux"]}';;
+                            *'"quit"'*) sleep 2.5; echo fermée >> '\(heard.path)'; exit 0;;
+                        esac
+                    done
+                    """])
+            }
+            var told: [String] {
+                ((try? String(contentsOf: heard, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+                    line == "fermée" ? "fermée" : ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["type"] as? String
+                }.filter { $0 != "warm" }
+            }
+            func main<T>(_ work: () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        }
+        func called(_ name: String, opens: Double = 0) -> Room {
+            let room = Room(place.appendingPathComponent(name), opens: opens)
+            room.main { room.session.start() }
+            _ = until(5) { room.session.testCalls == 1 }
+            room.main { room.session.testOpening(0) }
+            room.session.testCall.onOffer?("v=0")
+            return room
+        }
+        func close(_ room: Room) {
+            room.main { room.session.testOverlay().hide(); room.session.testCloseCapsule() }
+            room.session.testEnd()
+        }
+
+        let room = called("un")
+        _ = until(5) { room.session.testRules }
+        room.main { for _ in 0..<2 { room.session.testCall.testEvent(#"{"type": "session.started"}"#) } }
+        _ = until(2) { room.sent.contains { $0.hasPrefix("session.commentary") } }
+        check("La voix reçoit d'abord les règles de Talaria, une fois, puis dit bonjour",
+              room.sent == ["session.instructions.append Règle un", "session.instructions.append Règle deux", "session.commentary.append " + L("Bonjour !")], "\(room.sent)")
+        room.session.testCall.onClosed?(nil)
+        let dropped = until(2) { room.told.contains("rtc_close") }
+        check("La voix tombe : le cerveau la ferme aussitôt, et la séance continue à l'écrit", dropped && room.told == ["rtc", "rtc_close"] && room.session.testBrainRuns && room.session.phase == .live,
+              "\(room.told), \(room.session.phase)")
+
+        // The microphone button calls again; then the session ends. The brain has time to close it, and does not disturb the next one.
+        room.main { room.session.testConnecting() }
+        room.session.testCall.onOffer?("v=0")
+        _ = until(2) { room.told.filter { $0 == "rtc" }.count == 2 }
+        room.main { room.session.stop(reason: "") }
+        let next = until(4) { room.session.testBrainRuns }
+        let done = until(3) { room.told.contains("fermée") }
+        usleep(700_000)
+        check("Séance finie : le cerveau a le temps de fermer la voix, sans gêner le suivant", next && done && room.session.testBrainRuns && room.session.testReady, "\(room.told), suivant : \(next), \(room.session.testReady)")
+        close(room)
+
+        let quits = called("deux", opens: 1)
+        _ = until(2) { quits.told.contains("rtc") }
+        quits.main { quits.session.stop(reason: "", waitForRelease: true) }
+        check("Talaria quittée pendant que Hermes ouvre la voix : elle attend qu'elle soit fermée", quits.told.last == "fermée", "\(quits.told)")
+        close(quits)
+        let silent = Room(place.appendingPathComponent("trois"))
+        silent.main { silent.session.prewarm() }
+        _ = until(5) { silent.session.testReady }
+        let since = Date()
+        silent.main { silent.session.stop(reason: "", waitForRelease: true) }
+        check("… et n'attend rien quand aucune voix n'est ouverte", Date().timeIntervalSince(since) < 1, String(format: "%.1f s", Date().timeIntervalSince(since)))
+        close(silent)
+    }
+
     /// The first call since the app opened: its brain starts then, while Hermes prepares the session.
     private static func firstCallTrial() {
         line("")
@@ -7397,10 +7494,7 @@ enum SelfTest {
         defer {
             voice.close()
             usleep(1_500_000)
-            if let id = releaseID, let hermes = HermesBridge.hermesPath() {
-                let result = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "rtc-close", id], timeout: 25))
-                line("  Session vocale libérée : \(result?["outcome"] as? String ?? "sans réponse")")
-            }
+            if releaseID != nil { line("  Session vocale libérée : \(hungUp(brain, events))") }
             brain.stop()
             DispatchQueue.main.sync { window?.orderOut(nil) }
             screen.stop()
@@ -7435,6 +7529,7 @@ enum SelfTest {
             return
         }
         releaseID = answer["release_id"] as? String
+        voice.instructions = answer["instructions"] as? [String] ?? []
         voice.answer(answerSDP)
         guard case .ready? = events.wait(for: { if case .ready = $0 { return true }; if case .closed = $0 { return true }; return false },
                                          timeout: 20) else { check("Session vocale", false, "pas démarrée"); return }

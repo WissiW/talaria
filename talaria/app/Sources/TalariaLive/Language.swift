@@ -106,8 +106,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Invalid Gemini Live address.", "Dirección de Gemini Live no válida.", "Ungültige Gemini-Live-Adresse."),
     "Jeton Gemini Live refusé.":
         ("Gemini Live token refused.", "Token de Gemini Live rechazado.", "Gemini-Live-Token abgelehnt."),
-    "Hermes n'a pas répondu à « hermes talaria rtc ».":
-        ("Hermes did not answer “hermes talaria rtc”.", "Hermes no ha respondido a «hermes talaria rtc».", "Hermes hat auf „hermes talaria rtc“ nicht geantwortet."),
     "Ton écran est en veille ou verrouillé : réveille-le, puis relance Talaria.":
         ("Your screen is asleep or locked: wake it, then start Talaria again.", "Tu pantalla está en reposo o bloqueada: actívala y vuelve a iniciar Talaria.", "Dein Bildschirm schläft oder ist gesperrt: Wecke ihn und starte Talaria neu."),
     "Aucun écran à partager.":

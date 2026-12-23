@@ -390,11 +390,11 @@ def test_the_quota_line_speaks_the_users_language():
     from talaria import live_rtc
     now = dt.datetime(2026, 12, 21, 9, 0).astimezone()
     reset = int(dt.datetime(2026, 12, 22, 10, 50).astimezone().timestamp() * 1000)
-    window = NS(gauges=[NS(id="day", used_bp=10000, resets_at_ms=reset)])
+    window = {"gauges": [{"id": "day", "used_bp": 10000, "resets_at_ms": reset}, {"id": "month", "used_bp": 4200, "resets_at_ms": reset * 2}]}
     assert live_rtc.quota_message(window, now, "fr") == "Quota Hermes du jour épuisé : reprise demain à 10 h 50."
     assert live_rtc.quota_message(window, now, "en") == "Hermes daily quota used up: back tomorrow at 10:50."
     assert live_rtc.quota_message(window, now, "de") == "Hermes-Tageskontingent aufgebraucht: wieder verfügbar morgen um 10:50."
-    assert live_rtc.quota_message(NS(gauges=[]), now, "es").startswith("Cuota de Hermes agotada")
+    assert live_rtc.quota_message({"gauges": []}, now, "es").startswith("Cuota de Hermes agotada")
     # what else to pick, by what ran out (a tester, 21/12: « why doesn't it use my Gemini key? »)
     assert live_rtc.quota_message(window, now, "fr", instead="brain") == \
         "Quota Hermes du jour épuisé : reprise demain à 10 h 50. Ou choisis un autre modèle sur la page Talaria."

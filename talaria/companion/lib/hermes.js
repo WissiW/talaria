@@ -50,6 +50,7 @@ class Brain {
     this.child = null
     this.buffer = ''
     this.stopping = false
+    this.ended = Promise.resolve()   // the brains stopped so far are gone
   }
 
   running () { return this.child !== null }
@@ -105,13 +106,17 @@ class Brain {
     try { this.child.stdin.write(JSON.stringify(message) + '\n'); return true } catch (e) { return false }
   }
 
+  /** Resolved once it is gone. It may first have a voice to close, billed until then: Hermes gives up on that by itself. */
   stop () {
-    if (!this.child) return
+    if (!this.child) return this.ended
     this.stopping = true
     this.send({ type: 'quit' })
     const child = this.child
     this.child = null
-    setTimeout(() => { try { child.kill() } catch (e) {} }, 1500)
+    const late = setTimeout(() => { try { child.kill() } catch (e) {} }, 45000)
+    const over = new Promise(resolve => { for (const event of ['exit', 'error']) child.once(event, resolve) })
+    this.ended = Promise.all([this.ended, over.then(() => clearTimeout(late))])
+    return this.ended
   }
 }
 

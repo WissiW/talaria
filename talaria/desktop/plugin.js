@@ -135,6 +135,7 @@ const LOCALES = {
     seesTextGemini: "Your voice, what you write to it, pictures of the screen and the names of the buttons go to Gemini while the session is open. For a request from a Hermes conversation, the model chosen below sees the screen.",
     voice: "Voice",
     voiceText: "The one that listens and answers. You hear a change at your next call.",
+    voiceHermes: "With your Nous account, it is the one you chose in Hermes.",
     voiceHeard: "The voice you hear",
     voiceKey: "First add your Gemini key in Hermes.",
     startValue: "starting value",
@@ -349,6 +350,7 @@ const LOCALES = {
     seesTextGemini: "Ta voix, ce que tu lui écris, des images de l'écran et le nom des boutons vont à Gemini, tant que la séance est ouverte. Pour une demande venue d'une discussion Hermes, c'est le modèle choisi plus bas qui voit l'écran.",
     voice: "Voix",
     voiceText: "Celle qui t'écoute et te répond. Un changement s'entend au prochain appel.",
+    voiceHermes: "Avec ton compte Nous, c'est celle que tu as choisie dans Hermes.",
     voiceHeard: "La voix que tu entends",
     voiceKey: "Ajoute d'abord ta clé Gemini dans Hermes.",
     startValue: "réglage de départ",
@@ -563,6 +565,7 @@ const LOCALES = {
     seesTextGemini: "Tu voz, lo que le escribes, imágenes de la pantalla y el nombre de los botones van a Gemini mientras la sesión está abierta. Si la petición viene de una conversación de Hermes, es el modelo elegido más abajo el que ve la pantalla.",
     voice: "Voz",
     voiceText: "La que te escucha y te responde. El cambio se oye en la próxima llamada.",
+    voiceHermes: "Con tu cuenta de Nous, es la que elegiste en Hermes.",
     voiceHeard: "La voz que oyes",
     voiceKey: "Añade primero tu clave de Gemini en Hermes.",
     startValue: "valor inicial",
@@ -777,6 +780,7 @@ const LOCALES = {
     seesTextGemini: "Deine Stimme, was du ihr schreibst, Bilder vom Bildschirm und die Namen der Knöpfe gehen an Gemini, solange die Sitzung offen ist. Kommt der Auftrag aus einem Hermes-Gespräch, sieht das unten gewählte Modell den Bildschirm.",
     voice: "Stimme",
     voiceText: "Sie hört dir zu und antwortet dir. Eine Änderung hörst du beim nächsten Aufruf.",
+    voiceHermes: "Mit deinem Nous-Konto ist es die, die du in Hermes gewählt hast.",
     voiceHeard: "Die Stimme, die du hörst",
     voiceKey: "Füge zuerst deinen Gemini-Schlüssel in Hermes hinzu.",
     startValue: "Startwert",
@@ -1791,12 +1795,12 @@ const capital = name => name.charAt(0).toUpperCase() + name.slice(1)
 function VoiceRow({ state, t }) {
   const { choose, error, busy } = useChoices(state, t)
   const { engine, gemini_key: key, heard, heard_start: first, voices } = state.brain
-  return jsx(Row, { title: t('voice'), sub: t('voiceText'), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
+  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (voices && !voices.length ? ' ' + t('voiceHermes') : ''), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
     jsx(Pick, { name: t('voice'), label: VOICES.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
       ...VOICES.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
       key ? null : jsx('p', { id: 'tal-nokey', children: t('voiceKey') }, 'nokey')
     ] }),
-    voices ? jsx(Pick, { name: t('voiceHeard'), label: capital(heard), busy, long: true, children: () =>
+    voices?.length ? jsx(Pick, { name: t('voiceHeard'), label: capital(heard), busy, long: true, children: () =>
       voices.map(name => jsx(Option, { on: heard === name, label: capital(name), note: name === first ? t('startValue') : '', onPick: () => void choose('heard', name) }, name)) }) : null
   ] }) })
 }

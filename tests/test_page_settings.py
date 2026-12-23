@@ -6,12 +6,12 @@ import sys
 import threading
 import time
 import types
-import urllib.error
 from pathlib import Path
 
 import pytest
 
 from talaria import brain, commands, driver, live, live_rtc, safety
+from tests.hermes_voice import Hermes
 from tests.test_autostart import Mac
 from tests.test_companion_update import App, electron, install  # noqa: F401 - a fixture
 from tests.test_setup_steps import page_backend
@@ -29,52 +29,41 @@ class Kept(dict):
 
 @pytest.fixture
 def hermes_voices(monkeypatch):
-    for name in ("speech", "speech.voice"):
-        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
-    gpt, gemini = types.ModuleType("speech.voice.live"), types.ModuleType("speech.voice.gemini_live")
-    gpt.GPT_LIVE_VOICES, gemini.GEMINI_LIVE_VOICES = ("marin", "cedar", "quartz"), ("Puck", "Kore", "Charon")
-    monkeypatch.setitem(sys.modules, "speech.voice.live", gpt)
+    Hermes(monkeypatch)
+    gemini = types.ModuleType("speech.voice.gemini_live")
+    gemini.GEMINI_LIVE_VOICES = ("Puck", "Kore", "Charon")
     monkeypatch.setitem(sys.modules, "speech.voice.gemini_live", gemini)
     monkeypatch.setattr(live, "own_api_key", lambda: "")
 
 
 # ── The voice one hears ────────────────────────────────────────────────────
 def test_the_voices_are_those_of_the_service_in_hermess_own_list(hermes_voices):
-    kept = Kept(live_engine="gpt-live")
+    kept = Kept(live_engine="gpt-live", rtc_auth="api_key")
     now = commands.choices(kept.read)
     assert (now["heard"], now["heard_start"], now["voices"]) == ("cedar", "cedar", ["cedar", "marin", "quartz"])
     assert kept.choose(heard="quartz")["heard"] == "quartz" and kept["rtc_voice"] == "quartz"
     now = kept.choose(voice="gemini")
     assert (now["heard"], now["voices"]) == ("Kore", ["Kore", "Puck", "Charon"])
     assert kept.choose(heard="Puck")["heard"] == "Puck"
-    assert kept == {"live_engine": "gemini", "rtc_voice": "quartz", "live_voice": "Puck"}   # each service keeps its own
+    assert kept == {"live_engine": "gemini", "rtc_auth": "api_key", "rtc_voice": "quartz", "live_voice": "Puck"}   # each service keeps its own
 
 
 def test_a_voice_the_service_does_not_have_is_not_kept(hermes_voices):
-    kept = Kept(live_engine="gpt-live")
+    kept = Kept(live_engine="gpt-live", rtc_auth="api_key")
     assert kept.choose(heard="Puck")["ok"] is False and "rtc_voice" not in kept
 
 
 def test_without_hermess_list_only_the_present_voice_is_there():
-    kept = Kept(live_engine="gpt-live", rtc_voice="willow")
+    kept = Kept(live_engine="gpt-live", rtc_auth="api_key", rtc_voice="willow")
     assert commands.choices(kept.read)["voices"] == ["willow"]
     assert not kept.choose(heard="marin")["ok"]
 
 
-ACCOUNT = types.SimpleNamespace(source="nous", kind="nous")
-
-
-def call(kept, *answers):
-    """A voice session opened with these settings; what each try gets back, an error's text or None for a yes."""
-    asked, answers = [], list(answers)
-
-    def post(cred, body, timeout):
-        asked.append(body["session"])
-        if (error := answers.pop(0)):
-            raise urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(error.encode()))
-        return {"transport": {"sdp": "v=0\r\n"}, "session": {"id": "live_1234"}}
-    done = live_rtc.exchange("v=0\r\n", kept.read, post=post, credentials=lambda order: ([ACCOUNT], "", ""))
-    return done, [(s["model"], s["audio"]["output"]["voice"]) for s in asked]
+def call(monkeypatch, kept, *answers):
+    """A voice session opened on a key with these settings; what each try gets back, an error's text or None for a yes."""
+    hermes = Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"}, posts=[answer and (400, answer) for answer in answers])
+    done = live_rtc.exchange("v=0\r\n", Kept({"rtc_auth": "api_key", **kept}).read)
+    return done, [(s.session["model"], s.session["audio"]["output"]["voice"]) for s in hermes.sent]
 
 
 @pytest.mark.parametrize("lang, said", [
@@ -82,15 +71,15 @@ def call(kept, *answers):
     ("es", "Esa voz no está disponible, he puesto Cedar."), ("de", "Diese Stimme ist nicht verfügbar, ich habe Cedar genommen.")])
 def test_a_refused_voice_gives_way_to_cedar_and_it_is_said(monkeypatch, lang, said):
     monkeypatch.setenv("TALARIA_LANG", lang)
-    done, asked = call(Kept(rtc_voice="quartz"), "Voice 'quartz' is not supported by model gpt-live-1.2", None)
+    done, asked = call(monkeypatch, Kept(rtc_voice="quartz"), "Voice 'quartz' is not supported by model gpt-live-1.2", None)
     assert done["ok"] and done["note"] == said
     assert asked == [("gpt-live-1.2", "quartz"), ("gpt-live-1.2", "cedar")]
 
 
-def test_cedar_refused_is_not_asked_again_and_a_model_refused_still_changes_the_model():
-    done, asked = call(Kept(), "voice not available")
+def test_cedar_refused_is_not_asked_again_and_a_model_refused_still_changes_the_model(monkeypatch):
+    done, asked = call(monkeypatch, Kept(), "voice not available")
     assert not done["ok"] and asked == [("gpt-live-1.2", "cedar")]
-    done, asked = call(Kept(rtc_voice="quartz"), "unknown model", None)
+    done, asked = call(monkeypatch, Kept(rtc_voice="quartz"), "unknown model", None)
     assert done["ok"] and "note" not in done and asked == [("gpt-live-1.2", "quartz"), ("gpt-live-1.1", "quartz")]
 
 
@@ -126,14 +115,11 @@ def test_without_instructions_our_rules_are_alone():
     assert brain.instructions("  ").startswith("Who you are") and live.system_instruction("").startswith("You are Talaria")
 
 
-def test_the_call_takes_the_instructions_of_now():
-    asked = []
-
-    def post(cred, body, timeout):
-        asked.append(body["session"]["instructions"])
-        return {"transport": {"sdp": "v=0\r\n"}, "session": {"id": "live_1234"}}
-    live_rtc.exchange("v=0\r\n", Kept(live_instructions=WORDS).read, post=post, credentials=lambda order: ([ACCOUNT], "", ""))
-    assert WORDS in asked[0]
+def test_the_call_takes_the_instructions_of_now(monkeypatch):
+    hermes = Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"})
+    assert WORDS in "".join(live_rtc.exchange("v=0\r\n", Kept(live_instructions=WORDS).read)["instructions"])
+    live_rtc.exchange("v=0\r\n", Kept(live_instructions=WORDS, rtc_auth="api_key").read)
+    assert WORDS in hermes.sent[0].session["instructions"]
 
 
 class Slow(io.StringIO):

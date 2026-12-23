@@ -15,16 +15,17 @@ function rig (options = {}) {
   const responses = []
   const tokens = []
   const voiceUsed = {}
+  const told = []   // what goes to the voice, in order
   let running = false
   const ui = { changes: 0, shown: false, escape: null, overlays: [], chimes: 0 }
   const session = new Session({
     brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
     voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
-      respond: (id, name, text) => responses.push([id, name, text]), answer: () => {}, close: () => {},
-      speak: (text, delegation) => spoken.push([text, delegation]), note: text => notes.push(text), mute: () => {} },
+      respond: (id, name, text) => responses.push([id, name, text]), answer: sdp => told.push(['answer', sdp]), close: () => {}, instruct: parts => told.push(['instruct', parts]),
+      speak: (text, delegation) => { told.push(['speak', text]); spoken.push([text, delegation]) }, note: text => notes.push(text), mute: () => {} },
     ui: { changed: () => ui.changes++, idle: () => 130, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }), locked: () => false },
-    hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id), rtcClose: () => {},
+    hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id),
       token: handle => { tokens.push(handle); return Promise.resolve({ ok: true, token: 't', ws_url: 'wss://x', model: 'm' }) } },
     history: { save: s => { const at = saved.findIndex(old => old.id === s.id); saved.splice(at < 0 ? saved.length : at, 1, s) } },  // one file each
     clock: () => now,
@@ -39,7 +40,7 @@ function rig (options = {}) {
       timers.shift()[1]()
     }
   }
-  return { session, sent, spoken, saved, journals, notes, ui, tick, responses, tokens, voiceUsed, at: () => now }
+  return { session, sent, spoken, saved, journals, notes, ui, tick, responses, tokens, voiceUsed, told, at: () => now }
 }
 
 function live (r) {
@@ -647,10 +648,11 @@ function loadRenderer (file, { getUserMedia }) {
   const timers = []
   const sockets = []
   const pcs = []
+  const events = []
   class FakePC {
     constructor () { this.tracks = []; this.closed = false; this.iceGatheringState = 'complete'; pcs.push(this) }
     addTrack (t) { this.tracks.push(t) }
-    createDataChannel () { return { readyState: 'open', send () {}, close () {} } }
+    createDataChannel () { return { readyState: 'open', send: json => events.push(JSON.parse(json)), close () {} } }
     async createOffer () { return { sdp: 'v=0\na=candidate:1\n' } }
     async setLocalDescription (d) { this.localDescription = d }
     addEventListener () {}
@@ -683,7 +685,7 @@ function loadRenderer (file, { getUserMedia }) {
     clearTimeout: t => { if (t) t.cleared = true }
   }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), sandbox)
-  return { handlers, sent, timers, sockets, pcs, flush: () => timers.splice(0).forEach(t => { if (!t.cleared) t.fn() }) }
+  return { handlers, sent, timers, sockets, pcs, events, flush: () => timers.splice(0).forEach(t => { if (!t.cleared) t.fn() }) }
 }
 
 function fakeStream (throwFirst = false) {
@@ -2332,6 +2334,73 @@ test('no picture while a protected window is visible beside: said in one line, i
 })
 
 // ── What the page sets ──────────────────────────────────────────────────────
+
+const RULES = ['From now on you are Talaria.', 'You are the voice of Talaria.']
+const closes = r => r.sent.filter(m => m.type === 'rtc_close').length
+/** A session whose voice Hermes opens on the Nous account. */
+function onNous (r, more = {}) {
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onOffer('v=0')
+  r.session.onBrain({ type: 'rtc', ok: true, sdp: 'v=0', release_id: 'live_1', instructions: RULES, ...more })
+  return r
+}
+
+test('on the Nous account the voice hears Talaria\'s rules first, once, before the hello', () => {
+  const r = onNous(rig())
+  assert.deepEqual(r.told, [['answer', 'v=0']], 'nothing before the session has started')
+  r.session.onVoiceReady()
+  r.session.onVoiceReady()
+  assert.deepEqual(r.told.slice(1), [['instruct', RULES], ['speak', L('hello')]])
+  r.session.onVoiceClosed('')   // dropped: in writing, then back with the microphone button, on a new session
+  r.session.toggleMic()
+  r.session.onOffer('v=0')
+  r.session.onBrain({ type: 'rtc', ok: true, sdp: 'v=0', release_id: 'live_2', instructions: RULES })
+  r.session.onVoiceReady()
+  assert.equal(r.told.filter(([what]) => what === 'instruct').length, 2)
+  const own = onNous(rig(), { release_id: undefined, instructions: undefined })   // an OpenAI key: they are in the session already
+  own.session.onVoiceReady()
+  assert.deepEqual(own.told.map(([what]) => what), ['answer', 'speak'])
+})
+
+test('the brain is told as soon as the voice is over, however it ends, and only then', () => {
+  const ways = {
+    'the user stops': r => { r.session.onVoiceReady(); r.session.stop() },
+    'the voice drops': r => { r.session.onVoiceReady(); r.session.onVoiceClosed('') },
+    'it never comes': r => r.tick(11000),
+    'the answer does not suit the page': r => r.session.onVoiceError('bad sdp')
+  }
+  for (const [name, end] of Object.entries(ways)) {
+    const r = onNous(rig())
+    assert.equal(closes(r), 0, name)
+    end(r)
+    assert.equal(closes(r), 1, name)
+    r.session.stop()
+    assert.equal(closes(r), 1, name + ': said once')
+  }
+  const early = rig()   // stopped while Hermes is still opening it: nobody else would close it
+  early.session.start()
+  early.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  early.session.onOffer('v=0')
+  early.session.stop()
+  assert.deepEqual(early.sent.slice(-2).map(m => m.type), ['rtc', 'rtc_close'])
+  early.session.onBrain({ type: 'rtc', ok: true, sdp: 'v=0', release_id: 'live_1' })
+  assert.deepEqual(early.told, [], 'too late: not used')
+  const none = rig()
+  none.session.start({ quiet: true })
+  none.session.stop()
+  assert.equal(closes(none), 0, 'no voice was asked for')
+})
+
+test('voice.js: Talaria\'s rules go out as the session\'s instructions, one message each', async () => {
+  const env = loadRenderer('voice.js', { getUserMedia: async () => fakeStream() })
+  env.handlers['voice:start']({ mic: true })
+  await new Promise(resolve => setImmediate(resolve))
+  env.handlers['voice:instruct'](RULES)
+  assert.deepEqual(env.events.map(({ event_id: _id, ...event }) => event), RULES.map(content => ({ type: 'session.instructions.append', content, delegation_id: null })))
+  assert.equal(new Set(env.events.map(event => event.event_id)).size, 2)
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'preload.js'), 'utf8'), /'voice:instruct'/, 'the page would never hear it')
+})
 
 test('« Sans bruit »: no sound and no hello, on the page and at both places', () => {
   const r = rig()

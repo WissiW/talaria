@@ -11,14 +11,6 @@ struct LiveTicket {
     let approvals: String?    // Hermes's approval mode, as it is now
 }
 
-/// A GPT-Live session Hermes opened for the app's WebRTC offer.
-struct RTCAnswer {
-    let sdp: String
-    let releaseID: String?    // a session on Nous credits, billed until closed
-    let via: String
-    let model: String
-}
-
 enum HermesBridge {
     static func hermesPath() -> String? {
         let configured = Settings.shared.data.hermesPath
@@ -65,27 +57,6 @@ enum HermesBridge {
         return .success(LiveTicket(engine: engine, token: token, wsURL: ws,
                                    model: (json["model"] as? String) ?? "gemini-3.8-live",
                                    guardLists: json["guard"] as? [String: Any], approvals: json["approvals"] as? String))
-    }
-
-    /// Hermes opens the GPT-Live session for our WebRTC offer and answers with its SDP.
-    static func rtc(offer: String) -> Result<RTCAnswer, Error> {
-        guard let hermes = hermesPath() else { return .failure(TalariaError(L("Hermes introuvable."))) }
-        let output = run(hermes, ["talaria", "rtc"], timeout: 45, input: offer)
-        guard let json = lastJSON(output) else {
-            return .failure(TalariaError(L("Hermes n'a pas répondu à « hermes talaria rtc ».")))
-        }
-        guard (json["ok"] as? Bool) == true, let sdp = json["sdp"] as? String else {
-            return .failure(TalariaError((json["error"] as? String) ?? L("GPT-Live a refusé la session.")))
-        }
-        return .success(RTCAnswer(sdp: sdp, releaseID: json["release_id"] as? String, via: (json["via"] as? String) ?? "",
-                                  model: (json["model"] as? String) ?? ""))
-    }
-
-    /// Ends a session opened on Nous credits (best effort; the gateway also sweeps forgotten ones).
-    static func rtcClose(_ releaseID: String, wait: Bool = false) {
-        guard let hermes = hermesPath() else { return }
-        let work = { _ = run(hermes, ["talaria", "rtc-close", releaseID], timeout: 25) }
-        if wait { work() } else { DispatchQueue.global(qos: .utility).async(execute: work) }
     }
 
     static func lastJSON(_ output: String) -> [String: Any]? {

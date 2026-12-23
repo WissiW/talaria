@@ -52,7 +52,7 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   const app = Object.assign(new EventEmitter(), {
     commandLine: { appendSwitch () {} }, getLocale: () => 'fr', whenReady: () => Promise.resolve(),
     requestSingleInstanceLock: () => alone,
-    quit () { app.emit('before-quit'); windows.forEach(w => w.close()); if (windows.every(w => w.destroyed)) app.emit('will-quit') }
+    quit () { let kept = false; app.emit('before-quit', { preventDefault: () => { kept = true } }); if (kept) return; windows.forEach(w => w.close()); if (windows.every(w => w.destroyed)) app.emit('will-quit') }
   })
   const desk = { width: 1600, height: 900 }
   const screen = Object.assign(new EventEmitter(), {
@@ -65,11 +65,11 @@ async function launch (t, { alone = true, platform = process.platform, config = 
     powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => idle.state, getSystemIdleTime: () => 0 }),
     session: { defaultSession: { setPermissionRequestHandler () {}, setPermissionCheckHandler () {} } } }
   const link = { started: 0, stopped: 0 }
-  const brain = { sent: [] }
+  const brain = { sent: [], gone: null }   // gone: said when the brain has ended
   const parts = {
     electron,
     './lib/hermes': {
-      Brain: class { constructor (command, told) { brain.tell = told.onMessage } start () {} stop () {} running () { return true } send (m) { brain.sent.push(m) } },
+      Brain: class { constructor (command, told) { brain.tell = told.onMessage } start () {} stop () { return new Promise(resolve => { brain.gone = resolve }) } running () { return true } send (m) { brain.sent.push(m) } },
       History: class extends History { constructor () { super(path.join(folder, 'history')) } }, run: async () => null },
     './lib/link': { supportDir: () => folder,
       Link: class { constructor (handle) { link.ask = handle } start () { link.started++ } stop () { link.stopped++ } publish () {} } }
@@ -139,9 +139,34 @@ test('the capsule closed (Alt+F4) ends the session, and opens again; quitting re
   assert.equal((await r.errand()).ok, true)
   assert.equal(r.capsule.visible, true)
   r.electron.app.quit()  // with its session still live
+  assert.equal((await r.state()).phase, 'idle')
+  r.brain.gone()
+  await settled()
   assert.ok(r.windows.every(w => w.destroyed))
   assert.equal(r.link.stopped, 1)
 })
+
+for (const [name, voice, seconds, ends] of [
+  ['quitting waits for the brain to close the voice, billed until then', true, 20, r => r.brain.gone()],
+  ['quitting does not wait for ever for a voice that will not close', true, 20, r => r.pass(5)],
+  ['quitting with no voice open hardly waits', false, 1, r => r.pass(1)]
+]) {
+  test(name, async t => {
+    const r = await launch(t)
+    await r.talk()
+    if (voice) r.electron.ipcMain.emit('voice:offer', {}, 'v=0')
+    r.electron.app.quit()
+    r.electron.app.quit()   // twice: still waiting
+    r.pass(seconds)
+    await settled()
+    assert.ok(r.brain.gone && r.windows.every(w => !w.destroyed), 'Windows ends the brain with the app')
+    assert.equal(r.link.stopped, 0)
+    ends(r)
+    await settled()
+    assert.ok(r.windows.every(w => w.destroyed))
+    assert.equal(r.link.stopped, 1)
+  })
+}
 
 test('the capsule\'s page crashed: the session ends and the page is loaded again', async t => {
   const r = await launch(t)

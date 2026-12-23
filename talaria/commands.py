@@ -105,8 +105,6 @@ def setup_cli(subparser: Any) -> None:
     token.add_argument("--resume", default="", help="Resume a Gemini Live session (resumption handle)")
     token.add_argument("--hands", default="app", choices=["app", "brain"],
                        help="brain: the voice hands each task to Talaria's brain (Windows and Linux)")
-    rtc = sub.add_parser("rtc", help="Open a GPT-Live session for the app (WebRTC offer on stdin, JSON)")
-    rtc.add_argument("--offer-file", default="", help="Read the WebRTC offer from this file instead of stdin")
     pick = sub.add_parser("choose", help="Keep Talaria's voice or model (asked by its page in Hermes, JSON)")
     pick.add_argument("--voice", default="", help="gpt-live ou gemini")
     pick.add_argument("--provider", default="", help="Hermes provider of the model that looks at the screen")
@@ -122,8 +120,6 @@ def setup_cli(subparser: Any) -> None:
     look.add_argument("--do", default="", help='Gestures to do before looking, e.g. \'[{"name":"open_app","args":{"name":"Notes"}}]\'')
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
     journal.add_argument("session", help="Identifiant de la session dans l'app")
-    close = sub.add_parser("rtc-close", help="End a GPT-Live session opened on Nous credits")
-    close.add_argument("release_id")
     app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : la compile ; Windows, Linux : l'app compagnon)")
     app.add_argument("--dest", default="", help="Dossier d'installation (sinon là où est l'app, ou ~/Applications)")
     app.add_argument("--open", action="store_true", help="Open the app after installing it")
@@ -185,11 +181,11 @@ def protected(setting: Callable[[str, Any], Any]) -> list[dict[str, str]]:
 
 def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start. ``heard``: the voice of the
-    service in use; ``heard_start``: the one it starts with. ``protected``: the sites and apps the person added."""
+    service in use; ``heard_start``: the one it starts with; no ``voices``: it is chosen in Hermes. ``protected``: the sites and apps the person added."""
     service = engine(setting)
     key, start = HEARD[service]
     heard = str(setting(key, start) or start)
-    return {"heard": heard, "heard_start": start, "voices": voices(service, heard),
+    return {"heard": heard, "heard_start": start, "voices": voices(service, heard) if service == "gemini" or live_rtc.own_voice(setting) else [],
             "rules": str(setting("live_instructions", "") or "").strip(), "protected": protected(setting),
             "engine": service, "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
@@ -259,6 +255,11 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
     if heard:
         service = engine(setting)
         key = HEARD[service][0]
+        if service == "gpt-live" and not live_rtc.own_voice(setting):
+            return {"ok": False, "error": tr("Avec ton compte Nous, la voix est celle que tu as choisie dans Hermes.",
+                                             "With your Nous account, the voice is the one you chose in Hermes.",
+                                             "Con tu cuenta de Nous, la voz es la que elegiste en Hermes.",
+                                             "Mit deinem Nous-Konto hörst du die Stimme, die du in Hermes gewählt hast.")}
         if heard not in voices(service, str(setting(key, "") or HEARD[service][1])):
             return {"ok": False, "error": tr("Voix inconnue", "Unknown voice", "Voz desconocida", "Unbekannte Stimme") + f" : {heard}"}
         return _keep(setting, save, {key: heard})
@@ -554,15 +555,6 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
                               effort=getattr(args, "effort", ""), journal=getattr(args, "journal", ""),
                               color=getattr(args, "color", ""))))
         return 0
-    if command == "rtc":
-        path = getattr(args, "offer_file", "") or ""
-        source = stdin or sys.stdin
-        if path:
-            offer = Path(path).read_bytes().decode("utf-8")
-        else:  # bytes, so the SDP's CRLF line endings survive
-            offer = source.buffer.read().decode("utf-8") if hasattr(source, "buffer") else source.read()
-        out(json.dumps(live_rtc.exchange(offer, setting)))
-        return 0
     if command == "brain":
         return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)), save=save)
     if command == "screen":
@@ -575,13 +567,10 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         out(json.dumps(result, ensure_ascii=False))
         return 0 if result.get("ok") else 1
-    if command == "rtc-close":
-        out(json.dumps(live_rtc.close(getattr(args, "release_id", ""))))
-        return 0
     if command == "app":
         return build_app(args.dest or str(app_folder()), open_after=bool(args.open), runner=runner, out=out)
     if command != "setup":
-        out("Usage: hermes talaria setup [--apply] | app [--open] | token | rtc | rtc-close <id>")
+        out("Usage: hermes talaria setup [--apply] | app [--open] | token")
         return 2
     hermes = shutil.which("hermes") or sys.argv[0] or "hermes"
     failures = 0

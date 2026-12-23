@@ -26,7 +26,7 @@ final class SessionController {
     private let brain = BrainProcess()
     var agenda = Agenda()   // the self-test gives it a stand-in calendar
     private var engine = "gemini"
-    private var releaseID: String?
+    private var called = false   // the brain has a voice session open, or is opening it
     private let talk = NSLock()
     private var utterance = "" { didSet { if !utterance.hasPrefix(oldValue) { (judged, ownFrom) = (0, 0) } } }
     // Small talk while a task runs stays there for the voice, but is not the beginning of what comes next: how much of it was judged
@@ -251,6 +251,9 @@ final class SessionController {
     func testApprovals() -> String { approvals }
     func testTicket(_ answer: String) { if case .success(let ticket) = HermesBridge.read(answer) { apply(ticket) } }
     func testKept(_ answer: [String: Any]) { kept(answer) }
+    var testCall: GPTLive { voice }
+    var testRules: Bool { !voice.instructions.isEmpty }
+    var testReady: Bool { talk.lock(); defer { talk.unlock() }; return brainInfo != nil }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
     func testFieldOpen() -> Bool { pill.testLayout().typing }
     func testTyping() -> Bool { pill.testTyping() }
@@ -337,7 +340,8 @@ final class SessionController {
             self.helloDue = false
             self.voice.close()
             self.pill.unhost()
-            if let id = self.releaseID { self.releaseID = nil; HermesBridge.rtcClose(id) }
+            // Only the brain, which opened its session, can close it: billed by the second until then.
+            if self.called { self.called = false; self.brain.send(["type": "rtc_close"]) }
             Activity.main { $0.dropped = false }
             // Nothing touched since the key or click that opened Talaria (half a second for it): the field takes the keyboard.
             let waiting = self.phase == .connecting && self.lastTouch() > Date().timeIntervalSince(self.startedAt) - 0.5
@@ -375,6 +379,7 @@ final class SessionController {
 
     /// The call goes out to Hermes: a voice that can come is there within 2 or 3 s.
     private func offer(_ sdp: String) {
+        called = true
         brain.send(["type": "rtc", "sdp": sdp])
         DispatchQueue.main.async { self.giveUpVoice(after: 10) }
     }
@@ -1209,7 +1214,8 @@ final class SessionController {
 
     private func endGPT(waitForRelease: Bool) {
         guard useGPT else { return }
-        brain.stop()
+        brain.stop(waiting: waitForRelease && called ? 25 : 0)   // it closes the voice before it ends
+        called = false
         talk.lock(); brainInfo = nil; pendingOffer = nil; talk.unlock()
         voice.close()
         pill.unhost()
@@ -1224,10 +1230,6 @@ final class SessionController {
         gates = [:]
         talk.unlock()
         open.forEach { $0.close() }
-        if let id = releaseID {
-            releaseID = nil
-            HermesBridge.rtcClose(id, wait: waitForRelease)
-        }
         // A fresh brain for next time (not when the app is quitting).
         if !waitForRelease {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
@@ -1236,19 +1238,15 @@ final class SessionController {
 
     /// Hermes opened (or refused) the GPT-Live session for our offer.
     private func voiceOpened(_ message: [String: Any]) {
-        let release = message["release_id"] as? String
+        if message["release_id"] == nil { called = false }   // refused, or nothing to close
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
             if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(detail.prefix(300))") }
             voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)
             return
         }
-        if stopRequested || phase == .idle || !voiceTrying {  // stopped, or given up, while Hermes was opening it: close it at once
-            if let release { HermesBridge.rtcClose(release) }
-            return
-        }
-        releaseID = release
-        let note = message["note"] as? String ?? ""
-        DispatchQueue.main.async { self.voiceNote = note }
+        if stopRequested || phase == .idle || !voiceTrying { return }  // given up meanwhile: the brain was told
+        let note = message["note"] as? String ?? "", rules = message["instructions"] as? [String] ?? []
+        DispatchQueue.main.async { self.voiceNote = note; self.voice.instructions = rules }
         NSLog("Talaria Live: GPT-Live via \(message["via"] as? String ?? "?"), \(message["model"] as? String ?? "?")")
         voice.answer(sdp)
     }

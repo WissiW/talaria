@@ -4533,7 +4533,8 @@ enum SelfTest {
         let still = ["JOURNAL 1766500000000 : pas de réponse", "MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)", "DÉLÉGATION dlg_01J8ZK3V5T9Q2W", "CERVEAU t1 : click element=12 x=512 y=300", "DEMANDE t1 : « appelle le 06 39 98 56 78 avant 14:35 le 22/12/2026 » (12 contrôles, Notes)"]
         for text in cover.map({ whole($0[1]) }) + still { Trace.log(text) }
         Trace.testSink = nil
-        all("La trace n'en garde rien", zip(cover, lines).filter { !$1.contains("[masqué]") || ["4242", "3000", "7890", "Exemple2026", "ExempleInvente"].contains(where: $1.contains) }.map { "\($0[0]) : \($1)" })
+        // An address is cut to its site there: what it held is gone with the rest.
+        all("La trace n'en garde rien", zip(cover, lines).filter { !$1.contains("[masqué]") && !(whole($0[1]).contains("/services/") && !$1.contains("/services/")) || ["4242", "3000", "7890", "Exemple2026", "ExempleInvente"].contains(where: $1.contains) }.map { "\($0[0]) : \($1)" })
         check("Et se lit toujours", Array(lines.suffix(still.count)) == still, "\(lines.suffix(still.count))")
 
         // By the hands, asked by Gemini: the question shows the whole name, what goes back does not.

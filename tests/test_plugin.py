@@ -161,6 +161,15 @@ def test_one_yes_to_an_access_never_covers_another_access():
         assert micro == key("« Zoom » souhaite utiliser le micro.", **click) != key("« Zoom » souhaite contrôler cet ordinateur.", **click)
 
 
+def test_what_the_catalogue_says_is_what_happens():
+    """A send is not confirmed in the app: it is shown for three seconds. And a first install turns two of Hermes's tools on."""
+    said = " ".join(yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["description"].split())
+    for text in (said, " ".join(talaria.__doc__.split())):
+        assert "deletions confirmed" not in text and "Hermes's approvals" in text
+    assert "three seconds" in said and "with Hermes's approvals off" in said
+    assert "changes none of Hermes's own settings" not in said and "turns on Hermes's computer_use and browser tools" in said
+
+
 def test_versions_agree():
     version = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["version"]
     assert json.loads((ROOT / "dashboard" / "manifest.json").read_text(encoding="utf-8"))["version"] == version

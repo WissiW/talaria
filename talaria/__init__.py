@@ -7,8 +7,8 @@ computer_use, browser, the Stop button, approvals, models). What it adds:
   * live mode       short per-turn instructions, only in conversations where you turn it on
   * guided mode     one action at a time with a pause, to follow along ("show me how")
   * safety rails    password/banking apps and sites blocked, card numbers and IBANs never typed,
-                    sends/payments/deletions confirmed; they apply to Talaria's own work only,
-                    so your other Hermes agents keep working exactly as before
+                    sends/payments/deletions put to Hermes's approvals; they apply to Talaria's own
+                    work only, so your other Hermes agents keep working exactly as before
 """
 
 from __future__ import annotations

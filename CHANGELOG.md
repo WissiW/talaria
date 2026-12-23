@@ -42,9 +42,11 @@ What changes for the person using Talaria, version by version. Dates are when th
   Talaria no longer answers for you.
 - "Stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, even one that was just
   starting, and Talaria tells you once it has stopped.
-- The Delete key on a file, a mail or a photo waits for your yes, and so does something dropped on the bin.
-- The last button of an order ("Place your order", "Order now"...) waits for your yes. On a page with a button that pays,
-  Talaria no longer presses Return in a field; on the Mac, a space or Return on a button counts as a click on it.
+- The Delete key on a file, a mail or a photo waits for your yes, and so does something dropped on the bin. If the list
+  moved while you were answering, nothing is dropped: another file can no longer go in its place.
+- The last button of an order ("Place your order", "Order now"...) waits for your yes, as a payment, even when the page
+  also offers to remove an item. On a page with a button that pays, Talaria no longer presses Return in a field; on the
+  Mac, a space or Return on a button counts as a click on it.
 - "Don't save" and "Anyone with the link" wait three seconds.
 - A task handed by your Hermes agent asks for Hermes's own approval, and "always" covers that task only. When it needed your
   yes and did not get it, it comes back as not done. If nobody has touched the computer for two minutes, what it wants to

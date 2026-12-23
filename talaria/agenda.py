@@ -56,6 +56,13 @@ class Event(NamedTuple):
     title: str
 
 
+class Read(NamedTuple):
+    """What one `read` of the model brought back: for its closing sentence, and never shown to it."""
+    events: list[Event]
+    start: datetime
+    end: datetime
+
+
 # ── The times ──
 
 def now() -> datetime:
@@ -90,6 +97,21 @@ def span(when: str, at: datetime) -> tuple[datetime, datetime]:
     first, last = HOURS.get(part, (0, 24))
     day_of = today + timedelta(days=day == "tomorrow")
     return _at(day_of, first), _at(day_of, last)
+
+
+def times(raw: Any) -> tuple[datetime, datetime]:
+    """The two times a model wrote. Any time zone it adds is a habit: it is only told this computer's hour. A day alone, at the end, counts."""
+    try:
+        first, last = (str(raw[key]).strip() for key in ("from", "to"))
+        last = re.sub(r"T24:00(:00)?$", "", last)
+        start, end = (datetime.fromisoformat(at).replace(tzinfo=None).astimezone() for at in (first, last))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("`agenda` needs `from` and `to`, each as YYYY-MM-DDTHH:MM.") from None
+    if len(last) == 10:
+        end = _at(end.date(), 24)
+    if not start < end <= start + timedelta(days=366):   # the Mac's calendar cuts a longer time short, without a word
+        raise ValueError("`to` must come after `from`, a year later at most.")
+    return start, end
 
 
 # ── The events ──
@@ -266,6 +288,15 @@ def _next(events: list[Event], at: datetime, code: str) -> str:
     day = "" if first.date() == at.date() else say.day(first.date())
     when = f"{day} ({say.w['all_day']})" if coming[0].all_day else f"{day} {say.w['at'].format(h=say.hour(first))}".strip()
     return say.w["next"].format(what=what, when=when)
+
+
+def fill(said: str, mark: str, reads: list[Read], code: str, at: datetime) -> str:
+    """The model's sentence with the events where it left `mark`: one read for each, or all of them together, their days named."""
+    say = _Teller(code, at)
+    if said.count(mark) != len(reads):
+        reads = [Read(sorted({event for one in reads for event in one.events}), min(one.start for one in reads), max(one.end for one in reads))] * said.count(mark)
+    first, *rest = said.split(mark)
+    return first + "".join((say.listed(one.events, one.start, one.end) if one.events else say.w["none"]) + after for one, after in zip(reads, rest))
 
 
 def unread(why: Exception, code: str) -> str:

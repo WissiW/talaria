@@ -272,3 +272,43 @@ def test_a_plain_question_is_understood(code, words, when):
 ])
 def test_anything_less_plain_is_left_to_the_model(words):
     assert [agenda.asked(words, code) for code in ("fr", "en", "es", "de")] == [None] * 4
+
+
+# ── What the model asks for, for anything less plain ─────────────────────────
+
+def test_the_times_a_model_writes():
+    def times(first, last):
+        return [t.replace(tzinfo=None).isoformat(timespec="minutes") for t in agenda.times({"from": first, "to": last})]
+    assert times("2026-12-25T14:00", "2026-12-25T18:30") == ["2026-12-25T14:00", "2026-12-25T18:30"]
+    assert times("2026-12-25T14:00:00Z", "2026-12-25T18:30:00+09:00") == ["2026-12-25T14:00", "2026-12-25T18:30"]   # it only knows this computer's hour
+    for last in ("2026-12-26", "2026-12-26T24:00", "2026-12-27T00:00"):   # a day alone: with that day
+        assert times("2026-12-25", last) == ["2026-12-25T00:00", "2026-12-27T00:00"]
+    for wrong in ({}, "vendredi", None, {"from": "2026-12-25"}, {"from": "vendredi", "to": "samedi"}, {"from": "2026-12-25T18:00", "to": "2026-12-25T18:00"},
+                  {"from": "2026-12-25", "to": "2036-12-25"}):   # the Mac's calendar cuts a long time short, without a word
+        with pytest.raises(ValueError, match="from"):
+            agenda.times(wrong)
+
+
+def told(said, *asked, code="fr"):
+    """A model's sentence once filled in; `asked`: (from, to, events) for each of its reads."""
+    reads = []
+    for first, last, *events in asked:
+        start, end = agenda.times({"from": first, "to": last})
+        reads.append(agenda.Read(agenda.read([lambda *_: events], start, end), start, end))
+    return agenda.fill(said, "{read}", reads, code, WED.astimezone())
+
+
+def test_a_sentence_of_the_model_is_filled_in():
+    friday, dentist, call = ("2026-12-25", "2026-12-25"), on(25, "Dentiste", "14:00"), on(26, "Appel", "09:00")
+    assert told("Vendredi : {read}.", (*friday, dentist)) == "Vendredi : 14 h « Dentiste »."
+    assert [told("Vendredi : {read}.", friday, code=code) for code in ("fr", "en", "es", "de")] == [
+        f"Vendredi : {none}." for none in ("rien de prévu", "nothing planned", "nada previsto", "nichts geplant")]
+    assert told("Voilà : {read}.", ("2026-12-25", "2026-12-26", dentist, call)) == "Voilà : vendredi 14 h « Dentiste » ; samedi 9 h « Appel »."
+    assert told("Ce matin : {read}.", ("2026-12-23T00:00", "2026-12-23T12:00", on(23, "Point", "08:00"))) == "Ce matin : 8 h « Point »."   # what it asked for, over or not
+    assert told("Vendredi : {read}.", (*friday, on(25, "Le {read} de Noël", "14:00"))) == "Vendredi : 14 h « Le {read} de Noël »."
+
+
+def test_two_reads_in_one_sentence():
+    friday, saturday = ("2026-12-25", "2026-12-25", on(25, "Dentiste", "14:00")), ("2026-12-26", "2026-12-26", on(26, "Appel", "09:00"))
+    assert told("Vendredi : {read}. Samedi : {read}.", friday, saturday) == "Vendredi : 14 h « Dentiste ». Samedi : 9 h « Appel »."
+    assert told("Voilà : {read}.", friday, saturday) == "Voilà : vendredi 14 h « Dentiste » ; samedi 9 h « Appel »."   # none is lost, each under its day

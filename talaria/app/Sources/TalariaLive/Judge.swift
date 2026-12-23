@@ -64,7 +64,7 @@ struct Mark {
 }
 
 /// What the text about to be typed, pasted or handed over does where it goes, and what to show of it: the rules of driver.py on
-/// Windows and Linux. Nothing is read, shown nor kept here. `free`: Hermes's approvals are off, nothing is asked; `alone`: an
+/// Windows and Linux. Nothing is read, shown nor kept here. `free`: Hermes's approvals are off, a command or an address asks nothing; `alone`: an
 /// errand, with nobody at the computer. A long text takes time: never on the main thread.
 enum Judge {
     /// What a line that ends does there: it runs, it may, it is an order for the user's own agent, or nothing.
@@ -410,23 +410,14 @@ enum Judge {
         return dangers.isEmpty && !alone ? .allow : .ask(L("Je lance « %@ » ?", start(text, dangers)), control: "", kind: "")
     }
 
-    /// The same, written in the agent's own window. `spoken`: they spoke of their agent.
-    static func order(_ pieces: [Piece], spoken: Bool, free: Bool = false) -> Verdict {
-        let whose = whose(pieces), text = pieces.map(\.text).joined()
-        return text.allSatisfy(\.isWhitespace) ? .allow : order(text, asked: spoken || whose == [.user], read: whose.contains(.screen), free: free)
+    /// An order written in the agent's own window.
+    static func order(_ pieces: [Piece]) -> Verdict {
+        let text = pieces.map(\.text).joined()
+        return text.allSatisfy(\.isWhitespace) ? .allow : order(text)
     }
 
-    /// What is handed to the Hermes agent, whole.
-    static func order(_ task: String, _ mark: Mark, free: Bool = false) -> Verdict { order(task, asked: mark.asked, read: mark.from == .screen, free: free) }
-
-    private static func order(_ task: String, asked: Bool, read: Bool, free: Bool) -> Verdict {
-        let order = shown(task, marks: true)
-        if free {
-            return read && !asked
-                ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
-        }
-        return .ask(L("Je confie ça à ton agent ?"), control: order, kind: "")
-    }
+    /// What is handed to the Hermes agent, whole: their yes first, asked for or not, whatever Hermes's approvals are.
+    static func order(_ task: String) -> Verdict { .ask(L("Je confie ça à ton agent ?"), control: shown(task, marks: true), kind: "") }
 }
 
 /// The line under way in each terminal and editor, by the app's names: what was typed or pasted there since its last Return, and

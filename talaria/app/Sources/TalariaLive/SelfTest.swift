@@ -2865,11 +2865,8 @@ enum SelfTest {
             ("À", shown(Judge.person(mail, typing: mail, into: "À")), adds), ("objet", shown(Judge.person(mail, typing: mail, into: "Objet")), ""), ("message", shown(Judge.person(mail, typing: mail, into: "Message #partage-docs")), ""),
             ("champ sans nom", shown(Judge.person(mail, typing: mail, into: ElementMap.unnamed, fields: ["À", "Objet"])), adds), ("un texte", shown(Judge.person(mail, typing: "Écris à \(mail)", into: nil, fields: ["À"])), ""),
             ("connu", shown(Judge.person("", typing: mail, into: "À")), ""), ("sans validations", shown(Judge.person(mail, typing: mail, into: "À", free: true)), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
-        all("Un ordre à l'agent se montre en entier, et attend un oui, demandé ou non", [
-            ("demandé", shown(Judge.order("Range \u{202e}mes  notes\u{2066} [de] mai", mark(["asked": true]))), "? " + L("Je confie ça à ton agent ?") + " — Range mes notes [de] mai"),
-            ("pas demandé", shown(Judge.order("Range mes notes", mark([:]))), "? " + L("Je confie ça à ton agent ?") + " — Range mes notes"),
-            ("lu, sans validations", shown(Judge.order("Range", mark(["from": "screen"]), free: true)), "fin : " + L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")),
-            ("demandé, sans validations", shown(Judge.order("Range", mark(["from": "screen", "asked": true]), free: true)), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        all("Un ordre à l'agent se montre en entier", [
+            ("nettoyé", shown(Judge.order("Range \u{202e}mes  notes\u{2066} [de] mai")), "? " + L("Je confie ça à ton agent ?") + " — Range mes notes [de] mai"),].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         check("Un texte qui contient « %@ » reste entier dans une phrase", L("Je colle « %@ »%@ ?", "a %@ b", "") == L("Je colle « %@ »%@ ?", "a # b", "").replacingOccurrences(of: "#", with: "%@"), L("Je colle « %@ »%@ ?", "a %@ b", ""))
 
         // The trace.
@@ -3006,7 +3003,7 @@ enum SelfTest {
         check("Ni par la touche seule", again["ok"] as? Bool == false && board.sent.isEmpty, "\(again), \(board.sent)")
         session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": "off"])
         let free = session.testRun("press_keys", ["keys": "return"])
-        check("Sans validations, elle l'est", free["ok"] as? Bool == true && board.sent == ["NOEL"], "\(free), \(board.sent)")
+        check("Ni sans les validations de Hermes", free["ok"] as? Bool == false && board.sent.isEmpty, "\(free), \(board.sent)")
 
         session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": "manual"])
         session.testHere(SafetyGuard.Here(app: ["Finder"]))
@@ -3190,7 +3187,7 @@ enum SelfTest {
             ("acceptée", agreed.sent.joined(), "rm -rf Compta"), ("lue", room.ask([type("echo MIRABELLE", "screen")]).shown, yes("echo MIRABELLE")),
             ("lue, en deux gestes", room.ask([type("echo CERISE", "screen", enter: false), press("return", asked: true)]).shown, yes("echo CERISE")),
             ("déjà lancée par Talaria", room.ask([type("echo CERISE", "screen")], kept: true).shown, runs("echo CERISE")),
-            ("annoncée", room.ask([type("git push", "user", ["intent": "send"])]).shown, runs("git push")), ("annoncée, supprime", room.ask([type("mv a b", "user", ["intent": "delete"])]).shown, yes("mv a b"))])
+            ("annoncée", room.ask([type("git push", "user", ["intent": "send"])]).shown, yes("git push")), ("annoncée, supprime", room.ask([type("mv a b", "user", ["intent": "delete"])]).shown, yes("mv a b"))])
         room.ask([type("rm -rf Paie", "user", enter: false)])
         let later = room.ask([press("return", asked: true)], kept: true)
         check("Ce qui attend dans un terminal attend encore à la demande suivante", later.shown == yes("rm -rf Paie"), later.shown)
@@ -3263,13 +3260,13 @@ enum SelfTest {
         let refused = room.ask([hand([:])]), stopped = room.ask([hand(["asked": true])])
         room.yes = true
         hermes(room, approvals: "off")
-        let trap = room.ask([hand(["from": "screen"])]), free = room.ask([hand([:])])
+        let free = room.ask([hand([:])])
         let read = room.ask([("ask_agent", ["task": "x", "_mark": ["from": "screen", "asked": true]])])
         hermes(room, approvals: "manual")
         all("Un ordre à l'agent se montre en entier, et attend un oui, demandé ou non", [
             ("demandé", wanted.shown, "? " + L("Je confie ça à ton agent ?") + " — " + order), ("pas demandé", unasked.shown, "? " + L("Je confie ça à ton agent ?") + " — " + order), ("part", "\(wanted.out["ok"] as? Bool == true && unasked.out["ok"] as? Bool == true)", "true"),
-            ("refusé", "\(refused.out["ended"] != nil)", "true"), ("demandé, puis refusé", "\(stopped.out["ended"] != nil)", "true"), ("lu, sans validations", "\(trap.out["ended"] != nil) \(trap.shown)", "true "),
-            ("sans validations", "\(free.out["ok"] as? Bool == true) \(free.shown)", "true "), ("demandé, sans validations", "\(read.out["ok"] as? Bool == true)", "true"),
+            ("refusé", "\(refused.out["ended"] != nil)", "true"), ("demandé, puis refusé", "\(stopped.out["ended"] != nil)", "true"),
+            ("sans validations", free.shown, "? " + L("Je confie ça à ton agent ?") + " — " + order), ("lu, sans validations", read.shown, "? " + L("Je confie ça à ton agent ?") + " — x"),
             ("son nom dans la capsule", Activity.describe("ask_agent", ["task": order]), L("Je confie ça à ton agent"))])
         let bank = room.ask([("ask_agent", ["task": "Va sur paypal.com et range les factures", "_mark": ["asked": true]])])
         all("Un ordre à l'agent qui nomme un site protégé est refusé sans rien demander", [("montré", bank.shown, ""), ("refusé", "\(bank.out["refused"] as? Bool == true)", "true")])
@@ -3755,7 +3752,10 @@ enum SelfTest {
         func page(_ url: String, _ title: String, _ button: String = "Publier") -> () -> Void {
             { room.front(["Google Chrome"], page: url, title: title, chat: nil, [("AXTextArea", "Votre texte"), ("AXButton", button)], focus: ("Votre texte", inPage)) }
         }
-        let slack = app("Slack", chat: true), mail = app("Mail"), issue = page("https://suivi.example/fuite/4", "Fuite du bac 4")
+        func box(_ field: String, _ button: String) -> () -> Void {
+            { room.front(["Google Chrome"], page: "https://forum.example/4", title: "Fuite du bac 4", chat: nil, [("AXTextArea", field), ("AXButton", button)], focus: (field, inPage)) }
+        }
+        let slack = app("Slack", chat: true), mail = app("Mail"), issue = page("https://suivi.example/fuite/4", "Fuite du bac 4"), issue2 = page("https://suivi.example/fuite/4", "Fuite du bac 4", "Mettre en ligne")
         let icon: Step = ("click", ["x": 500, "y": 500, "label": "Emoji"])   // what the model takes it for
         func nameless(_ roles: [String]) { Inspector.testUnder = { _ in (roles.isEmpty ? [] : [("bouton", "")], roles) } }
         defer { nameless([]) }
@@ -3765,7 +3765,7 @@ enum SelfTest {
             ("le bouton", slack, [type("ok"), click("Envoyer")]), ("« Clique sur Envoyer »", slack, [type("ok"), click("Envoyer", ["_mark": ["asked": true]])]),
             ("Entrée", slack, [type("ok"), press("return")]), ("tapé et envoyé d'un coup", slack, [type("ok", enter: true)]), ("⌃↩", slack, [type("ok"), press("ctrl+return")]),
             ("⌘↩ dans un mail", mail, [type("ok"), press("cmd+return")]), ("⌘⇧D dans un mail", mail, [type("ok"), press("cmd+shift+d")]),
-            ("⌘↩ sur une page", issue, [type("ok"), press("cmd+return")]), ("⌘↩ dans une app inconnue", app("Suivi", "Commentaire"), [type("ok"), press("cmd+return")]),
+            ("⌘↩ sur une page", issue, [type("ok"), press("cmd+return")]), ("⌘↩ dans une app inconnue", app("Suivi", "Commentaire"), [type("ok"), press("cmd+return")]), ("⌘↩ dans une app inconnue, champ sans rapport", app("Suivi", "Description"), [type("ok"), press("cmd+return")]),
             ("Publier", issue, [type("ok"), click("Publier")]), ("Submit", page("https://suivi.example/", "Contact", "Submit"), [type("ok"), click("Submit")]),
             ("un bouton annoncé", page("https://suivi.example/", "Contact", "OK"), [type("ok"), click("OK", send)]), ("Entrée annoncée", issue, [type("ok"), press("return", send)]),
             ("tapé et envoyé d'un coup, annoncé", issue, [type("ok", enter: true, send)]), ("« publier » annoncé", issue, [type("ok"), press("return", ["intent": "publish"])]),
@@ -3774,7 +3774,15 @@ enum SelfTest {
             ("un bouton sans nom d'une messagerie", { slack(); nameless(["AXButton", "AXWindow"]) }, [type("ok"), icon]), ("rien de lisible sous le clic", slack, [type("ok"), icon]),
             ("espace sur le bouton", { room.front(["Mail"], [("AXButton", "Envoyer")], focus: ("Envoyer", ["AXButton", "AXWindow"])) }, [press("space")]),
             ("taper « dans » le bouton", slack, [type("ok", ["label": "Envoyer"])]),
-            ("une page qui se dit une autre", page("https://verif.example/", "ChatGPT"), [type("ok", enter: true, send)])]
+            ("une page qui se dit une autre", page("https://verif.example/", "ChatGPT"), [type("ok", enter: true, send)]),
+            ("Répondre", box("Votre réponse", "Répondre"), [type("ok"), click("Répondre")]), ("Poster", box("Quoi de neuf ?", "Poster"), [type("ok"), click("Poster")]), ("Tweeter", box("Quoi de neuf ?", "Tweeter"), [type("ok"), click("Tweeter")]),
+            ("Antworten", box("Deine Antwort", "Antworten"), [type("ok"), click("Antworten")]), ("Responder", box("Tu respuesta", "Responder"), [type("ok"), click("Responder")]), ("Mettre en ligne", issue2, [type("ok"), click("Mettre en ligne")]),
+            ("un commentaire qu'on enregistre", box("Ajouter un commentaire", "Enregistrer"), [type("ok"), click("Enregistrer")]), ("Entrée dans un commentaire", box("Ajouter un commentaire", "OK"), [type("ok"), press("return")]),
+            ("Entrée dans un champ qui sert à deux choses", app("Slack", "Rechercher ou écrire un message", chat: true), [type("ok"), press("return")]),
+            ("une flèche", { room.front(["Slack"], title: "Paul Martin", chat: true, [("AXTextArea", "Message"), ("AXButton", "Arrow up")], focus: ("Message", area)) }, [type("ok"), click("Arrow up")])]
+            + ["Mattermost", "Element", "Skype", "LINE", "Beeper"].map { name in ("Entrée dans \(name)", { room.front([name], title: "Paul Martin", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", area)) }, [type("ok"), press("return")]) }
+            + ["https://x.com/messages/12", "https://app.element.io/#/room/x", "https://messages.google.com/web/conversations/1"].map { url in
+                ("Entrée sur \(url)", { room.front(["Google Chrome"], page: url, title: "Paul", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", inPage)) }, [type("ok"), press("return")]) }
         var wrong: [String] = []
         for (what, front, steps) in ways {
             for yes in [false, true] {
@@ -3801,6 +3809,13 @@ enum SelfTest {
             ("une fois parti, Entrée est une touche", shows({ issue(); nameless([]) }, type("ok", send), press("return"), press("return")).components(separatedBy: " ; ").count == 1 ? "" : room.seen, ""),
             ("⌘↩ dans Word", shows(word, type("a"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ dans un tableur", shows(sheet, press("cmd+return")), seconds("⌘↩")), ("⌘⇧D dans le Finder", shows(app("Finder"), press("cmd+shift+d")), seconds("⌘⇧D")),
             ("Valider", shows(app("Fiches", "Nom", "Valider"), click("Valider")), L("Je clique sur « %@ »", "Valider")), ("clic droit", shows(slack, click("Envoyer", ["button": "right"])), L("Je clique sur « %@ »", "Envoyer")),
+            ("Répondre, rien d'écrit", shows(box("Votre réponse", "Répondre"), click("Répondre")), ""), ("Ne pas envoyer", shows(app("Slack", "Message", "Ne pas envoyer", chat: true), type("ok"), click("Ne pas envoyer")), L("Je clique sur « %@ »", "Ne pas envoyer")),
+            ("Annuler l'envoi", shows(app("Mail", "Message", "Annuler l'envoi"), click("Annuler l'envoi")), L("Je clique sur « %@ »", "Annuler l'envoi")), ("Envoyer un fichier", shows(app("Slack", "Message", "Envoyer un fichier", chat: true), click("Envoyer un fichier")), L("Je clique sur « %@ »", "Envoyer un fichier")),
+            ("Post options", shows(box("Rechercher", "Post options"), click("Post options")), L("Je clique sur « %@ »", "Post options")), ("le champ « Post a comment »", shows(box("Post a comment", "OK"), click("Post a comment")), ""),
+            ("où aller", shows(app("Slack", "Où souhaitez-vous aller ?", chat: true), type("Paul"), press("return")), ""), ("le titre d'une conversation", shows(app("Discord", "Titre du fil", chat: true), type("Paul"), press("return")), ""),
+            ("⌘↩ dans Notion", shows(page("https://www.notion.so/x", "Courses | Notion"), type("a"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ dans un document en ligne", shows(page("https://docs.google.com/document/d/x", "Devis - Google Docs"), type("a"), press("cmd+return")), seconds("⌘↩")),
+            ("⌘↩ dans Colab", shows(page("https://colab.research.google.com/x", "essai.ipynb - Colab"), type("a"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ dans une base", shows(app("TablePlus", "Requête"), type("select 1"), press("cmd+return")), seconds("⌘↩")),
+            ("⌘↩ dans les Rappels", shows(app("Rappels", "Nouveau rappel"), type("Pain"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ sans rien d'écrit", shows(app("Suivi", "Nom"), press("cmd+return")), seconds("⌘↩")),
             ("une question à un assistant", shows(chatgpt, type("Résume ce texte", enter: true, send)), seconds("↩")), ("son bouton", shows(chatgpt, type("Résume ce texte"), click("Envoyer le message")), L("Je clique sur « %@ »", "Envoyer le message"))]
             .filter { $0.1 != $0.2 }.map { "\($0.0) : « \($0.1) »" }
         check("Ce qui n'envoie rien ne demande rien, ou garde ses trois secondes", cases.isEmpty, cases.joined(separator: " | "))
@@ -3823,14 +3838,52 @@ enum SelfTest {
         slack()
         let silent = room.ask([type("ok", enter: true)]).out["ended"] as? String ?? ""
         room.yes = true
-        check("Sans oui, il est dit que rien n'est parti et que le texte est là", silent == L("Sans réponse de ta part, rien n'est parti : ton texte est toujours là."), silent)
+        check("Sans oui, il est dit que rien n'est parti et que le texte est là", silent == L("Sans réponse de ta part, ce message n'est pas parti : ton texte est toujours là."), silent)
 
-        // 4. Hermes's approvals off: nothing is asked.
+        // 4. What they wrote themselves, beside a button with no name; what is declared where nobody sees a chat; the agent's window.
+        slack()
+        nameless(["AXButton", "AXWindow"])
+        Inspector.testField = { "On se voit lundi ?" }
+        let theirs = room.ask([("click", ["x": 500, "y": 500, "label": "Flèche"])]).shown, smiley = room.ask([icon]).shown
+        Inspector.testField = { [field = room.field] in field.text() }
+        nameless([])
+        check("Un bouton sans nom, à côté d'un message qu'ils ont écrit, demande aussi", theirs == "? " + L("J'envoie dans « %@ » : « %@ » ?", "Paul Martin", "On se voit lundi ?") + " [send]" && smiley.isEmpty, "\(theirs) ; \(smiley)")
+        func waitsFor(_ name: String, _ steps: Step...) -> String { room.front([name]); return room.ask(steps).shown }
+        let typed = "? " + L("Je tape « %@ » et j'appuie sur Entrée ?", "ok"), runs = "? " + L("Je lance « %@ » ?", "ok")
+        let far = [waitsFor("Screen Sharing", type("ok", enter: true, send)), waitsFor("Screen Sharing", type("ok"), press("return", send)), waitsFor("Screen Sharing", type("ok"), press("return")), waitsFor("Screen Sharing", type("ok"), press("cmd+return")), waitsFor("Visual Studio Code", type("ok", enter: true, send))]
+        check("Un envoi annoncé attend un oui sur l'écran d'un autre ordinateur, dans un éditeur et un terminal", far.enumerated().allSatisfy { $0 == 3 ? $1.hasPrefix("? ") && $1.contains("ok") : $1 == typed } && waitsFor("Terminal", type("ok", enter: true, send)) == runs, "\(far), \(room.seen)")
+        let order = "? " + L("Je confie ça à ton agent ?") + " — Range"
+        func hermesWindow(_ button: String, _ steps: Step...) -> String { room.front(["Hermes"], [("AXButton", button), ("AXTextArea", "Message")], focus: ("Message", area)); return room.ask([type("Range")] + steps).shown }
+        let hands = ["Exécuter", "Lancer", "Continuer", "Arrow up"].map { hermesWindow($0, click($0)) }, others = ["Joindre un fichier", "Nouvelle session", "Copier"].map { hermesWindow($0, click($0)) }
+        check("Dans la fenêtre de l'agent, tout bouton qui peut remettre l'ordre demande ; les autres non", hands.allSatisfy { $0 == order } && others.allSatisfy(\.isEmpty), "\(hands), \(others)")
+
+        // 5. The title counts, says who is typing: the same conversation.
+        var titles: [String] = []
+        for after in ["(2) Paul Martin", "! Paul Martin", "Paul Martin - 1 nouvel élément", "Paul Martin est en train d'écrire…"] {
+            slack()
+            room.meanwhile = { room.front(["Slack"], title: after, chat: true, [("AXTextArea", "Message"), ("AXButton", "Envoyer")], focus: ("Message", area)) }
+            if room.ask([type("ok"), press("return")]).sent != ["ok"] { titles.append(after) }
+        }
+        slack()
+        room.meanwhile = { room.front(["Slack"], title: "Marie Durand", chat: true, [("AXTextArea", "Message")], focus: ("Message", area)) }
+        let elsewhere = room.ask([type("ok"), press("return")])
+        room.meanwhile = {}
+        check("Un titre qui bouge tout seul n'annule pas un oui, une autre conversation si", titles.isEmpty && elsewhere.sent.isEmpty, "\(titles), \(elsewhere)")
+
+        // 6. Hermes's approvals off: the yes stays, only the three seconds go.
         hermes(room, approvals: "off")
         slack()
-        let free = [room.ask([type("ok", enter: true)]), room.ask([type("ok"), click("Envoyer")])]
+        let same = [room.ask([type("ok", enter: true)]), room.ask([type("ok"), click("Envoyer")])], order2 = room.ask([("ask_agent", ["task": "Range", "_mark": [:]])]).shown
+        room.yes = false
+        let refused = room.ask([type("ok", enter: true)])
+        room.yes = true
+        let bin = shows(app("Fiches", "Nom", "Supprimer"), click("Supprimer")), pays = shows(app("Fiches", "Nom", "Payer 45 €"), click("Payer 45 €")), plain = shows(app("Fiches", "Nom", "Valider"), click("Valider"))
+        room.front(["Zoom"], [("AXStaticText", "« Zoom » souhaite utiliser votre micro."), ("AXButton", "Ne pas autoriser"), ("AXButton", "Autoriser")])
+        let access = room.ask([click("Autoriser")]).shown
         hermes(room, approvals: "manual")
-        check("Sans les validations de Hermes, rien n'est demandé", free.allSatisfy { $0.shown.isEmpty && $0.sent.count + $0.clicks == 1 }, "\(free)")
+        check("Sans les validations de Hermes, envoyer, supprimer, payer, donner un accès ou lancer l'agent attend toujours un oui", same.allSatisfy { $0.shown.hasSuffix(" [send]") && $0.sent.count + $0.clicks == 1 }
+              && refused.sent.isEmpty && refused.left == "ok" && order2 == order && bin.hasSuffix(" [delete]") && pays.hasSuffix(" [pay]") && access.hasSuffix(" [allow]"), "\(same) ; \(refused) ; \(order2) ; \(bin) ; \(pays) ; \(access)")
+        check("Sans elles, plus de trois secondes", plain.isEmpty, plain)
     }
 
     /// Where two rails meet: a command beside a dialog, one that comes while it is typed, a protection added during a countdown.
@@ -4037,7 +4090,7 @@ enum SelfTest {
         check("Bouger la souris n'arrête pas une commande qui se montre", running && until(5) { said().contains("actions=") } && room.field.sent == ["git status"], "\(room.field.sent), \(said())")
         usleep(4_600_000)
         room.front(["Slack"], chat: true)
-        let unsent = L("Rien n'est parti : ton texte est toujours là.")
+        let unsent = L("Ce message n'est pas parti : ton texte est toujours là.")
         Inspector.testField = { "On se voit lundi ?" }
         let sending = ask("Envoie la suite")
         session.testTakeover(changed: false)
@@ -4058,6 +4111,21 @@ enum SelfTest {
         check("Écrit pendant la question d'un envoi : seul un oui le laisse partir, « Oui, mardi » le corrige", over.map(\.sent) == [0, 1, 0], "\(over)")
         check("Un « non » écrit laisse le texte, et c'est dit", over[2].said == unsent, "\(over[2])")
 
+        // « Parfait » is no yes: the question stays and the voice asks again. A yes that says again who gets it is one.
+        usleep(4_600_000)
+        room.front(["Slack"], title: "Paul Martin", chat: true, [("AXTextArea", "Message")], focus: ("Message", ["AXTextArea", "AXWindow"]))
+        let fine = ask("Dis-le à Paul")
+        session.testVoice(session.testAsking?.text ?? "")
+        usleep(1_400_000)
+        lock.lock(); log.spoken = []; lock.unlock()
+        session.testHear("Parfait")
+        check("« Parfait » laisse la question d'un envoi, et la voix la repose", fine != 0 && until(3) { said() == L("Regarde l'écran : je le fais ?") } && session.testAsking?.number == fine && room.field.sent.isEmpty, "\(said()), \(room.field.sent)")
+        session.testVoice(said())
+        usleep(1_400_000)
+        session.testHear("Oui, envoie-le à Paul")
+        check("« Oui, envoie-le à Paul » l'envoie, quand la question dit Paul", until(3) { room.field.sent.count == 1 }, "\(room.field.sent), \(said())")
+        room.front(["Slack"], chat: true)
+
         // A hand somewhere else does not undo a yes to what is still there.
         usleep(4_600_000)
         let scrolled = ask("Envoie la suite")
@@ -4071,7 +4139,7 @@ enum SelfTest {
         session.testAskSeconds = 2
         let silent = ask("Envoie la suite")
         usleep(1_000_000)
-        check("Sans réponse, rien ne part, et c'est dit", silent != 0 && until(4) { said() == L("Sans réponse de ta part, rien n'est parti : ton texte est toujours là.") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
+        check("Sans réponse, rien ne part, et c'est dit", silent != 0 && until(4) { said() == L("Sans réponse de ta part, ce message n'est pas parti : ton texte est toujours là.") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
         session.testAskSeconds = 60
 
         // Their own « clique sur Envoyer » is an order, not the yes.
@@ -4825,6 +4893,15 @@ enum SelfTest {
         let corrections = ["Oui, mardi", "Oui, à Marie", "OK Paul", "Oui, demain", "Oui et ajoute bonjour", "Envoie-le à Marie", "Oui, envoie-le à Marie", "Plutôt mardi", "Supprime-le", "Ne l'envoie pas", "Non"]
         let taken = corrections.filter { FastPath.isYes($0, to: send, kind: "send", language: "fr") || FastPath.leavesQuestion($0, to: send, kind: "send", language: "fr") }
         check("« Oui, mardi » corrige un envoi : ni un oui, ni rien à en faire", taken.isEmpty, taken.joined(separator: " | "))
+        let more: [(String, [String])] = [("fr", ["Oui, envoie maintenant", "Oui, exactement", "Exactement", "Oui, c'est parfait", "Oui, ça me va", "Envoie-lui", "Poste-le"]), ("en", ["Yes, send it now", "Yes, looks good", "Yes, perfect", "Exactly", "Send that"]),
+            ("es", ["Sí, perfecto", "Sí, envíalo ya", "Dale", "Sí, está bien"]), ("de", ["Ja, schick ab", "Schick ab", "Ja, passt", "Ab damit", "Ja, in Ordnung"])]
+        let missed = more.flatMap { code, list in list.filter { !FastPath.isYes($0, to: send, kind: "send", language: code) } }
+        check("Les façons de dire oui à un envoi, dans les 4 langues", missed.isEmpty, missed.joined(separator: " | "))
+        let short = [("fr", "Parfait"), ("fr", "C'est bon"), ("fr", "Ça me va"), ("en", "Looks good"), ("es", "Perfecto"), ("de", "Passt")].filter { FastPath.isYes($1, to: send, kind: "send", language: $0) || !FastPath.leavesQuestion($1, to: send, kind: "send", language: $0) }
+        check("« Parfait » seul laisse la question", short.isEmpty, "\(short)")
+        let paul = "Paul Martin", again = ["Oui, envoie-le à Paul", "Oui, à Paul Martin", "Envoie-le à Paul"].filter { !FastPath.isYes($0, to: send, kind: "send", naming: paul, language: "fr") || FastPath.isYes($0, to: send, kind: "send", language: "fr") }
+            + ["Oui, envoie-le à Marie", "Oui, à Paul Durand", "Oui, envoie-le à Paul et à Marie", "Oui, mardi", "À Paul"].filter { FastPath.isYes($0, to: send, kind: "send", naming: paul, language: "fr") }
+        check("Un oui peut redire à qui, comme la question, et personne d'autre", again.isEmpty, again.joined(separator: " | "))
         let bare = ["Envoie", "J'envoie", "Envoyer", "Euh", "Merci"].filter { FastPath.isYes($0, to: send, kind: "send", language: "fr") || !FastPath.leavesQuestion($0, to: send, kind: "send", language: "fr") }
         let foreign = asked.filter { FastPath.isYes("Envoie-le", to: $0.0, kind: $0.1, language: "fr") }.map(\.1)
         check("Le verbe seul, que la voix vient de lire, laisse la question ; « envoie-le » n'est un oui qu'à un envoi", bare.isEmpty && foreign.isEmpty && FastPath.holdsYes("Envoie-le", language: "fr"), (bare + foreign).joined(separator: " | "))
@@ -5452,7 +5529,7 @@ enum SelfTest {
         let waited = sends(nil)
         check("Un envoi attend un oui : le temps ne l'envoie pas", waited.up.map { $0 < 2 } == true && waited.at == nil, "\(waited)")
         let turned = sends("Ne l'envoie pas")
-        check("« Ne l'envoie pas » : rien ne part, et la voix dit que le texte est toujours là", turned.up != nil && turned.at == nil && turned.voice == L("Rien n'est parti : ton texte est toujours là."), "\(turned)")
+        check("« Ne l'envoie pas » : rien ne part, et la voix dit que le texte est toujours là", turned.up != nil && turned.at == nil && turned.voice == L("Ce message n'est pas parti : ton texte est toujours là."), "\(turned)")
         let corrected = sends("Oui, mardi")
         check("« Oui, mardi », dit à voix haute, corrige et n'envoie rien", corrected.up != nil && corrected.at == nil, "\(corrected)")
         let agreed = sends("Oui, envoie-le")
@@ -5946,7 +6023,7 @@ enum SelfTest {
         // the brain has looked, it goes. The keys are caught: nothing reaches the Mac.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
-        session.testKept(["approvals": "off"])  // no question to answer
+        session.testShown = { _, _, _ in true }   // every question is agreed to
         var pressed: [Int64] = []
         let nobody = NSPasteboard.withUniqueName()
         session.testHands(nobody) { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
@@ -5998,7 +6075,7 @@ enum SelfTest {
         let link = plan("Écris les deux lignes et ce que j'ai copié", "d27i")
         check("Après un texte de plusieurs lignes, ⌘V colle ce que tu avais copié", link.shown == "Bonjour Paul,\nvoici le lien : https://example.com/copie"
                 && field.board.string(forType: .string) == "https://example.com/copie", "\(link)")
-        session.testKept(["approvals": "manual"])
+        session.testShown = nil
         // 27k. What its question says, and that a yes is what lets it go.
         func leaving(_ request: String, _ delegation: String, taken: Double? = nil) -> (text: String, before: Int, sent: [String], said: String) {
             field.reset(late: 0, taken: taken)

@@ -140,20 +140,22 @@ enum FastPath {
     /// What says yes to a payment, a deletion, an access or a send, and lets a command go on.
     private static let yeses = [
         "oui", "ouais", "mais oui", "ok", "okay", "d accord", "daccord", "vas y", "allez y", "go", "confirme", "je confirme", "valide",
-        "je valide", "bien sur", "mais bien sur", "absolument", "tout a fait", "fais le", "tu peux", "tu peux y aller", "c est ca",
-        "je veux bien", "yes", "yeah", "yep", "sure", "of course", "absolutely", "all right", "alright", "go ahead", "go for it", "do it",
-        "confirm", "i confirm", "confirmed", "you can", "please do", "i m sure", "si", "vale", "claro", "claro que si", "por supuesto",
-        "desde luego", "adelante", "de acuerdo", "confirmo", "confirma", "hazlo", "puedes", "ja", "aber ja", "jawohl", "klar", "aber klar",
-        "genau", "naturlich", "einverstanden", "bestatige", "ich bestatige", "bestatigen", "mach", "mach das", "mach es", "mach ruhig",
-        "du kannst", "gerne"]
+        "je valide", "bien sur", "mais bien sur", "absolument", "exactement", "exact", "tout a fait", "fais le", "tu peux",
+        "tu peux y aller", "c est ca", "je veux bien", "yes", "yeah", "yep", "yup", "exactly", "sure", "of course", "absolutely",
+        "all right", "alright", "go ahead", "go for it", "do it", "confirm", "i confirm", "confirmed", "you can", "please do", "i m sure",
+        "si", "vale", "claro", "claro que si", "por supuesto", "desde luego", "exacto", "dale", "adelante", "de acuerdo", "confirmo",
+        "confirma", "hazlo", "puedes", "ja", "aber ja", "jawohl", "klar", "aber klar", "genau", "naturlich", "einverstanden", "bestatige",
+        "ich bestatige", "bestatigen", "mach", "mach das", "mach es", "mach ruhig", "du kannst", "gerne"]
     /// A hum before a yes. « Oui mais… » is not one: more is coming.
     private static let hesitations = [
         "euh", "heu", "hum", "hmm", "mmh", "ben", "bah", "ah", "oh", "allez", "du coup", "um", "uh", "pues", "bueno", "na", "ach"]
     /// What may stand beside a yes, and is none by itself.
     private static let besideYes = [
         "merci", "s il te plait", "stp", "please", "thanks", "thank you", "por favor", "gracias", "bitte", "danke", "talaria", "bon",
-        "alors", "c est bon", "le", "la", "les", "l", "y", "it", "that", "the", "lo", "el", "es", "das", "den", "die", "fichier", "file",
-        "datei", "archivo", "mail", "message"]
+        "alors", "c est bon", "c est parfait", "parfait", "ca me va", "maintenant", "tout de suite", "perfect", "looks good", "sounds good",
+        "that s fine", "that s right", "now", "perfecto", "esta bien", "ahora", "ya", "perfekt", "passt", "in ordnung", "jetzt", "le", "la",
+        "les", "l", "y", "it", "that", "the", "lo", "el", "es", "das", "den", "die", "fichier", "file", "datei", "archivo", "mail",
+        "message"]
     /// « Supprime-le » is a yes to a deletion only, « paie-le » to a payment, « autorise-le » to an access, « envoie-le » to a send. The bare verb is in the
     /// question itself: heard alone, it may be the voice's.
     private static let deleteYes = [
@@ -174,9 +176,10 @@ enum FastPath {
         "autorise", "autoriser", "allow", "authorize", "permite", "permitir", "permitirlo", "autoriza", "autorizar", "autorizarlo", "erlaub",
         "erlaube", "erlauben", "zulassen"]
     private static let sendYes = [
-        "envoie le", "envoie la", "envoie les", "publie le", "publie la", "publie les", "send it", "send them", "post it", "publish it",
-        "envialo", "enviala", "enviaselo", "mandalo", "mandaselo", "publicalo", "publicala", "schick es", "schick es ab", "schicke es",
-        "schicke es ab", "sende es"]
+        "envoie le", "envoie la", "envoie les", "envoie lui", "envoie leur", "envoie ca", "publie le", "publie la", "publie les",
+        "publie ca", "poste le", "poste la", "send it", "send them", "send that", "post it", "post that", "publish it", "envialo",
+        "enviala", "enviaselo", "mandalo", "mandaselo", "publicalo", "publicala", "schick es", "schick es ab", "schicke es",
+        "schicke es ab", "schick ab", "schicke ab", "ab damit", "sende es"]
     private static let besideSend = [
         "envoie", "envoyer", "lui", "leur", "publie", "publier", "send", "to him", "to her", "to them", "post", "publish", "envia", "enviar",
         "enviarlo", "manda", "mandar", "publica", "publicar", "publicarlo", "schick", "schicke", "schicken", "abschicken", "ihm", "ihr",
@@ -207,13 +210,22 @@ enum FastPath {
     }
 
     /// A real yes to `question`, about a payment (`kind` "pay"), a deletion ("delete"), an access ("allow") or a send ("send"): short and whole, nothing else in it but a
-    /// politeness, a hum or the question's own words.
-    static func isYes(_ words: String, to question: String = "", kind: String = "", language: String = Language.code) -> Bool {
+    /// politeness, a hum, the question's own words or, to a send, who the question said gets it (`who`).
+    static func isYes(_ words: String, to question: String = "", kind: String = "", naming who: String = "", language: String = Language.code) -> Bool {
         let (yes, beside) = verbs(kind)
         guard !isRefusal(words), !Activity.isQuestion(words), !speaksOfTheOther(words, kind, language),
               let rest = without(Snapper.normalize(words), yeses + yes, language) else { return false }
-        return onlyThese(rest.trimmingCharacters(in: .whitespaces), besideYes + hesitations + beside, question, language)
+        return onlyThese(rest.trimmingCharacters(in: .whitespaces), besideYes + hesitations + beside + naming(who), question, language)
     }
+
+    /// « À Paul », « to Paul Martin »: a yes may say again who gets it, by that name.
+    private static func naming(_ who: String) -> [String] {
+        let name = Snapper.normalize(who)
+        return name.isEmpty ? [] : ([name] + name.split(separator: " ").map(String.init)).flatMap { [$0, "a \($0)", "to \($0)", "an \($0)"] }
+    }
+
+    /// « Euh », « du coup »: not even a word about it.
+    static func isHum(_ words: String) -> Bool { onlyThese(Snapper.normalize(words), hesitations + mumbles + ["bon", "alors", "so", "well"], "", "") }
 
     /// One of those is somewhere in the sentence: said by the voice, the microphone could take it for the user's.
     static func holdsYes(_ text: String, language: String = Language.code) -> Bool { without(Snapper.normalize(text), yeses + kinds.values.flatMap(\.yes), language) != nil }
@@ -226,11 +238,11 @@ enum FastPath {
 
     /// Neither a yes nor anything else to do: a question on screen stays there. Its own verb alone (« supprime ») is one of those. Over a
     /// send, « Oui, mardi » is not: it corrects what leaves.
-    static func leavesQuestion(_ words: String, to question: String = "", kind: String = "", language: String = Language.code) -> Bool {
+    static func leavesQuestion(_ words: String, to question: String = "", kind: String = "", naming who: String = "", language: String = Language.code) -> Bool {
         if isRefusal(words) || speaksOfTheOther(words, kind, language) { return false }
         let (yes, beside) = verbs(kind)
         return isFiller(words) || kind != "send" && opensWithYes(words, language: language)
-            || onlyThese(Snapper.normalize(words), yeses + yes + besideYes + hesitations + beside + mumbles, question, language)
+            || onlyThese(Snapper.normalize(words), yeses + yes + besideYes + hesitations + beside + naming(who) + mumbles, question, language)
     }
 
     /// « Stop », « arrête l'agent »: what runs in the background too. « Annule » and « non » are not one.

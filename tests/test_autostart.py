@@ -282,7 +282,7 @@ def test_only_an_install_opens_an_app_that_speaks_first(monkeypatch, tmp_path):
     assert mac.calls[-1] == ["/usr/bin/open", str(tmp_path / "Talaria Live.app"), "--args", "--installed"]
     page, ran = page_backend(monkeypatch), []
     page.steps = Steps()
-    monkeypatch.setattr("subprocess.run", lambda argv, **k: ran.append(argv) or types.SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr("subprocess.run", lambda argv, **k: ran.append(argv) or types.SimpleNamespace(returncode=int(argv[0] == "/usr/bin/pgrep"), stderr=""))
     page._build()
     assert ran[-1][-2:] == ["--args", "--installed"]
     app = tmp_path / "Talaria Live.app"
@@ -290,6 +290,42 @@ def test_only_an_install_opens_an_app_that_speaks_first(monkeypatch, tmp_path):
     monkeypatch.setattr(errand, "APPS", (app,))
     errand.wake(lambda request: {"ok": True}, lambda s: None, platform="darwin")
     assert ran[-1] == ["/usr/bin/open", "-g", str(app)]
+
+
+def test_an_app_that_runs_and_does_not_answer_is_not_opened_again(monkeypatch, tmp_path):
+    """To an app that runs, macOS says « opened again »: it takes it for its shortcut, and opens the microphone or ends the session."""
+    app = tmp_path / "Talaria Live.app"
+    app.mkdir()
+    monkeypatch.setattr(errand, "APPS", (app,))
+    page, ran, running = page_backend(monkeypatch), [], [True]
+
+    def run(argv, **k):
+        ran.append(argv[0])
+        return types.SimpleNamespace(returncode=0 if running[0] or argv[0] != "/usr/bin/pgrep" else 1, stderr="", stdout="")
+
+    async def process(*argv, **k):
+        ran.append(argv[0])
+
+        async def wait():
+            return 0 if running[0] or argv[0] != "/usr/bin/pgrep" else 1
+        return types.SimpleNamespace(wait=wait)
+
+    async def silent(request, timeout=1.0):
+        return None
+
+    async def at_once(seconds):
+        return None
+    monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr(page.asyncio, "create_subprocess_exec", process)
+    monkeypatch.setattr(page.asyncio, "sleep", at_once)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    page.installed, page.ask = lambda: app, silent
+    assert not errand.wake(lambda request: None, lambda s: None, platform="darwin") and not asyncio.run(page.launch())
+    assert "/usr/bin/open" not in ran
+    running[0] = False
+    errand.wake(lambda request: None, lambda s: None, platform="darwin")
+    asyncio.run(page.launch())
+    assert ran.count("/usr/bin/open") == 2
 
 
 def test_the_talaria_of_someone_else_on_this_mac_is_not_waited_for(monkeypatch, tmp_path):

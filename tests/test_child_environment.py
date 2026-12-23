@@ -137,9 +137,10 @@ def test_the_mac_app_gets_no_key_whoever_opens_it(monkeypatch, tmp_path, keys):
     page._build()
 
     async def process(*argv, **how):
+        done = run(argv, **how)
+
         async def wait():
-            return 0
-        run(argv, **how)
+            return done.returncode
         return types.SimpleNamespace(wait=wait)
 
     async def answers(request, timeout=1.0):

@@ -255,8 +255,11 @@ async def launch() -> bool:
     if app is None:
         return False
     if sys.platform == "darwin":
-        process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app), env=companion.own_environment())   # the app gets that of `open`
-        await process.wait()
+        # Opened while it runs, it takes it for its shortcut: the microphone opens, or the session ends.
+        looks = await asyncio.create_subprocess_exec(*companion.mac_app_runs(), stdout=asyncio.subprocess.DEVNULL)
+        if await looks.wait() != 0:
+            process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app), env=companion.own_environment())   # the app gets that of `open`
+            await process.wait()
     else:
         companion.launch()
     for _ in range(60):

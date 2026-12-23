@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import brain, link, live, live_rtc, safety
-from .companion_setup import own_environment
+from .companion_setup import mac_app_runs, own_environment
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -429,9 +429,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return code
     # An app left open keeps running the old version (and its brain) until it quits: an update would not show.
     # Quit it cleanly and open the new one.
-    # Only this person's: on a shared Mac, someone else's is open too.
-    mine = str(getattr(os, "getuid", int)())  # none on Windows, where only the tests come here
-    running = ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+    running = mac_app_runs()
     was_open = run(running) == 0
     if was_open:
         told = False

@@ -104,6 +104,12 @@ _PASSED_KINDS = ("LC_", "XDG_", "GTK_", "GDK_", "QT_", "KDE_", "PULSE_", "PIPEWI
 _SECRET = re.compile("KEY|TOKEN|SECRET|PASS|CREDENTIAL")
 
 
+def mac_app_runs() -> list[str]:
+    """The command that succeeds while this person's app runs on the Mac: on a shared one, someone else's is open too."""
+    mine = str(getattr(os, "getuid", int)())  # none on Windows, where only the tests come here
+    return ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+
+
 def own_environment() -> dict[str, str]:
     """What the programs we start get of this environment. Hermes loads all its profile's keys into it, and notes there what it
     granted for one conversation: neither goes on. A Hermes started from there reads its profile's keys itself."""

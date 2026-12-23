@@ -1232,6 +1232,11 @@ def program(name: str) -> str:
     return _squeeze(_PROGRAM_RE.sub("", _fold(name)))
 
 
+def off_limits(name: str) -> str:
+    """What the model is told of a site or an app that is protected, by our lists or by the user's own."""
+    return f"Talaria: {name} is off limits: the user protected it, or it is about money, taxes or passwords. The user does this part themselves."
+
+
 @dataclass(frozen=True)
 class Policy:
     blocked_apps: tuple[str, ...] = DEFAULT_BLOCKED_APPS
@@ -1309,8 +1314,7 @@ class Policy:
         """What the model is answered when the work it hands to the agent names a protected site; None: it may go."""
         if (domain := self.blocked_domain_in(task)) is None:
             return None
-        return {"ok": False, "refused": True, "error": f"Talaria: {domain} is a site the user protected, or a bank, payment, tax or password site: "
-                                                       "the agent does not go there either. The user handles it themselves."}
+        return {"ok": False, "refused": True, "error": off_limits(domain) + " The agent does not go there either."}
 
     def page_blocked(self, app: Optional[str], title: Optional[str]) -> Optional[str]:
         """The protected site a browser shows, read in its window's title: computer_use does not give the address."""
@@ -1372,22 +1376,18 @@ class Policy:
         action = str(args.get("action") or "").strip().lower()
         named_app = args.get("app") if isinstance(args.get("app"), str) else None
         if named_app and self.app_blocked(named_app):
-            return ("block", f"Talaria: {named_app} is off limits (password or banking app). "
-                             "Tell the user to do this part themselves.")
+            return ("block", off_limits(named_app))
         if action in INPUT_ACTIONS and target_app and self.app_blocked(target_app, running=True):
-            return ("block", f"Talaria: input to {target_app} is off limits (password or banking app). "
-                             "Tell the user to do this part themselves.")
+            return ("block", off_limits(target_app))
         if action in INPUT_ACTIONS and (site := self.page_blocked(target_app, target_title)) is not None:
-            return ("block", f"Talaria: the page in front is {site}, a blocked site (bank, payment or tax portal). "
-                             "The user handles it themselves.")
+            return ("block", off_limits(f"the page in front ({site})"))
         if action == "type" or action == "set_value":
             text = str(args.get("text") if action == "type" else args.get("value") or "")
             if (kind := contains_payment_secret(text)) is not None:
                 what = "a card number" if kind == "card" else "an IBAN"
                 return ("block", f"Talaria: typing {what} is never done by the agent. The user types it.")
             if (domain := self.blocked_domain_in(text)) is not None:
-                return ("block", f"Talaria: {domain} is a blocked site (bank, payment or tax portal). "
-                                 "The user handles it themselves.")
+                return ("block", off_limits(domain))
         # Typed key by key, a line break is a Return too.
         if ((action == "key" and canon_keys(str(args.get("keys") or "")) == "return")
                 or (action == "type" and re.search(r"[\r\n]", str(args.get("text") or "")))) \
@@ -1428,8 +1428,7 @@ class Policy:
         """Decide on browser_exec / browser_cdp: refuse any blocked site named in the code or params."""
         blob = " ".join(str(v) for v in _walk_strings(args))
         if (domain := self.blocked_domain_in(blob)) is not None:
-            return ("block", f"Talaria: {domain} is a blocked site (bank, payment or tax portal). "
-                             "The user handles it themselves.")
+            return ("block", off_limits(domain))
         if tool_name == "browser_exec" and (kind := contains_payment_secret(blob)) is not None:
             what = "a card number" if kind == "card" else "an IBAN"
             return ("block", f"Talaria: the agent never enters {what}. The user types it.")

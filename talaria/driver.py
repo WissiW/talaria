@@ -30,7 +30,7 @@ from typing import Any, Callable, Optional
 
 from .i18n import short, tr
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
-                     is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
+                     is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, off_limits, on_web, only_addresses, pays_here,
                      plain_address, presses, program, receives, risky, says_enough, site_in_front, things, typed_keys, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
@@ -563,8 +563,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
         # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         shown = next((k for k, v in names.items() if v == found), "")
         if refuse is not None and (refuse(found) or refuse(shown)):
-            return {"ok": False, "refused": True,
-                    "error": f"Talaria: {shown or found} is off limits (password or banking app). Tell the user to do this part themselves."}
+            return {"ok": False, "refused": True, "error": off_limits(shown or found)}
         if re.search(r"(?i)rundialog|krunner|gmrun", found):   # by its own name: Windows says it in the computer's language
             return {"ok": False, "refused": True, "error": _RUN_BOX}
         if platform == "win32":
@@ -1253,7 +1252,7 @@ class Driver:
         if (refused := self._refused(cu, policy)):
             return refused
         verdict = self._verdict(cu, policy)
-        if self.approvals == "off" or self._asked == "yes":
+        if self.approvals == "off":
             return None
         waits = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
         keys = str(cu.get("keys") or "")
@@ -1261,7 +1260,8 @@ class Driver:
         needs = "" if cu.get("action") == "right_click" else yes_for(
             self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app,
             writing=self._writing)
-        if not needs and (not waits or self._asked):
+        # A yes covers the whole step, but the access that a dialog come since asks for: that was not in the question.
+        if self._asked == "yes" and (needs != "allow" or self._access) or not needs and (not waits or self._asked):
             return None
         if cancelled():  # stopped just before: nothing to announce
             raise Stopped()
@@ -1275,7 +1275,7 @@ class Driver:
             self._find_again(before, under, cu, cancelled)
         else:
             self._count(said[0] or what, COUNTDOWN, cancelled, about=said[1])
-        return None
+        return self._refused(cu)   # protected during those seconds, on the page
 
     def person(self, idle: Any, errand: Optional[bool] = None) -> None:
         """`idle`: seconds since the computer was last touched, as the companion reads it. `errand`: a request begins."""
@@ -1844,6 +1844,8 @@ class Driver:
             self._writing = True
             if fold(control.label if control else self._field).split(" ")[0] not in SUBJECT:   # a subject is not the message
                 self.wrote = (self.screen.app, shown, control.label if control else "")
+            if (refused := self._refused(value)):   # protected while one of these was shown
+                return refused
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             out = self._paste(text) if (args.get("paste") or lines) and not is_terminal(app) else None
@@ -1859,6 +1861,7 @@ class Driver:
                 if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
                     raise Stopped()
                 enter = {"action": "key", "keys": "return"}
+                self._stale = True   # by the click and the typing
                 self._look_before("return")
                 # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
                 searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
@@ -1950,8 +1953,7 @@ class Driver:
         if name == "open_app":
             app = str(args.get("name") or "")
             if self.policy.app_blocked(app):
-                return {"ok": False, "refused": True,
-                        "error": f"Talaria: {app} is off limits (password or banking app). Tell the user to do this part themselves."}
+                return {"ok": False, "refused": True, "error": off_limits(app)}
             before = front_windows(self.call)
             opened = self.launch(app, platform=self.platform, call=self.call, sleep=self.sleep,
                                  refuse=self.policy.app_blocked)
@@ -1965,10 +1967,11 @@ class Driver:
             url = str(args.get("url") or "")
             if not re.match(r"(?i)^ms-settings:", url):
                 url = plain_address(url)   # what is judged is what opens
-            if (domain := self.policy.blocked_domain_in(url)) is not None:
-                return {"ok": False, "refused": True,
-                        "error": f"Talaria: {domain} is a blocked site (bank, payment or tax portal). The user handles it themselves."}
-            self._open_site(_mark(args), cancelled)
+            for shows in (True, False):   # again after those seconds: it may have been protected meanwhile
+                if (domain := self.policy.blocked_domain_in(url)) is not None:
+                    return {"ok": False, "refused": True, "error": off_limits(domain)}
+                if shows:
+                    self._open_site(_mark(args), cancelled)
             before = front_windows(self.call)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):

@@ -27,11 +27,11 @@ from typing import Any, Callable, Optional
 from . import commands
 from .batch import run_batch
 from .context import build_context
-from .safety import Policy, gives_access, pressed_keys
+from .safety import Policy, gives_access, off_limits, pressed_keys
 from .errand import run_errand
 from .i18n import tr
 from .schemas import TALARIA_DO, batch_schema
-from .tracker import Tracker, session_key
+from .tracker import Tracker, parse_capture, session_key
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +168,7 @@ class Talaria:
         state = self.tracker.get(key)
         if tool_name == "computer_use":
             verdict = self.policy().check_computer_use(
-                args, target_app=state.screen.app or None, label_for=state.screen.labels.get, labels_at=state.screen.labels_at,
+                args, target_app=state.screen.app or None, target_title=state.screen.title, label_for=state.screen.labels.get, labels_at=state.screen.labels_at,
                 window=state.screen.labels.values())
         else:
             verdict = self.policy().check_browser(tool_name, args)
@@ -211,6 +211,14 @@ class Talaria:
         if args.get("action") == "capture" or args.get("capture_after"):
             self.tracker.record_capture(session_key({"task_id": task_id, **kwargs}), result,
                                         device=str(args.get("device") or ""))
+
+    def transform_tool_result(self, tool_name: str = "", args: Any = None, result: Any = None, **kwargs: Any) -> Optional[str]:
+        """What the agent Talaria started sees of a protected window: nothing. Which one it is shows only once it is captured."""
+        if tool_name != "computer_use" or not self.handed() or (screen := parse_capture(result)) is None:
+            return None
+        policy = self.policy()
+        name = screen.app if policy.app_blocked(screen.app, running=True) else policy.page_blocked(screen.app, screen.title)
+        return json.dumps({"ok": False, "error": off_limits(name)}) if name else None
 
     def pre_llm_call(self, session_id: str = "", task_id: str = "", **kwargs: Any) -> Any:
         key = session_key({"session_id": session_id, "task_id": task_id})
@@ -262,6 +270,7 @@ def register(ctx: Any) -> None:
                       description="An on-screen errand on this Mac, done fast by Talaria Live", emoji="🪽")
     ctx.register_hook("pre_tool_call", plugin.pre_tool_call)
     ctx.register_hook("post_tool_call", plugin.post_tool_call)
+    ctx.register_hook("transform_tool_result", plugin.transform_tool_result)
     ctx.register_hook("pre_llm_call", plugin.pre_llm_call)
     ctx.register_hook("on_session_finalize", plugin.on_session_finalize)
     ctx.register_command("talaria", plugin.slash, description="Mode live Talaria : on, off, guide",

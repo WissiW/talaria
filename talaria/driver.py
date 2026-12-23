@@ -32,8 +32,8 @@ from typing import Any, Callable, Optional
 from .companion_setup import own_environment
 from .i18n import short, tr
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
-                     hands_over, is_assistant, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, may_run, may_say, nameless,
-                     names_a_thing, no_message, off_limits, on_web, only_addresses, other_icon, pays_here, plain_address, presses, program, receives, risky,
+                     hands_over, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, may_run, may_say, nameless,
+                     names_a_thing, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, pays_here, plain_address, presses, program, receives, risky,
                      says_enough, sends_out, site_in_front, things, typed_keys, writes_to, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
@@ -827,6 +827,7 @@ class Driver:
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
         self._held: Optional[float] = None   # when the user last spoke during a countdown
         self._asked = ""             # this step has had its countdown ("count") or its "yes": its second half does not wait again
+        self.quotes = True           # this app knows which words of a send's question a yes may repeat; an older one takes any
         self._questions = 0          # a yes answers the question of that number only
         self._yes = 0
         self._about = ""             # what this step deletes or pays, in the model's words
@@ -1155,7 +1156,7 @@ class Driver:
                 out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             self._note_move(str(c.get("name") or ""), out)
             if not out.get("ok", True):
-                stop = True
+                stop, self._agreed = True, None   # a yes that was not followed is not kept
             elif self.sending:   # gone: the next send is not of these words
                 self._forget()
             told(c, out)
@@ -1363,6 +1364,14 @@ class Driver:
         elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
             self._touched = max(self._touched, now - idle)
 
+    def for_app(self, call: dict[str, Any]) -> dict[str, Any]:
+        """This call as the app is told of it: a field with no name is called by what it holds, and the app's trace writes only the length of such a name."""
+        args = call.get("args") or {}
+        said = fold(str(args.get("label") or ""))
+        if not said or any(fold(c.label) == said and kind(c.role) in ("bouton", "lien", "menu", "onglet", "case") for c in self.shown.controls.values()):
+            return call
+        return {**call, "args": {**args, "_text": True}}
+
     def _alone(self) -> bool:
         """An errand, and nobody at the computer for a while: silence is not an agreement."""
         if self.errand and self.snap is not None:
@@ -1465,10 +1474,23 @@ class Driver:
         if not (keys := typed_keys(text)) or self._field:
             return None
         self._look_before(keys)
-        if not (needs := yes_for([], waits=False, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app)):
+        said = self._opens_link(keys, "")
+        if not (needs := yes_for([], waits=False, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app) or ("send" if said[0] else "")):
             return None
         self._asked = "yes"
-        return self._agree({"action": "key", "keys": keys}, needs, keys, "", cancelled)
+        return self._agree({"action": "key", "keys": keys}, needs, keys, "", cancelled, said)
+
+    def _opens_link(self, keys: str, field: str) -> tuple[str, str, str]:
+        """These keys may take the choice of this window that opens a link to everyone: the words of the question then (_leaving)."""
+        link = "" if self._aside(field) or writes_to(field) or not presses(keys) else opens_to_all(self._window())
+        return (_say("ask_return" if ends_line(keys) else "ask_click", name=_short(link)), link, "") if link else ("", "", "")
+
+    def _tabbed_away(self, text: str, tabbed: bool, where: str) -> bool:
+        """Tab may have gone to a button, that a blank or a line break presses: right after it, or anywhere once a message waits."""
+        if where in ("terminal", "editor") or is_document(*self._front()):
+            return False
+        waits = self._line().strip() if where == "agent" else self._waits() and (self._chat() or writes_to(self.wrote[3]))
+        return re.search(r"\t[ \r\n]", "\t" * tabbed + text) is not None or bool(tabbed and waits and re.search(r"\s", text))
 
     def _same(self, before: Screen, under: list[Control], cu: dict[str, Any]) -> bool:
         """What the user said yes to is still there: `cu` gets its number of now."""
@@ -1528,9 +1550,9 @@ class Driver:
     def _question_of_send(self, said: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """What leaves and to whom, and the name of the button that does it when it does not say that it sends; or only the button, or the key."""
         real = under[0].label if under else ""
-        if said:
+        if said and self.quotes:
             return said, "" if sends_out([("bouton", real)]) else _short(real)
-        return _say("ask_send_keys", name=what) if cu.get("keys") else _say("ask_click", name=_short(real or called) or "?"), ""
+        return _say("ask_send_keys", name=str(cu["keys"])) if cu.get("keys") else _say("ask_click", name=_short(real or called) or "?"), ""
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""
@@ -1911,17 +1933,12 @@ class Driver:
         """"send" or "publish" when this click does it: the model says so, or its name does. `blind`: or a text waits to be sent, and the
         button answers with it, or has no name on the screen, whatever the model calls it."""
         if intent != "none" or cu.get("action") == "right_click":
-            return self._to_somebody("" if intent in ("none", "pay", "delete") else "publish" if intent == "publish" else "send")
+            return "" if intent in ("none", "pay", "delete") else "publish" if intent == "publish" else "send"
         under = self._under(cu)
         unnamed = not under or _role(under[0]) in ("bouton", "lien", "menu", "image", "contrôle") and not any(
             not nameless(c.label) and (cu.get("element") is not None or _role(c) != "contrôle") for c in under)
         theirs = bool(under) and _role(under[0]) == "bouton" and not other_icon(called) and self._box_there()   # a message they wrote themselves
-        return self._to_somebody(sends_out(self._names(cu, called), self._waiting() if blind else "") or
-                                 ("send" if blind and unnamed and (self._unsent() or theirs) else ""))
-
-    def _to_somebody(self, goes: str) -> str:
-        """A question to an assistant, in its own app, goes to nobody."""
-        return "" if goes == "send" and is_assistant(self.screen.app) else goes
+        return sends_out(self._names(cu, called), self._waiting() if blind else "") or ("send" if blind and unnamed and (self._unsent() or theirs) else "")
 
     def _window_now(self) -> tuple[str, str]:
         """The app and the window in front, told apart from the other conversations of the same app. A mail's title follows its subject."""
@@ -2025,6 +2042,9 @@ class Driver:
                 return refused
             if text and not text.strip() and not aimed and not self._field and (told := self._not_there(cancelled, key="Space")):
                 return told   # typed on a button, it presses it
+            if self._asked != "yes" and self._tabbed_away(text + "\n" * submit, self._tabbed and not aimed, where):
+                return {"ok": False, "error": "Nothing was typed: after Tab the keyboard may be on a button, that a blank or a line break presses. "
+                                              "Give the field by its number, or press that button by itself."}
             called, tabbed, self._tabbed = str(args.get("label") or ""), self._tabbed, False
             aims, point = self._target(args) if aimed else (self._box, None)
             if aimed and aims is None and point is None:   # never typed (nor sent) into whatever has the keyboard
@@ -2042,7 +2062,6 @@ class Driver:
             goes = "" if where == "agent" or intent in ("pay", "delete") else intent if intent != "none" else \
                 "send" if submit and text and is_screen(self.screen.app) else "" if where or not submit or aside else \
                 "send" if self._sends("return") or writes_to(into) and not self._mail() and not is_document(*self._front()) else ""
-            goes = self._to_somebody(goes)
             # Their last words are still in that box, unsent: the new ones would go behind them.
             replaces = selected and not aimed
             if text and not aside and not where and self._before[2] and not self._mail() and (goes or self._chat() or writes_to(into)) and \
@@ -2128,6 +2147,8 @@ class Driver:
                 if not _looks_for(self._field) and (told := self._not_there(cancelled, bool(mark.get("asked")))):
                     return {**told, "typed": len(text)}
                 runs = where and self._line().strip()
+                if not where and not said[0] and (link := self._opens_link("return", self._field))[0]:
+                    goes, said = goes or "publish", link
                 if not (aside and intent == "none") and (refused := self._guard(
                         enter, "none" if runs else intent, shown[:40] or "return", cancelled, goes=goes, said=said)):
                     return refused
@@ -2163,7 +2184,7 @@ class Driver:
             if pays and (told := self._not_there(cancelled, ends and bool(_mark(args).get("asked")), "Return" if ends else "Space")):
                 return told
             ran = ends and (where != "agent" or "shift" not in combo) or where == "terminal" and self._runs_line(combo)
-            declared = self._to_somebody(intent) if intent not in ("none", "pay", "delete") and where != "agent" else ""
+            declared = intent if intent not in ("none", "pay", "delete") and where != "agent" else ""
             if where == "agent" and not self._aside(field) and (ran or self._tabbed and combo == "space"):
                 self._hand_over(cancelled)
                 intent = "none"
@@ -2173,9 +2194,11 @@ class Driver:
                 self._command(where, cancelled, goes=declared)
                 intent = "none"
             self.sending = ends and combo != "shift+return" and not self._aside(field)
-            goes = "" if where == "agent" or intent in ("pay", "delete") else declared or self._to_somebody(
+            goes = "" if where == "agent" or intent in ("pay", "delete") else declared or (
                 "send" if self._sends(asked) and not (ends and self._aside(field)) and (not where or is_screen(self.screen.app) or self._to_send == self._window_now()) else "")
             said = self._leaving(args, goes, cu["keys"])
+            if not where and not said[0] and (link := self._opens_link(asked, field))[0]:
+                goes, said = goes or "publish", link
             if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled, goes=goes, said=said)
                     or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused

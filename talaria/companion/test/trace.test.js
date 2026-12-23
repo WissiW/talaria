@@ -14,6 +14,7 @@ test('the trace says what was done, never what was typed nor a whole address', (
   assert.equal(described({ url: 'verif.example/?code=KX-4821' }), 'url=verif.example')
   assert.equal(described({ url: 'https://' }), 'url=?')
   assert.equal(described({ task: 'Envoie le contrat à Paul' }), 'task=<24 car.>')
+  assert.equal(described({ element: 3, label: 'Je suis malade demain', _text: true }), 'element=3 label=<21 car.>')
   assert.equal(described({ keys: 'ctrl+l', _mark: { show: 'verif.example/?code=KX-4821' } }), 'keys=ctrl+l')
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), /log\(.*JSON\.stringify\([^)]*args/)
 })

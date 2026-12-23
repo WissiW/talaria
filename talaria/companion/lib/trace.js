@@ -16,7 +16,7 @@ const size = text => `<${String(text ?? '').length} car.>`
 /** An action's arguments, without what it types or hands on, for whom, or where it browses in full. */
 function described (args) {
   return Object.entries(args || {}).filter(([key]) => !key.startsWith('_')).sort(([a], [b]) => a < b ? -1 : 1).map(([key, value]) => {
-    if (WORDS.includes(key)) return `${key}=${size(value)}`
+    if (WORDS.includes(key) || key === 'label' && args._text) return `${key}=${size(value)}`
     if (key === 'url') return `url=${/^[/\\]*(?:[^/@?#]*@)?([^/\\?#:]+)/.exec(String(value).replace(/^https?:/i, ''))?.[1] || '?'}`
     return `${key}=${typeof value === 'object' ? JSON.stringify(value) : value}`
   }).join(' ')

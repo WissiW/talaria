@@ -6,14 +6,17 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "agenda"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "agenda"?, "sends"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
                   "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none,
                   and its orders for the user's agent are not started
+                  "sends": (Windows and Linux) this app knows which words of a send's question a yes may repeat ("about", "to" below).
+                  One that does not say so is asked without the message nor who gets it
                   "agenda": this app can read the user's calendar. One that does not say so is never asked
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
+                  "_text" in the args (Windows and Linux): "label" may be what a field holds, for a trace to leave out
     brain → app   {"type": "stage", "id", "call_id", "part"?, "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "part"?, "name", "ok", "skipped"?, "proved"?}  (Windows and Linux) how it ended
                   Both on a Mac too, for a stage that reads the calendar: that is done here, and is no action
@@ -3164,13 +3167,13 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if kind in ("actions", "actions_end") and message.get("quick"):
             quick.add(str(message.get("id")))
         if kind == "action":
-            send(message)
+            send({**message, "call": driver.for_app(message["call"])})
             act(str(message.get("id")), message["call"])
             return
         if kind == "actions":
             pending.setdefault(str(message.get("id")), []).extend(message.get("calls") or [])
             for call in message.get("calls") or []:
-                send({"type": "action", "id": message.get("id"), "call": call})
+                send({"type": "action", "id": message.get("id"), "call": driver.for_app(call)})
             message = {"type": "actions_end", "id": message.get("id"), **({"say": message["say"]} if message.get("say") else {})}
         send(message)
 
@@ -3221,6 +3224,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 if "session" in voice:
                     driver.new_session()
                 voice["session"] = task["session"]
+            driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
             task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))

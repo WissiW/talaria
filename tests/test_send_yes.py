@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from test_marks import ORDER, Room, agent, call
+from test_marks import ORDER, Room, act, agent, call
 from test_yes import Desk
 
 from talaria import brain, commands, live, schemas
@@ -245,6 +245,23 @@ def test_an_app_too_old_to_ask_starts_no_agent(monkeypatch, mode, started):
     talks = brain.Brain(complete, hermes_tools=[brain.ASK_AGENT], run_tool=lambda name, args: given.append(args["task"]) or {"ok": True, "started": True})
     talks.run({"id": "t", "text": "Dis à mon agent de ranger mes factures"}, lambda m: None, lambda task_id: None)
     assert len(given) == started and ("update Talaria Live" in told[-1]) is not bool(started)
+
+
+def test_an_app_that_would_take_oui_mardi_for_a_yes_is_shown_no_message():
+    """One from before 0.17.1 lets a yes repeat any word of the question."""
+    for sends, last, asked in ((True, 0, CARD), (False, 0, "Je clique sur « Envoyer » ?"), (False, 1, "J'appuie sur return pour envoyer ?")):
+        room = Room("Slack", "Paul Martin (DM) - Slack", [("Edit", "Message Paul Martin"), ("Button", "Envoyer")])
+        go = call("type_text", element=1, text="mardi", submit=True) if last else call("click", element=2, label="Envoyer", intent="send", to="Paul Martin")
+        room.ask(("Écris à Paul Martin que c'est ok pour demain", [call("type_text", element=1, text="ok pour demain"), go]), task={"sends": sends})
+        assert room.questions == [asked]
+
+
+def test_the_app_is_told_which_name_may_be_a_text():
+    """A field with no name is called by what it holds: the companion's trace keeps the length of it."""
+    room = Room("Notes", "Notes", [("Edit", "Je suis malade demain"), ("Button", "Nouvelle note"), ("Text", "Rendez-vous chez le médecin")])
+    room.ask(("Note", [act(("click", {"element": 1, "label": "Je suis malade demain"}), ("click", {"element": 3, "label": "Rendez-vous chez le médecin"}), ("click", {"element": 2, "label": "Nouvelle note"}))]))
+    calls = [m["call"]["args"] for m in room.sent if m["type"] == "action"]
+    assert [(args["label"], args.get("_text")) for args in calls] == [("Je suis malade demain", True), ("Rendez-vous chez le médecin", True), ("Nouvelle note", None)]
 
 
 def test_the_driver_asks_at_once_whoever_reads_it_aloud():
@@ -549,9 +566,99 @@ def test_tab_then_space_in_the_hermes_window_too():
     assert "ended" in desk.run(typed("range mes factures"), ("press_keys", {"keys": "tab"}), ("press_keys", {"keys": "space"}))[-1] and len(desk.questions) == 1
 
 
-def test_a_question_to_an_assistant_goes_to_nobody():
+def test_a_yes_that_was_not_followed_is_not_kept_for_the_next_order():
+    """The window changed under the yes, or they stopped just after it: the same order asks again."""
+    hermes = [(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON)]
+    desk = chat(hermes, app="Hermes", title="Hermes", answer="yes", change=lambda d: setattr(d, "title", "Une autre session"))
+    assert "ended" in desk.run(typed("range mes factures"), RETURN)[-1] and not left(desk)
+    desk.answer = desk.change = None
+    desk.driver.person(300, errand=True)
+    assert "ended" in desk.run(RETURN)[-1] and len(desk.questions) == 2 and not left(desk)
+
+    def stopped(d):
+        d.driver.yes(d.questions[-1]["ask"])
+        d.gone = True
+    desk = chat(hermes, app="Hermes", title="Hermes", answer=stopped)
+    assert desk.run(typed("range mes factures"), click(2, "Envoyer"))[-1]["cancelled"] and not left(desk)
+    desk.answer, desk.gone = None, False
+    desk.driver.person(300, errand=True)
+    assert "ended" in desk.run(click(2, "Envoyer"))[-1] and len(desk.questions) == 2 and not left(desk)
+
+
+@pytest.mark.parametrize("steps", [(typed("Résume ce texte"), click(2, "Envoyer")), (typed("Résume ce texte"), RETURN), (typed("Résume ce texte", submit=True, intent="send"),)])
+def test_a_question_to_an_assistant_waits_for_the_yes_too(steps):
     desk = chat([(1, "Edit", "Message ChatGPT", BOX), (2, "Button", "Envoyer", BUTTON)], app="ChatGPT.exe", title="ChatGPT")
-    assert desk.run(typed("Résume ce texte"), click(2, "Envoyer"))[-1]["ok"] and not desk.questions and len(desk.counts) == 1
+    assert "ended" in desk.run(*steps)[-1] and len(desk.questions) == 1 and not desk.counts and not left(desk)
+
+
+# ── A link opened to everyone, a button reached with Tab ─────────────────────
+
+EVERYONE = "Tous les utilisateurs disposant du lien"
+
+
+@pytest.mark.parametrize("approvals", ["manual", "smart", "off"])
+@pytest.mark.parametrize("role, link", [("RadioButton", EVERYONE), ("MenuItem", "Anyone with the link"), ("ListItem", "Jeder mit dem Link"), ("CheckBox", "Cualquier persona con el enlace")])
+@pytest.mark.parametrize("steps", [
+    (click(1, "Limité"), ("press_keys", {"keys": "down"}), RETURN), (("press_keys", {"keys": "down"}), ("press_keys", {"keys": "space"})),
+    (("type_text", {"text": "tous", "submit": True}),), (("press_keys", {"keys": "down"}), ("type_text", {"text": " "}))])
+def test_a_link_opened_to_everyone_from_the_keyboard_waits_for_the_yes(steps, role, link, approvals):
+    menu = [(1, "Button", "Limité", BOX), (2, role, link, BUTTON)]
+    pressed = lambda d: [c for c in d.calls if c.get("keys") in ("return", "space") or c.get("text") == " "]  # noqa: E731
+    desk = chat(menu, app="chrome.exe", title="Devis - Google Drive - Google Chrome", approvals=approvals)
+    assert "ended" in desk.run(*steps)[-1] and len(desk.questions) == 1 and link in desk.questions[0]["text"] and not pressed(desk)
+    desk = chat(menu, app="chrome.exe", title="Devis - Google Drive - Google Chrome", approvals=approvals, answer="yes")
+    assert desk.run(*steps)[-1]["ok"] and len(desk.questions) == 1 and len(pressed(desk)) == 1
+
+
+@pytest.mark.parametrize("role", ["RadioButton", "CheckBox"])
+def test_so_does_a_click_on_that_choice(role):
+    desk = chat([(2, role, EVERYONE, BUTTON)], app="chrome.exe", title="Partager - Google Chrome")
+    assert "ended" in desk.run(click(2, EVERYONE))[-1] and len(desk.questions) == 1 and not left(desk)
+
+
+@pytest.mark.parametrize("field", ["Rechercher", "Ajouter un commentaire"])
+def test_but_not_return_in_a_field_that_opens_nothing(field):
+    desk = chat([(1, "Edit", field, BOX), (2, "RadioButton", EVERYONE, BUTTON)], app="chrome.exe", title="Partager - Google Chrome")
+    desk.run(typed("Paul"), ("press_keys", {"keys": "shift+return"} if "comm" in field else RETURN[1]))
+    assert not [q for q in desk.questions if EVERYONE in q["text"]]
+
+
+@pytest.mark.parametrize("steps", [(typed("ok pour demain"), RETURN), (typed("ok pour demain", submit=True),)])
+def test_a_message_that_leaves_beside_such_a_link_is_still_the_one_shown(steps):
+    desk = chat([(1, "Edit", "", BOX), (2, "Button", "Anyone with the link", BUTTON)], title="Paul Martin (DM) - Slack")
+    desk.run(*steps)
+    assert [q["text"] for q in desk.questions] == ["J'envoie dans « Paul Martin (DM) » : « ok pour demain » ?"]
+
+
+TAB = ("press_keys", {"keys": "tab"})
+
+
+@pytest.mark.parametrize("app, title", [("Slack", "Paul Martin (DM) - Slack"), ("chrome.exe", "Messagerie | LinkedIn - Google Chrome"), ("thunderbird.exe", "Rédaction : Devis - Thunderbird"),
+                                        ("Hermes", "Hermes")])
+@pytest.mark.parametrize("steps", [(typed("ok pour demain"), TAB, ("type_text", {"text": " "})), (typed("ok pour demain"), TAB, ("type_text", {"text": "\n"})),
+                                   (typed("ok pour demain\t "),), (typed("ok pour demain\t\n"),), (typed("ok pour demain\t", submit=True),),
+                                   (typed("ok pour demain\t"), ("type_text", {"text": " merci"}))])
+def test_a_blank_typed_after_tab_presses_no_button(steps, app, title):
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON)], app=app, title=title)
+    out = desk.run(*steps)
+    assert not out[-1]["ok"] and "Tab" in out[-1]["error"] and not left(desk)
+    assert not [c for c in desk.calls if c["action"] == "type" and re.search(r"\t[ \n]|^\s", c["text"])]
+
+
+@pytest.mark.parametrize("app, title", [("Slack", "Paul Martin (DM) - Slack"), ("chrome.exe", "Messagerie | LinkedIn - Google Chrome"), ("Hermes", "Hermes")])
+def test_nor_do_words_typed_after_a_message_and_tab(app, title):
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON)], app=app, title=title)
+    assert "Tab" in desk.run(typed("ok pour demain"), TAB, ("type_text", {"text": "et merci"}))[-1]["error"]
+
+
+@pytest.mark.parametrize("app, title, steps", [
+    ("chrome.exe", "Inscription - Google Chrome", (typed("Jean Dupont"), TAB, ("type_text", {"text": "12 rue des Lilas"}))),
+    ("chrome.exe", "Budget - Google Sheets - Google Chrome", (("type_text", {"text": "Lundi\t \nMardi\t"}),)),
+    ("EXCEL.EXE", "Budget - Excel", (("type_text", {"text": "a\t b"}),)), ("Code.exe", "essai.py - Visual Studio Code", (("type_text", {"text": "x\t y"}),)),
+    ("thunderbird.exe", "Rédaction - Thunderbird", (("type_text", {"element": 1, "text": "Objet du jour"}), TAB, ("type_text", {"text": "Bonjour Paul"})))])
+def test_a_form_a_sheet_or_a_file_is_still_filled_with_tab(app, title, steps):
+    desk = chat([(1, "Edit", "Nom", BOX)], app=app, title=title)
+    assert all(r["ok"] for r in desk.run(*steps)) and not desk.questions
 
 
 # ── The yes holds while the screen lives ─────────────────────────────────────

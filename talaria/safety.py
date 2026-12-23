@@ -172,6 +172,7 @@ PUBLISH_WORDS: tuple[str, ...] = (
     "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
     "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
 )
+_TO_ALL = tuple(words for words in PUBLISH_WORDS if " " in words)   # a link opened to everyone
 # The ones that name a place or a thing: a link called so only opens it.
 PLACE_WORDS: tuple[str, ...] = (
     "corbeille", "poubelle", "trash", "recycle bin", "bin", "papelera", "basura", "papierkorb", "mülleimer",
@@ -374,8 +375,6 @@ AGENT_ASIDE = (r"\b(?:stop\w*|arret\w*|interrompre|cancel\w*|annul\w*|detener|ab
                r"|nouve(?:au|lle)|new|nuev[oa]|neue?s?|conversations?|chats?|copi\w*|copy|kopier\w*|parametres|reglages|settings|ajustes|einstellungen|fermer|close|cerrar|schliessen|reduire|agrandir|minimi\w*|maximi\w*"
                r"|voice|voix|voz|stimme|micro\w*|mikrofon|dict\w*|dikt\w*|menu|sidebar|barre|recherche\w*|search|buscar|suche\w*|supprimer|delete|eliminar|loschen|effacer|clear|expand|collapse|profil\w*|skills?|effort"
                r"|plein ecran|full ?screen|aide|help|ayuda|hilfe|retour|back|atras|zuruck|outils|tools|plus|more|mas|mehr)\b")
-# Assistants, by their own app: a question to one goes to nobody.
-ASSISTANTS = r"^(?:chatgpt|claude|gemini|(?:microsoft )?copilot|perplexity|le chat|grok|deepseek)$"
 # In a document these keys make a page, run a cell or a query, or tick a line.
 DOCUMENTS = (r"\bgoogle (?:docs|sheets|slides|keep)\b|\bmicrosoft (?:word|excel|powerpoint|onenote)\b|\b(?:docx?|xlsx?|pptx?|ods|odt|ipynb)\b|\bnotion\b|\bcolab\b|\bjupyter\w*|\boverleaf\b|\bairtable\b|\bonenote\b"
              r"|^(?:(?:microsoft )?(?:word|excel|powerpoint|onenote)|winword|powerpnt|pages|numbers|keynote|libreoffice\b.*|soffice|(?:writer|calc|impress)|textedit|notepad|bloc notes|editor|notes|onenote|finder|preview|obsidian|tableplus|dbeaver|datagrip|reminders|rappels|recordatorios|erinnerungen)$")
@@ -392,7 +391,7 @@ CONSENT = {"allows": ALLOWS, "ordinary": ORDINARY, "allows_alone": ALLOWS_ALONE,
            "refuses": REFUSES, "closes": CLOSES, "aside": ASIDE, "accepts": ACCEPTS, "cookies": COOKIES, "banner": BANNER, "asks_cookies": ASKS_COOKIES, "held": HELD, "panes": PANES,
            "sends_money": SENDS_MONEY, "sends_only_money": SENDS_ONLY_MONEY, "sends": SENDS, "how_much": HOW_MUCH, "to_whom": TO_WHOM, "to": TO, "subject": SUBJECT, "writes": WRITES,
            "sends_not": SENDS_NOT, "sends_later": SENDS_LATER, "posts": POSTS, "answers": ANSWERS, "done": DONE, "nameless": NAMELESS, "other_icon": OTHER_ICON, "writes_to": WRITES_TO, "no_message": NO_MESSAGE,
-           "agent_aside": AGENT_ASIDE, "assistants": ASSISTANTS, "documents": DOCUMENTS, "screens": SCREENS}
+           "agent_aside": AGENT_ASIDE, "documents": DOCUMENTS, "screens": SCREENS}
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
 CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger", "skype", "viber", "mattermost", "beeper", "wechat", "weixin", "zulip", "rocketchat", "webex",
@@ -1060,9 +1059,19 @@ def _sends_out(kind: str, label: str, waits: str) -> str:
     if _does(kind, label, SEND_WORDS):
         return "send"
     button = kind in _PRESSED or bool(waits) and kind == "lien"   # a link called "Post" opens the place to write one
-    if _does(kind, label, PUBLISH_WORDS) or button and _says("posts", label) or kind in ("ligne", "texte") and _plain(label) in ("post", "posten"):
+    if _does(kind, label, PUBLISH_WORDS) or _opens_to_all(kind, label) or button and _says("posts", label) or kind in ("ligne", "texte") and _plain(label) in ("post", "posten"):
         return "send" if "envoi" in _plain(label) else "publish"
     return "send" if waits and button and (_says("answers", label) or waits == "message" and _says("done", label)) else ""
+
+
+def _opens_to_all(kind: str, label: str) -> bool:
+    """This opens a link to everyone: a radio or a box does it as a button does."""
+    return _does("bouton" if kind in ("onglet", "case") else kind, label, _TO_ALL)
+
+
+def opens_to_all(window: Iterable[tuple[str, str]]) -> str:
+    """The choice in this window that opens a link to everyone: Return, or a space, may take it."""
+    return next((label for kind, label in window if kind != "texte" and _opens_to_all(kind, label)), "")
 
 
 def nameless(label: str) -> bool:
@@ -1088,10 +1097,6 @@ def no_message(field_name: str) -> bool:
 def hands_over(label: str) -> bool:
     """In the Hermes window, a button that may hand over the order beside it: any that is not known to do something else."""
     return not _says("agent_aside", label)
-
-
-def is_assistant(app: str) -> bool:
-    return _says("assistants", _PROGRAM_RE.sub("", app or ""))
 
 
 def is_document(app: str, title: str) -> bool:

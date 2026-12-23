@@ -1656,7 +1656,7 @@ test('an errand is told apart from the user\'s own words, with how long nobody h
   const r = rig()
   live(r)
   r.session.errand('Écris bonjour et envoie')
-  assert.deepEqual({ ...r.sent.at(-1), id: 0, context: 0, session: 0 }, { type: 'task', id: 0, text: 'Écris bonjour et envoie', context: 0, session: 0, errand: true, idle: 130 })
+  assert.deepEqual({ ...r.sent.at(-1), id: 0, context: 0, session: 0 }, { type: 'task', id: 0, text: 'Écris bonjour et envoie', context: 0, session: 0, sends: true, errand: true, idle: 130 })
   r.session.ask('Ouvre Notes')
   assert.equal('errand' in r.sent.at(-1), false)
 })

@@ -701,7 +701,7 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
     this.changed()
   }
 

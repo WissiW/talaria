@@ -116,7 +116,7 @@ class Room:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(brain, "agent_runner", runner)
             out = self.out = io.StringIO()
-            lines = "\n".join(json.dumps({"type": "task", "id": f"t{i}", "text": said, "context": "Ordinateur : Windows.", "session": 1, **(task or {})})
+            lines = "\n".join(json.dumps({"type": "task", "id": f"t{i}", "text": said, "context": "Ordinateur : Windows.", "session": 1, "sends": True, **(task or {})})
                               for i, (said, _) in enumerate(turns))
             brain.serve(setting or (lambda key, default: default), stdin=stdin or io.StringIO(lines), stdout=out, complete=complete,
                         dispatch=dispatch, driver=self.driver)
@@ -142,7 +142,7 @@ class Room:
 
 def test_the_message_here_is_the_companion_s_own():
     source = (Path(__file__).resolve().parent.parent / "talaria/companion/lib/session.js").read_text(encoding="utf-8")
-    assert "return `Ordinateur : ${platform}.`" in source and re.search(r"type: 'task', id, text, context: this\.context\(\), session", source)
+    assert "return `Ordinateur : ${platform}.`" in source and re.search(r"type: 'task', id, text, context: this\.context\(\), session: this\.sessionId, sends: true", source)
 
 
 # ── 1. A command in a terminal ───────────────────────────────────────────────

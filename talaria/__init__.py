@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import sys
 import unicodedata
 import uuid
 from pathlib import Path
@@ -37,13 +38,15 @@ logger = logging.getLogger(__name__)
 
 _BROWSER_TOOLS = frozenset({"browser_exec", "browser_cdp"})
 _IN_BATCH: contextvars.ContextVar[bool] = contextvars.ContextVar("talaria_in_batch", default=False)
+_PROGRAMS = frozenset({"webhook", "msgraph_webhook", "api_server"})   # what Hermes takes for a program, not a person
+NOBODY = ("Not done: nobody is there to say yes in this run, so Talaria does not touch the screen. Do not do it another way and do not "
+          "hand it over again: say that it waits for the user, who can ask for it in a conversation.")
 
 
 def _hermes_pipeline() -> Optional[Callable[..., Any]]:
     """Hermes's full tool-call path (hooks, device routing, approvals, stop): the one the model's own calls
     take. Falls back to ctx.dispatch_tool when this Hermes does not expose it, and inside the isolated plugin
     host (plugins.isolation: host), where only ctx.dispatch_tool reaches the gateway's own driver sessions."""
-    import sys  # noqa: PLC0415
     if "hermes_cli.plugin_host_child" in sys.modules:
         return None
     try:
@@ -110,6 +113,32 @@ class Talaria:
         """This Hermes was started by Talaria for a request it handed over: what is protected stays so there."""
         return os.environ.get("TALARIA_AGENT") == "1"
 
+    def nobody_there(self) -> bool:
+        """A run where nobody can say yes: a cron job, `hermes chat -q`, a program's call, a turn Hermes starts by itself, a helper
+        of another agent. Hermes's own approvals can be set to say yes there. When it cannot be known, nobody is."""
+        def ask(name: str) -> Any:
+            return getter() if callable(getter := getattr(self.ctx, name, None)) else None
+        try:
+            if any(ask(name) for name in ("current_cron_execution", "in_delegated_child", "fork_origin", "turn_origin")):
+                return True
+            if str(ask("session_surface") or "").lower() in _PROGRAMS:
+                return True
+            if "hermes_cli.plugin_host_child" in sys.modules:   # this process belongs to no turn: only the ways above know
+                return ask("session_source") == "oneshot"
+            try:
+                from gateway.session_context import get_session_env  # noqa: PLC0415
+            except ImportError:
+                get_session_env = os.environ.get
+            try:
+                from gateway.session_finite import is_finite_turn  # noqa: PLC0415 - one taken in by a gateway leaves no other mark
+                single = is_finite_turn()
+            except ImportError:
+                single = get_session_env("HERMES_SINGLE_QUERY_SESSION")
+            return bool(single or get_session_env("HERMES_CRON_SESSION"))
+        except Exception:   # raised from the hook, Hermes would run the errand without a question
+            logger.warning("talaria: could not tell whether somebody is there", exc_info=True)
+            return True
+
     # ── tool ────────────────────────────────────────────────────────────────
     def batch_handler(self, args: dict[str, Any], **kwargs: Any) -> Any:
         key = session_key(kwargs)
@@ -146,6 +175,8 @@ class Talaria:
 
     def errand_handler(self, args: dict[str, Any], **kwargs: Any) -> Any:
         try:
+            if self.nobody_there():
+                return json.dumps({"ok": False, "error": NOBODY})
             return run_errand(str((args or {}).get("task") or ""), interrupted=self._interrupted)
         except Exception as exc:  # handlers never raise
             logger.exception("talaria_do failed")
@@ -153,6 +184,8 @@ class Talaria:
 
     # ── hooks ───────────────────────────────────────────────────────────────
     def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
+        if tool_name == "talaria_do" and self.nobody_there():
+            return {"action": "block", "message": NOBODY}
         if tool_name == "talaria_do" and (task := " ".join(str((args if isinstance(args, dict) else {}).get("task") or "").split())):
             # Hermes's own approval; its "always" is for that very errand.
             return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.casefold().encode()).hexdigest()[:16],

@@ -240,14 +240,10 @@ def _scrub(text: Any) -> str:
 
 
 def _post_session(cred: Any, body: dict[str, Any], timeout: float) -> dict[str, Any]:
-    try:
-        from hermes_cli.urllib_security import open_credentialed_url as opener  # noqa: PLC0415
-    except Exception:  # pragma: no cover - outside Hermes
-        opener = urllib.request.urlopen
     req = urllib.request.Request(f"{cred.base_url}/live/sessions", data=json.dumps(body).encode("utf-8"),
                                  method="POST", headers={"Authorization": f"Bearer {cred.bearer}",
                                                          "Content-Type": "application/json"})
-    with opener(req, timeout=timeout) as resp:
+    with live.open_with_key(req, timeout=timeout) as resp:
         return json.loads(resp.read(_SDP_LIMIT + 65536).decode("utf-8"))
 
 

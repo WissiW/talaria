@@ -213,9 +213,15 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - The card numbers, IBANs, keys and passwords Talaria recognises are covered in what goes to a model or a voice: the picture,
   the names on the screen, the pages it reads, your agent's notes. They are covered in the conversation kept in Hermes too.
-  You still see them whole, in a question as well. What you say or type to Talaria goes to the model as it is.
-- On a Mac the picture is read on the Mac: very small text may be missed, and a picture that could not be read does not
-  leave. On Windows and Linux, the picture is covered only where the app declares its text.
+  A number that looks like one of them may be covered too. Nothing changes on your screen. A question shows the number when
+  it is sure which one it is about; otherwise it says that the number is hidden. What you say or type to Talaria goes to the
+  model as it is.
+- On a Mac the picture is read on the Mac: very small text may be missed. What there was no time to read is covered in plain
+  grey, and a picture that could not be read does not leave. For up to a minute after an install or a macOS update, Talaria
+  works without a picture while the Mac gets ready to read it.
+- On Windows and Linux, the picture is covered only in the window in front, and only where the app declares its text. While
+  the title of a window holds such a number, no picture leaves, and the capsule says so.
+- The mark that stands for a hidden number is never typed, nor put in an address.
 - The websites of password managers are protected, like the apps. A request that names a protected site is not handed
   to your Hermes agent. The agent Talaria starts is refused a screen action on a protected app and a browser call that names
   a protected site; your own conversations are not held by that. Its runs are labelled `tool` in Hermes.
@@ -280,7 +286,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - With a ChatGPT or Claude subscription, the first request of a session no longer pays for two full replies, and one
   passing error no longer slows down the rest of the session.
 - Windows and Linux: each step is done as soon as it is written, and each look at the screen is shorter.
-- Mac: a request typed in the capsule starts right away. When macOS refuses to open an app, Talaria says so at once, and it
+- Mac: a request typed in the capsule starts as soon as the screen has been read: about a second on a laptop, a few seconds
+  on a large screen full of text. When macOS refuses to open an app, Talaria says so at once, and it
   says an app is open only once its window is in front.
 - Mac: a remark to somebody else during a task no longer stops it, and words said while Talaria is reading the screen are no
   longer lost.

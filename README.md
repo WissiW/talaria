@@ -163,9 +163,15 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   your voice stays on your Mac; your request goes to the model you chose, the picture of the window in front only if the
   request is about it, and what your agent knows about you only if it is needed. Nothing comes to us.
 - **Your numbers and passwords are covered first:** the card numbers, IBANs, keys and passwords Talaria recognises, in what
-  it reads on your screen, on a page or in your agent's notes. On a Mac, the picture is read on the Mac and covered too;
-  very small text may be missed. On Windows and Linux, it is covered only where the app declares its text. What you say
-  or type to Talaria goes as it is, and what your Hermes agent reads by itself is not covered.
+  it reads on your screen, on a page or in your agent's notes. A number that looks like one of them may be covered too.
+  Talaria can neither read a covered number out to you, nor copy it, nor type it.
+  - On a Mac, the picture is read on the Mac and covered too; very small text may be missed. What there was no time to read
+    is covered in plain grey, and a picture that could not be read does not leave. For up to a minute after an install or a
+    macOS update, Talaria works without a picture while the Mac gets ready to read it.
+  - On Windows and Linux, the picture is covered only in the window in front, and only where the app declares its text: a
+    number that is drawn, or shown in another window, leaves with it. No picture leaves while the title of a window holds one.
+  - Not covered: what you say or type to Talaria, and what your Hermes agent reads by itself. The history of your sessions,
+    on your computer, keeps the numbers whole.
 
 ### What Talaria installs and runs
 

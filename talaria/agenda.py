@@ -24,15 +24,16 @@ Source = Callable[[datetime, datetime], list[dict[str, Any]]]
 
 SHOWN = 4      # events told; the others are counted
 AHEAD = 30     # days in which the next one is looked for
-# Wide on purpose: an event told with its hour misleads nobody, one left out does (« esta tarde » is seven in the evening too).
-HOURS = {"morning": (0, 12), "afternoon": (12, 19), "evening": (17, 24)}
+# Wide on purpose: an event told with its hour misleads nobody, one left out does. An evening ends at 4 in the night.
+HOURS = {"morning": (0, 12), "afternoon": (12, 19), "evening": (17, 28)}
 SECOND = timedelta(seconds=1)
 
 
 def sources(dispatch: Optional[Callable[[str, dict[str, Any]], Any]]) -> list[Source]:
     """Where a calendar linked in Hermes plugs in, on the three systems: a source that calls its tool with `dispatch(name, args)`,
     given here when that tool is there. The Mac's own is added by brain.serve, when the app says it can read it. On Windows and
-    Linux the capsule must first keep `kept` in the place of `text` (brain.py, "done"), in its history and its trace."""
+    Linux the capsule must first keep `kept` in the place of `text` (brain.py, "done"), in its history and its trace, and do the same
+    with what the voice says of it afterwards, as Activity.record does on the Mac."""
     return []
 
 
@@ -84,7 +85,7 @@ def _last_day(end: datetime) -> date:
     return (end - SECOND).date()
 
 
-def span(when: str, at: datetime) -> tuple[datetime, datetime]:
+def span(when: str, at: datetime, code: str = "") -> tuple[datetime, datetime]:
     today = at.date()
     monday = today - timedelta(days=today.weekday())
     if when == "next":
@@ -95,6 +96,8 @@ def span(when: str, at: datetime) -> tuple[datetime, datetime]:
         return _at(monday + timedelta(days=7)), _at(monday + timedelta(days=14))
     day, _, part = when.partition(" ")
     first, last = HOURS.get(part, (0, 24))
+    if code == "es" and part == "afternoon":
+        last = 21   # « las ocho de la tarde »
     day_of = today + timedelta(days=day == "tomorrow")
     return _at(day_of, first), _at(day_of, last)
 
@@ -240,15 +243,18 @@ class _Teller:
             said = self.w["until" if event.end.date() == day else "until_both"].format(h=self.hour(event.end), d=self.day(event.end.date()))
         return f" ({said.replace(*self.w['joined'])})"
 
-    def listed(self, events: list[Event], since: datetime, end: datetime) -> str:
-        """The first events from `since`, under the name of their day when there are several, and how many remain."""
+    def listed(self, events: list[Event], since: datetime, end: datetime, named: bool = False) -> str:
+        """The first events from `since`, and how many remain. Each day is named when there are several, or when it has to be (`named`)."""
         days = _last_day(end) > since.date()
         told = sorted((max(event.start, since).date(), event.all_day, event) for event in events)
         shown = told if len(told) <= SHOWN + 1 else told[:SHOWN]
-        out, before = "", None
+        out, before = "", None if days or named else since.date()
         for day, _, event in shown:
-            what = self.title(event) + self.until(event, day, days) if event.all_day or event.start < since else f"{self.hour(event.start)} {self.title(event)}"
-            out += f"{self.w['between'] if out and days and day != before else ', ' if out else ''}{self.day(day) + ' ' if days and day != before else ''}{what}"
+            timed = not event.all_day and event.start >= since
+            what = f"{self.hour(event.start)} {self.title(event)}" if timed else self.title(event)
+            if not timed or days and event.end - event.start > timedelta(days=1):
+                what += self.until(event, day, days)
+            out += f"{'' if not out else ', ' if day == before else self.w['between']}{'' if day == before else self.day(day) + ' '}{what}"
             before = day
         return out + (self.w["more"].format(n=len(told) - len(shown)) if len(told) > len(shown) else "")
 
@@ -259,9 +265,12 @@ def _capital(text: str) -> str:
 
 def answer(question: Question, events: list[Event], at: datetime) -> str:
     """The whole sentence that answers a plain question. What is over is not told, unless all that was asked about is."""
-    start, end = span(question.when, at)
+    start, end = span(question.when, at, question.code)
     if question.when == "next":
         return _next(events, at, question.code)
+    if question.when.endswith("evening"):   # still one evening: only what comes after midnight has its day named
+        end = _at(start.date(), 24)
+        events = [event for event in events if event.start < end or not event.all_day]
     say = _Teller(question.code, at, max(6, (_last_day(end) - at.date()).days))
     when, since = say.w["when"][question.when], start
     if at.hour < 4 and question.when.startswith("tomorrow"):   # before going to bed, « demain » may be the day that has begun
@@ -290,13 +299,17 @@ def _next(events: list[Event], at: datetime, code: str) -> str:
     return say.w["next"].format(what=what, when=when)
 
 
-def fill(said: str, mark: str, reads: list[Read], code: str, at: datetime) -> str:
-    """The model's sentence with the events where it left `mark`: one read for each, or all of them together, their days named."""
+def fill(said: str, mark: str, reads: list[Read], code: str, at: datetime, sure: bool = True) -> str:
+    """The model's sentence with the events where it left `mark`: one read for each. Otherwise all of them together, once; and when it
+    has several places, or it is not `sure` which read is whose, each day named: none is ever told as another."""
     say = _Teller(code, at)
-    if said.count(mark) != len(reads):
-        reads = [Read(sorted({event for one in reads for event in one.events}), min(one.start for one in reads), max(one.end for one in reads))] * said.count(mark)
     first, *rest = said.split(mark)
-    return first + "".join((say.listed(one.events, one.start, one.end) if one.events else say.w["none"]) + after for one, after in zip(reads, rest))
+    one_each = len(rest) == len(reads)
+    named = not sure or len(rest) > 1 and not one_each
+    if named or not one_each:
+        reads = [Read(sorted({event for one in reads for event in one.events}), min(one.start for one in reads), max(one.end for one in reads))]
+        rest = rest[-1:]
+    return first + "".join((say.listed(one.events, one.start, one.end, named) if one.events else say.w["none"]) + after for one, after in zip(reads, rest))
 
 
 def unread(why: Exception, code: str) -> str:

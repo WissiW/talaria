@@ -123,6 +123,14 @@ def test_stopped_while_the_mac_asks_for_the_access(app):
     assert [m["id"] for m in mac.told if m["type"] == "done"] == ["t2"]
 
 
+def test_an_app_that_quits_while_the_mac_asks_for_the_access_sends_nothing_to_the_model(app):
+    mac = app([reply("Voilà.")])
+    ask(mac, "t1", PLAIN)
+    mac.send("quit")
+    mac.thread.join(5)
+    assert not mac.thread.is_alive() and mac.seen == [] and mac.out.empty()
+
+
 def test_the_sentence_goes_on_while_the_calendar_is_read(app):
     mac = app([reply("Camille est prévenue.")])
     ask(mac, "t1", "J'ai quoi demain")
@@ -169,6 +177,7 @@ def test_a_linked_calendar_answers_on_the_three_systems(app, monkeypatch):
 
 FRIDAY = {"agenda": {"from": "2026-12-25T00:00", "to": "2026-12-26T00:00"}}
 ASKED = "Je suis libre vendredi ou pas ?"
+FRIDAY_TOLD = {"type": "done", "id": "t1", "text": "Vendredi : 14 h « Dentiste », 16 h « Appel avec Léa ».", "kept": f"Vendredi : {KEPT}."}
 
 
 def act(*steps, say="Vendredi : {read}.", i=1, **more):
@@ -189,10 +198,10 @@ def test_the_model_asks_and_its_sentence_is_filled_in(app):
     mac = app([reply("", act(("read", FRIDAY))), reply("Voilà.")])
     asked = ask(mac, "t1", ASKED)
     assert (asked["from"][:16], asked["to"][:16]) == ("2026-12-25T00:00", "2026-12-26T00:00")
-    assert answer(mac, "t1", **friday()) == {"type": "done", "id": "t1", "text": "Vendredi : 14 h « Dentiste », 16 h « Appel avec Léa ».", "kept": KEPT}
+    assert answer(mac, "t1", **friday()) == FRIDAY_TOLD
     assert len(mac.seen) == 1 and [m["type"] for m in mac.told] == ["ready", "timing", "agenda", "done"]   # nothing for the hands
     ask(mac, "t2", "Combien font un et un ?", "done")
-    assert {"role": "assistant", "content": KEPT} in mac.seen[1] and titles_in([mac.seen, mac.brains[0].history, mac.brains[0].seen]) == []
+    assert {"role": "assistant", "content": f"Vendredi : {KEPT}."} in mac.seen[1] and titles_in([mac.seen, mac.brains[0].history, mac.brains[0].seen]) == []
 
 
 def test_only_an_app_that_reads_the_calendar_offers_it_to_the_model(app):
@@ -234,7 +243,7 @@ def test_a_sentence_that_forgets_where_they_go(app):
 def test_called_alone_the_model_is_not_shown_the_events_and_closes(app, first, last):
     mac = app([reply("", first), last])
     ask(mac, "t1", ASKED)
-    assert answer(mac, "t1", **friday()) == {"type": "done", "id": "t1", "text": "Vendredi : 14 h « Dentiste », 16 h « Appel avec Léa ».", "kept": KEPT}
+    assert answer(mac, "t1", **friday()) == FRIDAY_TOLD
     assert titles_in(mac.seen) == [] and calls_answered(mac.seen[1]) and "{read}" in mac.seen[1][-1]["content"]
 
 
@@ -255,7 +264,7 @@ def test_the_rule_can_be_taken_out_on_the_three_systems(platform):
 def test_a_plan_whose_only_stage_is_the_calendar_is_over(app):
     mac = app([reply("", call("act", plan=["Regarder ton vendredi"], part=1, steps=[{"tool": "read", "args": FRIDAY}], say="Vendredi : {read}."))])
     ask(mac, "t1", ASKED)
-    assert answer(mac, "t1", **friday())["kept"] == KEPT
+    assert answer(mac, "t1", **friday()) == FRIDAY_TOLD
 
 
 def test_what_a_tool_found_beside_it_is_read_before_the_end(app):
@@ -337,5 +346,74 @@ def test_stopped_or_corrected_while_the_model_s_read_is_on_its_way(app):
 def test_there_too_the_model_s_read_never_reaches_the_hands(app, monkeypatch):
     monkeypatch.setattr(agenda, "sources", lambda dispatch: [lambda start, end: events(25)])
     pc = app([reply("", act(("read", FRIDAY)))], Hands())   # these hands can do nothing: a step sent to them would fail
-    assert pc.task("t1", ASKED) == {"type": "done", "id": "t1", "text": "Vendredi : 14 h « Dentiste », 16 h « Appel avec Léa ».", "kept": KEPT}
+    assert pc.task("t1", ASKED) == FRIDAY_TOLD
     assert titles_in(pc.seen) == []
+
+
+# ── Several reads, and what stays of the sentence ────────────────────────────
+
+def day(n, to=""):
+    return {"agenda": {"from": f"2026-12-{n}T00:00", "to": to or f"2026-12-{n}T24:00"}}
+
+
+def one(n, title, at):
+    return {"events": [{"title": title, "start": f"2026-12-{n}T{at}:00", "end": f"2026-12-{n}T{at}:45", "all_day": False}]}
+
+
+MONDAY, TUESDAY, BOTH = one(28, "Dentiste", "14"), one(29, "Banque", "09"), "Lundi : {read}. Mardi : {read}."
+SURE = "Lundi : 14 h « Dentiste ». Mardi : 9 h « Banque »."
+NAMED = "lundi 14 h « Dentiste » ; mardi 9 h « Banque »."
+
+
+@pytest.mark.parametrize("replies, given, said", [
+    # One day in each reply.
+    ([call("read", 1, **day(28)), call("read", 2, **day(29)), BOTH], [MONDAY, TUESDAY], SURE),
+    ([call("read", 1, **day(28)), call("read", 2, **day(29)), "Voilà : {read}."], [MONDAY, TUESDAY], f"Voilà : {NAMED}"),
+    ([call("read", 1, **day(28)), act(("read", day(29)), say="Mardi : {read}.", i=2)], [MONDAY, TUESDAY], f"Mardi : {NAMED}"),
+    # One of the two had a wrong time, and it alone is read again: which is which is no longer sure.
+    ([act(("read", day(28)), ("read", day(29, "mardi")), say=BOTH), act(("read", day(29)), say=BOTH, i=2)], [MONDAY, TUESDAY], f"Lundi : {NAMED}"),
+    ([act(("read", day(28, "lundi")), ("read", day(29)), say=BOTH), act(("read", day(28)), say=BOTH, i=2)], [TUESDAY, MONDAY], f"Lundi : {NAMED}"),
+    # Both are, or the only one.
+    ([act(("read", day(28)), ("read", day(29, "mardi")), say=BOTH), act(("read", day(28)), ("read", day(29)), say=BOTH, i=2)], [MONDAY, MONDAY, TUESDAY], SURE),
+    ([act(("read", day(28, "lundi")), say="Lundi : {read}."), act(("read", day(28)), say="Lundi : {read}.", i=2)], [MONDAY], "Lundi : 14 h « Dentiste »."),
+])
+def test_what_was_read_in_several_replies_is_all_told_under_its_own_day(app, replies, given, said):
+    mac = app([reply(one) if isinstance(one, str) else reply("", one) for one in replies])
+    mac.send("task", id="t1", text="J'ai quoi lundi, et mardi ?", agenda=True)
+    for events_of in given:
+        mac.wait("agenda")
+        mac.send("agenda", id="t1", **events_of)
+    assert mac.wait("done")["text"] == said and "Banque" not in json.dumps(mac.seen, ensure_ascii=False) and titles_in(mac.seen) == []
+
+
+def test_the_reads_of_a_request_are_not_those_of_the_next(app):
+    mac = app([reply("", act(("read", day(28)), say="Lundi : {read}.")), reply("", act(("read", day(29)), say="Mardi : {read}."))])
+    ask(mac, "t1", "Je suis libre lundi ?")
+    answer(mac, "t1", **MONDAY)
+    ask(mac, "t2", "Je suis libre mardi ?")
+    assert answer(mac, "t2", **TUESDAY)["text"] == "Mardi : 9 h « Banque »."
+
+
+def test_a_question_asked_with_the_events_is_known_when_the_yes_comes(app):
+    lunch, question = "Je suis libre vendredi pour déjeuner avec Camille ?", "Je mets le déjeuner avec Camille à midi ?"
+    mac = app([reply("", act(("read", FRIDAY), say=f"Vendredi : {{read}}. {question}")), reply("C'est noté.")])
+    ask(mac, "t1", lunch)
+    done = answer(mac, "t1", **friday())
+    assert done["text"] == f"Vendredi : 14 h « Dentiste », 16 h « Appel avec Léa ». {question}" and done["kept"] == f"Vendredi : {KEPT}. {question}"
+    ask(mac, "t2", "Oui", "done")
+    assert {"role": "assistant", "content": done["kept"]} in mac.seen[1] and mac.brains[0].said == f"{lunch}\nOui"
+    assert titles_in([mac.seen, mac.brains[0].history, mac.brains[0].last]) == []
+
+
+@pytest.mark.parametrize("nothing", [{"from": "", "to": ""}, {"from": None, "to": None}, "{}", {}, None, ""])
+def test_a_model_that_fills_in_every_field_still_reads_the_screen(app, nothing):
+    mac = app([reply("", act(("read", {"label": "Total", "agenda": nothing}), say="Le total est {read}."))])
+    sent = ask(mac, "t1", "C'est quoi le total ?", "actions")
+    assert [(c["name"], c["args"]) for c in sent["calls"]] == [("read", {"label": "Total"})]
+    mac.send("results", id="t1", results=[{"call_id": "c1.0", "result": {"ok": True, "value": "42"}}])
+    assert mac.wait("done")["text"] == "Le total est 42."
+
+
+def test_an_agenda_with_other_names_for_its_times_is_told_to_the_model(app):
+    mac = app([reply("", act(("read", {"agenda": {"start": "2026-12-25", "end": "2026-12-25"}}))), reply("Je regarde.")])
+    assert ask(mac, "t1", ASKED, "done")["text"] == "Je regarde." and "`from` and `to`" in mac.seen[1][-1]["content"]

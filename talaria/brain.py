@@ -635,8 +635,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
     if tool not in screen_tools:
         tool, extra = ALIASES.get(tool.lower(), (tool.lower(), {}))
         args = {**extra, **args}
-    if tool == "read" and (times := _read_json(args.pop("agenda", None))):
-        return AGENDA, {"agenda": times}, ""
+    if tool == "read" and (times := _read_json(args.pop("agenda", None))) and (not isinstance(times, dict) or any(times.values())):
+        return AGENDA, {"agenda": times}, ""   # a model that fills in every field leaves its times empty: that reads the screen
     if tool == "press_keys" and "keys" not in args:
         args["keys"] = args.pop("key", None) or args.pop("combo", None) or args.pop("text", "")
     if tool not in screen_tools:
@@ -1181,7 +1181,8 @@ class Brain:
         self.further = False                        # the model's last reply acts on a later stage than those before it
         self.calendar: Optional[Callable[..., list[agenda.Event]]] = None   # reads the user's, (start, end): agenda.read
         self.unread = False                         # it could not be, and they were told
-        self.reads: list[agenda.Read] = []          # what the model last read there, for its closing sentence: it never sees them
+        self.reads: dict[tuple[Any, Any], agenda.Read] = {}   # by its times, what the model read there for its last sentence: it never sees them
+        self.mixed = False                          # which of them goes where in that sentence is no longer sure
 
     def _offer(self, rule: str = "") -> None:
         """The model's rules, without those of what is not offered here. `rule`: offered from now on."""
@@ -1214,17 +1215,17 @@ class Brain:
         question = agenda.asked(heard, lang()) if self.calendar and not self.notes else None
         if not question:
             return False
-        at, events, why = agenda.now(), None, ""
+        at, events, why, gone = agenda.now(), None, "", False
         try:
-            events = self.calendar(*agenda.span(question.when, at))   # type: ignore[misc]
+            events = self.calendar(*agenda.span(question.when, at, question.code))   # type: ignore[misc]
         except (agenda.NoAccess, agenda.NoCalendar) as closed:
             why = "" if self.unread else agenda.unread(closed, question.code)
-        except _Withdrawn:
-            pass
+        except _Withdrawn:   # stopped, or the app is closing
+            gone = True
         except Exception:  # noqa: BLE001 - the screen is still there
             pass
         self.said, self.served = heard, 0
-        if task_id in self.cancelled:
+        if gone or task_id in self.cancelled:
             self._remember(heard, "(interrompu)")
         elif self.notes or f"{words} {self.more.get(task_id, '')}".strip() != heard:   # the user has said more meanwhile
             return self.plain(task, send)
@@ -1239,9 +1240,10 @@ class Brain:
             return False
         return True
 
-    def _dated(self, task_id: str, request: str, text: str, send: Callable[[dict[str, Any]], None], choices: Any = ()) -> None:
-        """The one way out for an answer that holds titles of the calendar: shown and said, and kept nowhere a model reads."""
-        kept = agenda.W[lang()]["kept"]
+    def _dated(self, task_id: str, request: str, text: str, send: Callable[[dict[str, Any]], None], said: str = READ, choices: Any = ()) -> None:
+        """The one way out for an answer that holds titles of the calendar: shown and said, and kept nowhere a model reads. `said`: the
+        model's own sentence, before they went in. That is what is kept: its question waits for a yes."""
+        kept = said.replace(READ, agenda.W[lang()]["kept"])
         self._remember(request, with_choices(kept, choices))
         send({"type": "done", "id": task_id, "text": text, "kept": kept, **({"choices": choices} if choices else {})})
 
@@ -1250,7 +1252,7 @@ class Brain:
         if self.reads and READ not in said and not said.endswith("?"):
             said = f"{said} {READ}."
         if self.reads and READ in said:
-            self._dated(task_id, request, agenda.fill(said, READ, self.reads, lang(), agenda.now()), send, choices)
+            self._dated(task_id, request, agenda.fill(said, READ, list(self.reads.values()), lang(), agenda.now(), not self.mixed), send, said, choices)
             return
         self._remember(request, with_choices(said, choices))
         send({"type": "done", "id": task_id, "text": said, **({"choices": choices} if choices else {})})
@@ -1262,7 +1264,7 @@ class Brain:
         closed = ""
         if not calls:
             return results, closed
-        self.reads = []
+        new: dict[tuple[Any, Any], agenda.Read] = {}
         for c in calls:
             try:
                 start, end = agenda.times(c["args"]["agenda"])
@@ -1270,8 +1272,9 @@ class Brain:
                 results[c["call_id"]] = {"ok": False, "error": str(wrong)}
                 continue
             try:
-                self.reads.append(agenda.Read(self.calendar(start, end), start, end))   # type: ignore[misc]
-                results[c["call_id"]] = {"ok": True, "read": f"The events, kept for the user. End with a sentence that has {READ} where they go."}
+                new[start, end] = agenda.Read(self.calendar(start, end), start, end)   # type: ignore[misc]
+                results[c["call_id"]] = {"ok": True, "read": f"The events, kept for the user. End with a sentence that has {READ} where they go, "
+                                                             "once for each read, in the same order."}
             except _Withdrawn:
                 raise
             except Exception as why:  # noqa: BLE001 - the screen is still there
@@ -1280,6 +1283,10 @@ class Brain:
                     closed = agenda.unread(why, lang())
         if task_id in self.cancelled:
             raise _Withdrawn()
+        # The sentence follows the order of the reads, over several replies too; not once one failed or was read again apart from the others.
+        before = {times: one for times, one in self.reads.items() if times not in new}
+        self.mixed = not all(r["ok"] for r in results.values()) or bool(before) and (self.mixed or len(before) < len(self.reads))
+        self.reads = {**before, **new}
         calls.sort(key=lambda c: not results[c["call_id"]]["ok"])   # those that worked first, as `_settled` takes them
         return results, closed
 
@@ -1382,7 +1389,7 @@ class Brain:
             self.served = 0
         self._see(task.get("context"), task.get("background"))
         self._see(task.get("elements"), screen=True)
-        self.shown, self.stale, self.reads = Shown(), False, []
+        self.shown, self.stale, self.reads, self.mixed = Shown(), False, {}, False
         today = time.strftime("%A %d %B %Y, %H:%M")
         # The user's words alone in their block: a notice of Talaria's next to them reads as theirs, or as somebody's trick.
         first: list[dict[str, Any]] = [{"type": "text", "text": text}, {"type": "text", "text": (

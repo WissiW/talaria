@@ -32,7 +32,7 @@ def whole(title, first, after):
 def say(when, *events, at=WED, code="fr"):
     """What is said of `when`, asked at that time, with a source that gives these events."""
     at = at.astimezone()
-    start, end = agenda.span(when, at)
+    start, end = agenda.span(when, at, code)
     return agenda.answer(agenda.Question(when, code), agenda.read([lambda *_: list(events)], start, end), at)
 
 
@@ -42,7 +42,7 @@ def say(when, *events, at=WED, code="fr"):
     ("today", "2026-12-23T00:00", "2026-12-24T00:00"),
     ("today morning", "2026-12-23T00:00", "2026-12-23T12:00"),
     ("today afternoon", "2026-12-23T12:00", "2026-12-23T19:00"),
-    ("today evening", "2026-12-23T17:00", "2026-12-24T00:00"),
+    ("today evening", "2026-12-23T17:00", "2026-12-24T04:00"),
     ("tomorrow", "2026-12-24T00:00", "2026-12-25T00:00"),
     ("tomorrow morning", "2026-12-24T00:00", "2026-12-24T12:00"),
     ("week", "2026-12-21T00:00", "2026-12-28T00:00"),
@@ -175,6 +175,35 @@ def test_an_event_that_goes_through_the_night():
         "Hoy: «Voyage» (hasta el 4 de enero a las 18:00).", "Heute: „Voyage“ (bis zum 4. Januar 18 Uhr)."]
 
 
+def test_the_spanish_afternoon_lasts_until_nine():
+    for hour in ("19:00", "19:30", "20:00"):   # « las siete, las ocho de la tarde »
+        said = f"{int(hour[:2])}:{hour[3:]} «Médico»."
+        assert say("today afternoon", on(23, "Médico", hour), code="es") == f"Esta tarde: {said}"
+        assert say("tomorrow afternoon", on(24, "Médico", hour), code="es") == f"Mañana por la tarde: {said}"
+    assert say("today afternoon", on(23, "Dîner", "19:00")) == "Rien de prévu cet après-midi."
+
+
+def test_an_evening_goes_on_after_midnight():
+    late, flight = datetime(2026, 12, 23, 21, 0), on(24, "Vol de nuit", "00:30")
+    assert [say("today evening", flight, at=late, code=code) for code in ("fr", "en", "es", "de")] == [
+        "Ce soir : demain 0 h 30 « Vol de nuit ».", "This evening: tomorrow 12:30 am “Vol de nuit”.",
+        "Esta noche: mañana 0:30 «Vol de nuit».", "Heute Abend: morgen 0:30 Uhr „Vol de nuit“."]
+    dinner, salon = on(23, "Dîner", "20:00"), whole("Salon", "2026-12-22", "2026-12-26")
+    assert say("today evening", dinner, flight) == "Ce soir : 20 h « Dîner » ; demain 0 h 30 « Vol de nuit »."
+    assert say("tomorrow evening", on(24, "Dîner", "20:00"), on(25, "Vol de nuit", "00:30")) == "Demain soir : 20 h « Dîner » ; vendredi 0 h 30 « Vol de nuit »."
+    assert say("today evening", dinner, salon) == "Ce soir : 20 h « Dîner », « Salon » (toute la journée)."   # one evening: no day to name
+    assert say("today evening", whole("Noël", "2026-12-24", "2026-12-25"), on(24, "Footing", "06:00")) == "Rien de prévu ce soir."   # the day after is not it
+
+
+def test_an_event_of_several_days_says_when_it_ends():
+    long = event("Séminaire", "2026-12-24T09:00", "2026-12-26T18:00")
+    assert [say("week", long, code=code) for code in ("fr", "en", "es", "de")] == [
+        "Cette semaine : demain 9 h « Séminaire » (jusqu'à samedi 18 h).", "This week: tomorrow 9 am “Séminaire” (until Saturday, 6 pm).",
+        "Esta semana: mañana 9:00 «Séminaire» (hasta el sábado a las 18:00).", "Diese Woche: morgen 9 Uhr „Séminaire“ (bis Samstag 18 Uhr)."]
+    assert say("next week", event("Séminaire", "2026-12-28T09:00", "2026-12-31T18:00")) == "La semaine prochaine : lundi 9 h « Séminaire » (jusqu'à jeudi 18 h)."
+    assert say("week", event("Astreinte", "2026-12-24T22:00", "2026-12-25T08:00")) == "Cette semaine : demain 22 h « Astreinte »."   # a night is no several days
+
+
 def test_a_week_names_its_days():
     week = [on(21, "Lundi passé", "09:00"), on(23, "Point", "15:00"), on(24, "Dentiste", "09:00"), on(24, "Courses", "18:00"), on(26, "Randonnée", "08:00")]
     assert say("week", *week) == "Cette semaine : aujourd'hui 15 h « Point » ; demain 9 h « Dentiste », 18 h « Courses » ; samedi 8 h « Randonnée »."
@@ -289,13 +318,13 @@ def test_the_times_a_model_writes():
             agenda.times(wrong)
 
 
-def told(said, *asked, code="fr"):
+def told(said, *asked, code="fr", **how):
     """A model's sentence once filled in; `asked`: (from, to, events) for each of its reads."""
     reads = []
     for first, last, *events in asked:
         start, end = agenda.times({"from": first, "to": last})
         reads.append(agenda.Read(agenda.read([lambda *_: events], start, end), start, end))
-    return agenda.fill(said, "{read}", reads, code, WED.astimezone())
+    return agenda.fill(said, "{read}", reads, code, WED.astimezone(), **how)
 
 
 def test_a_sentence_of_the_model_is_filled_in():
@@ -312,6 +341,15 @@ def test_two_reads_in_one_sentence():
     friday, saturday = ("2026-12-25", "2026-12-25", on(25, "Dentiste", "14:00")), ("2026-12-26", "2026-12-26", on(26, "Appel", "09:00"))
     assert told("Vendredi : {read}. Samedi : {read}.", friday, saturday) == "Vendredi : 14 h « Dentiste ». Samedi : 9 h « Appel »."
     assert told("Voilà : {read}.", friday, saturday) == "Voilà : vendredi 14 h « Dentiste » ; samedi 9 h « Appel »."   # none is lost, each under its day
+
+
+def test_a_day_is_never_told_under_another_nor_twice():
+    monday, tuesday = ("2026-12-28", "2026-12-28", on(28, "Dentiste", "14:00")), ("2026-12-29", "2026-12-29", on(29, "Banque", "09:00"))
+    said = "Lundi : {read}. Mardi : {read}."
+    assert told(said, tuesday) == "Lundi : mardi 9 h « Banque »."   # one read for two places: which day it is, once
+    assert told(said, tuesday, monday, sure=False) == "Lundi : lundi 14 h « Dentiste » ; mardi 9 h « Banque »."
+    assert told("Vendredi : {read}.", ("2026-12-25T00:00", "2026-12-25T12:00", on(25, "Point", "09:00")), ("2026-12-25T18:00", "2026-12-25", on(25, "Dîner", "20:00"))) == \
+        "Vendredi : 9 h « Point », 20 h « Dîner »."
 
 
 def test_the_mac_s_voice_hands_the_calendar_over():

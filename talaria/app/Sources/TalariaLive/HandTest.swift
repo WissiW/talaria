@@ -9,14 +9,16 @@ extension SelfTest {
         let site = "essai.example", name = "Page"
         var places: [Place], front = false
         var real: [Int: Held], told: [Int: Held] = [:]
-        var calls: [String] = [], sent: [String] = [], typed = 0
-        var time = 0.0, tabGiven = 0, keyboard: Int?
+        var calls: [String] = [] { didSet { during(calls.last ?? "") } }
+        var sent: [String] = [], typed = 0
+        var time = 0.0, tabGiven = 0, givenAt = 0.0, keyboard: Int?
         // What goes wrong, or happens meanwhile.
         var why: () -> Hand.Why? = { nil }, shows: Hand.Why?
         var hears: (Int) -> Bool = { _ in true }     // its window has the keyboard
         var arrives: (String) -> String = { $0 }     // what comes of a text that is typed
         var pressed: (FakePaper, Int) -> Void = { paper, place in paper.publish(place) }
         var comes: [Place] = []                      // what a press makes appear, in this order
+        var during: (String) -> Void = { _ in }      // while this is asked, before the answer
         private var asks = 0, late: [(at: Double, do: () -> Void)] = []
 
         init(_ places: [Place], _ held: [Int: Held] = [:]) {
@@ -56,7 +58,7 @@ extension SelfTest {
         func stop() -> Hand.Why? { calls.append("stop"); return why() }
         func show() -> Hand.Why? { calls.append("show"); return shows }
         func aim(_ place: Int) { calls.append("aim"); if hears(place) { keyboard = place }; told = real }
-        func nudge(_ place: Int) { calls.append("nudge"); told = real }
+        func nudge(_ place: Int) { calls.append("nudge"); if places.contains(where: { $0.id == place }) { told = real } }   // by one it knows
         func has(_ place: Int) -> Bool { calls.append("has"); asks += 1; return keyboard == place && hears(asks) }
         func text(_ place: Int) -> String? { calls.append("text"); return told[place].flatMap { $0.there ? $0.text : nil } }
         func gone(_ place: Int) -> Bool { calls.append("gone"); return told[place]?.there != true && why() == nil }
@@ -82,7 +84,7 @@ extension SelfTest {
             if !places.contains(place) { places.append(place) }
             return true
         }
-        func giveBack() { calls.append("giveBack"); tabGiven += 1 }
+        func giveBack() { calls.append("giveBack"); tabGiven += 1; givenAt = time }
     }
 
     /// Its box and that box's button, a form, a box to tick, a button alone, another « Publier » that is not the box's.
@@ -94,6 +96,9 @@ extension SelfTest {
     ]
 
     static func handSteps() {
+        // A few words of the plugin's own rules, as it sends them: without them the hand asks before any button.
+        let rules: [String: Any] = ["risky": [String](), "consent": ["sends": "^envoyer$", "accepts": "^(?:j )?accepte", "allows": "^autoriser\\b"]]
+        Settings.shared.applyGuard(rules)
         line("")
         line("La main derrière (page et horloge inventées)")
         let words = "Dix minutes, pas d'écran, et chacun repart tranquille.", box = desk[1], send = desk[2], note = Place(id: 50, kind: .box, name: "Note")
@@ -148,13 +153,44 @@ extension SelfTest {
         let spaces = paper { $0.arrives = { $0.replacingOccurrences(of: " ", with: "\u{a0}") + "\n" } }, halted = paper()
         let same = go(publish, spaces), halt = go(publish, halted, stopped: { halted.typed > 0 })
         check("Des espaces insécables et une fin de ligne : le même texte", same == .done && Hand.same("e\u{301}te\u{202f}!", "\u{e9}te !\n") && !Hand.same("été", "ete") && !Hand.same("a  b", "a b"), "\(same)")
+        let early = paper(), quiet = go(publish, early, stopped: { early.calls.contains("has") })
+        check("« Stop » avant la frappe : zéro lettre", quiet == .not(.stopped, done: 0) && early.typed == 0, "\(quiet), \(early.typed) lettres")
         check("« Stop » avant l'appui : rien n'est parti", halt == .not(.stopped, done: 1) && halted.presses == 0 && halted.tabGiven == 1, "\(halt)")
+
+        // Reading a heavy page takes time: the last word is not from before it.
+        let alone = [Step.press(desk[3])], copy = [Step.press(desk[7], on: true)]
+        let lateLock = [publish, alone].map { steps -> Bool in
+            let paper = paper { paper in paper.why = { paper.calls.contains("lit") ? .locked : nil } }, out = go(steps, paper)
+            return out == .not(.locked, done: steps.count - 1) && paper.presses == 0 && paper.tabGiven == 1
+        }
+        let lateStop = [publish, alone].map { steps -> Bool in let paper = paper(); return go(steps, paper, stopped: { paper.calls.contains("lit") }) == .not(.stopped, done: steps.count - 1) && paper.presses == 0 }
+        let lateTick = paper(), ticked = go(copy, lateTick, stopped: { lateTick.calls.filter { $0 == "text" }.count > 1 })
+        check("Verrouillé, ou « stop », pendant la dernière lecture : pas d'appui", !(lateLock + lateStop).contains(false) && ticked == .not(.stopped, done: 0) && lateTick.presses == 0, "\(lateLock), \(lateStop), \(ticked)")
+        let heavy = paper { paper in paper.during = { if $0 == "lit" { paper.sleepMore(2.9) } } }, dull = paper { paper in paper.during = { if $0 == "has" { paper.sleepMore(0.9) } } }
+        let tooLate = [go(publish, heavy), go([.write("Léa", desk[5]), .write("Lille", desk[6])], dull)]
+        check("Une réponse venue après les trois secondes ne compte plus : ni appui, ni lettre", tooLate == [.not(.away, done: 1), .not(.away, done: 1)] && heavy.presses == 0 && dull.typed == 3, "\(tooLate), \(heavy.presses) appui, \(dull.typed) lettres")
+        let blink = paper([7: .init(text: "on")])
+        blink.during = { if $0 == "text", blink.calls.filter({ $0 == "text" }).count == 3 { blink.told[7]?.there = false } }
+        let hidden = paper { $0.real[7]?.there = false }, kept = [go(copy, blink), go(copy, hidden)]
+        check("Une case à cocher qui ne se lit plus n'est pas pressée", kept == [.done, .not(.gone, done: 0)] && blink.presses + hidden.presses == 0, "\(kept), \(blink.presses + hidden.presses) appui")
+        let swapped = paper(), pair: [Step] = [.write("Léa", desk[5]), .write("Lille", desk[6]), .press(desk[8])]
+        swapped.arrives = { text in if text == "Lille" { swapped.real[5]?.text = "Zoé" }; return text }
+        let swap = go(pair, swapped)
+        check("Le premier texte a changé pendant le deuxième : pas d'appui", swap == .not(.mixed, done: 2) && swapped.presses == 0, "\(swap), \(swapped.presses) appui")
 
         // 4. What came of the press: only the page says it, and it is never pressed again.
         let back = paper { $0.pressed = { paper, place in let text = paper.real[1]!.text; paper.publish(place); paper.after(0.5) { paper.real[1]?.text = text } } }
         let deaf = paper { $0.pressed = { _, _ in } }, leaves = paper { $0.pressed = { paper, _ in paper.real[1]?.there = false } }
         let moves = paper { $0.pressed = { paper, _ in paper.real[1]?.there = false; paper.why = { .gone } } }
         let after = [back, deaf, leaves, moves].map { go(publish, $0) }
+        check("L'onglet est rendu dès l'appui, sans attendre d'en voir l'effet", deaf.givenAt < 1 && deaf.time > 8, "rendu à \(deaf.givenAt) s, regardé jusqu'à \(deaf.time) s")
+        let blinks = paper { $0.pressed = { paper, place in
+            let text = paper.real[1]!.text
+            paper.publish(place)
+            for (at, now) in [(0.5, text), (0.8, ""), (1.2, text)] { paper.after(at) { paper.real[1]?.text = now } }
+        } }
+        let blinked = go(publish, blinks)
+        check("Vide, pleine, vide, pleine : ce n'est pas parti", blinked == .unsure && blinks.presses == 1, "\(blinked)")
         check("Vidée puis remplie, sans effet, case partie, page partie", after == [.unsure, .unsure, .done, .unsure] && [back, deaf, leaves, moves].allSatisfy { $0.presses == 1 && $0.tabGiven == 1 && $0.readsFresh }, "\(after)")
         let slow = paper { $0.hears = { _ in false } }, form = (0..<9).map { Place(id: 100 + $0, kind: .box, name: "Champ \($0)") }, long = FakePaper(form)
         long.arrives = { text in long.sleepMore(0.4); return text }
@@ -166,21 +202,28 @@ extension SelfTest {
         let unasked: [([Step], [Step])] = [(publish, []), (publish, changed), (more, publish), ([.press(desk[9])], []), ([.write("Léa", desk[5]), .press(desk[8])], [])]
         let refused = unasked.map { steps, agreed -> Bool in let paper = paper(); return go(steps, paper, agreed: agreed) == .not(.refused, done: 0) && paper.calls.isEmpty }
         check("Sans le oui sur ces pas exacts, rien n'est touché", !refused.contains(false), "\(refused)")
-        let names = ["Envoyer", "Payer 20 €", "Supprimer", "Send", "Löschen", "Comprar", "OK", "Valider", "Continuer"].map { name -> Bool in
+        let names = ["Envoyer", "Payer 20 €", "Supprimer", "Send", "Löschen", "Comprar", "OK", "Valider", "Continuer", "Autoriser", "J’accepte", ""].map { name -> Bool in
             let paper = FakePaper([Place(id: 0, kind: .button, name: name)])
             return go([.press(paper.places[0])], paper, agreed: []) == .not(.refused, done: 0) && paper.calls.isEmpty
         }
-        check("Un bouton seul qui envoie, paie, supprime ou accepte veut son oui", !names.contains(false), "\(names)")
+        check("Un bouton seul qui envoie, paie, supprime, accepte ou donne un accès veut son oui", !names.contains(false), "\(names)")
+        Settings.shared.testData(Settings.shared.data)
+        let unruled = paper(), blind = go(alone, unruled, agreed: [])
+        Settings.shared.applyGuard(rules)
+        check("Sans les règles de Hermes, tout bouton veut son oui", blind == .not(.refused, done: 0) && unruled.calls.isEmpty, "\(blind)")
+        let noted = paper([5: .init(text: "Un brouillon")]), readOnly = go([.read(desk[5], "Un brouillon"), .press(desk[3])], noted, agreed: [])
+        check("Lire une case n'est pas avoir le oui de l'envoyer", readOnly == .not(.refused, done: 1) && noted.presses == 0, "\(readOnly)")
         let draft = paper([5: .init(text: "Un brouillon")]), draftYes = paper([5: .init(text: "Un brouillon")]), empty = paper()
-        let alone = [go([.press(desk[3])], draft, agreed: []), go([.press(desk[9])], draftYes), go([.press(desk[3])], empty, agreed: [])]
-        check("Une case remplie que le oui ne montrait pas : aucun bouton, il pourrait l'envoyer", alone == [.not(.refused, done: 0), .not(.refused, done: 0), .done]
-                && draft.presses + draftYes.presses == 0 && empty.presses == 1, "\(alone)")
-        let strays: [[Step]] = [[.write(words, box), .press(desk[0])], [.write("Léa", desk[5]), .press(desk[9])]]
+        let single = [go([.press(desk[3])], draft, agreed: []), go([.press(desk[9])], draftYes), go([.press(desk[3])], empty, agreed: [])]
+        check("Une case remplie que le oui ne montrait pas : aucun bouton, il pourrait l'envoyer", single == [.not(.refused, done: 0), .not(.refused, done: 0), .done]
+                && draft.presses + draftYes.presses == 0 && empty.presses == 1, "\(single)")
+        let strays: [[Step]] = [[.write(words, box), .press(desk[0])], [.write("Léa", desk[5]), .press(desk[9])], [.press(desk[0])]]
         let wrong = strays.map { steps -> Bool in let paper = paper(); return go(steps, paper) == .not(.refused, done: 0) && paper.calls.isEmpty }
-        let keep = paper { $0.pressed = { paper, _ in paper.real[5]?.text = "" } }, kept = go([.write("Léa", desk[5]), .press(desk[8])], keep)
-        check("Pour publier, le bouton de cette case et aucun autre ; pour enregistrer, le seul de ce nom", !wrong.contains(false) && kept == .done && keep.presses == 1, "\(wrong), \(kept)")
+        let keep = paper { $0.pressed = { paper, _ in paper.real[5]?.text = "" } }, saved = go([.write("Léa", desk[5]), .press(desk[8])], keep)
+        check("Pour publier, le bouton de cette case et aucun autre ; pour enregistrer, le seul de ce nom", !wrong.contains(false) && saved == .done && keep.presses == 1, "\(wrong), \(saved)")
         let unfit: [[Step]] = [[], [.write("4242 4242 4242 4242", box)], [.write("une ligne\nune autre", box)], [.write("Léa", desk[3])], [.press(box)], [.press(desk[7])], [.write("Léa", note)],
-                               [.write(" ", box)], [.wait(Place(id: 60, kind: .box, name: "Nom"))]]
+                               [.write(" ", box)], [.wait(Place(id: 60, kind: .box, name: "Nom"))], [.wait(Place(id: 5, kind: .box, name: "Autre"))], [.wait(Place(id: 61, kind: .box, name: ""))],
+                               [.press(Place(id: 62, kind: .button, name: "Ouvrir"))], [.read(note, "")], [.read(desk[3], "")]]
         let turned = unfit.map { steps -> Bool in let paper = paper(); return go(steps, paper) == .not(.refused, done: 0) && paper.calls.isEmpty }
         check("Une carte, un retour à la ligne, une case qui n'est pas là : rien n'est touché", !turned.contains(false), "\(turned)")
 
@@ -190,6 +233,10 @@ extension SelfTest {
                 && fields.course == ["stop", "show", "stop", "type", "stop", "type", "stop", "press", "giveBack"], "\(filled), \(fields.course.joined(separator: " "))")
         let already = paper([7: .init(text: "on")]), stays = go([.press(desk[7], on: true)], already, agreed: []), off = go([.press(desk[7], on: false)], already, agreed: [])
         check("Une case déjà cochée est laissée ; une autre se décoche", stays == .done && off == .done && already.presses == 1 && already.real[7]?.text == "off", "\(stays), \(off), \(already.presses) appui")
+        let firm = paper()
+        firm.during = { if $0 == "press" { firm.real[7]?.text = "on" } }   // it goes back to what it was
+        let sprung = go(copy, firm)
+        check("Une case qui ne se coche pas : pas sûr, un seul appui", sprung == .unsure && firm.presses == 1, "\(sprung)")
         func opens(_ new: [Place], _ seconds: Double = 1) -> FakePaper {
             paper { $0.comes = new; $0.pressed = { paper, _ in paper.after(seconds) { new.forEach { paper.real[$0.id] = .init(lit: $0.box == nil) } } } }
         }
@@ -199,6 +246,10 @@ extension SelfTest {
         let ways = [go(open, one, agreed: []), go(open, two, agreed: []), go(open, none, agreed: [])]
         check("Un bouton fait apparaître une case, puis elle est remplie", ways[0] == .done && one.real[50]?.text == "Une note" && one.readsFresh, "\(ways[0])")
         check("Deux d'un coup, ou aucune : rien n'est écrit", ways[1] == .not(.missing, done: 1) && ways[2] == .not(.missing, done: 1) && two.typed + none.typed == 0 && two.tabGiven == 1, "\(ways[1]), \(ways[2])")
+        let first = paper { paper in paper.comes = [note]; paper.after(1) { paper.real[50] = .init() } }, waits = go([.wait(note), .write("Une note", note)], first, agreed: [])
+        check("Attendre en tout premier : la page couverte est réveillée aussi", waits == .done && first.real[50]?.text == "Une note", "\(waits)")
+        let held = opens([note]), hold = go(open, held, agreed: [], stopped: { held.time > 0.6 })
+        check("« Stop » pendant l'attente : rien n'est écrit", hold == .not(.stopped, done: 1) && held.typed == 0 && held.tabGiven == 1 && held.time < 0.8, "\(hold), \(held.time) s")
         whole.pressed = { paper, place in if place == 4 { paper.after(1) { [note, own].forEach { paper.real[$0.id] = .init(lit: $0.box == nil) } } } else { paper.publish(place) } }
         let all = go(open + [.wait(own), .press(own)], whole)
         check("Ouvrir, écrire et publier d'un seul oui", all == .done && whole.sent == ["Une note"] && whole.presses == 2, "\(all), \(whole.sent)")
@@ -215,6 +266,7 @@ extension SelfTest {
         if let at = arguments.firstIndex(of: "--behind"), arguments.count > at + 1 { return BackWindow.live(arguments[at + 1]) }
         Trace.testSink = { _ in }   // the trace of what they really do is left alone
         handSteps()
+        swept()
         line("")
         line("La main derrière, à l'écran")
         let own = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/hand").standardizedFileURL
@@ -223,6 +275,24 @@ extension SelfTest {
         guard AXIsProcessTrusted() else { return row("L'essai", nil, "cette copie n'a pas l'autorisation Accessibilité") }
         guard let stage = HandStage(pages: given ?? own) else { return row("L'essai", nil, "les deux pages sont introuvables") }
         stage.run()
+    }
+
+    /// A process that carries the folder of a trial, and one that carries another: the first goes with its folder, the other stays.
+    private static func swept() {
+        let place = FileManager.default.temporaryDirectory, ours = place.appendingPathComponent("\(HandStage.mark)0123ABCD"), other = place.appendingPathComponent("talaria-autre-\(getpid())")
+        let there = [ours, other].map { folder -> Process in
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let process = Process()
+            (process.executableURL, process.arguments, process.standardInput) = (URL(fileURLWithPath: "/bin/cat"), ["-", "--user-data-dir=\(folder.path)/x"], Pipe())
+            process.standardError = FileHandle.nullDevice
+            try? process.run()
+            return process
+        }
+        [ours, other].forEach(HandStage.sweep)
+        let left = [ours, other].map { FileManager.default.fileExists(atPath: $0.path) }, alive = there.map(\.isRunning)
+        check("Ce que l'essai a ouvert part avec son dossier, et rien d'autre", alive == [false, true] && left == [false, true], "en vie \(alive), dossiers \(left)")
+        there.forEach { $0.terminate() }
+        try? FileManager.default.removeItem(at: other)
     }
 
     /// Yes, no, or not tried.
@@ -307,6 +377,8 @@ private final class BackWindow: NSObject, NSTextViewDelegate {
     static func live(_ file: String) {
         let shown = DispatchQueue.main.sync { BackWindow(file) }, parent = getppid(), limit = Date().addingTimeInterval(180)
         withExtendedLifetime(shown) { while getppid() == parent, Date() < limit { usleep(200_000) } }
+        // Its trial was killed in the middle: what it had opened goes too. Twice, for a browser that was still on its way.
+        if getppid() != parent { for _ in 0..<2 { HandStage.sweep(URL(fileURLWithPath: file).deletingLastPathComponent()); sleep(1) } }
     }
 }
 
@@ -318,7 +390,7 @@ private final class HandStage {
     private static let most = 170.0
 
     init?(pages: URL) {
-        folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("talaria-hand-\(UUID().uuidString.prefix(8))")
+        folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("\(Self.mark)\(UUID().uuidString.prefix(8))")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for name in ["ouvrage.html", "ailleurs.html"] { try FileManager.default.copyItem(at: pages.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
@@ -342,7 +414,8 @@ private final class HandStage {
             SelfTest.line("  \(name)")
             Date().timeIntervalSince(began) < 95 ? trial(of: name, id) : SelfTest.row(name, nil, "plus le temps")
         }
-        if !over { close() }
+        while over { sleep(1) }   // leave() is closing it all, and ends this
+        close()
     }
 
     // MARK: The rows
@@ -500,6 +573,7 @@ private final class HandStage {
     }
 
     private func full(_ on: Bool) {
+        guard !over else { return }
         DispatchQueue.main.sync { if front.window.styleMask.contains(.fullScreen) != on { front.window.toggleFullScreen(nil) } }
         _ = until(4) { DispatchQueue.main.sync { self.front.window.styleMask.contains(.fullScreen) } == on }
         usleep(1_000_000)   // the slide from one space to the other
@@ -517,7 +591,8 @@ private final class HandStage {
 
     private static let quiet = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-extensions",
                                 "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--disable-search-engine-choice-screen", "--use-mock-keychain",
-                                "--password-store=basic", "--no-pings", "--host-resolver-rules=MAP * ~NOTFOUND"]
+                                "--password-store=basic", "--no-pings", "--host-resolver-rules=MAP * ~NOTFOUND",
+                                "--disable-features=MediaRouter"]   // it looks for televisions, and macOS asks before that
 
     /// Nil when what answers was already running: it is theirs.
     private func launch(_ at: URL, _ profile: URL, _ more: [String]) -> NSRunningApplication? {
@@ -596,15 +671,23 @@ private final class HandStage {
         back?.terminate()
         let limit = Date().addingTimeInterval(3)
         while apps.contains(where: { !$0.isTerminated }), Date() < limit { usleep(50_000) }
-        let last = Process()
-        (last.executableURL, last.arguments) = (URL(fileURLWithPath: "/usr/bin/pkill"), ["-KILL", "-f", folder.lastPathComponent])
-        if (try? last.run()) != nil { last.waitUntilExit() }
-        usleep(300_000)
-        try? FileManager.default.removeItem(at: folder)
+        Self.sweep(folder)
         DispatchQueue.main.async { self.front.closed = {}; self.front.window.orderOut(nil) }
         SelfTest.line("")
         SelfTest.line("  Fermé en \(Int(Date().timeIntervalSince(began))) s ; dossier jetable \(FileManager.default.fileExists(atPath: folder.path) ? "resté : \(folder.path)" : "effacé")")
     }
+
+    /// What was started with a folder of this trial in its arguments, then the folder. No other folder than one of ours.
+    static func sweep(_ folder: URL) {
+        let name = folder.lastPathComponent
+        guard name.range(of: "^\(mark)[0-9A-F]{8}$", options: .regularExpression) != nil else { return }
+        let last = Process()
+        (last.executableURL, last.arguments) = (URL(fileURLWithPath: "/usr/bin/pkill"), ["-KILL", "-f", "=[^ ]*/\(name)/"])
+        if (try? last.run()) != nil { last.waitUntilExit() }
+        usleep(300_000)
+        try? FileManager.default.removeItem(at: folder)
+    }
+    static let mark = "talaria-hand-"
 
     private func leave(_ why: String) {
         guard !lock.withLock({ over }) else { return }

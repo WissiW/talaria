@@ -202,9 +202,9 @@ What changes for the person using Talaria, version by version. Dates are when th
   only what you really said counts as your words.
 - More banks, payment and tax sites are off limits, and an arena or a song named after a bank no longer is. The apps, sites
   and words you add in the settings add to the built-in lists instead of replacing them.
-- `trace.log` holds only the length of what is typed, searched, asked or answered, and of an order for your agent. An address
-  is cut to its site and keys are taken out. On the Mac, what you say aloud is still there, and the text of a field with no
-  title no longer shows there nor in the history.
+- `trace.log` holds only the length of what is said, typed, searched, asked or answered, and of an order for your agent. An
+  address is cut to its site and keys are taken out. The text of a field with no title no longer shows there nor in the
+  history. The words of a session stay in its history, on your computer.
 - Windows and Linux: only you can read `trace.log`, it stops at 1 MB with one previous file, and an old one that holds typed
   texts is deleted.
 

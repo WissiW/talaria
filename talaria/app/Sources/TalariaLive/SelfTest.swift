@@ -5483,6 +5483,13 @@ enum SelfTest {
               finished && typed.contains { $0.hasPrefix("DEMANDE typed-") } && typed.allSatisfy { !$0.contains("MIRABELLE") }, "\(typed)")
         lock.lock(); traces = []; lock.unlock()
         Trace.testSink = { text in lock.lock(); traces.append(text); lock.unlock() }
+        hear("Écris MIRABELLE dans la note")
+        let answered = until(6) { lock.lock(); defer { lock.unlock() }; return traces.contains { $0.hasPrefix("FIN ") } }
+        Trace.testSink = nil
+        lock.lock(); let aloud = traces; lock.unlock()
+        check("Ni ceux d'une demande dite à voix haute", answered && aloud.contains { $0.hasPrefix("DEMANDE ") && $0.contains("<28 car.>") } && aloud.allSatisfy { !$0.contains("MIRABELLE") }, "\(aloud)")
+        lock.lock(); traces = []; lock.unlock()
+        Trace.testSink = { text in lock.lock(); traces.append(text); lock.unlock() }
         _ = main { session.testType("Clique sur MIRABELLE") }
         _ = until(6) { lock.lock(); defer { lock.unlock() }; return traces.contains { $0.hasPrefix("ÉCHEC click") } }
         Trace.testSink = nil
@@ -7754,11 +7761,12 @@ enum SelfTest {
         session.locked = { false }  // this test also runs on a Mac left locked
         session.dryRun = true
         let traced = Trace.enabled, lock = NSLock()
-        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        final class Log { var lines: [(text: String, at: Date)] = [], asked: [(kind: String, text: String)] = [], spoken: [String] = [] }
         let log = Log()
         Trace.enabled = false
         Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
-        defer { (Trace.enabled, Trace.testSink) = (traced, nil) }
+        Trace.testAsked = { kind, text in lock.lock(); log.asked.append((kind, text)); lock.unlock() }
+        defer { (Trace.enabled, Trace.testSink, Trace.testAsked) = (traced, nil, nil) }
         session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
         func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
         func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
@@ -7773,8 +7781,8 @@ enum SelfTest {
         }
         main { Activity.shared.begin() }
 
-        var from = 0, spokenFrom = 0, acts = 0, turn = 0
-        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        var from = 0, askedFrom = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; askedFrom = log.asked.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
         func traces(_ kinds: String...) -> [String] {
             lock.lock(); defer { lock.unlock() }
             return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
@@ -7782,7 +7790,7 @@ enum SelfTest {
         /// What the volume did: « sound by=-12 50->38 done ».
         func moves() -> [String] { traces("GESTE ").map { String(($0.components(separatedBy: " | ").first ?? "").dropFirst(6)) } }
         /// What went to the model, or to the Mac's own commands.
-        func asks() -> [String] { traces("DEMANDE", "SUITE", "DIRECT").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func asks() -> [String] { lock.lock(); defer { lock.unlock() }; return log.asked.dropFirst(askedFrom).filter { ["DEMANDE", "SUITE", "DIRECT"].contains($0.kind) }.map(\.text) }
         func hushed() -> Int { traces("VOIX : déjà fait").count }
         func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
         func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
@@ -8190,11 +8198,12 @@ enum SelfTest {
         ElementMap.testWindow = { [] }
         Inspector.testTitle = "Verif"
         let traced = Trace.enabled, lock = NSLock()
-        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        final class Log { var lines: [(text: String, at: Date)] = [], asked: [(kind: String, text: String)] = [], spoken: [String] = [] }
         let log = Log()
         Trace.enabled = false
         Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
-        defer { (AppFinder.testInstalled, ElementMap.testWindow, Inspector.testTitle) = (nil, nil, nil); (Trace.enabled, Trace.testSink) = (traced, nil) }
+        Trace.testAsked = { kind, text in lock.lock(); log.asked.append((kind, text)); lock.unlock() }
+        defer { (AppFinder.testInstalled, ElementMap.testWindow, Inspector.testTitle) = (nil, nil, nil); (Trace.enabled, Trace.testSink, Trace.testAsked) = (traced, nil, nil) }
 
         // 1. What macOS answers, and what is seen of it.
         let room = Room()
@@ -8254,14 +8263,14 @@ enum SelfTest {
             return
         }
         main { Activity.shared.begin() }
-        var from = 0, spokenFrom = 0, acts = 0, turn = 0
-        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        var from = 0, askedFrom = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; askedFrom = log.asked.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
         func traces(_ kinds: String...) -> [String] {
             lock.lock(); defer { lock.unlock() }
             return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
         }
         /// What went to the model; what was opened, or done; what the voice said.
-        func asks() -> [String] { traces("DEMANDE", "SUITE").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func asks() -> [String] { lock.lock(); defer { lock.unlock() }; return log.asked.dropFirst(askedFrom).filter { ["DEMANDE", "SUITE"].contains($0.kind) }.map(\.text) }
         func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
         func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
         func hands() { turn += 1; session.testDelegate("o\(turn)") }

@@ -54,7 +54,7 @@ enum History {
         if let file = file(id) { try? FileManager.default.removeItem(at: file) }
     }
 
-    /// What the page erases: a session, or "all", and the trace, which holds what was asked in every one.
+    /// What the page erases: a session, or "all", and the trace, which tells of every one.
     static func erase(_ which: String) {
         guard which == "all" || file(which) != nil else { return }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []

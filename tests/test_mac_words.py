@@ -98,3 +98,10 @@ def test_what_leaves_is_never_in_the_trace():
     assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:what|written|wrote\.\w+|words\.text)\)", line)] == []
     # Nor what Talaria answers, offers or plans, which can quote it.
     assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:kept \?\? text|text|said|why|items\.joined.*|\$?\w+\.title)\)", line)] == []
+
+
+def test_what_is_said_aloud_is_never_in_the_trace():
+    """A dictated message is said aloud: its length, like a typed one. The words stay in the history, on this Mac."""
+    said = [f"{path.name}: {line.strip()}" for path in sorted(SOURCES.glob("*.swift")) for line in path.read_text(encoding="utf-8").splitlines()
+            if "Trace.log(" in line and re.search(r"\\\((?:words|heard|spoken|utterance)\)", line)]
+    assert said == []

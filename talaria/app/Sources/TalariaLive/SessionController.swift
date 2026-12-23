@@ -668,7 +668,7 @@ final class SessionController {
             self.heardText = ""; self.saidText = ""
             self.saidToGemini = ""; self.geminiRequests += 1
             self.talk.unlock()
-            if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit \(Trace.size(said))") }
+            if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu \(Trace.size(heard)) → dit \(Trace.size(said))") }
             self.pill.newTurn()
             if self.phase == .live { self.rest() }
         }
@@ -1464,7 +1464,7 @@ final class SessionController {
                 if !FastPath.isFiller(words) {
                     brain.send(["type": "note", "text": "[L'utilisateur a dit pendant la tâche : « \(words) »]"])
                 }
-                Trace.log("VOIX : « \(words) » pendant \(previous) : la tâche continue")
+                Trace.log("VOIX : \(Trace.size(words)) pendant \(previous) : la tâche continue")
                 return
             }
         }
@@ -2036,7 +2036,7 @@ final class SessionController {
             utterance = ""
             acknowledgedAt = Date()
             talk.unlock()
-            Trace.log("ENTENDU « \(words) » : simple réaction, rien à faire")
+            Trace.log("ENTENDU \(Trace.size(words)) : simple réaction, rien à faire")
             return
         }
         // The second half of a sentence said with a pause, its first half still unconfirmed: one request.
@@ -2080,7 +2080,7 @@ final class SessionController {
         staleGates.forEach { $0.close() }
         staleHeld.forEach { pill.appendTalaria($0 + " ") }
         if let picked {
-            Trace.log("CHOIX : « \(words) » → \(picked.number)")
+            Trace.log("CHOIX : \(Trace.size(words)) → \(picked.number)")
             Activity.main { $0.pick(picked.number); $0.dropChoices(after: 0.35) }
         }
         let request = picked.map { "\(words) (\($0.number). \($0.title))" } ?? words
@@ -2246,8 +2246,7 @@ final class SessionController {
         }
         talk.unlock()
         let started = Date()
-        let unsaid = Trace.written(id), order = "\(command)"
-        Trace.log("DIRECT \(id) : \(Trace.request(words, id)) → \(unsaid ? String(order.prefix { $0 != "(" }) : order)")
+        Trace.request("DIRECT", id, words, " → " + "\(command)".prefix { $0 != "(" })   // what it opens or writes is their words too
         working(id)
         actions.async {
             let generation = self.currentGeneration
@@ -2278,10 +2277,10 @@ final class SessionController {
                 }
                 said = L("Voilà.")
             case .open(let name):
-                result = self.run("open_app", ["name": name, "_try": true, "_typed": unsaid], for: id, generation: generation)
+                result = self.run("open_app", ["name": name, "_try": true, "_typed": true], for: id, generation: generation)
                 said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", (result["opened"] as? String) ?? (n == nil ? name.capitalized : name))
             case .site(let name, let address):
-                result = self.run("open_url", ["url": address, "_try": true, "_typed": unsaid], for: id, generation: generation)
+                result = self.run("open_url", ["url": address, "_try": true, "_typed": true], for: id, generation: generation)
                 said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", name)
             case .settings(let key):
                 let page = Self.settingsPage(key), hand = Self.hand(for: command)!
@@ -2290,7 +2289,7 @@ final class SessionController {
                 said = there && page.map { self.titled($0.titles) } == true ? page!.said : L(there ? "Les réglages sont ouverts." : "Les réglages s'ouvrent.")
             case .click(let label):
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
-                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true, "_typed": unsaid, "_mark": ["asked": true]], for: id, generation: generation)
+                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true, "_typed": true, "_mark": ["asked": true]], for: id, generation: generation)
             case .keys(let keys, _):
                 result = self.run("press_keys", ["keys": keys, "_mark": ["asked": true]], for: id, generation: generation)  // their own words
             case .back, .forward:
@@ -2503,7 +2502,7 @@ final class SessionController {
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
         brain.send(task)
-        Trace.log("DEMANDE \(id) : \(Trace.request(text, id)) (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
+        Trace.request("DEMANDE", id, text, " (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
     }
 
     /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
@@ -2581,7 +2580,7 @@ final class SessionController {
         }
         if stop || agentToo { return }
         // The brain starts over with the whole sentence if it has not acted yet, else corrects its course.
-        Trace.log("SUITE \(current) : « \(words) »")
+        Trace.request("SUITE", current, words)
         brain.send(["type": "more", "id": current, "text": words])
     }
 
@@ -4011,7 +4010,7 @@ final class SessionController {
         }
         talk.unlock()
         guard refused else { return }
-        Trace.log("REFUSÉ : « \(words) »")
+        Trace.log("REFUSÉ : \(Trace.size(words))")
         cancelAll()
         cancelTask(say: nil)
     }
@@ -4203,7 +4202,7 @@ final class SessionController {
         endpointTicket += 1
         let ticket = endpointTicket
         talk.unlock()
-        Trace.log("AUTRE CHOSE pendant la question : « \(words) »")
+        Trace.log("AUTRE CHOSE pendant la question : \(Trace.size(words))")
         cancelAll()
         guard useGPT else { return }  // Gemini heard them itself
         cancelTask(say: nil)

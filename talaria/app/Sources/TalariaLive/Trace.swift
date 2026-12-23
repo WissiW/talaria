@@ -2,8 +2,8 @@ import Foundation
 
 /// What Talaria heard, decided and did, in ~/Library/Application Support/Talaria/trace.log: macOS masks app
 /// messages in its own log, so a failed try left nothing to look at. Stays on this Mac, readable by its user
-/// only. What is typed, in an app or to Talaria, and what it answers, by its length only; a request that is said, as it was heard.
-/// One previous file is kept.
+/// only. What is typed, said or answered is there by its length only: a message can be dictated. The words of a session
+/// are in its history. One previous file is kept.
 enum Trace {
     private static let queue = DispatchQueue(label: "talaria.trace")
     private static let maxBytes: UInt64 = 1_000_000
@@ -15,6 +15,7 @@ enum Trace {
     }()
     static var enabled = true
     static var testSink: ((String) -> Void)?   // self-test: the lines come here, none is written
+    static var testAsked: ((_ kind: String, _ text: String) -> Void)?   // self-test: the words of a request, which no line holds
     /// Self-test: what was asked is written.
     static func flush() { queue.sync {} }
 
@@ -55,12 +56,14 @@ enum Trace {
             .replacingOccurrences(of: #"\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|AIza[\w-]{16,}|AQ\.[\w.-]{16,}|eyJ[\w.-]{20,})"#, with: "[redacted]", options: .regularExpression)
     }
 
-    /// What is typed, answered, asked before a step or handed to the agent: how long it is, never what it says.
+    /// What is typed, said, answered, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }
 
-    /// A request: one that was typed, or comes from the user's agent, by its length; one that was said, as it was heard.
-    static func request(_ text: String, _ id: String) -> String { written(id) ? size(text) : "« \(text) »" }
-    static func written(_ id: String) -> Bool { id.hasPrefix("typed-") || id.hasPrefix("hermes-") }
+    /// A request that goes to the model, or to the Mac's own commands.
+    static func request(_ kind: String, _ id: String, _ text: String, _ rest: String = "") {
+        testAsked?(kind, text)
+        log("\(kind) \(id) : \(size(text))\(rest)")
+    }
 
     /// An action's arguments or its result, without what it types, reads or hands to the agent, who it writes to, where it browses in full, nor what
     /// the brain adds for itself (_…). `typed`: what it names is typed text itself. What is under the cursor may always be.

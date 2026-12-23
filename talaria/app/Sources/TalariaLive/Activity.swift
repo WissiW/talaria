@@ -55,6 +55,8 @@ final class Activity: ObservableObject {
     @Published var problem = ""
     /// The voice dropped and is coming back: said as long as it lasts, whatever ends meanwhile.
     @Published var dropped = false
+    /// The computer has no network and the brain waits for it: what to show of the request under way meanwhile.
+    @Published private(set) var waiting = ""
     @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil, asking != nil { asking = nil } } }
     /// The countdown waits for a yes, and silence is a no: its number, and the control's own name beside the question.
     @Published var asking: (number: Int, control: String)?
@@ -174,7 +176,7 @@ final class Activity: ObservableObject {
     func begin() {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
-        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false; given = false
+        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false; waiting = ""; given = false
         items = []; dates = [:]; titles = []; datedAt = .distantFuture; hush = false
         plan = Plan()
         dropChoices()
@@ -187,7 +189,7 @@ final class Activity: ObservableObject {
     }
 
     func ended() {
-        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false; agent = false
+        action = ""; countdown = nil; paused = false; speaking = false; workTurn = 0; workID = ""; dropped = false; waiting = ""; agent = false
         micLevel = 0; voiceLevel = 0
         plan = Plan()
         dropChoices()
@@ -281,7 +283,7 @@ final class Activity: ObservableObject {
     func working(_ id: String) {
         thinking = ""
         if id != plan.request { plan = Plan() }
-        if id != workID { problem = "" }  // an error of the request before, told while this one was being said
+        if id != workID { problem = ""; waiting = "" }  // an error of the request before, told while this one was being said
         if !choices.isEmpty { dropChoices(after: 0.35) }  // the picked one lights up first
         if id != workID || workTurn == 0 { workTurn = currentTurn }
         workID = id
@@ -294,8 +296,10 @@ final class Activity: ObservableObject {
     func worked(_ id: String, answering: Bool = true) {
         guard id == workID else { return }
         if answering, workTurn != 0 { answerTurn = workTurn; answerUntil = Date().addingTimeInterval(8) }
-        workTurn = 0; workID = ""
+        workTurn = 0; workID = ""; waiting = ""
     }
+
+    func waits(_ id: String, _ text: String) { if id == workID { waiting = text } }
 
     // MARK: The plan
 
@@ -474,6 +478,7 @@ final class Activity: ObservableObject {
         if failed || paused { return (status, false, false) }
         if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
         if phase != .live { return (status, false, false) }
+        if !waiting.isEmpty { return (waiting, false, false) }
         if !problem.isEmpty { return (problem, false, false) }
         if !note.isEmpty { return (note, false, false) }
         if !action.isEmpty { return (action, false, false) }
@@ -544,7 +549,7 @@ final class Activity: ObservableObject {
 
     func snapshot() -> [String: Any] {
         var out: [String: Any] = [
-            "running": true, "mode": (mode == .behind ? .acting : mode).rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
+            "running": true, "mode": (mode == .behind ? .acting : mode).rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : waiting.isEmpty ? status : waiting, "mic": micOn, "guided": guided,
             "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),

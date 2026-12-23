@@ -257,6 +257,10 @@ final class Work {
             DispatchQueue.global(qos: .userInitiated).async {
                 brain.send((request.spot?.seen() ?? ["hidden": true, "why": "missed"]).merging(["type": "results", "id": id]) { $1 })
             }
+        case "wait":  // no network on this computer: written once, for as long as it lasts
+            guard let request = now, request.id == id, message["say"] == nil else { return }
+            guard let text = message["text"] as? String, !text.isEmpty else { top.withdraw(id); return top.works() }
+            top.show(doing(request, text))
         case "action", "actions":  // it has no hands, and here is why it does not matter: the same gate
             guard let request = now, request.id == id else { return }
             for call in message["calls"] as? [[String: Any]] ?? [message["call"] as? [String: Any] ?? [:]] {

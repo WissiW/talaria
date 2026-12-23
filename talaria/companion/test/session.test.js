@@ -592,6 +592,66 @@ test('a brief drop of the voice says « Reconnexion… », then shows what was t
   assert.equal(r.session.snapshot().status, before)
 })
 
+test('the network drops during a request: the capsule says so while it lasts, and it is said once, to someone who is silent', () => {
+  const r = rig(); live(r)
+  const task = working(r, 'Ouvre Notes')
+  const wait = (text, say) => r.session.onBrain({ type: 'wait', id: task.id, text, ...(say ? { say } : {}) })
+  wait('Le réseau a coupé, je réessaie…')
+  assert.equal(r.session.snapshot().status, 'Le réseau a coupé, je réessaie…')
+  assert.equal(capsuleLine(r.session), 'Le réseau a coupé, je réessaie…')
+  assert.deepEqual(r.spoken, [], 'shown, not said')
+  assert.match(r.notes.at(-1), /network/, 'the voice knows, should they ask')
+  r.tick(8000)
+  wait('Le réseau a coupé, je réessaie…', 'Le réseau a coupé. J’attends.')
+  assert.deepEqual(r.spoken, [['Le réseau a coupé. J’attends.', task.id]])
+  assert.equal(r.notes.filter(n => /network/.test(n)).length, 1)
+  wait('')
+  assert.notEqual(r.session.snapshot().status, 'Le réseau a coupé, je réessaie…')
+  assert.notEqual(capsuleLine(r.session), 'Le réseau a coupé, je réessaie…')
+  r.session.onBrain({ type: 'done', id: task.id, text: 'Notes est ouvert.' })
+  assert.equal(r.spoken.at(-1)[0], 'Notes est ouvert.')
+})
+
+test('what is said of the network never covers someone who speaks, nor a session without a voice', () => {
+  const wait = (r, id) => r.session.onBrain({ type: 'wait', id, text: 'Le réseau a coupé.', say: 'J’attends.' })
+  const r = rig(); live(r)
+  const task = working(r, 'Ouvre Notes')
+  r.tick(3000)
+  r.session.onUserText('et ')
+  wait(r, task.id)
+  assert.deepEqual(r.spoken, [])
+  assert.equal(r.session.snapshot().status, 'Le réseau a coupé.')
+  const typed = rig(); live(typed)
+  typed.session.ask('Ouvre Notes')
+  wait(typed, typed.session.active)
+  assert.deepEqual(typed.spoken, [], 'typed: read, not said')
+  assert.equal(capsuleLine(typed.session), 'Le réseau a coupé.')
+})
+
+test('« stop », another request or the end of the session takes what was shown of the network away', () => {
+  for (const end of [r => r.session.cancelCurrent(), r => r.session.ask('Ouvre Mail'), r => r.session.stop()]) {
+    const r = rig(); live(r)
+    const task = working(r, 'Ouvre Notes')
+    r.session.onBrain({ type: 'wait', id: task.id, text: 'Le réseau a coupé.' })
+    end(r)
+    assert.notEqual(r.session.snapshot().status, 'Le réseau a coupé.')
+    r.session.onBrain({ type: 'wait', id: task.id, text: 'Le réseau a coupé.', say: 'J’attends.' })   // on its way
+    assert.notEqual(r.session.snapshot().status, 'Le réseau a coupé.')
+    assert.deepEqual(r.spoken.filter(([text]) => text === 'J’attends.'), [])
+  }
+})
+
+test('a request from Hermes that waits for the network is not timed out by the conversation', () => {
+  const r = rig()
+  const { id } = r.session.errand('Range les fenêtres')
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onBrain({ type: 'wait', id, text: 'Le réseau a coupé.', say: 'J’attends.' })
+  assert.equal(r.session.errandResult(id).asking, true)
+  assert.deepEqual(r.spoken, [])
+  r.session.onBrain({ type: 'wait', id, text: '' })
+  assert.equal(r.session.errandResult(id).asking, undefined)
+})
+
 test('two sentences the voice gives back to back keep their space', () => {
   const { session } = rig()
   session.onUserText('Comment ça va ?')

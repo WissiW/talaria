@@ -407,6 +407,75 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 2.5 + 4.2)
         check("Une question suivie d'une action ne tient plus la capsule ouverte", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.begin(); $0.phase = .idle }
+        gapTrial()
+    }
+
+    /// The computer loses its network while the voice, opened before, goes on: the brain waits for it, and says so.
+    private static func gapTrial() {
+        line("\nLe réseau qui coupe pendant une demande")
+        let session = DispatchQueue.main.sync { SessionController() }
+        (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+        let lock = NSLock()
+        var spoken: [(String, String?)] = []
+        session.testSpoken = { text, delegation in lock.lock(); spoken.append((text, delegation)); lock.unlock() }
+        func said() -> [String] { lock.lock(); defer { lock.unlock(); spoken = [] }; return spoken.map { "\($0.0)|\($0.1 ?? "")" } }
+        func words() -> String { DispatchQueue.main.sync { Activity.shared.words.text } }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(20_000) }
+            return true
+        }
+        let brain = ["/usr/bin/python3", "-c", """
+            import json, sys, time
+            def say(**m): print(json.dumps(m), flush=True)
+            say(type="ready", engine="gpt-live", approvals="off")
+            for line in sys.stdin:
+                m = json.loads(line); i = m.get("id")
+                if m["type"] != "task": continue
+                time.sleep(.3); say(type="wait", id=i, text="Le réseau a coupé…")
+                time.sleep(3); say(type="wait", id=i, text="Le réseau a coupé…", say="J'attends le réseau.")
+                time.sleep(1); say(type="wait", id=i, text="")
+                time.sleep(1); say(type="done", id=i, text="C'est ouvert.")
+            """]
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, ""); return }
+        session.testHear("Cherche la facture de novembre")
+        usleep(900_000)
+        session.testDelegate("g1")
+        let shown = until(2) { words() == "Le réseau a coupé…" }
+        let page = DispatchQueue.main.sync { Activity.shared.snapshot()["status"] as? String }
+        check("Le réseau coupe pendant une demande : la capsule le dit, la voix se tait", shown && page == "Le réseau a coupé…" && said().isEmpty, "\(words()), page : \(page ?? "")")
+        let long = until(4) { lock.lock(); defer { lock.unlock() }; return !spoken.isEmpty }
+        check("Ça dure : elle le dit une fois, dans la demande", long && said() == ["J'attends le réseau.|g1"], "")
+        let gone = until(2) { words() != "Le réseau a coupé…" }
+        check("Il revient : les mots s'en vont avant la réponse", gone && said().isEmpty, words())
+        check("… et la réponse est dite", until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }, "")
+        _ = said()
+
+        // While they speak, it is only shown.
+        session.testHear("Cherche la facture de décembre")
+        usleep(900_000)
+        session.testDelegate("g2")
+        for _ in 0..<8 { usleep(400_000); session.testVoice("oui") }
+        _ = until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }
+        check("Pendant que quelqu'un parle, c'est écrit, jamais dit par-dessus", said() == ["C'est ouvert.|g2"], "")
+
+        // Stopped, or another request: nothing of it stays.
+        session.testHear("Cherche la facture de janvier")
+        usleep(900_000)
+        session.testDelegate("g3")
+        _ = until(2) { words() == "Le réseau a coupé…" }
+        DispatchQueue.main.sync { session.testPressStop() }
+        check("Arrêtée : les mots s'en vont aussitôt", until(0.5) { words() != "Le réseau a coupé…" }, words())
+        session.testEnd()
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+
+        // Handed over by Hermes: its three minutes do not run while the network is gone.
+        let id = DispatchQueue.main.sync { session.errand("Range la facture")["id"] as? String ?? "" }
+        let holds = until(3) { DispatchQueue.main.sync { session.errandResult(id)["asking"] as? Bool == true } }
+        let goes = until(6) { DispatchQueue.main.sync { session.errandResult(id)["asking"] == nil } }
+        check("Une tâche confiée par Hermes attend sans que ses trois minutes courent", holds && goes, "\(holds), \(goes)")
+        session.testEnd()
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.phase = .idle }
     }
 
     /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,
@@ -1395,6 +1464,7 @@ enum SelfTest {
         elif "fiche" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Valider"}}})
         elif "devis" in text: say({**done, "text": "", "needs": "agent", "order": text}) if not m.get("agent_busy") else say({**done, "text": "", "agent": "busy"})
         elif "fenêtre" in text: later(1, {"type": "look", "id": i})
+        elif "réseau" in text: say({"type": "wait", "id": i, "text": "Le réseau a coupé…"}); later(1.5, {"type": "wait", "id": i, "text": ""}); later(2.5, done)
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
         elif "musée" in text or "Musée" in text: later(0.3, {**done, "text": "Le musée ouvre à 10 h demain."})
@@ -1826,6 +1896,11 @@ enum SelfTest {
         check("Elle regarde la fenêtre seulement si la demande en parle, et le dit", looking && picture["title"] as? String == "Projet Alba" && picture["image"] != nil && sent("results").count == 1, "\(picture.keys.sorted())")
         click()
         check("… puis sa réponse attend un clic", text() == "C'est un mail sur Projet Alba", text())
+        fresh()
+        ask("Le musée du réseau, il ouvre quand ?", reads: false)
+        let cut = until { text() == "Le réseau a coupé…" && mode() == .behind }
+        let back = until(1.4) { false } || until(0.8) { text() != "Le réseau a coupé…" && text() != "Fait." }
+        check("Le réseau coupe : c'est écrit tant que ça dure, puis la réponse vient", cut && back && until { text() == "Fait." }, "\(cut), \(back), \(text())")
         fresh()
         ask("Lis mes mails")
         check("Ce qu'elle n'atteint pas d'ici : elle le dit et propose l'écran", until { text() == L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?") } && mode() == .confirm, text())
@@ -3532,6 +3607,113 @@ enum SelfTest {
             check("Le nom exact « \(names.first ?? "") »", found == expected, "→ \(found ?? "aucune")")
         }
         check("Le Finder se trouve aussi, sans être dans un dossier d'apps", AppFinder.exact(["finder"])?.name == "Finder", AppFinder.exact(["finder"])?.name ?? "aucune")
+
+        // A name heard with a letter missing, or one too many, goes straight to an app that is open; what may be another one never does.
+        func at(_ name: String) -> (String, URL) { (name, URL(fileURLWithPath: "/Applications/\(name).app")) }
+        let here = ["Aside", "Notes", "Pages", "Steam", "Slack", "Xcode", "Notion", "Passwords", "Spotify", "LINE", "World"].map(at)
+        let every = here + ["Microsoft Teams", "Visual Studio Code", "Siri", "Photos"].map(at)
+        for (said, expected) in [("side", "Aside"), ("aaside", "Aside"), ("lack", "Slack"), ("potify", "Spotify"), ("spottify", "Spotify"),
+                                 ("slide", nil), ("page", nil), ("note", nil), ("photo", nil), ("team", nil), ("teams", nil), ("code", nil), ("motion", nil),
+                                 ("pass", nil), ("lien", nil), ("link", nil), ("lin", nil), ("mon navigateur", nil), ("", nil)] as [(String, String?)] {
+            let found = AppFinder.near(said, open: here, among: every)?.name
+            check("« \(said) » entendu, parmi les apps ouvertes", found == expected, "→ \(found ?? "aucune")")
+        }
+        let twins = here + [at("Bside")]
+        check("Deux apps aussi proches l'une que l'autre, ou une app fermée : aucune", AppFinder.near("side", open: twins, among: every) == nil
+              && AppFinder.near("side", open: here, among: every + [at("Bside")]) == nil && AppFinder.near("side", open: [at("Notes")], among: every) == nil, "")
+        shelfTrial()
+    }
+
+    /// A click on what only brings an app forward (its window kept small at the edge of the screen, its icon in the Dock): the model is told the
+    /// name to use, and no other click is refused.
+    private static func shelfTrial() {
+        line("\nAmener devant une app ouverte, par son nom")
+        let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }
+        let small = [CGRect(x: 10, y: 300, width: 120, height: 90), CGRect(x: 10, y: 420, width: 120, height: 90)]
+        let icons = (0..<4).map { CGRect(x: 400 + 60 * CGFloat($0), y: 900, width: 56, height: 56) }
+        let tree: [AXUIElement: Snapper.Values] = [
+            node(1): .init(role: "AXApplication", children: [node(2)]), node(2): .init(role: "AXGroup", children: [node(3)]),
+            node(3): .init(role: "AXList", children: [node(4), node(5)]),
+            node(4): .init(role: "AXButton", value: "71", frame: small[0]), node(5): .init(role: "AXButton", value: "72 73", frame: small[1]),
+            node(10): .init(role: "AXApplication", children: [node(11)]), node(11): .init(role: "AXList", children: (12...15).map(node)),
+            node(12): .init(role: "AXDockItem", name: "Notes", value: "AXApplicationDockItem", frame: icons[0]),
+            node(13): .init(role: "AXDockItem", name: "Téléchargements", value: "AXFolderDockItem", frame: icons[1]),
+            node(14): .init(role: "AXDockItem", name: "Lettre", value: "AXMinimizedWindowDockItem", frame: icons[2]),
+            node(15): .init(role: "AXDockItem", name: "Corbeille", value: "AXTrashDockItem", frame: icons[3])]
+        let work = Veil.Window(id: 70, pid: 930_000, names: ["Mail"], title: "Boîte", frame: CGRect(x: 200, y: 30, width: 900, height: 700))
+        let strip = Veil.Window(id: 79, pid: 930_009, names: ["WindowManager", "com.apple.WindowManager"], frame: CGRect(x: 0, y: 200, width: 150, height: 500))
+        // Those kept aside have their full size for macOS: it does not make them what is under the point.
+        let aside = [Veil.Window(id: 71, pid: 930_001, names: ["Aside"], title: "Accueil", frame: CGRect(x: 0, y: 30, width: 900, height: 700)),
+                     Veil.Window(id: 72, pid: 930_002, names: ["Coffre Verif"], frame: small[1]), Veil.Window(id: 73, pid: 930_002, names: ["Coffre Verif"], frame: small[1])]
+        let room = Room(), lock = NSLock()
+        defer { room.close(); (Shelf.testRoots, Snapper.testTree, Veil.testWindows, AppFinder.testRunning) = (nil, nil, nil, nil) }
+        var clicks: [CGPoint] = []
+        room.session.testHands(room.field.board) { event in if event.type == .leftMouseUp || event.type == .rightMouseUp { lock.withLock { clicks.append(event.location) } } }
+        room.front(["Mail"])
+        (Shelf.testRoots, Snapper.testTree, Veil.testWindows) = ((dock: node(10), manager: node(1)), tree, [work, strip] + aside)
+        let place = { (name: String) in URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
+        AppFinder.testRunning = [.init(name: "Notes", url: place("Notes")), .init(name: "Aside", url: place("Aside")), .init(name: "1Password", url: place("1Password")),
+                                 .init(name: "Barre Verif", url: place("Barre Verif"), policy: .accessory), .init(name: "Talaria Live", url: Bundle.main.bundleURL)]
+        /// What comes of a click there, in a request of its own.
+        func click(_ point: CGPoint, again: Bool = false, _ more: [String: Any] = [:]) -> (told: String, went: Bool) {
+            if !again { room.session.testRequest() }
+            lock.withLock { clicks = [] }
+            let out = room.session.testRun("click", ["_at": point, "label": "une fenêtre", "_mouse": true].merging(more) { $1 })
+            return (out["ok"] as? Bool == true ? "" : out["error"] as? String ?? "?", lock.withLock { clicks.count == 1 })
+        }
+        func middle(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+
+        let first = click(middle(small[0]))
+        check("Un clic sur la vignette d'une app au bord de l'écran ne part pas : open_app et son nom exact", first.told.contains("open_app") && first.told.contains("«Aside»") && !first.went, "\(first)")
+        check("… avec les noms de celles qui sont ouvertes, sans les protégées ni Talaria", first.told.contains("Notes, Aside.") && !first.told.contains("1Password") && !first.told.contains("Barre"), first.told)
+        check("Redemandé, il part : une app peut avoir plusieurs fenêtres", click(middle(small[0]), again: true) == ("", true), "")
+        let hidden = Settings.shared.data.blockedApps
+        Settings.shared.applyGuard(["blocked_apps": hidden + ["Coffre Verif"]])
+        let vault = click(middle(small[1]))
+        Settings.shared.applyGuard(["blocked_apps": hidden])
+        check("La vignette d'une app protégée n'est pas proposée au modèle, et rien ne part", !vault.told.contains("«Coffre") && !vault.told.isEmpty && !vault.went, "\(vault)")
+        let icon = click(middle(icons[0]))
+        check("L'icône d'une app dans le Dock : pareil", icon.told.contains("open_app") && icon.told.contains("«Notes»") && !icon.went, "\(icon)")
+
+        // Clicks that are clicks.
+        var wrong: [String] = []
+        for (what, point, more) in [("un dossier du Dock", middle(icons[1]), [:]), ("une fenêtre rangée dans le Dock", middle(icons[2]), [:]), ("la corbeille", middle(icons[3]), [:]),
+                                    ("un clic droit sur une icône", middle(icons[0]), ["button": "right"]), ("la fenêtre devant", CGPoint(x: 600, y: 400), [:]),
+                                    ("entre deux vignettes", CGPoint(x: 70, y: 405), [:])] as [(String, CGPoint, [String: Any])] {
+            let got = click(point, more)
+            if got != ("", true) { wrong.append("\(what) : \(got)") }
+        }
+        Veil.testWindows = [Veil.Window(id: 70, pid: 930_000, names: ["Mail"], title: "Boîte", frame: CGRect(x: 0, y: 30, width: 1100, height: 700)), strip] + aside
+        let over = click(middle(small[0]))
+        if over != ("", true) { wrong.append("une fenêtre par-dessus les vignettes : \(over)") }
+        Veil.testWindows = [work]
+        Snapper.testTree = [node(1): .init(role: "AXApplication"), node(10): .init(role: "AXApplication")]
+        let bare = click(middle(small[0]))
+        if bare != ("", true) { wrong.append("un Mac sans vignettes : \(bare)") }
+        check("Aucun autre clic n'est refusé", wrong.isEmpty, wrong.joined(separator: " | "))
+
+        // What the model is given with a request.
+        (Shelf.testRoots, Snapper.testTree, Veil.testWindows) = (nil, nil, nil)
+        guard let front = Inspector.frontApp(), let there = front.bundleURL else { line("  – Les apps ouvertes données au modèle : sauté (aucune app devant)"); return }
+        AppFinder.testRunning! += [.init(name: "Devant Verif", id: front.bundleIdentifier, url: there), .init(name: "Notes", url: place("Notes 2"))]
+        var said: [String] = []
+        let session = DispatchQueue.main.sync { SessionController() }
+        (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+        session.testSpoken = { text, _ in lock.withLock { said.append(text) } }
+        defer { session.testEnd() }
+        guard session.testGoLive(brain: ["/usr/bin/python3", "-c", """
+            import json, sys
+            print(json.dumps({"type": "ready", "engine": "gpt-live", "approvals": "off"}), flush=True)
+            for line in sys.stdin:
+                m = json.loads(line)
+                if m["type"] == "task": print(json.dumps({"type": "done", "id": m["id"], "text": "Ouvertes : " + "/".join(m.get("apps", ["?"]))}), flush=True)
+            """]) else { check("Cerveau factice prêt", false, ""); return }
+        session.testHear("Mets mon navigateur devant")
+        usleep(900_000)
+        session.testDelegate("a1")
+        let limit = Date().addingTimeInterval(5)
+        while lock.withLock({ said.isEmpty }), Date() < limit { usleep(20_000) }
+        check("Le modèle reçoit le nom des apps ouvertes, celle de devant d'abord", lock.withLock { said } == ["Ouvertes : Devant Verif/Notes/Aside"], "\(said)")
     }
 
     /// The same cases as the companion's plan.test.js.
@@ -8344,6 +8526,11 @@ enum SelfTest {
         AppFinder.testRunning = [AppFinder.Running(name: "Carnet Verif", url: URL(fileURLWithPath: "/Applications/Verif/Carnet Verif.app/Contents/PlugIns/Carnet Verif.appex"), policy: .prohibited),
                                  AppFinder.Running(name: "Carnet Verif", url: place("Autre")), AppFinder.Running(name: "Carnet", url: place("Carnet Verif"))]
         _ = open("open_app", notes, Mac(open: { asked.append($0); return nil }, front: { (place("Carnet Verif"), true) }))
+        // The name an app runs under is not always its file's (Visual Studio Code runs as « Code »), and it is the one the model is given.
+        AppFinder.testRunning = [AppFinder.Running(name: "Carnet Verif", url: place("Carnet Verif")), AppFinder.Running(name: "Carnet", url: place("Ailleurs"))]
+        var second: [URL] = []
+        _ = open("open_app", ["name": "Carnet"], Mac(open: { second.append($0); return nil }, front: { (place("Ailleurs"), true) }))
+        check("Une app ouverte est trouvée sous le nom qu'elle porte, avant celle qui lui ressemble", second.map(\.lastPathComponent) == ["Ailleurs.app"], "\(second)")
         AppFinder.testRunning = nil
         check("Le widget d'une app, qui tourne sous son nom, n'est pas ouvert à sa place", asked.map(\.lastPathComponent) == ["Carnet Verif.app"], "\(asked)")
         let bare = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), false) }))
@@ -8437,6 +8624,24 @@ enum SelfTest {
             hear(words)
             check("\(why) : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
         }
+        AppFinder.testRunning = [AppFinder.Running(name: "Spotify", url: place("Spotify")), AppFinder.Running(name: "Notes", url: place("Notes"))]
+        hear("Ouvre potify")
+        check("Un nom entendu de travers, tout près d'une seule app ouverte : elle passe devant, sans modèle", did() == ["open_app Spotify"] && asks().isEmpty && said() == ["Spotify est ouvert."], state())
+        AppFinder.testRunning! += [AppFinder.Running(name: "World", url: place("World"))]
+        hear("Ouvre Word")
+        check("… mais pas à la place d'une app connue, absente d'ici", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre Word"], state())
+        hear("Ouvre l'otes")
+        check("… ni s'il peut être autre chose qu'un nom", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre l'otes"], state())
+        AppFinder.testRunning = [AppFinder.Running(name: "Notes", url: place("Notes"))]
+        hear("Ouvre potify")
+        check("… ni si cette app est fermée", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre potify"], state())
+        AppFinder.testRunning = ["Rappels", "Steam"].map { AppFinder.Running(name: $0, url: place($0)) }
+        for (words, shown) in [("Ouvre Appels", "Appels"), ("Ouvre stream", "Stream (3)")] {
+            ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXRadioButton", label: shown, frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+            hear(words)
+            check("… ni si « \(shown) » est à l'écran : c'est peut-être cela", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
+        }
+        AppFinder.testRunning = nil
         ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Photos", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
         hear("Ouvre les photos")
         check("« Ouvre les photos » avec un bouton Photos à l'écran : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre les photos"], state())

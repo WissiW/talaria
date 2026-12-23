@@ -64,8 +64,9 @@ def test_a_quota_hermes_already_knows_is_used_up_never_reads_as_signed_out(monke
 def test_without_internet_the_brain_does_not_blame_the_account(monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "en")
     monkeypatch.setattr(live_rtc, "_online", lambda: False)
+    monkeypatch.setattr(brain, "GAP_S", .05)   # what happens until then: test_network_gap.py
     said = error_of(brain.hermes_complete("m", "nous", resolve=no_client(monkeypatch)))
-    assert said["error"].startswith("No Internet connection")
+    assert said["error"] == brain.spoken("gap_over") and "network" in said["error"]
 
 
 def test_once_the_account_is_connected_the_next_request_still_streams():
@@ -296,8 +297,9 @@ def test_without_internet_the_model_is_not_blamed(monkeypatch, lang):
     cut = APIConnectionError()
     assert error_of(failing(cut))["error"] == brain.spoken("busy")   # the connection works: the model alone
     monkeypatch.setattr(live_rtc, "_online", lambda: False)
-    assert error_of(failing(cut))["error"].startswith(OFFLINE[lang])
-    assert error_of(failing(TimeoutError("timed out")))["error"].startswith(OFFLINE[lang])
+    monkeypatch.setattr(brain, "GAP_S", .05)
+    assert error_of(failing(cut))["error"] == brain.spoken("gap_over")
+    assert error_of(failing(TimeoutError("timed out")))["error"] == brain.spoken("gap_over")
     assert error_of(failing(Refused(503, "overloaded")))["error"] == brain.spoken("busy")   # somebody answered
 
 

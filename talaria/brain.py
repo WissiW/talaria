@@ -829,10 +829,12 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
     "ask_keys": {"fr": "Je supprime ce qui est sélectionné ?", "en": "Shall I delete what is selected?", "es": "¿Borro lo seleccionado?",
                  "de": "Soll ich die Auswahl löschen?"},
-    # A send during an errand of the agent's, with nobody at the computer.
+    # A send, or keys that delete in a text, during an errand of the agent's, with nobody at the computer.
     "ask_send": {"fr": "J'envoie « {name} » ?", "en": "Shall I send “{name}”?", "es": "¿Envío «{name}»?", "de": "Soll ich „{name}“ senden?"},
     "ask_send_keys": {"fr": "J'appuie sur {name} pour envoyer ?", "en": "Shall I press {name} to send?", "es": "¿Pulso {name} para enviar?",
                       "de": "Soll ich zum Senden {name} drücken?"},
+    "ask_delete_keys": {"fr": "J'appuie sur {name} pour supprimer ?", "en": "Shall I press {name} to delete?", "es": "¿Pulso {name} para borrar?",
+                        "de": "Soll ich zum Löschen {name} drücken?"},
     # Return on a page that sells; and an address that carries something that was read, with nobody at the computer.
     "ask_return": {"fr": "Ça peut cliquer sur « {name} » : j'appuie sur Entrée ?", "en": "This may click “{name}”: shall I press Enter?",
                    "es": "Esto puede hacer clic en «{name}»: ¿pulso Intro?", "de": "Das kann auf „{name}“ klicken: Soll ich Enter drücken?"},

@@ -113,6 +113,35 @@ def test_a_list_that_scrolled_puts_something_else_under_the_hand(rows, still):
     assert "ended" in desk.run(DRAG)[0] and not desk.calls and len(desk.questions) == 1
 
 
+def on_each_row(kind, name=""):
+    """The two mails, one above the other, and what deletes each at the end of its line."""
+    return [(1, kind, name, (900, 60, 40, 40)), (2, "ListItem", "Devis de Paul", (10, 50, 800, 60)),
+            (3, kind, name, (900, 120, 40, 40)), (4, "ListItem", "Menu du midi", (10, 110, 800, 60))]
+
+
+POINT = ("click", {"x": 920, "y": 160, "intent": "delete", "about": "Devis de Paul"})
+
+
+@pytest.mark.parametrize("rows, title, about", [
+    (on_each_row("Image"), "Courrier", "Devis de Paul"), (on_each_row("Button", "Supprimer"), "Courrier", "Devis de Paul"), (on_each_row("Image")[1::2], "Courrier", "Devis de Paul"),
+    (on_each_row("Image"), "Courrier", ""), (on_each_row("Image"), "Factures de Vega", "factures de Vega")], ids=["no name", "the same name", "nothing", "not said", "the title only"])
+def test_a_click_at_a_point_is_not_made_on_the_row_that_came_there(rows, title, about):
+    def scrolled(desk):
+        desk.controls = [(i, role, label, (box[0], box[1] - 60, *box[2:])) for i, role, label, box in rows]
+    step = ("click", {**POINT[1], "about": about})
+    desk = Desk(rows, title=title, answer="yes", change=scrolled)
+    out = desk.run(step)[0]
+    assert len(desk.questions) == 1 and not desk.calls and out["ended"].startswith("Quelque chose a changé")
+    desk = Desk(rows, title=title, answer="yes")
+    assert desk.run(step)[0]["ok"] and [c["coordinate"] for c in desk.calls] == [[920, 80]]
+
+
+@pytest.mark.parametrize("title, about", [("Courrier", "Devis de Paul"), ("Factures de Vega", "factures de Vega")])
+def test_a_notification_does_not_undo_that_yes_either(title, about):
+    desk = Desk(on_each_row("Image"), title=title, answer="yes", change=lambda d: d.controls.extend([(8, "Text", "3 nouveaux messages", (400, 10, 200, 30)), (9, "Button", "", (610, 10, 30, 30))]))
+    assert desk.run(("click", {**POINT[1], "about": about}))[0]["ok"] and len(desk.calls) == 1
+
+
 def test_with_the_approvals_off_the_drag_goes():
     desk = Desk(DESKTOP, title="Bureau", approvals="off")
     assert desk.run(DRAG)[0]["ok"] and not desk.questions

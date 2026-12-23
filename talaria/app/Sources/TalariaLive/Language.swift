@@ -322,6 +322,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I delete what is selected?", "¿Borro lo seleccionado?", "Soll ich die Auswahl löschen?"),
     "J'appuie sur %@ pour supprimer ?":
         ("Shall I press %@ to delete?", "¿Pulso %@ para borrar?", "Soll ich zum Löschen %@ drücken?"),
+    "Je vide la corbeille ?":
+        ("Shall I empty the Trash?", "¿Vacío la papelera?", "Soll ich den Papierkorb leeren?"),
     "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?":
         ("You didn't answer, so I left it alone. Do you still want it?", "No me has dado permiso, así que no lo he hecho. ¿Todavía quieres que lo haga?", "Du hast nicht geantwortet, also habe ich nichts gemacht. Willst du es noch?"),
     "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?":

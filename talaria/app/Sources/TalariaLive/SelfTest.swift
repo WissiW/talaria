@@ -283,8 +283,14 @@ enum SelfTest {
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),
               "type_text sur Envoyer, Control-Enter")
         let empties = ["cmd+shift+delete", "Command-Shift-Backspace", "alt+cmd+shift+delete", "shift+option+cmd+backspace"]
-        check("Garde-fous : vider la corbeille au clavier est confirmé", empties.allSatisfy {
-            if case .confirm = guardian.check(tool: "press_keys", args: ["keys": $0], at: nil) { return true }; return false }, empties.joined(separator: ", "))
+        func verdicts(_ app: String) -> [String] {
+            guardian.testHere = .init(app: [app])
+            defer { guardian.testHere = nil }
+            return empties.map { Self.shown(guardian.check(tool: "press_keys", args: ["keys": $0], at: nil)) }
+        }
+        let bin = verdicts("Finder"), elsewhere = verdicts("Safari")
+        check("Garde-fous : vider la corbeille au clavier demande un oui dans le Finder", zip(empties, bin).allSatisfy { $1 == "? " + L("Je vide la corbeille ?") + " — " + Activity.keys(SafetyGuard.normalizedCombo($0)) + " [delete]" }, bin.joined(separator: ", "))
+        check("Garde-fous : ailleurs, ces touches comptent trois secondes", zip(empties, elsewhere).allSatisfy { $1 == L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(SafetyGuard.normalizedCombo($0))) }, elsewhere.joined(separator: ", "))
         check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
         set { _ in History.forget(id) }
         check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)
@@ -3203,8 +3209,13 @@ enum SelfTest {
         all("Une adresse collée là où quelqu'un reçoit se montre", [("collée", pasted, adds), ("demandée", wantedPaste, ""), ("par le menu", item, adds), ("objet", room.ask([press("cmd+v")]).shown, "")])
         room.front(["Finder"], focus: ("", ["AXOutline", "AXWindow"]))
         Inspector.testWriting = false
-        let alone = room.ask([press("delete")]), bin = room.ask([press("cmd+delete")])
+        let alone = room.ask([press("delete")]), bin = room.ask([press("cmd+delete")]), emptied = room.ask([press("cmd+shift+delete")])
+        room.yes = false
+        let silent = room.ask([press("alt+cmd+shift+delete")])
+        room.yes = true
         Inspector.testWriting = nil
+        check("Dans le Finder, la corbeille n'est vidée qu'après un oui", emptied.shown == "? " + L("Je vide la corbeille ?") + " — ⌘⇧⌫ [delete]" && emptied.out["ok"] as? Bool == true
+              && silent.shown == "? " + L("Je vide la corbeille ?") + " — ⌥⌘⇧⌫ [delete]" && silent.out["ended"] != nil, "\(emptied), \(silent)")
         check("Dans le Finder, Suppr seule ne fait rien : le cerveau l'apprend, sans question", alone.shown.isEmpty && (alone.out["error"] as? String ?? "").contains("cmd+delete") && bin.shown.hasPrefix("? "), "\(alone), \(bin.shown)")
 
         // 19. The person's own hand on a line that waits, and a button that its app will not press.

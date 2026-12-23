@@ -658,15 +658,15 @@ def _beside(screen: Screen, control: Control) -> Counter:
     return Counter(c.label for c in screen.controls.values() if c.label and c.box and abs(_centre(c)[1] - _centre(control)[1]) <= reach)
 
 
-def _same_window(before: Screen, now: Screen, about: str) -> bool:
+def _same_window(before: Screen, now: Screen, about: str, placed: bool = False) -> bool:
     """The title, the rows, the fields, the boxes, the amounts and what names the thing: the rest comes and goes (a notice,
-    « is typing »). With nothing on the screen to tell the thing by, all of it has to be the same."""
+    « is typing »). With nothing on the screen to tell the thing by, all of it has to be the same. `placed`: at the same place too."""
     wanted = things(about)
-    loose = lambda screen: [c for c in screen.controls.values() if c.label and _role(c) not in ("bouton", "lien", "menu")]  # noqa: E731
+    loose = lambda screen: [c for c in screen.controls.values() if _role(c) not in ("bouton", "lien", "menu")]  # noqa: E731
     known = bool(wanted) and wanted <= things(" ".join([before.title, *(c.label for c in loose(before))]))
 
     def told(screen: Screen) -> Counter:
-        return Counter(_still(c.label) for c in (loose(screen) if known else screen.controls.values()) if c.label and (
+        return Counter((_still(c.label), placed and c.box) for c in (loose(screen) if known else screen.controls.values()) if (c.label or placed) and (
             not known or _role(c) in ("ligne", "champ", "case", "onglet") or amounts(c.label) or wanted & things(c.label)))
     return _still(before.title) == _still(now.title) and told(before) == told(now)
 
@@ -1191,7 +1191,9 @@ class Driver:
         self._asked = "count"
         if self._alone():
             before, under, typed = self.screen, self._under(cu), cu.get("action") == "set_value" or keys == "return" != what
-            self._ask(_say("ask_send" if typed else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled)
+            deletes = canon_keys(keys).endswith(("delete", "backspace"))
+            self._ask(_say("ask_send" if typed else "ask_delete_keys" if deletes else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled,
+                      "delete" if deletes else "")
             self._find_again(before, under, cu, cancelled)
         else:
             self._count(what, COUNTDOWN, cancelled)
@@ -1301,8 +1303,8 @@ class Driver:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
-        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
-        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about)
+        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. At a point, on what has not moved.
+        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about, cu.get("coordinate") is not None)
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""

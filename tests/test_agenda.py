@@ -312,3 +312,8 @@ def test_two_reads_in_one_sentence():
     friday, saturday = ("2026-12-25", "2026-12-25", on(25, "Dentiste", "14:00")), ("2026-12-26", "2026-12-26", on(26, "Appel", "09:00"))
     assert told("Vendredi : {read}. Samedi : {read}.", friday, saturday) == "Vendredi : 14 h « Dentiste ». Samedi : 9 h « Appel »."
     assert told("Voilà : {read}.", friday, saturday) == "Voilà : vendredi 14 h « Dentiste » ; samedi 9 h « Appel »."   # none is lost, each under its day
+
+
+def test_the_mac_s_voice_hands_the_calendar_over():
+    from talaria import live_rtc
+    assert "every request about the screen, an app, a website, a file, their calendar or the Mac." in live_rtc.build_session()["instructions"]

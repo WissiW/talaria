@@ -152,10 +152,13 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The last button of an order ("Place your order", "Order now"...) waits for your yes, as a payment, even when the page
   also offers to remove an item. On a page with a button that pays, Talaria no longer presses Return in a field; on the
   Mac, a space or Return on a button counts as a click on it.
-- "Don't save" waits three seconds. "Anyone with the link" waits for your yes, as a publication.
+- "Don't save" waits three seconds. "Anyone with the link" waits for your yes, as a publication, whether it is clicked or
+  taken with the keyboard.
+- A message to ChatGPT or another assistant waits for your yes, like any other.
+- A space or a line break typed right after Tab could press "Send". That text is not typed any more.
 - A task handed by your Hermes agent asks for Hermes's own approval, and "always" covers that task only. When it needed your
   yes and did not get it, it comes back as not done. If nobody has touched the computer for two minutes, what is usually
-  shown for three seconds waits for a yes too.
+  shown for three seconds waits for a yes too (not with approvals off).
 - A task handed by Hermes is refused where nobody can say yes, whatever Hermes's approvals are set to: a scheduled job,
   `hermes chat -q`, a webhook or an API call, a helper of another agent.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
@@ -279,8 +282,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **It says what is wrong**
 
-- The GPT-Live voice now goes only through functions Hermes gives its plugins. On your Nous account, Hermes opens the call
-  itself, with the voice chosen in Hermes. If Hermes would use another account, Talaria opens nothing and says which setting
+- Talaria no longer reads your Nous sign-in. On your Nous account, Hermes opens the call itself, with the voice chosen in
+  Hermes (through a Hermes function that is not part of its plugin API yet). If Hermes would use another account, Talaria opens nothing and says which setting
   to change. The call is closed when the voice drops, when the session ends or when the app quits, which can take up to
   25 seconds; without a network, it is closed once the network is back. Update the app too (`hermes talaria app`): on Nous,
   the voice does not start with an older one.

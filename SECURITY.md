@@ -12,6 +12,7 @@ an answer within a few days, and credit in the fix if you wish.
 
 ## In scope
 
-- A way to make Talaria act without the confirmation your approval setting requires.
+- A way to make Talaria act without the yes it promises (whatever Hermes's approvals are set to), or without the approval
+  your setting requires.
 - A way around its fixed refusals: password managers, banking, payment and tax sites, card numbers and IBANs.
 - Text on screen (a web page, an email, a document) that makes Talaria do something you did not ask for.

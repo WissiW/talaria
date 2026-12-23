@@ -9,7 +9,8 @@ TALARIA_BATCH = {
         "computer_use argument object without app/pid/window_id "
         "(actions: click, double_click, right_click, middle_click, drag, scroll, type, key, set_value, wait). "
         "Element indices refer to the latest capture; a step that changes the screen should be the last one that "
-        "uses indices. A send, payment or deletion waits for the user's confirmation. Stops at the first step that "
+        "uses indices. A send, publication, payment or deletion goes to Hermes's own approval; when the user turned approvals "
+        "off, nothing is asked, so get their explicit yes in the conversation first. Stops at the first step that "
         "fails or is blocked, and when the user presses Stop; read `talaria_batch.stopped` and follow `detail`. "
         "Same approvals as computer_use."
     ),
@@ -56,9 +57,9 @@ def batch_schema(max_steps: int) -> dict:
 TALARIA_DO = {
     "name": "talaria_do",
     "description": (
-        "Do an errand on the user's Mac screen, fast: Talaria Live reads the front window, opens apps, clicks and types "
+        "Do an errand on the user's screen, fast: Talaria Live reads the front window, opens apps, clicks and types "
         "in a few seconds, shows it in its capsule, and returns its answer and the steps. Prefer it to computer_use for "
-        "anything on this Mac (open an app, fill a field, move an event, write a note). Give the whole errand in one "
+        "anything on this computer (open an app, fill a field, move an event, write a note). Give the whole errand in one "
         "call, in plain words, with every detail it needs (names, dates, text to type); it cannot ask you questions. "
         "Sending, publishing, paying, deleting or giving an access waits there for the user's own yes: you cannot give it "
         "for them, and no answer means it is not done (also when Hermes's approvals are off). Banking, tax and "

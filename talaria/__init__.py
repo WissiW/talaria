@@ -309,15 +309,15 @@ def register(ctx: Any) -> None:
     ctx.register_tool(name="talaria_batch", toolset="talaria", schema=batch_schema(plugin.batch_max_steps()), handler=plugin.batch_handler,
                       description="Several desktop actions in one call, verified once", emoji="🪽")
     ctx.register_tool(name="talaria_do", toolset="talaria", schema=TALARIA_DO, handler=plugin.errand_handler,
-                      description="An on-screen errand on this Mac, done fast by Talaria Live", emoji="🪽")
+                      description="An on-screen errand on this computer, done fast by Talaria Live", emoji="🪽")
     ctx.register_hook("pre_tool_call", plugin.pre_tool_call)
     ctx.register_hook("post_tool_call", plugin.post_tool_call)
     ctx.register_hook("transform_tool_result", plugin.transform_tool_result)
     ctx.register_hook("pre_llm_call", plugin.pre_llm_call)
     ctx.register_hook("on_session_finalize", plugin.on_session_finalize)
-    ctx.register_command("talaria", plugin.slash, description="Mode live Talaria : on, off, guide",
+    ctx.register_command("talaria", plugin.slash, description="Talaria live mode: on, off, guide",
                          args_hint="[on|off|guide on|guide off|setup]", busy_policy="dispatch")
-    ctx.register_cli_command("talaria", "Talaria : pilotage live du Mac", commands.setup_cli,
+    ctx.register_cli_command("talaria", "Talaria: live control of this computer", commands.setup_cli,
                              lambda args: commands.run_cli(args, setting=plugin.setting, save=getattr(ctx, "set_config", None),
                                                           dispatch=getattr(ctx, "dispatch_tool", None)),
                              description="hermes talaria setup [--apply] | app [--open] | token")

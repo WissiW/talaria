@@ -83,7 +83,7 @@ config_schema:
     type: str
     default: gemini-live-1
     label: "Talaria Live model (Gemini Live)"
-    description: "The Gemini Live model the Talaria Live app talks to. Uses the Gemini key Hermes already has."
+    description: "The Gemini Live model the Talaria Live app talks to. Uses Talaria's own Gemini key if you gave it one, otherwise the one Hermes has."
   live_voice:
     type: str
     default: Kore
@@ -143,6 +143,6 @@ config_schema:
     default: []
   confirm_words:
     type: list
-    label: "Words that need your OK"
-    description: "A click on a button whose label contains one of these always asks you first. Added to the built-in list."
+    label: "Words that make a click wait"
+    description: "A click on a button whose label contains one of these is shown first, for you to stop it (not when Hermes's approvals are off). In a Hermes conversation it goes to Hermes's approvals. Added to the built-in list."
     default: []

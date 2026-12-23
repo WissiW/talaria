@@ -99,8 +99,8 @@ Talaria Live from the list with −, then add it back with +.
 
 | You type or say | What happens |
 |---|---|
-| “Book the 4 pm slot and tell Sarah” | Your agent hands the errand to Talaria (`talaria_do`) and keeps the answer in the conversation |
-| `/talaria on` | Live mode: the agent acts at once. It uses what you have connected first, then hands Talaria the whole errand |
+| “Book the 4 pm slot and tell Sarah” | Your agent hands the errand to Talaria (`talaria_do`), once you approve it in Hermes, and keeps the answer in the conversation |
+| `/talaria on` | Live mode: the agent goes straight to it. It uses what you have connected first, then hands Talaria the whole errand, once you approve it in Hermes |
 | `/talaria guide on` | Guided mode: one action at a time, with a pause, so you can follow along |
 | `hermes talaria setup` | Shows what Talaria needs turned on in Hermes |
 
@@ -143,13 +143,16 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   seconds, for you to stop them. Turn approvals off in Hermes and only those three seconds and the questions about
   commands go away. What your Hermes agent does itself in live mode, without Talaria Live, goes through Hermes's own
   approvals.
-- **Nobody there, nothing done.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or
-  another agent's helper is refused, whatever Hermes's approvals are set to.
+- **Nobody there, no errand.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or
+  another agent's helper is refused, whatever Hermes's approvals are set to. Other screen actions there follow Hermes's
+  own settings for runs nobody watches.
 - **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard: the capsule
   shows you that question once a session, and your answer is the one Hermes gets. On the Mac, Talaria uses its own hands.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
   site, or type a card number or an IBAN.
-- **Every click is checked.** The control under a click is identified first; an unknown target is asked about.
+- **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
+  your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
+  approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.
 - **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
 - **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the
@@ -170,9 +173,9 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
-| **Keys** | The Gemini key comes from Talaria's own file or from Hermes, and does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, your apps) does not receive the keys in Hermes's environment. | Hermes and Talaria's folder |
+| **Keys** | The Gemini key comes from Talaria's own file or from Hermes, and does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, the apps it opens) does not receive the keys in Hermes's environment. One exception: on Windows, a page is opened by the system, and a browser that was not running yet may receive them. | Hermes and Talaria's folder |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
-| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug. What is typed, searched or answered is there by its length only, an address by its site, and keys are taken out. It never leaves your computer unless you send it. On a Mac, a text Talaria pastes for you passes through the clipboard for about two seconds, marked as temporary and for this Mac only; then what you had copied is back. | `~/Library/Application Support/Talaria` (macOS) |
+| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug. What is typed, searched or answered is there by its length only, an address by its site, and keys are taken out. On a Mac, what you say aloud is written in full, a message you dictate included. It never leaves your computer unless you send it. On a Mac, a text Talaria pastes for you passes through the clipboard for about two seconds, marked as temporary and for this Mac only; then what you had copied is back. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes to your agent's memory what you ask it to remember. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
 | **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, refuses an on-screen errand where nobody can say yes, refuses to the agent Talaria hands work to a screen action on a protected app and a browser call that names a protected site (in every conversation only if you set `guard_scope: everywhere`), and keeps the screen tools from an agent called with the shortcut held down; `transform_tool_result` keeps from the agent Talaria hands work to a `computer_use` screenshot that shows a protected site or app; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises an agent called with the shortcut held down by the last line of its order; `on_session_finalize` forgets that conversation's live-mode state. | Hermes |

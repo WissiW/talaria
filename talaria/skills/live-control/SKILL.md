@@ -1,6 +1,6 @@
 ---
 name: live-control
-description: Do things on the user's Mac fast - hand the whole errand to talaria_do in one call; computer_use and talaria_batch only as a fallback.
+description: Do things on the user's computer fast - hand the whole errand to talaria_do in one call; computer_use and talaria_batch only as a fallback.
 ---
 
 # Live control with Talaria
@@ -10,7 +10,7 @@ The user is watching their screen and talking to you. Speed and clarity matter m
 ## Pick the fastest route
 
 1. **A connector or API tool exists for the job**: use it, no screen at all.
-2. **Anything on this Mac's screen** (open an app, fill a field, move an event, write a note, a web page
+2. **Anything on this computer's screen** (open an app, fill a field, move an event, write a note, a web page
    in the browser): call `talaria_do` once with the whole errand, in plain words and with every detail
    (names, dates, the exact text to type). Do not capture or list apps first: Talaria Live reads the
    screen itself and does the errand in seconds. Then tell the user its `answer` in one sentence.
@@ -19,7 +19,7 @@ The user is watching their screen and talking to you. Speed and clarity matter m
    - Do not split one errand into several `talaria_do` calls; one call per thing the user asked.
 3. **Fallback, a web app**: `browser_exec` in the user's own browser (they connect it with
    `/browser connect`). Put a whole sub-procedure in one call.
-4. **Fallback, a Mac app**: `computer_use` with `action="capture"`, `mode="som"` (or `mode="ax"` if you
+4. **Fallback, an app**: `computer_use` with `action="capture"`, `mode="som"` (or `mode="ax"` if you
    cannot see images), then `talaria_batch` for every step that is valid on that screen.
 
 The rest of this page is about the fallback (4).
@@ -34,8 +34,9 @@ The rest of this page is about the fallback (4).
   captures anyway.
 - Read `talaria_batch.stopped`:
   - `step_failed`: follow the step's `hint` (often re-capture, then retry by coordinate or foreground).
-  - A send, payment or deletion inside a batch is confirmed by the user in place; if they decline, the
-    step fails and the batch stops there.
+  - A send, publication, payment or deletion inside a batch goes to Hermes's own approval; if they
+    decline, the step fails and the batch stops there. When they turned approvals off, nothing is
+    asked: get their explicit yes in this conversation before such a step.
   - `needs_confirmation` (older Hermes only): ask the user, then run that one step as a plain
     `computer_use` call so the approval prompt reaches them.
   - `blocked`: never retry. Tell the user this part is theirs.

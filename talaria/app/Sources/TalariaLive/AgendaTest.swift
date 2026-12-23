@@ -141,6 +141,7 @@ extension SelfTest {
             usleep(useconds_t(wait * 1_000_000))
             session.testDelegate(to)
             _ = until(3) { !said(to).isEmpty }
+            usleep(200_000)   // no voice speaks at the very moment it gets the answer
             return said(to).joined(separator: " | ")
         }
         /// The voice says it with words of its own, and they are written as they are heard.
@@ -195,6 +196,17 @@ extension SelfTest {
         main { Activity.shared.begin() }
         let prepared = ask("Prépare mon message à Léa"), ticks = main { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") }
         check("L'étape du plan qui lit l'agenda est cochée comme les autres", shows(prepared) && ticks == "done done done", "« \(prepared) », \(ticks)")
+        main { Activity.shared.begin() }
+        let gate = session.testWaiting("late")
+        session.testBrainSays(["type": "plan", "id": "late", "items": ["Regarder ton agenda", "Ouvrir Mail", "Écrire à Léa"]])
+        session.testBrainSays(["type": "stage", "id": "late", "part": 1])
+        gate.open()
+        session.testBrainSays(["type": "result", "id": "late", "part": 1, "ok": true])
+        session.testBrainSays(["type": "stage", "id": "late", "part": 2])
+        usleep(700_000)
+        let ordered = main { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") }
+        check("Même quand la voix confirme la demande pendant la lecture", ordered == "done doing todo", ordered)
+        _ = session.testWaiting(nil)
         let ran = session.testActions.count, count = diary.asked
         diary.now(nil, [meeting("Dentiste", 1, 14), meeting("Appel avec Léa", 1, 16)])
         main { session.testCloseField(); Activity.shared.begin() }

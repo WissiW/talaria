@@ -1487,6 +1487,13 @@ final class SessionController {
     func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
+    /// A request that waits for the voice to confirm it, with the hands busy for a moment; nil: it is over.
+    func testWaiting(_ id: String?) -> Gate {
+        let gate = Gate()
+        talk.lock(); activeTask = id; gates = id.map { [$0: gate] } ?? [:]; talk.unlock()
+        if id != nil { actions.async { usleep(300_000) } }
+        return gate
+    }
     /// The voice says this; it was heard until now.
     func testVoice(_ words: String) { talk.lock(); voiceUntil = Date(); talk.unlock(); voiceSaid(words) }
     var testAsking: (number: Int, text: String)? { talk.lock(); defer { talk.unlock() }; return question.flatMap { $0.answer == nil ? ($0.number, $0.text) : nil } }
@@ -2167,11 +2174,20 @@ final class SessionController {
     }
 
     /// The plan of this request changes, once it is confirmed as one. Looked at again on the main thread: a stop may have come first.
+    /// One that waits is never passed by the next, which may come once the request is confirmed.
     private func follows(_ id: String, _ change: @escaping (Activity) -> Void) {
         let show = { Activity.main { if self.isActive(id) { change($0) } } }
-        talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
-        if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
+        talk.lock()
+        let waiting = gates[id]?.isWaiting == true || following[id] != nil
+        if waiting { following[id, default: 0] += 1 }
+        talk.unlock()
+        guard waiting else { return show() }
+        actions.async {
+            if self.confirmed(id) { show() }
+            self.talk.lock(); self.following[id] = self.following[id].flatMap { $0 > 1 ? $0 - 1 : nil }; self.talk.unlock()
+        }
     }
+    private var following: [String: Int] = [:]   // under `talk`: the changes of its plan that wait on the actions queue
 
     /// Hermes's approval mode, as it was last given.
     private var approvals: String { talk.lock(); defer { talk.unlock() }; return brainInfo?["approvals"] as? String ?? "manual" }

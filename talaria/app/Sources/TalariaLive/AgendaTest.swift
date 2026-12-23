@@ -190,7 +190,8 @@ extension SelfTest {
         let list = kept(), page = main { (Activity.shared.snapshot()["items"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String } }
         check("La conversation gardée dit qu'il a répondu, sans les titres ; la page de Hermes aussi, qui peut être à l'écran", list == ["you : J'ai quoi demain ?", "talaria : " + hidden] && page == ["J'ai quoi demain ?", hidden], "\(list), \(page)")
         let lines = lock.withLock { traces.value }
-        check("La trace non plus n'a aucun titre", leaks(lines).isEmpty && lines.contains { $0.hasPrefix("FIN ") && $0.contains(Trace.size(hidden)) } && lines.contains { $0.hasPrefix("AGENDA ") }, "\(leaks(lines)), \(lines.suffix(6))")
+        let ends = lines.filter { $0.hasPrefix("FIN ") }, bare = ends.allSatisfy { $0.range(of: "^FIN \\S+ : <\\d+ car\\.>$", options: .regularExpression) != nil }
+        check("La trace non plus n'a aucun titre", leaks(lines).isEmpty && !ends.isEmpty && bare && lines.contains { $0.hasPrefix("AGENDA ") }, "\(leaks(lines)), \(lines.suffix(6))")
 
         // A stage of the plan reads the calendar; and macOS's own question, answered by hand in the middle of a request.
         main { Activity.shared.begin() }

@@ -418,6 +418,12 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("The key stayed down. I kept nothing.", "La tecla se ha quedado pulsada. No he guardado nada.", "Die Taste blieb gedrückt. Ich habe nichts behalten."),
     "Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande.":
         ("I can't listen to you this way yet. Type your request instead.", "Todavía no puedo escucharte así. Escríbeme lo que necesitas.", "So kann ich dir noch nicht zuhören. Schreib mir deine Anfrage."),
+    "La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande.":
+        ("Dictation is off on your Mac. Turn it on in System Settings → Keyboard, or type your request.", "El Dictado está desactivado en tu Mac. Actívalo en Ajustes del Sistema → Teclado, o escribe lo que necesitas.",
+         "Die Diktierfunktion ist auf deinem Mac aus. Schalte sie in Systemeinstellungen → Tastatur ein, oder schreib deine Anfrage."),
+    "Autorise-moi dans Réglages Système → Confidentialité et sécurité → Reconnaissance vocale, ou écris ta demande.":
+        ("Allow me in System Settings → Privacy & Security → Speech Recognition, or type your request.", "Autorízame en Ajustes del Sistema → Privacidad y seguridad → Reconocimiento de voz, o escribe lo que necesitas.",
+         "Erlaube es mir in Systemeinstellungen → Datenschutz & Sicherheit → Spracherkennung, oder schreib deine Anfrage."),
     "Je regarde ta fenêtre…":
         ("I'm looking at your window…", "Miro tu ventana…", "Ich sehe mir dein Fenster an…"),
     "Je m'en occupe : « %@ »":

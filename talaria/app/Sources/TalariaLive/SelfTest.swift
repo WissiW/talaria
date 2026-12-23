@@ -1171,6 +1171,11 @@ enum SelfTest {
         let early = look { fields }
         letGo()
         check("Elle ne sait pas écouter dans cette langue : un champ pour écrire, une fois la touche relâchée", early == 0 && look { fields == 1 && behind.activity.line?.field == true } && text() == L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), text())
+        fresh()
+        let off = MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 201))
+        press(); hold(0.6); letGo(); look { ear.onEnd?(off) }; wait(0.1)
+        check("La Dictée est éteinte : elle dit où l'allumer, avec le champ", look { fields == 1 && behind.activity.line?.field == true } && text() == L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande.")
+              && MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 300)) == .cannot && MacEar.cause(NSError(domain: "autre", code: 201)) == .cannot, text())
         look { behind.pill.testSubmit("Cherche un train pour Lyon") }; wait(0.1)
         check("Écrite, la demande part de même", look { taken == ["Cherche un train pour Lyon"] && behind.activity.line?.field == false }, "\(look { taken })")
         fresh()
@@ -1212,7 +1217,8 @@ enum SelfTest {
                 .init(mode: .idle, text: L("Relâche quand tu as fini.")), .init(mode: .behind, text: L("J'écris ce que tu as dit…"), button: .stop),
                 .init(mode: .muted, text: L("C'est arrêté."), button: .close), .init(mode: .muted, text: L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), button: .close),
                 .init(mode: .muted, text: L("La touche est restée enfoncée. Je n'ai rien gardé."), button: .close), .init(mode: .error, text: L("Micro indisponible : %@", L("aucun micro trouvé")), button: .close),
-                .init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true)]
+                .init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true),
+                .init(mode: .muted, text: L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande."), button: .close, field: true), .init(mode: .muted, text: L("Autorise-moi dans Réglages Système → Confidentialité et sécurité → Reconnaissance vocale, ou écris ta demande."), button: .close, field: true)]
             for shown in lines {
                 look { behind.pill.hangsOn = airScreen(-9_000); behind.say(shown) }; wait(0.7)
                 let frame = look { behind.pill.testPanel()?.frame ?? .zero }, needs = Words.height(Words.tied(shown.text))
@@ -1956,6 +1962,7 @@ enum SelfTest {
         line("11 touche restée enfoncée", .init(mode: .muted, text: L("La touche est restée enfoncée. Je n'ai rien gardé."), button: .close))
         line("12 pas de micro", .init(mode: .error, text: L("Micro indisponible : %@", L("aucun micro trouvé")), button: .close))
         line("13 à écrire", .init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true), typing: true, height: 180)
+        line("14 la dictée est éteinte", .init(mode: .muted, text: L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande."), button: .close, field: true), typing: true, height: 200)
         // What is done behind, and what comes back.
         let screen = Activity.Line.Button.answers(L("Vas-y"), L("Plus tard"))
         line("30 elle regarde ta fenêtre", .init(mode: .behind, text: L("Je regarde ta fenêtre…"), button: .stop))

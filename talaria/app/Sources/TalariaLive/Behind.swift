@@ -210,6 +210,10 @@ final class Behind {
             guard current else { return }
             say(.init(mode: .muted, text: L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), button: .close, field: true))
             if !key.holding { openField() }
+        case .needs(let what):
+            guard current else { return }
+            say(.init(mode: .muted, text: what, button: .close, field: true))
+            if !key.holding { openField() }
         case .noMicrophone(let why):
             guard current else { return }
             say(.init(mode: .error, text: why, button: .close, field: true))

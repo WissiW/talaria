@@ -18,8 +18,10 @@ enum Heard: Equatable {
     case words(String)
     /// macOS is asking the person whether Talaria may recognise their voice; the answer comes after.
     case asks
-    /// Not in this language on this Mac, or not allowed: the request can still be typed.
+    /// Not in this language on this Mac: the request can still be typed.
     case cannot
+    /// Something the person can turn on, and where; the request can be typed meanwhile.
+    case needs(String)
     case noMicrophone(String)
 }
 
@@ -80,7 +82,7 @@ final class MacEar: Ear {
         case .microphone: AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.ask() } }
         case .speech: SFSpeechRecognizer.requestAuthorization { _ in DispatchQueue.main.async { self.ask() } }
         case .refusedMicrophone: end(.noMicrophone(L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")))
-        case .refusedSpeech: end(.cannot)
+        case .refusedSpeech: end(.needs(L("Autorise-moi dans Réglages Système → Confidentialité et sécurité → Reconnaissance vocale, ou écris ta demande.")))
         case nil: end(.words(""))
         }
     }
@@ -173,12 +175,18 @@ final class MacEar: Ear {
         let silence = (error as NSError?).map { [203, 1110].contains($0.code) } ?? false  // it heard no word
         if let error, !silence, said.text.isEmpty {
             Trace.log("DERRIÈRE reconnaissance : \((error as NSError).domain) \((error as NSError).code)")
-            return end(.cannot)
+            return end(Self.cause(error as NSError))
         }
         guard error != nil || result?.isFinal == true else { return }
         guard isWanted else { return end(.words(said.text)) }
         said.pause()  // it stopped at a silence, and the key is still down
         recognize()
+    }
+
+    /// macOS recognises nothing, for any app, while Dictation is off (201, « Siri and Dictation are disabled »): with the access allowed,
+    /// nothing else says it.
+    static func cause(_ error: NSError) -> Heard {
+        error.domain == "kLSRErrorDomain" && error.code == 201 ? .needs(L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande.")) : .cannot
     }
 
     /// In the language Talaria speaks, and only if this Mac can do it alone.

@@ -91,6 +91,7 @@ const LOCALES = {
     capsuleLabel: "Talaria's capsule on the screen, with your request",
     capsuleSay: "Sum up this page for me",
     capsuleText: "The capsule opens when you call it. The microphone is only open during that time, and what it says is also written.",
+    capsuleTextHeld: "The capsule opens when you call it. The microphone is only open during that time, or while you hold the key, and what it says is also written.",
     sayTitle: "You can also say",
     sayShare: "“How do I share this file?”",
     sayClick: "“Click the second link.”",
@@ -141,6 +142,7 @@ const LOCALES = {
     seesText: "A picture of the screen, the names of the buttons, your request and what your Hermes agent has noted about you go to the model chosen below. Your voice goes to the voice service. When you ask about your calendar, your appointments go to the voice service, which says them.",
     seesTextPc: "A picture of the screen, the names of the buttons, your request and what your Hermes agent has noted about you go to the model chosen below. Your voice goes to the voice service.",
     seesTextGemini: "Your voice, what you write to it, pictures of the screen and the names of the buttons go to Gemini while the session is open. For a request from a Hermes conversation, the model chosen below sees the screen.",
+    seesHeld: "When you hold the key, your voice stays on your Mac, which writes down your words. They go to the model chosen below, with a picture of your window only if your request is about it.",
     voice: "Voice",
     voiceText: "The one that listens and answers. You hear a change at your next call.",
     voiceHeard: "The voice you hear",
@@ -149,6 +151,7 @@ const LOCALES = {
     model: "Model",
     modelText: "Talaria's brain: it looks at the screen and decides each move.",
     modelGemini: "With Gemini Live, the voice does the work. This model is only used for requests from a Hermes conversation.",
+    modelGeminiHeld: "With Gemini Live, the voice does the work. This model is used for requests from a Hermes conversation, and for those you make while holding the key.",
     modelPick: "Choose a model",
     effort: "Effort",
     effortText: "The higher it is, the longer Talaria thinks before acting. It often takes longer.",
@@ -210,6 +213,7 @@ const LOCALES = {
     loginRefused: "Your Mac said no. Press to open its settings and allow Talaria Live.",
     loginRefusedPc: "You turned it off in Windows settings. Press to turn it back on.",
     quit: "Quit Talaria",
+    quitBehind: "Talaria is still doing something for you: quitting stops it.",
     source: "Source code",
     failed: "Talaria did not answer. Try again.",
     busy: "Another choice is being saved. Try again in a moment.",
@@ -313,6 +317,7 @@ const LOCALES = {
     capsuleLabel: "La capsule de Talaria à l'écran, avec ta demande",
     capsuleSay: "Résume-moi cette page",
     capsuleText: "La capsule s'ouvre quand tu l'appelles. Le micro n'est ouvert que pendant ce temps, et ce qu'elle dit s'écrit aussi.",
+    capsuleTextHeld: "La capsule s'ouvre quand tu l'appelles. Le micro n'est ouvert que pendant ce temps, ou pendant que tu tiens la touche, et ce qu'elle dit s'écrit aussi.",
     sayTitle: "Tu peux aussi lui dire",
     sayShare: "« Comment je partage ce fichier ? »",
     sayClick: "« Clique sur le deuxième lien. »",
@@ -363,6 +368,7 @@ const LOCALES = {
     seesText: "Une image de l'écran, le nom des boutons, ta demande et ce que ton agent Hermes a noté sur toi vont au modèle choisi plus bas. Ta voix va au service de voix. Quand tu demandes ton agenda, tes rendez-vous vont au service de voix, qui te les dit.",
     seesTextPc: "Une image de l'écran, le nom des boutons, ta demande et ce que ton agent Hermes a noté sur toi vont au modèle choisi plus bas. Ta voix va au service de voix.",
     seesTextGemini: "Ta voix, ce que tu lui écris, des images de l'écran et le nom des boutons vont à Gemini, tant que la séance est ouverte. Pour une demande venue d'une discussion Hermes, c'est le modèle choisi plus bas qui voit l'écran.",
+    seesHeld: "Quand tu tiens la touche, ta voix reste sur ton Mac : c'est lui qui écrit tes mots. Ils vont au modèle choisi plus bas, avec l'image de ta fenêtre seulement si ta demande en parle.",
     voice: "Voix",
     voiceText: "Celle qui t'écoute et te répond. Un changement s'entend au prochain appel.",
     voiceHeard: "La voix que tu entends",
@@ -371,6 +377,7 @@ const LOCALES = {
     model: "Modèle",
     modelText: "Le cerveau de Talaria : il regarde l'écran et décide de chaque geste.",
     modelGemini: "Avec Gemini Live, c'est la voix qui agit. Ce modèle ne sert qu'aux demandes venues d'une discussion Hermes.",
+    modelGeminiHeld: "Avec Gemini Live, c'est la voix qui agit. Ce modèle sert aux demandes venues d'une discussion Hermes, et à celles que tu fais en tenant la touche.",
     modelPick: "Choisir un modèle",
     effort: "Effort",
     effortText: "Plus il est élevé, plus elle réfléchit avant d'agir. C'est souvent plus long.",
@@ -432,6 +439,7 @@ const LOCALES = {
     loginRefused: "Ton Mac l'a refusé. Appuie pour ouvrir ses réglages et autoriser Talaria Live.",
     loginRefusedPc: "Tu l'as coupé dans les réglages de Windows. Appuie pour le remettre.",
     quit: "Quitter Talaria",
+    quitBehind: "Talaria fait encore quelque chose pour toi : la quitter l'arrête.",
     source: "Code source",
     failed: "Talaria n'a pas répondu. Réessaie.",
     busy: "Un autre choix s'enregistre. Réessaie dans un instant.",
@@ -535,6 +543,7 @@ const LOCALES = {
     capsuleLabel: "La cápsula de Talaria en la pantalla, con tu petición",
     capsuleSay: "Resúmeme esta página",
     capsuleText: "La cápsula se abre cuando la llamas. El micrófono solo está abierto durante ese tiempo, y lo que dice también se escribe.",
+    capsuleTextHeld: "La cápsula se abre cuando la llamas. El micrófono solo está abierto durante ese tiempo, o mientras mantienes la tecla, y lo que dice también se escribe.",
     sayTitle: "También puedes decirle",
     sayShare: "«¿Cómo comparto este archivo?»",
     sayClick: "«Haz clic en el segundo enlace.»",
@@ -585,6 +594,7 @@ const LOCALES = {
     seesText: "Una imagen de la pantalla, el nombre de los botones, tu petición y lo que tu agente Hermes ha anotado sobre ti van al modelo elegido más abajo. Tu voz va al servicio de voz. Cuando preguntas por tu agenda, tus citas van al servicio de voz, que te las dice.",
     seesTextPc: "Una imagen de la pantalla, el nombre de los botones, tu petición y lo que tu agente Hermes ha anotado sobre ti van al modelo elegido más abajo. Tu voz va al servicio de voz.",
     seesTextGemini: "Tu voz, lo que le escribes, imágenes de la pantalla y el nombre de los botones van a Gemini mientras la sesión está abierta. Si la petición viene de una conversación de Hermes, es el modelo elegido más abajo el que ve la pantalla.",
+    seesHeld: "Cuando mantienes la tecla, tu voz se queda en tu Mac, que escribe tus palabras. Van al modelo elegido más abajo, con la imagen de tu ventana solo si tu petición habla de ella.",
     voice: "Voz",
     voiceText: "La que te escucha y te responde. El cambio se oye en la próxima llamada.",
     voiceHeard: "La voz que oyes",
@@ -593,6 +603,7 @@ const LOCALES = {
     model: "Modelo",
     modelText: "El cerebro de Talaria: mira la pantalla y decide cada gesto.",
     modelGemini: "Con Gemini Live, actúa la voz. Este modelo solo sirve para lo que pides desde una conversación de Hermes.",
+    modelGeminiHeld: "Con Gemini Live, actúa la voz. Este modelo sirve para lo que pides desde una conversación de Hermes, y para lo que pides manteniendo la tecla.",
     modelPick: "Elegir un modelo",
     effort: "Esfuerzo",
     effortText: "Cuanto más alto, más piensa antes de actuar. Suele tardar más.",
@@ -654,6 +665,7 @@ const LOCALES = {
     loginRefused: "Tu Mac no lo ha permitido. Pulsa para abrir sus ajustes y permitir Talaria Live.",
     loginRefusedPc: "Lo desactivaste en los ajustes de Windows. Pulsa para volver a activarlo.",
     quit: "Salir de Talaria",
+    quitBehind: "Talaria todavía está haciendo algo para ti: si sales, se detiene.",
     source: "Código fuente",
     failed: "Talaria no ha respondido. Inténtalo de nuevo.",
     busy: "Se está guardando otro cambio. Inténtalo en un momento.",
@@ -757,6 +769,7 @@ const LOCALES = {
     capsuleLabel: "Talarias Kapsel auf dem Bildschirm, mit deiner Anfrage",
     capsuleSay: "Fass mir diese Seite zusammen",
     capsuleText: "Die Kapsel öffnet sich, wenn du sie rufst. Das Mikrofon ist nur in dieser Zeit offen, und was sie sagt, steht auch da.",
+    capsuleTextHeld: "Die Kapsel öffnet sich, wenn du sie rufst. Das Mikrofon ist nur in dieser Zeit offen, oder solange du die Taste hältst, und was sie sagt, steht auch da.",
     sayTitle: "Du kannst ihr auch sagen",
     sayShare: "„Wie teile ich diese Datei?“",
     sayClick: "„Klick auf den zweiten Link.“",
@@ -807,6 +820,7 @@ const LOCALES = {
     seesText: "Ein Bild vom Bildschirm, die Namen der Knöpfe, deine Anfrage und was dein Hermes-Agent über dich notiert hat, gehen an das unten gewählte Modell. Deine Stimme geht an den Sprachdienst. Wenn du nach deinem Kalender fragst, gehen deine Termine an den Sprachdienst, der sie dir vorliest.",
     seesTextPc: "Ein Bild vom Bildschirm, die Namen der Knöpfe, deine Anfrage und was dein Hermes-Agent über dich notiert hat, gehen an das unten gewählte Modell. Deine Stimme geht an den Sprachdienst.",
     seesTextGemini: "Deine Stimme, was du ihr schreibst, Bilder vom Bildschirm und die Namen der Knöpfe gehen an Gemini, solange die Sitzung offen ist. Kommt der Auftrag aus einem Hermes-Gespräch, sieht das unten gewählte Modell den Bildschirm.",
+    seesHeld: "Wenn du die Taste hältst, bleibt deine Stimme auf deinem Mac: Er schreibt deine Worte auf. Sie gehen an das unten gewählte Modell, mit dem Bild deines Fensters nur, wenn es in deiner Anfrage darum geht.",
     voice: "Stimme",
     voiceText: "Sie hört dir zu und antwortet dir. Eine Änderung hörst du beim nächsten Aufruf.",
     voiceHeard: "Die Stimme, die du hörst",
@@ -815,6 +829,7 @@ const LOCALES = {
     model: "Modell",
     modelText: "Das Gehirn von Talaria: Es schaut auf den Bildschirm und entscheidet jeden Schritt.",
     modelGemini: "Mit Gemini Live handelt die Stimme. Dieses Modell gilt nur für Anfragen aus einem Hermes-Gespräch.",
+    modelGeminiHeld: "Mit Gemini Live handelt die Stimme. Dieses Modell gilt für Anfragen aus einem Hermes-Gespräch und für alles, worum du bei gehaltener Taste bittest.",
     modelPick: "Modell wählen",
     effort: "Aufwand",
     effortText: "Je höher, desto länger denkt Talaria nach, bevor sie handelt. Das dauert oft länger.",
@@ -876,6 +891,7 @@ const LOCALES = {
     loginRefused: "Dein Mac hat es abgelehnt. Drück hier, um seine Einstellungen zu öffnen und Talaria Live zu erlauben.",
     loginRefusedPc: "Du hast es in den Windows-Einstellungen ausgeschaltet. Drück hier, um es wieder einzuschalten.",
     quit: "Talaria beenden",
+    quitBehind: "Talaria erledigt noch etwas für dich: Beenden bricht es ab.",
     source: "Quellcode",
     failed: "Talaria hat nicht geantwortet. Versuche es noch einmal.",
     busy: "Eine andere Auswahl wird gerade gespeichert. Versuche es gleich noch einmal.",
@@ -1384,6 +1400,7 @@ function exchanges(items) {
 // ── Words ──
 
 const onMac = state => !state?.platform || state.platform === 'darwin' // the Mac app does not say it
+const canHold = state => onMac(state) && Boolean(state.place) // a Mac app that does things while its key is held
 
 /** What never breaks at the end of a line: the space before ? ! : ; and inside « », "10 h", "dis-lui". */
 const tied = text => text.replace(/(\d) (?=(?:h|s)(?![\p{L}\d]))/gu, '$1\u00a0').replace(/« /g, '«\u00a0').replace(/ (?=[?!:;»])/g, '\u00a0').replace(/-(?=(?:lui|moi|la|en)(?!\p{L}))/gu, '-\u2060')
@@ -1642,7 +1659,7 @@ function Talk({ state, t }) {
   const mac = onMac(state)
   const keys = state.keys ?? 'ctrl+space'
   const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t(approvals(state) !== 'on' ? 'wayLongTextOff' : 'wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
-  const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && mac && Boolean(state.place)
+  const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && canHold(state)
   const list = [...(held ? [['[KEY]', t('keyShort'), t('pressShort')], ['[KEY]', t('keyLong'), t('pressLong')]] : []),
     [t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(works && !held ? [['[KEY]', t('keyAgain')]] : []), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
@@ -1651,7 +1668,7 @@ function Talk({ state, t }) {
       jsxs('div', { className: 'tal-cap', children: [jsx(Orb, { mode: 'listening', tone: 'on', color: state.brain?.color || BLUE[mac ? 'mac' : 'pc'], pixels: 128 }), jsx('span', { children: t('capsuleSay') }), jsx('i', {})] }),
       jsxs('div', { className: 'tal-rim', children: [jsx('i', { children: jsx('b', {}) }), jsx('b', {})] })
     ] }),
-    jsx('p', { className: 'tal-note', children: t('capsuleText') }),
+    jsx('p', { className: 'tal-note', children: t(canHold(state) ? 'capsuleTextHeld' : 'capsuleText') }),
     jsxs('div', { className: 'tal-say', children: [jsx('h3', { children: t('sayTitle') }), jsxs('ul', { children: [jsx('li', { children: t('sayShare') }), jsx('li', { children: t('sayClick') })] })] }),
     jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys, t }), press ? jsx('small', { children: press }) : null] }), jsx('dd', { children: text })] }, text)) }),
     jsx(More, { title: t('waysTitle'), children: ways })
@@ -1671,7 +1688,7 @@ function Guard({ state, t }) {
       ...(asks === 'off' ? [part('', never), order] : [order, ...(asks ? [part(t('yesTitle'), note(t('yesText'))), part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never)]),
       state.running && state.brain?.protected ? jsx(Protect, { state, t }, 'add') : null
     ] }),
-    jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')]] })
+    jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')], ...(canHold(state) ? [['', t('seesHeld')]] : [])] })
   ] })
 }
 
@@ -1806,7 +1823,7 @@ function BrainRows({ state, t, short }) {
   const kept = state.brain || {}
   const effort = level => t('effort_' + (EFFORTS.includes(level) ? level : 'default'))
   return jsxs(Fragment, { children: [
-    jsx(Row, { title: t('model'), sub: alone(state) ? t('modelGemini') : short ? '' : t('modelText'), error: error('brain'), children: jsx(Models, { state, t }) }),
+    jsx(Row, { title: t('model'), sub: alone(state) ? t(canHold(state) ? 'modelGeminiHeld' : 'modelGemini') : short ? '' : t('modelText'), error: error('brain'), children: jsx(Models, { state, t }) }),
     kept.effort === undefined ? null : jsx(Row, { title: t('effort'), sub: alone(state) ? t('effortGemini') : short ? '' : t('effortText'), error: error('effort'), children: jsx(Pick, { name: t('effort'), label: effort(kept.effort), busy, children: () =>
       EFFORTS.map(level => jsx(Option, { on: kept.effort === level, label: effort(level), note: level === 'low' ? t('startValue') : '', onPick: () => void choose('effort', level) }, level)) }) })
   ] })
@@ -1949,7 +1966,7 @@ function Extra({ state, t, open, onOpen, shortcut }) {
     jsxs('div', { className: 'tal-rows', children: [
       state.shortcuts?.length ? jsx(ShortcutRow, { state, t, at: shortcut }) : null,
       onMac(state) ? jsx(Row, { title: t('slow'), sub: t('slowText'), error: refused.guided, children: jsx(Switch, { title: t('slow'), on: Boolean(state.guided), onClick: () => void ask('guided') }) }) : null,
-      opens ? jsx(Row, { title: t('login'), sub: t(opens === 'refused' ? 'loginRefused' : 'loginText'), told: opens === 'refused', error: refused.autostart || refused.quit,
+      opens ? jsx(Row, { title: t('login'), sub: state.behind ? t('quitBehind') : t(opens === 'refused' ? 'loginRefused' : 'loginText'), told: opens === 'refused', error: refused.autostart || refused.quit,
         link: jsx('button', { type: 'button', className: 'tal-inline', onClick: () => void ask('quit').then(done => done && backToTop()), children: t('quit') }),
         children: jsx(Switch, { title: t('login'), on: opens === 'on', onClick: () => void ask('autostart', opens === 'on' ? 'off' : 'on') }) }) : null
     ] })
@@ -2016,7 +2033,7 @@ function Page() {
           model,
           state.hello === undefined ? null : jsx(HelloRow, { state, t }),
           colour,
-          onMac(state) && state.place ? jsx(PlaceRow, { state, t }) : null,
+          canHold(state) ? jsx(PlaceRow, { state, t }) : null,
           kept.journal === undefined ? null : jsx(KeepRow, { state, t })
         ] }),
         jsx(Extra, { state, t, open: fold, onOpen: setFold, shortcut })

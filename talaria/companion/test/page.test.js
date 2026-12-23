@@ -653,6 +653,28 @@ test('the agent does not answer: why, and a way to try again', async () => {
   assert.match(await shown({ ...CLOSED, supported: false }), /Pas sur ce système/)
 })
 
+test('what the held key sends, and when the microphone is open, are said where that key exists', async () => {
+  for (const language of LANGUAGES) {
+    const gemini = { ...BRAIN, engine: 'gemini' }
+    const page = await open({ ...RUNNING, place: 'free' }, { language })
+    const words = page.words, told = key => page.text().includes(plain(words[key]))
+    assert.ok(told('seesHeld') && told('capsuleTextHeld') && !told('capsuleText'), language)
+    page.state({ ...RUNNING, place: 'free', brain: gemini })
+    assert.ok(told('seesHeld') && told('modelGeminiHeld') && !told('modelGemini'), language)
+    for (const old of [RUNNING, PC, { ...PC, place: 'top' }]) {
+      page.state(old)
+      assert.ok(!told('seesHeld') && told('capsuleText') && !told('capsuleTextHeld'), language)
+    }
+    page.state({ ...RUNNING, brain: gemini })
+    assert.ok(!told('seesHeld') && told('modelGemini') && !told('modelGeminiHeld'), language)
+    // Quitting ends it: said before the click.
+    page.state({ ...RUNNING, place: 'free', behind: true })
+    assert.ok(told('quitBehind'), language)
+    page.state({ ...RUNNING, place: 'free' })
+    assert.ok(!told('quitBehind'), language)
+  }
+})
+
 test('two presses and a place for the capsule: on a Mac whose app says where it is, and one click moves it', async () => {
   for (const language of LANGUAGES) {
     const page = await open({ ...RUNNING, place: 'top' }, { language })

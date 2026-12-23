@@ -4,11 +4,15 @@ import AVFoundation
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private var hotKey: HotKey?
+    private var hotKey: AnyObject?
     let session = SessionController()
     private var link: ControlServer?
     var openedAt = Date.distantPast
     lazy var press: () -> Void = { [weak self] in self?.session.toggle() }
+    /// The keys, whether macOS has them, and the end; the self-test puts its own.
+    var bind: (UInt32, UInt32, @escaping () -> Void) -> AnyObject? = { HotKey(keyCode: $0, modifiers: $1, handler: $2) }
+    var macKeeps: (UInt32, UInt32) -> Bool = { HotKey.keptByMacOS($0, $1) }
+    var leave: () -> Void = { NSApp.terminate(nil) }
 
     /// Opened again from the Finder or Spotlight: the same as ⌃ Space. Not within its first seconds: a Mac that has it twice
     /// in its list opens it twice as it starts, and nobody has asked for the microphone.
@@ -59,24 +63,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.checkShortcut()
             self?.follow(phase)
         }
-        let data = Settings.shared.data
-        hotKey = HotKey(keyCode: data.hotKeyCode, modifiers: data.hotKeyModifiers) { [weak self] in
-            self?.session.toggle()
-        }
-        Activity.shared.guided = data.guided
-        rebuildMenu()
-        checkShortcut()
+        Activity.shared.guided = Settings.shared.data.guided
+        holdKeys()
         opened(CommandLine.arguments)
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
         link.start()
         Activity.shared.onChange = { [weak link] in link?.publish() }
         self.link = link
         DispatchQueue.global(qos: .utility).async { LoginItem.started(); DispatchQueue.main.async { self.rebuildMenu() } }
-        // The list of what opens with the Mac can be changed there too.
+        // The list of what opens with the Mac can be changed there too, and macOS's own shortcuts.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { [weak self] left in
             let app = left.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if app?.bundleIdentifier == "com.apple.systempreferences" { LoginItem.look(); self?.rebuildMenu() }
+            if app?.bundleIdentifier == "com.apple.systempreferences" { LoginItem.look(); self?.rebuildMenu(); self?.checkShortcut() }
         }
+    }
+
+    func holdKeys() {
+        let data = Settings.shared.data
+        hotKey = bind(data.hotKeyCode, data.hotKeyModifiers) { [weak self] in self?.session.toggle() }
+        rebuildMenu()
+        checkShortcut()
     }
 
     /// Asked by the Talaria page in Hermes (main thread).
@@ -106,7 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard session.phase == .live else { return ["ok": false, "error": "not_live"] }
             guard !text.isEmpty, text.count <= 4_000 else { return ["ok": false, "error": "bad_text"] }
             session.ask(text)
-        case "choose": session.choose(request["which"] as? String ?? "", request["text"] as? String ?? "")
+        case "choose":
+            if let refused = session.choose(request["which"] as? String ?? "", request["text"] as? String ?? "") { return no(refused) }
+        case "hello":
+            guard let which = request["which"] as? String, ["on", "off"].contains(which) else { return no("unknown_choice") }
+            guard Settings.shared.keep({ $0.hello = which == "on" }) else { return no("not_kept") }
+            Activity.shared.objectWillChange.send()
+        case "shortcut": if let refused = takeKeys(request["which"] as? String ?? "") { return no(refused) }
         case "history": return ["ok": true, "sessions": History.list()]
         case "conversation":
             guard let found = History.read(request["which"] as? String ?? "") else { return ["ok": false, "error": "not_found"] }
@@ -121,17 +133,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return ["ok": true]
         case "forget":
             let which = request["which"] as? String ?? ""
-            if which == "all" { History.forgetAll() } else { History.forget(which) }
+            guard session.phase == .idle else { return no("in_session") }
+            History.erase(which)
+            Activity.shared.erased(which)
             return ["ok": true, "sessions": History.list()]
+        case "quit":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.leave() }  // once it has answered
+            return ["ok": true]
         default: return ["ok": false, "error": "unknown_command"]
         }
         return ["ok": true, "state": Activity.shared.snapshot()]
     }
 
-    /// ⌃ Space that cannot answer: the page says so instead of offering it.
+    private func no(_ why: String) -> [String: Any] { ["ok": false, "error": why, "state": Activity.shared.snapshot()] }
+
+    /// Other keys, taken before those there go: refused, nothing changes. Nil when it is done.
+    private func takeKeys(_ id: String) -> String? {
+        guard let keys = HotKey.offered.first(where: { $0.id == id }) else { return "unknown_choice" }
+        guard !macKeeps(keys.code, keys.modifiers) else { return "taken" }
+        if id == HotKey.id, hotKey != nil { return nil }
+        guard let new = bind(keys.code, keys.modifiers, { [weak self] in self?.session.toggle() }) else { return "taken" }
+        guard Settings.shared.keep({ $0.hotKeyCode = keys.code; $0.hotKeyModifiers = keys.modifiers }) else { return "not_kept" }
+        hotKey = new
+        rebuildMenu()
+        checkShortcut()
+        return nil
+    }
+
+    /// Keys that cannot answer: the page says so instead of offering it.
     private func checkShortcut() {
         let data = Settings.shared.data
-        Activity.shared.shortcutTaken = hotKey == nil || HotKey.keptByMacOS(data.hotKeyCode, data.hotKeyModifiers)
+        Activity.shared.shortcutTaken = hotKey == nil || macKeeps(data.hotKeyCode, data.hotKeyModifiers)
     }
 
     private func rebuildMenu() { statusItem?.menu = menu() }
@@ -139,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func menu() -> NSMenu {
         let menu = NSMenu()
         let running = session.phase != .idle
-        let shortcut = hotKey == nil ? L(" (raccourci indisponible)") : L(" (⌃Espace)")
+        let shortcut = hotKey == nil ? L(" (raccourci indisponible)") : HotKey.words.map { " (\($0))" } ?? ""
         menu.addItem(withTitle: (running ? L("Arrêter Talaria") : L("Démarrer Talaria")) + shortcut,
                      action: #selector(toggleSession), keyEquivalent: "").target = self
         let guided = NSMenuItem(title: L("Mode guidé (curseur lent)"), action: #selector(toggleGuided), keyEquivalent: "")

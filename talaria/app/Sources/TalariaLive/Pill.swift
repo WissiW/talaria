@@ -562,7 +562,7 @@ struct PillView: View {
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 if extras { extraButtons }
-                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.agent ? L("Arrêter ton agent") : L("Arrêter Talaria (⌃Espace)"),
+                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.agent ? L("Arrêter ton agent") : HotKey.words.map { L("Arrêter Talaria (%@)", $0) } ?? L("Arrêter Talaria"),
                             on: true, action: stop)
             }
             .environment(\.layoutDirection, layout.opensLeft ? .rightToLeft : .leftToRight)  // the stop button on the outer edge

@@ -9,6 +9,7 @@ struct SettingsData {
     var cursorSeconds = 0.35            // time the cursor takes to glide to a target: long enough to be seen
     var guidedCursorSeconds = 0.8       // the same, in guided ("slow cursor") mode
     var guided = false
+    var hello = true                    // the sound and the hello when it is called
     var confirmSeconds = 3.0            // pause before a send, payment or deletion
     var frameInterval = 1.0             // seconds between idle screen frames
     var maxFrameWidth = 1280            // frames are scaled down to this width
@@ -85,7 +86,10 @@ final class Settings {
     static let shared = Settings()
     private(set) var data = SettingsData()
 
+    /// The self-test's own folder: it writes nothing in yours.
+    var testFolder: URL?
     var folder: URL {
+        if let testFolder { return testFolder }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Talaria", isDirectory: true)
@@ -103,6 +107,7 @@ final class Settings {
             if let v = json["cursorSeconds"] as? NSNumber { result.cursorSeconds = v.doubleValue }
             if let v = json["guidedCursorSeconds"] as? NSNumber { result.guidedCursorSeconds = v.doubleValue }
             if let v = json["guided"] as? Bool { result.guided = v }
+            if let v = json["hello"] as? Bool { result.hello = v }
             if let v = json["confirmSeconds"] as? NSNumber { result.confirmSeconds = max(1, v.doubleValue) }
             if let v = json["frameInterval"] as? NSNumber { result.frameInterval = min(5, max(0.25, v.doubleValue)) }
             if let v = json["maxFrameWidth"] as? NSNumber { result.maxFrameWidth = min(2560, max(640, v.intValue)) }
@@ -127,7 +132,7 @@ final class Settings {
     /// Lists coming from the Talaria plugin in Hermes win over the built-in ones (one source of truth).
     func applyGuard(_ guardLists: [String: Any]?) {
         guard let lists = guardLists else { return }
-        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v }
+        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v + AppFinder.ids(v) }
         if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
         if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
     }
@@ -142,16 +147,25 @@ final class Settings {
         return nil
     }
 
+    /// A choice made on the page: on the disk, or not at all.
+    func keep(_ change: (inout SettingsData) -> Void) -> Bool {
+        let before = data
+        change(&data)
+        if save() { return true }
+        data = before
+        return false
+    }
+
     func setGuided(_ on: Bool) {
         data.guided = on
         save()
     }
 
-    func save() {
+    @discardableResult func save() -> Bool {
         let d = data
         let json: [String: Any] = [
             "hermesPath": d.hermesPath, "hotKeyCode": d.hotKeyCode, "hotKeyModifiers": d.hotKeyModifiers,
-            "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided,
+            "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided, "hello": d.hello,
             "confirmSeconds": d.confirmSeconds, "frameInterval": d.frameInterval, "maxFrameWidth": d.maxFrameWidth,
             "snapRadius": d.snapRadius, "settleSeconds": d.settleSeconds, "webAccessibility": d.webAccessibility,
             "delegationSettle": d.delegationSettle, "labelWaitSeconds": d.labelWaitSeconds,
@@ -160,9 +174,8 @@ final class Settings {
             "confirmWords": d.confirmWords, "messagingApps": d.messagingApps,
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? raw.write(to: file, options: .atomic)
-        }
+        guard let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return false }
+        return (try? raw.write(to: file, options: .atomic)) != nil
     }
 }
 

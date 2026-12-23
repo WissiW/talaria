@@ -156,7 +156,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
          "Um für dich zu klicken und zu tippen, braucht sie eine Erlaubnis von macOS. Ich zeige dir, wo."),
     "Ouvrir les Réglages": ("Open System Settings", "Abrir Ajustes", "Einstellungen öffnen"),
     "Glisse-moi": ("Drag me", "Arrástrame", "Zieh mich"),
-    "Tu peux lui parler : ⌃ Espace.": ("You can talk to it: ⌃ Space.", "Ya puedes hablarle: ⌃ Espacio.", "Du kannst mit ihr sprechen: ⌃ Leertaste."),
+    "Tu peux lui parler : %@.": ("You can talk to it: %@.", "Ya puedes hablarle: %@.", "Du kannst mit ihr sprechen: %@."),
+    "Espace": ("Space", "Espacio", "Leertaste"),
     "Talaria a besoin de ton accord": ("Talaria needs your permission", "Talaria necesita tu permiso", "Talaria braucht deine Erlaubnis"),
     "Laisser Talaria agir": ("Let Talaria act", "Dejar actuar a Talaria", "Talaria handeln lassen"),
     "Laisser Talaria voir l'écran": ("Let Talaria see the screen", "Dejar que Talaria vea la pantalla", "Talaria den Bildschirm sehen lassen"),
@@ -187,8 +188,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Turn the mic off", "Apagar el micrófono", "Mikrofon ausschalten"),
     "Rouvrir le micro":
         ("Turn the mic on", "Encender el micrófono", "Mikrofon einschalten"),
-    "Arrêter Talaria (⌃Espace)":
-        ("Stop Talaria (⌃Space)", "Detener Talaria (⌃Espacio)", "Talaria beenden (⌃Leertaste)"),
+    "Arrêter Talaria (%@)":
+        ("Stop Talaria (%@)", "Detener Talaria (%@)", "Talaria beenden (%@)"),
     "Arrêter la tâche (Échap)":
         ("Stop the task (Esc)", "Detener la tarea (Esc)", "Aufgabe stoppen (Esc)"),
     "Fermer":
@@ -225,8 +226,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Start Talaria", "Iniciar Talaria", "Talaria starten"),
     " (raccourci indisponible)":
         (" (shortcut unavailable)", " (atajo no disponible)", " (Kurzbefehl nicht verfügbar)"),
-    " (⌃Espace)":
-        (" (⌃Space)", " (⌃Espacio)", " (⌃Leertaste)"),
     "Mode guidé (curseur lent)":
         ("Guided mode (slow cursor)", "Modo guiado (cursor lento)", "Geführter Modus (langsamer Zeiger)"),
     "Ouvrir avec le Mac":

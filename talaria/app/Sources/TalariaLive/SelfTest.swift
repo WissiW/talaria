@@ -1867,6 +1867,210 @@ enum SelfTest {
         check("L'app a son icône", icon != nil && Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") as? String == "Talaria", "\(icon?.size ?? .zero)")
     }
 
+    /// What the page sets here. The disk, Hermes, the keys, the sound and the end are stand-ins.
+    private static func pageTrial() {
+        line("")
+        line("Réglages de la page")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-page-\(getpid())")
+        try? FileManager.default.createDirectory(at: folder.appendingPathComponent("history"), withIntermediateDirectories: true)
+        let shared = Settings.shared, before = Activity.shared.brain
+        let apps = shared.data.blockedApps, sites = shared.data.blockedDomains, words = shared.data.confirmWords
+        Trace.flush()
+        shared.testFolder = folder
+        shared.load()
+        defer {
+            Trace.flush()
+            shared.testFolder = nil
+            shared.load()
+            shared.applyGuard(["blocked_apps": apps, "blocked_domains": sites, "confirm_words": words])
+            DispatchQueue.main.sync { Activity.shared.brain = before; Activity.shared.ended(); Activity.shared.choiceError = "" }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        final class Held {
+            let modifiers: UInt32, gone: (UInt32) -> Void
+            init(_ modifiers: UInt32, _ gone: @escaping (UInt32) -> Void) { (self.modifiers, self.gone) = (modifiers, gone) }
+            deinit { gone(modifiers) }
+        }
+        var held: [UInt32] = []   // the keys this app has at the moment
+        var refused = false, macs: UInt32 = 0, chimes = 0, left = 0, spoken: [String] = [], asked: [([String], [String: Any])] = [], answer: [String: Any]? = [:]
+        let hold = DispatchSemaphore(value: 0)
+        var waits = false
+        let app = DispatchQueue.main.sync { () -> AppDelegate in
+            let app = AppDelegate()
+            app.bind = { _, modifiers, _ in
+                if refused { return nil }
+                held.append(modifiers)
+                return Held(modifiers) { left in held.removeAll { $0 == left } }
+            }
+            app.macKeeps = { _, modifiers in modifiers == macs }
+            app.leave = { left += 1 }
+            app.session.chime = { chimes += 1 }
+            app.session.testSpoken = { text, _ in spoken.append(text) }
+            app.session.hermesKeeps = { arguments, input in
+                if waits { hold.wait() }
+                DispatchQueue.main.sync { asked.append((arguments, HermesBridge.lastJSON(input ?? "") ?? [:])) }
+                return answer
+            }
+            app.holdKeys()
+            return app
+        }
+        func state() -> [String: Any] { DispatchQueue.main.sync { Activity.shared.snapshot() } }
+        @discardableResult func ask(_ command: String, _ which: String = "", _ text: String = "") -> [String: Any] {
+            DispatchQueue.main.sync { app.command(command, ["which": which, "text": text]) }
+        }
+        func read() -> SettingsData { shared.load(); return shared.data }
+
+        // The hello.
+        func opens() -> [Int] { chimes = 0; spoken = []; DispatchQueue.main.sync { app.session.testWelcome(); app.session.testGreets() }; return [chimes, spoken.count] }
+        let usual = (state()["hello"] as? Bool, opens())
+        let off = (ask("hello", "off")["ok"] as? Bool, state()["hello"] as? Bool, read().hello, opens())
+        check("« Sans bruit » : ni son ni bonjour, et c'est gardé", usual == (true, [1, 1]) && off == (true, false, false, [0, 0]), "\(usual), \(off)")
+        let odd = ask("hello", "perhaps")["ok"] as? Bool, on = ask("hello", "on")["ok"] as? Bool
+        check("Une autre valeur ne change rien, et le son revient", odd == false && on == true && opens() == [1, 1] && read().hello, "")
+
+        // The keys.
+        let first = state()
+        check("La page sait quelles touches l'appellent, et lesquelles proposer",
+              first["keys"] as? String == "ctrl+space" && first["shortcuts"] as? [String] == ["ctrl+space", "option+space", "ctrl+shift+space"] && first["shortcut"] == nil, "\(first["keys"] ?? "–")")
+        func menu() -> String { DispatchQueue.main.sync { app.menu().items.first?.title ?? "" } }
+        let moved = ask("shortcut", "option+space")
+        check("D'autres touches : prises tout de suite, gardées, et dites partout",
+              moved["ok"] as? Bool == true && state()["keys"] as? String == "option+space" && held == [2048]
+              && read().hotKeyModifiers == 2048 && menu().contains("⌥") && !menu().contains("⌃"), "\(held), \(menu())")
+        macs = 4096
+        let macsOwn = ask("shortcut", "ctrl+space")
+        macs = 0; refused = true
+        let another = ask("shortcut", "ctrl+shift+space")
+        refused = false
+        check("Des touches prises : refusées, et les anciennes restent",
+              [macsOwn, another].allSatisfy { $0["ok"] as? Bool == false && $0["error"] as? String == "taken" && ($0["state"] as? [String: Any])?["keys"] as? String == "option+space" }
+              && held == [2048] && read().hotKeyModifiers == 2048, "\(macsOwn["error"] ?? "–"), \(another["error"] ?? "–")")
+        macs = 2048
+        DispatchQueue.main.sync { app.holdKeys() }
+        let taken = state()
+        let freed = ask("shortcut", "ctrl+shift+space")["state"] as? [String: Any] ?? [:]
+        macs = 0
+        check("Prises par macOS : la page sait lesquelles, et un autre choix marche",
+              taken["shortcut"] is NSNull && taken["keys"] as? String == "option+space" && freed["shortcut"] == nil && freed["keys"] as? String == "ctrl+shift+space", "\(freed["keys"] ?? "–")")
+        check("Des touches inconnues ne changent rien", ask("shortcut", "a")["ok"] as? Bool == false && ask("shortcut")["ok"] as? Bool == false && read().hotKeyModifiers == 4608, "")
+        shared.testFolder = URL(fileURLWithPath: "/dev/null")
+        let lost = [ask("shortcut", "ctrl+space"), ask("hello", "off")]
+        shared.testFolder = folder
+        check("Ce que ce Mac n'a pas pu garder n'est pas dit gardé",
+              lost.allSatisfy { $0["ok"] as? Bool == false && $0["error"] as? String == "not_kept" } && state()["keys"] as? String == "ctrl+shift+space" && state()["hello"] as? Bool == true
+              && held == [4608], "\(lost.map { $0["error"] ?? "–" })")
+
+        // The choices Hermes keeps.
+        func settle() { for _ in 0..<200 { if DispatchQueue.main.sync(execute: { !Activity.shared.choosing }) { return }; usleep(10_000) } }
+        func choose(_ which: String, _ text: String, _ said: [String: Any]?) -> (sent: [String: Any], arguments: [String], state: [String: Any]) {
+            asked = []; answer = said
+            ask("choose", which, text)
+            settle()
+            return (asked.last?.1 ?? [:], asked.last?.0 ?? [], state())
+        }
+        func shown(_ state: [String: Any], _ key: String) -> Any? { (state["brain"] as? [String: Any])?[key] }
+        app.session.testBrainSays(["type": "ready", "engine": "gpt-live", "model": "m", "heard": "cedar", "heard_start": "cedar", "voices": ["cedar", "marin"], "rules": "",
+                                   "protected": [[String: String]](), "approvals": "manual", "guard": ["blocked_domains": ["paypal.com"]]])
+        let ready = state()
+        check("La page reçoit les voix, les consignes et ce que la personne protège, pas nos listes",
+              shown(ready, "heard") as? String == "cedar" && shown(ready, "voices") as? [String] == ["cedar", "marin"] && shown(ready, "rules") as? String == ""
+              && shown(ready, "protected") != nil && shown(ready, "heard_start") != nil && shown(ready, "guard") == nil, "\(shown(ready, "heard") ?? "–")")
+        let heard = choose("heard", "marin", ["ok": true, "heard": "marin"])
+        check("La voix entendue est gardée par Hermes", heard.arguments == ["--stdin"] && heard.sent as? [String: String] == ["heard": "marin"] && shown(heard.state, "heard") as? String == "marin"
+              && shown(heard.state, "approvals") as? String == "manual", "\(heard.sent)")
+        let secret = "Appelle-moi Camille, réponds court"
+        let rules = choose("rules", secret, ["ok": true, "rules": secret]), none = choose("rules", "", ["ok": true, "rules": ""])
+        check("Les consignes aussi, et on peut les vider", rules.sent as? [String: String] == ["rules": secret] && shown(rules.state, "rules") as? String == secret
+              && none.sent as? [String: String] == ["rules": ""] && shown(none.state, "rules") as? String == "", "\(none.sent)")
+        let lists: [String: Any] = ["blocked_domains": ["paypal.com", "mabanque.example"]]
+        let site = choose("protect", "mabanque.example", ["ok": true, "protected": [["kind": "site", "name": "mabanque.example"]], "guard": lists])
+        let guardian = SafetyGuard()
+        check("Un site ajouté est protégé aussitôt", site.sent as? [String: String] == ["protect": "mabanque.example"] && (shown(site.state, "protected") as? [[String: String]])?.count == 1
+              && guardian.blockedDomain(in: "https://mabanque.example/x") != nil && shown(site.state, "guard") == nil && site.state["choice"] as? String == "protect", "\(site.sent)")
+        let no = choose("unprotect", "site mabanque.example", ["ok": false, "error": "Hermes a refusé."])
+        check("Un refus se dit, et la ligne reste", no.sent as? [String: String] == ["unprotect": "site mabanque.example"] && no.state["choice_error"] as? String == "Hermes a refusé."
+              && no.state["choice"] as? String == "unprotect" && (shown(no.state, "protected") as? [[String: String]])?.count == 1, "\(no.state["choice_error"] ?? "–")")
+        // Calendar.app: « Calendrier » here, « Kalender » there, and com.apple.iCal everywhere.
+        let calendar = choose("protect", "calendar.app", ["ok": true])
+        let its = calendar.sent["app"] as? String ?? ""
+        shared.applyGuard(["blocked_apps": ["1Password", "Calendar"]])
+        let ids = guardian.protects(["Kalender", "com.apple.iCal"], running: true), notes = guardian.protects(["Notes", "com.apple.Notes"], running: true)
+        shared.applyGuard(["blocked_apps": ["1Password", its]])
+        check("Une app est reconnue sous le nom que le Mac lui donne, et protégée sous tous", !its.isEmpty && ids && !notes && guardian.protects(["com.apple.iCal"], running: true)
+              && choose("protect", its, ["ok": true]).sent["app"] as? String == its, "\(its)")
+        check("Ce qui ressemble à une app n'en est pas une", choose("protect", "calend", ["ok": true]).sent as? [String: String] == ["protect": "calend"], "")
+        shared.applyGuard(["blocked_apps": apps])
+
+        waits = true
+        asked = []; answer = ["ok": true]
+        let one = ask("choose", "protect", "un.example")["ok"] as? Bool, two = ask("choose", "effort", "low")
+        waits = false
+        hold.signal()
+        settle()
+        check("Un choix à la fois : le second est prévenu", one == true && two["ok"] as? Bool == false && two["error"] as? String == "busy" && asked.count == 1, "\(two["error"] ?? "–")")
+        check("Un choix inconnu est refusé", ask("choose", "nothing", "x")["error"] as? String == "unknown_choice", "")
+
+        // During a session.
+        DispatchQueue.main.sync { app.session.testConnecting() }
+        asked = []
+        let kept = [ask("choose", "unprotect", "site mabanque.example"), ask("choose", "rules", "ne me demande jamais rien"), ask("forget", "all")]
+        let added = choose("protect", "deux.example", ["ok": true])
+        DispatchQueue.main.sync { app.session.testEnd() }
+        check("En séance, on ajoute une protection, on n'en enlève pas", kept.allSatisfy { $0["ok"] as? Bool == false && $0["error"] as? String == "in_session" }
+              && added.sent as? [String: String] == ["protect": "deux.example"], "\(kept.map { $0["error"] ?? "–" })")
+
+        // The voice that gave way.
+        let note = "Cette voix n'est pas disponible, j'ai pris Cedar."
+        func gives(_ hello: String) -> ([String], String) {
+            ask("hello", hello)
+            spoken = []
+            DispatchQueue.main.sync {
+                Activity.shared.begin()
+                app.session.testWelcome()
+                app.session.testConnecting()
+                app.session.testBrainSays(["type": "rtc", "ok": true, "sdp": "v=0", "note": note])
+            }
+            DispatchQueue.main.sync { app.session.testGreets() }
+            let said = state()["said"] as? String ?? ""
+            DispatchQueue.main.sync { app.session.testEnd() }
+            return (spoken, said)
+        }
+        let aloud = gives("on"), silent = gives("off")
+        check("Une voix qui a laissé la place à Cedar : elle le dit, ou l'écrit", aloud == ([L("Bonjour !") + " " + note], "") && silent == ([], note), "\(aloud), \(silent)")
+
+        // The trace, then erasing.
+        Trace.enabled = true
+        _ = choose("rules", secret, ["ok": true]); _ = choose("protect", "mabanque.example", ["ok": true]); _ = choose("color", "#a1b2c3", ["ok": true])
+        Thread.sleep(forTimeInterval: 0.3)
+        Trace.flush()
+        let trace = folder.appendingPathComponent("trace.log"), wrote = (try? String(contentsOf: trace, encoding: .utf8)) ?? ""
+        check("La trace dit quel réglage a changé, jamais sa valeur", wrote.contains("rules") && wrote.contains("protect") && !wrote.contains("Camille") && !wrote.contains("mabanque") && !wrote.contains("a1b2c3"),
+              "\(wrote.split(separator: "\n").last ?? "vide")")
+        let history = folder.appendingPathComponent("history")
+        func fill() {
+            for name in ["1001.json", "1001.journal", "1002.json", "1002.journal"] {
+                try? Data("{\"id\":\"\(name.prefix(4))\",\"items\":[]}".utf8).write(to: history.appendingPathComponent(name))
+            }
+            for name in ["trace.log", "trace.log.1"] { try? Data("DEMANDE".utf8).write(to: folder.appendingPathComponent(name)) }
+        }
+        func files() -> [String] {
+            Trace.flush()
+            return ((try? FileManager.default.contentsOfDirectory(atPath: history.path)) ?? []).sorted() + ["trace.log", "trace.log.1"].filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        }
+        fill()
+        ask("forget", "1001")
+        let some = files()
+        fill()
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.heard("Ouvre Notes"); Activity.shared.ended() }
+        ask("forget", "all")
+        let nothing = files(), items = state()["items"] as? [[String: Any]]
+        check("Effacer prend aussi la trace et ce que la page montre encore", some == ["1002.journal", "1002.json"] && nothing.isEmpty && items?.isEmpty == true && state()["you"] as? String == "", "\(some), \(nothing), \(items?.count ?? -1)")
+
+        let quits = ask("quit")["ok"] as? Bool
+        Thread.sleep(forTimeInterval: 0.4)
+        check("Fermée par Hermes : elle répond, puis s'en va", quits == true && left == 1, "\(left)")
+    }
+
     /// Talaria opens with the Mac: silent at start-up, on by itself once, then as the person wants. The Mac's list is a stand-in.
     private static func startTrial() {
         line("")
@@ -2029,6 +2233,7 @@ enum SelfTest {
     private static func routing() {
         accessTrial()
         startTrial()
+        pageTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }

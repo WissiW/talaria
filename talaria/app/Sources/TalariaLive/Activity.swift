@@ -29,7 +29,7 @@ final class Activity: ObservableObject {
     @Published var thinking = ""
     @Published var micOn = true
     @Published var guided = false
-    @Published var shortcutTaken = false  // ⌃ Space cannot call Talaria: another program, or macOS, holds it
+    @Published var shortcutTaken = false  // its keys cannot call Talaria: another program, or macOS, holds it
     @Published var paused = false
     @Published var failed = false
     /// An error said during the session (the brain refused, Hermes quota): shown until the next request.
@@ -76,6 +76,7 @@ final class Activity: ObservableObject {
     var onColor: (() -> Void)?
     @Published var choosing = false
     @Published var choiceError = ""
+    @Published var choice = ""  // the last one asked: its error goes beside it
     /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.
     @Published private(set) var choices: [Choice] = []
     @Published private(set) var question = ""
@@ -155,6 +156,13 @@ final class Activity: ObservableObject {
         dropChoices()
         if startedAt != nil { closeTurn() }
         startedAt = nil
+    }
+
+    /// The session shown last was erased on the page.
+    func erased(_ which: String) {
+        guard which == "all" || which == String(sessionID) else { return }
+        items = []
+        you = ""; said = ""; note = ""; problem = ""
     }
 
     private func keep() {
@@ -451,8 +459,9 @@ final class Activity: ObservableObject {
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             "update": update, "permissions": Permissions.state(),
             "items": items.suffix(120).map(Self.plain),
-            "brain": brain, "choosing": choosing, "choice_error": choiceError,
+            "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
+            "hello": Settings.shared.data.hello, "keys": HotKey.id, "shortcuts": HotKey.offered.map(\.id),
         ]
         if shortcutTaken { out["shortcut"] = NSNull() }
         if let opensWithMac { out["autostart"] = opensWithMac.rawValue }

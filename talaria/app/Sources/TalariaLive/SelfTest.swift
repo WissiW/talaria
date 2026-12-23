@@ -8536,6 +8536,12 @@ enum SelfTest {
         AppFinder.testRunning = [AppFinder.Running(name: "Notes", url: place("Notes"))]
         hear("Ouvre potify")
         check("… ni si cette app est fermée", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre potify"], state())
+        AppFinder.testRunning = ["Rappels", "Steam"].map { AppFinder.Running(name: $0, url: place($0)) }
+        for (words, shown) in [("Ouvre Appels", "Appels"), ("Ouvre stream", "Stream (3)")] {
+            ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXRadioButton", label: shown, frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+            hear(words)
+            check("… ni si « \(shown) » est à l'écran : c'est peut-être cela", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
+        }
         AppFinder.testRunning = nil
         ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Photos", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
         hear("Ouvre les photos")

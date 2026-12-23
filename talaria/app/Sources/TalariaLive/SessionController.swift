@@ -1569,6 +1569,13 @@ final class SessionController {
         let command: FastCommand
         let sure: Bool                    // nothing else begins with that name: no need to wait for the rest
         var called: [String] = []         // said with its article (« les photos »): what the window shows, perhaps
+        var near = ""                     // no app has the name as it was heard: any control that has the word comes first (« Appels (3) »)
+
+        /// What they said may be this control.
+        func means(_ label: String) -> Bool {
+            let name = Snapper.normalize(label)
+            return called.contains(name) || !near.isEmpty && " \(name) ".contains(" \(near) ")
+        }
     }
     private struct Gesture {
         let id: String, n: Int
@@ -1622,7 +1629,7 @@ final class SessionController {
         }
         guard let address = gesture["url"] as? String, !address.isEmpty else {
             guard names.count == 1, called.isEmpty, let found = AppFinder.near(said, open: openApps(), among: apps) else { return nil }
-            return Opening(command: .open(found.name), sure: false, called: [])
+            return Opening(command: .open(found.name), sure: false, near: said)
         }
         let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
         return Opening(command: .site(title, address), sure: sure, called: called)
@@ -1633,7 +1640,7 @@ final class SessionController {
     private func simple(_ words: String) -> (command: FastCommand, n: Int?)? {
         let asked = offers("open")
         if asked, let heard = meaning, heard.text == words, !heard.over, !waitsForWords, let opening = heard.opening,
-           !elements.controls.contains(where: { opening.called.contains(Snapper.normalize($0.label)) }) { return (opening.command, heard.n) }
+           !elements.controls.contains(where: { opening.means($0.label) }) { return (opening.command, heard.n) }
         guard let command = FastPath.parse(words) else { return nil }
         if asked, case .open = command { return nil }
         return (command, nil)

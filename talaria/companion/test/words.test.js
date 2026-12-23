@@ -132,6 +132,20 @@ test('the Mac refuses on the very same words', () => {
 const { isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent } = require('../lib/words')
 const QUESTION = 'Je supprime « Rapport.pdf » ?'
 
+test('« envoie-le » is a yes to a send only, in the four languages', () => {
+  const yes = ['Envoie-le', 'Oui, envoie-la', 'Vas-y, envoie', "Oui, tu peux l'envoyer", 'Publie-le', 'Send it', 'Yes, send it to him', 'Go ahead, send it', 'Post it',
+    'Envíalo', 'Sí, envíaselo', 'Publícalo', 'Schick es ab', 'Ja, schick es ihm', 'Sende es']
+  useLanguage('es')   // « sí »
+  for (const words of yes) {
+    assert.ok(isYes(words, "J'envoie", 'send'), words)
+    for (const kind of ['pay', 'delete', 'allow']) assert.ok(!isYes(words.replace(/^(Oui|Yes|Sí|Ja|Vas-y|Go ahead),? /, ''), QUESTION, kind), `${words} / ${kind}`)
+  }
+  useLanguage('fr')
+  for (const words of ['Envoie', 'Send', 'Supprime-le', 'Paie-le', 'Oui, mardi', 'Oui, envoie-le à Marie', 'Yes, send it to Marie', "Ne l'envoie pas", 'Tu l’envoies ?']) assert.ok(!isYes(words, "J'envoie", 'send'), words)
+  for (const [words, stays] of [['Envoie', true], ['Merci', true], ['Euh', true], ['Oui, mardi', false], ['Ok, Paul', false], ['Supprime-le', false]]) assert.equal(leavesQuestion(words, "J'envoie", 'send'), stays, words)
+  assert.ok(leavesQuestion('Oui, envoie-le', 'Je clique sur « Envoyer 50 € » ?', 'pay'), 'over a transfer, sending is paying: the question stays')
+})
+
 test('a yes to a payment or a deletion: short, whole, in the four languages', () => {
   const yes = {
     fr: ['Oui', 'Oui !', 'Ouais', 'OK', "D'accord", 'Vas-y', 'Oui, vas-y', 'Go', 'Je confirme', 'Bien sûr', 'Fais-le', 'Supprime-le', 'Oui, supprime Rapport.pdf',
@@ -220,9 +234,9 @@ test('a stop stops everything, « annule » only what is being asked, and the ag
 
 test('no sentence Talaria says itself around a question holds a yes', () => {
   const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
-  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_allow', 'ask_allow_in', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped',
-    'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent', 'ask_send', 'ask_send_keys', 'ask_delete_keys', 'ask_site', 'ask_return']
-  const texts = Object.values(WORDS).map(w => w.look)
+  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_allow', 'ask_allow_in', 'ask_click', 'ask_keys', 'no_yes', 'unsent', 'moved', 'agent_stopped',
+    'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent', 'ask_send_keys', 'ask_delete_keys', 'ask_site', 'ask_return']
+  const texts = Object.values(WORDS).flatMap(w => [w.look, w.kept])
   for (const key of wanted) {
     const row = new RegExp(`"${key}": \\{([^]*?)\\},?\\n`).exec(spoken)
     assert.ok(row, key)

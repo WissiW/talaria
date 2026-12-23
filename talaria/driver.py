@@ -1997,7 +1997,7 @@ class Driver:
             elif out is None:
                 out = self.call(cu)
             if submit and _ok(out):
-                if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
+                if cancelled():  # stopped while it was typed: nothing is sent, nor asked
                     raise Stopped()
                 enter = {"action": "key", "keys": "return"}
                 self._stale = True   # by the click and the typing

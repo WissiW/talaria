@@ -317,10 +317,21 @@ test('a question waits for a yes, a countdown counts: each says how to answer', 
     assert.ok(page.text().includes('Rapport.pdf') && page.text().includes(plain(words.askHint)) && page.text().includes(plain(words.askSilence)))
     assert.ok(!page.text().includes('58'))
     await page.press(words.askNo)
-    page.state({ ...asking, countdown: { left: 2.4, total: 3, text: 'Envoyer' } })
+    page.state({ ...asking, countdown: { left: 2.4, total: 3, text: 'Dans le terminal : npm test' } })
     assert.ok(page.text().includes(plain(words.sendHint.replace('{n}', 3).replace(/[[\]]/g, ''))), page.text())
     await page.press(words.cancel)
     assert.deepEqual(page.sent, [{ cmd: 'cancel' }, { cmd: 'cancel' }])
+  }
+})
+
+test('the page says that a send, a publication and the Hermes agent wait for a yes, no longer three seconds', async () => {
+  const said = { en: [/sending, publishing/, /your yes/], fr: [/envoyer, de publier/, /ton oui/], es: [/enviar, publicar/, /tu sí/], de: [/Senden, Veröffentlichen/, /dein Ja/] }
+  for (const language of LANGUAGES) {
+    const { words } = await open(RUNNING, { language })
+    const [sends, yes] = said[language]
+    assert.ok(sends.test(words.yesText) && /Hermes/.test(words.yesText), language)
+    assert.ok(yes.test(words.wayLongText), language)
+    assert.doesNotMatch(words.secondsText, /send|publi|envoy|envia|veröff/i, language)
   }
 })
 

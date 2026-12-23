@@ -32,6 +32,7 @@ final class Work {
     var looks: () -> Void = {}
     var clock: () -> Date = { Date() }
     var idle = 600.0  // seconds without a request before its brain is let go
+    var readyWithin = 60.0  // how long a request waits for a brain that says nothing
 
     private unowned let top: Behind
     private var brain: BrainProcess?
@@ -120,6 +121,12 @@ final class Work {
         outbox.append(task)
         warm()
         flush()
+        guard !ready else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + readyWithin) { [weak self, weak brain] in
+            guard let self, let brain, brain === self.brain, !self.ready, !self.outbox.isEmpty else { return }
+            brain.stop()
+            self.died(brain, L("Le cerveau de Talaria ne répond pas. Réessaie dans un instant."))
+        }
     }
 
     private func flush() {

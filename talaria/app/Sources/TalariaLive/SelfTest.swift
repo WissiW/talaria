@@ -1299,6 +1299,7 @@ enum SelfTest {
     if "slow" in sys.argv:
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
+    if "mute" in sys.argv: time.sleep(30)
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
@@ -1857,6 +1858,15 @@ enum SelfTest {
         }
         look { session.testStopBrain(); session.testBrain(command) }
 
+        // The capsule is already open: the picture it has shows what they had before the window came back.
+        _ = session.testGoLive(brain: command)
+        look { session.testPicture(0.5) }
+        let sentBefore = sent("task").count
+        look { _ = session.inFront("Que dit cette page ?") }
+        let went = until { sent("task").count > sentBefore }
+        check("La capsule est déjà ouverte : l'image d'avant le retour de la fenêtre ne part pas", went && sent("task").last?["image"] == nil, "\(went), \(sent("task").last?.keys.sorted() ?? [])")
+        look { session.testPicture(-600); session.stop(reason: "") }; wait(0.4); fresh()
+
         // The long answer of the agent.
         ask("Compare longuement les devis"); _ = until { text().hasPrefix(card) }
         yes(); _ = until { text() == neutral }
@@ -1937,6 +1947,16 @@ enum SelfTest {
         look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }
         check("Il meurt pendant que tu parles : le micro se ferme", open && until { look { ears.last?.isOpen == false && ears.last?.dropped == true } }, "")
         look { down = false; behind.key(down: false, at: clock) }; wait(0.3)
+        fresh()
+        look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }; wait(0.5)
+        look { old = ["mute"]; behind.work?.readyWithin = 1.5; behind.tuck() }
+        ask("À quelle heure ouvre le musée demain ?")
+        check("Un cerveau qui ne dit rien : elle finit par le dire", until { mode() == .error && text() == SessionController.refusal(L("Le cerveau de Talaria ne répond pas. Réessaie dans un instant.")) }, text())
+        look { old = []; behind.work?.readyWithin = 60 }
+        fresh()
+        ask("À quelle heure ouvre le musée demain ?")
+        check("… et la demande suivante en a un autre", until { text() == museum }, text())
+        look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }; wait(0.5)
         fresh()
         look { old = ["old"] }
         ask("À quelle heure ouvre le musée demain ?")

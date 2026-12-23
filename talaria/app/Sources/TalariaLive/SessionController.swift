@@ -899,7 +899,14 @@ final class SessionController {
     func inFront(_ words: String) -> String? {
         if locked() { return Self.asleep }
         if phase == .connecting { return L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.") }
-        if phase == .live { ask(words); return nil }
+        if phase == .live {
+            actions.async {  // a picture of before may be there, or on its way: it shows what they had just left
+                self.screen.captureNowAndWait()
+                self.talk.lock(); self.latestFrame = nil; self.talk.unlock()
+            }
+            ask(words)
+            return nil
+        }
         if let error = openQuiet() { return Self.refusal(error) }
         given = true
         DispatchQueue.main.async {  // once the capsule is there, which forgets what came before it

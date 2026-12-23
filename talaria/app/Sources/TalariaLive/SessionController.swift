@@ -1401,6 +1401,8 @@ final class SessionController {
         if !kept { (lines, touchedAt) = (Lines(), .distantPast) }
         begin(UUID().uuidString, errand: errand)
     }
+    /// The brain is sent the list of what is in front, and a first step of its plan is done.
+    func testSeen() { elements.capture(); _ = controlList(); turnActed = true }
     /// What is shown before a step (a question or not), answered at once.
     var testShown: ((_ asks: Bool, _ text: String, _ kind: String) -> Bool)?
     /// The app or the address that would be opened.
@@ -2726,6 +2728,7 @@ final class SessionController {
         // The target: a listed control by number (exact), a control by name (waited for), or x,y.
         var snapped: Snapper.Hit?
         var target: ScreenControl?
+        var aim = args["_at"] == nil ? point : nil   // the place the brain chose on the screen it saw
         let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if ["click", "type_text", "scroll"].contains(name) {
             if let id = number(args["element"]).map({ Int($0) }) {
@@ -2737,6 +2740,7 @@ final class SessionController {
                                                    + "Look at the new screenshot and list of controls."]
                 }
                 if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom") }
+                aim = meant.center
                 // Earlier actions of this turn may have moved things: aim where the control is now.
                 target = turnActed ? (elements.relocate(meant) ?? meant) : meant
             } else if point == nil, !label.isEmpty {
@@ -2816,8 +2820,9 @@ final class SessionController {
                 let taken = before.taken(from: point)
                 guard taken == now.taken(from: point) else { return false }
                 about = taken.name   // what they say yes to, whatever the model calls it
-            } else if known == nil, point != nil, hand == .scrolled {
-                hand = .used   // a bare point: what was scrolled is not under it any more
+            } else if known == nil, let point {   // a bare point: what was scrolled, or sorted again, is not under it any more
+                if hand == .scrolled { hand = .used }
+                if Consent.shifted(before.controls, now.controls, at: point.y) { return false }
             }
             let (yes, control) = Consent.same(known, before: before, now: now, hand: hand, about: about)
             if yes, let control { target = control; point = control.center }
@@ -2873,6 +2878,14 @@ final class SessionController {
             if approvals == "off" {
                 Trace.log("SANS ACCORD (validations Hermes coupées) : \(Trace.size(text))")
                 break
+            }
+            if name == "click", !kind.isEmpty, let before {
+                let (yes, control) = Consent.meant(target, from: aim, in: elements.asSent, now: before, about: (args["about"] as? String) ?? "")
+                guard yes else {
+                    return ["ok": false, "error": "Not done: things have moved since you looked, or several are called «\(target?.label ?? label)». "
+                                                   + "Give its number, or its place, from the new list."]
+                }
+                if let control { target = control; point = control.center }
             }
             known = target.flatMap { aimed in
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }

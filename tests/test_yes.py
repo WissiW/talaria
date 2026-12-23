@@ -564,8 +564,10 @@ LINE = (1, "ListItem", "Rapport.pdf", BUTTON)
 def test_the_delete_key_on_a_file_a_mail_or_a_photo_waits_for_a_yes(app, title):
     for before in ([], [("click", {"element": 1, "label": "Rapport.pdf"})]):
         desk = Desk([LINE], app=app, title=title)
-        desk.run(*before, ("press_keys", {"keys": "delete", "about": "Rapport.pdf"}))
-        assert [q["text"] for q in desk.questions] == ["Je supprime « Rapport.pdf » ?"] and not [c for c in desk.calls if c["action"] == "key"]
+        for keys in ("delete", "forwarddelete", "fn+delete"):   # what a Mac calls it
+            desk.shown.clear()
+            desk.run(*before, ("press_keys", {"keys": keys, "about": "Rapport.pdf"}))
+            assert [q["text"] for q in desk.questions] == ["Je supprime « Rapport.pdf » ?"] and not [c for c in desk.calls if c["action"] == "key"], keys
 
 
 @pytest.mark.parametrize("app, title, controls, steps", [

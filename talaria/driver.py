@@ -658,17 +658,41 @@ def _beside(screen: Screen, control: Control) -> Counter:
     return Counter(c.label for c in screen.controls.values() if c.label and c.box and abs(_centre(c)[1] - _centre(control)[1]) <= reach)
 
 
-def _same_window(before: Screen, now: Screen, about: str, placed: bool = False) -> bool:
+def _same_window(before: Screen, now: Screen, about: str) -> bool:
     """The title, the rows, the fields, the boxes, the amounts and what names the thing: the rest comes and goes (a notice,
-    « is typing »). With nothing on the screen to tell the thing by, all of it has to be the same. `placed`: at the same place too."""
+    « is typing »). With nothing on the screen to tell the thing by, all of it has to be the same."""
     wanted = things(about)
-    loose = lambda screen: [c for c in screen.controls.values() if _role(c) not in ("bouton", "lien", "menu")]  # noqa: E731
+    loose = lambda screen: [c for c in screen.controls.values() if c.label and _role(c) not in ("bouton", "lien", "menu")]  # noqa: E731
     known = bool(wanted) and wanted <= things(" ".join([before.title, *(c.label for c in loose(before))]))
 
     def told(screen: Screen) -> Counter:
-        return Counter((_still(c.label), placed and c.box) for c in (loose(screen) if known else screen.controls.values()) if (c.label or placed) and (
+        return Counter(_still(c.label) for c in (loose(screen) if known else screen.controls.values()) if c.label and (
             not known or _role(c) in ("ligne", "champ", "case", "onglet") or amounts(c.label) or wanted & things(c.label)))
     return _still(before.title) == _still(now.title) and told(before) == told(now)
+
+
+def _shifted(before: Screen, now: Screen, y: float) -> bool:
+    """Something with a name is elsewhere by now, or the line at this height no longer holds what it did: what was aimed at by its
+    place may be another row. What comes, goes or counts beside it is no move."""
+    was, there = {}, {}
+    for places, screen in ((was, before), (there, now)):
+        for c in screen.controls.values():
+            if c.box:
+                places.setdefault(_still(c.label), []).append(c.box)
+
+    def gone(box: Any, places: list) -> bool:   # a counter that gets wider takes a few points
+        return not any(abs(box[0] - b[0]) <= 8 and abs(box[1] - b[1]) <= 8 for b in places)
+    return any(gone(box, there.get(name, [])) and (box[1] <= y <= box[1] + box[3] or name and any(gone(b, was[name]) for b in there.get(name, [])))
+               for name in was for box in was[name])
+
+
+def _nearest(controls: list[Control], point: Any) -> Optional[Control]:
+    return min(controls, key=lambda c: sum(abs(a - b) for a, b in zip(_centre(c), point)), default=None)
+
+
+def _namesakes(screen: Screen, control: Control) -> list[Control]:
+    """All the controls of that kind and name: a list has one « Supprimer » on each row."""
+    return [c for c in screen.controls.values() if (c.role, c.label) == (control.role, control.label)]
 
 
 class Driver:
@@ -692,7 +716,8 @@ class Driver:
         self.screen = Screen()
         self.target = ""   # the app Talaria opened in this request; "" = the window in front
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
-        self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
+        self.shown = Screen()        # the list the brain last saw: what its numbers and its places mean
+        self._meant: Optional[Control] = None   # the control of that list this step gives by its number, or by its name and place
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
         self._held: Optional[float] = None   # when the user last spoke during a countdown
         self._asked = ""             # this step has had its countdown ("count") or its "yes": its second half does not wait again
@@ -920,7 +945,7 @@ class Driver:
         `element` means until the next one."""
         self._moved = None
         seen = self._look()
-        self.shown = self.screen.labels()
+        self.shown = self.screen
         return seen
 
     def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
@@ -932,7 +957,7 @@ class Driver:
             self._until_settled(seconds, cancelled, since=at, before=before, quiet=quiet)
             self._moved = None
         seen = self._look(reuse_ax=True)
-        self.shown = self.screen.labels()
+        self.shown = self.screen
         return seen
 
     def _look(self, *, with_image: bool = True, reuse_ax: bool = False) -> dict[str, Any]:
@@ -1030,7 +1055,7 @@ class Driver:
     def _target(self, args: dict[str, Any], *, wait: bool = True) -> tuple[Optional[Control], Optional[list[int]]]:
         """The control the call names (element checked against label), or its point."""
         element, label = args.get("element"), str(args.get("label") or "")
-        control = None
+        control = self._meant = None
         if element is not None:
             try:
                 number = int(element)
@@ -1040,7 +1065,8 @@ class Driver:
             # The number is from the list the brain saw; the window may have been read again since (a wait, a read,
             # an app that opened) and numbered anew: the name it had there says which control is meant.
             given = bool(label)
-            label = label or (self.shown.get(number, "") if number is not None else "")
+            self._meant = self.shown.controls.get(number) if number is not None else None
+            label = label or (self._meant.label if self._meant is not None else "")
             if control is not None and fold(label):
                 named, opposite = self.screen.find(label), opposed(label, control.label)
                 # A longer name that holds it (a message, cut short) keeps its number, unless another control has exactly
@@ -1057,6 +1083,9 @@ class Driver:
                 self._look(with_image=False)
                 control = self.screen.find(label)
         if control is not None:
+            if element is None and (point := self.screen.to_native(args.get("x"), args.get("y"))):   # of several, the one that is there
+                self._meant = _nearest(_namesakes(self.shown, control), point)
+                control = _nearest(_namesakes(self.screen, control), point)
             return control, None
         if args.get("x") is not None and args.get("y") is not None:
             point = self.screen.to_native(args.get("x"), args.get("y"))
@@ -1242,6 +1271,9 @@ class Driver:
         """A payment or a deletion: asked, then done on that same control only."""
         if not self._renumber(cu):   # the plan's own steps may have moved things since the brain looked
             return {"ok": False, "error": f"“{what or called}” is not on the screen any more."}
+        if self._astray(cu):
+            return {"ok": False, "error": f"Not done: things have moved since you looked, or several are called “{what or called}”. "
+                                          "Give its number, or its place, from the new list."}
         if (refused := self._refused(cu)):
             return refused
         before, under = self.screen, self._under(cu)
@@ -1257,8 +1289,22 @@ class Driver:
             return True
         there = [c for c in self.screen.controls.values() if (c.role, c.label) == (old[0].role, old[0].label)]
         if there:
-            cu["element"] = min(there, key=lambda c: sum(abs(a - b) for a, b in zip(_centre(c), _centre(old[0])))).index
+            cu["element"] = _nearest(there, _centre(old[0])).index  # type: ignore[union-attr]
         return bool(there)
+
+    def _astray(self, cu: dict[str, Any]) -> bool:
+        """The question would name one row and the yes take another: things moved since the brain aimed at this place, or at this one of
+        several « Supprimer »; or it only gave their name. Then the one whose line holds what the question names is meant."""
+        here, meant = self.screen.controls.get(cu.get("element")), self._meant  # type: ignore[arg-type]
+        if here is None:
+            return cu.get("coordinate") is not None and _shifted(self.shown, self.screen, cu["coordinate"][1])
+        several, given = _namesakes(self.screen, here), meant is not None and (meant.role, meant.label) == (here.role, here.label)
+        if max(len(several), len(_namesakes(self.shown, here))) < 2 or given and not _shifted(self.shown, self.screen, _centre(meant)[1]):
+            return False
+        wanted = things(self._about)
+        told = [c.index for c in several if wanted and wanted <= things(" ".join(_beside(self.screen, c)))]
+        cu["element"] = told[0] if told else here.index
+        return len(told) != 1
 
     def _find_again(self, before: Screen, under: list[Control], cu: dict[str, Any], cancelled: Callable[[], bool]) -> None:
         """After a yes: goes on only when what it was said to is still there."""
@@ -1288,8 +1334,8 @@ class Driver:
             return False
         if cu.get("element") is not None:
             control = under[0]
-            named = [[c for c in s.controls.values() if (c.role, c.label) == (control.role, control.label)] for s in (before, now)]
-            if len(named[0]) != len(named[1]):
+            named = [_namesakes(before, control), _namesakes(now, control)]
+            if control.label and len(named[0]) != len(named[1]):   # a notice has buttons with no name
                 return False
             if control.box:
                 reach = max(8.0, control.box[3] / 2)
@@ -1299,12 +1345,15 @@ class Driver:
             elif len(here := named[1]) != 1:   # no place known: only one of that name can be told
                 return False
             cu["element"] = here[0].index
-        elif under and [c.label for c in self._under(cu)] != [c.label for c in under]:
+        elif (under or self._asked == "yes") and [c.label for c in self._under(cu)] != [c.label for c in under]:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
-        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. At a point, on what has not moved.
-        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about, cu.get("coordinate") is not None)
+        alone = [c for c in under if max(len(_namesakes(before, c)), len(_namesakes(now, c))) < 2]
+        if (at := cu.get("coordinate") or next((_centre(c) for c in under if c not in alone), None)) and _shifted(before, now, at[1]):
+            return False
+        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
+        return any(identifies(c.label) for c in alone) or _same_window(before, now, self._about)
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""

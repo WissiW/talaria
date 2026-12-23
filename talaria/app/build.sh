@@ -29,7 +29,7 @@ ARCH="$(uname -m)"
 say "→ Compilation de Talaria Live…" "→ Building Talaria Live…"
 xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
   -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
-  -framework ScreenCaptureKit -framework WebKit \
+  -framework EventKit -framework ScreenCaptureKit -framework WebKit \
   "$HERE"/Sources/TalariaLive/*.swift -o "$BIN"
 
 say "→ Installation dans $APP" "→ Installing in $APP"
@@ -58,6 +58,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>NSMicrophoneUsageDescription</key><string>Talaria Live listens to you to act on your Mac when you speak to it.</string>
   <key>NSAppleEventsUsageDescription</key><string>Talaria Live reads the address of the open page so it never acts on a bank or tax site.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Talaria Live sets up its voice connection (WebRTC) from your Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Talaria reads your calendar when you ask it to.</string>
 </dict>
 </plist>
 PLIST
@@ -67,7 +68,12 @@ cat > "$APP/Contents/Resources/fr.lproj/InfoPlist.strings" <<'STRINGS'
 "NSMicrophoneUsageDescription" = "Talaria Live t'écoute pour agir sur ton Mac quand tu lui parles.";
 "NSAppleEventsUsageDescription" = "Talaria Live lit l'adresse de la page ouverte pour ne jamais agir sur un site de banque ou d'impôts.";
 "NSLocalNetworkUsageDescription" = "Talaria Live établit sa connexion vocale (WebRTC) depuis ton Mac.";
+"NSCalendarsFullAccessUsageDescription" = "Talaria lit ton agenda quand tu le demandes.";
 STRINGS
+# The calendar's in Spanish and German too.
+mkdir -p "$APP/Contents/Resources/es.lproj" "$APP/Contents/Resources/de.lproj"
+echo '"NSCalendarsFullAccessUsageDescription" = "Talaria lee tu calendario cuando se lo pides.";' > "$APP/Contents/Resources/es.lproj/InfoPlist.strings"
+echo '"NSCalendarsFullAccessUsageDescription" = "Talaria liest deinen Kalender, wenn du es darum bittest.";' > "$APP/Contents/Resources/de.lproj/InfoPlist.strings"
 
 # macOS ties the permissions to the signature. The default, ad-hoc, ties them to this exact build: they are granted
 # again after each update, and no other program can pass itself off as Talaria to inherit them. A certificate named

@@ -23,12 +23,21 @@ struct Front {
     }
 }
 
-/// A payment, a deletion or an access: which steps wait for the user's yes, and the words of the question. The rules and the word
+/// A payment, a deletion, an access or a send: which steps wait for the user's yes, and the words of the question. The rules and the word
 /// lists are those of safety.py and driver.py (a test there compares the lists).
 enum Consent {
     typealias Named = (kind: String, name: String)
 
     static let formWords = ["confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen"]
+    /// The ones that send or publish: a yes too (see `goes`). A form is sent; a link opened to everyone is published.
+    static let sendWords = [
+        "envoyer", "envoi", "send", "enviar", "senden", "absenden", "abschicken", "verschicken", "versenden", "soumettre", "submit", "einreichen",
+    ]
+    static let publishWords = [
+        "publier", "publish", "post", "publicar", "postear", "veröffentlichen", "posten",
+        "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
+        "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
+    ]
     static let payWords = [
         "payer", "paiement", "pay", "payment", "virement", "acheter", "buy", "purchase", "commander", "passer la commande",
         "place order", "checkout", "pagar", "pago", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
@@ -187,6 +196,11 @@ enum Consent {
         let verbs = words.filter { !placeWords.contains($0) }.map(plain)
         if control.kind == "lien" { return verbs.contains { "\(plain(text)) ".hasPrefix($0 + " ") } }
         return ["ligne", "texte"].contains(control.kind) && verbs.contains(plain(text))
+    }
+
+    /// "send" or "publish" when one of these controls does it, else "": a field named after it, or a row that speaks of it, does not.
+    static func goes(_ names: [Named]) -> String {
+        names.contains { does($0, sendWords) } ? "send" : names.contains { does($0, publishWords) } ? "publish" : ""
     }
 
     private static func orders(_ control: Named) -> Bool {

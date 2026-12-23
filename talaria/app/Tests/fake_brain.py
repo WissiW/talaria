@@ -201,7 +201,10 @@ def start(task):
     elif "veille" in text:
         later(0.4, task_id, {"type": "tool", "id": task_id, "name": "ask_agent", "about": text, "chars": 0})
         later(0.5, task_id, {"type": "done", "id": task_id, "text": "Ton agent s'en occupe."})
-    elif "le mot" in text:   # a send, which waits for its countdown
+    elif "la fiche" in text:   # a form, which counts three seconds
+        later(0.4, task_id, act(task_id, "Valider", 1))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
+    elif "le mot" in text:   # a send, which waits for a yes
         later(0.4, task_id, act(task_id, "Envoyer", 1))
         later(0.45, task_id, {"type": "actions_end", "id": task_id})
     elif text.startswith("Pose-moi"):

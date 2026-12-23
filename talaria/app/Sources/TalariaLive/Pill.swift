@@ -145,7 +145,7 @@ final class Pill: NSObject, NSWindowDelegate {
         case .leftMouseDown:
             // Not from the text field at the bottom, where a drag selects words.
             let field = layout.typing && activity.phase == .live && Pill.size.height - at.y > layout.glass.maxY - 46
-            // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
+            // Nor while it counts down or asks: a press then is for « Annuler », however it trembles.
             held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
         case .leftMouseDragged:
             guard let held else { return false }
@@ -347,11 +347,10 @@ final class Pill: NSObject, NSWindowDelegate {
             layout.clicked = false
         }
     }
-    func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil, whole: Bool = false) {
+    func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil) {
         if text != nil { letThrough(false) }
         Activity.main {
             if let asking, $0.asking?.number != asking.number { $0.asking = asking; self.rest = self.mouse() }
-            if $0.whole != whole { $0.whole = whole }
             $0.countdown = text.map { ($0, left, total) }
         }
     }
@@ -463,9 +462,9 @@ struct PillView: View {
         let words = activity.words
         let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
         let asks = activity.asking != nil  // read whole, beside two buttons
-        let whole = asks || activity.whole, tall = whole && Words.height(text) > Words.most
+        let tall = asks && Words.height(text) > Words.most
         let long = words.reply && Words.height(text) > Words.limit || tall
-        let lines = words.yours ? 2 : words.reply || whole ? nil : 4
+        let lines = words.yours ? 2 : words.reply || asks ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let cards = Choices.cards(choices)
         let stages = long ? [] : activity.stages  // a long answer takes the room

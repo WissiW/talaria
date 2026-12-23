@@ -425,7 +425,7 @@ enum Judge {
             return read && !asked
                 ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
         }
-        return asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order, kind: "")
+        return .ask(L("Je confie ça à ton agent ?"), control: order, kind: "")
     }
 }
 

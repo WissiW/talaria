@@ -10,7 +10,7 @@ struct SettingsData {
     var guidedCursorSeconds = 0.8       // the same, in guided ("slow cursor") mode
     var guided = false
     var hello = true                    // the sound and the hello when it is called
-    var confirmSeconds = 3.0            // pause before a send, payment or deletion
+    var confirmSeconds = 3.0            // pause before a form or a shortcut (a send, a payment, a deletion or an access waits for a yes)
     var frameInterval = 1.0             // seconds between idle screen frames
     var maxFrameWidth = 1280            // frames are scaled down to this width
     var snapRadius = 48.0               // points around the model's aim searched for the named control

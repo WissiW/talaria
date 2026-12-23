@@ -314,32 +314,28 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
     "J'affiche un message":
         ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
-    "J'envoie à %@, mais je n'arrive pas à lire le texte":
-        ("I'm sending to %@, but I can't read the text", "Envío a %@, pero no consigo leer el texto", "Ich sende an %@, kann den Text aber nicht lesen"),
-    "J'envoie dans « %@ », mais je n'arrive pas à lire le texte":
-        ("I'm sending in “%@”, but I can't read the text", "Envío en «%@», pero no consigo leer el texto", "Ich sende in „%@“, kann den Text aber nicht lesen"),
-    "J'envoie, mais je ne vois pas à qui : « %@ »":
-        ("I'm sending, but I can't see who to: “%@”", "Envío, pero no veo a quién: «%@»", "Ich sende, sehe aber nicht, an wen: „%@“"),
-    "J'envoie, mais je ne vois ni le texte, ni à qui":
-        ("I'm sending, but I can't see the text or who it goes to", "Envío, pero no veo ni el texto ni a quién", "Ich sende, sehe aber weder den Text noch, an wen"),
-    "J'envoie à %@ : « %@ »":
-        ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
-    "J'envoie dans « %@ » : « %@ »":
-        ("I'm sending in “%@”: “%@”", "Envío en «%@»: «%@»", "Ich sende in „%@“: „%@“"),
-    "J'envoie : « %@ »":
-        ("I'm sending: “%@”", "Envío: «%@»", "Ich sende: „%@“"),
-    "Je supprime : « %@ »":
-        ("I'm deleting: “%@”", "Elimino: «%@»", "Ich lösche: „%@“"),
-    "Je paie : « %@ »":
-        ("I'm paying: “%@”", "Pago: «%@»", "Ich bezahle: „%@“"),
-    "Je publie : « %@ »":
-        ("I'm publishing: “%@”", "Publico: «%@»", "Ich veröffentliche: „%@“"),
-    "le texte saisi":
-        ("the typed text", "el texto escrito", "der eingegebene Text"),
+    "Je n'arrive pas à lire le texte : je l'envoie à %@ ?":
+        ("I can't read the text: shall I send it to %@?", "No consigo leer el texto: ¿lo envío a %@?", "Ich kann den Text nicht lesen: Soll ich ihn an %@ senden?"),
+    "Je n'arrive pas à lire le texte : je l'envoie dans « %@ » ?":
+        ("I can't read the text: shall I send it in “%@”?", "No consigo leer el texto: ¿lo envío en «%@»?", "Ich kann den Text nicht lesen: Soll ich ihn in „%@“ senden?"),
+    "Je ne vois pas à qui : j'envoie « %@ » ?":
+        ("I can't see who it goes to: shall I send “%@”?", "No veo a quién va: ¿envío «%@»?", "Ich sehe nicht, an wen es geht: Soll ich „%@“ senden?"),
+    "Je ne vois ni le texte, ni à qui : j'envoie ?":
+        ("I can't see the text or who it goes to: shall I send it?", "No veo ni el texto ni a quién va: ¿lo envío?", "Ich sehe weder den Text noch, an wen er geht: Soll ich ihn senden?"),
+    "J'envoie à %@ : « %@ » ?":
+        ("Shall I send this to %@: “%@”?", "¿Envío esto a %@: «%@»?", "Soll ich das an %@ senden: „%@“?"),
+    "J'envoie dans « %@ » : « %@ » ?":
+        ("Shall I send this in “%@”: “%@”?", "¿Envío esto en «%@»: «%@»?", "Soll ich das in „%@“ senden: „%@“?"),
+    "Je publie dans « %@ » : « %@ » ?":
+        ("Shall I publish this in “%@”: “%@”?", "¿Publico esto en «%@»: «%@»?", "Soll ich das in „%@“ veröffentlichen: „%@“?"),
+    "Je publie : « %@ » ?":
+        ("Shall I publish this: “%@”?", "¿Publico esto: «%@»?", "Soll ich das veröffentlichen: „%@“?"),
+    "Rien n'est parti : ton texte est toujours là.":
+        ("Nothing was sent: your text is still there.", "No he enviado nada: tu texto sigue ahí.", "Es ist nichts rausgegangen: dein Text ist noch da."),
+    "Sans réponse de ta part, rien n'est parti : ton texte est toujours là.":
+        ("You didn't answer, so nothing was sent: your text is still there.", "No has respondido, así que no he enviado nada: tu texto sigue ahí.", "Du hast nicht geantwortet, also ist nichts rausgegangen: dein Text ist noch da."),
     "J'envoie le message":
         ("I'm sending the message", "Envío el mensaje", "Ich sende die Nachricht"),
-    "J'appuie sur %@ (envoi ou suppression)":
-        ("I'm pressing %@ (sends or deletes)", "Pulso %@ (envía o elimina)", "Ich drücke %@ (sendet oder löscht)"),
     "« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.":
         ("“%@” is protected: Talaria does not touch it. The user does it themselves.", "«%@» está protegido: Talaria no lo toca. Lo hace el usuario.", "„%@“ ist geschützt: Talaria fasst es nicht an. Das macht der Nutzer selbst."),
     "« %@ » est protégé : Talaria ne l'ouvre pas.":
@@ -384,10 +380,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Something changed in the meantime, so I did nothing. Shall I try again?", "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?", "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"),
     "Regarde l'écran : je le fais ?":
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
-    "J'envoie « %@ » ?":
-        ("Shall I send “%@”?", "¿Envío «%@»?", "Soll ich „%@“ senden?"),
-    "%@. Je le fais ?":
-        ("%@. Shall I?", "%@. ¿Lo hago?", "%@. Soll ich?"),
     "J'appuie sur %@ pour envoyer ?":
         ("Shall I press %@ to send?", "¿Pulso %@ para enviar?", "Soll ich zum Senden %@ drücken?"),
     "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?":
@@ -420,8 +412,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("This request for your agent was written on the screen or on a page, so I am not passing it on by myself. Say it to me if you want it.", "Esta petición para tu agente estaba en la pantalla o en una página, así que no se la paso por mi cuenta. Dímela si la quieres.", "Diese Bitte an deinen Agenten stand auf dem Bildschirm oder auf einer Seite, also gebe ich sie nicht von mir aus weiter. Sag sie mir, wenn du sie willst."),
     "J'ajoute %@":
         ("Adding %@", "Añado a %@", "Ich füge %@ hinzu"),
-    "Je confie à ton agent : %@":
-        ("Handing to your agent: %@", "Le encargo a tu agente: %@", "Ich gebe deinem Agenten: %@"),
     "Je confie ça à ton agent ?":
         ("Shall I hand this to your agent?", "¿Se lo encargo a tu agente?", "Soll ich das deinem Agenten geben?"),
     "Je confie ça à ton agent":

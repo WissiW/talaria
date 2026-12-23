@@ -451,13 +451,13 @@ def test_one_gesture_is_counted_down_once(step):
 def test_the_countdown_before_enter_shows_what_is_sent():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, ("type_text", {"text": "ok pour demain", "submit": True}))
-    assert countdowns(shown)[0]["text"] == "ok pour demain"
+    assert [m["text"] for m in countdowns(shown)] == ["I'm sending: “ok pour demain”"]
 
 
 def test_two_sends_in_one_plan_wait_twice():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, *[("type_text", {"text": text, "submit": True}) for text in ("à demain", "bonne soirée")])
-    assert [m["text"] for m in countdowns(shown)] == ["à demain", "bonne soirée"]
+    assert [m["text"] for m in countdowns(shown)] == ["I'm sending: “à demain”", "I'm sending: “bonne soirée”"]
 
 
 @pytest.mark.parametrize("approvals", ["manual", "off"])
@@ -472,7 +472,8 @@ def test_a_stop_while_the_message_is_typed_keeps_it_from_leaving(approvals):
 def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name):
     d, calls, shown, _ = make("Discord", "", [(1, "Edit", name, BOX)])
     run(d, ("type_text", {"label": name, "text": "ok pour demain", "submit": True}))
-    assert [m["text"] for m in countdowns(shown)] == ["ok pour demain"]
+    [said] = [m["text"] for m in countdowns(shown)]
+    assert said.startswith(f"I'm sending in “{name[:15]}") and said.endswith("“ok pour demain”")
 
 
 @pytest.mark.parametrize("name", ["Rechercher ou démarrer une discussion", "Search", "Champ de recherche", "Buscar un chat", "Suchen"])
@@ -480,7 +481,7 @@ def test_looking_for_someone_in_a_chat_app_does_not_wait(name):
     d, calls, shown, _ = make("WhatsApp.Root", "", [(1, "Edit", name, BOX), (2, "Edit", "Message", (10, 400, 80, 30))])
     run(d, ("type_text", {"label": name, "text": "Paul", "submit": True}),
         ("type_text", {"label": "Message", "text": "ok pour demain", "submit": True, "intent": "send"}))
-    assert [m["text"] for m in countdowns(shown)] == ["ok pour demain"]
+    assert [m["text"] for m in countdowns(shown)] == ["I'm sending in “Message”: “ok pour demain”"]
 
 
 @pytest.mark.parametrize("name,said,intent", [

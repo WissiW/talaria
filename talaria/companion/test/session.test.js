@@ -297,6 +297,37 @@ test('a countdown shows and counts down; Esc cancels the request', () => {
   assert.equal(r.session.snapshot().countdown, undefined)
 })
 
+/** A message to Paul about to leave: « about » is all of its countdown that a yes may repeat. */
+function leaving (r, text = "J'envoie à Paul : « On se voit lundi ou mardi ? »") {
+  working(r, 'Demande à Paul quand on se voit')
+  r.session.onBrain({ type: 'countdown', seconds: 3, text, about: "Envoyer J'envoie" })
+}
+
+test('the words of a message about to leave, its title or its name are not a yes to it: « Oui, mardi » corrects them', () => {
+  const titled = "J'envoie dans « Réunion de mardi » : « Je te dis tout ce soir »"
+  const pair = "J'envoie dans « Paul, Marie » : « Je te dis tout ce soir »"
+  for (const [words, held, text] of [['Oui, mardi', true], ['Ok, Paul', true], ['Oui, mardi', true, titled], ['Ok, Marie', true, pair], ['Oui, envoie', false], ['Ok, vas-y', false]]) {
+    const r = rig()
+    live(r)
+    leaving(r, text)
+    r.session.onUserText(words)
+    assert.equal(r.sent.at(-1).type === 'hold', held, `${words} / ${text}`)
+  }
+})
+
+test('a correction typed in the capsule stops the send, even with words of the message', () => {
+  for (const [words, stops] of [['mardi', true], ['lundi', true], ['à Paul', true], ['oui', false], ['envoie', false], ['oui, envoie', false]]) {
+    const r = rig()
+    live(r)
+    leaving(r)
+    const id = r.session.active
+    r.sent.length = 0
+    assert.equal(r.session.ask(words, { mine: true }), true)
+    assert.deepEqual(r.sent.map(m => m.type), stops ? ['cancel', 'task'] : [], words)
+    assert.equal(r.session.active === id, !stops, words)
+  }
+})
+
 test('a countdown that comes after Esc shows nothing and leaves the Esc key to the other apps', () => {
   const r = rig()
   live(r)
@@ -1103,6 +1134,86 @@ test('« Reconnexion… » lasts as long as the cut, even when a task ends meanw
   assert.equal(r.session.snapshot().reconnecting, false)
 })
 
+test('the plan of a request: shown while it runs, ticked, then folded away', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Trouve le prix du billet et note-le')
+  const id = r.sent.find(m => m.type === 'task').id
+  r.session.onBrain({ type: 'plan', id, items: ['Ouvrir Mail', 'Trouver le billet', 'Noter le prix'], why: 'Le plus récent.' })
+  r.session.onBrain({ type: 'action', id, call: { call_id: '1', name: 'open_app', args: { name: 'Mail' }, part: 1 } })
+  r.session.onBrain({ type: 'action', id, call: { call_id: '2', name: 'click', args: { label: 'Billet' }, part: 2 } })
+  assert.deepEqual(r.session.snapshot().plan.map(s => s.state), ['todo', 'todo', 'todo'], 'written is not done')
+  const start = part => r.session.onBrain({ type: 'stage', id, call_id: String(part), part, state: 'start' })
+  const end = (part, how) => r.session.onBrain({ type: 'result', id, call_id: String(part), part, name: 'click', ok: true, ...how })
+  const states = () => r.session.snapshot().plan.map(s => s.state)
+  start(1)
+  assert.equal(r.session.snapshot().why, 'Le plus récent.')
+  assert.equal(r.session.items.find(i => i.call === '1').started, true, 'the same message starts its action')
+  end(1)
+  start(2)
+  assert.deepEqual(states(), ['done', 'doing', 'todo'])
+  end(2, { ok: false, proved: false })
+  assert.deepEqual(states(), ['done', 'todo', 'todo'], 'stopped, or no yes: neither done nor failed')
+  start(2)
+  end(2, { proved: false })
+  assert.deepEqual(states(), ['done', 'doing', 'todo'], 'nothing found to read: the brain looks at the screen')
+  start(2)
+  end(2, { ok: false })
+  assert.deepEqual(states(), ['done', 'failed', 'todo'])
+  start(2)
+  end(2)
+  r.session.onBrain({ type: 'done', id, text: '42 €.' })
+  assert.deepEqual(r.session.snapshot().plan.map(s => s.state), ['done', 'done', 'todo'])
+  r.tick(3100)
+  assert.deepEqual(r.session.snapshot().plan, [])
+})
+
+test('the brain takes back the plan of a request that was corrected: an empty list', () => {
+  const r = rig()
+  live(r)
+  r.session.ask('Trouve le prix du billet')
+  const id = r.session.active
+  r.session.onBrain({ type: 'plan', id, items: ['Ouvrir Mail', 'Trouver le billet', 'Noter le prix'] })
+  r.session.onBrain({ type: 'plan', id: 'autre', items: [] })
+  assert.equal(r.session.snapshot().plan.length, 3)
+  r.session.onBrain({ type: 'plan', id, items: [] })
+  assert.deepEqual(r.session.snapshot().plan, [])
+})
+
+test('a session cut in the middle of a plan leaves none of it to the next one', () => {
+  for (const reason of ['', 'Gemini Live : 1006']) {
+    const r = rig()
+    live(r)
+    r.session.ask('Trouve le prix du billet')
+    const id = r.session.active
+    r.session.onBrain({ type: 'plan', id, items: ['Ouvrir Mail', 'Trouver le billet', 'Noter le prix'] })
+    r.session.onBrain({ type: 'stage', id, call_id: '1', part: 1, state: 'start' })
+    r.session.stop(reason)
+    assert.deepEqual(r.session.snapshot().plan, [])
+    r.session.start()
+    assert.deepEqual(r.session.snapshot().plan, [])
+  }
+})
+
+test('a plan goes at once when the task is stopped, when choices come, or with another request', () => {
+  const items = ['Un', 'Deux', 'Trois']
+  for (const end of [
+    (r, id) => r.session.cancelCurrent(),
+    (r, id) => r.session.onBrain({ type: 'done', id, text: 'Lequel ?', choices: [{ title: 'A' }, { title: 'B' }] }),
+    (r, id) => r.session.ask('Ouvre Notes')
+  ]) {
+    const r = rig()
+    live(r)
+    r.session.ask('Une longue demande')
+    const id = r.sent.find(m => m.type === 'task').id
+    r.session.onBrain({ type: 'plan', id: 'autre', items })
+    assert.deepEqual(r.session.snapshot().plan, [], 'not the plan of a request that is over')
+    r.session.onBrain({ type: 'plan', id, items })
+    assert.equal(r.session.snapshot().plan.length, 3)
+    end(r, id)
+    assert.deepEqual(r.session.snapshot().plan, [])
+  }
+})
 test('the voice cannot connect: the session goes on in writing, and the microphone button tries the voice again', () => {
   const r = rig()
   r.session.start()

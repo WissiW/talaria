@@ -122,6 +122,18 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Listening", "Escuchando", "Hört zu"),
     "Micro coupé":
         ("Mic off", "Micrófono apagado", "Mikrofon aus"),
+    "à venir":
+        ("to come", "pendiente", "steht an"),
+    "en cours":
+        ("under way", "en curso", "läuft"),
+    "fait":
+        ("done", "hecho", "erledigt"),
+    "sauté":
+        ("skipped", "omitido", "übersprungen"),
+    "pas vérifié":
+        ("not checked", "sin comprobar", "nicht geprüft"),
+    "raté":
+        ("failed", "fallido", "fehlgeschlagen"),
     "La voix ne passe pas sur ce réseau.":
         ("The voice cannot get through on this network.", "La voz no pasa por esta red.", "Die Stimme kommt in diesem Netz nicht durch."),
     "En attendant, écris-moi ta demande.":
@@ -276,6 +288,12 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
     "J'affiche un message":
         ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
+    "J'envoie à %@":
+        ("I'm sending to %@", "Envío a %@", "Ich sende an %@"),
+    "J'envoie à %@ : « %@ »":
+        ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
+    "J'envoie dans « %@ » : « %@ »":
+        ("I'm sending in “%@”: “%@”", "Envío en «%@»: «%@»", "Ich sende in „%@“: „%@“"),
     "J'envoie : « %@ »":
         ("I'm sending: “%@”", "Envío: «%@»", "Ich sende: „%@“"),
     "Je supprime : « %@ »":

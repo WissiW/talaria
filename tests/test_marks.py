@@ -572,7 +572,7 @@ def test_an_address_anywhere_else_waits_for_nothing(app, title, label, text):
 def test_a_command_with_an_address_and_a_message_that_holds_one_keep_their_own_sentence():
     assert Room().ask(("Clone le dépôt", [act(line("git clone git@github.com:acme/site.git"))])).waits == ["Dans le terminal : git clone git@github.com:acme/site.git"]
     room = Room("Slack", "Paul - Slack", [("Edit", "Message")]).ask(("Envoie à Paul l'adresse de Léa", [act(("type_text", {"label": "Message", "text": "Son mail : lea@orange.example", "submit": True}))]))
-    assert room.waits == ["Son mail : lea@orange.example"]
+    assert room.waits == ["J'envoie dans « Paul » : « Son mail : lea@orange.example »"]
 
 
 # ── 6. An errand the Hermes agent hands over ─────────────────────────────────
@@ -598,7 +598,7 @@ def test_an_errand_s_words_are_not_the_user_s():
 def test_with_somebody_there_a_send_keeps_its_three_seconds():
     for idle in (0, 60, None):
         room = errand(HELLO, idle=idle)
-        assert room.waits == ["Bonjour Paul"] and not room.questions and ("key", "return") in room.done
+        assert room.waits == ["J'envoie dans « Paul » : « Bonjour Paul »"] and not room.questions and ("key", "return") in room.done
 
 
 @pytest.mark.parametrize("step, question", [(HELLO, "J'envoie « Bonjour Paul » ?"), (("click", {"label": "Envoyer"}), "Je clique sur « Envoyer » ?"),
@@ -620,7 +620,7 @@ def test_the_two_minutes_go_on_during_the_errand_and_talaria_s_own_gestures_are_
 
 def test_a_request_of_the_user_s_own_is_never_an_errand():
     room = Room(**SLACK).ask(("Écris bonjour à Paul", [act(HELLO)]), task={"idle": 500})
-    assert room.waits == ["Bonjour Paul"] and not room.questions
+    assert room.waits == ["J'envoie dans « Paul » : « Bonjour Paul »"] and not room.questions
 
 
 # ── 9. The settings of now ───────────────────────────────────────────────────
@@ -1283,7 +1283,7 @@ def test_two_fields_typed_one_after_the_other_are_not_one_address():
 def test_in_a_chat_the_message_itself_is_shown(label):
     text = "Son mail : lea@orange.example, elle quitte Paul"
     room = Room("Slack", "Paul - Slack", [("Edit", label)]).ask(("Envoie ici l'adresse de Léa", [act(("type_text", {"label": label, "text": text, "submit": True}))]))
-    assert len(room.waits) == 1 and text.startswith(room.waits[0][:30])
+    assert room.waits == [f"J'envoie dans « Paul » : « {text} »"]
 
 
 # Keys that delete or pay

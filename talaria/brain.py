@@ -2063,7 +2063,7 @@ LOOK = {"type": "function", "function": {
     "parameters": {"type": "object", "properties": {}}}}
 UNSEEN = {   # why there is no picture, when the app says it
     "protected": "This window is a protected app or site: Talaria never looks at one. Say so.",
-    "access": "macOS does not let Talaria see the screen. Say so, and where to allow it: System Settings, Privacy & Security, Screen Recording."}
+    "access": "macOS does not let Talaria see the screen. Say so, and where to allow it: System Settings, Privacy & Security, Accessibility and Screen Recording."}
 REACHES = ("mail", "messages", "calendar", "files")
 USE_SCREEN = {"type": "function", "function": {
     "name": "use_screen", "description": "The request needs the screen: they are asked whether you may use it, and it starts there with a yes. Ends the request.",

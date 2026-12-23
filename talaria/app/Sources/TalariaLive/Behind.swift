@@ -68,7 +68,7 @@ final class Behind {
         pill = Pill(activity: activity, second: true, edge: edge)
         key.tell = { [weak self] step in self?.follow(step) }
         pill.onStop = { [weak self] in self?.stop() }
-        pill.onClose = { [weak self] in self?.tuck() }
+        pill.onClose = { [weak self] in self?.tuck(); self?.pill.releaseKeys() }  // a sphere that waits may take its place
         pill.onOpen = { [weak self] in self?.opened() }
         pill.onYes = { [weak self] _ in self?.reply(.yes) }
         pill.onCancel = { [weak self] in self?.reply(.no) }
@@ -326,6 +326,7 @@ final class Behind {
         var personal = false
         /// An answer shown as it is, that asks nothing: only the last one waits for a click.
         var plain = false
+        var shown = false  // its text has been at the top
         /// It took too long to show itself, or it was put off: its sphere alone, until a click.
         var folded = false
         var stops: (() -> String)?
@@ -406,6 +407,7 @@ final class Behind {
         presented = Date()
         since = presented
         if open {
+            out?.slip.shown = true
             write(slip.line, slip.choices, stops: slip.stops)
             if slip.goes != nil { later(max(Settings.shared.data.confirmSeconds, Self.reading(slip.line.text)), go) }
             else { later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire) }
@@ -441,7 +443,7 @@ final class Behind {
         var slip = slip
         slip.folded = true
         out = nil
-        if slip.plain { waiting.removeAll { $0.plain } }
+        if slip.plain, slip.shown { waiting.removeAll { $0.plain && $0.shown } }
         waiting.append(slip)
     }
 
@@ -458,8 +460,8 @@ final class Behind {
         if let out {
             if !out.open { present(open: true) }
             presented = .distantPast  // they are here: it will have been read
-        } else if activity.line?.half == true { tellStatus() } else { return }
-        pill.releaseKeys()  // they go on typing where they were
+        } else if activity.line?.half == true { tellStatus() }
+        if activity.line?.field != true { pill.releaseKeys() }  // they go on typing where they were
     }
 
     private func reply(_ reply: Reply) {
@@ -483,6 +485,7 @@ final class Behind {
         if out == nil, !own, fullScreen(), !waiting.isEmpty {
             waiting[waiting.count - 1].folded = false
             come(waiting.count - 1)
+            if out?.open == true { presented = .distantPast }  // they asked for it: it will have been read
             return true
         }
         return tellStatus()

@@ -38,7 +38,7 @@ final class MacSpot: Spot {
         guard let frame = Inspector.frontWindowFrame(), let there = Self.inFront(app.processIdentifier, frame) else { return }
         page = read(there, 0.5)
         guard Self.guarded(title, page, browser: there.browser, asking: { SafetyGuard().frontIsProtected() }) == nil else { why = .protected; return }
-        if let hidden = Self.hidden(there) { why = hidden; return }
+        if let hidden = Self.hidden(there, page) { why = hidden; return }
         guard let picture = Self.capture(there.id) else { return }
         // Another page may have come while it was taken. They are still speaking: a slow browser has the time to answer.
         let after = Self.again(there), now = read(after ?? there, 1.5)
@@ -84,11 +84,12 @@ final class MacSpot: Spot {
     }
 
     /// Why this window may not be looked at now, if so: something in it is protected, one of two pages side by side is enough, or
-    /// its page did not answer.
-    static func hidden(_ window: Veil.Window) -> Why? {
+    /// its page did not answer. `page`: what was just read of it, with more time.
+    static func hidden(_ window: Veil.Window, _ page: Veil.Page = .init()) -> Why? {
         let cover = Veil.now(fresh: true)
         guard cover.windows.contains(window.id) || cover.apps.contains(window.pid) else { return nil }
-        return cover.late.contains(window.id) ? .missed : .protected
+        guard cover.late.contains(window.id) else { return .protected }
+        return page.address == nil || page.late ? .missed : nil
     }
 
     /// Judged once more by the lists there are now: at the first hold, the apps and sites they protect come after the picture.
@@ -121,7 +122,8 @@ final class MacSpot: Spot {
             guard let shot else { return without(why) }
             // What is in the picture is judged, not what the window shows now: they may have gone on to something else.
             guard Self.mayLeave(shot.window, shot.page), then.map({ Self.mayLeave(shot.window, $0) }) ?? true else { return without(.protected) }
-            if shot.window.browser, shot.page.address == nil, let hidden = Self.hidden(shot.window) { return without(hidden) }
+            // Its page was never read. Off the screen (another Space), nothing can say any more what it is.
+            if shot.window.browser, shot.page.address == nil, let hidden = Self.again(shot.window) == nil ? .missed : Self.hidden(shot.window) { return without(hidden) }
             func isLetter(_ page: Veil.Page, _ title: String) -> Bool { SafetyGuard.isLetter(app: shot.window.names, browser: shot.window.browser, address: page.address, title: title) }
             let letter = isLetter(shot.page, shot.window.title) || then.map { isLetter($0, $0.name) } ?? false
             return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter]

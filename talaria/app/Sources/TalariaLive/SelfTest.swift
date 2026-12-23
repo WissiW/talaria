@@ -1601,6 +1601,42 @@ enum SelfTest {
             wait(1.2)
             check("… ouverte d'un clic, elle s'en va pour de bon", gone(), text())
             fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false); ask("Quand part le train ?", reads: false)
+            let second = until { text() == train }
+            _ = until(3) { sphere() }
+            click()
+            check("Deux demandes de suite : la première réponse, pas lue, n'efface pas la seconde qui attend derrière", second && text() == train, "\(second), \(text())")
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false)
+            look { away = 40 }; _ = until { sphere() }
+            look { away = 0 }
+            ask("Quand part le train ?"); _ = until { text() == train }; _ = until(3) { sphere() }
+            look { behind.tuck() }; wait(0.5)
+            click()
+            check("… ni celle qui, arrivée trop tard, ne s'est jamais montrée", text() == museum, text())
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { sphere() }
+            ask("C'est quoi mon adresse ?"); _ = until { text() == L("J'ai ta réponse. Clique pour la lire.") }
+            look { behind.pill.testKeys = true }
+            square()
+            let crossed = until(2) { sphere() } && !look { behind.pill.testHasKeys() }
+            fresh()
+            look { behind.note(String(repeating: "un mot ", count: 24)); behind.pill.testKeys = true }; wait(0.5)
+            click()
+            check("La croix, ou un clic sur une phrase : le clavier n'est jamais gardé, même si une sphère reste", crossed && !look { behind.pill.testHasKeys() }, "\(crossed)")
+            look { behind.pill.testKeys = nil }
+            fresh()
+            look { full = true }
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { text() == museum }
+            wait(1.2)
+            let missed = gone()
+            press(0.1); wait(0.2)
+            let given = text() == museum
+            wait(1.2)
+            let read = gone()
+            press(0.1); wait(0.2)
+            check("En plein écran, l'appui court rend la réponse manquée, une fois ; le suivant ouvre la capsule", missed && given && read && look { presses == 1 }, "\(missed), \(given), \(read), \(presses)")
+            fresh()
             ask("C'est quoi mon adresse ?"); _ = until { sphere() }
             for (words, answer) in [("À quelle heure ouvre le musée demain ?", museum), ("Quand part le train ?", train)] { ask(words); _ = until { text() == answer }; _ = until(3) { sphere() } }
             click()
@@ -1856,6 +1892,18 @@ enum SelfTest {
                   "\(nothing), \(session.testActions.suffix(from: before)), \(sent("early").count)")
             look { session.stop(reason: "") }; wait(0.6); fresh()
         }
+        wait(4.6)
+        look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+        let inFront = session.frontPID
+        var ahead: pid_t = 1
+        look { session.frontPID = { ahead } }
+        before = session.testActions.count
+        ask("ferme la fenêtre", reads: false); _ = until { text() == screen }; yes()
+        wait(0.8)
+        look { ahead = 2 }
+        wait(3)
+        check("… et s'ils sont passés à une autre app pendant ce temps, le geste ne s'y fait pas", session.testActions.count == before, "\(session.testActions.suffix(from: before))")
+        look { session.frontPID = inFront; session.stop(reason: "") }; wait(0.6); fresh()
         look { session.testStopBrain(); session.testBrain(command) }
 
         // The capsule is already open: the picture it has shows what they had before the window came back.
@@ -1866,6 +1914,17 @@ enum SelfTest {
         let went = until { sent("task").count > sentBefore }
         check("La capsule est déjà ouverte : l'image d'avant le retour de la fenêtre ne part pas", went && sent("task").last?["image"] == nil, "\(went), \(sent("task").last?.keys.sorted() ?? [])")
         look { session.testPicture(-600); session.stop(reason: "") }; wait(0.4); fresh()
+
+        // Two in a row, the first capsule closed by hand: its six seconds are not those of the second.
+        for pause in [4, 2.5] {
+            before = session.testActions.count
+            look { _ = session.inFront("descends") }
+            _ = until { session.testActions.count > before }
+            if pause == 4 { look { session.stop(reason: "") } }
+            wait(pause)
+        }
+        check("Le temps de lire la réponse d'avant ne ferme pas la capsule de celle-ci", look { session.phase == .live }, "\(look { session.phase })")
+        look { session.stop(reason: "") }; wait(0.4); fresh()
 
         // The long answer of the agent.
         ask("Compare longuement les devis"); _ = until { text().hasPrefix(card) }
@@ -2011,6 +2070,7 @@ enum SelfTest {
             let whys = [MacSpot(shot: nil), MacSpot(shot: (Data([1]), shop, bank)), MacSpot(shot: (Data([1]), shop, article), then: bank), MacSpot(shot: (Data([1]), shop, unanswered))].map { $0.seen()["why"] as? String }
             Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
             let banked = MacSpot(shot: (Data([1]), shop, unanswered)).seen()["why"] as? String
+            let sure = MacSpot.hidden(shop, article) == .protected
             Veil.testNow = nil
             Trace.testSink = nil
             let sheet = Veil.cover([work, window(5, "Navigateur", "Une feuille"), shop]) { $0.id == 5 ? .init(ordinary: false) : unanswered }.late
@@ -2018,6 +2078,13 @@ enum SelfTest {
             noted.lock()
             check("… et le journal aussi, sans la page", traces.count == 5 && traces.allSatisfy { !$0.contains("example") && !$0.contains("Boutique") } && traces.filter { $0.contains("missed") }.count == 2, "\(traces)")
             noted.unlock()
+            // They had already gone on to something else before the picture.
+            let late = [MacSpot.hidden(shop, article), MacSpot.hidden(shop, unanswered), MacSpot.hidden(shop, .init(address: article.address, late: true))]
+            check("Ils sont déjà ailleurs avant l'image : la page déjà lue suffit, une page protégée jamais", sure && late == [nil, .missed, .missed], "\(sure), \(late)")
+            Veil.testWindows = [work]
+            let left = [article, unanswered].map { MacSpot(shot: (Data([1]), shop, $0)).seen()["why"] as? String }
+            Veil.testWindows = [work, shop]
+            check("Sa fenêtre est dans un autre bureau : l'image d'une page jamais lue ne part pas", left == [nil, "missed"], "\(left)")
             // Its address is asked by AppleScript only when accessibility could not tell.
             var scripts = 0
             let word = fold(Settings.shared.data.blockedTitleWords.first ?? "")
@@ -2037,7 +2104,9 @@ enum SelfTest {
               MacSpot.same(article, "Boutique", unanswered, "Boutique") && MacSpot.same(unanswered, "Boutique", article, "Boutique") && !MacSpot.same(article, "Boutique", unanswered, "Banque")
                   && !MacSpot.same(article, "Boutique", .init(address: "https://journal.example/autre"), "Boutique"), "")
         func waits(_ name: String, _ bundle: String = "", _ title: String = "Accueil", _ address: String? = nil, browser: Bool = true) -> Bool? {
-            MacSpot(shot: (Data([1]), Veil.Window(id: 3, pid: 77, names: [name, bundle], title: title, frame: frame, browser: browser), Veil.Page(address: address))).seen()["personal"] as? Bool
+            let window = Veil.Window(id: 3, pid: 77, names: [name, bundle], title: title, frame: frame, browser: browser)
+            Veil.testWindows = [window]
+            return MacSpot(shot: (Data([1]), window, Veil.Page(address: address))).seen()["personal"] as? Bool
         }
         let pages = [waits("Navigateur", "", "Un article", "https://journal.example/article"), waits("Navigateur", "", "Camille sur X", "https://x.com/camille/status/1"), waits("Aperçu", "com.apple.Preview", "Facture.pdf", browser: false),
                       waits("Navigateur", "", "Mailing : tarifs", "https://mailing.example/tarifs")]

@@ -2194,13 +2194,15 @@ final class SessionController {
     /// A quiet session closes a few seconds after its last request, so the answer can be read. A question is waited for when it
     /// is the person who has to answer it.
     private func closeQuietSoon(after text: String = "") {
+        talk.lock(); closings += 1; let mine = closings; talk.unlock()
         DispatchQueue.main.asyncAfter(deadline: .now() + max(6, Behind.reading(text, front: true))) { [weak self] in
             guard let self, self.quiet, self.phase == .live else { return }
-            self.talk.lock(); let busy = self.activeTask != nil, asks = Activity.isQuestion(self.lastOutcome.0); self.talk.unlock()
+            self.talk.lock(); let busy = self.activeTask != nil || self.closings != mine, asks = Activity.isQuestion(self.lastOutcome.0); self.talk.unlock()
             if busy { return }
             if self.given, asks || !Activity.shared.choices.isEmpty || self.pill.isUnderMouse { self.closeQuietSoon() } else { self.stop(reason: L("Terminé.")) }
         }
     }
+    private var closings = 0  // under `talk`: only the last one closes, not that of an answer or a session before
 
     /// A page of the Mac's settings: its link, the titles its window has there, and what is said of it.
     private static func settingsPage(_ key: String) -> (link: String, titles: [String], said: String)? {
@@ -2246,7 +2248,13 @@ final class SessionController {
             let generation = self.currentGeneration
             self.forgetTyped()
             self.begin(id)
+            let front = self.given ? self.frontPID() : nil
             guard self.isActive(id), !self.stopRequested, !self.given || self.guarded(id) else { return told("failed") }
+            if self.given, !command.opens, self.frontPID() != front {   // its brain took a moment to start, and they went on to another app
+                told("failed")
+                self.finish(id, text: L("Je ne retrouve plus la fenêtre dont tu parlais."))
+                return
+            }
             if self.safety.frontIsProtected() != nil {
                 told("failed")
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))

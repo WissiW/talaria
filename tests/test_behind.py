@@ -151,7 +151,7 @@ def test_a_picture_that_was_only_missed_asks_for_the_screen(monkeypatch):
     assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"} and len(app.asked) == 1
 
 
-@pytest.mark.parametrize("why, true, false", [("protected", "protected app or site", "Screen Recording"), ("access", "Screen Recording", "protected"), (None, "protected app or site, or", "Screen Recording")])
+@pytest.mark.parametrize("why, true, false", [("protected", "protected app or site", "Screen Recording"), ("access", "Accessibility and Screen Recording", "protected"), (None, "protected app or site, or", "Screen Recording")])
 def test_a_window_it_may_not_see_is_told_with_its_true_reason(monkeypatch, why, true, false):
     app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
     app.ask("C'est quoi, cette fenêtre ?")

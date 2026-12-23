@@ -383,11 +383,7 @@ final class Work {
     /// In front, as their own words: first the window they had when they asked. Without it, nothing is done; `anywhere`: it is
     /// not about a window; `without`: it goes on even if that one is gone, as what opens something does.
     private func start(_ request: Request, anywhere: Bool = false, without: Bool = false) {
-        let command = FastPath.parse(request.words), opens: Bool
-        switch command {
-        case .open, .site, .settings: opens = true
-        default: opens = false
-        }
+        let command = FastPath.parse(request.words), opens = command?.opens == true
         let go = { [weak self] (there: Bool) in
             guard let self else { return }
             if let why = there || without || opens ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }

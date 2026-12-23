@@ -21,7 +21,7 @@ def reply(content="", *calls):
 class App:
     """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order."""
 
-    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, setting=lambda key, default: default):
+    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default):
         self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), io.StringIO(), [], [], []
         turns = list(turns)
 
@@ -29,6 +29,7 @@ class App:
             self.asked.append((json.loads(json.dumps(messages)), sorted(t["function"]["name"] for t in tools)))
             turn = turns.pop(0) if turns else reply("Voilà.")
             return turn() if callable(turn) else turn
+        complete.stream = stream
 
         def run(name, args):
             self.ran.append(name)
@@ -359,6 +360,46 @@ def test_a_short_list_to_pick_from_still_makes_choices(monkeypatch):
     app.ask("À quelle heure ouvre le musée ?")
     done = app.wait("done")
     assert done["text"] == "Lequel ?" and done["choices"] == [{"title": "Orsay", "detail": "rive gauche"}, {"title": "Louvre"}]
+
+
+def hung(*_):
+    raise TimeoutError("Request timed out.")
+    yield  # pragma: no cover
+
+
+@pytest.mark.parametrize("behind", [True, False])
+@pytest.mark.parametrize("stream", [hung, None])
+def test_a_cancelled_request_does_not_hold_up_the_next_when_the_model_hangs(monkeypatch, behind, stream):
+    go, asking = threading.Event(), threading.Event()
+
+    def late():
+        asking.set()
+        go.wait(20)
+        return reply("Trop tard.")
+    app = App(monkeypatch, late, reply("Voilà."), stream=stream)
+    app.say(type="task", id="a", text="Raconte-moi l'histoire du houblon", **({"behind": True} if behind else {}))
+    assert asking.wait(5)
+    app.say(type="cancel", id="a")
+    app.say(type="task", id="b", text="Quelle heure ?", **({"behind": True} if behind else {}))
+    try:
+        assert app.wait("done", task_id="b", seconds=1)["text"] == "Voilà."
+    finally:
+        go.set()
+    time.sleep(0.1)
+    assert not [m for m in app.told if m["type"] in ("done", "error") and m["id"] == "a"] and "Trop tard" not in sent(app, 1)
+
+
+@pytest.mark.parametrize("error, asked", [(TimeoutError("Request timed out."), [True, False]), (ConnectionError("reset by peer"), [True, False, False])])
+def test_a_model_that_hangs_is_asked_once_more_and_no_longer(error, asked):
+    tries = []
+
+    def create(**kw):
+        tries.append(bool(kw.get("stream")))
+        raise error
+    made = NS(chat=NS(completions=NS(create=create)))
+    told = []
+    brain.Brain(brain.hermes_complete("m", resolve=lambda *a, **k: (made, "m"))).run({"id": "t1", "text": "Salut"}, told.append, lambda i: None)
+    assert told[-1]["type"] == "error" and tries == asked   # each try that hangs costs 45 s
 
 
 def test_what_the_agent_answered_can_be_recalled(monkeypatch):

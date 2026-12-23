@@ -64,6 +64,7 @@ renews that connection when it gets old or is refused.
 from __future__ import annotations
 
 import contextvars
+import functools
 import ipaddress
 import itertools
 import json
@@ -913,6 +914,10 @@ def _transient(exc: BaseException) -> bool:
         return True
     name, text = type(exc).__name__.lower(), str(exc).lower()
     return "timeout" in name or "connection" in name or any(word in text for word in _PASSING)
+
+
+def _timed_out(exc: BaseException) -> bool:
+    return "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower()
 
 
 class Unavailable(RuntimeError):
@@ -1831,7 +1836,7 @@ class Brain:
                 return made
             return [{"call_id": c["call_id"], "name": INVALID, "args": {"error": "Not run: the call before it was not."}, "_origin": c.get("_origin") or c}
                     if c["name"] in self.screen_tools else c for c in made]
-        refused = False
+        refused, plain = False, self.complete
         if self.stream is not None:
             planned, usage = self.shown, {}
             partial: dict[str, dict[str, Any]] = {}
@@ -1912,9 +1917,13 @@ class Brain:
                     timing()
                     return self._acted(calls), "", True
                 refused = _status(exc) in _NO_STREAM  # anything else is retried plainly below, and streaming stays
+                if not first and _timed_out(exc):   # the whole wait has been spent already: one more, not two
+                    plain = getattr(plain, "once", plain)
                 self.stale = self.stale or self.shown is not planned   # a plan the next reply knows nothing of
                 heads.clear()
-        reply = self.complete(messages, self.tools, *([choice] if choice != "auto" else []))
+        reply = self._until_cancelled(lambda: plain(messages, self.tools, *([choice] if choice != "auto" else [])), task_id)
+        if task_id in self.cancelled:
+            raise _Withdrawn()
         if refused:
             self.stream = None  # this provider does not stream tool calls: plain requests from now on
         self.stopped = getattr(reply, "_talaria_stop", "")
@@ -1928,14 +1937,15 @@ class Brain:
         """What the reply says; nothing when it was cut, for half a sentence would pass for the answer."""
         return "" if self.stopped in CUT else said.strip()
 
-    def _until_cancelled(self, name: str, args: dict[str, Any], task_id: str) -> Any:
-        """A search or a page to read: left alone once the request is cancelled, or a slow site would hold up the next one."""
+    def _until_cancelled(self, ask: Callable[[], Any], task_id: str) -> Any:
+        """A search, a page to read, a reply that is not streamed: left alone once the request is cancelled, or a slow one would hold
+        up the next request."""
         box: "queue.SimpleQueue[tuple[bool, Any]]" = queue.SimpleQueue()
         run = contextvars.copy_context().run
 
         def work() -> None:
             try:
-                box.put((True, run(self.run_tool, name, args)))
+                box.put((True, run(ask)))
             except BaseException as exc:  # noqa: BLE001 - raised again below, for whoever still waits
                 box.put((False, exc))
         threading.Thread(target=work, daemon=True).start()
@@ -1971,7 +1981,7 @@ class Brain:
                                                          + self.unread_page})
         try:
             if call["name"].startswith("web_"):
-                out = self._until_cancelled(call["name"], args, task_id)
+                out = self._until_cancelled(lambda: self.run_tool(call["name"], args), task_id)   # type: ignore[misc]
             else:
                 out = self.set_sound(args) if call["name"] == "set_sound" and self.set_sound else self.run_tool(call["name"], args)  # type: ignore[misc]
         except Exception as exc:  # a tool that fails is a result, not the end of the request
@@ -2538,7 +2548,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         except Exception:
             pass
 
-    def complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto") -> Any:
+    def complete(messages: list[dict[str, Any]], tools: list[dict[str, Any]], choice: str = "auto", again: bool = True) -> Any:
         fresh = False
         for attempt in (0, 1):
             made, name = client(fresh=fresh)
@@ -2557,7 +2567,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 if attempt == 0 and status in (401, 403):
                     fresh = True
                     continue  # an expired sign-in: resolve again once
-                if attempt == 0 and _transient(exc):
+                if attempt == 0 and again and _transient(exc):
                     time.sleep(0.4)  # a busy or cut upstream: once more, the user never hears about it
                     continue
                 raise
@@ -2615,6 +2625,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
     stream.abort = abort  # type: ignore[attr-defined]
     complete.warm = warm  # type: ignore[attr-defined]
     complete.stream = stream  # type: ignore[attr-defined]
+    complete.once = functools.partial(complete, again=False)  # type: ignore[attr-defined]
     return complete
 
 

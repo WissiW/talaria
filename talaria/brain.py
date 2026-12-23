@@ -6,9 +6,10 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "agenda"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
                   "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none
+                  "agenda": this app can read the user's calendar. One that does not say so is never asked
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
@@ -24,6 +25,10 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   leave; with `ask`, a question: silence is a no. "about": the only words of it that a yes may repeat
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
                   "ended": true on a "done" that needed a yes and did not get it
+                  "kept": what to write in the place of "text" in a history or a trace: that text holds titles of the user's calendar
+    brain → app   {"type": "agenda", "id", "from", "to"}   what is in the calendar between these two times (ISO 8601)? One at a time
+    app → brain   {"type": "agenda", "id", "events": [{"title", "start", "end", "all_day"}]}   (agenda.py), or in the place of
+                  "events", "why": "refused" (no access), "none" (no calendar here) or "failed"
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}
                   {"type": "hold"}  (Windows, Linux: words said while a countdown runs; it waits for them)
                   {"type": "yes", "ask"}  (Windows, Linux) the user said yes to the question of that number
@@ -69,9 +74,9 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
-from . import gestures, live, live_rtc, safety
+from . import agenda, gestures, live, live_rtc, safety
 from . import sound as volume
-from .i18n import short
+from .i18n import lang, short
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -1155,6 +1160,8 @@ class Brain:
         self.shown = Shown()                        # the plan of the request under way
         self.stale = False                          # that plan is for a request since corrected, or a reply that broke
         self.further = False                        # the model's last reply acts on a later stage than those before it
+        self.calendar: Optional[Callable[..., list[agenda.Event]]] = None   # reads the user's, (start, end): agenda.read
+        self.unread = False                         # it could not be, and they were told
 
     def offer_sound(self, run: Callable[[dict[str, Any]], dict[str, Any]], alone: Callable[[], None]) -> None:
         """`set_sound`, from now on: once it is known that it works here and that the app can be told a thing without saying it."""
@@ -1162,6 +1169,44 @@ class Brain:
             self.local, self.tools = self.local | {"set_sound"}, [*self.tools, SET_SOUND]
             self.system = {**self.system, "content": self.rules}
         self.set_sound, self.sound_only = run, alone
+
+    def plain(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None]) -> bool:
+        """« J'ai quoi cet après-midi ? », answered from the calendar with no model. False: the model takes it, as any request."""
+        task_id, words = str(task.get("id") or ""), str((task["said"] if "said" in task else task.get("text")) or "")   # never a model's wording
+        heard = f"{words} {self.more.get(task_id, '')}".strip()
+        question = agenda.asked(heard, lang()) if self.calendar and not self.notes else None
+        if not question:
+            return False
+        at, events, why = agenda.now(), None, ""
+        try:
+            events = self.calendar(*agenda.span(question.when, at))   # type: ignore[misc]
+        except (agenda.NoAccess, agenda.NoCalendar) as closed:
+            why = "" if self.unread else agenda.unread(closed, question.code)
+        except _Withdrawn:
+            pass
+        except Exception:  # noqa: BLE001 - the screen is still there
+            pass
+        self.said, self.served = heard, 0
+        if task_id in self.cancelled:
+            self._remember(heard, "(interrompu)")
+        elif self.notes or f"{words} {self.more.get(task_id, '')}".strip() != heard:   # the user has said more meanwhile
+            return self.plain(task, send)
+        elif events is not None:
+            self._dated(task_id, heard, agenda.answer(question, events, at), send)
+        elif why:
+            self.unread = True
+            self._remember(heard, why)
+            send({"type": "done", "id": task_id, "text": why})
+        else:
+            self.notes.append("[L'agenda ne se lit pas directement ici : regarde-le à l'écran.]")
+            return False
+        return True
+
+    def _dated(self, task_id: str, request: str, text: str, send: Callable[[dict[str, Any]], None]) -> None:
+        """The one way out for an answer that holds titles of the calendar: shown and said, and kept nowhere a model reads."""
+        kept = agenda.W[lang()]["kept"]
+        self._remember(request, kept)
+        send({"type": "done", "id": task_id, "text": text, "kept": kept})
 
     def _here(self, name: str) -> bool:
         """Run by this process, with no trip to the hands; hands that know what a mark is show the agent's order first."""
@@ -2549,7 +2594,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 tasks.put(message)
             elif kind == "snap":
                 snaps.put(message)
-            elif kind == "results":
+            elif kind in ("results", "agenda"):
                 replies.setdefault(str(message.get("id")), queue.Queue()).put(message)
             elif kind == "cancel":
                 task_id = str(message.get("id") or "")
@@ -2617,6 +2662,16 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if task_id in cancelled:
             return None
         return replies.setdefault(task_id, queue.Queue()).get()
+
+    def app_calendar(start: Any, end: Any) -> list[dict[str, Any]]:
+        """The Mac's Calendar, that its app reads. macOS may be asking the user for the access: there is no hurry."""
+        send({"type": "agenda", "id": current["id"], "from": start.isoformat(timespec="seconds"), "to": end.isoformat(timespec="seconds")})
+        answer = receive(current["id"])
+        if answer is None:
+            raise _Withdrawn()
+        if (closed := {"refused": agenda.NoAccess, "none": agenda.NoCalendar}.get(str(answer.get("why")))):
+            raise closed()
+        return answer["events"]
 
     pending: dict[str, list[dict[str, Any]]] = {}
     ran: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}   # the steps of this turn done so far, with their results
@@ -2704,8 +2759,11 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
         if "sound" in direct.kinds and direct.known:
             brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
-        if task is None:
-            pass   # a gesture, done
+        if task is not None:   # an errand's answer goes back to a model: no title in it
+            calendars = [] if task.get("errand") else [*([app_calendar] if task.get("agenda") else []), *agenda.sources(dispatch)]
+            brain.calendar = (lambda start, end, calendars=calendars: agenda.read(calendars, start, end)) if calendars else None
+        if task is None or brain.plain(task, send):
+            pass   # a gesture or a plain question, done
         elif driver is not None:
             if not task.get("image"):
                 task = {**task, **driver.look()}

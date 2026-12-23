@@ -106,9 +106,17 @@ def test_two_deletions_are_two_questions():
     assert second > first and len(desk.calls) == 2
 
 
-def test_with_the_approvals_off_nothing_is_asked():
+def test_with_the_approvals_off_a_deletion_or_a_payment_still_waits_for_the_yes():
     desk = Desk(ROWS, approvals="off")
-    assert desk.run(DELETE)[0]["ok"] and not desk.questions + desk.counts
+    assert "ended" in desk.run(DELETE)[0] and len(desk.questions) == 1 and not desk.calls
+    pay = [(1, "Button", "Payer 20 €", BIN), (2, "Text", "Total : 20 €", (10, 60, 400, 30)), (3, "Edit", "Code promo", (10, 100, 400, 30))]
+    for step in (("click", {"element": 1, "label": "Payer 20 €"}), ("press_keys", {"keys": "return", "_mark": {"asked": True}})):
+        desk = Desk(pay, app="chrome.exe", title="Panier - Google Chrome", approvals="off")
+        assert "ended" in desk.run(step)[0] and len(desk.questions) == 1 and not desk.calls, step
+    alert = [(1, "Text", "Supprimer « Rapport.pdf » ?", (10, 10, 300, 20)), (2, "Button", "Supprimer", BIN), (3, "Button", "Annuler", (800, 10, 30, 30))]
+    for step in (("press_keys", {"keys": "return"}), ("type_text", {"text": " "})):   # a key presses the dialog's button
+        desk = Desk(alert, title="", approvals="off")
+        assert "ended" in desk.run(step)[0] and not desk.calls, step
 
 
 def test_a_stop_or_a_refusal_ends_the_question_as_it_ends_a_countdown():
@@ -602,5 +610,5 @@ def test_on_a_page_that_pays_return_is_not_pressed_and_the_model_is_told_to_clic
 
 def test_a_page_that_only_shows_a_price_or_an_app_takes_its_return():
     for app, title, button in (("chrome", "Vélo - Google Chrome", "Voir l'offre à 120 €"), ("chrome", "Vélo - Google Chrome", "Acheter"), ("Caisse", "Caisse", "Payer 45 €")):
-        desk = Desk([SHOP[0], (2, "Button", button, BUTTON)], app=app, title=title)
-        assert desk.run(("type_text", {"element": 1, "label": SHOP[0][2], "text": "Bonjour", "submit": True}))[0]["ok"], button
+        desk = Desk([(1, "Edit", "Ville", BUTTON), (2, "Button", button, BUTTON)], app=app, title=title)
+        assert desk.run(("type_text", {"element": 1, "label": "Ville", "text": "Lyon", "submit": True}))[0]["ok"], button

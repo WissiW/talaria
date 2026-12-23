@@ -2515,3 +2515,32 @@ test('during a session a protection can be added, not removed, and the instructi
   assert.equal(r.sent.filter(m => m.type === 'choose').length, 0)
   assert.equal((await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: [] })).refused, undefined)
 })
+
+test('a yes to a send that names its person goes; « Parfait » leaves the question up and the voice asks again', () => {
+  const asks = (to, words) => {
+    const r = rig(); live(r)
+    r.session.onUserText('Dis à Paul que je passe'); r.tick(700); r.session.onDelegation('d0'); r.tick(100)
+    const text = "J'envoie à Paul Martin : « Je passe » ?"
+    r.session.onBrain({ type: 'countdown', ask: 7, seconds: 60, kind: 'send', text, about: "Envoyer J'envoie", ...(to ? { to } : {}) }); r.tick(100)
+    r.session.onVoiceText(text); r.tick(3500)
+    r.sent.length = r.spoken.length = 0
+    r.session.onUserText(words); r.tick(700); r.session.onDelegation('d1'); r.tick(3000)
+    return { sent: r.sent.map(m => m.type), said: r.spoken.map(s => s[0]), up: Boolean(r.session.countdown) }
+  }
+  assert.ok(asks('Paul Martin', 'Oui, envoie-le à Paul').sent.includes('yes'))
+  assert.ok(!asks('Paul Martin', 'Oui, envoie-le à Marie').sent.includes('yes'))
+  for (const words of ['Parfait', "C'est bon", 'Envoie']) {
+    const heard = asks('Paul Martin', words)
+    assert.ok(heard.up && !heard.sent.includes('yes') && heard.said.includes(L('look')), `${words}: ${JSON.stringify(heard)}`)
+  }
+  assert.deepEqual(asks('Paul Martin', 'Euh').said, [], 'a hum is only a hum')
+})
+
+test('after a no, what is said is of that message only, in the four languages', () => {
+  const W = require('../lib/words')
+  for (const [code, words] of Object.entries({ fr: /^Ce message n’est pas parti/, en: /^This message was not sent/, es: /^Este mensaje no ha salido/, de: /^Diese Nachricht ist nicht/ })) {
+    W.useLanguage(code)
+    assert.match(L('kept'), words)
+  }
+  W.useLanguage('fr')
+})

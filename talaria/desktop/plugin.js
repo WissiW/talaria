@@ -62,7 +62,7 @@ const LOCALES = {
     quotaNote: "With another model, it does not speak: write to it.",
     quotaNoteVoice: "To talk to it, pick Gemini Live under “Voice”.",
     writesText: "With this model, it does not speak: write to it.",
-    offText: "It no longer asks you anything, even to pay, delete or send. Approvals are off in Hermes.",
+    offText: "Approvals are off in Hermes: it runs commands without asking and no longer gives you three seconds. Sending, publishing, paying, deleting, giving an access or starting your agent still waits for your yes.",
     offLink: "Turn them back on in Hermes",
     waiting: "I'm listening",
     listeningSub: "Speak normally, in any app.",
@@ -106,7 +106,6 @@ const LOCALES = {
     wayHermesText: "Ask your Hermes agent to do something on the screen. Talaria does it, and the answer stays in the conversation.",
     wayLong: "For a long job",
     wayLongText: "It shows you the request, waits for your yes, then hands it to your Hermes agent.",
-    wayLongTextOff: "It hands it to your Hermes agent.",
     wayClose: "If you forget it",
     wayCloseText: "It closes by itself after two minutes of nothing, five if it asked you something. Never while you are writing to it.",
     wayCloseTextPc: "It closes by itself after two minutes of nothing, five if it asked you something.",
@@ -117,7 +116,6 @@ const LOCALES = {
     secondsTitle: "It gives you three seconds",
     secondsText: "Before opening a site you did not name, adding someone or running a command it wrote itself. Esc, and it does not do it.",
     neverTitle: "What it never does",
-    neverTitleOff: "What it never does, even now",
     never1: "Open or look at your password manager",
     never2: "Act on your bank's website or the tax office's",
     never3: "Type a card number or an IBAN",
@@ -276,7 +274,7 @@ const LOCALES = {
     quotaNote: "Avec un autre modèle, elle ne parle pas : écris-lui.",
     quotaNoteVoice: "Pour lui parler, prends Gemini Live dans « Voix ».",
     writesText: "Avec ce modèle, elle ne parle pas : écris-lui.",
-    offText: "Elle ne te demande plus rien, même pour payer, supprimer ou envoyer. Les validations sont coupées dans Hermes.",
+    offText: "Les validations sont coupées dans Hermes : elle lance les commandes sans demander et ne te laisse plus trois secondes. Envoyer, publier, payer, supprimer, donner un accès ou lancer ton agent attend toujours ton oui.",
     offLink: "Les remettre dans Hermes",
     waiting: "Je t'écoute",
     listeningSub: "Parle normalement, dans n'importe quelle app.",
@@ -320,7 +318,6 @@ const LOCALES = {
     wayHermesText: "Demande à ton agent Hermes de faire quelque chose à l'écran. Talaria le fait, et la réponse reste dans la discussion.",
     wayLong: "Pour un long travail",
     wayLongText: "Elle te montre la demande, attend ton oui, puis la confie à ton agent Hermes.",
-    wayLongTextOff: "Elle le confie à ton agent Hermes.",
     wayClose: "Si tu l'oublies",
     wayCloseText: "Elle se ferme seule après deux minutes sans rien, cinq si elle t'a posé une question. Jamais quand tu lui écris.",
     wayCloseTextPc: "Elle se ferme seule après deux minutes sans rien, cinq si elle t'a posé une question.",
@@ -331,7 +328,6 @@ const LOCALES = {
     secondsTitle: "Elle te laisse trois secondes",
     secondsText: "Avant d'ouvrir un site que tu n'as pas nommé, d'ajouter quelqu'un ou de lancer une commande qu'elle a écrite elle-même. Échap, et elle ne le fait pas.",
     neverTitle: "Ce qu'elle ne fait jamais",
-    neverTitleOff: "Ce qu'elle ne fait jamais, même maintenant",
     never1: "Ouvrir ou regarder ton gestionnaire de mots de passe",
     never2: "Agir sur le site de ta banque ou des impôts",
     never3: "Taper un numéro de carte ou un IBAN",
@@ -490,7 +486,7 @@ const LOCALES = {
     quotaNote: "Con otro modelo, no habla: escríbele.",
     quotaNoteVoice: "Para hablarle, elige Gemini Live en «Voz».",
     writesText: "Con este modelo, no habla: escríbele.",
-    offText: "Ya no te pregunta nada, ni para pagar, eliminar o enviar. Las validaciones están desactivadas en Hermes.",
+    offText: "Las validaciones están desactivadas en Hermes: ejecuta los comandos sin preguntar y ya no te deja tres segundos. Enviar, publicar, pagar, eliminar, dar un acceso o poner en marcha a tu agente sigue esperando tu sí.",
     offLink: "Volver a activarlas en Hermes",
     waiting: "Te escucho",
     listeningSub: "Habla con normalidad, en cualquier app.",
@@ -534,7 +530,6 @@ const LOCALES = {
     wayHermesText: "Pide a tu agente Hermes que haga algo en la pantalla. Talaria lo hace, y la respuesta queda en la conversación.",
     wayLong: "Para un trabajo largo",
     wayLongText: "Te enseña la petición, espera tu sí y luego se la confía a tu agente Hermes.",
-    wayLongTextOff: "Se lo confía a tu agente Hermes.",
     wayClose: "Si la olvidas",
     wayCloseText: "Se cierra sola tras dos minutos sin nada, cinco si te ha hecho una pregunta. Nunca mientras le escribes.",
     wayCloseTextPc: "Se cierra sola tras dos minutos sin nada, cinco si te ha hecho una pregunta.",
@@ -545,7 +540,6 @@ const LOCALES = {
     secondsTitle: "Te deja tres segundos",
     secondsText: "Antes de abrir un sitio que no has nombrado, de añadir a alguien o de ejecutar un comando que ha escrito ella misma. Esc, y no lo hace.",
     neverTitle: "Lo que nunca hace",
-    neverTitleOff: "Lo que nunca hace, ni siquiera ahora",
     never1: "Abrir o mirar tu gestor de contraseñas",
     never2: "Actuar en la web de tu banco o de Hacienda",
     never3: "Escribir un número de tarjeta o un IBAN",
@@ -704,7 +698,7 @@ const LOCALES = {
     quotaNote: "Mit einem anderen Modell spricht sie nicht: Schreib ihr.",
     quotaNoteVoice: "Um mit ihr zu sprechen, nimm Gemini Live unter „Stimme“.",
     writesText: "Mit diesem Modell spricht sie nicht: Schreib ihr.",
-    offText: "Sie fragt dich nichts mehr, auch nicht vor dem Bezahlen, Löschen oder Senden. Die Freigaben sind in Hermes ausgeschaltet.",
+    offText: "Die Freigaben sind in Hermes ausgeschaltet: Befehle führt sie ohne Frage aus, und die drei Sekunden entfallen. Senden, Veröffentlichen, Bezahlen, Löschen, das Erteilen eines Zugriffs oder der Start deines Agenten wartet weiter auf dein Ja.",
     offLink: "In Hermes wieder einschalten",
     waiting: "Ich höre zu",
     listeningSub: "Sprich ganz normal, in jeder App.",
@@ -748,7 +742,6 @@ const LOCALES = {
     wayHermesText: "Bitte deinen Hermes-Agenten, etwas auf dem Bildschirm zu tun. Talaria macht es, und die Antwort bleibt im Gespräch.",
     wayLong: "Für eine lange Arbeit",
     wayLongText: "Sie zeigt dir den Auftrag, wartet auf dein Ja und gibt ihn dann an deinen Hermes-Agenten.",
-    wayLongTextOff: "Sie gibt sie an deinen Hermes-Agenten ab.",
     wayClose: "Wenn du sie vergisst",
     wayCloseText: "Passiert zwei Minuten lang nichts, schließt sie sich von selbst; nach einer Frage an dich sind es fünf. Nie, während du ihr schreibst.",
     wayCloseTextPc: "Passiert zwei Minuten lang nichts, schließt sie sich von selbst; nach einer Frage an dich sind es fünf.",
@@ -759,7 +752,6 @@ const LOCALES = {
     secondsTitle: "Sie lässt dir drei Sekunden",
     secondsText: "Bevor sie eine Website öffnet, die du nicht genannt hast, jemanden hinzufügt oder einen Befehl ausführt, den sie selbst geschrieben hat. Esc, und sie macht es nicht.",
     neverTitle: "Was sie nie tut",
-    neverTitleOff: "Was sie nie tut, auch jetzt nicht",
     never1: "Deinen Passwortmanager öffnen oder ansehen",
     never2: "Auf der Website deiner Bank oder des Finanzamts handeln",
     never3: "Eine Kartennummer oder IBAN eingeben",
@@ -1609,7 +1601,7 @@ const BLUE = { mac: '#2156db', pc: '#3b82f6' } // the capsule's own when the per
 function Talk({ state, t }) {
   const mac = onMac(state)
   const keys = state.keys ?? 'ctrl+space'
-  const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t(approvals(state) !== 'on' ? 'wayLongTextOff' : 'wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
+  const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t('wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
   const list = [[t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(state.shortcut === null || !state.running && noKeys(state) ? [] : [['[KEY]', t('keyAgain')]]), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),
@@ -1627,14 +1619,13 @@ function Talk({ state, t }) {
 const note = (text, key) => jsx('p', { className: 'tal-note', children: text }, key)
 
 function Guard({ state, t }) {
-  const asks = approvals(state)
   const order = jsx('p', { children: t('guardOrder') }, 'order')
-  const part = (title, body) => jsxs('div', { children: [title ? jsx('h3', { children: title }) : null, body] }, title || 'never')
+  const part = (title, body) => jsxs('div', { children: [jsx('h3', { children: title }), body] }, title)
   const never = jsx('ul', { className: 'tal-note tal-never', children: ['never1', 'never2', 'never3'].map(key => jsx('li', { children: t(key) }, key)) })
   return jsxs('section', { children: [
-    jsx('h2', { children: t(asks === 'off' ? 'neverTitleOff' : 'guardTitle') }),
+    jsx('h2', { children: t('guardTitle') }),
     jsxs('div', { className: 'tal-guard', children: [
-      ...(asks === 'off' ? [part('', never), order] : [order, ...(asks ? [part(t('yesTitle'), note(t('yesText'))), part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never)]),
+      order, part(t('yesTitle'), note(t('yesText'))), ...(approvals(state) === 'on' ? [part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never),
       state.running && state.brain?.protected ? jsx(Protect, { state, t }, 'add') : null
     ] }),
     jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')]] })

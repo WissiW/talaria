@@ -179,16 +179,17 @@ def test_a_point_without_name_is_clicked_at_its_place():
     assert hands.calls[-1] == {"action": "click", "coordinate": [500, 250]}
 
 
-def test_a_send_waits_for_a_yes_unless_hermes_approvals_are_off():
+def test_a_send_waits_for_a_yes_whatever_hermes_approvals_are():
     shown = []
     hands = Hands()
     d = driver(hands, show=shown.append)
     d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
     assert shown[0]["type"] == "countdown" and shown[0]["ask"] and not [c for c in hands.calls if c["action"] == "click"]
     shown.clear()
-    d = driver(Hands(), show=shown.append, approvals="off")
+    hands = Hands()
+    d = driver(hands, show=shown.append, approvals="off")
     d.run([{"call_id": "c", "name": "click", "args": {"element": 3, "label": "Envoyer"}}], lambda: False)
-    assert not [m for m in shown if m["type"] == "countdown"]
+    assert [m for m in shown if m["type"] == "countdown"][0]["ask"] and not [c for c in hands.calls if c["action"] == "click"]
 
 
 def test_cancelled_during_the_countdown_nothing_is_clicked():

@@ -3,7 +3,7 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, isHum, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 const { Plan } = require('./plan')
 
 const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
@@ -532,7 +532,7 @@ class Session {
       if (c.early) return
       c.early = now
       const again = () => {
-        if (this.countdown !== c || c.early !== now || !isYes(c.tooEarly, c.about, c.kind)) return
+        if (this.countdown !== c || c.early !== now || !isYes(c.tooEarly, c.about, c.kind, c.to)) return
         if (this.clock() < this.speakingUntil) this.later(again, 300)
         else this.readQuestion(c)
       }
@@ -550,7 +550,7 @@ class Session {
     const c = this.countdown
     const words = c.answer
     c.answer = ''
-    if (isYes(words, c.about, c.kind)) {
+    if (isYes(words, c.about, c.kind, c.to)) {
       this.utterance = ''
       if (holdsYes(c.voiced)) this.readQuestion(c)  // the voice said one itself: whose was it?
       else this.agree()
@@ -559,9 +559,10 @@ class Session {
     const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
     if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
     if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
+    else if (c.kind === 'send' && !isHum(words)) this.readQuestion(c)  // « parfait » is not a yes: they may think it left
   }
 
-  leaves (words) { return leavesQuestion(words, this.countdown.about, this.countdown.kind) }
+  leaves (words) { return leavesQuestion(words, this.countdown.about, this.countdown.kind, this.countdown.to) }
 
   /** The yes button, for the question it was shown for. */
   yes (ask) {
@@ -570,13 +571,13 @@ class Session {
   }
 
   /** Nothing said since a yes but that yes: what the voice hands over with it is no request of its own. */
-  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words, '', this.agreed.kind)) }
+  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words, '', this.agreed.kind, this.agreed.to)) }
 
   agree () {
-    const { ask, kind } = this.countdown
+    const { ask, kind, to } = this.countdown
     this.brain.send({ type: 'yes', ask })
     this.countdown = null
-    this.agreed = { at: this.clock(), said: '', over: false, kind }
+    this.agreed = { at: this.clock(), said: '', over: false, kind, to }
     if (this.mode === 'confirm') this.mode = 'acting'
     this.changed()
   }
@@ -623,7 +624,7 @@ class Session {
     this.utterance = ''
     if (this.countdown && this.countdown.ask && this.leaves(words)) {
       this.voiceFor[this.active] = delegation
-      if (opensWithYes(words) && !isYes(words, this.countdown.about, this.countdown.kind)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
+      if (opensWithYes(words) && !isYes(words, this.countdown.about, this.countdown.kind, this.countdown.to)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
     if (this.meansAgent(words)) {
@@ -710,7 +711,7 @@ class Session {
     }
     const c = this.countdown
     if (c && (mine || c.ask)) {
-      const yes = isYes(words, c.about, c.kind)
+      const yes = isYes(words, c.about, c.kind, c.to)
       if (yes && mine && c.ask && c.ask === ask) { this.agree(); return true }
       if (yes || this.leaves(words) && (c.ask || isFiller(words) || !opensWithYes(words))) return true
       if (isBareRefusal(words)) { this.cancelCurrent(); return true }
@@ -935,7 +936,7 @@ class Session {
         const total = Number(message.seconds) || 3
         const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
         c.about = String(message.about || c.text)  // of a message that leaves, not its own words nor its title: « Oui, mardi » corrects it
-        if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
+        if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), to: String(message.to || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
         if (c.ask && !this.quiet && !this.writing) {

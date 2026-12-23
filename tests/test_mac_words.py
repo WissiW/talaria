@@ -54,7 +54,7 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
     for name, words in (("formWords", safety.FORM_WORDS), ("payWords", safety.PAY_WORDS), ("deleteWords", safety.DELETE_WORDS), ("placeWords", safety.PLACE_WORDS),
                         ("amountWords", safety.AMOUNT_WORDS), ("totalWords", safety.TOTAL_WORDS), ("answerWords", safety.ANSWER_WORDS), ("noWords", safety.NO_WORDS),
                         ("littleWords", safety.LITTLE_WORDS), ("deleteKeys", safety.DELETE_KEYS), ("textKeys", safety.TEXT_KEYS),
-                        ("orderWords", safety.ORDER_WORDS), ("binNames", safety.BIN_NAMES)):
+                        ("orderWords", safety.ORDER_WORDS), ("binNames", safety.BIN_NAMES), ("sendWords", safety.SEND_WORDS), ("publishWords", safety.PUBLISH_WORDS)):
         form = set(safety.FORM_WORDS) if name in ("amountWords", "answerWords") else set()   # added in the code there
         assert here[name] == set(words) - form, name
     # The questions are the ones the brain asks on Windows and Linux.
@@ -73,7 +73,7 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
                         ("ask_return", "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?"), ("open_site", "J'ouvre %@"), ("ask_site", "J'ouvre « %@ » ?"),
                         ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
                         ("ask_paste_any", "Je colle dans le terminal ce qui a été copié ?"), ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
-                        ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsaid_order", SPOKEN["unsaid_order"]["fr"]), ("add_person", "J'ajoute %@"),
+                        ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsent", SPOKEN["unsent"]["fr"]), ("add_person", "J'ajoute %@"),
                         ("ask_agent", "Je confie ça à ton agent ?"),
                         ("ask_paste_selected", "Je colle dans le terminal ce qui est sélectionné ?"), ("ask_run_any", "Je lance ce qui est écrit à l'écran ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in SPOKEN[key].items()}

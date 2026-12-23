@@ -9,7 +9,7 @@ description: >-
   Inside Hermes, for any model, Talaria adds a fast multi-step action tool, a way to hand on-screen errands to the
   app, a live-control mode, a guided "show me" mode and safety rails: banking and password apps are blocked, and
   sending, publishing, paying, deleting, giving an access or starting your Hermes agent waits for your yes (no answer
-  means no). With Hermes's approvals set to off, none of this is asked.
+  means no), whatever Hermes's approvals are set to.
   Adds only: it changes none of Hermes's own settings or behaviour.
 author: Otsoa Dubief
 license: AGPL-3.0-only

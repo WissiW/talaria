@@ -382,9 +382,9 @@ def test_silence_gives_nothing():
     assert "ended" in desk.run(CLICK)[0] and not desk.calls
 
 
-def test_with_the_approvals_off_an_access_is_not_asked_either():
+def test_with_the_approvals_off_an_access_is_asked_all_the_same():
     desk = Desk(MICRO, app="Alerte", title="", approvals="off")
-    assert desk.run(CLICK)[0]["ok"] and not desk.questions + desk.counts
+    assert "ended" in desk.run(CLICK)[0] and len(desk.questions) == 1 and not desk.calls
 
 
 def test_refusing_is_never_asked():

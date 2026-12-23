@@ -56,7 +56,7 @@ _XY = {
     "y": {"type": "NUMBER", "description": "Vertical position, 0 (top edge) to 1000 (bottom edge) of the latest frame."},
 }
 _INTENT = {"type": "STRING", "enum": INTENTS,
-           "description": "What the action does: send (a message, an email, a form), delete (a file, a message, a record; "
+           "description": "What the action does: send (a message, an email, an answer to somebody; saving what was filled in is none), delete (a file, a message, a record; "
                           "not text being edited), pay, publish, or none."}
 _ABOUT = {"type": "STRING", "description": "For delete or pay: what it is about, as the user would name it (a file, a mail, an amount)."}
 _TO = {"type": "STRING", "description": "With intent send: who gets it, as the screen names them."}
@@ -159,7 +159,7 @@ when done. {language} No backchannel while they talk.
 once.
 - If they ask to be shown how, do not click: use point and draw on the controls, step by step, and explain briefly.
 - Prefer fast paths: open_app and open_url instead of hunting through menus; keyboard shortcuts when obvious.
-- Set `intent` to send, delete, pay or publish for any action that sends a message or email, submits a form, \
+- Set `intent` to send, delete, pay or publish for any action that sends a message or an email, \
 deletes, pays or publishes, and `about` with it for delete or pay, `to` for send (who gets it). The user is \
 asked for a yes before it goes, even when they ordered it: that is expected, never ask for it yourself.
 - If a tool answers with an error, read it and adapt; do not repeat the same action blindly. If it says the user \
@@ -177,7 +177,7 @@ something is done before its result says so: the `say` of a plan waits for that 
 - If they say stop (« stop », « arrête »), stop at once.
 - If they ask to be shown how, do not click: use point and draw on the controls, step by step, and explain briefly.
 - Prefer fast paths: open_app and open_url instead of hunting through menus; keyboard shortcuts when obvious.
-- Set `intent` to send, delete, pay or publish for any action that sends a message or email, submits a form, \
+- Set `intent` to send, delete, pay or publish for any action that sends a message or an email, \
 deletes, pays or publishes, and `about` with it for delete or pay, `to` for send (who gets it). The user is \
 asked for a yes before it goes, even when they ordered it: that is expected, never ask for it yourself.
 - If a tool answers with an error, read it and adapt; do not repeat the same action blindly.

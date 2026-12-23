@@ -75,7 +75,7 @@ def test_several_lines_are_pasted_never_typed_with_a_return_between_them(clipboa
 
 
 @pytest.mark.parametrize("app,title", [("WhatsApp.Root", ""), ("ms-teams.exe", "Chat | Paul | Microsoft Teams"),
-                                       ("firefox", "(3) WhatsApp — Mozilla Firefox"),
+                                       ("firefox", "(3) WhatsApp — Mozilla Firefox"), ("chrome", "Messagerie | LinkedIn - Google Chrome"),
                                        ("chrome", "general (Canal) - Atelier - Slack - Google Chrome")])
 def test_with_no_clipboard_a_chat_gets_one_line_that_nothing_sends(monkeypatch, app, title):
     monkeypatch.setattr(module, "_copy", lambda text: False)
@@ -84,7 +84,7 @@ def test_with_no_clipboard_a_chat_gets_one_line_that_nothing_sends(monkeypatch, 
     assert calls == [{"action": "type", "text": "Bonjour Paul, D'accord pour demain. Camille"}]
 
 
-@pytest.mark.parametrize("title", ["Messagerie | LinkedIn", "Paul Martin - Chat", "Rédaction - Gmail"])
+@pytest.mark.parametrize("title", ["Forum des brasseurs", "Rédaction - Gmail"])
 def test_with_no_clipboard_a_web_page_gets_new_lines_that_never_send(monkeypatch, title):
     monkeypatch.setattr(module, "_copy", lambda text: False)
     d, calls, *_ = make("chrome", title + " - Google Chrome", FIELD)

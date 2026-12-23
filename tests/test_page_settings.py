@@ -358,22 +358,12 @@ def hand_over(kept, order, **hands):
     return given, answered, out
 
 
-@pytest.mark.parametrize("hands", [False, True])
-def test_a_protected_site_is_not_handed_to_the_agent_either(monkeypatch, hands):
-    monkeypatch.setattr(commands, "approvals_mode", lambda: "manual" if hands else "off")
-
-    def ours():
-        shown = []
-        return ({"drive": True, "driver": driver.Driver(Hands(), safety.Policy(), sleep=lambda s: None, platform="linux", browser=lambda u: None, show=shown.append)}
-                if hands else {}), shown
-    kept = Kept(blocked_domains=["mabanque.fr"])
-    fields, shown = ours()
-    given, answered, _ = hand_over(kept, "Va sur mabanque.fr et télécharge le relevé de décembre", **fields)
+def test_a_protected_site_is_not_handed_to_the_agent_either():
+    shown = []
+    hands = driver.Driver(Hands(), safety.Policy(), sleep=lambda s: None, platform="linux", browser=lambda u: None, show=shown.append)
+    given, answered, _ = hand_over(Kept(blocked_domains=["mabanque.fr"]), "Va sur mabanque.fr et télécharge le relevé de décembre", drive=True, driver=hands)
     assert given == [] and answered[0]["refused"] and "mabanque.fr" in answered[0]["error"]
     assert not [m for m in shown if m["type"] == "countdown"]   # no yes is asked for what will not be done
-    if not hands:   # nor with the approvals off, the only way hands that show no order start one
-        given, _, _ = hand_over(kept, "Range mes factures de décembre, et réponds à service@mabanque.fr")
-        assert len(given) == 1
 
 
 def test_the_agent_talaria_starts_is_held_by_the_rails(monkeypatch, tmp_path):

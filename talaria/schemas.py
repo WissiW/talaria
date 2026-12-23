@@ -61,7 +61,7 @@ TALARIA_DO = {
         "anything on this Mac (open an app, fill a field, move an event, write a note). Give the whole errand in one "
         "call, in plain words, with every detail it needs (names, dates, text to type); it cannot ask you questions. "
         "Sending, publishing, paying, deleting or giving an access waits there for the user's own yes: you cannot give it "
-        "for them, and no answer means it is not done (nothing is asked when Hermes's approvals are off). Banking, tax and "
+        "for them, and no answer means it is not done (also when Hermes's approvals are off). Banking, tax and "
         "password apps are off limits. Report its answer to the user in your own words."
     ),
     "parameters": {

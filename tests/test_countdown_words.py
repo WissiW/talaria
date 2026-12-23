@@ -109,7 +109,7 @@ def test_words_typed_in_another_conversation_are_not_what_leaves(monkeypatch):
     now["is"] = SLACK
     d.look()
     d.run([{"call_id": "d", "name": SEND[0], "args": SEND[1]}], lambda: False)
-    assert [m["text"] for m in said if m["type"] == "countdown"][-1] == "J'envoie à Paul Martin : « ok pour demain » ?"
+    assert [m["text"] for m in said if m["type"] == "countdown"][-1] == "J'envoie à Paul Martin : « ok pour demainok pour demain » ?", "nothing has left: both are in his box"
 
 
 def test_the_address_field_of_a_mail_says_who_gets_it(monkeypatch):

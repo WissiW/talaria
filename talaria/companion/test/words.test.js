@@ -123,7 +123,7 @@ test('the Mac refuses on the very same words', () => {
   for (const [here, there] of [['const REFUSALS', 'let refusals'], ['const NOT_REFUSALS', 'let notRefusals'], ['const AROUND_REFUSAL', 'let aroundRefusal'],
     ['const STOPS ', 'let stopWords'], ['const STOP_FILLER ', 'let stopFiller'], ['const UNDO ', 'let undo'], ['const AGENT ', 'let agentWords'],
     ['const YES ', 'let yeses'], ['const BESIDE_YES ', 'let besideYes'], ['const DELETE_YES ', 'let deleteYes'], ['const BESIDE_DELETE ', 'let besideDelete'],
-    ['const PAY_YES ', 'let payYes'], ['const BESIDE_PAY ', 'let besidePay'], ['const ALLOW_YES ', 'let allowYes'], ['const BESIDE_ALLOW ', 'let besideAllow'], ['const HESITATIONS ', 'let hesitations']]) {
+    ['const PAY_YES ', 'let payYes'], ['const BESIDE_PAY ', 'let besidePay'], ['const ALLOW_YES ', 'let allowYes'], ['const BESIDE_ALLOW ', 'let besideAllow'], ['const SEND_YES ', 'let sendYes'], ['const BESIDE_SEND ', 'let besideSend'], ['const HESITATIONS ', 'let hesitations']]) {
     assert.ok(list(js, here).length >= 5, here)
     assert.deepEqual(list(swift, there), list(js, here), there)
   }
@@ -144,6 +144,32 @@ test('« envoie-le » is a yes to a send only, in the four languages', () => {
   for (const words of ['Envoie', 'Send', 'Supprime-le', 'Paie-le', 'Oui, mardi', 'Oui, envoie-le à Marie', 'Yes, send it to Marie', "Ne l'envoie pas", 'Tu l’envoies ?']) assert.ok(!isYes(words, "J'envoie", 'send'), words)
   for (const [words, stays] of [['Envoie', true], ['Merci', true], ['Euh', true], ['Oui, mardi', false], ['Ok, Paul', false], ['Supprime-le', false]]) assert.equal(leavesQuestion(words, "J'envoie", 'send'), stays, words)
   assert.ok(leavesQuestion('Oui, envoie-le', 'Je clique sur « Envoyer 50 € » ?', 'pay'), 'over a transfer, sending is paying: the question stays')
+})
+
+test('the ways people say yes to a send, and what only leaves the question up', () => {
+  const yes = {
+    fr: ['Oui, envoie maintenant', 'Oui, exactement', 'Exactement', "Oui, c'est parfait", 'Oui, parfait', 'Oui, ça me va', 'Envoie-lui', 'Envoie ça', 'Poste-le', "Oui, tu peux l'envoyer maintenant"],
+    en: ['Yes, send it now', 'Yes, looks good', 'Yes, perfect', 'Exactly', "Yes, that's fine", 'Send that'],
+    es: ['Sí, perfecto', 'Sí, envíalo ya', 'Dale', 'Sí, está bien'],
+    de: ['Ja, schick ab', 'Schick ab', 'Ja, passt', 'Ja, perfekt', 'Ab damit', 'Ja, in Ordnung']
+  }
+  const stays = { fr: ['Parfait', "C'est bon", 'Ça me va'], en: ['Perfect', 'Looks good'], es: ['Perfecto'], de: ['Passt'] }
+  for (const code of Object.keys(yes)) {
+    useLanguage(code)
+    for (const words of yes[code]) assert.ok(isYes(words, "J'envoie", 'send'), `${code}: ${words}`)
+    for (const words of stays[code]) assert.ok(!isYes(words, "J'envoie", 'send') && leavesQuestion(words, "J'envoie", 'send'), `${code}: ${words}`)
+  }
+  useLanguage('fr')
+})
+
+test('a yes may name who gets it, as the question did, and nobody else', () => {
+  for (const words of ['Oui, envoie-le à Paul', 'Oui, à Paul Martin', 'Envoie-le à Paul', 'Yes, send it to Paul', 'Ja, schick es an Paul']) {
+    assert.ok(isYes(words, "J'envoie", 'send', 'Paul Martin'), words)
+    assert.ok(!isYes(words, "J'envoie", 'send'), `${words}: the question named nobody`)
+  }
+  for (const words of ['Oui, envoie-le à Marie', 'Oui, à Paul Durand', 'Oui, envoie-le à Paul et à Marie', 'Oui, mardi', 'Oui, à']) assert.ok(!isYes(words, "J'envoie", 'send', 'Paul Martin'), words)
+  assert.ok(!isYes('À Paul', "J'envoie", 'send', 'Paul Martin') && leavesQuestion('À Paul', "J'envoie", 'send', 'Paul Martin'))
+  assert.ok(!leavesQuestion('Oui, à Marie', "J'envoie", 'send', 'Paul Martin'), 'it corrects who gets it')
 })
 
 test('a yes to a payment or a deletion: short, whole, in the four languages', () => {

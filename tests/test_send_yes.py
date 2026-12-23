@@ -37,7 +37,7 @@ def test_a_message_waits_for_a_yes_and_leaves_at_once_after_it():
     desk = chat(answer="yes")
     assert all(r["ok"] for r in desk.run(TEXT, SEND)) and len(left(desk)) == 1
     [question] = desk.questions
-    assert question == {"type": "countdown", "ask": question["ask"], "seconds": 60, "kind": "send", "text": CARD, "about": "Envoyer J'envoie"}
+    assert question == {"type": "countdown", "ask": question["ask"], "seconds": 60, "kind": "send", "text": CARD, "about": "Envoyer J'envoie", "to": "Paul Martin"}
     assert not desk.counts and desk.now - desk.asked_was < 2 + 1, "no three seconds on top of the yes"
 
 
@@ -195,9 +195,15 @@ def test_the_rest_keeps_its_three_seconds(app, title, controls, step):
     assert desk.run(step)[0]["ok"] and [m["seconds"] for m in desk.counts] == [3] and not desk.questions
 
 
-def test_with_the_approvals_off_nothing_is_asked():
-    desk = chat(approvals="off")
-    assert all(r["ok"] for r in desk.run(TEXT, SEND)) and not desk.questions + desk.counts
+def test_with_the_approvals_off_a_send_and_a_publication_still_wait_for_the_yes():
+    """Hermes's setting takes the three seconds away, never the yes."""
+    for steps in ((TEXT, SEND), (AT_ONCE,), (TEXT, RETURN), (TEXT, ("click", {"element": 2, "label": "Envoyer"}))):
+        desk = chat(approvals="off")
+        assert "ended" in desk.run(*steps)[-1] and [q["text"] for q in desk.questions][0].endswith("« ok pour demain » ?") and not left(desk), steps
+    desk = chat([(1, "Edit", "Quoi de neuf ?", BOX), (2, "Button", "Publier", BUTTON)], app="chrome.exe", title="Fil - Google Chrome", approvals="off")
+    assert "ended" in desk.run(("click", {"element": 2, "label": "Publier"}))[-1] and not left(desk)
+    desk = chat([(1, "Button", "Valider", BUTTON)], app="chrome.exe", title="Profil - Google Chrome", approvals="off")
+    assert desk.run(("click", {"element": 1, "label": "Valider"}))[0]["ok"] and not desk.questions + desk.counts, "the three seconds are gone"
 
 
 @pytest.mark.parametrize("lang, asked, silence", [
@@ -226,7 +232,7 @@ def test_an_order_typed_in_the_agent_s_own_window_waits_for_the_yes_too():
     assert room.questions == [f"Je confie ça à ton agent ? — {ORDER}"] and not room.waits and ("key", "return") not in room.done
 
 
-@pytest.mark.parametrize("mode, started", [("manual", 0), ("off", 1)])
+@pytest.mark.parametrize("mode, started", [("manual", 0), ("off", 0)])
 def test_an_app_too_old_to_ask_starts_no_agent(monkeypatch, mode, started):
     """One from before the marks shows no order: it is told to be updated."""
     given, told, replies = [], [], [agent(ORDER), "Voilà."]
@@ -256,5 +262,348 @@ def test_nothing_promises_a_few_seconds_before_a_send_any_more():
     for text in (live.__doc__, live.SYSTEM_INSTRUCTION, live.BRAIN_INSTRUCTION, schemas.TALARIA_DO["description"].replace("clicks and types in a few seconds", ""), card, brain.ASK_AGENT["function"]["description"]):
         assert not re.search(r"(?i)few\s+seconds|three seconds|so the user can cancel|countdown", text) and re.search(r"\byes\b", text), text[:80]
     assert "never ask for it yourself" in live.SYSTEM_INSTRUCTION and "never ask for it yourself" in live.BRAIN_INSTRUCTION, "one question, the capsule's"
-    for text in (card, schemas.TALARIA_DO["description"]):   # what turns it off is said where it is promised
-        assert re.search(r"(?i)approvals (are |set to )?off", text), text[:80]
+    page = (package / "desktop/plugin.js").read_text(encoding="utf-8")
+    for text in (card, schemas.TALARIA_DO["description"], *re.findall(r'offText: "(.*)"', page)):
+        assert not re.search(r"(?i)none of this is asked|nothing is asked|ne te demande (?:plus )?rien|asks? (?:you )?(?:for )?nothing|no (?:te )?pide nada|fragt (?:dich )?(?:nach )?nichts", text), text[:200]
+
+
+def test_the_agent_starts_no_more_with_the_approvals_off(monkeypatch):
+    room = Room()
+    monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
+    room.ask(("Demande à mon agent de ranger mes factures", [agent(ORDER), "C'est parti."]))
+    assert room.questions == [f"Je confie ça à ton agent ? — {ORDER}"] and not room.agent
+
+
+def test_their_agent_is_not_told_to_ask_before_talaria_does():
+    """The hands ask by themselves: one question, not two."""
+    package = Path(brain.__file__).parent
+    from talaria import context
+    for text in (Path(context.__file__).read_text(encoding="utf-8"), (package / "skills/live-control/SKILL.md").read_text(encoding="utf-8")):
+        for line in re.split(r"(?<=[.:])\s+", text):
+            assert not re.search(r"(?i)\b(?:say|ask|confirm)\b.*(?:before|first).*\b(?:send|publish)", line) or "browser" in line, line
+
+
+def test_an_ordinary_form_is_not_to_be_declared_a_send():
+    for text in (live.SYSTEM_INSTRUCTION, live.BRAIN_INSTRUCTION, json.dumps(live.__dict__.get("_INTENT", ""))):
+        assert not re.search(r"(?i)submits? a form|\ba form\b(?! that reaches)", text), text[:80]
+
+
+# ── Whole, and nothing else ──────────────────────────────────────────────────
+
+def page(*buttons, field="Quoi de neuf ?", title="Fil - Google Chrome", **kw):
+    return chat([(1, "Edit", field, BOX), *((2 + i, role, label, (900, 450 - 60 * i, 80, 40)) for i, (role, label) in enumerate(buttons))],
+                app="chrome.exe", title=title, **kw)
+
+
+def typed(text, **args):
+    return ("type_text", {"element": 1, "text": text, **args})
+
+
+def click(element, label="", **args):
+    return ("click", {"element": element, "label": label, **args})
+
+
+def test_a_message_typed_in_two_times_is_shown_whole():
+    desk = chat()
+    desk.run(typed("Je ne viens plus demain."), typed(" Merci !"), SEND)
+    assert [q["text"] for q in desk.questions] == ["J'envoie à Paul Martin : « Je ne viens plus demain. Merci ! » ?"]
+    desk = chat(answer="yes")
+    desk.run(typed("un"), SEND, typed("deux"), SEND)
+    assert [q["text"] for q in desk.questions][1] == "J'envoie à Paul Martin : « deux » ?", "the first one has left"
+
+
+def test_after_a_no_the_new_text_does_not_go_behind_the_old_one():
+    """« Non, mardi »: the box still holds the first text. The model is told; then what it types takes its place, whole."""
+    desk = chat(answer="stop")
+    desk.run(AT_ONCE)
+    desk.gone, desk.answer = False, "yes"
+    desk.driver.person(0, errand=False)
+    again = ("type_text", {**AT_ONCE[1], "text": "ok pour mardi"})
+    before = len(desk.calls)
+    out = desk.run(again)[0]
+    assert not out["ok"] and "ok pour demain" in out["error"] and len(desk.calls) == before, "nothing typed yet"
+    assert desk.run(again)[0]["ok"]
+    assert [q["text"] for q in desk.questions][1:] == [CARD.replace("demain", "mardi")]
+    since = desk.calls[before:]
+    assert [c.get("keys") for c in since if c["action"] == "key"] == ["ctrl+a", "return"] and [c["text"] for c in since if c["action"] == "type"] == ["ok pour mardi"]
+
+
+def test_what_was_typed_is_still_known_at_the_next_request_when_nobody_touched_the_computer():
+    desk = chat()
+    desk.run(TEXT)
+    desk.now += 30
+    desk.driver.person(30, errand=False)
+    desk.run(SEND)
+    assert [q["text"] for q in desk.questions] == [CARD]
+    desk = chat()
+    desk.run(TEXT)
+    desk.now += 30
+    desk.driver.person(2, errand=False)   # they may have changed it
+    desk.run(SEND)
+    assert [q["text"] for q in desk.questions] == ["J'envoie à Paul Martin ?"]
+
+
+MAIL = [(1, "Edit", "À", BOX), (2, "Button", "Envoyer", BUTTON), (3, "Edit", "Corps du message", (300, 300, 300, 80)), (4, "Edit", "Cc", (300, 430, 300, 30))]
+
+
+@pytest.mark.parametrize("last", [("type_text", {"element": 1, "text": "paul@exemple.com"}), ("type_text", {"element": 4, "text": "claire@exemple.com"})])
+def test_who_gets_it_is_never_shown_as_the_message(last):
+    desk = chat(MAIL, app="Thunderbird", title="Rédaction : Devis - Thunderbird")
+    desk.run(("type_text", {"element": 3, "text": "Voici le devis."}), last, ("click", {"element": 2, "label": "Envoyer"}))
+    assert "« Voici le devis. »" in desk.questions[-1]["text"] and "@" not in desk.questions[-1]["text"]
+
+
+def test_typing_into_a_button_that_sends_is_refused():
+    """The click would send the old draft, on the question for the new text."""
+    desk = chat(answer="yes")
+    out = desk.run(TEXT, ("type_text", {"element": 2, "label": "Envoyer", "text": "nouveau", "submit": True}))
+    assert not out[1]["ok"] and "button" in out[1]["error"] and not left(desk) and not desk.questions
+
+
+# ── The buttons that send without saying « Envoyer » ─────────────────────────
+
+ANSWERS = ["Répondre", "Répondre à tous", "Reply", "Reply all", "Responder", "Antworten", "Poster", "Tweeter", "Tweet", "Commenter", "Comment", "Comentar", "Kommentieren", "Partager",
+           "Share now", "Compartir", "Teilen", "Repost", "Republier", "Forward", "Transférer", "Mettre en ligne", "Update comment", "Close with comment", "Create issue",
+           "Ajouter un commentaire", "Kommentar hinzufügen", "Programmer", "Schedule", "OK", "→", "Bouton", "Flèche vers le haut"]
+
+
+@pytest.mark.parametrize("label", ANSWERS)
+def test_a_button_that_answers_sends_the_text_that_waits_and_opens_when_there_is_none(label):
+    desk = page(("Button", label), field="Ajouter un commentaire")
+    assert "ended" in desk.run(typed("Bravo"), click(2, label))[-1] and not left(desk)
+    assert desk.questions[0]["kind"] == "send" and "« Bravo »" in desk.questions[0]["text"] and desk.questions[0]["control"] == label
+    desk = page(("Button", label), field="Ajouter un commentaire")
+    assert desk.run(click(2, label))[0]["ok"] and not desk.questions, "nothing waits: it opens"
+
+
+@pytest.mark.parametrize("label", ["Répondre", "Reply", "Antworten", "Responder"])
+def test_so_does_the_answer_button_of_a_mail_or_a_chat(label):
+    desk = chat([CHAT[0], (2, "Button", label, BUTTON)])
+    assert "ended" in desk.run(TEXT, click(2, label))[-1] and not left(desk)
+
+
+@pytest.mark.parametrize("label", ["Annuler", "Gras", "Ajouter une photo", "Fermer", "Emoji", "Joindre un fichier", "Voir plus"])
+def test_what_stands_beside_a_text_and_sends_nothing_is_not_asked(label):
+    desk = page(("Button", label))
+    assert desk.run(typed("Bravo"), click(2, label))[-1]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("field, label", [("Nom", "Enregistrer"), ("Nom", "OK"), ("Adresse e-mail", "Se connecter"), ("Rechercher", "OK")])
+def test_a_form_that_is_no_message_asks_nothing(field, label):
+    desk = page(("Button", label), field=field, title="Profil - Google Chrome")
+    assert desk.run(typed("Dupont"), click(2, label))[-1]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("label", ["Ne pas envoyer", "Don't send", "Nicht senden", "No enviar", "Quitter sans envoyer", "Annuler l'envoi", "Senden abbrechen", "Undo send"])
+def test_a_button_that_says_no_to_a_send_sends_nothing(label):
+    desk = page(("Button", "Envoyer"), ("Button", label), field="Ajouter un titre", title="Google Agenda - Google Chrome")
+    assert desk.run(click(3, label))[0]["ok"] and not desk.questions and [m["text"] for m in desk.counts] in ([label], [])
+
+
+@pytest.mark.parametrize("label", ["Commencer un post", "Start a post", "New Post", "Réagir J'aime au post de Paul Martin", "Enregistrer le post", "Copier le lien vers le post", "Suivre mon envoi",
+                                   "Mode d'envoi", "Autres options d'envoi", "Envoyer/Recevoir tous les dossiers", "Send/Receive All Folders", "Envoyer vers", "Envoyer un message",
+                                   "Envoyer un fichier", "Send feedback", "Submit search", "Posten hinzufügen"])
+def test_what_only_speaks_of_a_send_or_opens_it_asks_nothing(label):
+    desk = page(("Button", label), field="Rechercher")
+    assert desk.run(click(2, label))[0]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("label", ["Post", "Post now", "Post reply", "Publish post", "Publier le post", "Jetzt posten", "Kommentar posten", "Valider l'envoi", "Envoi", "Envoyer le message", "Send message",
+                                   "Oui, envoyer", "Ne plus demander et envoyer", "Save and post"])
+def test_and_what_does_send_still_asks(label):
+    desk = page(("Button", label), field="Rechercher")
+    assert "ended" in desk.run(click(2, label))[-1] and not left(desk)
+
+
+@pytest.mark.parametrize("label", ["Anyone with the link", "Tous les utilisateurs disposant du lien"])
+def test_a_link_opened_to_everyone_is_asked_by_its_own_name(label):
+    desk = chat([(2, "MenuItem", label, BUTTON)], app="chrome.exe", title="Budget 2026 - Google Sheets - Google Chrome")
+    desk.run(click(2, label))
+    assert [label[:20] in q["text"] for q in desk.questions] == [True]
+
+
+def test_a_form_said_to_be_a_send_does_not_show_a_phone_number_as_a_message():
+    desk = chat([(1, "Edit", "Nom", BOX), (2, "Button", "Enregistrer", BUTTON), (3, "Edit", "Téléphone", (300, 440, 300, 30))], app="chrome.exe", title="Profil - Google Chrome")
+    desk.run(typed("Dupont"), ("type_text", {"element": 3, "text": "0102030405"}), click(2, "Enregistrer", intent="send"))
+    assert [q["text"] for q in desk.questions] == ["Je clique sur « Enregistrer » ?"]
+
+
+# ── Where nobody can read what a line does ───────────────────────────────────
+
+@pytest.mark.parametrize("app, title", [("mstsc.exe", "PC-bureau - Connexion Bureau à distance"), ("AnyDesk", "AnyDesk"), ("Code.exe", "main.py - Visual Studio Code"), ("Cursor", "Cursor"), ("", "")])
+def test_a_declared_send_waits_for_the_yes_there_too(app, title):
+    for steps in ((AT_ONCE,), (typed("ok pour demain"), ("press_keys", {"keys": "return", "intent": "send"}))):
+        desk = chat([(1, "Edit", "", BOX)], app=app, title=title)
+        assert "ended" in desk.run(*steps)[-1] and len(desk.questions) == 1 and desk.questions[0]["kind"] == "send" and not left(desk), (app, steps)
+
+
+def test_on_another_computer_s_screen_return_after_a_text_may_send_it():
+    for steps in ((typed("ok pour demain", submit=True),), (typed("ok pour demain"), RETURN)):
+        desk = chat([(1, "Edit", "", BOX)], app="mstsc.exe", title="PC-bureau")
+        assert "ended" in desk.run(*steps)[-1] and not left(desk)
+
+
+@pytest.mark.parametrize("app, title, field", [
+    ("chrome.exe", "Messages / X - Google Chrome", "Démarrer un nouveau message"), ("chrome.exe", "Element | Paul Martin - Google Chrome", ""), ("Element", "Element", ""),
+    ("Skype", "Skype", ""), ("Viber", "Viber", ""), ("Mattermost", "Mattermost", ""), ("Beeper", "Beeper", ""), ("Zoom", "Zoom", ""), ("WeChat", "WeChat", ""), ("LINE", "LINE", ""),
+    ("Zulip", "Zulip", ""), ("Rocket.Chat", "Rocket.Chat", ""), ("Webex", "Webex", ""), ("Texts", "Texts", ""), ("KakaoTalk", "KakaoTalk", ""), ("Threema", "Threema", ""), ("Wire", "Wire", ""),
+    ("Ferdium", "Ferdium", ""), ("Franz", "Franz", ""), ("Rambox", "Rambox", ""), ("PhoneExperienceHost.exe", "Lien avec le téléphone", ""),
+    ("chrome.exe", "Chat - Google Chat - Google Chrome", ""), ("chrome.exe", "Messagerie | LinkedIn - Google Chrome", ""), ("chrome.exe", "Instagram • Messages - Google Chrome", ""),
+    ("Inconnue", "Inconnue", "Écrire un message"), ("Inconnue", "Inconnue", "Message"), ("chrome.exe", "Vidéo - Google Chrome", "Reply")])
+def test_return_sends_in_every_chat_and_in_every_message_box(app, title, field):
+    desk = chat([(1, "Edit", field, BOX)], app=app, title=title)
+    assert "ended" in desk.run(typed("ok pour demain", submit=True))[-1] and len(desk.questions) == 1 and not left(desk)
+
+
+@pytest.mark.parametrize("app, title, field", [("Pipeline", "Pipeline", ""), ("Hardwire", "Hardwire", ""), ("WINWORD.EXE", "Message.docx - Word", "Message"), ("Thunderbird", "Rédaction - Thunderbird", "Corps du message")])
+def test_and_nowhere_else(app, title, field):
+    desk = chat([(1, "Edit", field, BOX)], app=app, title=title)
+    assert desk.run(typed("ok pour demain", submit=True))[-1]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("field", ["Message #recherche", "Message Marc Cherchari", "Message #search-ads", "Message #busqueda", "Rechercher ou écrire un message"])
+def test_a_channel_called_after_a_search_is_still_a_conversation(field):
+    for steps in ((typed("ok"), RETURN), (typed("ok", submit=True),)):
+        desk = chat([(1, "Edit", field, BOX)], title="Atelier - Slack")
+        assert "ended" in desk.run(*steps)[-1] and not left(desk), steps
+
+
+@pytest.mark.parametrize("app, title, field", [("Slack", "général - Slack", "À :"), ("Discord", "général - Discord", "Où souhaites-tu aller ?"), ("Discord", "général - Discord", "Query"),
+                                               ("ms-teams.exe", "Calendrier | Microsoft Teams", "Ajouter un titre"), ("Slack", "général - Slack", "Rechercher")])
+def test_return_in_a_chat_app_sends_nothing_from_a_field_that_is_no_message(app, title, field):
+    for steps in ((typed("Paul", submit=True),), (typed("Paul"), RETURN)):
+        desk = chat([(1, "Edit", field, BOX)], app=app, title=title)
+        assert desk.run(*steps)[-1]["ok"] and not desk.questions, steps
+
+
+def test_nor_from_the_switcher_opened_by_its_keys():
+    desk = chat([(1, "Edit", "Message #général", BOX)], title="général - Slack")
+    assert desk.run(("press_keys", {"keys": "cmd+k"}), ("type_text", {"text": "Paul", "submit": True}))[-1]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("keys", ["kp_enter", "numpad_enter", "ctrl+m", "alt+return", "ctrl+shift+return"])
+def test_every_return_is_a_return(keys):
+    desk = chat()
+    assert "ended" in desk.run(TEXT, ("press_keys", {"keys": keys}))[-1] and len(desk.questions) == 1
+    desk = chat()
+    assert desk.run(TEXT, ("press_keys", {"keys": "shift+return"}))[-1]["ok"] and not desk.questions
+
+
+@pytest.mark.parametrize("app, title", [("chrome.exe", "Rapport - Google Docs - Google Chrome"), ("chrome.exe", "analyse.ipynb - Colab - Google Chrome"), ("chrome.exe", "Tâches | Notion - Google Chrome"), ("TablePlus", "TablePlus")])
+def test_the_keys_that_send_elsewhere_keep_their_three_seconds_in_a_document(app, title):
+    desk = chat([(1, "Edit", "", BOX)], app=app, title=title)
+    assert desk.run(typed("texte"), ("press_keys", {"keys": "ctrl+return"}))[-1]["ok"] and not desk.questions and len(desk.counts) == 1
+
+
+@pytest.mark.parametrize("steps", [(typed("Bravo"), ("press_keys", {"keys": "tab"}), RETURN), (typed("Bravo"), ("press_keys", {"keys": "tab"}), ("press_keys", {"keys": "space"})), (typed("Bravo\t"), RETURN)])
+@pytest.mark.parametrize("field", ["Ajouter un commentaire", "Nom"])
+def test_the_key_after_tab_may_press_the_button_that_publishes(steps, field):
+    desk = page(("Button", "Publier"), field=field)
+    assert "ended" in desk.run(*steps)[-1] and not left(desk) and not [c for c in desk.calls if c.get("keys") in ("return", "space")]
+
+
+# ── A button with no name, whoever typed ─────────────────────────────────────
+
+@pytest.mark.parametrize("label, called", [("", ""), ("", "Flèche"), ("➤", "Flèche"), ("Button", "Flèche")])
+def test_a_button_with_no_name_in_a_chat_may_send_their_own_draft(label, called):
+    desk = chat([CHAT[0], (2, "Button", label, BUTTON)])
+    assert "ended" in desk.run(("click", {"element": 2, "label": called}))[-1] and not left(desk)
+
+
+def test_a_search_in_between_does_not_make_the_text_forgotten():
+    desk = chat([CHAT[0], (2, "Button", "", BUTTON), (3, "Edit", "Rechercher", (300, 10, 300, 30))])
+    desk.run(TEXT, ("type_text", {"element": 3, "text": "facture", "submit": True}), ("click", {"element": 2, "label": "Joindre"}))
+    assert [q["text"] for q in desk.questions] == ["J'envoie dans « Paul Martin (DM) » : « ok pour demain » ?"]
+
+
+def test_lines_are_never_typed_as_returns_in_an_app_nobody_knows():
+    desk = chat([(1, "Edit", "", BOX)], app="Messagerie", title="Discussion")
+    desk.driver._paste = lambda text: None
+    desk.run(typed("Bonjour,\nà demain"))
+    assert [c for c in desk.calls if c["action"] in ("type", "key")] == [{"action": "type", "text": "Bonjour,"}, {"action": "key", "keys": "shift+return"}, {"action": "type", "text": "à demain"}]
+
+
+# ── The Hermes window ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("label", ["Queue message", "Mettre le message en file d'attente", "Steer the current run", "Diriger l'exécution en cours", "Lancer", "Exécuter", "Nachricht einreihen",
+                                   "Poner mensaje en cola", "Flèche vers le haut", "↑", ""])
+def test_any_button_beside_an_order_may_hand_it_over(label):
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", label, BUTTON)], app="Hermes", title="Hermes")
+    assert "ended" in desk.run(typed("range mes factures"), click(2, label))[-1] and not left(desk)
+    assert [(q["text"], q["control"]) for q in desk.questions] == [("Je confie ça à ton agent ?", "range mes factures")]
+
+
+@pytest.mark.parametrize("label", ["Stop", "Joindre un fichier", "Changer de modèle", "Nouvelle session", "Copier"])
+def test_but_not_those_that_do_something_else(label):
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", label, BUTTON)], app="Hermes", title="Hermes")
+    assert desk.run(typed("range mes factures"), click(2, label))[-1]["ok"] and not desk.questions
+
+
+def test_return_on_an_order_they_typed_themselves_waits_for_the_yes():
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON)], app="Hermes", title="Hermes")
+    assert "ended" in desk.run(RETURN)[-1] and not left(desk) and desk.questions[0]["text"] == "Je confie ça à ton agent ?"
+
+
+def test_tab_then_space_in_the_hermes_window_too():
+    desk = chat([(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON)], app="Hermes", title="Hermes")
+    assert "ended" in desk.run(typed("range mes factures"), ("press_keys", {"keys": "tab"}), ("press_keys", {"keys": "space"}))[-1] and len(desk.questions) == 1
+
+
+def test_a_question_to_an_assistant_goes_to_nobody():
+    desk = chat([(1, "Edit", "Message ChatGPT", BOX), (2, "Button", "Envoyer", BUTTON)], app="ChatGPT.exe", title="ChatGPT")
+    assert desk.run(typed("Résume ce texte"), click(2, "Envoyer"))[-1]["ok"] and not desk.questions and len(desk.counts) == 1
+
+
+# ── The yes holds while the screen lives ─────────────────────────────────────
+
+@pytest.mark.parametrize("app, before, after", [
+    ("Slack", "Paul Martin (DM) - Atelier - Slack", "! Paul Martin (DM) - Atelier - Slack"), ("Slack", "Paul Martin (DM) - Atelier - Slack", "* Paul Martin (DM) - Atelier - Slack"),
+    ("Slack", "Paul Martin (DM) - Atelier - Slack", "Paul Martin (DM) - Atelier - 1 nouvel élément - Slack"), ("Slack", "Paul Martin (DM) - Atelier - Slack", "Paul Martin (DM) - Atelier - 2 new items - Slack"),
+    ("Discord", "Paul Martin - Discord", "• Paul Martin - Discord")])
+def test_a_news_in_the_title_does_not_undo_the_yes(app, before, after):
+    desk = chat(app=app, title=before, answer="yes", change=lambda d: setattr(d, "title", after))
+    assert desk.run(TEXT, SEND)[-1]["ok"] and len(left(desk)) == 1
+
+
+@pytest.mark.parametrize("was, now", [([(6, "Text", "Marie est en train d'écrire…", (300, 370, 200, 20))], []),
+                                      ([(6, "Text", "À l'instant", (300, 370, 200, 20))], [(6, "Text", "il y a 1 minute", (300, 370, 200, 20))])])
+def test_nor_a_line_that_comes_and_goes_when_no_name_is_known(was, now):
+    group = [(1, "Edit", "Écrire un message", BOX), (2, "Button", "Envoyer", BUTTON), (5, "Text", "Équipe chantier", (300, 10, 300, 30))]
+    desk = chat([*group, *was], app="WhatsApp.exe", title="WhatsApp", answer="yes", change=lambda d: setattr(d, "controls", [*group, *now]))
+    assert desk.run(typed("ok pour demain"), click(2, "Envoyer", intent="send"))[-1]["ok"] and len(left(desk)) == 1
+
+
+@pytest.mark.parametrize("after", ["Paul Martin, Marie Durand", "Paul Martin et Marie Durand"])
+def test_a_conversation_that_became_a_group_is_another_one(after):
+    def talk(who):
+        return [(1, "Edit", "Message", BOX), (2, "Button", "Envoyer", BUTTON), (3, "Text", "Paul Martin", (10, 5, 200, 20)), (4, "Text", who, (300, 10, 300, 30))]
+    desk = chat(talk("Paul Martin"), app="WhatsApp.exe", title="WhatsApp", answer="yes", change=lambda d: setattr(d, "controls", talk(after)))
+    assert "ended" in desk.run(TEXT, SEND)[-1] and not left(desk)
+
+
+def test_the_question_says_who_gets_it_for_the_yes_that_repeats_it():
+    desk = chat()
+    desk.run(TEXT, SEND)
+    assert desk.questions[0]["to"] == "Paul Martin" and "Paul" not in desk.questions[0]["about"]
+    desk = chat()
+    desk.run(TEXT, ("click", {"element": 2, "label": "Envoyer"}))
+    assert "to" not in desk.questions[0]
+
+
+@pytest.mark.parametrize("field", ["Post a comment", "Posten", "Objet de l'envoi", "Envoyer un message"])
+def test_a_click_into_a_field_named_after_a_button_shows_nothing(field):
+    desk = chat([(1, "Edit", field, BOX)], app="Google Chrome", title="Fuite du bac 4 - Google Chrome")
+    assert desk.run(click(1, field))[-1]["ok"] and not desk.questions and not desk.counts
+
+
+@pytest.mark.parametrize("app, title, field", [("Suivi.exe", "Fuite du bac 4 - Suivi", "Description"), ("Suivi.exe", "Suivi", "")])
+def test_a_shortcut_after_a_text_typed_in_an_unknown_app_asks(app, title, field):
+    desk = chat([(1, "Edit", field, BOX)], app=app, title=title)
+    assert "ended" in desk.run(typed("ok pour demain"), ("press_keys", {"keys": "ctrl+return"}))[-1] and len(desk.questions) == 1 and not left(desk)
+
+
+@pytest.mark.parametrize("app", ["dbeaver.exe", "TablePlus.exe", "Code.exe"])
+def test_where_it_runs_a_query_or_a_cell_it_does_not(app):
+    desk = chat([(1, "Edit", "Requête", BOX)], app=app, title=app)
+    desk.run(typed("select 1"), ("press_keys", {"keys": "ctrl+return"}))
+    assert not desk.questions

@@ -225,6 +225,6 @@ def test_one_of_several_buttons_of_that_name_is_the_one_on_the_line_of_the_thing
     assert "number" in desk.run(("click", {"label": "Supprimer", "intent": "delete", "about": "la facture"}))[0]["error"] and not desk.questions and not desk.thrown
 
 
-def test_with_the_approvals_off_the_drag_goes():
+def test_with_the_approvals_off_the_drag_waits_for_the_yes_too():
     desk = Desk(DESKTOP, title="Bureau", approvals="off")
-    assert desk.run(DRAG)[0]["ok"] and not desk.questions
+    assert "ended" in desk.run(DRAG)[0] and len(desk.questions) == 1 and not desk.calls

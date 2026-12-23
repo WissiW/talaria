@@ -124,7 +124,7 @@ def test_live_mode_goes_the_way_of_the_skill():
     text = build_context(guided=False)
     order = [text.find(tool) for tool in ("connector", "talaria_do", "browser_exec", "computer_use", "talaria_batch")]
     assert -1 not in order and order == sorted(order) and "whole errand" in text
-    for kept in ("Before anything that sends, pays, buys, publishes or deletes, ask the user to confirm out loud first.", "Never retry a blocked step.",
+    for kept in ("before any of these, ask the user to confirm out loud first.", "Never retry a blocked step.",
                  "Never touch banking, tax or password apps and sites, and never type card numbers, IBANs or passwords."):
         assert kept in text
     assert "not talaria_do" in build_context(guided=True), "a whole errand at once shows nobody how it is done"

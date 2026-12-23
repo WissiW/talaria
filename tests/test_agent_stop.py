@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from talaria import brain, commands, companion_setup
+from talaria import brain, companion_setup
 from talaria.brain import agent_runner
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for hermes")
@@ -180,7 +180,7 @@ def calls(*named):
     return NS(content="", tool_calls=[NS(id=f"c{i}", function=NS(name=name, arguments=json.dumps(args))) for i, (name, args) in enumerate(named)])
 
 
-def served(monkeypatch, runner, complete, dispatch=lambda name, args: "{}"):
+def served(monkeypatch, runner, complete, dispatch=lambda name, args: "{}", **task):
     """The real `serve`, one request given: (its input, what it sent)."""
     import threading
     monkeypatch.setattr(brain, "agent_runner", runner)
@@ -189,7 +189,7 @@ def served(monkeypatch, runner, complete, dispatch=lambda name, args: "{}"):
     app, out = Pipe(), io.StringIO()
     threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True,
                      kwargs={"stdin": app, "stdout": out, "complete": complete, "dispatch": dispatch}).start()
-    app.say({"type": "task", "id": "a", "text": "cherche puis demande à mon agent", "image": "AAAA"})
+    app.say({"type": "task", "id": "a", "text": "cherche puis demande à mon agent", "image": "AAAA", **task})
     return app, lambda: [json.loads(line) for line in out.getvalue().splitlines()]
 
 
@@ -222,7 +222,6 @@ def test_an_agent_never_starts_after_a_stop(monkeypatch, agent, during):
 
 
 def test_an_agent_that_starts_at_the_very_moment_of_the_stop_is_stopped(monkeypatch):
-    monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
     stopped, app = [], []
 
     def runner(send):
@@ -236,8 +235,11 @@ def test_an_agent_that_starts_at_the_very_moment_of_the_stop_is_stopped(monkeypa
     def complete(*a):
         assert until(lambda: app)
         return calls(("ask_agent", {"task": "Prépare"}))
-    pipe, sent = served(monkeypatch, runner, complete)
+    pipe, sent = served(monkeypatch, runner, complete, marks=True)
     app.append(pipe)
+    assert until(lambda: [m for m in sent() if m["type"] == "actions"])
+    asked = [c for m in sent() for c in m.get("calls") or []]   # shown, and they said yes
+    pipe.say({"type": "results", "id": "a", "results": [{"call_id": c["call_id"], "result": {"ok": True}} for c in asked]})
     assert until(lambda: len(stopped) == 2)
     pipe.say({"type": "quit"})
     assert not [m for m in sent() if m["type"] == "tool"]

@@ -410,6 +410,75 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 2.5 + 4.2)
         check("Une question suivie d'une action ne tient plus la capsule ouverte", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.begin(); $0.phase = .idle }
+        gapTrial()
+    }
+
+    /// The computer loses its network while the voice, opened before, goes on: the brain waits for it, and says so.
+    private static func gapTrial() {
+        line("\nLe réseau qui coupe pendant une demande")
+        let session = DispatchQueue.main.sync { SessionController() }
+        (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+        let lock = NSLock()
+        var spoken: [(String, String?)] = []
+        session.testSpoken = { text, delegation in lock.lock(); spoken.append((text, delegation)); lock.unlock() }
+        func said() -> [String] { lock.lock(); defer { lock.unlock(); spoken = [] }; return spoken.map { "\($0.0)|\($0.1 ?? "")" } }
+        func words() -> String { DispatchQueue.main.sync { Activity.shared.words.text } }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(20_000) }
+            return true
+        }
+        let brain = ["/usr/bin/python3", "-c", """
+            import json, sys, time
+            def say(**m): print(json.dumps(m), flush=True)
+            say(type="ready", engine="gpt-live", approvals="off")
+            for line in sys.stdin:
+                m = json.loads(line); i = m.get("id")
+                if m["type"] != "task": continue
+                time.sleep(.3); say(type="wait", id=i, text="Le réseau a coupé…")
+                time.sleep(3); say(type="wait", id=i, text="Le réseau a coupé…", say="J'attends le réseau.")
+                time.sleep(1); say(type="wait", id=i, text="")
+                time.sleep(1); say(type="done", id=i, text="C'est ouvert.")
+            """]
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, ""); return }
+        session.testHear("Cherche la facture de novembre")
+        usleep(900_000)
+        session.testDelegate("g1")
+        let shown = until(2) { words() == "Le réseau a coupé…" }
+        let page = DispatchQueue.main.sync { Activity.shared.snapshot()["status"] as? String }
+        check("Le réseau coupe pendant une demande : la capsule le dit, la voix se tait", shown && page == "Le réseau a coupé…" && said().isEmpty, "\(words()), page : \(page ?? "")")
+        let long = until(4) { lock.lock(); defer { lock.unlock() }; return !spoken.isEmpty }
+        check("Ça dure : elle le dit une fois, dans la demande", long && said() == ["J'attends le réseau.|g1"], "")
+        let gone = until(2) { words() != "Le réseau a coupé…" }
+        check("Il revient : les mots s'en vont avant la réponse", gone && said().isEmpty, words())
+        check("… et la réponse est dite", until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }, "")
+        _ = said()
+
+        // While they speak, it is only shown.
+        session.testHear("Cherche la facture de décembre")
+        usleep(900_000)
+        session.testDelegate("g2")
+        for _ in 0..<8 { usleep(400_000); session.testVoice("oui") }
+        _ = until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }
+        check("Pendant que quelqu'un parle, c'est écrit, jamais dit par-dessus", said() == ["C'est ouvert.|g2"], "")
+
+        // Stopped, or another request: nothing of it stays.
+        session.testHear("Cherche la facture de janvier")
+        usleep(900_000)
+        session.testDelegate("g3")
+        _ = until(2) { words() == "Le réseau a coupé…" }
+        DispatchQueue.main.sync { session.testPressStop() }
+        check("Arrêtée : les mots s'en vont aussitôt", until(0.5) { words() != "Le réseau a coupé…" }, words())
+        session.testEnd()
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+
+        // Handed over by Hermes: its three minutes do not run while the network is gone.
+        let id = DispatchQueue.main.sync { session.errand("Range la facture")["id"] as? String ?? "" }
+        let holds = until(3) { DispatchQueue.main.sync { session.errandResult(id)["asking"] as? Bool == true } }
+        let goes = until(6) { DispatchQueue.main.sync { session.errandResult(id)["asking"] == nil } }
+        check("Une tâche confiée par Hermes attend sans que ses trois minutes courent", holds && goes, "\(holds), \(goes)")
+        session.testEnd()
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.phase = .idle }
     }
 
     /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,
@@ -921,9 +990,9 @@ enum SelfTest {
     private final class FakeEar: Ear {
         var onSound: ((Double) -> Void)?
         var onEnd: ((Heard) -> Void)?
-        var isOpen = false, finished = false, dropped = false
+        var isOpen = false, finished = false, dropped = false, brief = false, words = ""
         func open() { isOpen = true }
-        func finish() { isOpen = false; finished = true }
+        func finish(brief: Bool) { isOpen = false; finished = true; self.brief = brief }
         func drop() { isOpen = false; dropped = true }
     }
 
@@ -985,7 +1054,7 @@ enum SelfTest {
             ("Ni lue ni relâchée : l'appui suivant jette le premier", [.pressed, .hold, .dropped, .pressed], steps { $0.down(0); $1(0.05, 2, false); $0.down(5) }),
             ("Une minute : personne ne la tient", [.pressed, .hold, .stuck], steps { $0.down(0); $1(0.05, 61, true); $0.down(61); $1(61, 70, true); $0.up(70) }),
             ("Après une minute, relâchée, elle remarche", [.pressed, .hold, .stuck, .pressed, .short], steps { $0.down(0); $1(0.05, 61, true); $1(61, 61.3, false); $0.down(62); $0.up(62.2) }),
-            ("Plus personne : jeté, et la touche encore tenue ne relance rien", [.pressed, .hold, .dropped], steps { $0.down(0); $1(0.05, 2, true); $0.drop(); $1(2, 3, true); $0.up(3) }),
+            ("Plus personne : jeté, et la touche encore tenue ne relance rien", [.pressed, .hold, .dropped], steps { $0.down(0); $1(0.05, 2, true); $0.drop(2); $1(2, 3, true); $0.up(3) }),
         ]
         for (name, wanted, told) in cases { check(name, told == wanted, "\(told)") }
 
@@ -1216,19 +1285,19 @@ enum SelfTest {
         letGo()
 
         fresh()
-        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("")) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("")) }; wait(0.1)
         check("Rien entendu : elle dit comment faire", look { taken.isEmpty } && text().replacingOccurrences(of: "\u{a0}", with: " ") == L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), text())
         fresh()
-        press(); hold(0.6); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
+        press(); hold(1); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
         check("Pas de micro : elle le dit, avec un champ pour écrire", mode() == .error && look { taken.isEmpty && !ear.finished && fields == 1 && behind.activity.line?.field == true }, text())
         fresh()
-        press(); hold(0.6); look { ear.onEnd?(.cannot) }; wait(0.1)
+        press(); hold(1); look { ear.onEnd?(.cannot) }; wait(0.1)
         let early = look { fields }
         letGo()
         check("Elle ne sait pas écouter dans cette langue : un champ pour écrire, une fois la touche relâchée", early == 0 && look { fields == 1 && behind.activity.line?.field == true } && text() == L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), text())
         fresh()
         let off = MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 201))
-        press(); hold(0.6); letGo(); look { ear.onEnd?(off) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(off) }; wait(0.1)
         check("La Dictée est éteinte : elle dit où l'allumer, avec le champ", look { fields == 1 && behind.activity.line?.field == true } && text() == L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande.")
               && MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 300)) == .cannot && MacEar.cause(NSError(domain: "autre", code: 201)) == .cannot, text())
         look { behind.pill.testSubmit("Cherche un train pour Lyon") }; wait(0.1)
@@ -1240,7 +1309,7 @@ enum SelfTest {
         check("macOS pose sa question : elle laisse la place ; refusé, le champ", hidden && look { fields == 1 }, text())
 
         fresh()
-        press(); hold(0.6); letGo(); wait(0.5)
+        press(); hold(1); letGo(); wait(0.5)
         look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.3)
         look { ear.onEnd?(.words("trop tard")) }; wait(0.1)
         check("Le carré arrête : ce qui s'écrivait ne part pas", look { taken.isEmpty && ear.dropped && cancelled == 0 } && text() == L("C'est arrêté."), text())
@@ -1248,10 +1317,77 @@ enum SelfTest {
         look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.4)
         check("La croix ferme", !look { behind.pill.testVisible() }, text())
 
+        // Held a little too long, and not a word: a short press all the same.
+        let noted = NSLock()
+        var lines: [String] = []
+        func fates() -> [String] { noted.lock(); defer { noted.unlock() }; return lines.filter { $0.hasPrefix("DERRIÈRE touche tenue") } }
+        Trace.testSink = { line in noted.lock(); lines.append(line); noted.unlock() }
+        func quick(_ level: Double, _ seconds: Double = 0.61) { fresh(); noted.lock(); lines = []; noted.unlock(); press(); hold(seconds); look { if let last = ears.last { last.onSound?(level) } } }
+        quick(0.001); letGo()
+        let atOnce = look { presses == 1 && ear.dropped && !ear.finished && taken.isEmpty && hush.last == "écoute" }
+        wait(0.4)
+        check("Relâchée à 0,7 s sans un son de voix : l'appui court, tout de suite", atOnce && !look { behind.pill.testVisible() } && abs(pressed - 0.7) < 0.1, "\(presses), \(look { hush }), \(pressed), \(text())")
+        check("… et le journal le dit, avec sa durée", fates().count == 1 && fates()[0].hasPrefix("DERRIÈRE touche tenue 0.70 s : compté comme un appui court"), "\(fates())")
+        quick(0.05); letGo(); wait(0.5)
+        let still = look { presses == 0 && ear.finished && ear.brief && behind.pill.testVisible() } && text().isEmpty
+        look { ear.onEnd?(.words("stop")) }; wait(0.1)
+        check("« Stop » dit très vite reste un mot, et rien de faux ne s'écrit en l'attendant", still && look { taken.map { $0.lowercased() } == ["stop"] && presses == 0 }, "\(still), \(look { taken }), \(presses)")
+        check("… le journal garde sa longueur, jamais le mot", fates().count == 1 && fates()[0].contains("0.70 s : demande partie") && fates()[0].contains("<4 car.>") && !lines.contains { $0.lowercased().contains("stop") }, "\(fates())")
+        quick(0.05); letGo(); wait(0.1); look { ear.onEnd?(.words("")) }
+        let noise = look { presses }
+        wait(0.4)
+        check("Un bruit, et pas un mot : l'appui court", noise == 1 && look { taken.isEmpty && !behind.pill.testVisible() && hush.last == "écoute" } && fates().count == 1, "\(noise), \(text()), \(fates())")
+        quick(0.001); look { ear.words = "stop" }; letGo(); wait(0.5)
+        let written = text()
+        look { ear.onEnd?(.words("stop")) }; wait(0.1)
+        check("Un mot soufflé, déjà écrit au relâchement, reste un mot", written == L("J'écris ce que tu as dit…") && look { taken.count == 1 && presses == 0 && !ear.brief }, "\(written), \(look { taken })")
+        quick(0.05); letGo(); press(); letGo(); wait(0.1)
+        look { ear.onEnd?(.words("")) }; wait(0.4)
+        check("Ils appuient de nouveau sans attendre : un seul appui compte", look { presses == 1 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(text()), \(fates())")
+        // Under way behind, where it stands is on the screen: the next press opens the capsule, even pressed twice.
+        let usual = look { behind.front }
+        look { behind.front = { (false, false) }; behind.status = { ("Je m'en occupe", { "" }) } }
+        quick(0.001); letGo(); wait(0.1)
+        let stands = text(), none = look { presses == 0 }
+        press(); hold(0.61); look { ears.last?.onSound?(0.05) }; letGo(); press(); letGo(); wait(0.1)
+        check("Où ça en est est déjà dit : l'appui suivant, refait sans attendre, ouvre la capsule", stands == "Je m'en occupe" && none && look { presses == 1 }, "\(stands), \(none), \(presses), \(text())")
+        look { ears.forEach { $0.onEnd?(.words("")) }; behind.status = { nil } }
+        // The capsule closes, or opens, while the word is looked for: what they wanted is done.
+        for open in [true, false] {
+            look { behind.front = { (open, false) } }
+            quick(0.05); letGo(); look { behind.front = { (!open, false) }; ear.onEnd?(.words("")) }; wait(0.4)
+            check("La capsule \(open ? "se ferme" : "s'ouvre") pendant qu'elle cherche le mot : l'appui ne la \(open ? "rouvre" : "referme") pas", look { presses == 0 && !behind.pill.testVisible() && hush.last == "écoute" } && fates().count == 1, "\(presses), \(text()), \(fates())")
+        }
+        look { behind.front = usual }
+        for (what, why) in [("pas de micro", Heard.noMicrophone("x")), ("pas de reconnaissance", .cannot)] {
+            quick(0.001); look { ear.onEnd?(why) }; letGo(); wait(0.4)
+            check("Relâchée à 0,7 s, \(what) : l'appui court aussi", look { presses == 1 && fields == 0 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(fields), \(text()), \(fates())")
+        }
+        // One line for the end of each hold, whatever it is.
+        let whole: [(String, () -> Void)] = [
+            ("rien entendu", { letGo(); look { ear.onEnd?(.words("")) } }), ("demande partie", { letGo(); look { ear.onEnd?(.words("Cherche un train")) } }),
+            ("arrêté", { letGo(); look { behind.pill.onStop?() } }), ("abandonné", { look { behind.drop() }; letGo() }), ("abandonné", { hold(61); letGo() }),
+            ("micro", { look { ear.onEnd?(.noMicrophone("x")) }; letGo() }), ("reconnaissance", { look { ear.onEnd?(.needs("x")) }; letGo() }), ("reconnaissance", { letGo(); look { ear.onEnd?(.cannot) } }),
+            ("macOS", { look { ear.onEnd?(.asks) }; letGo(); look { ear.onEnd?(.words("")) } }),
+        ]
+        for (name, end) in whole {
+            quick(0.05, 1); end(); wait(0.1)
+            look { ear.onEnd?(.words("trop tard")) }; wait(0.1)
+            check("Touche tenue, une ligne sur sa fin : \(name)", fates().count == 1 && fates()[0].contains(" s : ") && fates()[0].contains(name) && !fates()[0].contains("train") && look { presses == 0 }, "\(fates()), \(presses)")
+        }
+        Trace.testSink = nil
+        // The Mac's own ear, its microphone never opened: it does not make them wait.
+        let real = look { MacEar() }, asked = Date()
+        var came: (Heard, Double)?
+        look { real.onEnd = { came = ($0, Date().timeIntervalSince(asked)) }; real.finish(brief: true) }
+        wait(1.4)
+        check("Pas un mot une seconde après un appui un peu long : elle n'attend plus", look { came?.0 == .words("") && (came?.1 ?? 9) < 1.3 }, "\(String(describing: look { came }))")
+        look { real.drop() }
+
         // Kept at the top, the open conversation leaves its place, and hears again only once it has it back.
         fresh()
         look { Activity.shared.atTop = true }
-        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("Cherche un train")) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("Cherche un train")) }; wait(0.1)
         let deaf = look { hush.last }
         wait(1)
         check("Deux verres en haut : la conversation réentend quand sa capsule revient", deaf == "coupé" && look { hush.last } == "écoute", "\(look { hush })")
@@ -1331,6 +1467,7 @@ enum SelfTest {
         elif "fiche" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Valider"}}})
         elif "devis" in text: say({**done, "text": "", "needs": "agent", "order": text}) if not m.get("agent_busy") else say({**done, "text": "", "agent": "busy"})
         elif "fenêtre" in text: later(1, {"type": "look", "id": i})
+        elif "réseau" in text: say({"type": "wait", "id": i, "text": "Le réseau a coupé…"}); later(1.5, {"type": "wait", "id": i, "text": ""}); later(2.5, done)
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
         elif "musée" in text or "Musée" in text: later(0.3, {**done, "text": "Le musée ouvre à 10 h demain."})
@@ -1383,7 +1520,7 @@ enum SelfTest {
         func mode() -> Activity.Mode { look { behind.activity.mode } }
         func press(_ seconds: Double) { look { down = true; behind.key(down: true, at: clock); for _ in 0..<Int(seconds / 0.05) { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) } }
         /// Held, said, let go.
-        func ask(_ words: String, reads: Bool = true) { press(0.6); look { ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
+        func ask(_ words: String, reads: Bool = true) { press(1.1); look { ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
         func until(_ seconds: Double = 5, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; wait(0.05) }; return done() }
         func sent(_ kind: String) -> [[String: Any]] {
             ((try? String(contentsOfFile: folder + "/sent", encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["type"] as? String == kind }
@@ -1463,7 +1600,7 @@ enum SelfTest {
         _ = session.testGoLive(brain: command)
         look { session.testGoesLive(); session.testPill().show() }; wait(1)
         before = session.testActions.count
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }
         look { session.testType("Remplis la fiche") }
         wait(4.5)
         let unseen = front(), unsent = session.testActions.count == before
@@ -1516,7 +1653,7 @@ enum SelfTest {
             before = session.testActions.count
             look { session.testType("Remplis la fiche") }
             _ = until { look { Activity.shared.countdown != nil } }; wait(1.5)
-            look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }; wait(2.2)
+            look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }; wait(2.2)
             let holding = session.testActions.count == before
             look { down = false; behind.key(down: false, at: clock) }; wait(3.5)
             let writing = session.testActions.count == before
@@ -1594,6 +1731,38 @@ enum SelfTest {
         check("« Prends l'écran et… » : pas de question", until { session.testActions.count > before || !sent("task").filter { ($0["text"] as? String ?? "").lowercased().hasPrefix("prends") && $0["behind"] == nil }.isEmpty } && text() != screen, "")
         look { session.stop(reason: "") }; wait(0.4)
         fresh()
+
+        // Held a little too long without a word while a question is in front: the short press, which stops. It is never a yes.
+        for noise in [0.001, 0.05] {
+            look { session.setPlace("free") }
+            _ = session.testGoLive(brain: command)
+            look { session.testGoesLive(); session.testPill().show() }; wait(1)
+            look { behind.press = { presses += 1; session.toggle(pressed: $0) }; session.testType("Cherche la commande à payer") }
+            _ = until { session.testAsking != nil }; wait(1)
+            before = session.testActions.count
+            let asking = session.testAsking != nil
+            look { down = true; behind.key(down: true, at: clock); for _ in 0..<13 { clock += 0.05; behind.tick() }; ears.last?.onSound?(noise); down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("")) }
+            wait(1)
+            check("Une question devant, la touche un peu longue et pas un mot (\(noise)) : la séance s'arrête, rien ne se fait", asking && look { presses == 1 && session.phase == .idle } && session.testActions.count == before && session.testAsking == nil,
+                  "\(asking), \(presses), \(session.testActions.suffix(from: before))")
+            look { behind.press = { _ in presses += 1 }; if session.phase != .idle { session.stop(reason: "") } }; wait(0.4); fresh()
+        }
+
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<13 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.05); down = false; behind.key(down: false, at: clock) }
+        let seeks = look { behind.pill.testVisible() && ears.last?.finished == true }
+        look { session.onNobody() }; wait(0.5)
+        let cleared = gone()
+        look { ears.last?.onEnd?(.words("")) }; wait(0.3)
+        check("Plus personne pendant qu'elle cherche le mot : rien ne s'ouvre", seeks && cleared && gone() && look { presses == 0 && ears.last?.dropped == true }, "\(seeks), \(cleared), \(presses), \(text())")
+        fresh()
+        ask("Une demande lente")
+        look { behind.tuck() }; press(0.1); wait(0.2)
+        let short = text()
+        look { behind.tuck() }; press(0.7); wait(0.2)
+        let same = text(), opened = presses
+        press(0.7); wait(0.2)
+        check("Au travail, l'appui un peu long dit où ça en est, et le suivant ouvre la capsule", !short.isEmpty && same == short && opened == 0 && presses == 1, "\(short), \(same), \(opened), \(presses)")
+        look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
 
         // An answer, and what left the Mac for it.
         let noted = NSLock()
@@ -1730,6 +1899,11 @@ enum SelfTest {
         check("Elle regarde la fenêtre seulement si la demande en parle, et le dit", looking && picture["title"] as? String == "Projet Alba" && picture["image"] != nil && sent("results").count == 1, "\(picture.keys.sorted())")
         click()
         check("… puis sa réponse attend un clic", text() == "C'est un mail sur Projet Alba", text())
+        fresh()
+        ask("Le musée du réseau, il ouvre quand ?", reads: false)
+        let cut = until { text() == "Le réseau a coupé…" && mode() == .behind }
+        let back = until(1.4) { false } || until(0.8) { text() != "Le réseau a coupé…" && text() != "Fait." }
+        check("Le réseau coupe : c'est écrit tant que ça dure, puis la réponse vient", cut && back && until { text() == "Fait." }, "\(cut), \(back), \(text())")
         fresh()
         ask("Lis mes mails")
         check("Ce qu'elle n'atteint pas d'ici : elle le dit et propose l'écran", until { text() == L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?") } && mode() == .confirm, text())
@@ -1946,9 +2120,9 @@ enum SelfTest {
         check("Le tableau et la liste d'un agent se lisent", Work.unmarked(marked) == "Prix\nDevis · Prix\nA · 990 €\n• un lien\n• ls | wc\n-12 °C, 3 * 4 * 5, mon_fichier_a", Work.unmarked(marked))
 
         // « Stop », heard late, while the key is held again.
-        press(0.6)
+        press(1.1)
         let older = look { ears[ears.count - 1] }
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.2); older.onEnd?(.words("stop")) }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.2); older.onEnd?(.words("stop")) }
         var listens = true
         for _ in 0..<12 {
             wait(0.1)
@@ -1961,17 +2135,17 @@ enum SelfTest {
 
         // Each request speaks of the window that was there when its key went down.
         let before1 = spot, after1 = FakeSpot()
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) }
         let late = look { ears[ears.count - 1] }
         look { spot = after1 }
-        press(0.6)
+        press(1.1)
         look { late.onEnd?(.words("ferme la fenêtre")); ears.last?.onEnd?(.words("")) }
         _ = until { text() == screen }
         look { before1.there = false }
         yes(); wait(0.3)
         check("Dits en retard, les mots parlent encore de leur fenêtre", look { before1.backs == 1 && after1.backs == 0 }, "\(before1.backs), \(after1.backs)")
         fresh()
-        press(0.6); look { ears.last?.onEnd?(.cannot); behind.pill.testSubmit("ferme la fenêtre") }
+        press(1.1); look { ears.last?.onEnd?(.cannot); behind.pill.testSubmit("ferme la fenêtre") }
         _ = until { text() == screen }
         look { spot.there = false }
         yes(); wait(0.3)
@@ -3448,6 +3622,113 @@ enum SelfTest {
             check("Le nom exact « \(names.first ?? "") »", found == expected, "→ \(found ?? "aucune")")
         }
         check("Le Finder se trouve aussi, sans être dans un dossier d'apps", AppFinder.exact(["finder"])?.name == "Finder", AppFinder.exact(["finder"])?.name ?? "aucune")
+
+        // A name heard with a letter missing, or one too many, goes straight to an app that is open; what may be another one never does.
+        func at(_ name: String) -> (String, URL) { (name, URL(fileURLWithPath: "/Applications/\(name).app")) }
+        let here = ["Aside", "Notes", "Pages", "Steam", "Slack", "Xcode", "Notion", "Passwords", "Spotify", "LINE", "World"].map(at)
+        let every = here + ["Microsoft Teams", "Visual Studio Code", "Siri", "Photos"].map(at)
+        for (said, expected) in [("side", "Aside"), ("aaside", "Aside"), ("lack", "Slack"), ("potify", "Spotify"), ("spottify", "Spotify"),
+                                 ("slide", nil), ("page", nil), ("note", nil), ("photo", nil), ("team", nil), ("teams", nil), ("code", nil), ("motion", nil),
+                                 ("pass", nil), ("lien", nil), ("link", nil), ("lin", nil), ("mon navigateur", nil), ("", nil)] as [(String, String?)] {
+            let found = AppFinder.near(said, open: here, among: every)?.name
+            check("« \(said) » entendu, parmi les apps ouvertes", found == expected, "→ \(found ?? "aucune")")
+        }
+        let twins = here + [at("Bside")]
+        check("Deux apps aussi proches l'une que l'autre, ou une app fermée : aucune", AppFinder.near("side", open: twins, among: every) == nil
+              && AppFinder.near("side", open: here, among: every + [at("Bside")]) == nil && AppFinder.near("side", open: [at("Notes")], among: every) == nil, "")
+        shelfTrial()
+    }
+
+    /// A click on what only brings an app forward (its window kept small at the edge of the screen, its icon in the Dock): the model is told the
+    /// name to use, and no other click is refused.
+    private static func shelfTrial() {
+        line("\nAmener devant une app ouverte, par son nom")
+        let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }
+        let small = [CGRect(x: 10, y: 300, width: 120, height: 90), CGRect(x: 10, y: 420, width: 120, height: 90)]
+        let icons = (0..<4).map { CGRect(x: 400 + 60 * CGFloat($0), y: 900, width: 56, height: 56) }
+        let tree: [AXUIElement: Snapper.Values] = [
+            node(1): .init(role: "AXApplication", children: [node(2)]), node(2): .init(role: "AXGroup", children: [node(3)]),
+            node(3): .init(role: "AXList", children: [node(4), node(5)]),
+            node(4): .init(role: "AXButton", value: "71", frame: small[0]), node(5): .init(role: "AXButton", value: "72 73", frame: small[1]),
+            node(10): .init(role: "AXApplication", children: [node(11)]), node(11): .init(role: "AXList", children: (12...15).map(node)),
+            node(12): .init(role: "AXDockItem", name: "Notes", value: "AXApplicationDockItem", frame: icons[0]),
+            node(13): .init(role: "AXDockItem", name: "Téléchargements", value: "AXFolderDockItem", frame: icons[1]),
+            node(14): .init(role: "AXDockItem", name: "Lettre", value: "AXMinimizedWindowDockItem", frame: icons[2]),
+            node(15): .init(role: "AXDockItem", name: "Corbeille", value: "AXTrashDockItem", frame: icons[3])]
+        let work = Veil.Window(id: 70, pid: 930_000, names: ["Mail"], title: "Boîte", frame: CGRect(x: 200, y: 30, width: 900, height: 700))
+        let strip = Veil.Window(id: 79, pid: 930_009, names: ["WindowManager", "com.apple.WindowManager"], frame: CGRect(x: 0, y: 200, width: 150, height: 500))
+        // Those kept aside have their full size for macOS: it does not make them what is under the point.
+        let aside = [Veil.Window(id: 71, pid: 930_001, names: ["Aside"], title: "Accueil", frame: CGRect(x: 0, y: 30, width: 900, height: 700)),
+                     Veil.Window(id: 72, pid: 930_002, names: ["Coffre Verif"], frame: small[1]), Veil.Window(id: 73, pid: 930_002, names: ["Coffre Verif"], frame: small[1])]
+        let room = Room(), lock = NSLock()
+        defer { room.close(); (Shelf.testRoots, Snapper.testTree, Veil.testWindows, AppFinder.testRunning) = (nil, nil, nil, nil) }
+        var clicks: [CGPoint] = []
+        room.session.testHands(room.field.board) { event in if event.type == .leftMouseUp || event.type == .rightMouseUp { lock.withLock { clicks.append(event.location) } } }
+        room.front(["Mail"])
+        (Shelf.testRoots, Snapper.testTree, Veil.testWindows) = ((dock: node(10), manager: node(1)), tree, [work, strip] + aside)
+        let place = { (name: String) in URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
+        AppFinder.testRunning = [.init(name: "Notes", url: place("Notes")), .init(name: "Aside", url: place("Aside")), .init(name: "1Password", url: place("1Password")),
+                                 .init(name: "Barre Verif", url: place("Barre Verif"), policy: .accessory), .init(name: "Talaria Live", url: Bundle.main.bundleURL)]
+        /// What comes of a click there, in a request of its own.
+        func click(_ point: CGPoint, again: Bool = false, _ more: [String: Any] = [:]) -> (told: String, went: Bool) {
+            if !again { room.session.testRequest() }
+            lock.withLock { clicks = [] }
+            let out = room.session.testRun("click", ["_at": point, "label": "une fenêtre", "_mouse": true].merging(more) { $1 })
+            return (out["ok"] as? Bool == true ? "" : out["error"] as? String ?? "?", lock.withLock { clicks.count == 1 })
+        }
+        func middle(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+
+        let first = click(middle(small[0]))
+        check("Un clic sur la vignette d'une app au bord de l'écran ne part pas : open_app et son nom exact", first.told.contains("open_app") && first.told.contains("«Aside»") && !first.went, "\(first)")
+        check("… avec les noms de celles qui sont ouvertes, sans les protégées ni Talaria", first.told.contains("Notes, Aside.") && !first.told.contains("1Password") && !first.told.contains("Barre"), first.told)
+        check("Redemandé, il part : une app peut avoir plusieurs fenêtres", click(middle(small[0]), again: true) == ("", true), "")
+        let hidden = Settings.shared.data.blockedApps
+        Settings.shared.applyGuard(["blocked_apps": hidden + ["Coffre Verif"]])
+        let vault = click(middle(small[1]))
+        Settings.shared.applyGuard(["blocked_apps": hidden])
+        check("La vignette d'une app protégée n'est pas proposée au modèle, et rien ne part", !vault.told.contains("«Coffre") && !vault.told.isEmpty && !vault.went, "\(vault)")
+        let icon = click(middle(icons[0]))
+        check("L'icône d'une app dans le Dock : pareil", icon.told.contains("open_app") && icon.told.contains("«Notes»") && !icon.went, "\(icon)")
+
+        // Clicks that are clicks.
+        var wrong: [String] = []
+        for (what, point, more) in [("un dossier du Dock", middle(icons[1]), [:]), ("une fenêtre rangée dans le Dock", middle(icons[2]), [:]), ("la corbeille", middle(icons[3]), [:]),
+                                    ("un clic droit sur une icône", middle(icons[0]), ["button": "right"]), ("la fenêtre devant", CGPoint(x: 600, y: 400), [:]),
+                                    ("entre deux vignettes", CGPoint(x: 70, y: 405), [:])] as [(String, CGPoint, [String: Any])] {
+            let got = click(point, more)
+            if got != ("", true) { wrong.append("\(what) : \(got)") }
+        }
+        Veil.testWindows = [Veil.Window(id: 70, pid: 930_000, names: ["Mail"], title: "Boîte", frame: CGRect(x: 0, y: 30, width: 1100, height: 700)), strip] + aside
+        let over = click(middle(small[0]))
+        if over != ("", true) { wrong.append("une fenêtre par-dessus les vignettes : \(over)") }
+        Veil.testWindows = [work]
+        Snapper.testTree = [node(1): .init(role: "AXApplication"), node(10): .init(role: "AXApplication")]
+        let bare = click(middle(small[0]))
+        if bare != ("", true) { wrong.append("un Mac sans vignettes : \(bare)") }
+        check("Aucun autre clic n'est refusé", wrong.isEmpty, wrong.joined(separator: " | "))
+
+        // What the model is given with a request.
+        (Shelf.testRoots, Snapper.testTree, Veil.testWindows) = (nil, nil, nil)
+        guard let front = Inspector.frontApp(), let there = front.bundleURL else { line("  – Les apps ouvertes données au modèle : sauté (aucune app devant)"); return }
+        AppFinder.testRunning! += [.init(name: "Devant Verif", id: front.bundleIdentifier, url: there), .init(name: "Notes", url: place("Notes 2"))]
+        var said: [String] = []
+        let session = DispatchQueue.main.sync { SessionController() }
+        (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+        session.testSpoken = { text, _ in lock.withLock { said.append(text) } }
+        defer { session.testEnd() }
+        guard session.testGoLive(brain: ["/usr/bin/python3", "-c", """
+            import json, sys
+            print(json.dumps({"type": "ready", "engine": "gpt-live", "approvals": "off"}), flush=True)
+            for line in sys.stdin:
+                m = json.loads(line)
+                if m["type"] == "task": print(json.dumps({"type": "done", "id": m["id"], "text": "Ouvertes : " + "/".join(m.get("apps", ["?"]))}), flush=True)
+            """]) else { check("Cerveau factice prêt", false, ""); return }
+        session.testHear("Mets mon navigateur devant")
+        usleep(900_000)
+        session.testDelegate("a1")
+        let limit = Date().addingTimeInterval(5)
+        while lock.withLock({ said.isEmpty }), Date() < limit { usleep(20_000) }
+        check("Le modèle reçoit le nom des apps ouvertes, celle de devant d'abord", lock.withLock { said } == ["Ouvertes : Devant Verif/Notes/Aside"], "\(said)")
     }
 
     /// The same cases as the companion's plan.test.js.
@@ -8806,6 +9087,11 @@ enum SelfTest {
         AppFinder.testRunning = [AppFinder.Running(name: "Carnet Verif", url: URL(fileURLWithPath: "/Applications/Verif/Carnet Verif.app/Contents/PlugIns/Carnet Verif.appex"), policy: .prohibited),
                                  AppFinder.Running(name: "Carnet Verif", url: place("Autre")), AppFinder.Running(name: "Carnet", url: place("Carnet Verif"))]
         _ = open("open_app", notes, Mac(open: { asked.append($0); return nil }, front: { (place("Carnet Verif"), true) }))
+        // The name an app runs under is not always its file's (Visual Studio Code runs as « Code »), and it is the one the model is given.
+        AppFinder.testRunning = [AppFinder.Running(name: "Carnet Verif", url: place("Carnet Verif")), AppFinder.Running(name: "Carnet", url: place("Ailleurs"))]
+        var second: [URL] = []
+        _ = open("open_app", ["name": "Carnet"], Mac(open: { second.append($0); return nil }, front: { (place("Ailleurs"), true) }))
+        check("Une app ouverte est trouvée sous le nom qu'elle porte, avant celle qui lui ressemble", second.map(\.lastPathComponent) == ["Ailleurs.app"], "\(second)")
         AppFinder.testRunning = nil
         check("Le widget d'une app, qui tourne sous son nom, n'est pas ouvert à sa place", asked.map(\.lastPathComponent) == ["Carnet Verif.app"], "\(asked)")
         let bare = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), false) }))
@@ -8899,6 +9185,24 @@ enum SelfTest {
             hear(words)
             check("\(why) : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
         }
+        AppFinder.testRunning = [AppFinder.Running(name: "Spotify", url: place("Spotify")), AppFinder.Running(name: "Notes", url: place("Notes"))]
+        hear("Ouvre potify")
+        check("Un nom entendu de travers, tout près d'une seule app ouverte : elle passe devant, sans modèle", did() == ["open_app Spotify"] && asks().isEmpty && said() == ["Spotify est ouvert."], state())
+        AppFinder.testRunning! += [AppFinder.Running(name: "World", url: place("World"))]
+        hear("Ouvre Word")
+        check("… mais pas à la place d'une app connue, absente d'ici", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre Word"], state())
+        hear("Ouvre l'otes")
+        check("… ni s'il peut être autre chose qu'un nom", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre l'otes"], state())
+        AppFinder.testRunning = [AppFinder.Running(name: "Notes", url: place("Notes"))]
+        hear("Ouvre potify")
+        check("… ni si cette app est fermée", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre potify"], state())
+        AppFinder.testRunning = ["Rappels", "Steam"].map { AppFinder.Running(name: $0, url: place($0)) }
+        for (words, shown) in [("Ouvre Appels", "Appels"), ("Ouvre stream", "Stream (3)")] {
+            ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXRadioButton", label: shown, frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+            hear(words)
+            check("… ni si « \(shown) » est à l'écran : c'est peut-être cela", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
+        }
+        AppFinder.testRunning = nil
         ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Photos", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
         hear("Ouvre les photos")
         check("« Ouvre les photos » avec un bouton Photos à l'écran : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre les photos"], state())

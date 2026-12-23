@@ -69,7 +69,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Hold the shortcut, say what you want, let go. Talaria does it in the background: the answer is written at the top of
   your screen and nothing is said aloud. It touches neither your mouse, nor your keyboard, nor your windows. A short press
-  opens the capsule as before.
+  opens the capsule as before. Held a little too long but let go within a second without a word, it is still a short press; a
+  quick "stop" is still heard.
 - When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions as any request.
 - "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
   kind, and never when the window shows a protected app or site.
@@ -167,6 +168,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Nothing half done**
 
+- When the computer loses its network for a moment, your request waits and goes on by itself, for up to about a minute and a
+  half each time. The capsule says so, and if the network does not come back Talaria tells you plainly what happened. On
+  Windows and Linux, if another window came in front meanwhile, it looks again before doing anything.
 - When a model's answer is cut short or the connection drops, nothing half-written is typed, half a sentence is never read
   out, and Talaria goes on from what is on the screen.
 - A long task no longer stops because the model slipped a few times along the way. When the model refuses a request, Talaria
@@ -281,6 +285,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Quicker**
 
+- Talaria knows which apps are open and brings one to the front by its name, even when the voice heard it a little wrong. If
+  the window shows something by that word, it no longer guesses. On the Mac it no longer starts by clicking the small windows
+  at the edge of the screen or the Dock.
 - Say "stop" or ask for something else while Talaria is thinking: it moves on at once, where it could stay deaf for up to
   45 seconds. Pause in the middle of a sentence and go on: it starts again with the whole sentence.
 - With a ChatGPT or Claude subscription, the first request of a session no longer pays for two full replies, and one
@@ -321,6 +328,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **On all day**
 
+- Mac: each time the shortcut is held, Talaria's log says how long and how it ended, never the words.
 - A session you forgot ends by itself: two minutes after Talaria last said or did something, five when it was waiting for
   your answer. Never while it works or while you type to it.
 - What you were typing on the Talaria page in Hermes is still there if the session ends meanwhile. A request typed while

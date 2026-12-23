@@ -160,7 +160,7 @@ function render () {
   renderPlan(choices.length || state.countdown || state.mode === 'error' ? [] : (state.plan || []), state.why || '')
   pill.toggleAttribute('data-choices', choices.length > 0)
   if (state.mode === 'error') return show(state.status, 'error')
-  if (state.reconnecting) return show(state.status, 'status')
+  if (state.reconnecting || state.cut) return show(state.status, 'status')
   if (choices.length) return show(state.question || '', 'talaria')
   const items = state.items || []
   const latest = items[items.length - 1]

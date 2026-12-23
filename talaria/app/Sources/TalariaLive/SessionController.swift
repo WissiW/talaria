@@ -50,6 +50,7 @@ final class SessionController {
     private var lateFlush = 0
     private var lastLate = (text: "", at: Date.distantPast)
     private var activeTask: String?
+    private var offline: String?   // the request that waits for this computer's network (under talk)
     private var typedCount = 0
     // A request starts on the user's words, not on GPT-Live's decision (~0.4 s earlier), and simple
     // commands run with no model at all. GPT-Live's delegation, when it comes, is matched to the request
@@ -98,6 +99,7 @@ final class SessionController {
     private var lines = Lines()
     private var launching = false    // a shortcut opened what launches apps and addresses: what is typed goes there
     private var geminiField = ""     // what the Gemini voice typed so far in the same field
+    private var pictured = false     // the model was told not to click the picture of an app, in this request
     private var openedHere = false   // Talaria opened an app in this request: a paste they spoke of may have been for elsewhere
     private var begun = ""
     private var errandRuns = false   // the request under way comes from Hermes
@@ -964,7 +966,7 @@ final class SessionController {
         talk.lock(); defer { talk.unlock() }
         guard let errand = errands[id] else { return ["ok": false, "error": "unknown_errand"] }
         var out: [String: Any] = ["ok": true, "done": errand.done, "steps": errand.steps]
-        if !errand.done, activeTask == id, question != nil { out["asking"] = true }
+        if !errand.done, activeTask == id, question != nil || offline == id { out["asking"] = true }
         if errand.done {
             out["text"] = errand.text
             if errand.failed { out["failed"] = true }
@@ -1582,6 +1584,13 @@ final class SessionController {
         let command: FastCommand
         let sure: Bool                    // nothing else begins with that name: no need to wait for the rest
         var called: [String] = []         // said with its article (« les photos »): what the window shows, perhaps
+        var near = ""                     // no app has the name as it was heard: any control that has the word comes first (« Appels (3) »)
+
+        /// What they said may be this control.
+        func means(_ label: String) -> Bool {
+            let name = Snapper.normalize(label)
+            return called.contains(name) || !near.isEmpty && " \(name) ".contains(" \(near) ")
+        }
     }
     private struct Gesture {
         let id: String, n: Int
@@ -1633,7 +1642,10 @@ final class SessionController {
             if !called.isEmpty, AppFinder.same(Inspector.frontApp(), found.url) { return nil }   // « les photos » of the app in front
             return Opening(command: .open(found.name), sure: sure, called: called)
         }
-        guard let address = gesture["url"] as? String, !address.isEmpty else { return nil }
+        guard let address = gesture["url"] as? String, !address.isEmpty else {
+            guard names.count == 1, called.isEmpty, let found = AppFinder.near(said, open: openApps(), among: apps) else { return nil }
+            return Opening(command: .open(found.name), sure: false, near: said)
+        }
         let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
         return Opening(command: .site(title, address), sure: sure, called: called)
     }
@@ -1643,7 +1655,7 @@ final class SessionController {
     private func simple(_ words: String) -> (command: FastCommand, n: Int?)? {
         let asked = offers("open")
         if asked, let heard = meaning, heard.text == words, !heard.over, !waitsForWords, let opening = heard.opening,
-           !elements.controls.contains(where: { opening.called.contains(Snapper.normalize($0.label)) }) { return (opening.command, heard.n) }
+           !elements.controls.contains(where: { opening.means($0.label) }) { return (opening.command, heard.n) }
         guard let command = FastPath.parse(words) else { return nil }
         if asked, case .open = command { return nil }
         return (command, nil)
@@ -2456,7 +2468,7 @@ final class SessionController {
         guard id != begun else { return }   // the brain goes on with one the Mac began
         begun = id
         errandRuns = errand
-        (openedHere, launching, geminiField) = (false, false, "")
+        (openedHere, launching, pictured, geminiField) = (false, false, false, "")
         lines.begin()
         look()
     }
@@ -2516,6 +2528,8 @@ final class SessionController {
             if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
         }
         if let behind { task["background"] = behind }
+        let open = openApps().map(\.0)
+        if !open.isEmpty { task["apps"] = open }
         if let frame {
             task["image"] = frame.jpeg.base64EncodedString()
             if frame.covered { task["covered"] = true }
@@ -2628,6 +2642,17 @@ final class SessionController {
         return parts.joined(separator: ", ")
     }
 
+    /// The apps that are open, the one in front first. Not the protected ones, nor Talaria.
+    private func openApps() -> [(String, URL)] {
+        let front = Inspector.frontApp()?.bundleURL
+        let apps = AppFinder.running().filter {
+            $0.policy == .regular && !$0.name.isEmpty && $0.url != Bundle.main.bundleURL && !safety.protects([$0.name, $0.id ?? ""], running: true)
+        }
+        let first = apps.filter { app in front.map { AppFinder.same(app.url, app.id, $0) } ?? false }
+        var named = Set<String>()
+        return (first + apps).map { ($0.name, $0.url) }.filter { named.insert($0.0).inserted }
+    }
+
     /// The request that ran gives way to what the user just said or typed: its plan folds at once.
     private func withdraw(_ id: String) {
         brain.send(["type": "cancel", "id": id])
@@ -2718,6 +2743,19 @@ final class SessionController {
             }
             let about = message["about"] as? String ?? ""
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") \(about.hasPrefix("http") && !about.contains(" ") ? about : Trace.size(about)) → \(message["chars"] as? Int ?? 0) car.")
+        case "wait":  // this computer has no network: the question to the model is asked again until it passes
+            guard isActive(id) else { return }
+            let text = message["text"] as? String ?? "", target = written || quiet ? nil : voiceTarget(id)
+            talk.lock()
+            let began = offline != id && !text.isEmpty
+            let still = Date().timeIntervalSince(max(lastUserWords, voiceUntil)) > 1.5
+            offline = text.isEmpty ? nil : id
+            talk.unlock()
+            Activity.main { $0.waits(id, text) }
+            if began || text.isEmpty { Trace.log("RÉSEAU \(id) : \(began ? "coupé, la demande attend" : "l'attente est finie")") }
+            guard let target else { return }
+            if began { voice.note("[Talaria] The computer's network dropped: this request waits and is tried again. The screen says so. Say nothing about it unless asked.", delegation: target) }
+            if let words = message["say"] as? String, still { say(words, delegation: target) }
         case "agenda":  // what is in the user's calendar between two times
             agenda.answer(message, wanted: { self.isActive(id) }) { found in Activity.main { $0.read(found) }; self.brain.send(found) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
@@ -3579,6 +3617,13 @@ final class SessionController {
             [point, end].compactMap { $0 }.compactMap(Veil.owner(at:)).first.map { blocked(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", $0)) }
         }
         if let no = offLimits() { return no }
+        // What only brings an app forward has a surer way: its name. Said once a request, for a second click there is meant.
+        if name == "click", target == nil, !pictured, args["button"] as? String != "right", let point, let app = Shelf.app(at: point) {
+            pictured = true
+            let which = app.isEmpty || safety.protects([app], running: true) ? "an app" : "«\(app)»"
+            return ["ok": false, "error": "Not clicked: that is only a picture of \(which), that the Mac keeps at the edge of the screen. Bring the app they want to the "
+                + "front with open_app and its exact name. Open now: \(openApps().map(\.0).joined(separator: ", ")). Click there again only for one window among several of the same app."]
+        }
         if target?.typed == true { aimsAtTyped = true }
         if name == "click", target == nil, let point {   // in a field, only its title is known not to be what it holds
             let there = Inspector.names(at: point)
@@ -4438,7 +4483,8 @@ final class SessionController {
         if let testOpens { testOpens(trimmed); return ["ok": true] }
         // A running app by its name or bundle ID, else the installed app whose name fits best
         // ("Calculatrice" opens Calculette).
-        let (found, suggestions) = AppFinder.find(trimmed)
+        // An open app may bear another name than its file's.
+        let (found, suggestions) = AppFinder.exact([trimmed]).map { ($0, []) } ?? AppFinder.find(trimmed)
         // The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""], running: true) {
             return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas. L'utilisateur le fait lui-même."]

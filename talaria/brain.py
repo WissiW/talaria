@@ -14,6 +14,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   "sends": (Windows and Linux) this app knows which words of a send's question a yes may repeat ("about", "to" below).
                   One that does not say so is asked without the message nor who gets it
                   "agenda": this app can read the user's calendar. One that does not say so is never asked
+                  "apps"?: the names of the apps that are open, the one in front first; on Windows and Linux the driver finds them
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
@@ -34,6 +35,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
     brain → app   {"type": "done", "id", "text", "reads"?, "choices"?: [{"title", "detail"?, "app"?, "reads"?}]} | {"type": "error", "id", "error"}
                   "ended": true on a "done" that needed a yes and did not get it
                   "kept": what to write in the place of "text" in a history or a trace: that text holds titles of the user's calendar
+    brain → app   {"type": "wait", "id", "text", "say"?}   this computer has lost its network: the same question to the model is asked again
+                  until it passes. "text": to show meanwhile, "" once it is over; "say": to say aloud, once, when it lasts
     brain → app   {"type": "agenda", "id", "from", "to"}   what is in the calendar between these two times (ISO 8601)? One at a time
     app → brain   {"type": "agenda", "id", "events": [{"title", "start", "end", "all_day"}]}   (agenda.py), or in the place of
                   "events", "why": "refused" (no access), "none" (no calendar here) or "failed"
@@ -101,6 +104,7 @@ DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the scr
 MAX_STEPS = 30
 USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
 MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
+OPEN_APPS = 20              # their names sent with a request, at most
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 MAX_TOKENS = 2500  # room for a long text to type (a letter, a table); a plan of actions stays far below
 DEEDS, DEED_CHARS = 8, 80   # what a request stopped half-way leaves in the history: its latest gestures, cut short
@@ -160,6 +164,9 @@ read is unclear you get the screen instead.
 `app` when the user names a browser, with `say`. Never type into an address bar what open_url can open.
 - A system setting: open_url with the system's own settings link when you know it (x-apple.systempreferences:… on \
 the Mac, ms-settings:… on Windows) to land on its pane in one move, then that pane's controls.
+- An app that is already open (their names come with the request): open_app with its exact name there brings it to the front. The voice may \
+have written that name badly, or the user only describes it (« mon navigateur »): take the nearest one. Never click a picture of its window at the \
+edge of the screen, its Dock icon or its task bar button.
 - x,y only for things without a name.
 - The sound or the volume: set_sound. Never drag a volume slider, unless the user names an app's own volume.
 - What is in the user's calendar (« je suis libre vendredi ? », « j'ai quoi lundi matin ? »): one `read` step with `agenda`, the two \
@@ -268,6 +275,12 @@ def _on_screen(text: Any) -> str:
     head, rest = text.split("\n", 1) if text.startswith(CONTROLS_MARK) and "\n" in text else ("", text)
     rest = _rounded(rest)
     return f"{head}\n{rest}" if head else rest
+
+
+def _open_apps(names: Any) -> str:
+    """The apps that are open, for the model: their names and nothing else."""
+    kept = [_cut(" ".join(_on_screen(name).split()), 40) for name in names if isinstance(name, str) and name.strip()] if isinstance(names, list) else []
+    return f"[Open apps, the front one first: {', '.join(kept[:OPEN_APPS])}.]" if kept else ""
 
 
 def _result(value: Any) -> Any:
@@ -952,11 +965,12 @@ def _timed_out(exc: BaseException) -> bool:
 
 
 class Unavailable(RuntimeError):
-    """No model to ask at all. `said`: the sentence for the user, in their language; the text is for the trace."""
+    """No model to ask at all. `said`: the sentence for the user, in their language; the text is for the trace. `cut`: for want of a
+    network only."""
 
-    def __init__(self, said: str, detail: str):
+    def __init__(self, said: str, detail: str, cut: bool = False):
         super().__init__(detail)
-        self.said = said
+        self.said, self.cut = said, cut
 
 
 def _no_client(model: str, provider: str) -> Unavailable:
@@ -969,9 +983,80 @@ def _no_client(model: str, provider: str) -> Unavailable:
                 return Unavailable(spoken("busy"), f"usage_window: {detail}")  # said as any used-up quota
         except Exception:
             pass
-    if not live_rtc._online():
-        return Unavailable(live_rtc._no_internet("")["error"], detail)
+    if not _Look().answer(GAP_PROBE_S):
+        return Unavailable(spoken("gap_over"), detail, cut=True)
     return Unavailable(spoken("no_access", model=model.split("/")[-1]), detail)
+
+
+# While this computer has no network, the same question to the model is asked again. A minute and a half: longer than the gaps seen (the
+# Wi-Fi that changes, a laptop that wakes up), and about as long as anyone stays there waiting; the voice is paid for all along.
+GAP_S = 90.0
+GAP_LOOK_S = 1.0     # between two looks at the network
+GAP_ASK_S = 5.0      # between two questions while nothing says that it is back: the address looked at may be the one missing
+GAP_SAY_S = 8.0      # shown at once; said only when it lasts that long
+GAP_FOUND_S = 10.0   # the rest of the Internet answers and the model's address is still not found: it is that address
+GAP_PROBE_S = 4.5    # the longest a look may hold up an answer: a slow connection has its 4 s (live_rtc._online)
+
+# Nobody was found at the other end, or no way to it: each system, and Node, in their own words.
+_NOWHERE = re.compile(r"getaddrinfo|gaierror|name resolution|name or service not known|nodename nor servname|no address associated"
+                      r"|could not resolve|network is (?:unreachable|down)|no route to host|enetunreach|ehostunreach|enetdown|eai_again|enotfound"
+                      r"|winerror (?:11001|11002|10050|10051|10065)", re.I)
+
+
+def _nowhere(exc: Optional[BaseException]) -> bool:
+    """The address was not found, or could not be reached. The OpenAI client says « Connection error. », and why one step behind."""
+    for _ in range(8):
+        if exc is None:
+            break
+        if _NOWHERE.search(f"{type(exc).__name__} {exc}"):
+            return True
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    return False
+
+
+class _Look:
+    """One look at the network, apart: finding a name may hold for half a minute when there is none."""
+
+    def __init__(self) -> None:
+        self.online, self.over = False, threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            self.online = live_rtc._online()
+        finally:
+            self.over.set()
+
+    def answer(self, seconds: float) -> bool:
+        return self.over.wait(seconds) and self.online
+
+
+class _Gap:
+    """The network is gone, and a question waits for it."""
+
+    def __init__(self) -> None:
+        self.began, self.look = time.monotonic(), _Look()
+        self.back = 0.0   # since when the network answers; 0: it does not
+
+    def wait(self, still: Callable[[float], None]) -> bool:
+        """Until it is worth asking again; False: long enough. `still` is told how long it has lasted, and ends it by raising."""
+        asked = looked = time.monotonic()
+        if self.back:   # what it said is from before this question
+            self.look = _Look()
+        while (now := time.monotonic()) - self.began < GAP_S:
+            still(now - self.began)
+            if self.look.over.is_set():
+                self.back = (self.back or now) if self.look.online else 0.0
+                if self.back and now - self.back > GAP_FOUND_S:
+                    return False
+                if now - looked >= GAP_LOOK_S:
+                    if self.back:
+                        return True
+                    self.look, looked = _Look(), now
+            if now - asked >= GAP_ASK_S:
+                return True
+            time.sleep(min(0.1, GAP_LOOK_S))
+        return False
 
 
 # How providers say that the model itself is the problem (it sees no images, takes no tools, is gone or not in the
@@ -1014,6 +1099,26 @@ SPOKEN: dict[str, dict[str, str]] = {
              "en": "the model is not answering right now, ask me again in a moment",
              "es": "el modelo no responde ahora mismo, pídemelo otra vez en un momento",
              "de": "das Modell antwortet gerade nicht, frag mich gleich noch einmal"},
+    # The computer lost its network: shown while the question is asked again, said when that lasts, then what is said on giving up.
+    "gap": {"fr": "Le réseau a coupé, je réessaie…", "en": "The network dropped, trying again…",
+            "es": "Se ha cortado la red, lo intento otra vez…", "de": "Das Netz ist weg, ich versuche es weiter…"},
+    "gap_said": {"fr": "Le réseau de l'ordinateur a coupé. J'attends qu'il revienne.",
+                 "en": "The computer's network dropped. I am waiting for it to come back.",
+                 "es": "Se ha cortado la red del ordenador. Espero a que vuelva.",
+                 "de": "Das Netz des Computers ist weg. Ich warte, bis es wieder da ist."},
+    "gap_over": {"fr": "le réseau de cet ordinateur coupe et le modèle est injoignable. Ta demande n'est pas faite, redis-la-moi dans un moment",
+                 "en": "this computer's network keeps dropping and the model is out of reach. Your request is not done, ask me again in a moment",
+                 "es": "la red de este ordenador se corta y no llego al modelo. Tu petición no está hecha, pídemela otra vez en un momento",
+                 "de": "das Netz dieses Computers bricht ab und das Modell ist nicht erreichbar. Deine Anfrage ist nicht erledigt, frag mich "
+                       "gleich noch einmal"},
+    "gap_half": {"fr": "le réseau de cet ordinateur coupe et le modèle est injoignable. Ta demande n'est peut-être pas finie : regarde où elle en est, puis "
+                       "redemande-moi la suite dans un moment",
+                 "en": "this computer's network keeps dropping and the model is out of reach. Your request may not be finished: see where it stands, "
+                       "then ask me for the rest in a moment",
+                 "es": "la red de este ordenador se corta y no llego al modelo. Quizá tu petición no esté terminada: mira cómo ha quedado y "
+                       "pídeme el resto en un momento",
+                 "de": "das Netz dieses Computers bricht ab und das Modell ist nicht erreichbar. Deine Anfrage ist vielleicht nicht fertig: sieh nach, "
+                       "wie weit sie ist, und frag mich gleich nach dem Rest"},
     "refused": {"fr": "le modèle a refusé la demande, tu peux la reformuler",
                 "en": "the model turned the request down, you can put it another way",
                 "es": "el modelo ha rechazado la petición, puedes decirla de otra forma",
@@ -1156,7 +1261,9 @@ def spoken(key: str, **values: str) -> str:
 
 def _cut_off(exc: BaseException) -> bool:
     """Nobody answered, and there is no Internet: not the model's fault. One on this network does without it."""
-    if _status(exc) is not None:
+    if isinstance(exc, Unavailable):
+        return exc.cut
+    if _status(exc) is not None or live_rtc.is_quota_refusal(None, str(exc)) or not (_nowhere(exc) or _transient(exc)):
         return False
     try:
         host = urlsplit(str(exc.request.url)).hostname or ""  # type: ignore[attr-defined]
@@ -1166,7 +1273,7 @@ def _cut_off(exc: BaseException) -> bool:
         near = ipaddress.ip_address(host).is_private
     except ValueError:  # a name
         near = host == "localhost" or host.endswith(".local")
-    return not near and not live_rtc._online()
+    return not near and (_nowhere(exc) or not _Look().answer(GAP_PROBE_S))
 
 
 def _plain_error(exc: BaseException) -> str:
@@ -1178,8 +1285,8 @@ def _plain_error(exc: BaseException) -> str:
         return spoken("wrong_model")
     if status in (401, 403):
         return spoken("claude_code" if "claude code isn't signed in" in str(exc).lower() else "access")
-    if _transient(exc):
-        return live_rtc._no_internet("")["error"] if _cut_off(exc) else spoken("busy")
+    if _transient(exc) or _nowhere(exc):
+        return spoken("busy")
     return spoken("refused")
 
 
@@ -1224,6 +1331,7 @@ class Brain:
         self.inner = {"finish", INVALID, AGENDA}    # answered here, never sent to the Mac
         self.max_steps = max_steps
         self.stopped = ""                           # why the last reply ended, in the provider's word
+        self.gap_said = ""                          # the request that was told aloud of a gap in the network: once
         self.history: list[dict[str, Any]] = []     # finished requests, text only
         self.notes: list[str] = []
         self.more: dict[str, str] = {}              # the rest of a request, said after it left (shared with `serve`)
@@ -1481,6 +1589,8 @@ class Brain:
         # The user's words alone in their block: a notice of Talaria's next to them reads as theirs, or as somebody's trick.
         first: list[dict[str, Any]] = [{"type": "text", "text": text}, {"type": "text", "text": (
             f"[Context: {today}. {context} Answer in the language of the request above.]")}, *self._noted()]
+        if apps := _open_apps(task.get("apps")):
+            first.append({"type": "text", "text": apps})
         if task.get("note"):  # the screen is hidden, or could not be read
             first.append({"type": "text", "text": _cut(safety.cover(str(task["note"])), 500)})
         if task.get("elements"):
@@ -1558,7 +1668,8 @@ class Brain:
                           "error": live_rtc.quota_message(instead="brain") if ours else
                           live_rtc.limit_message(self.provider, "brain")})
                 else:  # one plain sentence is said; the provider's own words go to the trace only
-                    send({"type": "error", "id": task_id, "error": _plain_error(exc), "detail": live_rtc._scrub(exc)})
+                    said = spoken("gap_half") if acted and getattr(exc, "cut", False) else _plain_error(exc)
+                    send({"type": "error", "id": task_id, "error": said, "detail": live_rtc._scrub(exc)})
                 stopped("erreur du modèle, après des actions déjà lancées" if acted else "erreur du modèle")
                 return
             if not wire_calls and self.more.get(task_id):
@@ -1856,8 +1967,53 @@ class Brain:
 
     def _ask(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
              choice: str = "auto") -> tuple[list[dict[str, Any]], str, bool]:
-        """The model's next move: (calls, words, streamed). Streamed calls go to the app one by one as soon as
-        each is complete, so the Mac starts on the first while the model writes the next."""
+        """The model's next move. While this computer has no network, the same question is asked again until it passes: nothing of it was
+        done (a reply that had begun to act is kept as it is), and what was done before is in it."""
+        gap: Optional[_Gap] = None
+        shown = False   # the app shows that it waits
+
+        def over() -> None:
+            nonlocal shown
+            if shown:
+                shown = False
+                send({"type": "wait", "id": task_id, "text": ""})
+
+        def acts(message: dict[str, Any]) -> None:   # the first step of a reply leaves before its end
+            over()
+            send(message)
+
+        def still(lasted: float) -> None:
+            if task_id in self.cancelled:
+                raise _Withdrawn()
+            if self.more.get(task_id):
+                raise _Amended()
+            if lasted >= GAP_SAY_S and self.gap_said != task_id:
+                self.gap_said = task_id
+                send({"type": "wait", "id": task_id, "text": spoken("gap"), "say": spoken("gap_said")})
+        try:
+            while True:
+                try:
+                    return self._reply(messages, task_id, acts, choice, once=gap is not None and not gap.back)
+                except (_Withdrawn, _Amended):
+                    raise
+                except Exception as exc:
+                    if not _cut_off(exc):
+                        raise
+                    gap = gap or _Gap()
+                    if not shown:
+                        shown = True
+                        send({"type": "wait", "id": task_id, "text": spoken("gap")})
+                    if not gap.wait(still):
+                        if gap.back:   # the network is there: this address is not
+                            raise
+                        raise Unavailable(spoken("gap_over"), str(exc), cut=True) from exc
+        finally:
+            over()
+
+    def _reply(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
+               choice: str = "auto", once: bool = False) -> tuple[list[dict[str, Any]], str, bool]:
+        """(calls, words, streamed). Streamed calls go to the app one by one as soon as each is complete, so the Mac starts on the
+        first while the model writes the next. `once`: a try with no network known, not to be doubled."""
         if task_id in self.cancelled:  # stopped while the screen was read: there was no reply to cut yet
             raise _Withdrawn()
         started = time.monotonic()
@@ -1885,6 +2041,8 @@ class Brain:
             return [{"call_id": c["call_id"], "name": INVALID, "args": {"error": "Not run: the call before it was not."}, "_origin": c.get("_origin") or c}
                     if c["name"] in self.screen_tools else c for c in made]
         refused, plain = False, self.complete
+        if once:
+            plain = getattr(plain, "once", plain)
         if self.stream is not None:
             planned, usage = self.shown, {}
             partial: dict[str, dict[str, Any]] = {}
@@ -1969,6 +2127,8 @@ class Brain:
                     plain = getattr(plain, "once", plain)
                 self.stale = self.stale or self.shown is not planned   # a plan the next reply knows nothing of
                 heads.clear()
+                if not refused and (once or _nowhere(exc)):   # the same address would not be found either
+                    raise
         reply = self._until_cancelled(lambda: plain(messages, self.tools, *([choice] if choice != "auto" else [])), task_id)
         if task_id in self.cancelled:
             raise _Withdrawn()
@@ -3041,7 +3201,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
     if drive and driver is None and dispatch:
-        from .driver import Driver, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
+        from .driver import Driver, _cached_apps, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
@@ -3050,6 +3210,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
         if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
             driver.new_session()
+        threading.Thread(target=_cached_apps, args=(sys.platform,), daemon=True).start()   # slow on Windows, and a request gives the names of the open ones
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
     if "sound" in gestures.PROVEN.get(sys.platform, ()):
@@ -3218,6 +3379,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         """Drive mode: the app is told each step (to show it) and the driver runs it here: at once when it comes alone,
         the model still writing the next ones."""
         kind = message.get("type")
+        if kind == "wait" and message["text"]:
+            driver.waited = True
         if kind in ("actions", "actions_end") and message.get("quick"):
             quick.add(str(message.get("id")))
         if kind == "action":

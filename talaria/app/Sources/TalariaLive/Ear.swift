@@ -8,8 +8,10 @@ protocol Ear: AnyObject {
     /// What came of it; before the end of the hold when it cannot listen.
     var onEnd: ((Heard) -> Void)? { get set }
     func open()
-    /// The key is let go: the microphone closes, then the words come.
-    func finish()
+    /// The words that came so far.
+    var words: String { get }
+    /// The key is let go: the microphone closes, then the words come. `brief`: so soon that the first of them comes within a second, or never.
+    func finish(brief: Bool)
     /// The microphone closes, the sound is thrown away, and nothing is told.
     func drop()
 }
@@ -43,6 +45,7 @@ final class MacEar: Ear {
     private var task: SFSpeechRecognitionTask?
     private var said = Said()
     private var over = false
+    var words: String { said.text }
 
     func open() {
         guard let recognizer = Self.recognizer() else { return end(.cannot) }
@@ -87,14 +90,15 @@ final class MacEar: Ear {
         }
     }
 
-    func finish() {
+    func finish(brief: Bool) {
         shut()
         Self.queue.async {
             self.close()
             self.lock.withLock { self.request }.endAudio()
         }
+        if brief { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if self.words.isEmpty { self.end(.words("")) } } }
         // The words that came so far, if the last ones never do.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.end(.words(self.said.text)) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.end(.words(self.words)) }
     }
 
     func drop() {

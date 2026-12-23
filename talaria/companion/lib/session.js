@@ -396,7 +396,7 @@ class Session {
   /** The call goes out: a voice that can come is there within 2 or 3 s. */
   offer (sdp) {
     this.call = 'open'
-    this.brain.send({ type: 'rtc', sdp })
+    this.brain.send({ type: 'rtc', sdp, rules: true })  // `instruct` and `endCall`: without them it opens nothing on Nous
     this.giveUpVoice(10000)
   }
 

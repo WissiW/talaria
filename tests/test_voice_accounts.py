@@ -3,6 +3,9 @@ import ast
 import datetime as dt
 import json
 import queue
+import signal
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -18,8 +21,8 @@ LANGS = ("fr", "en", "es", "de")
 OFFER = "v=0\r\noffer\r\n"
 
 
-def call(online=True, **settings):
-    return live_rtc.exchange(OFFER, lambda key, default: settings.get(key, default), online=lambda: online)
+def call(online=True, rules=True, **settings):
+    return live_rtc.exchange(OFFER, lambda key, default: settings.get(key, default), rules=rules, online=lambda: online)
 
 
 # ── Only what Hermes offers ────────────────────────────────────────────────
@@ -68,6 +71,28 @@ def test_talaria_s_rules_are_not_said_twice_on_a_key(monkeypatch):
 
 @pytest.mark.parametrize("lang", LANGS)
 @pytest.mark.parametrize("auth", ("nous", "auto"))
+def test_an_app_older_than_the_plugin_is_to_be_updated_first(monkeypatch, lang, auth):
+    """It would send no rules, so the voice would call itself Hermes, and it would never say that the voice is over."""
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    hermes = Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"})
+    said = call(rules=False, rtc_auth=auth)
+    assert not said["ok"] and not hermes.asked and not hermes.sent and "hermes talaria app" in said["error"]
+    assert call(rules=False, rtc_auth="api_key")["ok"]   # there the rules are in the session, and nothing is left to close
+    Hermes(monkeypatch, source=None, nous=False)
+    assert "hermes auth add nous" in call(rules=False)["error"]   # what is missing first
+
+
+def test_the_app_says_whether_it_can_send_the_rules(monkeypatch):
+    hermes, app = Hermes(monkeypatch), App()
+    app.say(type="rtc", sdp=OFFER)
+    app.until(app.answers)
+    assert "hermes talaria app" in app.answers()[0]["error"] and not hermes.asked
+    app.say(type="quit")
+    assert app.over.wait(5)
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("auth", ("nous", "auto"))
 @pytest.mark.parametrize("source, hermes_auth", ((CHATGPT, "auto"), (KEY, "auto"), (None, "subscription"), (KEY, "api_key")))
 def test_another_account_is_never_billed_by_surprise(monkeypatch, lang, auth, source, hermes_auth):
     monkeypatch.setenv("TALARIA_LANG", lang)
@@ -83,6 +108,12 @@ def test_an_account_hermes_took_after_all_is_not_used(monkeypatch, taken):
     hermes = Hermes(monkeypatch, opens=[taken])
     said = call()
     assert hermes.asked and not said["ok"] and "sdp" not in said and "voice.gpt_live.auth nous" in said["error"]
+
+
+@pytest.mark.parametrize("transport", ({}, {"transport": None}, {"transport": {"type": "webrtc"}}, {"transport": {"sdp": "nothing"}}))
+def test_a_session_opened_without_an_answer_for_the_app_is_closed(monkeypatch, transport):
+    hermes = Hermes(monkeypatch, opens=[{"session": {"id": "live_1"}, "release_id": "live_1", **transport}])
+    assert not call()["ok"] and hermes.released == ["live_1"]
 
 
 def test_without_a_nous_account_the_setting_of_hermes_is_not_blamed(monkeypatch):
@@ -149,7 +180,7 @@ def test_what_goes_wrong_on_nous_is_said_plainly(monkeypatch, lang):
 def test_a_hermes_too_old_asks_for_its_update(monkeypatch, lang, words, missing, auth):
     monkeypatch.setenv("TALARIA_LANG", lang)
     Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"})
-    monkeypatch.setitem(__import__("sys").modules, missing, None)
+    monkeypatch.setitem(sys.modules, missing, None)
     assert words in call(rtc_auth=auth)["error"]
 
 
@@ -164,9 +195,18 @@ def test_the_key_is_the_one_kept_for_the_voice_then_the_other(monkeypatch):
     assert hermes.sent[0].session["audio"]["output"]["voice"] == "quartz" and hermes.sent[0].session["model"] == "gpt-live-1.2"
 
 
+@pytest.mark.parametrize("lang", LANGS)
+def test_without_a_key_for_the_voice_it_says_how_to_keep_one(monkeypatch, lang):
+    """Hermes may well have one elsewhere (« hermes auth add openai-api »): `get_secret` does not see it."""
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    Hermes(monkeypatch, source=KEY, nous=False)
+    for auth in ("api_key", "auto"):
+        assert "hermes config set VOICE_TOOLS_OPENAI_KEY" in call(rtc_auth=auth)["error"]
+
+
 def test_a_key_just_kept_in_hermes_is_found_without_opening_talaria_again(monkeypatch):
     hermes = Hermes(monkeypatch)
-    __import__("sys").modules["hermes_cli.config"].reload_env = lambda: hermes.keys.update(OPENAI_API_KEY="sk-new")
+    sys.modules["hermes_cli.config"].reload_env = lambda: hermes.keys.update(OPENAI_API_KEY="sk-new")
     assert call(rtc_auth="api_key")["ok"] and hermes.sent[0].key == "sk-new"
 
 
@@ -239,7 +279,7 @@ class App:
 
 def test_the_app_hangs_up_and_the_brain_closes_the_session(monkeypatch):
     hermes, app = Hermes(monkeypatch), App()
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(app.answers)
     app.say(type="rtc_close")
     app.until(lambda: hermes.released == ["live_1"])
@@ -257,7 +297,7 @@ def test_hung_up_while_hermes_is_still_opening_it_a_session_is_closed_and_not_ha
         assert go.wait(5)
         return NOUS
     hermes, app = Hermes(monkeypatch, opens=[slow]), App()
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     assert opening.wait(5)
     app.say(type="rtc_close")
     app.until(app.lines.empty)
@@ -272,7 +312,7 @@ def test_hung_up_while_hermes_is_still_opening_it_a_session_is_closed_and_not_ha
 @pytest.mark.parametrize("end", ("quit", "gone"))
 def test_a_session_left_open_is_closed_before_the_brain_ends(monkeypatch, end):
     hermes, app = Hermes(monkeypatch), App()
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(app.answers)
     app.say(type="quit") if end == "quit" else app.leave()
     assert app.over.wait(5) and hermes.released == ["live_1"]
@@ -286,7 +326,7 @@ def test_a_session_still_opening_when_the_app_goes_is_closed_too(monkeypatch):
         assert go.wait(5)
         return NOUS
     hermes, app = Hermes(monkeypatch, opens=[slow]), App()
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     assert opening.wait(5)
     app.say(type="quit")
     assert not app.over.wait(0.2)
@@ -300,22 +340,93 @@ def test_a_session_whose_answer_never_reached_the_app_is_closed(monkeypatch):
     def complete(messages, tools, **kw):
         raise TimeoutError
     hermes, app = Hermes(monkeypatch), App(broken=True, complete=complete)
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(lambda: hermes.opened)
     app.say(type="task", id="t1", text="Ouvre Notes")
     assert app.over.wait(10) and hermes.released == ["live_1"]
 
 
-def test_a_new_call_closes_the_one_an_older_app_left_open(monkeypatch):
+def test_a_new_call_closes_the_one_left_open(monkeypatch):
     hermes, app = Hermes(monkeypatch), App()
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(app.answers)
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(lambda: len(app.answers()) == 2)
     app.until(lambda: hermes.released == ["live_1"])
     assert hermes.opened == ["live_2"]
     app.say(type="quit")
     assert app.over.wait(5) and hermes.released == ["live_1", "live_2"]
+
+
+@pytest.mark.parametrize("quits", (False, True))
+def test_a_voice_that_dropped_with_the_network_is_closed_once_it_is_back(monkeypatch, quits):
+    """Hermes tries once and forgets the session: offline, that try would be lost, and the session billed on."""
+    hermes, app = Hermes(monkeypatch), App()
+    monkeypatch.setattr(live_rtc, "_online", lambda: hermes.online)
+    app.say(type="rtc", sdp=OFFER, rules=True)
+    app.until(app.answers)
+    hermes.online = False
+    app.say(type="rtc_close")
+    if quits:
+        app.say(type="quit")
+    time.sleep(0.3)
+    assert hermes.opened == ["live_1"] and not app.over.is_set()
+    hermes.online = True
+    app.until(lambda: hermes.released == ["live_1"])
+    app.say(type="quit")
+    assert app.over.wait(5)
+    assert [m["outcome"] for m in app.told if m["type"] == "rtc_closed"] == ["confirmed"]
+
+
+def test_a_network_that_does_not_come_back_does_not_keep_the_brain_alive(monkeypatch):
+    monkeypatch.setattr(brain.Calls, "BACK_S", 0.1)   # by then the Nous gateway has closed the session itself
+    hermes, app = Hermes(monkeypatch), App()
+    monkeypatch.setattr(live_rtc, "_online", lambda: hermes.online)
+    app.say(type="rtc", sdp=OFFER, rules=True)
+    app.until(app.answers)
+    hermes.online = False
+    app.say(type="quit")
+    assert app.over.wait(5) and not hermes.opened
+
+
+ENDED = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import pytest
+from talaria import brain, live_rtc, sound
+from tests.hermes_voice import Hermes
+hermes = Hermes(pytest.MonkeyPatch())
+sound.find = lambda platform=None: None
+def online():
+    return hermes.online
+live_rtc._online = online
+real = live_rtc.exchange
+def exchange(*args, **kw):
+    done = real(*args, **kw)
+    hermes.online = sys.argv[2] == "online"
+    return done
+live_rtc.exchange = exchange
+brain.serve(lambda key, default: default)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without a word")
+@pytest.mark.parametrize("network, outcome", (("online", "confirmed"), ("offline", "unconfirmed")))
+def test_ended_by_the_system_the_brain_closes_the_voice_first(network, outcome):
+    """The computer shuts down, or the user logs out: the app says nothing, and offline nobody can wait for the network."""
+    child = subprocess.Popen([sys.executable, "-c", ENDED, str(ROOT), network], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        child.stdin.write(json.dumps({"type": "rtc", "sdp": OFFER, "rules": True}) + "\n")
+        child.stdin.flush()
+        while json.loads(child.stdout.readline())["type"] != "rtc":
+            pass
+        child.send_signal(signal.SIGTERM)
+        assert child.wait(10) != 0
+        assert [json.loads(line)["outcome"] for line in child.stdout] == [outcome]
+    finally:
+        child.kill()
+        child.stdin.close()
+        child.stdout.close()
 
 
 def test_nothing_goes_on_once_the_app_has_said_quit(monkeypatch):
@@ -329,7 +440,7 @@ def test_nothing_goes_on_once_the_app_has_said_quit(monkeypatch):
         go.wait(5)
         return NS(content="", tool_calls=[NS(id="c1", function=NS(name="open_app", arguments='{"name": "Notes"}'))])
     hermes, app = Hermes(monkeypatch, opens=[lambda: opening.wait(5) and NOUS]), App(complete=complete)
-    app.say(type="rtc", sdp=OFFER)
+    app.say(type="rtc", sdp=OFFER, rules=True)
     app.say(type="task", id="t1", text="Ouvre Notes")
     assert thinking.wait(5)
     app.say(type="task", id="t2", text="Ouvre Mail")

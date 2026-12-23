@@ -2348,6 +2348,7 @@ function onNous (r, more = {}) {
 
 test('on the Nous account the voice hears Talaria\'s rules first, once, before the hello', () => {
   const r = onNous(rig())
+  assert.deepEqual(r.sent.find(m => m.type === 'rtc'), { type: 'rtc', sdp: 'v=0', rules: true }, 'the brain opens nothing for an app that cannot send them')
   assert.deepEqual(r.told, [['answer', 'v=0']], 'nothing before the session has started')
   r.session.onVoiceReady()
   r.session.onVoiceReady()

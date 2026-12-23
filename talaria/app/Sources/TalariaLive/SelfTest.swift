@@ -1494,7 +1494,7 @@ enum SelfTest {
         let candidates = sdp.components(separatedBy: "a=candidate:").count - 1
         check("Offre WebRTC", candidates > 0, String(format: "%.0f ms, %d candidat(s) réseau", Date().timeIntervalSince(started) * 1000, candidates))
         let opening = Date()
-        brain.send(["type": "rtc", "sdp": sdp])
+        brain.send(["type": "rtc", "sdp": sdp, "rules": true])
         guard case .message(let answer)? = events.wait(for: {
             if case .message(let m) = $0 { return (m["type"] as? String) == "rtc" }
             return false
@@ -6807,7 +6807,7 @@ enum SelfTest {
                     while read -r line; do
                         echo "$line" >> '\(heard.path)'
                         case "$line" in
-                            *'"rtc"'*) sleep \(opens); echo '{"type": "rtc", "ok": true, "sdp": "v=0", "release_id": "live_1", "instructions": ["Règle un", "Règle deux"]}';;
+                            *'"rules":true'*) sleep \(opens); echo '{"type": "rtc", "ok": true, "sdp": "v=0", "release_id": "live_1", "instructions": ["Règle un", "Règle deux"]}';;
                             *'"quit"'*) sleep 2.5; echo fermée >> '\(heard.path)'; exit 0;;
                         esac
                     done
@@ -7520,7 +7520,7 @@ enum SelfTest {
             check("Micro et offre WebRTC", false, "pas d'offre (micro refusé ?)")
             return
         }
-        brain.send(["type": "rtc", "sdp": sdp])
+        brain.send(["type": "rtc", "sdp": sdp, "rules": true])
         guard case .message(let answer)? = events.wait(for: {
             if case .message(let m) = $0 { return (m["type"] as? String) == "rtc" }
             return false

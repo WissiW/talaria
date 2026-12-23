@@ -271,7 +271,16 @@ def _other_account(detail: str) -> dict[str, Any]:
                         "Hermes würde diese Stimme über ein anderes Konto als dein Nous-Konto öffnen: Damit es Nous nimmt, auch für seine eigenen Anrufe, führe „hermes config set voice.gpt_live.auth nous“ aus.")}
 
 
-def _on_nous(offer: str, extra: str) -> dict[str, Any]:
+def _old_app() -> dict[str, Any]:
+    """The plugin was updated and not the app: its voice would call itself Hermes, and stay billed after a call."""
+    return {"ok": False, "final": True, "detail": "the app cannot send the rules",
+            "error": tr("Pour cette voix, il faut la nouvelle app Talaria : lance « hermes talaria app » pour la mettre à jour.",
+                        "This voice needs the new Talaria app: run “hermes talaria app” to update it.",
+                        "Esta voz necesita la nueva app de Talaria: ejecuta «hermes talaria app» para actualizarla.",
+                        "Diese Stimme braucht die neue Talaria-App: Führe „hermes talaria app“ aus, um sie zu aktualisieren.")}
+
+
+def _on_nous(offer: str, extra: str, rules: bool) -> dict[str, Any]:
     """Hermes opens the session itself, on the user's Nous account or not at all."""
     try:
         from hermes_cli.config import load_config  # noqa: PLC0415
@@ -281,10 +290,12 @@ def _on_nous(offer: str, extra: str) -> dict[str, Any]:
         first = f"voice.gpt_live.auth {status['auth']}, first {status['source']}"
         if status["auth"] not in ("auto", "nous") or status["source"] not in (None, SOURCE_NOUS):
             return _other_account(first) if status["credentials"]["nous"] else _signed_out(first)
+        if not rules:
+            return _old_app() if status["credentials"]["nous"] else _signed_out(first)
         answer = create_live_session(LiveSessionRequest(engine="gpt-live", sdp=offer))
         if not (release_id := answer.get("release_id")):   # Nous's sessions alone have one: a sign-in Hermes renewed came first after all
             return _other_account(f"{first}, opened elsewhere")
-        sdp = str(answer["transport"]["sdp"])
+        sdp = str((answer.get("transport") or {}).get("sdp") or "")
     except (ImportError, TypeError, AttributeError, KeyError) as exc:
         return _changed(exc)
     except Exception as exc:
@@ -348,7 +359,11 @@ def _openai_key() -> tuple[str, str, dict[str, Any]]:
                                     "Tu clave para la voz está escrita en config.yaml, donde Talaria no la toma: guárdala con «hermes config set VOICE_TOOLS_OPENAI_KEY», seguido de la clave.",
                                     "Dein Schlüssel für die Stimme steht in config.yaml, wo Talaria ihn nicht nimmt: Speichere ihn mit „hermes config set VOICE_TOOLS_OPENAI_KEY“, gefolgt vom Schlüssel.")}
     if not key:
-        return "", "", {"ok": False, "cut": True, "detail": "", "missing": tr("pas de clé OpenAI", "no OpenAI key", "ninguna clave de OpenAI", "kein OpenAI-Schlüssel")}
+        return "", "", {"ok": False, "cut": True, "detail": "", "missing":   # one kept with « hermes auth add » is not seen by get_secret
+                        tr("pas de clé OpenAI pour la voix, enregistre-la avec « hermes config set VOICE_TOOLS_OPENAI_KEY », suivi de la clé",
+                           "no OpenAI key for the voice, save it with “hermes config set VOICE_TOOLS_OPENAI_KEY”, followed by the key",
+                           "ninguna clave de OpenAI para la voz, guárdala con «hermes config set VOICE_TOOLS_OPENAI_KEY», seguido de la clave",
+                           "kein OpenAI-Schlüssel für die Stimme, speichere ihn mit „hermes config set VOICE_TOOLS_OPENAI_KEY“, gefolgt vom Schlüssel")}
     return key, str(section.get("base_url") or OPENAI_URL).strip().rstrip("/"), {}
 
 
@@ -424,8 +439,9 @@ def own_voice(setting: Callable[[str, Any], Any]) -> bool:
         return False
 
 
-def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *, online: Optional[Callable[[], bool]] = None) -> dict[str, Any]:
-    """The app's WebRTC offer in, the Live session's answer out (never a credential)."""
+def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *, rules: bool = True, online: Optional[Callable[[], bool]] = None) -> dict[str, Any]:
+    """The app's WebRTC offer in, the Live session's answer out (never a credential). `rules`: this app sends Talaria's to the voice,
+    and says when the voice is over."""
     # SDP lines end with CRLF, the last one included: the parser reads a stripped offer as truncated.
     offer = (offer_sdp or "").lstrip()
     if not offer.startswith("v=0") or len(offer) > _SDP_LIMIT:
@@ -436,7 +452,7 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *, online: Opti
     account = auth(setting)
     failed: list[dict[str, Any]] = []
     for kind in ("nous", "api_key") if account == "auto" else (account,):
-        done = _on_nous(offer, extra) if kind == "nous" else _on_key(offer, extra, setting)
+        done = _on_nous(offer, extra, rules) if kind == "nous" else _on_key(offer, extra, setting)
         if done["ok"] or done.pop("final", False):
             return done
         failed.append(done)

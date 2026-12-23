@@ -35,7 +35,7 @@ config_schema:
     choices: [nous, api_key, auto]
     default: nous
     label: "GPT-Live account"
-    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous first, then the key."
+    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key only without a Nous account or when Nous does not answer."
   brain_model:
     type: str
     default: openai/gpt-5.4-mini

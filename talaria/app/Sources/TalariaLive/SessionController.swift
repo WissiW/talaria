@@ -380,7 +380,7 @@ final class SessionController {
     /// The call goes out to Hermes: a voice that can come is there within 2 or 3 s.
     private func offer(_ sdp: String) {
         called = true
-        brain.send(["type": "rtc", "sdp": sdp])
+        brain.send(["type": "rtc", "sdp": sdp, "rules": true])   // `instructions` and `rtc_close`: without them it opens nothing on Nous
         DispatchQueue.main.async { self.giveUpVoice(after: 10) }
     }
 

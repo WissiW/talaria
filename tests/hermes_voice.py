@@ -46,6 +46,7 @@ class Hermes:
         self.source, self.auth, self.nous, self.opens, self.gauges = source, auth, nous, list(opens), gauges
         self.config, self.keys, self.posts = config or {}, keys or {}, list(posts)
         self.asked, self.opened, self.released, self.sent, self.portal = [], [], [], [], []
+        self.online = True
         modules = {
             "speech": {}, "speech.voice": {}, "agent": {}, "hermes_cli": {},
             "speech.voice.live": {"gpt_live_status": self.gpt_live_status, "SOURCE_NOUS": NOUS,
@@ -76,6 +77,9 @@ class Hermes:
         turn = self.opens.pop(0) if self.opens else NOUS
         if callable(turn):
             turn = turn()
+        if isinstance(turn, dict):   # an answer with something missing
+            self.opened.append(turn["release_id"])
+            return turn
         if isinstance(turn, Exception):
             if isinstance(turn, VendorRefusal):
                 raise RuntimeError("GPT-Live session creation failed") from turn
@@ -93,7 +97,9 @@ class Hermes:
         assert engine == "gpt-live"
         if release_id not in self.opened:
             return {"outcome": "unknown", "usage": None}
-        self.opened.remove(release_id)
+        self.opened.remove(release_id)   # before it tries, and it tries once
+        if not self.online:
+            return {"outcome": "unconfirmed", "usage": None}
         self.released.append(release_id)
         return {"outcome": "confirmed", "usage": {"seconds": 12}}
 

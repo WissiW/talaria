@@ -1160,6 +1160,7 @@ class Brain:
     """One session's reasoning loop. `complete(messages, tools)` returns an OpenAI-style message."""
 
     unread_page = "Use open_url if the request needs it: the user sees it open."   # after an address web_extract may not read
+    talks = True   # the user is there to answer: what the model asks them is made easy to answer
 
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
                  extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None,
@@ -1555,7 +1556,7 @@ class Brain:
                     self._tell(turn, f"You said « {said} », but nothing shows that this is done: {left}. Go on from this screen. If it "
                                      "is done, or something blocks, say so; never send or write again what already was.")
                     continue
-                if bare and not choices and not asked_again:
+                if self.talks and bare and not choices and not asked_again:
                     # A bare question, no tool called (GPT-5.4 mini asks « Laquelle j'ouvre ? » with no list, 4 times
                     # out of 9 on the bench of 2026-12-21): once more, a tool required, so `choices` can come with it.
                     asked_again, choice = True, "required"
@@ -2071,6 +2072,7 @@ class Behind(Brain):
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
 
     unread_page = "Answer with what you have."   # it can open nothing
+    talks = False   # what it writes is the answer, kept as it is
 
     def __init__(self, front: Brain, known: str, setting: Callable[[str, Any], Any]):
         super().__init__(front.complete, max_steps=BEHIND_STEPS, stream=front.stream, provider=front.provider, run_tool=front.run_tool and self._tool,

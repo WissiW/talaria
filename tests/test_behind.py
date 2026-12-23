@@ -334,6 +334,15 @@ def test_a_cancelled_search_does_not_hold_up_the_next_request(monkeypatch, behin
     assert "trop tard" not in sent(app, 1)
 
 
+def test_an_answer_that_ends_with_a_question_is_kept(monkeypatch):
+    tweet = "Une bière sans alcool peut avoir du goût. Vous en pensez quoi ?"
+    app = App(monkeypatch, reply("", ("look", {})), reply(tweet), reply("", ("use_screen", {"reach": ""})))
+    app.ask("Écris-moi un tweet sur cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Article", personal=False)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": tweet} and len(app.asked) == 2
+
+
 def test_what_the_agent_answered_can_be_recalled(monkeypatch):
     app = App(monkeypatch, reply("", ("recall", {})), reply("Le devis B."))
     app.wait("ready")

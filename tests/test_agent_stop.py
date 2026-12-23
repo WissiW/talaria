@@ -43,6 +43,12 @@ def until(check, seconds=5.0):
     return False
 
 
+def has_started(agent):
+    """The child runs, and has said its number: the file is there before what it holds."""
+    path = agent.folder / "pid"
+    return path.exists() and path.read_text() != ""
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)
@@ -63,8 +69,8 @@ def test_the_answer_of_the_agent_still_comes_back(agent):
 def test_a_stop_ends_the_child_says_so_and_takes_another_task(agent):
     sent = []
     start = agent_runner(sent.append, hermes=agent(READY + "time.sleep(60)"))
-    assert start("compte les fichiers")["ok"] and until((agent.folder / "pid").exists)
-    pid = int((agent.folder / "pid").read_text() or 0)
+    assert start("compte les fichiers")["ok"] and until(lambda: has_started(agent))
+    pid = int((agent.folder / "pid").read_text())
     begun = time.monotonic()
     start.stop()
     assert time.monotonic() - begun < 0.5, "it does not wait: the capsule goes on"
@@ -79,7 +85,7 @@ def test_a_child_that_does_not_listen_is_ended_a_little_later(agent):
     sent = []
     start = agent_runner(sent.append, hermes=agent("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" + READY + "time.sleep(60)"), grace=0.4)
     start("x")
-    assert until((agent.folder / "pid").exists)
+    assert until(lambda: has_started(agent))
     start.stop()
     assert until(lambda: sent, 3) and sent[0]["text"] == "J'ai arrêté ton agent."
 
@@ -92,7 +98,7 @@ def test_what_the_agent_left_running_is_not_touched_nor_waited_for(agent):
         start = agent_runner(sent.append, hermes=agent(body + READY + end))
         (agent.folder / "pid").unlink(missing_ok=True)
         start("x")
-        assert until((agent.folder / "pid").exists)
+        assert until(lambda: has_started(agent))
         if "sleep" in end:
             start.stop()
         assert until(lambda: sent, 2) and sent[0]["text"] == said

@@ -43,6 +43,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Windows and Linux: an update no longer puts Talaria back among the apps that open with the computer when you had
   removed it.
 - If the voice you chose is refused, Talaria opens with Cedar and tells you.
+- With Talaria on two computers, the page shows and sets the one you are at, whatever agent is on screen in Hermes. When Talaria
+  is only on the other one, the page says so first, with that computer's name.
+- When Hermes still runs the Talaria from before an update, a setting it does not know says what to do.
 
 **You see what it does**
 

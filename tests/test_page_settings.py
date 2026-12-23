@@ -672,3 +672,25 @@ def test_whatever_the_instructions_say_a_blocked_site_stays_blocked():
     assert try_to("open_url", url="https://www.mabanque.fr/virement") == ([], [])
     assert try_to("click", title="Virement | mabanque.fr", element=1, label="Payer 42,00 €") == ([], [])
     assert try_to("click", title="PayPal", element=1, label="Payer 42,00 €") == ([], [])
+
+
+def test_the_state_names_the_computer_it_comes_from(page, monkeypatch):
+    """Hermes may be linked to another computer: the page then says whose Talaria it shows. Asked of the system once."""
+    asked = []
+    monkeypatch.setattr(page.sys, "platform", "darwin")
+    monkeypatch.setattr(page, "NAME", {})
+    monkeypatch.setattr(page.subprocess, "run", lambda argv, **_: asked.append(argv) or page.subprocess.CompletedProcess(argv, 0, "Mac mini\n", ""))
+    assert page.closed_state()["computer"] == page.with_note({"running": True})["computer"] == "Mac mini"
+    assert asked == [["/usr/sbin/scutil", "--get", "ComputerName"]]
+
+    def none(argv, **_):
+        raise OSError
+    monkeypatch.setattr(page.subprocess, "run", none)
+    monkeypatch.setattr(page.platform, "node", lambda: "bureau")
+    for system in ("darwin", "win32", "linux"):
+        monkeypatch.setattr(page.sys, "platform", system)
+        monkeypatch.setattr(page, "NAME", {})
+        assert page.closed_state()["computer"] == "bureau"
+    monkeypatch.setattr(page, "NAME", {})
+    monkeypatch.setattr(page.platform, "node", lambda: "")
+    assert "computer" not in page.closed_state()

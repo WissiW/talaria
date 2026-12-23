@@ -203,12 +203,15 @@ const LOCALES = {
     loginRefusedPc: "You turned it off in Windows settings. Press to turn it back on.",
     quit: "Quit Talaria",
     source: "Source code",
+    stale: "Hermes is still running the Talaria from before the update. In a terminal, run “hermes gateway restart”, then try again.",
     failed: "Talaria did not answer. Try again.",
     busy: "Another choice is being saved. Try again in a moment.",
     inSession: "A session is open. Close it, then try again.",
     notKept: "That choice was not kept. Try again.",
     notMac: "Not on this system",
     notMacSub: "Talaria runs on macOS, Windows and Linux, but not on this system or processor.",
+    where: "This page is about Talaria on “[NAME]”, not on this computer.",
+    whereOther: "This page is about Talaria on the computer Hermes is linked to, not on this one.",
     unreachable: "Hermes cannot reach Talaria",
     unreachableSub: "Check that the Talaria plugin is on in Capabilities → Plugins, then try again.",
     open: "Open Talaria",
@@ -417,12 +420,15 @@ const LOCALES = {
     loginRefusedPc: "Tu l'as coupé dans les réglages de Windows. Appuie pour le remettre.",
     quit: "Quitter Talaria",
     source: "Code source",
+    stale: "Hermes fait encore tourner le Talaria d'avant la mise à jour. Dans un terminal, lance « hermes gateway restart », puis réessaie.",
     failed: "Talaria n'a pas répondu. Réessaie.",
     busy: "Un autre choix s'enregistre. Réessaie dans un instant.",
     inSession: "Une séance est ouverte. Ferme-la, puis réessaie.",
     notKept: "Ce choix n'a pas été gardé. Réessaie.",
     notMac: "Pas sur ce système",
     notMacSub: "Talaria marche sur macOS, Windows et Linux, mais pas sur ce système ou ce processeur.",
+    where: "Cette page est celle de Talaria sur « [NAME] », pas sur cet ordinateur.",
+    whereOther: "Cette page est celle de Talaria sur l'ordinateur auquel Hermes est relié, pas sur celui-ci.",
     unreachable: "Hermes ne joint pas Talaria",
     unreachableSub: "Vérifie que le plugin Talaria est activé dans Capacités → Plugins, puis réessaie.",
     open: "Ouvrir Talaria",
@@ -631,12 +637,15 @@ const LOCALES = {
     loginRefusedPc: "Lo desactivaste en los ajustes de Windows. Pulsa para volver a activarlo.",
     quit: "Salir de Talaria",
     source: "Código fuente",
+    stale: "Hermes sigue usando la versión de Talaria anterior a la actualización. En un terminal, ejecuta «hermes gateway restart» y vuelve a intentarlo.",
     failed: "Talaria no ha respondido. Inténtalo de nuevo.",
     busy: "Se está guardando otro cambio. Inténtalo en un momento.",
     inSession: "Hay una sesión abierta. Ciérrala y vuelve a intentarlo.",
     notKept: "Ese cambio no se ha guardado. Inténtalo de nuevo.",
     notMac: "No en este sistema",
     notMacSub: "Talaria funciona en macOS, Windows y Linux, pero no en este sistema o procesador.",
+    where: "Esta página es la de Talaria en «[NAME]», no en este ordenador.",
+    whereOther: "Esta página es la de Talaria en el ordenador al que está conectado Hermes, no en este.",
     unreachable: "Hermes no puede contactar con Talaria",
     unreachableSub: "Comprueba que el plugin Talaria está activado en los ajustes de plugins y vuelve a intentarlo.",
     open: "Abrir Talaria",
@@ -845,12 +854,15 @@ const LOCALES = {
     loginRefusedPc: "Du hast es in den Windows-Einstellungen ausgeschaltet. Drück hier, um es wieder einzuschalten.",
     quit: "Talaria beenden",
     source: "Quellcode",
+    stale: "Hermes nutzt noch das Talaria von vor dem Update. Führe in einem Terminal „hermes gateway restart“ aus und versuche es erneut.",
     failed: "Talaria hat nicht geantwortet. Versuche es noch einmal.",
     busy: "Eine andere Auswahl wird gerade gespeichert. Versuche es gleich noch einmal.",
     inSession: "Eine Sitzung ist offen. Schließ sie und versuche es noch einmal.",
     notKept: "Die Auswahl wurde nicht gespeichert. Versuche es noch einmal.",
     notMac: "Nicht auf diesem System",
     notMacSub: "Talaria läuft auf macOS, Windows und Linux, aber nicht auf diesem System oder Prozessor.",
+    where: "Diese Seite gehört zu Talaria auf „[NAME]“, nicht auf diesem Computer.",
+    whereOther: "Diese Seite gehört zu Talaria auf dem Computer, mit dem Hermes verbunden ist, nicht auf diesem.",
     unreachable: "Hermes erreicht Talaria nicht",
     unreachableSub: "Prüfe in den Plugin-Einstellungen, ob das Talaria-Plugin aktiviert ist, und versuche es erneut.",
     open: "Talaria öffnen",
@@ -909,6 +921,7 @@ const CSS = `
 .tal-link .codicon{transition:transform .15s}.tal-link[aria-expanded=false] .codicon{transform:rotate(-90deg)}
 .tal .tal-jump{position:absolute;z-index:1;top:14px;right:14px}
 
+.tal .tal-where{margin:0 auto;padding:18px 7.5rem 0;max-width:46rem;text-align:center;font-size:var(--tal-small);line-height:1.5;color:var(--tal-ink);text-wrap:balance;overflow-wrap:anywhere}
 .tal main[data-live]{min-height:27rem;padding:20px 0 24px}
 .tal .tal-you{color:var(--tal-mute);max-width:36rem;text-wrap:balance;overflow-wrap:anywhere}
 .tal .tal-big{margin-top:10px;font-size:1.9rem;line-height:1.28;font-weight:300;letter-spacing:-.012em;max-width:19em;text-wrap:balance;white-space:pre-line;overflow-wrap:anywhere}
@@ -1002,10 +1015,14 @@ let rest = null
 const isLive = state => Boolean(state) && state.phase !== 'idle'
 
 /**
- * Hermes sends a plugin's calls to the agent on screen. When that agent lives on another machine (a cloud agent),
- * Talaria is not there: the page then asks the agent of this computer, by Hermes's routed plugin calls.
+ * Hermes sends a plugin's calls to the agent on screen. When that agent lives on another machine, the page asks the
+ * agent of this computer, by Hermes's routed plugin calls: Talaria may be on both, and the one here is the one meant.
  */
 let route = null
+const mine = route => route.mode === 'local'
+/** The agent on screen is another machine's. Hermes says nothing of it: this one's. */
+const elsewhere = () => ![undefined, null, '', 'local'].includes(host.state?.connectionId?.get?.())
+const $away = atom(false) // what the page shows is another machine's Talaria: none was found here
 const here = state => Boolean(state && (state.running || state.installed))
 const RPC = { '/state': 'plugin.talaria.state', '/command': 'plugin.talaria.command' }
 
@@ -1015,9 +1032,9 @@ async function routes() {
   return [...all].sort((a, b) => rank(a) - rank(b)).slice(0, 6)
 }
 
-async function viaThisComputer(path, body = {}, timeout = 6000) {
+async function viaThisComputer(path, body = {}, timeout = 6000, among = () => true) {
   if (!host.requestProfile) return null
-  if (route) {
+  if (route && among(route)) {
     try {
       return await host.requestProfile(route, RPC[path], body, timeout)
     } catch (error) {
@@ -1025,60 +1042,73 @@ async function viaThisComputer(path, body = {}, timeout = 6000) {
       route = null
     }
   }
-  for (const candidate of await routes()) {
+  let found = false
+  for (const candidate of (await routes()).filter(among)) {
     try {
       const state = await host.requestProfile(candidate, RPC['/state'], {}, 6000)
       if (!here(state)) continue
+      found = true
       route = candidate
       return path === '/state' ? state : await host.requestProfile(route, RPC[path], body, timeout)
     } catch (error) {
-      if (route) throw error
+      if (found) throw error
     }
   }
   return null
 }
 
-let direct = true // the agent on screen is on this computer
-let reading = false
+let direct = true // what the page shows is what the agent on screen says
+let following = false
+let reading = null
 
-async function refresh() {
-  if (reading) return
-  reading = true
-  try {
-    let state = null
-    let failure = null
+const refresh = () => (reading ||= read().finally(() => { reading = null }))
+
+async function read() {
+  let far
+  do {
+    far = elsewhere()
     try {
-      state = await rest('/state')
+      let state = far ? await viaThisComputer('/state', {}, 6000, mine).catch(() => null) : null
+      let failure = null
+      let onScreen = false
+      if (!state) {
+        if (route && !mine(route)) route = null
+        try {
+          state = await rest('/state')
+        } catch (error) {
+          failure = error
+        }
+        onScreen = here(state)
+        if (!onScreen) state = (await viaThisComputer('/state').catch(() => null)) || state
+      }
+      if (far !== elsewhere()) continue // another agent came on screen meanwhile
+      if (!state) throw failure || new Error('no answer')
+      direct = onScreen
+      $away.set(direct || !route ? far : !mine(route))
+      $state.set(state)
+      $down.set('')
     } catch (error) {
-      failure = error
+      $down.set(String(error?.message || error).slice(0, 300))
     }
-    direct = here(state)
-    if (!direct) state = (await viaThisComputer('/state').catch(() => null)) || state
-    if (!state) throw failure || new Error('no answer')
-    $state.set(state)
-    $down.set('')
-  } catch (error) {
-    $down.set(String(error?.message || error).slice(0, 300))
-  } finally {
-    reading = false
-  }
+  } while (far !== elsewhere())
 }
 
 /** Each second while Talaria works, when the agent on screen is elsewhere. */
 async function follow() {
-  if (direct || !route || reading || !isLive($state.get())) return
-  reading = true
+  if (direct || !route || reading || following || !isLive($state.get())) return
+  following = true
   try {
     const state = await host.requestProfile(route, RPC['/state'], {}, 6000)
     if (!direct && here(state)) $state.set(state)
   } catch {
     route = null // the next refresh looks for it again
   } finally {
-    reading = false
+    following = false
   }
 }
 
 async function send(body) {
+  if (direct && elsewhere() !== $away.get()) await refresh() // a button never goes to the machine that was on screen before
   if (!direct) {
     const answer = await viaThisComputer('/command', body, 20000)
     if (answer) return answer
@@ -1105,7 +1135,7 @@ async function command(cmd, extra = {}) {
 
 /** Settings and history: their answer is told on their own row. Null when none came. */
 async function quiet(cmd, extra = {}) {
-  const answer = await send({ cmd, ...extra }).catch(() => null)
+  const answer = await send({ cmd, ...extra }).catch(error => (/unknown command/.test(error?.message || error) ? { error: 'stale' } : null))
   if (answer?.state) $state.set(answer.state)
   return answer
 }
@@ -1642,7 +1672,7 @@ function Guard({ state, t }) {
 }
 
 /** What a command that was not done says. The app itself says why Hermes did not keep a choice. */
-const WHY = { busy: 'busy', in_session: 'inSession', not_kept: 'notKept' }
+const WHY = { busy: 'busy', in_session: 'inSession', not_kept: 'notKept', stale: 'stale' }
 const why = (answer, t) => t(WHY[answer?.error] || 'failed')
 
 /** What the person adds to the protections. A line shows once Hermes has kept it; what was typed stays until then. */
@@ -1922,6 +1952,7 @@ function Page() {
   const say = usePluginI18n(ID)
   const t = wordsFor(say, onMac(state))
   const down = useValue($down)
+  const away = useValue($away)
   const [fold, setFold] = useState(false)
   const [aim, setAim] = useState(0) // « choisis un autre raccourci » was pressed
   const settings = useRef(null)
@@ -1935,9 +1966,11 @@ function Page() {
     shortcut.current?.scrollIntoView({ block: 'center' })
     shortcut.current?.focus({ preventScroll: true })
   }, [aim])
+  // No Talaria was found here: the buttons and settings are another computer's.
+  const where = away && (state || down) ? jsx('p', { className: 'tal-where', children: state?.computer ? t('where').replace('[NAME]', () => state.computer) : t('whereOther') }) : null
   const frame = (tone, mode, body, more) => jsxs('div', { className: 'tal', 'data-tone': tone, style: state?.brain?.color ? { '--tal-color': state.brain.color } : undefined, children: [
     jsx('style', { children: CSS }),
-    jsxs('div', { className: 'tal-in', children: [body, more] })
+    jsxs('div', { className: 'tal-in', children: [where, body, more] })
   ] })
   // The sphere always has the same place in the tree: from rest to session and back, it is one and the same.
   const sphere = (orb, words, { live, jump = null } = {}) => jsxs(Fragment, { children: [jump, jsxs('main', { 'data-live': live ? '' : undefined, children: [orb, words] })] })
@@ -2026,12 +2059,14 @@ export default {
 
     ctx.socket('/events', frame => {
       const next = typeof frame === 'string' ? JSON.parse(frame) : frame
-      if (next && typeof next === 'object' && 'phase' in next && (direct || here(next))) {
+      if (direct && elsewhere() !== $away.get()) return void refresh()
+      if (next && typeof next === 'object' && 'phase' in next && (direct || (!route && here(next)))) {
         $state.set(next)
         $down.set('')
       }
     })
     void refresh()
+    host.state?.connectionId?.listen?.(() => void refresh())
     ctx.setInterval(() => void refresh(), 15000) // when the live link is down
     ctx.setInterval(() => void follow(), 1000) // no live link from another machine's agent
   }

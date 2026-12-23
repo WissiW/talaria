@@ -515,12 +515,13 @@ private final class HandStage {
         _ = launch(at, profile, [folder.appendingPathComponent("ouvrage.html").absoluteString])
         guard until(8, { !self.windows(app).isEmpty }) else { return SelfTest.row("Toute la chaîne", nil, "aucune fenêtre") }
         sleep(2)
-        let script = folder.appendingPathComponent("cerveau.py"), sent = folder.appendingPathComponent("recu")
+        let script = folder.appendingPathComponent("cerveau.py"), sent = folder.appendingPathComponent("recu"), lists = SelfTest.plugin()
         try? SelfTest.workBrain.write(to: script, atomically: true, encoding: .utf8)
         var ears: [SelfTest.FakeEar] = [], clock = 100.0, down = false
         let behind = DispatchQueue.main.sync { () -> Behind in
             let session = SessionController()
             session.dryRun = true
+            Settings.shared.applyGuard(lists)   // the stand-in brain sends none
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
             let behind = Behind(session, edge: NotchEdge())
             (behind.now, behind.isDown, behind.press) = ({ clock }, { down }, { _ in })
@@ -533,6 +534,7 @@ private final class HandStage {
         /// Held on the page, said, let go; and they are elsewhere at once.
         func ask(_ steps: String) -> Bool {
             bring(app.processIdentifier)
+            usleep(1_000_000)   // it slides to its place: a window that moves is in no picture
             DispatchQueue.main.sync { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }
             usleep(1_200_000)
             DispatchQueue.main.sync { down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("Dans la page \(steps)")) }
@@ -540,8 +542,9 @@ private final class HandStage {
         }
         let words = "Mardi me va, à 10 h 👩\u{200d}💻."
         guard ask(#"[{"do":"write","name":"Commentaire","text":"\#(words)"},{"do":"press","name":"Publier"}]"#) else { return SelfTest.row("Toute la chaîne", nil, "« Devant » n'est pas passée devant") }
-        let carded = until(15) { text().contains(words) && text().contains("Publier") }, card = text()
-        SelfTest.row("1. La carte montre la page, le texte et le bouton", carded, card.replacingOccurrences(of: "\n", with: " / "))
+        let carded = until(15) { text() == L("Dans « %@ » :", "Ouvrage") + "\n" + L("« %@ » : %@", "Commentaire", words) + "\n" + L("J'appuie sur « %@ ».", "Publier") }
+        SelfTest.row("1. La carte montre la page, le texte et le bouton", carded, text().replacingOccurrences(of: "\n", with: " / "))
+        guard carded else { return }
         let pointer = CGEvent(source: nil)?.location, clips = NSPasteboard.general.changeCount, losses = DispatchQueue.main.sync { front.losses }
         usleep(900_000)
         DispatchQueue.main.sync { behind.pill.onYes?(0) }

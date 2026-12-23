@@ -4555,7 +4555,7 @@ enum SelfTest {
     ]
 
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
-    private static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
+    static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
 
     private static func python(_ name: String, _ arguments: String...) -> Any? {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/\(name)").standardizedFileURL

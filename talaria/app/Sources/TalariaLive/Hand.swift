@@ -1,0 +1,668 @@
+import AppKit
+import ApplicationServices
+
+/// A control of the page, or of the window, they spoke of: as it was then, or one that a step is to make appear.
+struct Place: Equatable {
+    enum Kind { case box, button, tick }
+    let id: Int, kind: Kind, name: String
+    /// A button that was off right after this box, which was empty: it is that box's own.
+    var box: Int? = nil
+}
+
+/// One thing the hand does there.
+enum Step: Equatable {
+    case write(String, Place)            // a text, in an empty box
+    case press(Place, on: Bool? = nil)   // a button; or a box to tick or to untick, left alone when it already is so
+    case wait(Place)                     // until it is there: nothing was called so before, and it goes by this id from there on
+    case read(Place, String)             // the box holds this
+}
+
+/// The page or the window acted on, kept since they spoke of it. Never on the main thread.
+protocol Paper: AnyObject {
+    var site: String { get }     // the page's host, or the app: all that is traced of it
+    var name: String { get }     // its title then
+    var places: [Place] { get }  // what was there then
+    /// Its app is in front: what they do with their own hands now goes there.
+    var front: Bool { get }
+    /// Why nothing more may be done, read now: locked, protected, no longer the same page, or no longer shown once it was.
+    func stop() -> Hand.Why?
+    /// Nil: it is the page its window shows.
+    func show() -> Hand.Why?
+    /// Gives it the keyboard inside its window. A covered page then tells the truth again.
+    func aim(_ place: Int)
+    /// The same truth, and the keyboard stays where it is.
+    func nudge(_ place: Int)
+    /// The app itself says that the keys go to this box.
+    func has(_ place: Int) -> Bool
+    /// What a box holds, "on" or "off" for one to tick; nil when it cannot be read.
+    func text(_ place: Int) -> String?
+    /// It has left the page, which is still theirs.
+    func gone(_ place: Int) -> Bool
+    /// The boxes that hold a text, where nothing is searched: -1 for one that is not among the places.
+    func filled() -> Set<Int>
+    /// In one piece.
+    func type(_ text: String)
+    /// The button is there by the same name, and can be pressed.
+    func lit(_ place: Int) -> Bool
+    func press(_ place: Int)
+    /// One control, and one alone, is called so now: it is kept under this id.
+    func find(_ place: Place) -> Bool
+    /// The tab they had is shown again, unless they chose another one meanwhile.
+    func giveBack()
+}
+
+/// Acts in a page or a window behind: writes, presses, waits, reads back. No model takes part, no app comes in front, the pointer
+/// and the clipboard are left alone.
+enum Hand {
+    /// Why it stopped.
+    enum Why: String {
+        case away        // out of reach now: another window of its app has the keyboard, its tab did not come, they took their hand back
+        case gone        // the page, or the box, is no longer there, or no longer the same
+        case taken       // the box already held a text
+        case astray      // the text was typed, and the box is still empty
+        case mixed       // the box holds something else
+        case stuck       // the button stays off
+        case missing     // what was to appear did not, or not alone
+        case refused     // nothing this hand may do: no yes on these very steps, a card number, a line break, a box that was not shown
+        case stopped, locked, protected
+    }
+    enum Outcome: Equatable {
+        case done                  // all of it, and what came of it was seen
+        case unsure                // the last button was pressed and nothing shows what came of it: it is never pressed again
+        case not(Why, done: Int)   // how many steps were begun, this one too if its text was typed or its button pressed
+    }
+
+    /// The self-test puts its own.
+    struct Clock {
+        var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        var sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    }
+
+    /// Their tab is away for no longer than this.
+    static let most = 3.0
+
+    /// `agreed`: the steps as they were shown to the person, who said yes; none when nothing was asked. `touched`: they typed or
+    /// clicked since; `stopped`: they said stop. Not on the main thread.
+    static func act(_ steps: [Step], agreed: [Step] = [], on paper: Paper, touched: @escaping () -> Bool, stopped: @escaping () -> Bool,
+                    clock: Clock = Clock()) -> Outcome {
+        guard fit(steps, paper.places), agreed == steps || !asks(steps) else {
+            Trace.log("MAIN \(paper.site) : \(Why.refused.rawValue), 0 ms")
+            return .not(.refused, done: 0)
+        }
+        return Gesture(paper, agreed: agreed == steps, touched, stopped, clock).run(steps)
+    }
+
+    /// The same text for whoever reads it: accents in one piece or two, no-break spaces, blanks at both ends. Nothing else.
+    static func same(_ a: String, _ b: String) -> Bool {
+        let plain = { (text: String) in
+            text.replacingOccurrences(of: "[\u{a0}\u{202f}]", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        }
+        return plain(a) == plain(b)
+    }
+
+    // MARK: What needs their yes
+
+    /// Something here leaves, pays, deletes, publishes or gives an access. Once a text is written, any button may send it, whatever its name.
+    static func asks(_ steps: [Step]) -> Bool {
+        var written = false
+        return steps.contains { step in
+            if case .write = step { written = true }
+            guard case .press(let place, _) = step else { return false }
+            return written && place.kind == .button || says(place)
+        }
+    }
+
+    private static func says(_ place: Place) -> Bool {
+        let name = place.name
+        return name.isEmpty || leaves(name) || (Consent.answerWords + Consent.formWords).contains { Consent.holds(name, $0) }
+            || !Consent.needs([(place.kind == .tick ? "case" : "bouton", name)], waits: true).isEmpty
+    }
+
+    private static func leaves(_ name: String) -> Bool {
+        SafetyGuard().confirmWord(in: name) != nil || ["sends", "accepts", "allows"].contains { Settings.shared.rules.consent[$0]?.found(in: fold(name)) ?? false }
+    }
+
+    /// Steps this hand can do on these controls: the ones that are there, or that a step waits for.
+    private static func fit(_ steps: [Step], _ places: [Place]) -> Bool {
+        var there = places, held: Set<Int> = [], written = false
+        return !steps.isEmpty && steps.allSatisfy { step in
+            switch step {
+            case .write(let text, let box):
+                (held, written) = (held.union([box.id]), true)
+                // A line break or a tab may press a button by itself.
+                return box.kind == .box && there.contains(box) && !same(text, "") && text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+                    && SafetyGuard.paymentSecret(in: text) == nil
+            case .press(let place, let on):
+                guard there.contains(place), place.kind == (on == nil ? .button : .tick) else { return false }
+                if let box = place.box, held.contains(box) { return true }
+                guard written && place.kind == .button || says(place) else { return true }
+                // A yes is on a name: one control alone has it. And what publishes is the box's own button, that its text turned on.
+                return there.filter { $0.kind == place.kind && $0.name == place.name }.count == 1 && (!written || !leaves(place.name))
+            case .wait(let place):
+                // One that was already called so could be taken for it; not the button of a box that comes with it.
+                let own = place.box.map { box in there.contains { $0.id == box } } ?? false
+                guard !place.name.isEmpty, !there.contains(where: { $0.id == place.id || !own && $0.kind == place.kind && $0.name == place.name }) else { return false }
+                there.append(place)
+                return true
+            case .read(let box, _):
+                held.insert(box.id)
+                return box.kind == .box && there.contains(box)
+            }
+        }
+    }
+
+    // MARK: The gesture
+
+    private enum End: Error { case why(Why), unsure }
+
+    private final class Gesture {
+        private let paper: Paper, agreed: Bool, touched: () -> Bool, stopped: () -> Bool, clock: Clock, limit: TimeInterval
+        private var held: [(box: Place, text: String)] = []   // read in its box, since the last button
+        private var shown: Set<Int> = []                      // every box whose text they agreed to
+        private var begun = 0, pressed: Int?, given = false
+
+        init(_ paper: Paper, agreed: Bool, _ touched: @escaping () -> Bool, _ stopped: @escaping () -> Bool, _ clock: Clock) {
+            (self.paper, self.agreed, self.touched, self.stopped, self.clock) = (paper, agreed, touched, stopped, clock)
+            limit = clock.now() + Hand.most
+        }
+
+        func run(_ steps: [Step]) -> Outcome {
+            var began = clock.now()
+            func trace(_ what: String) {
+                Trace.log("MAIN \(paper.site) : \(what), \(Int((clock.now() - began) * 1000)) ms")
+                began = clock.now()
+            }
+            do {
+                try clear()
+                defer { giveBack() }
+                if let why = paper.show() { throw End.why(why) }
+                trace("montrée")
+                for (index, step) in steps.enumerated() {
+                    try clear()
+                    begun = index
+                    let next = index + 1 < steps.count ? steps[index + 1] : nil
+                    switch step {
+                    case .write(let text, let box): try write(text, box); trace("écrit")
+                    case .press(let place, let on?): try tick(place, on); trace("coché")
+                    case .press(let place, nil): try press(place, before: next); trace("pressé")
+                    case .wait(let place): try wait(for: place); trace("apparu")
+                    case .read(let box, let text): try read(text, box); trace("lu")
+                    }
+                }
+                return .done
+            } catch End.why(let why) {
+                trace(why.rawValue)
+                return .not(why, done: begun)
+            } catch {
+                trace("pas vu")
+                return .unsure
+            }
+        }
+
+        private func giveBack() {
+            if !given { paper.giveBack() }
+            given = true
+        }
+
+        /// Before each step, and again just before a text leaves or a button is pressed.
+        private func clear() throws {
+            if let why = paper.stop() { throw End.why(why) }
+            if stopped() { throw End.why(.stopped) }
+            if paper.front, touched() { throw End.why(.away) }
+        }
+
+        /// Asked again every 50 ms until there is nothing against it, for a second. Each time after an aim: until then a covered page
+        /// repeats its old answers. `aims`: 2 when an old answer could be the good one.
+        private func look(at place: Place, aims: Int = 1, _ against: () -> Why?) throws {
+            let end = min(clock.now() + 1, limit)
+            var why = Why.away, aimed = 0
+            while clock.now() < end {
+                paper.aim(place.id)
+                aimed += 1
+                clock.sleep(0.05)
+                try clear()
+                let now = against()
+                guard aimed >= aims else { continue }
+                guard let now else { return }
+                why = now
+            }
+            throw End.why(why)
+        }
+
+        private func against(_ box: Place, _ text: String) -> Why? {
+            guard let now = paper.text(box.id) else { return .gone }
+            return same(now, text) ? nil : same(now, "") ? .astray : .mixed
+        }
+
+        private func write(_ text: String, _ box: Place) throws {
+            try look(at: box, aims: 2) {
+                guard let now = paper.text(box.id) else { return .gone }
+                // Last: from here to the first letter there is nothing else.
+                return !same(now, "") ? .taken : paper.has(box.id) ? nil : .away
+            }
+            begun += 1
+            paper.type(text)   // once: a second time, it could be there twice
+            try look(at: box) { against(box, text) }
+            held.append((box, text))
+        }
+
+        private func read(_ text: String, _ box: Place) throws {
+            try look(at: box, aims: 2) { against(box, text).map { $0 == .astray ? .mixed : $0 } }
+            held.append((box, text))
+        }
+
+        private func tick(_ place: Place, _ on: Bool) throws {
+            let wanted = on ? "on" : "off"
+            try look(at: place, aims: 2) { paper.text(place.id) == nil ? .gone : nil }
+            guard paper.text(place.id) != wanted else { return }
+            begun += 1
+            paper.press(place.id)
+            pressed = place.id
+            try see(place, for: 1, steady: 0) { paper.text(place.id) == wanted }
+        }
+
+        private func press(_ place: Place, before next: Step?) throws {
+            if agreed { shown.formUnion(held.map(\.box.id)) }
+            let own = place.box.map(shown.contains) ?? false, sent = held.map(\.box)
+            // What it could send, read last: the texts are still the ones agreed to, and there is no other.
+            try look(at: sent.last ?? place, aims: sent.isEmpty ? 2 : 1) {
+                for (box, text) in held { if let why = against(box, text) { return why } }
+                if !own, !paper.filled().isSubset(of: shown) { return .refused }
+                return paper.lit(place.id) ? nil : .stuck
+            }
+            begun += 1
+            paper.press(place.id)   // its answer says nothing: a browser may answer no and have pressed
+            pressed = place.id
+            held = []
+            if case .wait? = next { return }   // what it makes appear is looked for next
+            if next == nil { giveBack() }
+            // The boxes it sent are empty and stay so, or have left the page; with none, the button is not what it was.
+            try see(sent.last ?? place, for: next == nil ? 8 : limit - clock.now(), steady: 1) {
+                guard !sent.isEmpty else { return paper.gone(place.id) || paper.text(place.id) != nil && !paper.lit(place.id) }
+                return sent.allSatisfy { box in paper.text(box.id).map { same($0, "") } ?? paper.gone(box.id) }
+            }
+        }
+
+        /// What came of a press, for `steady` seconds in a row. Never aimed at: they may be writing in that very page.
+        private func see(_ place: Place, for seconds: Double, steady: Double, _ there: () -> Bool) throws {
+            let end = clock.now() + seconds
+            var since: TimeInterval?
+            while clock.now() < end {
+                paper.nudge(place.id)
+                clock.sleep(0.05)
+                guard there() else { since = nil; continue }
+                since = since ?? clock.now()
+                if clock.now() - since! >= steady { return }
+            }
+            throw End.unsure
+        }
+
+        private func wait(for place: Place) throws {
+            while clock.now() < limit {
+                paper.nudge(pressed ?? place.id)   // not aimed at: a box that has just opened may close when it loses the keyboard
+                clock.sleep(0.05)
+                try clear()
+                if paper.find(place) { return }
+            }
+            throw End.why(.missing)
+        }
+    }
+}
+
+// MARK: - What the Mac says of them now
+
+extension Hand {
+    static func locked() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+
+    /// A real key or a real click since then (ProcessInfo's systemUptime); what an app posts to another is not counted.
+    static func touched(since start: TimeInterval) -> Bool {
+        let ago = ProcessInfo.processInfo.systemUptime - start
+        return [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            .contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < ago }
+    }
+}
+
+/// A window of a Mac app, through Accessibility: no private call, no key for all, no pointer, nothing that brings it in front.
+class WindowPaper: Paper {
+    /// One control, as it is now.
+    struct Control {
+        let node: AXUIElement, kind: Place.Kind, name: String, lit: Bool
+        let text: String?     // Paper.text
+        var secret = false    // a password
+        var searches = false
+    }
+
+    let site: String, name: String
+    private(set) var places: [Place] = []
+    let window: AXUIElement
+    fileprivate let app: NSRunningApplication, root: AXUIElement
+    private var kept: [Int: AXUIElement] = [:]
+
+    /// Nil: a protected app, or a browser, whose pages each have their own paper.
+    convenience init?(app: NSRunningApplication, window: AXUIElement) {
+        guard !Veil.protects(app), !Veil.browses(app) else { return nil }
+        self.init(app, window, site: app.localizedName ?? "", name: Self.text(window, kAXTitleAttribute) ?? "")
+    }
+
+    fileprivate init(_ app: NSRunningApplication, _ window: AXUIElement, site: String, name: String) {
+        (self.app, self.window, self.site, self.name) = (app, window, site, name)
+        root = AXUIElementCreateApplication(app.processIdentifier)
+        let there = controls().list.filter { !$0.secret }
+        for (id, control) in there.enumerated() {
+            kept[id] = control.node
+            var box: Int?
+            // Only the first button that is off after an empty box, and before the next one.
+            if control.kind == .button, !control.lit, let last = there[..<id].lastIndex(where: { $0.kind == .box }), Hand.same(there[last].text ?? "?", ""),
+               !there[(last + 1)..<id].contains(where: { $0.kind == .button && !$0.lit }) { box = last }
+            places.append(Place(id: id, kind: control.kind, name: control.name, box: box))
+        }
+    }
+
+    // MARK: Is it still theirs
+
+    var front: Bool { Self.ask(root, kAXFrontmostAttribute).value as? Bool ?? true }
+
+    /// They have it before them.
+    fileprivate var looked: Bool { front }
+
+    func stop() -> Hand.Why? { still() }
+
+    fileprivate func still() -> Hand.Why? {
+        if Hand.locked() { return .locked }
+        if app.isTerminated { return .gone }
+        if Veil.protects(app) { return .protected }
+        let small = Self.ask(window, kAXMinimizedAttribute)
+        if small.error == .invalidUIElement { return .gone }
+        return small.error == .cannotComplete || small.value as? Bool == true || app.isHidden ? .away : same()
+    }
+
+    /// In a chat, another title is somebody else.
+    fileprivate func same() -> Hand.Why? {
+        let title = Self.ask(window, kAXTitleAttribute)
+        if title.error == .cannotComplete { return .away }
+        let now = title.value as? String ?? ""
+        if Veil.reason(title: now, browser: false, page: Veil.Page()) != nil { return .protected }
+        return Consent.still(now) == Consent.still(name) ? nil : .gone
+    }
+
+    func show() -> Hand.Why? { nil }
+    func giveBack() {}
+
+    // MARK: Read
+
+    func has(_ place: Int) -> Bool {
+        guard let node = kept[place], let holder = Self.ask(root, kAXFocusedUIElementAttribute).value else { return false }
+        return CFEqual(holder, node)
+    }
+
+    func text(_ place: Int) -> String? { kept[place].flatMap(Self.control)?.text }
+
+    func gone(_ place: Int) -> Bool {
+        guard let node = kept[place], still() == nil else { return false }
+        return ![.success, .cannotComplete].contains(Self.ask(node, kAXRoleAttribute).error)
+    }
+
+    func lit(_ place: Int) -> Bool {
+        guard let known = places.first(where: { $0.id == place }) else { return false }
+        guard let box = known.box.flatMap({ kept[$0] }) else {
+            let now = kept[place].flatMap(Self.control)
+            return now?.lit == true && now?.name == known.name
+        }
+        // Some pages make it again as the text comes.
+        guard let own = button(known.name, after: box) else { return false }
+        kept[place] = own.node
+        return own.lit
+    }
+
+    private func button(_ name: String, after box: AXUIElement) -> Control? {
+        controls(after: box).list.prefix { $0.kind != .box }.first { $0.kind == .button && $0.name == name }
+    }
+
+    func filled() -> Set<Int> {
+        let now = controls(boxes: true)
+        let held = now.list.filter { $0.kind == .box && !$0.searches && !Hand.same($0.text ?? "?", "") }
+        return Set(held.map { box in kept.first { CFEqual($0.value, box.node) }?.key ?? -1 } + (now.whole ? [] : [-1]))
+    }
+
+    func find(_ place: Place) -> Bool {
+        var found: Control?
+        if let box = place.box {
+            found = kept[box].flatMap { button(place.name, after: $0) }
+        } else {
+            let named = controls().list.filter { $0.kind == place.kind && $0.name == place.name && !$0.secret }
+            found = named.count == 1 ? named[0] : nil
+        }
+        guard let found else { return false }
+        kept[place.id] = found.node
+        if !places.contains(place) { places.append(place) }
+        return true
+    }
+
+    // MARK: Do
+
+    func aim(_ place: Int) {
+        guard let node = kept[place] else { return }
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    }
+
+    func nudge(_ place: Int) {
+        guard let node = kept[place], !looked else { return }   // it is read right, and is not to move under their eyes
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        AXUIElementPerformAction(node, "AXScrollToVisible" as CFString)
+    }
+
+    func type(_ text: String) {
+        let source = CGEventSource(stateID: .privateState), units = Array(text.utf16)
+        source?.localEventsSuppressionInterval = 0   // their own keys go on meanwhile
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+            event.flags = []   // none of those they are holding
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
+            event.postToPid(app.processIdentifier)
+        }
+    }
+
+    func press(_ place: Int) { kept[place].map(Self.press) }
+
+    // MARK: Accessibility
+
+    /// In their order, and whether that is all of them. `after`: from this box on; `boxes`: the others may be left out.
+    fileprivate func controls(after box: AXUIElement? = nil, boxes: Bool = false) -> (list: [Control], whole: Bool) {
+        var list: [Control] = [], left = [window], seen = 0
+        let limit = Date().addingTimeInterval(0.5)
+        while let node = left.popLast(), seen < 3000, Date() < limit {
+            seen += 1
+            let (role, children) = Self.look(node)
+            if role == "AXWebArea" {   // the page such an app is made of
+                list += Self.search(node, for: Self.keys, most: 500).nodes.compactMap(Self.control)
+            } else {
+                if let control = Self.control(node) { list.append(control) }
+                left += children.reversed()
+            }
+        }
+        if let box { list = Array(list.drop { !CFEqual($0.node, box) }.dropFirst()) }
+        return (list, left.isEmpty)
+    }
+
+    fileprivate static let keys = ["AXTextFieldSearchKey", "AXButtonSearchKey", "AXCheckBoxSearchKey"]
+
+    /// 0.3 s at most for each question: an app that is busy answers late, or never.
+    fileprivate static func ask(_ node: AXUIElement, _ attribute: String) -> (value: CFTypeRef?, error: AXError) {
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(node, attribute as CFString, &value)
+        return (value, error)
+    }
+
+    fileprivate static func text(_ node: AXUIElement, _ attribute: String) -> String? {
+        let value = ask(node, attribute).value
+        return (value as? URL)?.absoluteString ?? value as? String
+    }
+
+    fileprivate static func look(_ node: AXUIElement) -> (role: String, children: [AXUIElement]) {
+        (text(node, kAXRoleAttribute) ?? "", ask(node, kAXChildrenAttribute).value as? [AXUIElement] ?? [])
+    }
+
+    fileprivate static func press(_ node: AXUIElement) {
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        AXUIElementPerformAction(node, kAXPressAction as CFString)
+    }
+
+    /// The controls of a page in one question, as VoiceOver asks it.
+    fileprivate static func search(_ page: AXUIElement, for keys: [String], after start: AXUIElement? = nil, most: Int) -> (nodes: [AXUIElement], whole: Bool) {
+        var query: [String: Any] = ["AXSearchKey": keys, "AXDirection": "AXDirectionNext", "AXResultsLimit": most, "AXImmediateDescendantsOnly": false]
+        query["AXStartElement"] = start
+        AXUIElementSetMessagingTimeout(page, 0.3)
+        var found: CFTypeRef?
+        let error = AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &found)
+        let nodes = found as? [AXUIElement] ?? []
+        return (nodes, error == .success && nodes.count < most)
+    }
+
+    /// Nil for anything else than a box, a button or a box to tick.
+    fileprivate static func control(_ node: AXUIElement) -> Control? {
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        var raw: CFArray?
+        let asked = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute, kAXEnabledAttribute]
+        guard AXUIElementCopyMultipleAttributeValues(node, asked as CFArray, AXCopyMultipleAttributeOptions(), &raw) == .success,
+              let values = raw as? [AnyObject], values.count == asked.count else { return nil }
+        let role = values[0] as? String ?? "", subrole = values[1] as? String ?? "", lit = values[6] as? Bool ?? true
+        var names = [values[2], values[3]].compactMap { $0 as? String }
+        switch role {
+        case "AXTextField", "AXTextArea", "AXComboBox":
+            if !names.contains(where: { !$0.isEmpty }), let label = ask(node, kAXTitleUIElementAttribute).value, CFGetTypeID(label) == AXUIElementGetTypeID() {
+                names.append(words(in: unsafeBitCast(label, to: AXUIElement.self)))
+            }
+            let name = clean(names + [values[4] as? String ?? ""])
+            return Control(node: node, kind: .box, name: name, lit: lit, text: values[5] as? String, secret: subrole == "AXSecureTextField",
+                           searches: subrole == "AXSearchField" || Judge.searches(role, name))
+        case "AXButton":
+            guard !["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole) else { return nil }
+            if !names.contains(where: { !$0.isEmpty }) { names.append(words(in: node)) }
+            return Control(node: node, kind: .button, name: clean(names), lit: lit, text: "")
+        case "AXCheckBox":
+            let on = (values[5] as? NSNumber)?.intValue
+            return Control(node: node, kind: .tick, name: clean(names), lit: lit, text: on == 1 ? "on" : on == 0 ? "off" : nil)
+        default: return nil
+        }
+    }
+
+    private static func clean(_ names: [String]) -> String {
+        names.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// What is written in a button, or in a label, that has no name of its own.
+    private static func words(in node: AXUIElement, depth: Int = 3) -> String {
+        let (role, children) = look(node)
+        if role == "AXStaticText" { return text(node, kAXValueAttribute) ?? "" }
+        let own = clean([text(node, kAXTitleAttribute) ?? "", text(node, kAXDescriptionAttribute) ?? ""])
+        return !own.isEmpty || depth == 0 ? own : children.prefix(8).map { words(in: $0, depth: depth - 1) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// A page of a browser, whose tab may no longer be the one shown.
+final class PagePaper: WindowPaper {
+    private let page: AXUIElement, address: String
+    private var tab: AXUIElement?      // its own, when its window has tabs
+    private var theirs: AXUIElement?   // the one they had, while its own is shown
+    private var shown = false
+
+    /// `page`: as it was read when they spoke. Nil when it is protected, could not be read, or is not the one shown.
+    init?(app: NSRunningApplication, window: AXUIElement, page: Veil.Page) {
+        let there = Self.shown(in: window)
+        guard !Veil.protects(app), !page.late, let address = page.address, Veil.reason(title: "", browser: true, page: page) == nil,
+              let node = there.pages.first(where: { Self.text($0, kAXURLAttribute) == address }) else { return nil }
+        (self.page, self.address) = (node, address)
+        tab = there.tabs.first { $0.on }?.node
+        let host = URL(string: address)?.host ?? ""
+        super.init(app, window, site: host.isEmpty ? app.localizedName ?? "" : host, name: page.name)
+    }
+
+    /// The pages a window shows, and its tabs: what is around the pages, never what is in them.
+    private static func shown(in window: AXUIElement) -> (pages: [AXUIElement], tabs: [(node: AXUIElement, on: Bool)]) {
+        var pages: [AXUIElement] = [], tabs: [(node: AXUIElement, on: Bool)] = [], level = [window]
+        let limit = Date().addingTimeInterval(0.5)
+        for _ in 0..<18 {
+            var next: [AXUIElement] = []
+            for node in level where Date() < limit {
+                let (role, children) = look(node)
+                if role == "AXWebArea" { pages.append(node); continue }
+                if role == "AXRadioButton" || text(node, kAXSubroleAttribute) == "AXTabButton" { tabs.append((node, on(node))); continue }
+                next += children
+            }
+            level = next
+        }
+        return (pages, tabs)
+    }
+
+    private static func on(_ tab: AXUIElement) -> Bool {
+        ask(tab, kAXSelectedAttribute).value as? Bool == true || (ask(tab, kAXValueAttribute).value as? NSNumber)?.intValue == 1
+    }
+
+    private var isShown: Bool { Self.shown(in: window).pages.contains { CFEqual($0, page) } }
+
+    fileprivate override var looked: Bool { front && isShown }
+
+    override func stop() -> Hand.Why? {
+        if let why = still() { return why }
+        return shown && !isShown ? .away : nil   // they chose another tab meanwhile
+    }
+
+    fileprivate override func same() -> Hand.Why? {
+        let now = Self.ask(page, kAXURLAttribute)
+        if now.error == .cannotComplete { return .away }
+        guard (now.value as? URL)?.absoluteString ?? now.value as? String == address else { return .gone }
+        return Veil.reason(title: "", browser: true, page: Veil.Page(address: address, name: Self.text(page, kAXTitleAttribute) ?? "")) == nil ? nil : .protected
+    }
+
+    override func show() -> Hand.Why? {
+        let there = Self.shown(in: window)
+        if there.pages.contains(where: { CFEqual($0, page) }) { shown = true; return nil }
+        let seen = there.pages.map { Veil.Page(address: Self.text($0, kAXURLAttribute), name: Self.text($0, kAXTitleAttribute) ?? "") }
+        if seen.contains(where: { Veil.reason(title: "", browser: true, page: $0) != nil }) { return .protected }
+        // No way back, no trip.
+        guard let tab, there.tabs.contains(where: { CFEqual($0.node, tab) }), let now = there.tabs.first(where: { $0.on })?.node else { return .away }
+        theirs = now
+        Self.press(tab)
+        let limit = Date().addingTimeInterval(1.5)
+        while Date() < limit {
+            if isShown { shown = true; return nil }
+            usleep(20_000)
+        }
+        return .away
+    }
+
+    override func giveBack() {
+        defer { (theirs, shown) = (nil, false) }
+        guard let theirs, let tab else { return }
+        // Late to come, it is still to be sent back; but not when they went to a third one.
+        let now = Self.shown(in: window).tabs.first { $0.on }?.node
+        if let now, !CFEqual(now, tab), !CFEqual(now, theirs) { return }
+        Self.press(theirs)
+    }
+
+    fileprivate override func controls(after box: AXUIElement? = nil, boxes: Bool = false) -> (list: [Control], whole: Bool) {
+        let found = Self.search(page, for: boxes ? [Self.keys[0]] : Self.keys, after: box, most: box == nil ? 500 : 12)
+        // A frame may be another site's: nothing is done in it, but a text it holds counts.
+        var frames: [AXUIElement: Bool] = [:]
+        let nodes = boxes ? found.nodes : found.nodes.filter { !framed($0, &frames) }
+        return (nodes.compactMap(Self.control), found.whole)
+    }
+
+    private func framed(_ node: AXUIElement, _ known: inout [AXUIElement: Bool]) -> Bool {
+        var climbed: [AXUIElement] = [], node = node, framed = true
+        for _ in 0..<80 {
+            if let answer = known[node] { framed = answer; break }
+            if CFEqual(node, page) { framed = false; break }
+            climbed.append(node)
+            guard Self.text(node, kAXRoleAttribute) != "AXWebArea", let up = Self.ask(node, kAXParentAttribute).value,
+                  CFGetTypeID(up) == AXUIElementGetTypeID() else { break }
+            node = unsafeBitCast(up, to: AXUIElement.self)
+        }
+        climbed.forEach { known[$0] = framed }
+        return framed
+    }
+}

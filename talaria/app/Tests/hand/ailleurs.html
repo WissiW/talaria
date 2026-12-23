@@ -1,0 +1,19 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><title>Ailleurs</title>
+<!-- What the person has in front meanwhile, in the same browser (HandTest.swift): what they write, and how long it was away. -->
+<style>body{font:15px sans-serif;max-width:640px;margin:16px auto}textarea{width:95%;height:120px}#journal{font:11px monospace;color:#666}</style>
+<label>Ton texte <textarea id="mine"></textarea></label>
+<p id="journal"></p>
+<script>
+const diary = { text: "", stray: [], away: [], caret: false };
+let left = 0;
+function tell() { diary.text = mine.value; diary.caret = document.activeElement === mine; journal.textContent = JSON.stringify(diary); }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) left = performance.now(); else if (left) { diary.away.push(Math.round(performance.now() - left)); left = 0; }
+  tell();
+});
+document.addEventListener("input", tell);
+document.addEventListener("focusin", tell);
+document.addEventListener("focusout", () => setTimeout(tell));
+document.addEventListener("keydown", e => { if (e.target !== mine) { diary.stray.push(e.key); tell(); } });
+tell();
+</script>

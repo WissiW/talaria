@@ -36,7 +36,7 @@ def test_iban():
     assert contains_payment_secret("GB82 WEST 1234 5698 7654 32") == "iban"
 
 
-@pytest.mark.parametrize("text", ["", "06 12 34 56 78", "4111 1111 1111 1112", "commande 2026-12-19", "12 × 8 = 96"])
+@pytest.mark.parametrize("text", ["", "06 39 98 56 78", "4111 1111 1111 1112", "commande 2026-12-19", "12 × 8 = 96"])
 def test_ordinary_numbers_can_be_typed(text):
     assert contains_payment_secret(text) is None
 

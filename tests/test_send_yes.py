@@ -441,7 +441,7 @@ def test_a_link_opened_to_everyone_is_asked_by_its_own_name(label):
 
 def test_a_form_said_to_be_a_send_does_not_show_a_phone_number_as_a_message():
     desk = chat([(1, "Edit", "Nom", BOX), (2, "Button", "Enregistrer", BUTTON), (3, "Edit", "Téléphone", (300, 440, 300, 30))], app="chrome.exe", title="Profil - Google Chrome")
-    desk.run(typed("Dupont"), ("type_text", {"element": 3, "text": "0102030405"}), click(2, "Enregistrer", intent="send"))
+    desk.run(typed("Dupont"), ("type_text", {"element": 3, "text": "0199000405"}), click(2, "Enregistrer", intent="send"))
     assert [q["text"] for q in desk.questions] == ["Je clique sur « Enregistrer » ?"]
 
 

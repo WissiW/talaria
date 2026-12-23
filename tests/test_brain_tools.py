@@ -900,6 +900,6 @@ def test_a_text_that_holds_a_number_says_beside_it_what_a_voice_may_read():
     assert aloud({"type": "announce", "text": f"Trouvé : {CARD}"})["reads"] == "Trouvé : [masqué]"
     several = aloud({"type": "done", "text": "Laquelle ?", "choices": [{"title": f"Carte {CARD}", "detail": "bleue"}, {"title": "Aucune"}]})
     assert several["choices"] == [{"title": f"Carte {CARD}", "detail": "bleue", "reads": "Carte [masqué] — bleue"}, {"title": "Aucune"}] and "reads" not in several
-    for text in ("Le SIRET de l'atelier est 552 100 554 00013.", "Ton colis LA123456789FR arrive demain."):
+    for text in ("Le SIRET de l'atelier est 732 829 320 00074.", "Ton colis LA123456789FR arrive demain."):
         assert aloud({"type": "done", "text": text}) == {"type": "done", "text": text}
     assert "reads" not in aloud({"type": "countdown", "text": f"Je clique sur {CARD}"}), "a question has its own"

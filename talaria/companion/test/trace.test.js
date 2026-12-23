@@ -60,7 +60,7 @@ test('no card, IBAN, key or password in the trace: the rule is blunter than the 
     assert.doesNotMatch(left, /4242|3000|7890|0044|Exemple|Invente|ExempleInvente/, name)
   }
   for (const line of ['JOURNAL 1766500000000 {"ok":true,"written":1}', 'MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)', 'DÉLÉGATION dlg_01J8ZK3V5T9Q2W', 'CERVEAU t1 : click element=12 x=512 y=300',
-    'DÉMARRAGE Talaria Live 0.17.1 (win32, Electron 39.2.0), raccourci Control+Space', 'DEMANDE écrite : « appelle le 06 12 34 56 78 avant 14:35 le 22/12/2026 »', 'JOURNAL talaria_1766500000000',
+    'DÉMARRAGE Talaria Live 0.17.1 (win32, Electron 39.2.0), raccourci Control+Space', 'DEMANDE écrite : « appelle le 06 39 98 56 78 avant 14:35 le 22/12/2026 »', 'JOURNAL talaria_1766500000000',
     'Mot de passe : obligatoire', 'CERVEAU t1 : click label=Basic Authentication', 'Ton rendez-vous est le 22 décembre à 14 h 30, au 12 rue de l’Exemple, 75000 Paris.']) assert.equal(covered(line), line)
 })
 

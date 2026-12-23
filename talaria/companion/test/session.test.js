@@ -2647,7 +2647,7 @@ test('a voice is given what the brain covered: an answer, the choices, what the 
 
 test('and says the rest as it is: a SIRET, a parcel, two phones, times', () => {
   const ordinary = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', '..', 'tests', 'secrets.json'), 'utf8')).leave.map(([, text]) => [].concat(text).join(''))
-  for (const text of [...ordinary, 'Le SIRET de l’atelier est 732 829 320 00074.', 'Ton colis LA123456789FR arrive demain.', 'Les deux numéros : 06 12 34 56 78 - 07 98 76 54 32', 'Il reste 10.30 - 11.15 - 14.00 - 15.45 comme créneaux'].filter(Boolean)) {
+  for (const text of [...ordinary, 'Le SIRET de l’atelier est 732 829 320 00074.', 'Ton colis LA123456789FR arrive demain.', 'Les deux numéros : 06 39 98 56 78 - 06 39 98 54 32', 'Il reste 10.30 - 11.15 - 14.00 - 15.45 comme créneaux'].filter(Boolean)) {
     const r = rig()
     live(r)
     r.session.active = 'task-1'

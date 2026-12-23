@@ -1846,8 +1846,8 @@
      {"kind": "champ", "id": "1", "name": "Message", "value": "Bonjour, voici le devis pour la salle : le total est de 1\u202f200,50\u202f€ TTC, à régler avant le 15 janvier."}]},
     "1300": {"app": "Mail", "window": "Devis", "controls": [
      {"kind": "champ", "id": "1", "name": "Message", "value": "Bonjour, voici le devis pour la salle : le total est de 1\u202f300,50\u202f€ TTC, à régler avant le 15 janvier."}]},
-    "56": {"app": "Mail", "window": "Rappel", "controls": [{"kind": "champ", "id": "2", "name": "Message", "value": "Pour toute question, appelez-moi au bureau au 06 12 34 56 78, le matin de préférence, merci."}]},
-    "99": {"app": "Mail", "window": "Rappel", "controls": [{"kind": "champ", "id": "2", "name": "Message", "value": "Pour toute question, appelez-moi au bureau au 06 12 34 99 78, le matin de préférence, merci."}]}
+    "56": {"app": "Mail", "window": "Rappel", "controls": [{"kind": "champ", "id": "2", "name": "Message", "value": "Pour toute question, appelez-moi au bureau au 06 39 98 56 78, le matin de préférence, merci."}]},
+    "99": {"app": "Mail", "window": "Rappel", "controls": [{"kind": "champ", "id": "2", "name": "Message", "value": "Pour toute question, appelez-moi au bureau au 06 39 98 99 78, le matin de préférence, merci."}]}
    },
    "steps": [
     {"at": "10:42", "before": "1200", "gesture": {"do": "type_text", "on": 0, "text": "1300,50"}, "after": "1300"},
@@ -1856,13 +1856,13 @@
    "asked": {"at": "10:45", "seen": ["99", "1300"]},
    "says": {
     "fr": {"text": "J'ai changé 2 choses. Tout est écrit là, depuis 10 h 42.",
-     "lines": [["Changé", "« Message » : « 1 200,50 € » → « 1 300,50 € » · Mail, Devis", "« Message » : « 06 12 34 56 78, » → « 06 12 34 99 78, » · Mail, Rappel"]]},
+     "lines": [["Changé", "« Message » : « 1 200,50 € » → « 1 300,50 € » · Mail, Devis", "« Message » : « 06 39 98 56 78, » → « 06 39 98 99 78, » · Mail, Rappel"]]},
     "en": {"text": "I changed 2 things. It's all written here, since 10:42.",
-     "lines": [["Changed", "“Message”: “1 200,50 €” → “1 300,50 €” · Mail, Devis", "“Message”: “06 12 34 56 78,” → “06 12 34 99 78,” · Mail, Rappel"]]},
+     "lines": [["Changed", "“Message”: “1 200,50 €” → “1 300,50 €” · Mail, Devis", "“Message”: “06 39 98 56 78,” → “06 39 98 99 78,” · Mail, Rappel"]]},
     "es": {"text": "He cambiado 2 cosas. Está todo escrito aquí, desde las 10:42.",
-     "lines": [["Cambiado", "«Message»: «1 200,50 €» → «1 300,50 €» · Mail, Devis", "«Message»: «06 12 34 56 78,» → «06 12 34 99 78,» · Mail, Rappel"]]},
+     "lines": [["Cambiado", "«Message»: «1 200,50 €» → «1 300,50 €» · Mail, Devis", "«Message»: «06 39 98 56 78,» → «06 39 98 99 78,» · Mail, Rappel"]]},
     "de": {"text": "Ich habe 2 Sachen geändert. Hier steht alles, seit 10:42.",
-     "lines": [["Geändert", "„Message“: „1 200,50 €“ → „1 300,50 €“ · Mail, Devis", "„Message“: „06 12 34 56 78,“ → „06 12 34 99 78,“ · Mail, Rappel"]]}
+     "lines": [["Geändert", "„Message“: „1 200,50 €“ → „1 300,50 €“ · Mail, Devis", "„Message“: „06 39 98 56 78,“ → „06 39 98 99 78,“ · Mail, Rappel"]]}
    }
   },
   {

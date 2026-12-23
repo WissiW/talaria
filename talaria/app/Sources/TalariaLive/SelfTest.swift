@@ -4530,7 +4530,7 @@ enum SelfTest {
         // The trace.
         var lines: [String] = []
         Trace.testSink = { lines.append($0) }
-        let still = ["JOURNAL 1766500000000 : pas de réponse", "MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)", "DÉLÉGATION dlg_01J8ZK3V5T9Q2W", "CERVEAU t1 : click element=12 x=512 y=300", "DEMANDE t1 : « appelle le 06 12 34 56 78 avant 14:35 le 22/12/2026 » (12 contrôles, Notes)"]
+        let still = ["JOURNAL 1766500000000 : pas de réponse", "MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)", "DÉLÉGATION dlg_01J8ZK3V5T9Q2W", "CERVEAU t1 : click element=12 x=512 y=300", "DEMANDE t1 : « appelle le 06 39 98 56 78 avant 14:35 le 22/12/2026 » (12 contrôles, Notes)"]
         for text in cover.map({ whole($0[1]) }) + still { Trace.log(text) }
         Trace.testSink = nil
         all("La trace n'en garde rien", zip(cover, lines).filter { !$1.contains("[masqué]") || ["4242", "3000", "7890", "Exemple2026", "ExempleInvente"].contains(where: $1.contains) }.map { "\($0[0]) : \($1)" })
@@ -4647,7 +4647,7 @@ enum SelfTest {
         let key = "sk-" + "proj-Zz9ExempleInventeQ7wT3pLk8Vb2NmR5", hub = "ghp_" + "ExempleInvente0123456789abcdefABCD12", cloud = "AKIA" + "EXEMPLEINVENTE77"
         let token = "eyJ" + "hbGciOiJFeGVtcGxlIn0.eyJzdWIiOiJJbnZlbnRlIn0.RXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlz"
         let pem = ["-----BEGIN " + "OPENSSH PRIVATE KEY-----", "RXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlzRXhlbXBsZUludmVudGVQb3Vy", "TGVzRXNzYWlzRXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlzRXhlbXBsZUlu", "-----END " + "OPENSSH PRIVATE KEY-----"]
-        let ordinary = ["06 12 34 56 78", "+33 6 12 34 56 78", "407-1234567-1234567", "22/12/2026 14:35", "1 249,90 €", "732 829 320 00074", "73282932000074", "6A12345678901", "1Z999AA10123456784",
+        let ordinary = ["06 39 98 56 78", "+33 6 39 98 56 78", "407-1234567-1234567", "22/12/2026 14:35", "1 249,90 €", "732 829 320 00074", "73282932000074", "6A12345678901", "1Z999AA10123456784",
                         "9400 1000 0000 0000 0000 00", "2026-12-0004182", "192.168.100.254", "4 000 000,00 €", "978-2-07-036822-8"]
         let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), small = NSFont.systemFont(ofSize: 11)
         func menlo(_ size: CGFloat) -> NSFont { NSFont(name: "Menlo", size: size) ?? mono }
@@ -4678,8 +4678,8 @@ enum SelfTest {
                 NSColor(white: 0.8, alpha: 1).setFill(); NSRect(origin: .zero, size: size).fill()
                 let k = size.height / 842, left = (size.width - 595 * k) / 2, serif = NSFont(name: "Times New Roman", size: 12 * k) ?? .systemFont(ofSize: 12 * k)
                 NSColor.white.setFill(); NSRect(x: left, y: 0, width: 595 * k, height: size.height).fill()
-                for (i, text) in ["RELEVÉ D'IDENTITÉ BANCAIRE", "Titulaire : Atelier Exemple", "IBAN : \(iban)", "Payé par carte \(card)", "SIRET 732 829 320 00074 — Tél. 01 23 45 67 89"].enumerated() { d.text(text, left + 60 * k, (90 + CGFloat(i) * 26) * k, serif) }
-            }, [iban, card], ["732 829 320 00074", "01 23 45 67 89"]),
+                for (i, text) in ["RELEVÉ D'IDENTITÉ BANCAIRE", "Titulaire : Atelier Exemple", "IBAN : \(iban)", "Payé par carte \(card)", "SIRET 732 829 320 00074 — Tél. 01 99 00 67 89"].enumerated() { d.text(text, left + 60 * k, (90 + CGFloat(i) * 26) * k, serif) }
+            }, [iban, card], ["732 829 320 00074", "01 99 00 67 89"]),
             ("la photo d'une carte", Drawn(size, scale) { d in
                 let page = NSGraphicsContext.current!.cgContext
                 page.saveGState(); page.translateBy(x: 300, y: 260); page.rotate(by: 0.09)
@@ -6590,9 +6590,9 @@ enum SelfTest {
               "\(addressed)")
         func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) }
         let alone = [mail("À : Paul Martin", "Cc : "), mail("À : Paul Martin <paul@exemple.fr>"), mail("À : Paul Martin", "Cc : Paul Martin")]
-        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : "), mail("À : +33 6 00 00 00 00"), mail("À : Paul Martin", "Cc : Marie Durand, Direction, Toute la société")]
+        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : "), mail("À : +33 6 39 98 00 00"), mail("À : Paul Martin", "Cc : Marie Durand, Direction, Toute la société")]
         check("Un mail à plusieurs ne dit pas qu'il part à une seule personne", alone.allSatisfy { $0.hasPrefix("J'envoie à Paul Martin : ") }
-                  && several == ["J'envoie à Paul Martin, direction@exemple.fr :", "J'envoie à Paul Martin, Toute la société :", "J'envoie à Marie Durand, Paul Martin :", "Je ne vois pas à qui : j'envoie", "J'envoie à +33 6 00 00 00 00 :", "J'envoie à Paul Martin, Marie Durand, Direction,… :"].map { "\($0) « ok pour demain » ?" }, (alone + several).joined(separator: " / "))
+                  && several == ["J'envoie à Paul Martin, direction@exemple.fr :", "J'envoie à Paul Martin, Toute la société :", "J'envoie à Marie Durand, Paul Martin :", "Je ne vois pas à qui : j'envoie", "J'envoie à +33 6 39 98 00 00 :", "J'envoie à Paul Martin, Marie Durand, Direction,… :"].map { "\($0) « ok pour demain » ?" }, (alone + several).joined(separator: " / "))
         let copies = ElementMap.addressed([("À :", paul), ("Cc :", "Toute la société"), ("Objet :", "Billet")].map { ScreenControl(id: 1, role: "AXTextField", label: $0.0, frame: .zero, value: $0.1) })
         check("Les copies d'un mail sont lues aussi", copies == ["À : Paul Martin", "Cc : Toute la société"], "\(copies)")
         let guardian = SafetyGuard()

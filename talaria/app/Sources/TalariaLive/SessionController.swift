@@ -53,7 +53,7 @@ final class SessionController {
     private var endpointTicket = 0
     private var localCount = 0
     private var takeoverAt = Date.distantPast          // the user last took the mouse or keyboard mid-request
-    private var lastOutcome = (text: "", at: Date.distantPast)
+    private var lastOutcome: (text: String, kept: String?, at: Date) = ("", nil, .distantPast)
     private var specWords: [String: String] = [:]      // what a request started on the words was started with
     private var acknowledgedAt = Date.distantPast      // the user last just said "ok", "ouais"…
     private var latestFrame: Data?
@@ -1271,7 +1271,7 @@ final class SessionController {
             }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
-                self.finish(id, text: recent ? outcome.text : Self.unheard)
+                self.finish(id, text: recent ? outcome.text : Self.unheard, kept: recent ? outcome.kept : nil)
                 return
             }
             if FastPath.stopsAgent(words), self.agentWorks || FastPath.parse(words) == .stop {
@@ -1611,10 +1611,11 @@ final class SessionController {
         return id  // started by the delegation itself
     }
 
-    /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
-    private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
-        Trace.log("FIN \(id) : « \(text) »")
-        Activity.main { $0.worked(id); $0.finishPlan(id) }
+    /// A request ended: the voice says the result, or keeps it until the voice delegates that request. `kept`: what is written
+    /// in its place, when it holds titles of the user's calendar.
+    private func finish(_ id: String, text: String, kept: String? = nil, choices raw: [[String: Any]] = []) {
+        Trace.log("FIN \(id) : « \(kept ?? text) »")
+        Activity.main { if let kept { $0.dated(id, kept) }; $0.worked(id); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
@@ -1629,7 +1630,7 @@ final class SessionController {
         if errand { closeQuietSoon() }
         talk.lock()
         if activeTask == id { activeTask = nil }
-        lastOutcome = (text, Date())
+        lastOutcome = (text, kept, Date())
         let waitsForVoice = claims.contains(id) && voiceFor[id] == nil
         if waitsForVoice { heldResult[id] = text } else { gates[id] = nil }  // still unconfirmed: small talk, maybe
         talk.unlock()
@@ -1980,7 +1981,7 @@ final class SessionController {
         brain.send(["type": "cancel", "id": current])
         if let say {
             if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
-            talk.lock(); lastOutcome = (L("D'accord."), Date()); talk.unlock()  // a later bare delegation of the stop
+            talk.lock(); lastOutcome = (L("D'accord."), nil, Date()); talk.unlock()  // a later bare delegation of the stop
         }
         talk.lock(); claims.removeAll { $0 == current }; let gate = gates.removeValue(forKey: current); talk.unlock()
         gate?.close()
@@ -2074,7 +2075,7 @@ final class SessionController {
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
             if message["ended"] as? Bool == true { talk.lock(); errands[id]?.ended = true; talk.unlock() }
-            finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
+            finish(id, text: text, kept: message["kept"] as? String, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:
             break
         }

@@ -140,7 +140,7 @@ final class Activity: ObservableObject {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
         countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
-        items = []
+        items = []; dates = [:]
         plan = Plan()
         dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0; agent = false
@@ -160,10 +160,28 @@ final class Activity: ObservableObject {
         startedAt = nil
     }
 
+    /// What is kept of the conversation, on this Mac and in Hermes: in the place of an answer that holds titles of the user's
+    /// calendar, what the brain gave for it. The voice says that answer with its own words: all it says in that turn goes.
+    var record: [[String: Any]] {
+        var told = Set<Int>()
+        return items.compactMap { item in
+            guard item.kind == "talaria", let kept = dates[item.turn] else { return Self.plain(item) }
+            return told.insert(item.turn).inserted ? Self.plain(item).merging(["text": kept]) { $1 } : nil
+        }
+    }
+    private var dates: [Int: String] = [:]   // by turn
+
+    /// The answer about to be said to this request holds such titles.
+    func dated(_ id: String, _ kept: String) {
+        let turn = id == workID && workTurn != 0 ? workTurn : currentTurn
+        dates[turn] = kept
+        (answerTurn, answerUntil) = (turn, Date().addingTimeInterval(8))
+    }
+
     private func keep() {
         guard startedAt != nil else { return }
         let brainName = (brain["engine"] as? String) == "gemini" ? "" : brain["model"] as? String ?? ""
-        History.save(id: sessionID, ended: Date(), voice: model, brain: brainName, items: items.map(Self.plain))
+        History.save(id: sessionID, ended: Date(), voice: model, brain: brainName, items: record)
     }
 
     private static func plain(_ item: Item) -> [String: Any] {

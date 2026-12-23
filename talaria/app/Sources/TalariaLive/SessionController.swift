@@ -2038,7 +2038,7 @@ final class SessionController {
             if message["name"] as? String == "ask_agent" { agent(true) }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "agenda":  // what is in the user's calendar between two times
-            agenda.answer(message, wanted: { self.isActive(id) }) { self.brain.send($0) }
+            agenda.answer(message, wanted: { self.isActive(id) }) { found in Activity.main { $0.read(found) }; self.brain.send(found) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true

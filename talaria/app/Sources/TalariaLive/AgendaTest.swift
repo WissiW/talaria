@@ -127,14 +127,15 @@ extension SelfTest {
         diary.click(true)
         let tomorrow = ask("J'ai quoi demain ?")
         check("« J'ai quoi demain ? » : la capsule montre les rendez-vous", shows(tomorrow) && tomorrow.hasPrefix("Demain") && diary.asked == 1, "« \(tomorrow) », \(diary.asked) fois")
-        let model = ask("Je suis libre demain ?")
+        let model = ask("Je suis libre demain ?"), sentence = kept().last ?? ""
         check("Une question moins simple passe par le modèle, qui ne voit pas les titres", shows(model) && model.hasPrefix("Voilà : "), "« \(model) »")
+        check("Sa phrase est gardée, sans les titres", sentence == "talaria : Voilà : \(hidden).", "« \(sentence) »")
         let after = ask("Tu sais quoi de moi ?")
         check("Ni ensuite", after == "Titres vus : 0.", "« \(after) »")
 
         // Spoken: the voice hands over before the answer is there, then after, then once more for the same words.
-        func hear(_ words: String, _ to: String, after wait: Double) -> String {
-            main { Activity.shared.begin() }
+        func hear(_ words: String, _ to: String, after wait: Double, fresh: Bool = true) -> String {
+            if fresh { main { Activity.shared.begin() } }
             session.testPicture(0)
             session.testHear(words)
             usleep(useconds_t(wait * 1_000_000))
@@ -153,6 +154,34 @@ extension SelfTest {
         check("À voix haute aussi, que la voix passe la main avant ou après la réponse", shows(early) && shows(held) && shows(repeated), "« \(early) » / « \(held) » / « \(repeated) »")
         check("Ce que la voix en dit n'est pas écrit dans la conversation", [heardEarly, heardLate, heardAgain].allSatisfy { $0 == ["you : J'ai quoi demain ?", "talaria : " + hidden] },
               "\(heardEarly) / \(heardLate) / \(heardAgain)")
+
+        // The user says a word meanwhile, and the voice goes on; it comes back to it by itself; it is still at it when another answer is ready.
+        _ = hear("J'ai quoi demain ?", "b1", after: 0.75)
+        _ = voice("Demain, tu as Dentiste à 14 heures,")
+        usleep(2_000_000)
+        session.testHear("Ah oui")
+        usleep(1_000_000)
+        let resumed = voice("et Appel avec Léa à 16 heures.")
+        usleep(2_500_000)
+        session.testHear("Et après ?")
+        usleep(1_000_000)
+        let alone = voice("Après, Appel avec Léa à 16 heures.")
+        let asked = ["you : J'ai quoi demain ?", "talaria : " + hidden, "you : Ah oui", "talaria : " + hidden]
+        check("Un mot dit pendant la réponse, puis « Et après ? » : aucun titre n'est écrit", resumed == asked && alone == asked + ["you : Et après ?", "talaria : " + hidden], "\(resumed) / \(alone)")
+        _ = hear("J'ai quoi demain ?", "b2", after: 0.75)
+        usleep(1_200_000)
+        _ = voice("Demain, tu as Dentiste à 14 heures,")
+        _ = hear("Combien font un et un ?", "b3", after: 0.75, fresh: false)
+        let across = voice(" et un coup de fil à Léa à 16 heures.")
+        usleep(2_500_000)
+        _ = hear("Combien font deux et deux ?", "b4", after: 0.75, fresh: false)
+        let added = voice("Quatre. Et n'oublie pas ton appel avec Léa.")
+        usleep(2_500_000)
+        _ = hear("Combien font trois et trois ?", "b5", after: 0.75, fresh: false)
+        let six = voice("Six.")
+        check("Ni quand la voix en parle encore à la réponse d'après", across.last == "talaria : " + hidden && across.contains("you : Combien font un et un ?")
+                && added.last == "talaria : " + hidden && added.contains("you : Combien font deux et deux ?"), "\(across) / \(added)")
+        check("Une réponse sur autre chose reste écrite", six.last == "talaria : Six.", "\(six)")
 
         // What stays: the trace, and the conversation that is kept and copied into Hermes.
         main { Activity.shared.begin() }

@@ -16,6 +16,7 @@ final class Activity: ObservableObject {
         let at = Date()
         var open = true       // words still being added to it
         var turn = 0          // the request it belongs to
+        var hidden = false    // words that may hold titles of the user's calendar: shown, not kept (`record`)
     }
 
     @Published var phase = SessionController.Phase.idle
@@ -140,7 +141,7 @@ final class Activity: ObservableObject {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
         countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
-        items = []; dates = [:]
+        items = []; dates = [:]; titles = []; datedAt = .distantFuture; hush = false
         plan = Plan()
         dropChoices()
         workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0; agent = false
@@ -161,21 +162,35 @@ final class Activity: ObservableObject {
     }
 
     /// What is kept of the conversation, on this Mac and in Hermes: in the place of an answer that holds titles of the user's
-    /// calendar, what the brain gave for it. The voice says that answer with its own words: all it says in that turn goes.
+    /// calendar, what the brain gave for it. The voice says that answer with its own words, and knows it until the session ends:
+    /// from then on, only its answers to other requests are kept (`hush`), and none of them with such a title in it.
     var record: [[String: Any]] {
-        var told = Set<Int>()
+        func secret(_ item: Item) -> Bool {
+            item.hidden || dates[item.turn] != nil || item.at > datedAt && titles.contains { item.text.localizedStandardContains($0) }
+        }
+        let said = items.filter { $0.kind == "talaria" }
+        var told = Set(said.filter { !secret($0) }.map(\.turn))   // a turn with an answer to keep needs nothing in the place of the rest
         return items.compactMap { item in
-            guard item.kind == "talaria", let kept = dates[item.turn] else { return Self.plain(item) }
-            return told.insert(item.turn).inserted ? Self.plain(item).merging(["text": kept]) { $1 } : nil
+            guard item.kind == "talaria", secret(item) else { return Self.plain(item) }
+            return told.insert(item.turn).inserted ? Self.plain(item).merging(["text": dates[item.turn] ?? L("(réponse sur l'agenda)")]) { $1 } : nil
         }
     }
     private var dates: [Int: String] = [:]   // by turn
+    private var titles = Set<String>()       // those the brain was given
+    private var datedAt = Date.distantFuture // the first such answer of the session
+    private var hush = false                 // the voice may be speaking of the calendar
 
     /// The answer about to be said to this request holds such titles.
     func dated(_ id: String, _ kept: String) {
         let turn = id == workID && workTurn != 0 ? workTurn : currentTurn
         dates[turn] = kept
+        datedAt = min(datedAt, Date())
         (answerTurn, answerUntil) = (turn, Date().addingTimeInterval(8))
+    }
+
+    /// What the brain is told of the calendar.
+    func read(_ answer: [String: Any]) {
+        titles.formUnion((answer["events"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }.filter { $0.count > 2 })
     }
 
     private func keep() {
@@ -333,9 +348,12 @@ final class Activity: ObservableObject {
         // Two answers (before and after the action, or after a silence) are two paragraphs, not one run-on line.
         let due = answerUntil > now
         if due || sayingTurn == 0 || now.timeIntervalSince(lastSaid) > 2.5 || items.last?.kind == "action" {
+            let before = items.last { $0.kind == "talaria" }?.text.trimmingCharacters(in: .whitespacesAndNewlines).last ?? "."
+            let goesOn = hush && now.timeIntervalSince(lastSaid) < 2.5 && !".!?…".contains(before)   // the same sentence, another answer ready meanwhile
             for index in items.indices where items[index].kind == "talaria" { items[index].open = false }
             said = ""
             sayingTurn = due ? answerTurn : currentTurn
+            hush = !dates.isEmpty && (!due || dates[sayingTurn] != nil || goesOn)
             answerUntil = .distantPast
         }
         lastSaid = now
@@ -458,6 +476,7 @@ final class Activity: ObservableObject {
             counter += 1
             var item = Item(id: counter, kind: kind, text: text)
             item.turn = turn
+            item.hidden = kind == "talaria" && hush
             items.append(item)
             trim()
         }

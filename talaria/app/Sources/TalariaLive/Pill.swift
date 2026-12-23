@@ -39,7 +39,7 @@ final class Pill: NSObject, NSWindowDelegate {
                             stop: { [weak self] in self?.onStop?() },
                             toggleMic: { [weak self] in self?.onToggleMic?() },
                             cancel: { [weak self] in self?.onCancel?() },
-                            yes: { [weak self] number in self?.onYes?(number) },
+                            yes: { [weak self] number in if self?.meantForBefore() == false { self?.onYes?(number) } },
                             choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() },
                             dismiss: { [weak self] in self?.hide() })
@@ -140,6 +140,7 @@ final class Pill: NSObject, NSWindowDelegate {
     private var held: (mouse: NSPoint, origin: NSPoint)?
     private func dragging(_ event: NSEvent, _ panel: KeyablePanel) -> Bool {
         let at = event.locationInWindow
+        if event.type == .leftMouseUp { clicked = Date() }
         switch event.type {
         case .leftMouseDown:
             // Not from the text field at the bottom, where a drag selects words.
@@ -170,6 +171,20 @@ final class Pill: NSObject, NSWindowDelegate {
         default: break
         }
         return false
+    }
+
+    private var clicked = Date.distantPast
+    private var rest: NSPoint?             // where the mouse was when what asks for a yes came up
+    private var passed = Date.distantPast  // the click that was let go by
+    /// « Oui » came up just under the mouse, which has not moved since: that click was for what was there, a stop maybe. The
+    /// next one counts, not the second half of a double click. VoiceOver presses without a click.
+    private func meantForBefore() -> Bool {
+        guard Date().timeIntervalSince(clicked) < 0.3 else { return false }
+        if Date().timeIntervalSince(passed) < 0.5 { return true }
+        guard let from = rest, hypot(mouse().x - from.x, mouse().y - from.y) < 4 else { return false }
+        rest = nil
+        passed = Date()
+        return true
     }
 
     /// A click on the capsule opens it at once; on a card above it, no.
@@ -214,6 +229,10 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
     func testLayout() -> PillLayout { layout }
+    func testPanel() -> NSPanel? { panel }
+    func testAt(_ start: CGFloat, up: CGFloat? = nil) -> NSPoint {
+        NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - (up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
+    }
     func testSubmit(_ text: String, asked: Int = 0) { submitted(text, asked) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
     /// The mouse pressed on the sphere, moved, released: through the panel, as the real one. `up`: from the bottom of
@@ -221,7 +240,7 @@ final class Pill: NSObject, NSWindowDelegate {
     func testDrag(from start: CGFloat, up: CGFloat? = nil, by move: NSSize) -> NSSize {
         guard let panel else { return .zero }
         let origin = panel.frame.origin, before = mouse
-        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - (up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
+        let point = testAt(start, up: up)
         let first = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
         for (type, part) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1)] {
             mouse = { NSPoint(x: first.x + move.width * part, y: first.y + move.height * part) }
@@ -331,7 +350,7 @@ final class Pill: NSObject, NSWindowDelegate {
     func countdown(_ text: String?, left: Int = 0, total: Int = 0, asking: (number: Int, control: String)? = nil, whole: Bool = false) {
         if text != nil { letThrough(false) }
         Activity.main {
-            if let asking, $0.asking?.number != asking.number { $0.asking = asking }
+            if let asking, $0.asking?.number != asking.number { $0.asking = asking; self.rest = self.mouse() }
             if $0.whole != whole { $0.whole = whole }
             $0.countdown = text.map { ($0, left, total) }
         }

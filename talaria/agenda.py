@@ -45,6 +45,10 @@ class NoCalendar(Exception):
     """There is no calendar here."""
 
 
+class Protected(Exception):
+    """The user protected their calendar: no source of it is read."""
+
+
 class Question(NamedTuple):
     when: str   # "today", "tomorrow", either with a part of the day (HOURS), "week", "next week", or "next": the next event
     code: str   # the language it was asked in
@@ -167,7 +171,8 @@ W: dict[str, dict[str, Any]] = {
         more=", et {n} autres", both=" et ", next="Le prochain : {what}, {when}.", no_next=f"Rien de prévu dans les {AHEAD} prochains jours.",
         quotes="« {} »", untitled="sans titre", kept="(réponse sur l'agenda)",
         closed="Je n'ai pas accès à ton agenda. Tu peux l'autoriser dans les réglages du Mac, à « Calendriers ». Je regarde à l'écran ?",
-        missing="Je ne trouve pas d'agenda ici. Je regarde à l'écran ?"),
+        missing="Je ne trouve pas d'agenda ici. Je regarde à l'écran ?",
+        protected="Tu as protégé ton agenda, alors je ne le lis pas."),
     "en": dict(
         when={"today": "today", "today morning": "this morning", "today afternoon": "this afternoon", "today evening": "this evening", "tomorrow": "tomorrow",
               "tomorrow morning": "tomorrow morning", "tomorrow afternoon": "tomorrow afternoon", "tomorrow evening": "tomorrow evening",
@@ -180,7 +185,8 @@ W: dict[str, dict[str, Any]] = {
         more=", and {n} more", both=" and ", next="Next up: {what}, {when}.", no_next=f"Nothing planned in the next {AHEAD} days.",
         quotes="“{}”", untitled="untitled", kept="(an answer about the calendar)",
         closed="I don't have access to your calendar. You can allow it in the Mac's settings, under “Calendars”. Shall I look on the screen?",
-        missing="I can't find a calendar here. Shall I look on the screen?"),
+        missing="I can't find a calendar here. Shall I look on the screen?",
+        protected="You protected your calendar, so I don't read it."),
     "es": dict(
         when={"today": "hoy", "today morning": "esta mañana", "today afternoon": "esta tarde", "today evening": "esta noche", "tomorrow": "mañana",
               "tomorrow morning": "mañana por la mañana", "tomorrow afternoon": "mañana por la tarde", "tomorrow evening": "mañana por la noche",
@@ -193,7 +199,8 @@ W: dict[str, dict[str, Any]] = {
         more=", y {n} más", both=" y ", next="Lo próximo: {what}, {when}.", no_next=f"No tienes nada en los próximos {AHEAD} días.",
         quotes="«{}»", untitled="sin título", kept="(respuesta sobre el calendario)",
         closed="No tengo acceso a tu calendario. Puedes permitirlo en los ajustes del Mac, en «Calendarios». ¿Miro en la pantalla?",
-        missing="No encuentro ningún calendario aquí. ¿Miro en la pantalla?"),
+        missing="No encuentro ningún calendario aquí. ¿Miro en la pantalla?",
+        protected="Has protegido tu calendario, así que no lo leo."),
     "de": dict(
         when={"today": "heute", "today morning": "heute Morgen", "today afternoon": "heute Nachmittag", "today evening": "heute Abend", "tomorrow": "morgen",
               "tomorrow morning": "morgen früh", "tomorrow afternoon": "morgen Nachmittag", "tomorrow evening": "morgen Abend",
@@ -206,7 +213,8 @@ W: dict[str, dict[str, Any]] = {
         more=", und {n} weitere", both=" und ", next="Als Nächstes: {what}, {when}.", no_next=f"In den nächsten {AHEAD} Tagen steht nichts an.",
         quotes="„{}“", untitled="ohne Titel", kept="(eine Antwort zum Kalender)",
         closed="Ich habe keinen Zugriff auf deinen Kalender. Du kannst ihn in den Einstellungen des Mac unter „Kalender“ erlauben. Soll ich auf dem Bildschirm nachsehen?",
-        missing="Ich finde hier keinen Kalender. Soll ich auf dem Bildschirm nachsehen?"),
+        missing="Ich finde hier keinen Kalender. Soll ich auf dem Bildschirm nachsehen?",
+        protected="Du hast deinen Kalender geschützt, deshalb lese ich ihn nicht."),
 }
 _QUOTES = {ord(sign): '"' for sign in "«»“”„‟"}
 
@@ -313,8 +321,8 @@ def fill(said: str, mark: str, reads: list[Read], code: str, at: datetime, sure:
 
 
 def unread(why: Exception, code: str) -> str:
-    """Said once: it cannot be read, and what can be done instead."""
-    return W[code]["closed" if isinstance(why, NoAccess) else "missing"]
+    """Said once: it cannot be read, and what can be done instead. Each time when the user protected it: there is nothing instead."""
+    return W[code]["protected" if isinstance(why, Protected) else "closed" if isinstance(why, NoAccess) else "missing"]
 
 
 # ── The plain questions ──

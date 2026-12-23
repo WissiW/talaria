@@ -763,9 +763,7 @@ final class SafetyGuard {
     /// `glance`: the same, however long ago.
     func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil, target: ScreenControl? = nil,
                to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }, glance: (() -> Front)? = nil) -> Verdict {
-        if let protected = frontIsProtected() {
-            return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
-        }
+        if let reason = refuses(tool, args) { return .block(reason) }
         let intent = Self.intent(args)
         let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
         let own = aimed ?? target.map { ($0.role, $0.label) }
@@ -826,12 +824,6 @@ final class SafetyGuard {
             }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
-            if let secret = SafetyGuard.paymentSecret(in: text) {
-                return .block(L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret))
-            }
-            if let domain = blockedDomain(in: text) {
-                return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
-            }
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
             let under = landed(), submit = (args["submit"] as? Bool) == true
@@ -874,18 +866,24 @@ final class SafetyGuard {
                 let thing = front().taken(from: point).name
                 return .ask(thing.isEmpty ? L("Je supprime ce qui est sélectionné ?") : L("Je supprime « %@ » ?", Consent.short(thing)), control: Consent.short(into), kind: "delete")
             }
-        case "open_url":
-            if let domain = blockedDomain(in: (args["url"] as? String) ?? "") {
-                return .block(L("%@ est un site protégé (banque, paiement ou impôts).", domain))
-            }
-        case "open_app":
-            if protects([(args["name"] as? String) ?? ""]) {
-                return .block(L("« %@ » est protégé : Talaria ne l'ouvre pas.", args["name"] as? String ?? ""))
-            }
         default:
             break
         }
         return .allow
+    }
+
+    /// What no yes allows, as things are now: the user may protect something in the middle of a request.
+    func refuses(_ tool: String, _ args: [String: Any]) -> String? {
+        if let protected = frontIsProtected() { return L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected) }
+        let text = (args["text"] as? String) ?? "", name = (args["name"] as? String) ?? ""
+        switch tool {
+        case "type_text":
+            if let secret = SafetyGuard.paymentSecret(in: text) { return L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret) }
+            return blockedDomain(in: text).map { L("%@ est protégé : Talaria n'y va pas.", $0) }
+        case "open_url": return blockedDomain(in: (args["url"] as? String) ?? "").map { L("%@ est protégé : Talaria n'y va pas.", $0) }
+        case "open_app": return protects([name]) ? L("« %@ » est protégé : Talaria ne l'ouvre pas.", name) : nil
+        default: return nil
+        }
     }
 
     /// A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.

@@ -612,6 +612,33 @@ enum SelfTest {
         DispatchQueue.main.sync { let a = Activity.shared; a.begin(); a.phase = .live }
     }
 
+    /// A question comes up with its « Oui » just where the mouse is about to click something else.
+    private static func yesUnderMouse(_ pill: Pill, up: @escaping () -> CGFloat, _ place: String) {
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+        var yes = 0
+        let real = look { pill.mouse }
+        look { pill.onYes = { _ in yes += 1 } }
+        func click(_ x: CGFloat) -> Int { look { yes = 0; _ = pill.testDrag(from: x, up: up(), by: .zero) }; wait(0.1); return look { yes } }
+        func ask(_ number: Int) { pill.countdown("Je clique sur « Payer 45 € » ?", left: 60, total: 60, asking: (number, "")); wait(0.9) }
+        look { pill.mouse = { .zero } }
+        ask(901)
+        let x = stride(from: CGFloat(-240), to: 250, by: 8).first { click($0) == 1 } ?? 999
+        pill.countdown(nil); wait(0.8)
+        look { let frame = pill.testPanel()?.frame ?? .zero, point = pill.testAt(x, up: up()); pill.mouse = { NSPoint(x: frame.minX + point.x, y: frame.minY + point.y) } }
+        ask(902)
+        let first = click(x), double = click(x)
+        wait(0.7)
+        let again = click(x)
+        pill.countdown(nil); wait(0.8)
+        ask(903)
+        let moved = click(x + 10)
+        check("« Oui » venu sous une souris immobile : le clic qui partait ne le dit pas, le suivant oui (\(place))", x != 999 && [first, double, again, moved] == [0, 0, 1, 1], "\(x) : \(first), \(double), \(again), \(moved)")
+        pill.countdown(nil)
+        look { pill.onYes = nil; pill.mouse = real }
+        wait(0.5)
+    }
+
     /// The mouse rests on the stop button: a click there still stops once the list has opened, moved on or folded,
     /// whichever side the capsule opens to.
     private static func stopTrial(_ pill: Pill, photos: String?) {
@@ -667,6 +694,7 @@ enum SelfTest {
             check("La souris partie, la capsule reprend sa largeur\(side)", DispatchQueue.main.sync { layout.glass.width < 300 }, "\(DispatchQueue.main.sync { layout.glass })")
         }
         DispatchQueue.main.sync { pill.onStop = nil; layout.rest(); layout.opensLeft = false; let a = Activity.shared; a.begin(); a.phase = .live }
+        yesUnderMouse(pill, up: { 29 }, "posée ailleurs")
     }
 
     /// How far above the bottom of the picture the sphere's centre is, in points: the blue of its column. Its light
@@ -2989,6 +3017,7 @@ enum SelfTest {
         var yes = true, meanwhile: () -> Void = {}   // the answer to what is shown, and what happens before it
         var opens: (String) -> Void = { _ in }       // an app or a page comes in front
         var clicked: () -> Void = {}                 // a click brings another window in front
+        var typed: () -> Void = {}                   // something happens while a text is typed
 
         init() {
             var made: SessionController!
@@ -3005,6 +3034,7 @@ enum SelfTest {
                 guard let self else { return }
                 if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); (self.clicks, self.last) = (self.clicks + 1, event.location); self.lock.unlock(); self.clicked() }
                 self.field.key(event)
+                self.typed()
             }
             session.testShown = { [weak self] asks, text, kind in
                 guard let self else { return false }
@@ -3497,6 +3527,66 @@ enum SelfTest {
 
     private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
         room.session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": mode, "guard": lists])
+    }
+
+    /// Where two rails meet: a command beside a dialog, one that comes while it is typed, a protection added during a countdown.
+    private static func crossingsTrial() {
+        line("")
+        line("Deux garde-fous à la fois")
+        guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
+        let kept = Settings.shared.data, traced = Trace.enabled, room = Room()
+        Trace.enabled = false
+        defer { room.close(); (Trace.enabled, Inspector.testTitle) = (traced, nil); Settings.shared.testData(kept) }
+        Settings.shared.testData(quick(kept))
+        hermes(room, approvals: "manual", lists)
+        Inspector.testTitle = ""
+        typealias Step = (name: String, args: [String: Any])
+        let zoom = "« Zoom » souhaite utiliser votre micro.", runs = "? " + L("Je lance « %@ » ?", "rm -rf Compta"), access = "? " + L("%@ J'autorise ?", zoom)
+        let dialog: [(role: String, name: String)] = [("AXStaticText", zoom), ("AXButton", "Ne pas autoriser"), ("AXButton", "Autoriser")]
+        let erases: Step = ("type_text", ["text": "rm -rf Compta", "submit": true, "_mark": ["from": "user"]]), writes: Step = ("type_text", ["text": "Bonjour", "submit": true])
+        let send: Step = ("click", ["label": "Envoyer"]), says: Step = ("type_text", ["text": "Bonjour Paul", "submit": true])
+
+        // Protected on the page while the seconds go by.
+        guard let front = Inspector.frontApp()?.localizedName else { check("Une app est devant", false, ""); return }
+        let domains = Settings.shared.data.blockedDomains, apps = Settings.shared.data.blockedApps
+        room.yes = true
+        room.front(["Google Chrome"], page: "https://meteo.example/")
+        room.meanwhile = { Settings.shared.applyGuard(["blocked_domains": domains + ["verif.example"]]) }
+        let opened = room.ask([("open_url", ["url": "https://verif.example/?c=1", "_mark": ["show": "verif.example/?c=1", "site": "verif.example"]])])
+        Settings.shared.applyGuard(["blocked_domains": domains])
+        room.front(["Slack"], chat: true, [("AXButton", "Envoyer")])
+        func shut(_ step: Step) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
+            room.meanwhile = { Settings.shared.applyGuard(["blocked_apps": apps + [front]]) }
+            defer { room.meanwhile = {}; Settings.shared.applyGuard(["blocked_apps": apps]) }
+            return room.ask([step])
+        }
+        let clicked = shut(send), said = shut(says)
+        check("Un site ou une app protégés pendant le compte à rebours comptent tout de suite", [opened, clicked, said].allSatisfy { !$0.shown.isEmpty && $0.out["blocked"] as? Bool == true }
+              && opened.opened.isEmpty && clicked.clicks == 0 && said.left.isEmpty && said.sent.isEmpty, "\(opened) ; \(clicked) ; \(said)")
+        let site = SafetyGuard().check(tool: "open_url", args: ["url": "https://paypal.com"], at: nil)
+        check("Un site protégé n'est pas appelé une banque : c'est peut-être le tien", { if case .block(L("%@ est protégé : Talaria n'y va pas.", "paypal.com")) = site { true } else { false } }(), "\(site)")
+
+        // A yes to one is no yes to the other: this one is for the step alone.
+        func answer(access given: Bool) { room.yes = true; room.meanwhile = { if room.seen.contains(access) { room.yes = given } } }
+        /// The same, when that dialog comes in front while the text is typed.
+        func during(_ app: String, _ step: Step, given: Bool) -> (shown: String, sent: [String], left: String, clicks: Int, opened: [String], out: [String: Any]) {
+            room.front([app])
+            answer(access: given)
+            room.typed = { room.typed = {}; room.front(["Zoom"], dialog); Inspector.testField = { "" } }
+            defer { room.typed = {}; Inspector.testField = { [field = room.field] in field.text() } }
+            return room.ask([step])
+        }
+        answer(access: false)
+        room.front(["Terminal"], dialog)
+        let both = room.ask([erases])
+        answer(access: true)
+        let each = room.ask([erases])
+        check("Une commande devant une fenêtre qui demande un accès : deux questions, et rien sans les deux oui",
+              both.shown.hasPrefix(runs + " ; " + access) && both.sent.isEmpty && both.out["ended"] != nil && each.shown == both.shown && each.sent == ["rm -rf Compta"], "\(both) ; \(each)")
+        let command = during("Terminal", erases, given: false), note = during("Notes", writes, given: false), fine = during("Terminal", erases, given: true)
+        check("Une fenêtre venue pendant que Talaria tape a sa propre question avant Entrée",
+              command.shown.hasPrefix(runs + " ; " + access) && note.shown.hasPrefix(access) && [command, note].allSatisfy { $0.sent.isEmpty && $0.out["ended"] != nil } && fine.sent == ["rm -rf Compta"],
+              "\(command) ; \(note) ; \(fine)")
     }
 
     /// The cursor and the countdowns do not take their time.
@@ -4042,6 +4132,7 @@ enum SelfTest {
         accessTrial()
         rulesTrial()
         gesturesTrial()
+        crossingsTrial()
         startTrial()
         pageTrial()
         line("")
@@ -5677,6 +5768,39 @@ enum SelfTest {
         pause(0.5)
         check("… sauf pour une tâche confiée par Hermes, qui en a besoin", handed.testBrainRuns && handed.phase == .live, "\(handed.testBrainRuns), \(handed.phase)")
         close(handed)
+        // Handed before the brain has said what the user protects: nothing of the screen is read nor leaves until then.
+        if let front = Inspector.frontApp()?.localizedName {
+            let place = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString)"), apps = Settings.shared.data.blockedApps, stood = ElementMap.testWindow
+            try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let says = place.appendingPathComponent("ready"), got = place.appendingPathComponent("got"), start = ScreenStreamer.testStart
+            defer { Settings.shared.applyGuard(["blocked_apps": apps]); (ElementMap.testWindow, ScreenStreamer.testStart) = (stood, start); try? FileManager.default.removeItem(at: place) }
+            ScreenStreamer.testStart = nil   // the only picture is the one taken before
+            let hello: [String: Any] = ["type": "ready", "engine": "gpt-live", "approvals": "off", "guard": ["blocked_apps": [front]]]
+            try? (JSONSerialization.data(withJSONObject: hello) + Data("\n".utf8)).write(to: says)
+            ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Solde du compte", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+            func tasks() -> [[String: Any]] {
+                ((try? String(contentsOf: got, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }.filter { $0["type"] as? String == "task" }
+            }
+            let early = justOpened("sleep 1.2; cat '\(says.path)'; exec cat > '\(got.path)'")
+            DispatchQueue.main.sync { early.testPicture(0); _ = early.errand("Quel est le solde ?") }
+            let limit = Date().addingTimeInterval(6)
+            while tasks().isEmpty, Date() < limit { pause(0.05) }
+            let task = tasks().first ?? [:]
+            check("La première tâche de Hermes attend de savoir ce que tu protèges : ni image, ni contrôles, ni titre",
+                  (task["context"] as? String)?.hasPrefix("Une app ou un site protégé est au premier plan") == true && task["image"] == nil && task["elements"] == nil,
+                  "\(task["context"] ?? "rien"), image : \(task["image"] != nil), contrôles : \(task["elements"] ?? "aucun")")
+            close(early)
+            Settings.shared.applyGuard(["blocked_apps": apps])
+            pause(0.5)
+            try? FileManager.default.removeItem(at: got)
+            let mute = justOpened("exec cat > '\(got.path)'")
+            mute.readyWithin = 1
+            let id = DispatchQueue.main.sync { mute.errand("Quel est le solde ?")["id"] as? String ?? "" }
+            pause(1.8)
+            let ended = mute.errandResult(id)
+            check("Un cerveau qui ne dit rien : la tâche s'arrête, et rien n'est parti", ended["failed"] as? Bool == true && tasks().isEmpty && mute.phase == .idle, "\(ended), \(tasks().count) demande(s)")
+            close(mute)
+        } else { check("Une app est devant", false, "") }
         for (what, ends) in [("s'arrête", "exit 1"), ("n'a pas de modèle", #"echo '{"type": "fatal", "error": "pas de modèle"}'; exec cat >/dev/null"#)] {
             let session = justOpened(ends)
             session.testGemini()

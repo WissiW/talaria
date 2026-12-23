@@ -84,6 +84,16 @@ What changes for the person using Talaria, version by version. Dates are when th
   sees your screen. These requests are kept neither in Hermes nor in the history on
   your Mac; a job given to your agent shows in Hermes, like any other.
 - Your calendar is only read in front of you: Talaria offers to do it there.
+- Go on with something else as soon as you let go. The answer is about the page you had in front when you asked, even if you
+  have changed app or tab since. If it comes while you are typing elsewhere, or if you hold the shortcut again before you could
+  read it, a grey sphere stays at the top: click it to read the answer.
+- A long answer stays long enough to be read. You can click on it: your keyboard stays with what you were writing.
+- "Close the tab", then "Go ahead": it is done in the window and on the page you were on, or not at all, and Talaria says so.
+  "Open Notes" and "read my mail" work even if you have closed that window since.
+- When Talaria could not see your window, it says why: it is protected, or macOS does not allow it yet. When it was only too
+  slow, it offers to use your screen. When only part of a page was visible, the model is asked to tell you.
+- A list of ideas, or a post that ends with a question, comes back whole.
+- If the model stops answering, stopping your request frees the next one at once.
 - The capsule can stay at the top of the screen, under the notch or below the menu bar: drag it there, or choose it on the
   Talaria page.
 

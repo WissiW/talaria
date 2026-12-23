@@ -27,7 +27,13 @@ final class SessionController {
     private var engine = "gemini"
     private var releaseID: String?
     private let talk = NSLock()
-    private var utterance = ""
+    private var utterance = "" { didSet { if !utterance.hasPrefix(oldValue) { (judged, ownFrom) = (0, 0) } } }
+    // Small talk while a task runs stays there for the voice, but is not the beginning of what comes next: how much of it was judged
+    // so, and where the words said since begin.
+    private var judged = 0, ownFrom = 0
+    private var ownWords: String { FastPath.cleaned(String(utterance.dropFirst(ownFrom))) }
+    /// The voice hands over what was just said: longer after, it is about words still on their way.
+    private var staleTalk: Bool { judged > 0 && Date().timeIntervalSince(lastUserWords) > 2.5 }
     private var utteranceBegan = Date.distantPast
     private var lastUserWords = Date.distantPast
     // Words transcribed after the request went to the brain (the transcript trails the voice): they
@@ -72,7 +78,9 @@ final class SessionController {
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     // Actions queue only: the last words typed for this request and not sent yet, and where: what a send sends.
-    private var wrote = (app: "", text: "", field: "")
+    private struct Wrote { var app = "", text = "", field = "", window = "" }
+    private var wrote = Wrote()
+    private var windowName: String { safety.frontIsMail ? "mail" : Consent.still(safety.title) }   // a mail's title follows its subject
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
     private var typed: (text: String, before: String?, seen: Bool)?
@@ -138,6 +146,7 @@ final class SessionController {
     private struct Question {
         let number: Int
         let text: String
+        let about: String                  // what a yes may repeat of it
         let kind: String                   // "pay" or "delete": « Supprime-le » says yes to one only
         let since = Date()
         var answer: Bool?                  // none yet; a refusal, or anything else to do, is a no
@@ -565,7 +574,7 @@ final class SessionController {
         live.onUserText = { [weak self] text in
             guard let self else { return }
             self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.saidToGemini += text; self.talk.unlock()
-            self.actions.async { self.wrote = ("", "", "") }
+            self.actions.async { self.wrote = Wrote() }
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
@@ -697,7 +706,7 @@ final class SessionController {
         lock.lock(); let counting = countingDown; lock.unlock()
         if asking || counting { cancelAll() }
         talk.lock(); saidToGemini += " " + text; talk.unlock()
-        actions.async { self.wrote = ("", "", "") }
+        actions.async { self.wrote = Wrote() }
         live.sendText(text)
     }
 
@@ -726,11 +735,11 @@ final class SessionController {
             return counting && (FastPath.isYes(text, to: about)
                 || FastPath.leavesQuestion(text, to: about) && (FastPath.isFiller(text) || !FastPath.opensWithYes(text)))
         }
-        if FastPath.isYes(text, to: open.text, kind: open.kind) {
+        if FastPath.isYes(text, to: open.about, kind: open.kind) {
             if asked == open.number { agree(open.number) }
             return true
         }
-        if FastPath.leavesQuestion(text, to: open.text, kind: open.kind) { return true }
+        if FastPath.leavesQuestion(text, to: open.about, kind: open.kind) { return true }
         guard FastPath.isBareRefusal(text) || stop else { return false }
         cancelCurrent()
         return true
@@ -780,6 +789,7 @@ final class SessionController {
         errands[id] = (false, "", [], false, false)
         let previous = activeTask
         activeTask = id
+        lateWords = ""
         talk.unlock()
         if let previous { withdraw(previous) }
         pill.typed(text)
@@ -1002,7 +1012,7 @@ final class SessionController {
     private var micFloor = 0.01                 // the microphone's quiet level, learned as it goes
     private var micSamples = 0
     private var micLoudAt = Date.distantPast    // last time it heard more than that: the user speaking
-    private var taskWords = ""   // the request the brain is on
+    private var taskWords = "", taskID = ""   // the request the brain is on
 
     private func wireGPT() {
         guard !gptWired else { return }
@@ -1048,10 +1058,12 @@ final class SessionController {
                 let ticket = self.lateFlush
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { self.flushLateWords(ticket) }
             } else {
-                let more = !self.utterance.isEmpty
+                if self.staleTalk { self.utterance = "" }
+                self.ownFrom = self.judged
+                let more = self.utterance.count > self.ownFrom
                 if !more { self.utteranceBegan = now }
                 self.utterance += delta
-                let sound = self.wonder(FastPath.cleaned(self.utterance), more: more)
+                let sound = self.wonder(self.ownWords, more: more)
                 self.endpointTicket += 1
                 let ticket = self.endpointTicket
                 let settle = stop ? 0.2 : Settings.shared.data.speculativeSettle  // "stop" never waits
@@ -1198,7 +1210,7 @@ final class SessionController {
                 }
                 return
             }
-            if FastPath.leavesQuestion(words, to: open.text, kind: open.kind) || FastPath.isYes(words, to: open.text, kind: open.kind) {
+            if FastPath.leavesQuestion(words, to: open.about, kind: open.kind) || FastPath.isYes(words, to: open.about, kind: open.kind) {
                 utterance = ""
                 voiceFor[previous] = id
                 claims.removeAll { $0 == previous }
@@ -1212,7 +1224,7 @@ final class SessionController {
             let words = FastPath.cleaned(utterance)
             let reaction = !words.isEmpty && (FastPath.isAcknowledgement(words) || agreedAlready(words))
             let settled = Date().timeIntervalSince(opened) > 1.5 || Date().timeIntervalSince(acknowledgedAt) < 3
-            if words.isEmpty && !settled {
+            if (words.isEmpty || staleTalk) && !settled {
                 talk.unlock()
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
                     if !self.stopRequested { self.delegated(id, since: opened) }
@@ -1240,7 +1252,7 @@ final class SessionController {
                 return
             }
             // The sound: done beside the task, which goes on.
-            let step = everyday(words, delegation: id)
+            let own = ownWords, step = everyday(own, delegation: id)
             if case .done(let after)? = step {
                 utterance = ""
                 talk.unlock()
@@ -1248,7 +1260,7 @@ final class SessionController {
                 return
             }
             // « Arrête l'agent »: the one in the background, not the task.
-            if agentRuns, FastPath.stopsAgent(words), FastPath.parse(words) != .stop {
+            if agentRuns, FastPath.stopsAgent(own), FastPath.parse(own) != .stop {
                 utterance = ""
                 acknowledgedAt = Date()
                 voiceFor[previous] = id
@@ -1261,7 +1273,7 @@ final class SessionController {
             if case .whole(let all)? = step {
                 putBack()
                 utterance = all
-            } else if simple(words)?.n == nil, !FastPath.redirects(words) {
+            } else if simple(own)?.n == nil, !FastPath.redirects(words) {
                 utterance = ""
                 voiceFor[previous] = id
                 claims.removeAll { $0 == previous }
@@ -1290,7 +1302,7 @@ final class SessionController {
             while !self.stopRequested && Date().timeIntervalSince(opened) < 4 {
                 self.talk.lock()
                 let quiet = Date().timeIntervalSince(self.lastUserWords)
-                let heard = !self.utterance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let heard = !self.utterance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !self.staleTalk
                 self.talk.unlock()
                 self.talk.lock(); let only = FastPath.isOpenerOnly(self.utterance); self.talk.unlock()
                 if !only, quiet >= settle && (heard || Date().timeIntervalSince(opened) > 1.5) { break }
@@ -1299,8 +1311,9 @@ final class SessionController {
             self.talk.lock()
             let current = self.activeTask
             var words = FastPath.cleaned(self.utterance)
+            let own = self.ownWords
             self.utterance = ""
-            let step = current == id && !self.stopRequested ? self.everyday(words, delegation: id) : nil
+            let step = current == id && !self.stopRequested ? self.everyday(own, delegation: id) : nil
             if case .done(let after)? = step {   // nothing to start
                 self.activeTask = nil
                 if self.utteranceOwner == id { self.utteranceOwner = nil }
@@ -1309,7 +1322,7 @@ final class SessionController {
                 after()
                 return
             }
-            if case .whole(let all)? = step { self.putBack(); words = all }
+            if case .whole(let all)? = step { self.putBack(); words = all } else if own != words, self.simple(own) != nil { words = own }
             // A correction said right after a request went to that request as a note: it is this one too.
             if words.isEmpty, Date().timeIntervalSince(self.lastLate.at) < 4 { words = self.lastLate.text }
             if self.utteranceOwner == id { self.utteranceOwner = nil }
@@ -1452,8 +1465,8 @@ final class SessionController {
             return .done { self.handedOver(delegation) }
         }
         if then == "rest" {
-            // An order, a question or a reaction of its own leaves the sound where it is.
-            guard let last = gesture, !FastPath.isImperative(words), !FastPath.isQuestion(words), !FastPath.isFiller(words) else { return nil }
+            // An order, a question, a reaction or an answer of its own leaves the sound where it is.
+            guard let last = gesture, !justAsked(beside: delegation), !FastPath.isImperative(words), !FastPath.isQuestion(words), !FastPath.isFiller(words) else { return nil }
             return .whole(last.words + " " + words)
         }
         let undo = then == "undo"
@@ -1477,6 +1490,11 @@ final class SessionController {
                 self.cancelTask(say: nil)
             }
         }
+    }
+
+    /// Talaria asked something and nothing runs since: these words may answer it. Under talk.
+    private func justAsked(beside delegation: String? = nil) -> Bool {
+        (activeTask == nil || activeTask == delegation) && lastOutcome.text.hasSuffix("?") && Date().timeIntervalSince(lastOutcome.at) < 30
     }
 
     /// The words that followed changed its meaning: the sound as it was. Under talk.
@@ -1627,6 +1645,7 @@ final class SessionController {
         talk.lock()
         let previous = activeTask
         activeTask = id
+        lateWords = ""   // the end of the one before
         talk.unlock()
         if let previous {
             dropErrand(previous)
@@ -1683,7 +1702,8 @@ final class SessionController {
     func testRun(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
     /// A new request; `kept`: what waits in a terminal is still there.
     func testRequest(errand: Bool = false, kept: Bool = false) {
-        if !kept { (lines, touchedAt) = (Lines(), .distantPast) }
+        if !kept { (lines, touchedAt, wrote) = (Lines(), .distantPast, Wrote()) }
+        forgetTyped()
         begin(UUID().uuidString, errand: errand)
     }
     /// What is shown before a step (a question or not), answered at once.
@@ -1762,18 +1782,20 @@ final class SessionController {
         talk.lock()
         let quiet = Date().timeIntervalSince(lastUserWords)
         var words = FastPath.cleaned(utterance)
+        let own = ownWords
         guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty, question?.answer != nil || question == nil,
-              early || force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
+              early || force || quiet >= (FastPath.parse(own) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
             talk.unlock(); return
         }
         // Whatever the microphone still hears, music maybe: the next words can put it back.
-        let step = everyday(words)
+        let step = everyday(own)
         if case .done(let after)? = step {
             utterance = ""
             talk.unlock()
             after()
             return
         }
+        if own != words, simple(own) != nil || FastPath.stopsAgent(own) { words = own }
         let opens = simple(words)?.n != nil
         if early, !opens || meaning?.opening?.sure != true { talk.unlock(); return }
         // The words paused but the microphone still hears the user (a long word, a breath): a little more.
@@ -1791,7 +1813,12 @@ final class SessionController {
         // "Tu pourrais…" and nothing yet: keep it, the rest is coming.
         if FastPath.isOpenerOnly(words) { talk.unlock(); return }
         var whole = false
-        if case .whole(let all)? = step { putBack(); (words, whole) = (all, true) }
+        if case .whole(let all)? = step {
+            // A remark, maybe, and a task runs: the voice decides, as for any other.
+            if let task = activeTask, gates[task]?.isWaiting != true { judged = utterance.count; talk.unlock(); return }
+            putBack()
+            (words, whole) = (all, true)
+        }
         // Choices on screen: words that clearly pick one go to the brain at once, named; anything else, as usual.
         var picked: (number: Int, title: String)?
         if !offered.isEmpty, let number = Choices.pick(words, among: offered) {
@@ -1814,7 +1841,7 @@ final class SessionController {
         let answer = picked != nil
         let previous = activeTask
         // "Ouais", "top": not a request, and no reason to drop the one running. (Unless Talaria just asked something.)
-        let asked = previous == nil && lastOutcome.text.hasSuffix("?") && Date().timeIntervalSince(lastOutcome.at) < 30
+        let asked = justAsked()
         if (FastPath.isAcknowledgement(words) || agreedAlready(words)) && !asked {
             utterance = ""
             acknowledgedAt = Date()
@@ -1831,7 +1858,7 @@ final class SessionController {
         var command = start?.command
         if Date().timeIntervalSince(refusedAt) < 6, FastPath.isBareRefusal(words) { command = .stop }  // the send it stopped is all it meant
         let order = command != nil || FastPath.isImperative(words) || answer || whole
-        if let previous, !order, gates[previous]?.isWaiting != true { talk.unlock(); return }  // small talk while working: the voice decides
+        if let previous, !order, gates[previous]?.isWaiting != true { judged = utterance.count; talk.unlock(); return }  // small talk while working: the voice decides
         utterance = ""
         lateWords = ""
         lateUntil = Date().addingTimeInterval(2.5)
@@ -2211,7 +2238,7 @@ final class SessionController {
     /// Runs on the actions queue.
     private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
         let asked = Date()
-        talk.lock(); let errand = errands[id] != nil; talk.unlock()
+        talk.lock(); let errand = errands[id] != nil; (taskWords, taskID) = (text, id); talk.unlock()
         begin(id, errand: errand)
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
@@ -2246,10 +2273,10 @@ final class SessionController {
         }
         let list = controlList()
         if !list.isEmpty { task["elements"] = list }
-        talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
+        talk.lock(); lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         readBaseline = nil
         typedThisPlan = []
-        wrote = ("", "", "")  // sent, changed or dropped by the user since
+        wrote = Wrote()  // sent, changed or dropped by the user since
         guard isActive(id), !stopRequested else { return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
@@ -2301,12 +2328,14 @@ final class SessionController {
         guard ticket == lateFlush, !lateWords.isEmpty else { talk.unlock(); return }
         var words = FastPath.cleaned(lateWords)
         lateWords = ""
-        let step = everyday(words)
+        let unfinished = activeTask.map { FastPath.looksUnfinished(specWords[$0] ?? taskWords) } ?? false   // « Écris à Paul de… baisser le son »
+        let step = unfinished ? nil : everyday(words)
         if case .done(let after)? = step { talk.unlock(); after(); return }
         if case .whole(let all)? = step { putBack(); words = all }
         lastLate = (words, Date())
         let current = activeTask ?? ""
-        let fast = current.hasPrefix("fast-"), opens = fast && simple(words)?.n != nil   // « ouvre les réglages… du son »
+        // Handed to the brain, it is a request like any other.
+        let fast = current.hasPrefix("fast-") && current != taskID, opens = fast && simple(words)?.n != nil   // « ouvre les réglages… du son »
         if fast, !opens, !words.isEmpty { fastLate[current, default: ""] += (fastLate[current] == nil ? "" : " ") + words }
         if current.isEmpty || opens, !words.isEmpty, useGPT {
             if opens { lastLate = ("", .distantPast) }   // not the end of the one before
@@ -2910,8 +2939,8 @@ final class SessionController {
     /// The message about to leave, as the field that has the keyboard shows it; nil when nothing tells. What a form or a mail holds on
     /// one line is not it.
     private func message() -> String? {
-        let focus = Inspector.focus(), name = focus?.name ?? ""
-        guard safety.frontIsMessaging() || ["AXTextArea", "AXWebArea"].contains(focus?.roles.first), Inspector.writes(),
+        let focus = Inspector.focus(), name = focus?.name ?? "", role = focus?.roles.first ?? ""
+        guard !SafetyGuard.aside(role, name), safety.frontIsMessaging() || ["AXTextArea", "AXWebArea"].contains(role), Inspector.writes(),
               let text = Inspector.focusedText(), text.contains(where: { !$0.isWhitespace }), text != name else { return nil }
         return SafetyGuard.shown(text, in: name, at: nil)
     }
@@ -3246,6 +3275,28 @@ final class SessionController {
         let field = target.map { $0.label == ElementMap.unnamed ? "" : $0.label } ?? ""   // where words are typed, by its name
         let written = name == "type_text" ? SafetyGuard.shown((args["text"] as? String) ?? "", in: "\(field) \(label)", at: point) : ""
         let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
+        /// Where a message is written: the field these words go in, else the one that has the keyboard.
+        func box() -> (name: String, roles: [String]) {
+            if name == "type_text", let target { return (field, [target.role]) }
+            if name == "type_text", let point { let under = Inspector.names(at: point); return (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles) }
+            return Inspector.focus() ?? ("", [])
+        }
+        /// What is about to leave as its field shows it (for words to type, what they are added to), and who gets it.
+        func there(_ addresses: Bool) -> (text: String?, to: [String]) {
+            let to = addresses ? elements.addressed() : []
+            guard name == "type_text", let point else { return (message(), to) }
+            let text = target.map { (elements.relocate($0) ?? $0).value } ?? Inspector.value(at: point) ?? ""
+            return (text == box().name || text.allSatisfy(\.isWhitespace) ? nil : text, to)
+        }
+        var card: (text: String?, to: [String], addresses: Bool, says: String)?   // of a send: what it shows, and what it was read from
+        /// The message or who gets it is no longer what was shown.
+        func changed() -> Bool {
+            guard let card else { return false }
+            func other() -> Bool { let now = there(card.addresses); return card.text != nil && now.text != card.text || !card.to.isEmpty && now.to != card.to }
+            guard other() else { return false }
+            usleep(200_000)   // a window slow to answer may have been read halfway
+            return other()
+        }
         // For a question to the user: what is in front when it is asked, and whether that is still there after the yes.
         var before: Front?
         func front() -> Front {
@@ -3273,9 +3324,30 @@ final class SessionController {
         switch rails { case .confirm, .ask: sends = true; default: break }
         if case .ask = own.verdict { before = before ?? front() }   // what they say yes to
         var verdict = own.verdict.over(rails)
-        if sends, case .confirm = verdict, alone {   // nobody would see those seconds go by
-            before = before ?? front()
-            verdict = .ask(asks(name, args, target?.label ?? snapped?.label ?? label), control: "")
+        var leaves = false, about: String?
+        if sends, case .confirm(let said) = verdict {
+            if name != "type_text", let wait = unsent() { return wait }
+            let key = name == "press_keys" && ["return", "space", "shift+space"].contains(SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "")) ? Inspector.focus() : nil
+            let buttons = name == "click" ? point.map { Inspector.names(at: $0).names.map(\.name) } ?? []
+                : key.map { ["bouton", "lien", "menu", "case", "onglet"].contains(ElementMap.kind($0.roles.first ?? "")) ? [$0.name] : [] } ?? []
+            leaves = safety.sends(name, args, label: target?.label ?? label, buttons: buttons, aimed: name == "type_text" ? aimed.map { ($0.0, $0.1 == ElementMap.unnamed ? "" : $0.1) } : nil)
+            if leaves, !own.verdict.shows {   // a command or an order to the agent is shown as it is
+                let app = Inspector.frontApp()?.localizedName ?? ""
+                // What was typed earlier speaks only for the window it was typed in.
+                let words = name == "type_text" ? Wrote(text: written) : wrote.app == app && wrote.window == windowName ? wrote : Wrote()
+                let keyboard = box(), role = keyboard.roles.first ?? "", writing = ElementMap.kind(role) == "champ" && !SafetyGuard.aside(role, keyboard.name)
+                let place = safety.conversation(in: writing && !keyboard.name.isEmpty ? keyboard : words.field.isEmpty ? ("", keyboard.roles) : (words.field, ["AXTextArea"]))
+                let now = there(place.addresses)
+                // The field shows all of it, not only the words typed last.
+                let text = words.text == "••••" ? words.text : name == "type_text" ? [now.text, written].compactMap { $0 }.joined(separator: " ") : now.text ?? words.text
+                card = (now.text, now.to, place.addresses, SafetyGuard.leaving(text, to: (args["to"] as? String) ?? "", title: place.title, app: app, field: place.field, addressed: now.to))
+                // A yes repeats neither the message nor who gets it: « Oui, mardi » corrects them.
+                about = "\(said) \(L("J'envoie le message"))"
+            }
+            if alone {   // nobody would see those seconds go by
+                before = before ?? front()
+                verdict = .ask(card.map { L("%@. Je le fais ?", $0.says) } ?? asks(name, args, target?.label ?? snapped?.label ?? label), control: "")
+            }
         }
         /// The app in front, its window and what has the keyboard, as far as they can be read. A terminal's title is written by its programs.
         func place() -> (app: [String], title: String, focus: (name: String, roles: [String])?) {
@@ -3287,15 +3359,6 @@ final class SessionController {
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let said):
-            if sends, name != "type_text", let wait = unsent() { return wait }
-            let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label, aimed: name == "type_text" ? aimed : nil)
-            let sending = leaves && !own.verdict.shows   // a command or an order to the agent is shown as it is
-            let words: (app: String, text: String, field: String) = name == "type_text" ? (app, written, field) : wrote.app == app ? wrote : ("", "", "")
-            // What leaves and who gets it, as the window shows them.
-            let card: (text: String?, to: [String]) = !sending ? (nil, []) : (name == "type_text" ? nil : message(), elements.addressed())
-            let text = words.text == "••••" ? words.text : card.text ?? words.text   // the field shows all of it, not only the words typed last
-            let what = !sending ? said : SafetyGuard.leaving(text, to: (args["to"] as? String) ?? "", title: safety.here.title, app: app,
-                                                             field: words.field.isEmpty ? Inspector.focus()?.name ?? "" : words.field, addressed: card.to)
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
@@ -3304,24 +3367,18 @@ final class SessionController {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
             } else {
                 let was = place()
-                // A yes repeats neither the message nor who gets it: « Oui, mardi » corrects them.
-                guard countdown(what, about: sending ? "\(said) \(L("J'envoie le message"))" : said, generation: started, hands: !Self.opens(name), moves: sends, whole: own.whole) else {
+                guard countdown(card?.says ?? said, about: about, generation: started, hands: !Self.opens(name), moves: sends, whole: own.whole) else {
                     if currentStops == stops, let gone = late() { return gone }   // their hand, not a no
                     return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
                 }
                 if sends, name != "type_text", let wait = unsent() { return wait }  // another field took the keyboard during those seconds
                 let now = place()
-                func changed() -> Bool { card.text != nil && message() != card.text || !card.to.isEmpty && elements.addressed() != card.to }
-                if changed() {
-                    usleep(200_000)   // a window slow to answer may have been read halfway
-                    if changed() { return Self.moved() }
-                }
+                if changed() { return Self.moved() }
                 if !Self.opens(name), now.app != was.app || !was.title.isEmpty && !now.title.isEmpty && now.title != was.title
                     || was.focus != nil && now.focus != nil && (Consent.still(now.focus!.name) != Consent.still(was.focus!.name) || now.focus!.roles.first != was.focus!.roles.first) {
-                    return sending ? Self.moved() : ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
+                    return card != nil ? Self.moved() : ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
                 }
             }
-            if leaves, name != "type_text" { wrote = ("", "", "") }
         case .ask(let text, let control, let kind):
             if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
             if approvals == "off" {
@@ -3332,8 +3389,9 @@ final class SessionController {
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
             // An address opens whatever is in front.
-            if let no = consent(text, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
+            if let no = consent(text, about: about, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
             if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
+            if changed() { return Self.moved() }
             agreed = true
             button = pressable()
             if name == "click" { pill.letThrough(true) }
@@ -3355,6 +3413,7 @@ final class SessionController {
         case .allow:
             break
         }
+        if leaves, name != "type_text" { wrote = Wrote() }
         if let gone = late() { return gone }
         if verdict.shows, let no = offLimits() { return no }   // it may have come up during the question or the countdown
         if let copied = own.copied, own.verdict.shows, actuator.board.string(forType: .string) ?? "" != copied { return Self.moved() }
@@ -3426,9 +3485,9 @@ final class SessionController {
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
-            if !["objet", "subject", "asunto", "betreff"].contains(fold(field).prefix { $0.isLetter }) {  // a subject is not the message
-                wrote = (Inspector.frontApp()?.localizedName ?? "", written, field)
-            }
+            let into = box()
+            let message = !SafetyGuard.aside(into.roles.first ?? "", into.name)
+            if message { wrote = Wrote(app: Inspector.frontApp()?.localizedName ?? "", text: written, field: into.name) }
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.
@@ -3454,6 +3513,7 @@ final class SessionController {
             }
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)
+            if message { wrote.window = windowName }
             // A paste shows a little later than keys.
             let seen = landed(text, before: prior, within: text.contains(where: \.isNewline) ? 0.6 : 0)
             if text.contains(where: { !$0.isWhitespace }) { typed = (text, prior, seen) }
@@ -3462,7 +3522,7 @@ final class SessionController {
                 if sends, let wait = unsent() { return wait }
                 _ = actuator.press("return")
                 typed = nil  // validated in its field: nothing left to send
-                wrote = ("", "", "")
+                wrote = Wrote()
             }
             return ["ok": true, "landed": seen]
         case "press_keys":
@@ -3472,7 +3532,7 @@ final class SessionController {
                 actuator.settleClipboard { late() != nil }
                 if let gone = late() { return gone }
             }
-            if ["return", "enter"].contains(keys.lowercased()) { wrote = ("", "", "") }
+            if ["return", "enter"].contains(keys.lowercased()) { wrote = Wrote() }
             if let error = actuator.press(keys) { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":
@@ -3625,11 +3685,11 @@ final class SessionController {
 
     /// Asks for one step, then makes sure that what the user said yes to is still there (`same`, told what their hand did
     /// meanwhile). Nil when the step may be done, else why it is not.
-    private func consent(_ text: String, control: String, kind: String, needsMouse: Bool, same: (Consent.Hand) -> Bool) -> [String: Any]? {
+    private func consent(_ text: String, about: String? = nil, control: String, kind: String, needsMouse: Bool, same: (Consent.Hand) -> Bool) -> [String: Any]? {
         let stops = currentStops
         func stopped() -> Bool { currentStops != stops || stopRequested }
         let cancelled: [String: Any] = ["ok": false, "cancelled": true, "error": "The user cancelled this action. Do not retry it unless they ask."]
-        let (yes, hand) = testShown.map { ($0(true, text + (control.isEmpty ? "" : " — " + control)), .away) } ?? put(text, control: control, kind: kind, stopped: stopped)
+        let (yes, hand) = testShown.map { ($0(true, text + (control.isEmpty ? "" : " — " + control)), .away) } ?? put(text, about: about ?? text, control: control, kind: kind, stopped: stopped)
         if stopped() {
             pill.note(L("Annulé"), seconds: 2)
             return cancelled
@@ -3658,11 +3718,11 @@ final class SessionController {
     }
 
     /// The question in the capsule, with its two buttons, and read aloud. A minute without an answer is a no.
-    private func put(_ text: String, control: String, kind: String, stopped: () -> Bool) -> (yes: Bool, hand: Consent.Hand) {
+    private func put(_ text: String, about: String, control: String, kind: String, stopped: () -> Bool) -> (yes: Bool, hand: Consent.Hand) {
         talk.lock()
         questionCount += 1
         let number = questionCount
-        question = Question(number: number, text: text, kind: kind)
+        question = Question(number: number, text: text, about: about, kind: kind)
         countdownWords = ""; countdownHeld = .distantPast
         talk.unlock()
         defer {
@@ -3742,7 +3802,7 @@ final class SessionController {
             self.talk.lock()
             let open = self.question, speaking = Date() < self.voiceUntil
             self.talk.unlock()
-            guard let open, open.number == number, open.answer == nil, open.early == early, FastPath.isYes(open.tooEarly, to: open.text, kind: open.kind) else { return }
+            guard let open, open.number == number, open.answer == nil, open.early == early, FastPath.isYes(open.tooEarly, to: open.about, kind: open.kind) else { return }
             if speaking { self.askAgain(number, early: early, after: 0.3) } else { self.read(number) }
         }
     }
@@ -3754,9 +3814,9 @@ final class SessionController {
         let words = open.words
         question!.words = ""
         let known = Set(Snapper.normalize(open.reads + " " + open.voiced).split(separator: " "))
-        let yes = FastPath.isYes(words, to: open.text, kind: open.kind)   // « Fais-le » is made of the voice's words
+        let yes = FastPath.isYes(words, to: open.about, kind: open.kind)   // « Fais-le » is made of the voice's words
         let own = !yes && Date() < voiceUntil.addingTimeInterval(1.5) && Snapper.normalize(words).split(separator: " ").allSatisfy(known.contains)
-        if own || yes || FastPath.leavesQuestion(words, to: open.text, kind: open.kind) {  // the voice's own words, a yes, or neither a yes nor anything to do
+        if own || yes || FastPath.leavesQuestion(words, to: open.about, kind: open.kind) {  // the voice's own words, a yes, or neither a yes nor anything to do
             utterance = ""
             acknowledgedAt = Date()
             talk.unlock()
@@ -3967,14 +4027,13 @@ final class SessionController {
         let refused = Locked<Error?>(nil), stops = currentStops
         DispatchQueue.main.sync {
             let workspace = NSWorkspace.shared
-            if let running = workspace.runningApplications.first(where: { app in
-                fold(app.localizedName ?? "") == fold(trimmed) || app.bundleIdentifier == trimmed
-                    || (found.map { AppFinder.same(app, $0.url) } ?? false)
-            }), let url = running.bundleURL {
+            let apps = AppFinder.running()
+            if let running = apps.first(where: { app in found.map { AppFinder.same(app.url, app.id, $0.url) } ?? false })
+                ?? apps.first(where: { fold($0.name) == fold(trimmed) || $0.id == trimmed }) {
                 // Opened again rather than activated: macOS may ignore a background app's activate(), and an
                 // app left without a window gets one back.
-                location = url
-                opened = running.localizedName ?? trimmed
+                location = running.url
+                opened = running.name.isEmpty ? trimmed : running.name
             } else if let url = workspace.urlForApplication(withBundleIdentifier: trimmed) {
                 location = url
                 opened = trimmed

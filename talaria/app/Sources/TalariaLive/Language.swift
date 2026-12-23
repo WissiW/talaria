@@ -370,6 +370,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
     "J'envoie « %@ » ?":
         ("Shall I send “%@”?", "¿Envío «%@»?", "Soll ich „%@“ senden?"),
+    "%@. Je le fais ?":
+        ("%@. Shall I?", "%@. ¿Lo hago?", "%@. Soll ich?"),
     "J'appuie sur %@ pour envoyer ?":
         ("Shall I press %@ to send?", "¿Pulso %@ para enviar?", "Soll ich zum Senden %@ drücken?"),
     "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?":

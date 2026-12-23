@@ -29,12 +29,13 @@ enum AppFinder {
     /// Whether a running app is the one at this location. Not by path alone: /Applications/Safari.app is a link to
     /// where Safari really runs from (a system volume), so the paths differ for the same app. Same bundle ID, or
     /// the same path once links are followed.
-    static func same(_ app: NSRunningApplication?, _ url: URL) -> Bool {
-        guard let app, let running = app.bundleURL else { return false }
+    static func same(_ app: NSRunningApplication?, _ url: URL) -> Bool { same(app?.bundleURL, app?.bundleIdentifier, url) }
+    static func same(_ running: URL?, _ id: String?, _ url: URL) -> Bool {
+        guard let running else { return false }
         if running.resolvingSymlinksInPath().standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL {
             return true
         }
-        guard let id = app.bundleIdentifier else { return false }
+        guard let id else { return false }
         return identifiers.withLock { cache in
             if let known = cache[url.path] { return known == id }
             let found = Bundle(url: url)?.bundleIdentifier
@@ -68,6 +69,15 @@ enum AppFinder {
         }
         cache.withLock { $0 = (Date(), apps) }
         return apps
+    }
+
+    struct Running { let name: String; var id: String?; let url: URL; var policy = NSApplication.ActivationPolicy.regular }
+    static var testRunning: [Running]?   // self-test: what runs on it
+    /// The apps that run. A widget runs under its app's name too: it is not one.
+    static func running() -> [Running] {
+        (testRunning ?? NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleURL.map { Running(name: app.localizedName ?? "", id: app.bundleIdentifier, url: $0, policy: app.activationPolicy) }
+        }).filter { $0.url.pathExtension == "app" && $0.policy != .prohibited }
     }
 
     /// Those, and the ones that run from elsewhere (the Finder).

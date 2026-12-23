@@ -29,6 +29,8 @@ What changes for the person using Talaria, version by version. Dates are when th
   exchanges kept in Hermes. You can also update Talaria and quit it from there.
 - You can add your own sites and apps to those Talaria must not touch. It counts at once, even during a session. It
   can only be removed when no session is open.
+- A site or an app you protect while a countdown runs counts too: what was about to open or to be done there is not. A
+  site you protected yourself is no longer called a bank.
 - You can read and erase the exchanges kept on this computer, one by one or all at once. Erasing also clears Talaria's
   log.
 - When something is missing (an access, the microphone, a shortcut that is taken, the Hermes quota, a new version),
@@ -76,9 +78,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Your day, on a Mac**
 
-- Ask "What do I have this afternoon?", "What's on tomorrow?", "this week?" or "When is my next appointment?" and
-  Talaria answers from the Mac's Calendar, without opening a window and without using a model request. On a long day
-  it tells the first few and how many remain. (An idea of WissiW, #15.)
+- With the GPT-Live voice, ask "What do I have this afternoon?", "What's on tomorrow?", "this week?" or "When is my next
+  appointment?" and Talaria answers from the Mac's Calendar, without opening a window and without using a model request.
+  On a long day it tells the first few and how many remain. (An idea of WissiW, #15.)
 - Less simple questions ("Am I free on Friday?", "What about Monday, and Tuesday?") are answered from the Calendar
   too. The model only says which days to read.
 - macOS asks for your permission at your first question about the calendar, never at launch. Talaria only reads it. If
@@ -86,6 +88,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The titles of your events are shown to you and given to the voice service so it can say them. The model that works
   on your Mac is not given them for these answers, `trace.log` does not have them, and the conversation kept on your
   Mac and in Hermes says "(an answer about the calendar)" in their place.
+- If you protect your calendar app, Talaria does not read your calendar, and says so.
 
 **A real yes**
 
@@ -95,6 +98,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Giving an access waits for your yes too: "Allow", "Always allow", "Trust", or the OK of a window that asks for one,
   with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
   to access the microphone. Shall I allow it?"), and your yes holds for that window only.
+- A yes to a command, a payment or a deletion never covers an access asked by a window that came up meanwhile: that one
+  has its own question.
+- Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes.
 - On the Mac, switching an app on in a privacy page is asked too; switching it off is not. Refusing, a cookie banner,
   a blocked video or an ordinary question asks nothing.
 - Sending money is a payment: "Send $50", or "Send" in a transfer form, waits for your yes instead of three seconds. A

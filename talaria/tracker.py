@@ -22,6 +22,7 @@ _MAX_SESSIONS = 64
 @dataclass
 class ScreenState:
     app: str = ""
+    title: str = ""   # of its window: a browser names there the site it shows
     labels: dict[int, str] = field(default_factory=dict)
     device: str = ""   # computer_use `device` of the capture ("user" = the Mac the Desktop app runs on)
     boxes: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)  # x, y, width, height
@@ -69,7 +70,7 @@ def parse_capture(result: Any) -> Optional[ScreenState]:
     if not isinstance(payload, dict):
         return None
     if isinstance(payload.get("elements"), list):
-        state = ScreenState(app=str(payload.get("app") or ""))
+        state = ScreenState(app=str(payload.get("app") or ""), title=str(payload.get("window_title") or ""))
         for element in payload["elements"]:
             if isinstance(element, dict) and isinstance(element.get("index"), int):
                 state.labels[element["index"]] = str(element.get("label") or "")
@@ -87,18 +88,21 @@ def parse_capture(result: Any) -> Optional[ScreenState]:
     return None
 
 
+def _text(quoted: str) -> str:
+    try:
+        return str(ast.literal_eval(quoted))
+    except (ValueError, SyntaxError):
+        return quoted[1:-1]
+
+
 def _parse_summary(text: str) -> Optional[ScreenState]:
     state: Optional[ScreenState] = None
     for line in text.splitlines():
         if (header := _HEADER_RE.match(line)) is not None:
-            state = ScreenState(app=(header.group("app") or "").strip())
+            state = ScreenState(app=(header.group("app") or "").strip(), title=_text(header.group("win") or "''"))
             continue
         if state is not None and (element := _ELEMENT_RE.match(line)) is not None:
-            try:
-                label = ast.literal_eval(element.group("label"))
-            except (ValueError, SyntaxError):
-                label = element.group("label")[1:-1]
-            state.labels[int(element.group("index"))] = str(label)
+            state.labels[int(element.group("index"))] = _text(element.group("label"))
             if (box := _BOX_RE.search(line[element.end():])) is not None:
                 state.boxes[int(element.group("index"))] = tuple(float(v) for v in box.groups())  # type: ignore[assignment]
         elif state is not None and (scale := _SCALE_RE.search(line)) is not None:

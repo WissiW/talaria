@@ -15,6 +15,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
     brain → app   {"type": "stage", "id", "call_id", "part"?, "state": "start"}  (Windows and Linux) an action really starts
     brain → app   {"type": "result", "id", "call_id", "part"?, "name", "ok", "skipped"?, "proved"?}  (Windows and Linux) how it ended
+                  Both on a Mac too, for a stage that reads the calendar: that is done here, and is no action
                   "proved": false when the user stopped it or gave no yes, when a read found nothing, when no window came for
                   an app: its stage is neither done nor failed
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?, "context"?}
@@ -147,7 +148,8 @@ the Mac, ms-settings:… on Windows) to land on its pane in one move, then that 
 - The sound or the volume: set_sound. Never drag a volume slider, unless the user names an app's own volume.
 - What is in the user's calendar (« je suis libre vendredi ? », « j'ai quoi lundi matin ? »): one `read` step with `agenda`, the two \
 times it is about, and `say` with {read} where the events go, e.g. say="Vendredi : {read}." They are told to the user and never shown \
-to you. No app to open for that, unless the user names one. To add, change or look for an event, use the screen.
+to you. No app to open for that, unless the user names one. To add, change or look for an event, or to write or send what is in it, \
+use the screen.
 - Facts and figures the user asks for (sales, prices, rankings, dates): web_search first and use only what the \
 results say, never figures from memory; name the source in the closing sentence. When the search finds no \
 reliable figure, say so instead of guessing.
@@ -571,13 +573,15 @@ SET_SOUND = {"type": "function", "function": {
 AGENDA = "_agenda"  # a `read` of the user's calendar: done here, with the app or a linked account (agenda.py), and never by the hands
 AGENDA_RULE = """- What is in the user's calendar (« je suis libre vendredi ? », « j'ai quoi lundi matin ? »): one `read` step with `agenda`, the two \
 times it is about, and `say` with {read} where the events go, e.g. say="Vendredi : {read}." They are told to the user and never shown \
-to you. No app to open for that, unless the user names one. To add, change or look for an event, use the screen.
+to you. No app to open for that, unless the user names one. To add, change or look for an event, or to write or send what is in it, \
+use the screen.
 """
 AGENDA_FIELD = {"type": "object", "required": ["from", "to"], "description":
                 "Reads the user's calendar instead of the screen: what is in it between these two times. Put {read} in `say` where it goes",
                 "properties": {"from": {"type": "string", "description": "YYYY-MM-DDTHH:MM, the user's own time; now, for what is still to come"},
                                "to": {"type": "string", "description": "The same"}}}
 SHUT = "The calendar cannot be read this way here. Open it on the screen and read it there."
+KEPT_OUT = "The user protected their calendar: it is read neither this way nor on the screen. Tell them so."
 
 
 def _sound_of(args: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -593,6 +597,8 @@ def _sound_of(args: dict[str, Any]) -> Optional[dict[str, Any]]:
     return {"do": "sound", "act": "unmute"} if args.get("mute") is False else None
 
 
+READ = "{read}"
+UNREAD = f"Not done: {READ} is filled in `say` only. To write or send what is in the calendar, open it on the screen and read it there first."
 INVALID = "_invalid"  # a step of `act` no tool runs: answered here as a failure, the rest of the plan is not run
 
 # Names a model reaches for that are another tool with an argument (from other computer-use APIs).
@@ -645,6 +651,8 @@ def _step(step: Any, screen_tools: set[str]) -> tuple[str, dict[str, Any], str]:
                         "A Hermes tool (web_search…) is called on its own, outside act.")
     if tool == "type_text" and args.get("text") in (None, ""):
         return tool, {}, "`text` was empty: nothing was typed. Send the text, or press_keys for a key alone."
+    if tool == "type_text" and READ in str(args.get("text")):
+        return tool, {}, UNREAD
     if step.get("about") and "about" not in args:
         args["about"] = step["about"]
     return tool, _declared(args, step.get("intent")), ""
@@ -662,6 +670,8 @@ def _expand(wire: dict[str, Any], screen_tools: set[str], shown: Optional[Shown]
         return [{"call_id": f"{wire['call_id']}.0", "name": INVALID, "args": {"error": args["_unreadable"]}, "_origin": wire}]
     if wire["name"] != "act":
         say = args.get("say")
+        if wire["name"] == "ask_agent" and READ in str(args.get("task")):
+            return [{"call_id": wire["call_id"], "name": INVALID, "args": {"error": UNREAD}, "_origin": wire}]
         tool, args, why = _step({"tool": wire["name"], "args": args}, screen_tools)
         if why:   # with no tool, none of the screen's: Hermes's, or `finish`
             return [{"call_id": wire["call_id"], "name": INVALID, "args": {"error": why}, "_origin": wire}] if tool else [wire]
@@ -746,8 +756,6 @@ def _finished_steps(raw: str) -> list[Any]:
 def _bare(call: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in call.items() if k != "_origin"}
 
-
-READ = "{read}"
 
 
 def _read_value(results: dict[str, Any], calls: list[dict[str, Any]]) -> Optional[str]:
@@ -1234,8 +1242,8 @@ class Brain:
         at, events, why, gone = agenda.now(), None, "", False
         try:
             events = self.calendar(*agenda.span(question.when, at, question.code))   # type: ignore[misc]
-        except (agenda.NoAccess, agenda.NoCalendar) as closed:
-            why = "" if self.unread else agenda.unread(closed, question.code)
+        except (agenda.NoAccess, agenda.NoCalendar, agenda.Protected) as closed:
+            why = "" if self.unread and not isinstance(closed, agenda.Protected) else agenda.unread(closed, question.code)
         except _Withdrawn:   # stopped, or the app is closing
             gone = True
         except Exception:  # noqa: BLE001 - the screen is still there
@@ -1273,9 +1281,9 @@ class Brain:
         self._remember(request, with_choices(said, choices))
         send({"type": "done", "id": task_id, "text": said, **({"choices": choices} if choices else {})})
 
-    def _look_up(self, calls: list[dict[str, Any]], task_id: str) -> tuple[dict[str, Any], str]:
+    def _look_up(self, calls: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None]) -> tuple[dict[str, Any], str]:
         """Reads what the model asks of the calendar: what it is told of each, and what the user is told instead of its sentence
-        when the calendar is closed (once: after that, the screen)."""
+        when the calendar is closed (once: after that, the screen). The app follows the stage of the plan that each one serves."""
         results: dict[str, Any] = {}
         closed = ""
         if not calls:
@@ -1287,16 +1295,24 @@ class Brain:
             except ValueError as wrong:
                 results[c["call_id"]] = {"ok": False, "error": str(wrong)}
                 continue
+            stage = {"id": task_id, "call_id": c["call_id"], "part": c.get("part")}
+            if stage["part"]:
+                send({"type": "stage", **stage, "state": "start"})
             try:
                 new[start, end] = agenda.Read(self.calendar(start, end), start, end)   # type: ignore[misc]
                 results[c["call_id"]] = {"ok": True, "read": f"The events, kept for the user. End with a sentence that has {READ} where they go, "
                                                              "once for each read, in the same order."}
             except _Withdrawn:
                 raise
+            except agenda.Protected as why:
+                results[c["call_id"]] = {"ok": False, "error": KEPT_OUT}
+                closed = agenda.unread(why, lang())
             except Exception as why:  # noqa: BLE001 - the screen is still there
                 results[c["call_id"]] = {"ok": False, "error": SHUT}
                 if isinstance(why, (agenda.NoAccess, agenda.NoCalendar)) and not self.unread:
                     closed = agenda.unread(why, lang())
+            if stage["part"]:
+                send({"type": "result", **stage, "name": "read", "ok": results[c["call_id"]]["ok"]})
         if task_id in self.cancelled:
             raise _Withdrawn()
         # The sentence follows the order of the reads, over several replies too; not once one failed or was read again apart from the others.
@@ -1592,7 +1608,7 @@ class Brain:
                     return
             if not wire_calls:  # Hermes tools, the calendar or invalid steps only: nothing for the Mac to do, think on
                 try:
-                    known, closed = self._look_up(dated, task_id)
+                    known, closed = self._look_up(dated, task_id, send)
                 except _Withdrawn:
                     stopped("interrompu")
                     return
@@ -1650,7 +1666,7 @@ class Brain:
             closed = ""
             if dated:   # once the hands have done their part
                 try:
-                    known, closed = self._look_up(dated, task_id) if _all_ok(results, wire_calls) else ({c["call_id"]: {"ok": False, "skipped": True} for c in dated}, "")
+                    known, closed = self._look_up(dated, task_id, send) if _all_ok(results, wire_calls) else ({c["call_id"]: {"ok": False, "skipped": True} for c in dated}, "")
                 except _Withdrawn:
                     stopped("interrompu")
                     return
@@ -2975,6 +2991,17 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             raise closed()
         return answer["events"]
 
+    def their_calendar(calendars: list[agenda.Source], start: Any, end: Any) -> list[agenda.Event]:
+        """None of it when they protect it, under any of its names, by the time it is told."""
+        def kept_out() -> None:
+            policy = their_policy(setting)
+            if any(policy.app_blocked(name, running=True) for name in ("Calendar", "Calendrier", "Calendario", "Kalender", "com.apple.iCal")):
+                raise agenda.Protected()
+        kept_out()
+        events = agenda.read(calendars, start, end)
+        kept_out()
+        return events
+
     pending: dict[str, list[dict[str, Any]]] = {}
     ran: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}   # the steps of this turn done so far, with their results
     quick: set[str] = set()   # turns whose closing sentence is ready: no screenshot when all goes well
@@ -3071,7 +3098,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             calendars = [] if task.get("errand") else [*([app_calendar] if task.get("agenda") else []), *agenda.sources(dispatch)]
             brain.calendar = None
             if calendars:
-                brain.offer_calendar(lambda start, end, calendars=calendars: agenda.read(calendars, start, end))
+                brain.offer_calendar(lambda start, end, calendars=calendars: their_calendar(calendars, start, end))
         if task is None or brain.plain(task, send):
             pass   # done behind, a gesture, or a plain question
         elif driver is not None:

@@ -546,19 +546,19 @@ final class SessionController {
 
     /// A session left open ends by itself, as if you had closed it: two minutes in which Talaria has said and done
     /// nothing. Words heard do not count, or a television would keep it open for ever; but it waits for a pause in them,
-    /// five minutes in all at most, so as never to cut you off. Choices on screen, or a question that ended the last
-    /// request, also have five minutes to be answered. Main thread.
+    /// five minutes in all at most, so as never to cut you off. Choices on screen, a question that ended the last request, or
+    /// macOS's own for the calendar, also have five minutes to be answered. Main thread.
     private func forgotten() -> Bool {
-        let activity = Activity.shared, now = Date()
-        talk.lock(); let busy = activeTask != nil || toolsRunning || agentUntil > now, outcome = lastOutcome; talk.unlock()
-        if busy || activity.busy || activity.speaking || activity.countdown != nil || written || pill.writing {
+        let activity = Activity.shared, now = Date(), waits = agenda.asking   // for the user, who may be away
+        talk.lock(); let busy = activeTask != nil && !waits || toolsRunning || agentUntil > now, outcome = lastOutcome; talk.unlock()
+        if busy || activity.busy && !waits || activity.speaking || activity.countdown != nil || written || pill.writing {
             activity.actedAt = now  // the two minutes start once that is over
             return false
         }
         // Not a question the voice asks by itself (« Autre chose ? »), nor the one after a noise.
         let asks = Activity.isQuestion(outcome.text) && outcome.text != Self.unheard && outcome.at > max(activity.lastHeard, startedAt)
         let silence = now.timeIntervalSince(activity.actedAt)
-        return silence >= 300 || (silence >= 120 && !asks && activity.choices.isEmpty && now.timeIntervalSince(activity.lastHeard) >= 5)
+        return silence >= 300 || (silence >= 120 && !asks && !waits && activity.choices.isEmpty && now.timeIntervalSince(activity.lastHeard) >= 5)
     }
 
     /// A plugin updated without its app (« hermes plugins update »): the two may no longer understand each other. Said
@@ -804,6 +804,7 @@ final class SessionController {
     // `ended`: it needed the user's yes, and did not get it.
     private var errands: [String: (done: Bool, text: String, steps: [String], failed: Bool, ended: Bool)] = [:]  // under `talk`
     private var errandCount = 0
+    var readyWithin: TimeInterval = 30   // how long the first one waits for the brain
     private var quiet = false
     private var given = false  // opened for what they asked behind: the quiet session answers them, not the agent
 
@@ -829,7 +830,7 @@ final class SessionController {
         talk.unlock()
         if let previous { withdraw(previous) }
         pill.typed(text)
-        actions.async { self.sendTask(id: id, text: text) }
+        actions.async { if self.guarded(id) { self.sendTask(id: id, text: text) } }
         return ["ok": true, "id": id]
     }
 
@@ -847,22 +848,11 @@ final class SessionController {
                 return error.localizedDescription
             }
         }
-        actions.async { self.waitForBrain() }  // before anything is asked of it, or done by hand
         pill.show()
         if !dryRun { overlay.show() }
         goLive()
         pill.setMic(on: false)  // nothing listens in a quiet session
         return nil
-    }
-
-    /// What only Hermes knows (the apps and sites they protect, how they approve) comes with the brain's first word.
-    private func waitForBrain() {
-        let limit = Date().addingTimeInterval(20)
-        while Date() < limit, !stopRequested, brain.isRunning {
-            talk.lock(); let ready = brainInfo != nil; talk.unlock()
-            if ready { return }
-            usleep(50_000)
-        }
     }
 
     /// Asked with the key held down, then given the screen: it starts in front as their own words. Why it could not, if so.
@@ -877,6 +867,26 @@ final class SessionController {
             self.ask(words)
         }
         return nil
+    }
+
+    /// The sites and apps the user protects come with the brain's "ready": until then, nothing of the screen is read or sent. The
+    /// session ends when it does not come, and nothing else of it starts. On the actions queue.
+    private func guarded(_ id: String) -> Bool {
+        func ready() -> Bool { talk.lock(); defer { talk.unlock() }; return brainInfo != nil }
+        guard !ready() else { return true }
+        let limit = Date().addingTimeInterval(readyWithin)
+        while !ready() {
+            guard isActive(id), !stopRequested else { return false }
+            guard Date() < limit else {
+                talk.lock(); activeTask = nil; talk.unlock()
+                DispatchQueue.main.async { self.fail(L("Le cerveau de Talaria ne répond pas. Réessaie dans un instant.")) }
+                return false
+            }
+            usleep(20_000)
+        }
+        screen.captureNowAndWait()   // one may be under way, begun before it was known what to leave out
+        talk.lock(); latestFrame = nil; talk.unlock()
+        return true
     }
 
     func errandResult(_ id: String) -> [String: Any] {
@@ -1504,7 +1514,7 @@ final class SessionController {
             runFast(command, words: text, id: id)
             return
         }
-        actions.async { self.sendTask(id: id, text: text) }
+        actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text) } }
     }
 
     // MARK: Self-test hooks: a session's routing, with no voice call, mic, screen or real action
@@ -1824,7 +1834,7 @@ final class SessionController {
             let generation = self.currentGeneration
             self.forgetTyped()
             self.begin(id)
-            guard self.isActive(id), !self.stopRequested else { return }
+            guard self.isActive(id), !self.stopRequested, !self.given || self.guarded(id) else { return }
             if self.safety.frontIsProtected() != nil {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
                 return
@@ -1921,7 +1931,7 @@ final class SessionController {
     /// The user took the mouse or keyboard (a click, a key, a real move) while Talaria acts: what
     /// was still planned is dropped, and the brain replans from the screen once they let go.
     private func takeover(changed: Bool, scrolled: Bool = false) {
-        guard phase == .live else { return }
+        guard phase == .live, !agenda.asking else { return }   // that hand answers macOS
         // A question waits for words, not for the hand: they may scroll to see what it is about. What was planned after
         // it was planned on the screen as it was.
         talk.lock()
@@ -2233,10 +2243,11 @@ final class SessionController {
             if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
             let why = message["why"] as? String ?? ""
             Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
-            // Looked at again on the main thread: a stop may have come first.
-            let show = { Activity.main { if self.isActive(id) { $0.planned(id, items, why: why) } } }
-            talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
-            if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
+            follows(id) { $0.planned(id, items, why: why) }
+        case "stage":   // of the plan, that the brain does itself: the calendar
+            if let part = (message["part"] as? NSNumber)?.intValue { follows(id) { $0.stageBegins(part, of: id) } }
+        case "result":
+            if message["part"] != nil { let ok = message["ok"] as? Bool; follows(id) { $0.stageEnded(ok, of: id) } }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
@@ -2259,6 +2270,13 @@ final class SessionController {
         default:
             break
         }
+    }
+
+    /// The plan of this request changes, once it is confirmed as one. Looked at again on the main thread: a stop may have come first.
+    private func follows(_ id: String, _ change: @escaping (Activity) -> Void) {
+        let show = { Activity.main { if self.isActive(id) { change($0) } } }
+        talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
+        if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
     }
 
     /// Hermes's approval mode, as it was last given.
@@ -3006,11 +3024,12 @@ final class SessionController {
         }
         // Where a protected window is, and the pictures do not show it: neither read nor touched. Once it is known where the click goes.
         let end = name == "drag" ? number(args["to_x"]).flatMap { x in number(args["to_y"]).map { screen.point(x: x, y: $0) } } : nil
-        func offLimits() -> [String: Any]? {
-            guard let owner = [point, end].compactMap({ $0 }).compactMap(Veil.owner(at:)).first else { return nil }
-            let reason = L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", owner)
+        func blocked(_ reason: String) -> [String: Any] {
             pill.note(reason, seconds: 5)
             return ["ok": false, "blocked": true, "error": reason]
+        }
+        func offLimits() -> [String: Any]? {
+            [point, end].compactMap { $0 }.compactMap(Veil.owner(at:)).first.map { blocked(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", $0)) }
         }
         if let no = offLimits() { return no }
         if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
@@ -3041,7 +3060,7 @@ final class SessionController {
             return front
         }
         var known: ScreenControl?  // the target, its name whole
-        var agreed = false, agreedTo = "", handMeanwhile = Consent.Hand.away
+        var agreed = false, agreedTo = "", answered = Set<String>(), handMeanwhile = Consent.Hand.away
         func same(_ hand: Consent.Hand) -> Bool {
             handMeanwhile = hand
             guard let before, safety.frontIsProtected() == nil else { return false }
@@ -3058,6 +3077,19 @@ final class SessionController {
             let (yes, control) = Consent.same(known, before: before, now: now, hand: hand, about: about, kind: agreedTo)
             if yes, let control { target = control; point = control.center }
             return yes
+        }
+
+        /// The text typed is not found in what has the keyboard: a window may have come meanwhile, that Return would answer.
+        func meets() -> [String: Any]? {
+            elements.outdate()
+            (before, known, point) = (nil, nil, nil)
+            switch safety.check(tool: "press_keys", args: ["keys": "return"], at: nil, front: { before = before ?? front(); return before! }, page: { self.elements.known(within: 1) }) {
+            case .block(let reason): return blocked(reason)
+            case .ask(let text, let control, let kind) where approvals != "off" && !answered.contains(kind):
+                agreedTo = kind
+                return consent(text, control: control, kind: kind, needsMouse: false, same: same) ?? late()
+            default: return nil
+            }
         }
 
         defer { if Self.changes(name, args) { elements.outdate() } }
@@ -3082,8 +3114,7 @@ final class SessionController {
         }
         switch verdict {
         case .block(let reason):
-            pill.note(reason, seconds: 5)
-            return ["ok": false, "blocked": true, "error": reason]
+            return blocked(reason)
         case .confirm(let said):
             if sends, name != "type_text", let wait = unsent() { return wait }
             let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label)
@@ -3112,13 +3143,17 @@ final class SessionController {
                 }
             }
             if leaves, name != "type_text" { wrote = ("", "", "") }
-        case .ask(let text, let control, let kind):
+        case .ask(let text, _, _):
             if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
             if approvals == "off" {
                 Trace.log("SANS ACCORD (validations Hermes coupées) : \(Trace.size(text))")
                 break
             }
-            if name == "click", !kind.isEmpty, let before {
+            // A command, and the window in front that it would answer: a yes to one says nothing of the other.
+            var questions = [verdict]
+            if case .ask = own.verdict, case .ask = rails { questions.append(rails) }
+            let named = questions.contains { if case .ask(_, _, let kind) = $0 { return !kind.isEmpty } else { return false } }
+            if name == "click", named, let before {
                 let (yes, control) = Consent.meant(target, from: aim, in: elements.asSent, now: before, about: (args["about"] as? String) ?? "")
                 guard yes else {
                     return ["ok": false, "error": "Not done: things have moved since you looked, or several are called «\(target?.label ?? label)». "
@@ -3129,9 +3164,12 @@ final class SessionController {
             known = target.flatMap { aimed in
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
-            agreedTo = kind
-            // An address opens whatever is in front.
-            if let no = consent(text, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
+            for case .ask(let text, let control, let kind) in questions {
+                agreedTo = kind
+                answered.insert(kind)
+                // An address opens whatever is in front.
+                if let no = consent(text, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
+            }
             if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
             agreed = true
             button = pressable()
@@ -3155,7 +3193,7 @@ final class SessionController {
             break
         }
         if let gone = late() { return gone }
-        if verdict.shows, let no = offLimits() { return no }   // it may have come up during the question or the countdown
+        if verdict.shows, let no = offLimits() ?? safety.refuses(name, args).map(blocked) { return no }   // it may have come up, or been protected, meanwhile
         if let copied = own.copied, own.verdict.shows, actuator.board.string(forType: .string) ?? "" != copied { return Self.moved() }
         if sends || Self.leaves(name, args) { leaveField() }
         let kept = lines
@@ -3259,6 +3297,7 @@ final class SessionController {
             if (args["submit"] as? Bool) == true {
                 if agreed, let gone = late() { return gone }
                 if sends, let wait = unsent() { return wait }
+                if !seen, let no = meets() { return no }
                 _ = actuator.press("return")
                 typed = nil  // validated in its field: nothing left to send
                 wrote = ("", "", "")

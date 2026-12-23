@@ -19,6 +19,10 @@ final class Agenda {
     private let store: Store
     private let queue = DispatchQueue(label: "talaria.agenda", qos: .userInitiated)
     private var used = false   // something of theirs was found there once (on the queue)
+    private let lock = NSLock()
+    private var askedUntil = Date.distantPast
+    /// macOS is asking the user for the access, or was a moment ago: the click that answered may be told late.
+    var asking: Bool { lock.withLock { Date() < askedUntil } }
 
     init(_ store: Store = .mac) { self.store = store }
 
@@ -46,8 +50,10 @@ final class Agenda {
 
     private func asked() -> Bool {
         let answered = DispatchSemaphore(value: 0), yes = Box(false)
+        lock.withLock { askedUntil = .distantFuture }
         store.ask { yes.value = $0; answered.signal() }
         answered.wait()
+        lock.withLock { askedUntil = Date() + 0.5 }
         return yes.value
     }
 

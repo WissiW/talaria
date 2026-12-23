@@ -187,9 +187,27 @@ extension SelfTest {
         main { Activity.shared.begin() }
         _ = ask("J'ai quoi demain ?")
         let list = kept(), page = main { (Activity.shared.snapshot()["items"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String } }
-        check("La conversation gardée dit qu'il a répondu, sans les titres ; la page les montre", list == ["you : J'ai quoi demain ?", "talaria : " + hidden] && leaks(page).count == 1, "\(list)")
+        check("La conversation gardée dit qu'il a répondu, sans les titres ; la page de Hermes aussi, qui peut être à l'écran", list == ["you : J'ai quoi demain ?", "talaria : " + hidden] && page == ["J'ai quoi demain ?", hidden], "\(list), \(page)")
         let lines = lock.withLock { traces.value }
         check("La trace non plus n'a aucun titre", leaks(lines).isEmpty && lines.contains { $0.hasPrefix("FIN ") && $0.contains(hidden) } && lines.contains { $0.hasPrefix("AGENDA ") }, "\(leaks(lines))")
+
+        // A stage of the plan reads the calendar; and macOS's own question, answered by hand in the middle of a request.
+        main { Activity.shared.begin() }
+        let prepared = ask("Prépare mon message à Léa"), ticks = main { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") }
+        check("L'étape du plan qui lit l'agenda est cochée comme les autres", shows(prepared) && ticks == "done done done", "« \(prepared) », \(ticks)")
+        let ran = session.testActions.count, count = diary.asked
+        diary.now(nil, [meeting("Dentiste", 1, 14), meeting("Appel avec Léa", 1, 16)])
+        main { session.testCloseField(); Activity.shared.begin() }
+        session.testPicture(0)
+        main { session.testType("Regarde demain, ensuite clique sur A") }
+        let asks = until(3) { diary.asked == count + 1 }
+        main { session.testCloseField() }
+        let patient = !session.testForgotten(after: 200), forgotten = session.testForgotten(after: 301)
+        session.testTakeover()
+        diary.click(true)
+        _ = until(4) { !reply().isEmpty }
+        check("Répondre à macOS n'est pas reprendre la main : la suite se fait", asks && Array(session.testActions.dropFirst(ran)) == ["click «A»"] && shows(reply()), "\(session.testActions.dropFirst(ran)), « \(reply()) »")
+        check("Cinq minutes sans répondre à macOS ferment la séance, pas avant", asks && patient && forgotten, "200 s : \(!patient), 301 s : \(forgotten)")
 
         // Refused, then a yes to the offer: the screen, as today.
         diary.now(false, [])

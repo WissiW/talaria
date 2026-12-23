@@ -1887,9 +1887,9 @@ class Direct:
         return self.sound.back(last.moved) if last and last.moved else self._still()  # type: ignore[union-attr]
 
     def _finish(self, last: _Done, free: bool) -> volume.Moved:
-        """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » changes
-        nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
-        if not free or not last.moved or not gestures.only_please(last.said, last.after):
+        """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » and « pour
+        cent » change nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
+        if not free or not last.moved or not gestures.only_please(last.said, last.after, os.environ.get("TALARIA_LANG") or "en"):
             return self._still()
         moved = self.sound.finish(last.moved)  # type: ignore[union-attr]
         if moved.kind == "done":

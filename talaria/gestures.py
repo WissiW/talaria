@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 Gesture = dict[str, Any]
 Tag = tuple[str, Any, str]   # what a phrase is, what it says, the phrase
@@ -453,8 +453,7 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     whole = None if "?" in new or encore or not said else _read(f"{first} {said}", code)[0]
     if whole and whole["do"] == gesture["do"] == "sound":
         if whole != gesture:
-            end = all(kind in _NOTHING or kind in ("percent", "here", "things") for kind, _, _ in _tags(said, code) or [("", "", "")])
-            if end and whole == _read(first, code)[0]:   # « à 30 », « non, 40 », « pour cent »: the end of what was corrected
+            if _ends(said, code, _NOTHING) and whole == _read(first, code)[0]:   # « à 30 », « non, 40 », « pour cent »: the end of what was corrected
                 return "nothing", None
             return "change", whole
         if not corrected:
@@ -471,12 +470,18 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     return ("" if _trim(fold(new), YES) != fold(new) else "rest"), None
 
 
-def only_please(said: Any, after: tuple[str, ...]) -> bool:
-    """Nothing more than a « please » was added to what was said: `after`, all that was heard since, each time with the sentence
-    again from its start or not."""
+def _ends(words: str, code: str, beside: Iterable[str] = ()) -> bool:
+    """« Pour cent », « sur le Mac »: the end of a level, that changes nothing to it."""
+    return all(kind in ("percent", "here", "things", *beside) for kind, _, _ in _tags(words, code) or [("", "", "")])
+
+
+def only_please(said: Any, after: tuple[str, ...], language: str = "fr") -> bool:
+    """Nothing more than a « please » or the end of the same order was added to what was said: `after`, all that was heard since,
+    each time with the sentence again from its start or not."""
     said = fold(said)
     added = [new[len(said):] if f"{new} ".startswith(f"{said} ") else new for new in map(fold, after)]
-    return not _trim(" ".join(" ".join(added).split()), PLEASE)
+    left = _trim(" ".join(" ".join(added).split()), PLEASE, PLEASE)
+    return not left or _ends(left, _read(said, language)[1])
 
 
 def has_verb(words: Any, language: str = "fr") -> bool:

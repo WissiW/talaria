@@ -343,6 +343,24 @@ def test_an_answer_that_ends_with_a_question_is_kept(monkeypatch):
     assert app.wait("done") == {"type": "done", "id": "behind-1", "text": tweet} and len(app.asked) == 2
 
 
+@pytest.mark.parametrize("ideas", [
+    ["L'eau, l'ingrédient que l'on oublie toujours de compter dans une recette", "Brasser : le guide", "Le malt en trois gestes"],   # a title of more than 60 characters
+    ["Brasser : le guide de ceux qui n'ont qu'une casserole, une cuillère en bois, un samedi de libre et beaucoup de patience", "Le malt"],
+    [f"Idée {n}" for n in range(1, 11)]], ids=["a long title", "a long end", "ten of them"])
+def test_ideas_they_asked_for_are_never_cut_into_choices(monkeypatch, ideas):
+    said = "Voici des idées, laquelle te plaît ?\n" + "\n".join(f"{n}. {idea}" for n, idea in enumerate(ideas, 1))
+    app = App(monkeypatch, reply(said))
+    app.ask("Donne-moi des idées de titre")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": said}
+
+
+def test_a_short_list_to_pick_from_still_makes_choices(monkeypatch):
+    app = App(monkeypatch, reply("Lequel ?\n1. Orsay - rive gauche\n2. Louvre"))
+    app.ask("À quelle heure ouvre le musée ?")
+    done = app.wait("done")
+    assert done["text"] == "Lequel ?" and done["choices"] == [{"title": "Orsay", "detail": "rive gauche"}, {"title": "Louvre"}]
+
+
 def test_what_the_agent_answered_can_be_recalled(monkeypatch):
     app = App(monkeypatch, reply("", ("recall", {})), reply("Le devis B."))
     app.wait("ready")

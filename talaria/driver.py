@@ -28,9 +28,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
-                     plain_address, receives, risky, says_enough, site_in_front, things, yes_for)
+                     plain_address, presses, receives, risky, says_enough, site_in_front, things, typed_keys, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -46,6 +46,7 @@ ABSENT = 120.0            # seconds without a touch of the user's: during an err
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
 SHOWN_COMMAND = 80        # characters of a command
+SHOWN_SENTENCE = 160      # characters of the sentence that asks for an access
 APP_WAIT = 3.3            # seconds an app just opened is watched for its window (Windows, Linux)
 APP_BEHIND = 1.0          # of them, for a window that shows but stays behind another
 APP_THERE = 0.3           # and for a second window, when the first was in front already
@@ -610,9 +611,12 @@ class Ended(Exception):
     """A step that waited for a yes ends without it: the sentence of brain.SPOKEN that tells the user why."""
 
 
-def _short(text: str) -> str:
-    text = _shown(text)
-    return text if len(text) <= SHOWN_NAME else text[:SHOWN_NAME - 1].rstrip() + "…"
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def _short(text: str, most: int = SHOWN_NAME) -> str:
+    return _cut(_shown(text), most)
 
 
 def _start(command: str, dangers: list[str]) -> str:
@@ -699,6 +703,7 @@ class Driver:
         self._questions = 0          # a yes answers the question of that number only
         self._yes = 0
         self._about = ""             # what this step deletes or pays, in the model's words
+        self._access = False         # what this step was asked about gives an access
         self._cancelled: Callable[[], bool] = lambda: False
         self._allowed: Optional[bool] = None   # the user's yes to Hermes's question for this session; None: Hermes asks elsewhere
         self._unasked: set[str] = set()   # kinds of action Hermes lets go without a question
@@ -725,6 +730,7 @@ class Driver:
         self._away: dict[str, list[tuple[str, str]]] = {}   # what waits in the other tabs of a terminal
         self._cut: dict[str, list[tuple[str, str]]] = {}    # the line Ctrl+U took out: Ctrl+Y puts it back
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
+        self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
         """One call of computer_use. The first time in a session, Hermes asks the user in the middle of it: after their
@@ -823,7 +829,7 @@ class Driver:
             if fresh.controls:
                 fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
             if fresh.controls or fresh.hidden:
-                self.screen = fresh
+                self.screen, self._looked_at, self._stale = fresh, self.clock(), False
                 self._ax_fresh_target, self._ax_fresh_at = self.target, self.clock()
             return fresh.listing()
         except Exception:
@@ -956,7 +962,7 @@ class Driver:
         if not can_reuse:
             try:
                 self.screen, raw = self._capture(mode)
-                self.typed = []
+                self.typed, self._looked_at, self._stale = [], self.clock(), False
                 if self.screen.hidden:
                     note = HIDDEN
                 elif not self.screen.controls and not self.screen.image:
@@ -1021,6 +1027,7 @@ class Driver:
         """A gesture that went through is waited for at the next look; an app opened or a `wait` was already."""
         if not out.get("ok", True):
             return
+        self._stale = self._stale or name in SETTLE
         if name in SETTLE:
             # After several gestures, the list may differ by what the first ones did: the last is judged on its own.
             self._moved = (max(self.clock(), self._page_at), name, self.screen.listing() if self._moved is None else "")
@@ -1231,7 +1238,7 @@ class Driver:
         names = [(_role(c), c.label) for c in under if c.label]
         # The model's own word for it. A control with no name is the icon it says it is.
         where = _role(under[0]) if under and (under[0].label or _role(under[0]) == "champ") else ""
-        return names + ([(where, called)] if called else [])
+        return names + ([(where, called)] if called else [] if names or not str(cu.get("action")).endswith("click") else [(_role(under[0]) if under else "", "")])
 
     def _window(self) -> list[tuple[str, str]]:
         return [(_role(c), c.label) for c in self.screen.controls.values() if c.label]
@@ -1243,7 +1250,9 @@ class Driver:
         if (refused := self._refused(cu)):
             return refused
         before, under = self.screen, self._under(cu)
-        self._ask(*self._question(needs, cu, under, what, called), cancelled, needs)
+        self._access = needs == "allow"
+        text, control = self._question(needs, cu, under, what, called)
+        self._ask(text, control, cancelled, needs, len(text) > 2 * SHOWN_NAME)
         self._find_again(before, under, cu, cancelled)
         return None
 
@@ -1279,6 +1288,21 @@ class Driver:
         self._look(with_image=False)
         self.typed, self.seen = typed, seen
 
+    def _look_before(self, keys: str) -> None:
+        """A key that presses a button acts on the window of now: a dialog may have come since the last look, by the gesture before it or by itself."""
+        if self.approvals != "off" and (self._stale or self.clock() - self._looked_at > 1) and presses(keys, dialog=True):
+            self._look_again()
+
+    def _pressed_by(self, text: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
+        """A space or a line break typed with no field known presses the button of the dialog in front."""
+        if not (keys := typed_keys(text)) or self._field or self.approvals == "off":
+            return None
+        self._look_before(keys)
+        if not (needs := yes_for([], waits=False, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app)):
+            return None
+        self._asked = "yes"
+        return self._agree({"action": "key", "keys": keys}, needs, keys, "", cancelled)
+
     def _same(self, before: Screen, under: list[Control], cu: dict[str, Any]) -> bool:
         """What the user said yes to is still there: `cu` gets its number of now."""
         now = self.screen
@@ -1301,12 +1325,14 @@ class Driver:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
-        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
-        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about)
+        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. An access too, whatever its button says.
+        return not self._access and any(identifies(c.label) for c in under) or _same_window(before, now, "" if self._access else self._about)
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""
         keys = str(cu.get("keys") or "")
+        if needs == "allow":
+            return self._question_of_access(keys, under, called)
         words = DELETE_WORDS if needs == "delete" else PAY_WORDS
         target = next((c for c in under if yes_for([(_role(c), c.label)], waits=True) == needs), under[0] if under else None)
         real = target.label if target is not None else ""
@@ -1326,6 +1352,19 @@ class Driver:
         if needs == "pay":
             return _say("ask_pay_any"), dialog or name
         return (_say("ask_keys"), dialog or name) if keys else (_say("ask_click", name=name or "?"), dialog)
+
+    def _question_of_access(self, keys: str, under: list[Control], called: str) -> tuple[str, str]:
+        """Who asks, and for what: in the window's own words, never the model's; its title when it has none."""
+        title, real = _short(self.screen.title), under[0].label if under else ""
+        name = _short("return" if keys == "return" else keys or real or called)
+        if any(_role(c) == "case" for c in under):   # nothing tells here whether it is on: turned off, it gives nothing
+            return _say("ask_click", name=name or "?"), title
+        said = " ".join(UNSEEN.sub("", access_asked(self._window(), self.screen.title, self.screen.app, (_role(under[0]), real) if under else None)).split())
+        if said.endswith("?"):
+            return _say("ask_allow_in", name=_short(re.sub(r"«\s*|\s*»", '"', said.strip("¿? ")), SHOWN_SENTENCE)), name
+        if said:
+            return _say("ask_allow", name=_cut(said if said[-1] in ".!…" else said + ".", SHOWN_SENTENCE)), name
+        return (_say("ask_allow_in", name=title), name) if title else (_say("ask_click", name=name or "?"), "")
 
     def _not_there(self, cancelled: Callable[[], bool], asked: bool = False, key: str = "Return") -> Optional[dict[str, Any]]:
         """On a page with a button that pays an amount, Return could be that button: only when they ask for it, and say yes."""
@@ -1580,7 +1619,7 @@ class Driver:
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
-        self._asked, self._about = "", str(args.get("about") or "")
+        self._asked, self._access, self._about = "", False, str(args.get("about") or "")
         if name not in ("open_app", "open_url") and (left := self._page_at - self.clock()) > 0:
             self.sleep(left)   # the window of a page is there before the page, with buttons of the browser's own
             if cancelled():
@@ -1632,6 +1671,8 @@ class Driver:
             if (refused := self._refused(value)):
                 return refused
             told = None
+            if not aimed and not where and (refused := self._pressed_by(text, cancelled)):
+                return refused
             if text and not text.strip() and not aimed and not self._field and (told := self._not_there(cancelled, key="Space")):
                 return told   # typed on a button, it presses it
             if submit and self.approvals != "off":   # a Return that will not be pressed is neither shown nor asked
@@ -1699,6 +1740,7 @@ class Driver:
                 if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
                     raise Stopped()
                 enter = {"action": "key", "keys": "return"}
+                self._look_before("return")
                 # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
                 searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
                 if not _looks_for(self._field) and (told := self._not_there(cancelled, bool(mark.get("asked")))):
@@ -1721,6 +1763,7 @@ class Driver:
             self._writing = self._writing and name == "press_keys"
         if name == "press_keys":
             asked = str(args.get("keys") or "")
+            self._look_before(asked)
             if self.platform != "darwin" and _RUN_BOX_RE.search(asked):
                 return {"ok": False, "refused": True, "error": _RUN_BOX}
             cu = {"action": "key", "keys": keys_for(asked, self.platform)}

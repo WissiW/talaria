@@ -25,6 +25,13 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Before paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said or typed after the
   question. No answer in a minute means no. Sending and publishing keep their three seconds, and "yes, go ahead" no longer
   holds them back.
+- Giving an access waits for your yes too: "Allow", "Always allow", "Trust", or the OK of a window that asks for one,
+  with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
+  to access the microphone. Shall I allow it?"), and your yes holds for that window only.
+- On the Mac, switching an app on in a privacy page is asked too; switching it off is not. Refusing, a cookie banner,
+  a blocked video or an ordinary question asks nothing.
+- Sending money is a payment: "Send $50", or "Send" in a transfer form, waits for your yes instead of three seconds. A
+  message that only mentions a price keeps its three seconds.
 - The question names the right thing, and your yes holds for that thing only: a yes to deleting one photo can no longer
   delete the next, "delete it" never pays, "pay it" never deletes, and an amount that is not the total is never said.
 - The yes people really say counts ("ben oui", "absolutely", "genau"). One said too early makes the voice ask again. A

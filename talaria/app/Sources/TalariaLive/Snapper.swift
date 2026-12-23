@@ -181,6 +181,9 @@ enum Snapper {
         var children: [AXUIElement] = []
     }
 
+    static let longText = 240   // characters: the sentence of a system dialog, before the lists cut it
+    static func value(of text: String, in role: String) -> String { String(text.prefix(role == "AXStaticText" ? longText : 80)) }
+
     private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
                                   kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
 
@@ -198,7 +201,7 @@ enum Snapper {
         values.name = texts.first(where: { !$0.isEmpty && $0.count <= 120 }) ?? ""
         if let held = list[3] as? String {
             let text = held.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text != values.name { values.value = String(text.prefix(80)) }
+            if text != values.name { values.value = value(of: text, in: values.role) }
         } else if let state = list[3] as? NSNumber, Inspector.toggleRoles.contains(values.role) {
             values.value = state.intValue != 0 ? "on" : "off"  // a box, a switch or a choice: whether it is on
         }

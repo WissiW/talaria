@@ -102,7 +102,8 @@ test('a refusal is heard in the four languages, a yes never is', () => {
 })
 
 test('a bare refusal asks for nothing else; one that goes on is a new request', () => {
-  for (const bare of ['Non', 'non attends', 'Ne l’envoie pas', "Don't send it", 'No lo envíes', 'Nicht senden', 'Non non ne le supprime pas !']) assert.ok(isBareRefusal(bare), bare)
+  for (const bare of ['Non', 'non attends', 'Ne l’envoie pas', "Don't send it", 'No lo envíes', 'Nicht senden', 'Non non ne le supprime pas !',
+    'N’autorise pas', 'Non, ne l’autorise pas', "Don't allow it", 'No lo permitas', 'No lo autorices', 'Nicht erlauben', 'Erlaube das nicht']) assert.ok(isBareRefusal(bare), bare)
   for (const more of ['Non, envoie-le à Paul', 'attends, mets lundi', "don't send it to Paul but to Marie", 'nein, an Klaus', 'Oui']) assert.ok(!isBareRefusal(more), more)
 })
 
@@ -122,7 +123,7 @@ test('the Mac refuses on the very same words', () => {
   for (const [here, there] of [['const REFUSALS', 'let refusals'], ['const NOT_REFUSALS', 'let notRefusals'], ['const AROUND_REFUSAL', 'let aroundRefusal'],
     ['const STOPS ', 'let stopWords'], ['const STOP_FILLER ', 'let stopFiller'], ['const UNDO ', 'let undo'], ['const AGENT ', 'let agentWords'],
     ['const YES ', 'let yeses'], ['const BESIDE_YES ', 'let besideYes'], ['const DELETE_YES ', 'let deleteYes'], ['const BESIDE_DELETE ', 'let besideDelete'],
-    ['const PAY_YES ', 'let payYes'], ['const BESIDE_PAY ', 'let besidePay'], ['const HESITATIONS ', 'let hesitations']]) {
+    ['const PAY_YES ', 'let payYes'], ['const BESIDE_PAY ', 'let besidePay'], ['const ALLOW_YES ', 'let allowYes'], ['const BESIDE_ALLOW ', 'let besideAllow'], ['const HESITATIONS ', 'let hesitations']]) {
     assert.ok(list(js, here).length >= 5, here)
     assert.deepEqual(list(swift, there), list(js, here), there)
   }
@@ -159,24 +160,39 @@ test('anything else is not a yes', () => {
 })
 
 const PAYMENT = 'Je paie « 45 € » ?'
+const ACCESS = '« Zoom » souhaite utiliser votre micro. J’autorise ?'
 
-test('« supprime-le » is no yes to a payment, « paie-le » none to a deletion, and each ends the other question', () => {
+test('« supprime-le » is a yes to a deletion only, « paie-le » to a payment, « autorise-le » to an access, and each ends the other questions', () => {
   const verbs = {
-    fr: [['Supprime-le', 'Efface-le', 'OK supprime', 'Oui, supprime-le', 'Supprime'], ['Paie-le', 'Paye-la', 'OK paie', 'Oui, tu peux payer', 'Achète-le']],
-    en: [['Delete it', 'Yes, delete it', 'Delete them'], ['Pay it', 'Yes, pay', 'Buy it']],
-    es: [['Bórralo', 'Sí, elimínalo'], ['Págalo', 'Sí, paga']],
-    de: [['Lösch es', 'Ja, lösche es'], ['Bezahl es', 'Ja, bezahlen']]
+    fr: [['Supprime-le', 'Efface-le', 'OK supprime', 'Oui, supprime-le', 'Supprime'], ['Paie-le', 'Paye-la', 'OK paie', 'Oui, tu peux payer', 'Achète-le'],
+      ['Autorise-le', 'Autorise-les', 'OK autorise', 'Oui, tu peux autoriser', 'Autorise']],
+    en: [['Delete it', 'Yes, delete it', 'Delete them'], ['Pay it', 'Yes, pay', 'Buy it'], ['Allow it', 'Yes, allow it', 'Allow']],
+    es: [['Bórralo', 'Sí, elimínalo'], ['Págalo', 'Sí, paga'], ['Permítelo', 'Autorízalo', 'Sí, puedes permitirlo']],
+    de: [['Lösch es', 'Ja, lösche es'], ['Bezahl es', 'Ja, bezahlen'], ['Erlaub es', 'Ja, erlaube es', 'Zulassen']]
   }
-  for (const [code, [deletes, pays]] of Object.entries(verbs)) {
+  const asked = [[QUESTION, 'delete'], [PAYMENT, 'pay'], [ACCESS, 'allow']]
+  for (const [code, said] of Object.entries(verbs)) {
     useLanguage(code)
-    for (const [words, question, kind] of [...deletes.map(w => [w, PAYMENT, 'pay']), ...pays.map(w => [w, QUESTION, 'delete'])]) {
-      assert.equal(isYes(words, question, kind), false, `${code}: ${words}`)
-      assert.equal(leavesQuestion(words, question, kind), false, `${code}: ${words}`)
-    }
-    for (const [words, question, kind] of [[pays[0], PAYMENT, 'pay'], [deletes[0], QUESTION, 'delete']]) assert.equal(isYes(words, question, kind), true, words)
-    for (const words of [pays[0], deletes[0]]) assert.equal(isYes(words, 'Hermes ?', ''), false, 'neither is a yes to anything else: ' + words)
+    said.forEach((list, own) => asked.forEach(([question, kind], other) => {
+      if (own === other) return assert.equal(isYes(list[0], question, kind), true, `${code}: ${list[0]}`)
+      for (const words of list) {
+        assert.equal(isYes(words, question, kind), false, `${code}: ${words} (${kind})`)
+        assert.equal(leavesQuestion(words, question, kind), false, `${code}: ${words} (${kind})`)
+      }
+    }))
+    for (const [words] of said) assert.equal(isYes(words, 'Hermes ?', ''), false, 'none is a yes to anything else: ' + words)
   }
   useLanguage('fr')
+})
+
+test('an access: the general yes counts, the verb of the question alone does not', () => {
+  useLanguage('fr')
+  for (const words of ['Oui', 'Vas-y', 'Oui, autorise', 'Oui, autorise Zoom', "D'accord, tu peux l'autoriser", 'Yes', 'Ja']) assert.equal(isYes(words, ACCESS, 'allow'), true, words)
+  for (const words of ['Autorise', "J'autorise", 'Autoriser', 'Zoom', 'Allow', 'Erlauben']) {
+    assert.equal(isYes(words, ACCESS, 'allow'), false, words)
+    assert.equal(leavesQuestion(words, ACCESS, 'allow'), true, words)
+  }
+  for (const words of ["N'autorise pas", 'Oui, autorise aussi la caméra', 'Refuse', "Don't allow it"]) assert.equal(isYes(words, ACCESS, 'allow'), false, words)
 })
 
 test('the verb of the question, or its own words, are no yes and cancel nothing', () => {
@@ -189,8 +205,8 @@ test('the verb of the question, or its own words, are no yes and cancel nothing'
 })
 
 test('a sentence that holds a yes, or begins with one, is told from one that does not', () => {
-  for (const text of ['Je clique sur « OK » ?', 'Je supprime « OK.txt » ?', 'Are you sure?', 'Oui, je le fais ?', 'Je supprime « la photo du mariage » ?', 'Je paie « la facture » ?']) assert.equal(holdsYes(text), true, text)
-  for (const text of [QUESTION, 'Je clique sur « Oklahoma » ?', 'Je paie « 45 € » ?', '']) assert.equal(holdsYes(text), false, text)
+  for (const text of ['Autorise-le', 'You can allow it in the settings. Shall I allow this?', 'Je clique sur « OK » ?', 'Je supprime « OK.txt » ?', 'Are you sure?', 'Oui, je le fais ?', 'Je supprime « la photo du mariage » ?', 'Je paie « la facture » ?']) assert.equal(holdsYes(text), true, text)
+  for (const text of [QUESTION, ACCESS, 'Je clique sur « Oklahoma » ?', 'Je paie « 45 € » ?', '']) assert.equal(holdsYes(text), false, text)
   assert.equal(opensWithYes('Oui et envoie-le à Paul'), true)
   assert.equal(opensWithYes('Ouvre Notes'), false)
 })
@@ -204,7 +220,7 @@ test('a stop stops everything, « annule » only what is being asked, and the ag
 
 test('no sentence Talaria says itself around a question holds a yes', () => {
   const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
-  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped',
+  const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_allow', 'ask_allow_in', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped',
     'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent', 'ask_send', 'ask_send_keys', 'ask_site', 'ask_return']
   const texts = Object.values(WORDS).map(w => w.look)
   for (const key of wanted) {

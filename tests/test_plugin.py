@@ -74,6 +74,19 @@ def test_one_yes_never_covers_another_button():
     assert len(keys) == 2
 
 
+def test_one_yes_to_an_access_never_covers_another_access():
+    """The button has the same name in every dialog: its window tells them apart, and « Always » is for that one."""
+    plugin = Talaria(Ctx(guard_scope="everywhere"))
+
+    def key(sentence, **click):
+        labels = [sentence, "Ne pas autoriser", "Autoriser"]
+        see(plugin, "a", json.dumps({"app": "Alerte", "elements": [{"index": i, "label": label, "bounds": [0, 40 * i, 100, 30]} for i, label in enumerate(labels, 1)]}))
+        return plugin.pre_tool_call("computer_use", {"action": "click", **click}, session_id="a")["rule_key"]
+    for click in ({"element": 3}, {"coordinate": [50, 130]}, {"action": "key", "keys": "return"}, {"action": "key", "keys": "space"}, {"action": "type", "text": "\n"}):
+        micro = key("« Zoom » souhaite utiliser le micro.", **click)
+        assert micro == key("« Zoom » souhaite utiliser le micro.", **click) != key("« Zoom » souhaite contrôler cet ordinateur.", **click)
+
+
 def test_versions_agree():
     version = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["version"]
     assert json.loads((ROOT / "dashboard" / "manifest.json").read_text(encoding="utf-8"))["version"] == version

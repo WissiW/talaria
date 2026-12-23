@@ -7,6 +7,7 @@ struct Front {
     var controls: [ScreenControl] = []
     var under: [Consent.Named] = []
     var cut = false   // there was more in the window than was read
+    var over = false  // the window of another app than the one in front: a system dialog takes no app's place
 
     /// The window alone: the menu bar is there whatever it asks.
     var window: [Consent.Named] {
@@ -22,7 +23,7 @@ struct Front {
     }
 }
 
-/// A payment or a deletion: which steps wait for the user's yes, and the words of the question. The rules and the word
+/// A payment, a deletion or an access: which steps wait for the user's yes, and the words of the question. The rules and the word
 /// lists are those of safety.py and driver.py (a test there compares the lists).
 enum Consent {
     typealias Named = (kind: String, name: String)
@@ -102,12 +103,14 @@ enum Consent {
     /// Nothing brings it back.
     private static let forGood = "definitivement|irreversible|permanent|(?:can ?not|can't) be undone|definitivamente|no se puede deshacer"
         + "|endgultig|unwiderruflich|nicht (?:mehr )?ruckgangig"
-    private static let money = "(?:€|\\$|£|¥|(?<![a-z])(?:eur|usd|gbp|chf|euros?|dollars?)(?![a-z]))"
+    private static let money = "(?:€|(?:(?<![a-z])(?:us|ca|au|nz|hk|mx|a|c|r|s))?\\$|£|¥|₹|(?<![a-z])(?:eur|usd|gbp|chf|cad|aud|mxn|brl|inr|sek|nok|dkk|pln|kr|zł|euros?|dollars?)(?![a-z]))"
     /// What tells one thing from the next in a button's name: a file with its extension, a name in quotes.
     private static let oneThing = "(?i)\\w\\.(?=[a-z0-9]*[a-z])[a-z0-9]{2,5}(?![a-z0-9])|[\"“„«][^\"“”„«»]{2,}[\"“”»]"
     private static let pressed: Set<String> = ["bouton", "menu", "image", "contrôle", ""]   // "": a control with no name of its own
     private static let smallWindow = 20   // controls: a dialog, not the app's own window
     private static let dialogReach = 6    // controls: how far a dialog's buttons stand from its words
+    private static let accessReach = 20   // the same, for a page that first lists all that the access is for
+    private static let texts: Set<String> = ["texte", "contrôle", "image"]
 
     private static func found(_ pattern: String, in text: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
 
@@ -209,25 +212,158 @@ enum Consent {
     static func paysHere(_ window: [Named], title: String) -> String? {
         let total = totals(window, title: title)
         return window.first {
-            $0.kind == "bouton" && (total || !amounts($0.name).isEmpty) && does($0, payWords + amountWords + formWords + orderWords)
+            $0.kind == "bouton" && ((total || !amounts($0.name).isEmpty) && does($0, payWords + amountWords + formWords + orderWords)
+                || sendsMoney($0) || says("sends", $0.name) && transfers(window))
         }?.name
     }
 
-    /// What the dialog in front asks to agree to: "delete" or "pay", and its words; or nothing.
-    static func dialogAsks(_ window: [Named], title: String = "", web: Bool = false) -> (kind: String, words: String) {
-        let ways = Set(noWords.map(plain)), texts = ["texte", "contrôle", "image"]
+    // MARK: An access, and money that is sent (the rules are safety.py's, sent by the plugin)
+
+    private static func rule(_ name: String, finds text: String) -> Bool { Settings.shared.rules.consent[name]?.found(in: text) ?? false }
+    private static func says(_ name: String, _ label: String) -> Bool { rule(name, finds: plain(label)) }
+
+    /// A control of this kind, called so, gives an access. A question in a text only asks for it.
+    private static func allows(_ control: Named) -> Bool {
+        if pressed.contains(control.kind) || control.kind == "case" {
+            return !control.name.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+                && (["bouton", "menu", "case"].contains(control.kind) || control.name.filter { $0 == " " }.count < 8)
+                && says("allows", control.name) && !says("ordinary", control.name) && (control.kind != "case" || says("opens", control.name))
+        }
+        return ["lien", "ligne", "texte"].contains(control.kind) && says("allows_alone", control.name)
+    }
+
+    /// « Tout autoriser », in the banner of a page: its name says nothing else, and the last words before it are about cookies. Or
+    /// « Autoriser » under a video held back.
+    private static func aboutCookies(_ control: Named, _ seen: Front, web: Bool) -> Bool {
+        guard says("banner", control.name) else { return false }
+        if says("cookies", control.name) { return true }
+        let window = seen.window, places = window.indices.filter { window[$0] == control }
+        guard web, !places.isEmpty else { return false }
+        let requests = accesses(seen, web: web), asked = Set(requests.map(\.place))
+        if asked.contains(-1) || namedSo(window, requests) { return false }
+        func speaks(_ place: Int) -> Bool { texts.contains(window[place].kind) && says("cookies", window[place].name) }
+        return places.allSatisfy { at in
+            if let said = (max(0, at - accessReach)..<at).last(where: { asked.contains($0) || speaks($0) }) { return !asked.contains(said) }
+            let beside = window[max(0, at - 2)..<at].map(\.name)
+            return beside.contains { says("held", $0) } && !beside.contains { says("own", $0) || says("yours", $0) }
+                || asked.isEmpty && (at + 1..<max(at + 1, min(window.count, at + 1 + dialogReach))).contains(where: speaks)
+        }
+    }
+
+    /// Who asks has a name that speaks of cookies: no word on them can be trusted then.
+    private static func namedSo(_ window: [Named], _ asked: [(place: Int, said: String)]) -> Bool {
+        asked.contains { found("\\b(?:cookie|traceur|tracker)", in: plain(($0.place > 0 ? window[$0.place - 1].name + " " : "") + $0.said)) }
+    }
+
+    /// The sentences in front that say who asks for an access, and for what, each with its place.
+    private static func accesses(_ seen: Front, web: Bool) -> [(place: Int, said: String)] {
+        let window = seen.window, all: [Named] = [("texte", seen.title)] + window, strict = web || window.count > smallWindow
+        return all.enumerated().compactMap { (next, control) -> (place: Int, said: String)? in
+            guard texts.contains(control.kind) else { return nil }
+            var text = control.name
+            let halves = next < window.count && texts.contains(window[next].kind) && says("wants_what", text)
+            if halves {
+                let then = window[next].name
+                text += " " + then.prefix(1).lowercased() + then.dropFirst()
+            }
+            let sentences = text.replacingOccurrences(of: "(?<=[.!?])\\s+", with: "\u{1}", options: .regularExpression).split(separator: "\u{1}").map(String.init)
+            return sentences.first {
+                (halves && web || says("grants", $0) && (!strict || says("yours", $0))) && !says("panes", $0) && !(web && says("asks_cookies", $0))
+                    && !(declared($0) == "pay" && !amounts($0).isEmpty)
+            }.map { (next - 1, $0) }
+        }
+    }
+
+    /// The sentence this button (else the first that says yes) answers, the nearest one; "" when the window has none.
+    private static func accessAsked(_ seen: Front, web: Bool, for control: Named?) -> String {
+        let window = seen.window
+        let place = control.flatMap { control in window.firstIndex { $0 == control } } ?? window.firstIndex { allows($0) || agrees($0) } ?? 0
+        return accesses(seen, web: web).filter { !web || abs($0.place - place) <= accessReach }.min { abs($0.place - place) < abs($1.place - place) }?.said ?? ""
+    }
+
+    /// Not a bubble of a chat, that says « Non » or « Ok » too.
+    private static func pressable(_ control: Named) -> Bool { pressed.contains(control.kind) || control.kind == "lien" }
+
+    /// The sentence of the dialog in front whose button gives an access. `names`: the control pressed, that has to be one that says
+    /// yes there: by its name, or, beside a button that refuses, any other (« Partager », « Associer », an icon).
+    private static func accessDialog(_ seen: Front, web: Bool, for names: [Named]? = nil) -> String {
+        let window = seen.window, small = !web && window.count <= smallWindow, asked = accesses(seen, web: web)
+        guard !asked.isEmpty else { return "" }
+        let named = namedSo(window, asked), here = names.map { names in names.filter { name in window.contains { $0 == name } } }
+        for (place, said) in asked {
+            var near: [Named] = small ? window : place < 0 ? [] : Array(window[(place + 1)..<min(window.count, place + 1 + accessReach)])
+            if !small, !named, let cookies = near.firstIndex(where: { texts.contains($0.kind) && says("cookies", $0.name) }) {
+                near = Array(near[..<cookies])   // what follows a cookie banner is its own
+            }
+            let waysOut = near.indices.filter { pressable(near[$0]) && (says("refuses", near[$0].name) || !small && says("closes", near[$0].name)) }
+            func saysYes(_ control: Named, at place: Int? = nil) -> Bool {
+                if ["refuses", "closes", "aside"].contains(where: { says($0, control.name) }) { return false }
+                if agrees(control) || says("allows", control.name) || says("accepts", control.name) { return true }
+                return !waysOut.isEmpty && pressed.contains(control.kind) && control.kind != "menu"
+                    && (small || place.map { place in waysOut.contains { abs(place - $0) <= 2 } } ?? true)
+            }
+            let yes = Set(near.indices.filter { pressable(near[$0]) && saysYes(near[$0], at: $0) }.map { near[$0].name })
+            if waysOut.isEmpty, !small || yes.isEmpty { continue }
+            guard let names, let here else {   // nothing to give where the only way on is to the settings
+                if !yes.isEmpty || small && !near.contains(where: { says("aside", $0.name) }) { return said }
+                continue
+            }
+            if here.isEmpty ? names.contains(where: { pressable($0) && saysYes($0) }) : here.contains(where: { $0.kind != "champ" && yes.contains($0.name) }) { return said }
+        }
+        return ""
+    }
+
+    /// A button that gives an access, in a dialog or with its way out beside it: the one that Return, or a space, may press.
+    private static func allowButton(_ seen: Front, web: Bool) -> Bool {
+        let window = seen.window, small = !web && window.count <= smallWindow
+        return window.enumerated().contains { place, control in
+            pressed.contains(control.kind) && control.kind != "menu" && allows(control)
+                && (small || window[max(0, place - dialogReach)..<min(window.count, place + dialogReach + 1)].contains { pressable($0) && (says("refuses", $0.name) || says("closes", $0.name)) })
+                && !aboutCookies(control, seen, web: web)
+        }
+    }
+
+    /// « Envoyer 50 € »: not a message, a payment.
+    private static func sendsMoney(_ control: Named) -> Bool {
+        if pressed.contains(control.kind) || control.kind == "lien" { return rule("sends_money", finds: fold(control.name)) }
+        return ["ligne", "texte"].contains(control.kind) && rule("sends_only_money", finds: fold(control.name))
+    }
+
+    /// A form with an amount, and who gets it; a mail about one has a subject, or a place for its message and none for the amount.
+    private static func transfers(_ window: [Named]) -> Bool {
+        let labels = window.filter { texts.contains($0.kind) || ["champ", ""].contains($0.kind) }
+        func has(_ rule: String, field: Bool = false) -> Bool { labels.contains { (!field || $0.kind == "champ") && says(rule, $0.name) } }
+        guard has("how_much"), !has("subject") else { return false }
+        if has("how_much", field: true) || labels.contains(where: { $0.kind == "champ" && !amounts($0.name).isEmpty }) { return has("to_whom") || has("to") }
+        return has("to_whom") && !has("writes", field: true) && labels.contains { !amounts($0.name).isEmpty }
+    }
+
+    /// What the dialog in front asks to agree to: "delete", "pay" or "allow", and its words; or nothing.
+    static func dialogAsks(_ seen: Front, web: Bool = false) -> (kind: String, words: String) {
+        // First: what it lists of an access may speak of deleting (« Voir, modifier et supprimer vos fichiers »).
+        let access = accessDialog(seen, web: web)
+        return access.isEmpty ? otherDialog(seen, web: web) : ("allow", access)
+    }
+
+    /// The same, for a deletion or a payment.
+    private static func otherDialog(_ seen: Front, web: Bool) -> (kind: String, words: String) {
+        let window = seen.window, title = seen.title
+        let ways = Set(noWords.map(plain))
         let refuses = { (control: Named) in ways.contains(plain(control.name)) }
         if !web, window.count <= smallWindow {
             let wayOut = window.contains(where: refuses)
             for text in [title] + window.filter({ texts.contains($0.kind) }).map(\.name) {
                 let kind = declared(text)
                 if kind == "delete" || kind == "pay" && !amounts(text).isEmpty, wayOut || found(sure, in: fold(text)) { return (kind, text) }
+                if wayOut, rule("sends_money", finds: fold(text)) { return ("pay", text) }
             }
-            return ("", "")
+            return (transfers(window) ? "pay" : "", "")
         }
         // A page, or an app's own window, mostly speaks of deleting: only a question, or a warning, with its two buttons beside it.
-        for (place, control) in window.enumerated() where texts.contains(control.kind) && declared(control.name) == "delete" {
+        for (place, control) in window.enumerated() where texts.contains(control.kind) {
             let near = window[max(0, place - dialogReach)..<min(window.count, place + dialogReach + 1)]
+            if rule("sends_money", finds: fold(control.name)), near.contains(where: refuses), near.contains(where: { agrees($0) || says("sends", $0.name) }) { return ("pay", control.name) }
+            guard declared(control.name) == "delete" else { continue }
             if control.name.trimmingCharacters(in: .whitespaces).hasSuffix("?") || near.contains(where: { found(forGood, in: fold($0.name)) }),
                near.contains(where: refuses),
                near.contains(where: { $0.name != control.name && (agrees($0) || pressed.contains($0.kind) && does($0, deleteWords)) }) {
@@ -241,14 +377,33 @@ enum Consent {
     /// Its first word only agrees (« OK », « Continuer »).
     private static func agrees(_ control: Named) -> Bool { control.kind != "champ" && answers.contains(String(plain(control.name).prefix { $0 != " " })) }
 
-    /// "pay" or "delete" when the user has to say yes first, "" when it runs or its few seconds are enough. `names`: the
-    /// control acted on, and what the model calls it; `waits`: it already waits for a countdown; `typing`: a text has the keyboard.
-    static func needs(_ names: [Named], waits: Bool, intent: String = "none", keys: String = "", front: () -> Front = { Front() },
+    /// "pay", "delete" or "allow" when the user has to say yes first, "" when it runs or its few seconds are enough. `names`: the
+    /// control acted on, and what the model calls it; `waits`: it already waits for a countdown; `typing`: a text has the keyboard;
+    /// `glance`: the window as it was last read. With no button that refuses, a name the rules do not know gives nothing.
+    static func needs(_ names: [Named], waits: Bool, intent: String = "none", keys: String = "", front: () -> Front = { Front() }, glance: (() -> Front)? = nil,
                       web: Bool = false, typing: Bool = false) -> String {
         if names.contains(where: orders) { return "pay" }   // whatever else the page asks
-        if ["return", "space"].contains(keys) || names.contains(where: agrees) {
-            let seen = front(), asked = dialogAsks(seen.window, title: seen.title, web: web).kind
+        let presses = Judge.endsLine(keys) || ["space", "shift+space"].contains(keys), agreed = names.contains(where: agrees)
+        let given = names.filter { allows($0) && !($0.kind == "case" && web) }
+        if presses || agreed || names.contains(where: { says("accepts", $0.name) })
+            || names.contains(where: pressable) && (glance.map { $0().window.contains { pressable($0) && (says("refuses", $0.name) || says("closes", $0.name)) } } ?? true) {
+            let seen = front(), web = web && !seen.over
+            if !names.isEmpty, !accessDialog(seen, web: web, for: names).isEmpty { return "allow" }
+            let asked = presses ? dialogAsks(seen, web: web).kind : agreed ? otherDialog(seen, web: web).kind : ""
             if !asked.isEmpty { return asked }
+            if presses, allowButton(seen, web: web) { return "allow" }
+        }
+        if !given.isEmpty {
+            // The banner's button by its real name: the model's word for it is not judged apart.
+            let seen = web ? front() : Front(), window = seen.window, known = given.filter { name in window.contains { $0 == name } }
+            if !(known.isEmpty ? given : known).contains(where: { aboutCookies($0, seen, web: web && !seen.over) }) { return given.contains { does($0, payWords) } ? "pay" : "allow" }
+        }
+        // The switches of a privacy page of the Mac's settings: each gives an access to one app.
+        if !web, names.contains(where: { $0.kind == "case" }), front().window.contains(where: { says("panes", $0.name) }) { return "allow" }
+        if names.contains(where: sendsMoney) { return "pay" }
+        if names.contains(where: { pressed.contains($0.kind) && says("sends", $0.name) }) {
+            let seen = front()
+            if transfers(seen.window) || dialogAsks(seen, web: web && !seen.over).kind == "pay" { return "pay" }
         }
         guard waits else { return "" }
         if deleteKeys.contains(keys), !(textKeys.contains(keys) && (web || typing)) { return "delete" }
@@ -263,9 +418,27 @@ enum Consent {
         return ["pay", "delete"].contains(intent) ? intent : ""
     }
 
-    static func short(_ text: String) -> String {
-        let text = String(text.map { "«»".contains($0) ? "\"" : $0 }).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return text.count <= 40 ? text : text.prefix(39).trimmingCharacters(in: .whitespaces) + "…"
+    static func short(_ text: String, _ most: Int = 40) -> String {
+        cut(String(text.map { "«»".contains($0) ? "\"" : $0 }).split(whereSeparator: \.isWhitespace).joined(separator: " "), most)
+    }
+
+    private static func cut(_ text: String, _ most: Int) -> String {
+        text.count <= most ? text : text.prefix(most - 1).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    private static let shownSentence = 160   // characters of the sentence that asks for an access
+
+    /// Who asks, and for what: in the window's own words, never the model's; its title when it has none. `name`: the button's, or the key.
+    private static func questionOfAccess(_ under: [Named], _ name: String, _ seen: Front, web: Bool) -> (text: String, control: String) {
+        let title = short(seen.title), click = L("Je clique sur « %@ » ?", name.isEmpty ? "?" : name)
+        if under.contains(where: { $0.kind == "case" }) { return (click, title) }
+        let said = accessAsked(seen, web: web && !seen.over, for: under.first).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if said.hasSuffix("?") {
+            let own = said.trimmingCharacters(in: CharacterSet(charactersIn: "¿? \u{a0}\u{202f}"))
+            return (L("« %@ » : j'autorise ?", short(own.replacingOccurrences(of: "«\\s*|\\s*»", with: "\"", options: .regularExpression), shownSentence)), name)
+        }
+        if let last = said.last { return (L("%@ J'autorise ?", cut(".!…".contains(last) ? said : said + ".", shownSentence)), name) }
+        return title.isEmpty ? (click, "") : (L("« %@ » : j'autorise ?", title), name)
     }
 
     /// The question, short and naming the thing, and the control's own name when the question does not hold it. `under`: what the
@@ -274,6 +447,7 @@ enum Consent {
                          front: Front = Front(), web: Bool = false) -> (text: String, control: String) {
         let target = under.first { Consent.needs([$0], waits: true) == needs } ?? under.first
         let name = short(keys.isEmpty ? target?.name ?? called : keys)
+        if needs == "allow" { return questionOfAccess(under, short(keys.isEmpty ? under.first { !$0.name.isEmpty }?.name ?? called : keys), front, web: web) }
         let about = maySay(about, needs, [front.title] + front.window.map(\.name) + under.map(\.name)) ? short(about) : ""
         func ask(_ thing: String) -> String { needs == "delete" ? L("Je supprime « %@ » ?", thing) : L("Je paie « %@ » ?", thing) }
         if !typed.isEmpty {
@@ -285,7 +459,7 @@ enum Consent {
                 && !deleteWords.contains { holds(name, $0) }
             return (row ? ask(name) : L("Je clique sur « %@ » ?", name), "")
         }
-        let asked = dialogAsks(front.window, title: front.title, web: web), dialog = asked.kind == needs ? short(asked.words) : ""
+        let asked = dialogAsks(front, web: web && !front.over), dialog = asked.kind == needs ? short(asked.words) : ""
         if !about.isEmpty { return (ask(about), dialog.isEmpty ? name : dialog) }
         if needs == "pay" { return (L("Je lance le paiement ?"), dialog.isEmpty ? name : dialog) }
         return keys.isEmpty ? (L("Je clique sur « %@ » ?", name.isEmpty ? "?" : name), dialog)
@@ -310,8 +484,8 @@ enum Consent {
     enum Hand { case away, scrolled, used }
 
     /// What the user said yes to is still there. `target`: the control, none for keys or a bare point; `about`: what the model says
-    /// it is about. The control as it is now, if there is one.
-    static func same(_ target: ScreenControl?, before: Front, now: Front, hand: Hand = .away, about: String = "") -> (yes: Bool, control: ScreenControl?) {
+    /// it is about; `kind`: of the question. The control as it is now, if there is one.
+    static func same(_ target: ScreenControl?, before: Front, now: Front, hand: Hand = .away, about: String = "", kind: String = "") -> (yes: Bool, control: ScreenControl?) {
         guard now.app == before.app, now.under.map(\.name) == before.under.map(\.name) || target != nil else { return (false, nil) }
         var here: ScreenControl?
         if let target {
@@ -321,8 +495,9 @@ enum Consent {
             guard named[0].count == named[1].count, near.count == 1, beside(target, in: before) == beside(near[0], in: now) else { return (false, nil) }
             here = near[0]
         }
-        // Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
-        if (target.map { [$0.label] } ?? before.under.map(\.name)).contains(where: identifies) { return (true, here) }
+        // Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. An access too, whatever its button says.
+        let about = kind == "allow" ? "" : about
+        if kind != "allow", (target.map { [$0.label] } ?? before.under.map(\.name)).contains(where: identifies) { return (true, here) }
         return (hand != .used && sameWindow(before, now, about: about, scrolled: hand == .scrolled), here)
     }
 

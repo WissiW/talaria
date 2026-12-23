@@ -34,8 +34,8 @@ session into your Hermes history.
 - **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
-- **Asks before it matters.** Sends wait a few seconds so you can stop them; payments, deletions and dangerous
-  commands wait for your yes; banking and password apps are off limits.
+- **Asks before it matters.** Sends wait a few seconds so you can stop them; payments, deletions, giving an app
+  or a site access and dangerous commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
@@ -127,7 +127,7 @@ Pick the colour of the sphere and the capsule, or let it follow your theme.
 
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
-- **Your approvals rule.** Payments, deletions and dangerous commands wait for your yes: a click, or a yes said or typed
+- **Your approvals rule.** Payments, deletions, giving an access and dangerous commands wait for your yes: a click, or a yes said or typed
   after the question. Sends and publications are shown for three seconds, for you to stop them. A command Talaria wrote
   itself, an order to your agent and a site you did not name are shown first too. Turn approvals off in Hermes and none
   of this is asked.

@@ -34,6 +34,7 @@ struct Rule {
 struct Rules {
     let terminals, editors, codeEditors, receives, erases: Rule
     let risky: [Rule]
+    let consent: [String: Rule]   // what gives an access or sends money (Consent)
     // What tells a site that was named from one that was not.
     let goes: String, little, owners, sharedHosts: Set<String>, knownAs: [String: String]
 
@@ -41,6 +42,7 @@ struct Rules {
         let rule = { (key: String) in Rule(lists[key] as? String) }
         (terminals, editors, codeEditors, receives, erases) = (rule("terminals"), rule("editors"), rule("code_editors"), rule("receives"), rule("erases"))
         risky = (lists["risky"] as? [String] ?? []).map(Rule.init)
+        consent = (lists["consent"] as? [String: String] ?? [:]).mapValues { Rule($0) }
         let words = { (key: String) in Set(lists[key] as? [String] ?? []) }
         (goes, little, owners, sharedHosts) = (lists["goes"] as? String ?? "", words("little"), words("owners"), words("shared_hosts"))
         knownAs = lists["known_as"] as? [String: String] ?? [:]

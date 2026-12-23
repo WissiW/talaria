@@ -14,6 +14,7 @@ def test_the_mac_gets_every_list_it_judges_with():
     sent = commands._guard(lambda key, default: default)
     assert sent["code_editors"] == safety._CODE and sent["bank_apps"] == list(safety.BANK_APPS)
     assert {"terminals", "editors", "receives", "erases", "risky"} <= set(sent)
+    assert sent["consent"] == safety.CONSENT
     # What tells a site that was named: the Gemini voice has no brain to do it.
     assert set(sent["little"]) >= {"mail", "le"} and set(sent["owners"]) == safety._OWNERS and set(sent["shared_hosts"]) == safety._SHARED_HOSTS
     assert sent["known_as"] == safety._KNOWN_AS and re.search(sent["goes"] + "gmail", "ouvre mon gmail")

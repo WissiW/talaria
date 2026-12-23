@@ -26,7 +26,7 @@ from typing import Any, Callable, Optional
 from . import commands
 from .batch import run_batch
 from .context import build_context
-from .safety import Policy
+from .safety import Policy, gives_access, pressed_keys
 from .errand import run_errand
 from .i18n import tr
 from .schemas import TALARIA_DO, batch_schema
@@ -160,7 +160,8 @@ class Talaria:
         state = self.tracker.get(key)
         if tool_name == "computer_use":
             verdict = self.policy().check_computer_use(
-                args, target_app=state.screen.app or None, label_for=state.screen.labels.get, labels_at=state.screen.labels_at)
+                args, target_app=state.screen.app or None, label_for=state.screen.labels.get, labels_at=state.screen.labels_at,
+                window=state.screen.labels.values())
         else:
             verdict = self.policy().check_browser(tool_name, args)
         if verdict is None:
@@ -180,12 +181,17 @@ class Talaria:
                 what = state.screen.labels.get(int(args.get("element")))
             except (TypeError, ValueError):
                 what = None
+        under = [what]
         if what is None and args.get("coordinate") is not None:
-            under = state.screen.labels_at(args["coordinate"])
+            under = state.screen.labels_at(args["coordinate"]) or []
             what = under[0] if under else "point-" + "-".join(str(v) for v in args["coordinate"])
         raw = f"{state.screen.app or 'app'}:{what or args.get('action') or 'action'}"
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower())
-        return "talaria:" + slug.strip("-")[:60]
+        window = sorted(state.screen.labels.values())
+        # « Autoriser », or Return, is the same in every dialog: what the window says goes with it.
+        gives = any(gives_access(label, window, state.screen.app or "", pressed_keys(args)) for label in under)
+        said = "-" + hashlib.sha256("\n".join(window).encode()).hexdigest()[:16] if gives else ""
+        return "talaria:" + slug.strip("-")[:60] + said
 
     def post_tool_call(self, tool_name: str = "", args: Any = None, result: Any = None, task_id: str = "",
                        **kwargs: Any) -> None:

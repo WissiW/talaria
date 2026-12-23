@@ -30,7 +30,7 @@ from typing import Any, Callable, Optional
 
 from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
-                     plain_address, receives, risky, says_enough, site_in_front, things, yes_for)
+                     plain_address, presses, receives, risky, says_enough, site_in_front, things, typed_keys, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -730,6 +730,7 @@ class Driver:
         self._away: dict[str, list[tuple[str, str]]] = {}   # what waits in the other tabs of a terminal
         self._cut: dict[str, list[tuple[str, str]]] = {}    # the line Ctrl+U took out: Ctrl+Y puts it back
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
+        self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
         """One call of computer_use. The first time in a session, Hermes asks the user in the middle of it: after their
@@ -828,7 +829,7 @@ class Driver:
             if fresh.controls:
                 fresh.image, fresh.mime, fresh.extent = self.screen.image, self.screen.mime, self.screen.extent
             if fresh.controls or fresh.hidden:
-                self.screen = fresh
+                self.screen, self._looked_at, self._stale = fresh, self.clock(), False
                 self._ax_fresh_target, self._ax_fresh_at = self.target, self.clock()
             return fresh.listing()
         except Exception:
@@ -961,7 +962,7 @@ class Driver:
         if not can_reuse:
             try:
                 self.screen, raw = self._capture(mode)
-                self.typed = []
+                self.typed, self._looked_at, self._stale = [], self.clock(), False
                 if self.screen.hidden:
                     note = HIDDEN
                 elif not self.screen.controls and not self.screen.image:
@@ -1026,6 +1027,7 @@ class Driver:
         """A gesture that went through is waited for at the next look; an app opened or a `wait` was already."""
         if not out.get("ok", True):
             return
+        self._stale = self._stale or name in SETTLE
         if name in SETTLE:
             # After several gestures, the list may differ by what the first ones did: the last is judged on its own.
             self._moved = (max(self.clock(), self._page_at), name, self.screen.listing() if self._moved is None else "")
@@ -1236,7 +1238,7 @@ class Driver:
         names = [(_role(c), c.label) for c in under if c.label]
         # The model's own word for it. A control with no name is the icon it says it is.
         where = _role(under[0]) if under and (under[0].label or _role(under[0]) == "champ") else ""
-        return names + ([(where, called)] if called else [])
+        return names + ([(where, called)] if called else [] if names or not str(cu.get("action")).endswith("click") else [(_role(under[0]) if under else "", "")])
 
     def _window(self) -> list[tuple[str, str]]:
         return [(_role(c), c.label) for c in self.screen.controls.values() if c.label]
@@ -1285,6 +1287,21 @@ class Driver:
         typed, seen = self.typed, self.seen
         self._look(with_image=False)
         self.typed, self.seen = typed, seen
+
+    def _look_before(self, keys: str) -> None:
+        """A key that presses a button acts on the window of now: a dialog may have come since the last look, by the gesture before it or by itself."""
+        if self.approvals != "off" and (self._stale or self.clock() - self._looked_at > 1) and presses(keys, dialog=True):
+            self._look_again()
+
+    def _pressed_by(self, text: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
+        """A space or a line break typed with no field known presses the button of the dialog in front."""
+        if not (keys := typed_keys(text)) or self._field or self.approvals == "off":
+            return None
+        self._look_before(keys)
+        if not (needs := yes_for([], waits=False, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app)):
+            return None
+        self._asked = "yes"
+        return self._agree({"action": "key", "keys": keys}, needs, keys, "", cancelled)
 
     def _same(self, before: Screen, under: list[Control], cu: dict[str, Any]) -> bool:
         """What the user said yes to is still there: `cu` gets its number of now."""
@@ -1651,6 +1668,8 @@ class Driver:
             if (refused := self._refused(value)):
                 return refused
             told = None
+            if not aimed and not where and (refused := self._pressed_by(text, cancelled)):
+                return refused
             if text and not text.strip() and not aimed and not self._field and (told := self._not_there(cancelled, key="Space")):
                 return told   # typed on a button, it presses it
             if submit and self.approvals != "off":   # a Return that will not be pressed is neither shown nor asked
@@ -1718,6 +1737,7 @@ class Driver:
                 if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
                     raise Stopped()
                 enter = {"action": "key", "keys": "return"}
+                self._look_before("return")
                 # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
                 searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
                 if not _looks_for(self._field) and (told := self._not_there(cancelled, bool(mark.get("asked")))):
@@ -1740,6 +1760,7 @@ class Driver:
             self._writing = self._writing and name == "press_keys"
         if name == "press_keys":
             asked = str(args.get("keys") or "")
+            self._look_before(asked)
             if self.platform != "darwin" and _RUN_BOX_RE.search(asked):
                 return {"ok": False, "refused": True, "error": _RUN_BOX}
             cu = {"action": "key", "keys": keys_for(asked, self.platform)}

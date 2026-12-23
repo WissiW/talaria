@@ -2824,7 +2824,8 @@ final class SessionController {
         }
         let own = shown(name, args, at: point, to: end, aimed: aimed) { late() != nil }
         let rails = safety.check(tool: name, args: own.judged ? args.merging(["intent": "none"]) { $1 } : args, at: point, aimed: aimed, target: target, to: end,
-                                 front: { before = before ?? front(); return before! }, page: { self.elements.known(within: 1) })
+                                 front: { before = before ?? front(); return before! }, page: { self.elements.known(within: 1) },
+                                 glance: { point.flatMap(Inspector.windowOver) == nil ? self.elements.known() : front() })
         switch rails { case .confirm, .ask: sends = true; default: break }
         if case .ask = own.verdict { before = before ?? front() }   // what they say yes to
         var verdict = own.verdict.over(rails)

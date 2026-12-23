@@ -751,9 +751,10 @@ final class SafetyGuard {
     }
 
     /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
-    /// `front`: the window, read only when it decides; `to`: where something dragged is let go; `page`: the window as it was last read.
+    /// `front`: the window, read only when it decides; `to`: where something dragged is let go; `page`: the window as it was last read;
+    /// `glance`: the same, however long ago.
     func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil, target: ScreenControl? = nil,
-               to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }) -> Verdict {
+               to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }, glance: (() -> Front)? = nil) -> Verdict {
         if let protected = frontIsProtected() {
             return .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", protected))
         }
@@ -770,14 +771,16 @@ final class SafetyGuard {
         func asked(_ under: [Consent.Named], waits: Bool, called: String = "", keys: String = "", typed: String = "", typing: Bool = false) -> Verdict? {
             // The model's own word for it. A control with no name is the icon it says it is.
             let place = under.first.map { $0.name.isEmpty && $0.kind != "champ" ? "" : $0.kind } ?? "", switches = under.filter { $0.kind == "case" }
-            let under = under.filter { !$0.name.isEmpty }, names = under + (called.isEmpty ? [] : [(place, called)])
+            let kind = under.first?.kind ?? "", under = under.filter { !$0.name.isEmpty }
+            var names = under + (called.isEmpty ? [] : [(place, called)])
+            if names.isEmpty, keys.isEmpty, typed.isEmpty { names = [(kind, "")] }
             var seen: Front?
             func look() -> Front {
                 if seen == nil { seen = front() }
                 return seen!
             }
             let web = testHere?.web ?? Inspector.frontIsBrowser()
-            let needs = Consent.needs(names + switches, waits: waits, intent: intent, keys: keys, front: look, web: web, typing: typing)
+            let needs = Consent.needs(names + switches, waits: waits, intent: intent, keys: keys, front: look, glance: glance, web: web, typing: typing)
             // A switch that is on already gives nothing: it is being turned off.
             guard !needs.isEmpty, !(needs == "allow" && !switches.isEmpty && point.flatMap(Inspector.toggle(at:))?.on == true) else { return nil }
             let (text, control) = Consent.question(needs, under: needs == "allow" ? under + switches : under, called: called, keys: keys.isEmpty ? "" : Activity.keys(keys), typed: typed,
@@ -830,6 +833,8 @@ final class SafetyGuard {
                 let focus = Inspector.focus(), blank = text.allSatisfy(\.isWhitespace)
                 if text.contains(where: \.isWhitespace), focus != nil || blank, let pressed = pressed(focus, space: true) { return pressed }
                 if submit, let pressed = pressed(focus, space: false) { return pressed }
+                // Nothing tells what has the keyboard: a line break or a blank may press the button of the dialog in front.
+                if focus == nil, !text.isEmpty, blank || text.contains(where: \.isNewline), let ask = asked([], waits: false, keys: text.contains(where: \.isNewline) ? "return" : "space") { return ask }
             } else if submit, let held = held(in: own.map { ($0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)) {   // what is there, not what the model calls it
                 return held
             }

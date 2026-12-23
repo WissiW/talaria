@@ -82,7 +82,7 @@ def test_one_yes_to_an_access_never_covers_another_access():
         labels = [sentence, "Ne pas autoriser", "Autoriser"]
         see(plugin, "a", json.dumps({"app": "Alerte", "elements": [{"index": i, "label": label, "bounds": [0, 40 * i, 100, 30]} for i, label in enumerate(labels, 1)]}))
         return plugin.pre_tool_call("computer_use", {"action": "click", **click}, session_id="a")["rule_key"]
-    for click in ({"element": 3}, {"coordinate": [50, 130]}):
+    for click in ({"element": 3}, {"coordinate": [50, 130]}, {"action": "key", "keys": "return"}, {"action": "key", "keys": "space"}, {"action": "type", "text": "\n"}):
         micro = key("« Zoom » souhaite utiliser le micro.", **click)
         assert micro == key("« Zoom » souhaite utiliser le micro.", **click) != key("« Zoom » souhaite contrôler cet ordinateur.", **click)
 

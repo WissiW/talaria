@@ -3757,6 +3757,7 @@ enum SelfTest {
             Consent.needs(names, waits: names.contains { guardian.confirmWord(in: $0.name) != nil }, keys: keys, front: { front(window, title) }, web: web)
         }
         var wrong: [String] = [], money: [String] = [], keyed: [String] = [], counts = (allow: 0, money: 0)
+        let gives = cases.filter { $0["does"] as? String == "allow" }.map { ($0["window"] as? [[String]] ?? []).map { (kind: $0[0], name: $0[1]) } }
         for one in cases {
             let does = one["does"] as? String ?? "", why = one["why"] as? String ?? "", kind = one["kind"] as? String ?? "", name = one["name"] as? String ?? "", title = one["title"] as? String ?? ""
             let window = (one["window"] as? [[String]] ?? []).map { (kind: $0[0], name: $0[1]) }, web = ["Google Chrome", "Firefox", "Safari"].contains(one["app"] as? String ?? "")
@@ -3768,6 +3769,7 @@ enum SelfTest {
                 counts.money += 1
                 if got != "pay" { money.append(told) }
             }
+            if does != "allow", !window.isEmpty, !gives.contains(where: { $0.elementsEqual(window, by: ==) }), needs([], window, title: title, web: web, keys: "return") == "allow" { keyed.append("rien à donner, \(told)") }
             if does == "allow", kind == "bouton", !window.isEmpty {
                 keyed += ["return", "space"].filter { needs([], window, title: title, web: web, keys: $0) != "allow" }.map { "\($0), \(told)" }
             }
@@ -3784,8 +3786,27 @@ enum SelfTest {
             ("dans le bouton", Consent.paysHere([("bouton", "Envoyer 50 €")], title: "Transfert") ?? "", "Envoyer 50 €"),
             ("un message", Consent.paysHere([("texte", "Je te dois 50 €"), ("bouton", "Envoyer")], title: "Paul") ?? "", "")])
 
-        // The question: who asks, and for what, in the window's own words.
         let zoom = "« Zoom » souhaite utiliser votre micro.", no: Named = ("bouton", "Ne pas autoriser"), yes: Named = ("bouton", "Autoriser")
+        // Whatever presses the button of that dialog, and whatever the button is called.
+        let bin: [Named] = [("texte", "Voulez-vous supprimer ce fichier ?"), ("bouton", "Annuler"), ("bouton", "OK")]
+        all("Toutes les touches qui pressent un bouton attendent le oui", ["return", "shift+return", "cmd+enter", "ctrl+m", "ctrl+return", "space", "shift+space"].flatMap { keys in
+            [(keys, needs([], [("texte", zoom), no, yes], keys: SafetyGuard.normalizedCombo(keys)), "allow"), (keys + ", suppression", needs([], bin, keys: SafetyGuard.normalizedCombo(keys)), "delete")]
+        } + [("tab", needs([], [("texte", zoom), no, yes], keys: "tab"), "")])
+        all("Le bouton qui dit oui, quel que soit son nom", ["Partager", "Associer", "Activer", "J'accepte", "Zustimmen", "Installer", "Suivant", "Bouton bleu", ""].map { name in
+            (name, needs([("bouton", name)], [("texte", zoom), ("bouton", "Refuser"), ("bouton", "Aide")] + (name.isEmpty ? [] : [("bouton", name)])), "allow")
+        } + ["Refuser", "Aide"].map { ($0, needs([("bouton", $0)], [("texte", zoom), ("bouton", "Refuser"), ("bouton", "Aide")]), "") })
+        let banner: [Named] = [("texte", "Nous utilisons des cookies pour mesurer l'audience."), ("bouton", "Refuser"), ("bouton", "✓ Tout autoriser")]
+        all("Le bandeau d'un site ne demande rien, comment que le modèle appelle son bouton", ["✓ Tout autoriser", "Tout autoriser", "tout autoriser"].map { ($0, needs([banner[2], ("bouton", $0)], banner, title: "Actualités", web: true), "") })
+
+        // Any click on a button could be that one: the window is read whole for it only where a button refuses.
+        var reads = 0
+        func clicks(_ glance: [Named]) -> String {
+            Consent.needs([("bouton", "Bouton bleu")], waits: false, front: { reads += 1; return front([("texte", zoom), no, ("bouton", "Bouton bleu")]) }, glance: { front(glance) })
+        }
+        let cut = clicks([no, ("bouton", "Bouton bleu")]), once = reads, none = clicks([("bouton", "Bouton bleu"), ("texte", "Paris")])
+        check("Un coup d'œil suffit là où rien ne se refuse", cut == "allow" && once == 1 && none.isEmpty && reads == 1, "\(cut), \(once) ; \(none), \(reads)")
+
+        // The question: who asks, and for what, in the window's own words.
         func question(_ under: [Named], _ window: [Named], title: String = "", keys: String = "", about: String = "", web: Bool = false, over: Bool = false) -> String {
             var seen = front(window, title)
             seen.over = over
@@ -3804,6 +3825,21 @@ enum SelfTest {
             ("un dialogue par-dessus un navigateur", question([yes], [("texte", "« Navigateur » souhaite accéder au micro."), no, yes], web: true, over: true), L("%@ J'autorise ?", "« Navigateur » souhaite accéder au micro.") + " — Autoriser"),
             ("le titre", question([yes], [yes], title: "Connexion à Studio"), L("« %@ » : j'autorise ?", "Connexion à Studio") + " — Autoriser"), ("rien", question([yes], [yes]), L("Je clique sur « %@ » ?", "Autoriser")),
             ("un interrupteur", question([("case", "Zoom")], [("texte", "Autoriser les applications ci-dessous à accéder à votre micro."), ("case", "Zoom")], title: "Micro"), L("Je clique sur « %@ » ?", "Zoom") + " — Micro")])
+
+        // macOS's own sentence before an app records the screen, as accessibility gives it: too long for a name.
+        let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }, stood = ElementMap.testWindow
+        let long = "L'app « Studio de l'atelier » vous demande l'autorisation de contourner le sélecteur de fenêtre privée du système et d'accéder directement à votre écran et à votre système audio."
+        let screen = CGRect(x: 20, y: 40, width: 400, height: 200)
+        Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: "", frame: screen, children: [node(2), node(3)]),
+                            node(2): Snapper.Values(role: "AXStaticText", value: Snapper.value(of: long, in: "AXStaticText"), frame: CGRect(x: 30, y: 50, width: 300, height: 40)),
+                            node(3): Snapper.Values(role: "AXButton", name: "Autoriser", frame: CGRect(x: 30, y: 120, width: 90, height: 30))]
+        (ElementMap.testWindow, ElementMap.testRoot) = (nil, node(1))
+        let seen = ElementMap().front(), listed = ElementMap().capture()
+        (ElementMap.testWindow, ElementMap.testRoot, Snapper.testTree) = (stood, nil, nil)
+        if AXIsProcessTrusted() {
+            let asked = Consent.question("allow", under: [yes], front: seen).text
+            check("Une longue phrase du système est lue en entier", seen.window.first?.name == long && asked.hasPrefix("L'app « Studio de l'atelier » vous demande") && listed.allSatisfy { $0.value.count <= 80 }, "\(asked) ; \(listed.map(\.value))")
+        }
 
         // The yes was for that access.
         let window = front([("texte", zoom), no, ("bouton", "Autoriser « Zoom »")]), button = window.controls[2]
@@ -3829,6 +3865,13 @@ enum SelfTest {
         let given = room.ask([click("Autoriser")]), refused = room.ask([click("Ne pas autoriser")]), entered = room.ask([press("return")]).shown
         room.front(["Alerte"], dialog, focus: ("Autoriser", ["AXButton", "AXWindow"]))
         let spaced = room.ask([press("space")]).shown
+        room.front(["Alerte"], [dialog[0], dialog[1], ("AXButton", "")])
+        Inspector.testUnder = { _ in ([("bouton", "")], ["AXButton", "AXWindow"]) }
+        let blank = ["Bouton bleu", ""].map { room.ask([("click", ["x": 500, "y": 500, "label": $0])]).shown }
+        Inspector.testUnder = { _ in ([], []) }
+        room.front(["Alerte"], [("AXStaticText", "Choisissez un format."), dialog[1], ("AXButton", "Partager")])
+        let ordinary = room.ask([click("Partager")]).shown
+        check("Un bouton sans nom de cette fenêtre attend le oui, celui d'une autre non", blank.allSatisfy { $0.hasPrefix("? " + L("%@ J'autorise ?", zoom)) } && ordinary.isEmpty, "\(blank) ; \(ordinary)")
         room.front(["Alerte"], dialog)
         room.yes = false
         let silent = room.ask([click("Autoriser")])
@@ -3855,6 +3898,10 @@ enum SelfTest {
         room.front(["Banque"], [("AXLink", "Envoyer 50 €")])
         let transfer = room.ask([click("Envoyer 50 €")]).shown
         check("« Envoyer 50 € » attend le oui, un message qui parle d'argent ses trois secondes", transfer == "? " + L("Je clique sur « %@ » ?", "Envoyer 50 €") && !message.isEmpty && !message.hasPrefix("?"), "\(transfer) ; \(message)")
+        // Last, as what is typed there is never found back. Nothing tells what has the keyboard: it may be that button.
+        room.front(["Alerte"], dialog)
+        let typed = [" ", "\n", "Bonjour\n"].map { room.ask([(name: "type_text", args: ["text": $0])]).shown }
+        check("Un texte tapé qui presse ce bouton attend le oui", typed.allSatisfy { $0.hasPrefix("? " + L("%@ J'autorise ?", zoom)) }, "\(typed)")
     }
 
     /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,

@@ -740,12 +740,13 @@ struct PillView: View {
                                 .onAppear { layout.row.width = box.size.width }
                                 .onChange(of: box.size.width) { _, now in layout.row.width = now }
                         })
-                        .frame(maxWidth: list ? .infinity : nil, alignment: left ? .trailing : .leading)
-                        if !stages.isEmpty && top { plan(stages, left).padding(.bottom, 12) }  // held by its top: it opens downwards
+                        .frame(maxWidth: list && !top ? .infinity : nil, alignment: left ? .trailing : .leading)
+                        if !stages.isEmpty && top { plan(stages, left).padding(.bottom, 12).frame(maxWidth: hung - 12, alignment: .leading) }  // held by its top: it opens downwards
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
                                 .padding(.leading, left ? 40 : 46)
                                 .padding(.trailing, 6)
+                                .frame(maxWidth: top ? hung - 12 : nil, alignment: .leading)
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {

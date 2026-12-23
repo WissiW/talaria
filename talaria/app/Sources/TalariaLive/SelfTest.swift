@@ -3634,7 +3634,10 @@ enum SelfTest {
             ("Clique sur cette page", nil, true),
             ("Clique sur celui-là", nil, true),
             ("Appuie sur le bouton Nouvelle note", .click("nouvelle note"), true),
-            ("Valide", .keys("return", "Entrée"), true),
+            ("Valide", nil, true),       // which button, or a text being typed: the brain looks
+            ("Confirme", nil, false),
+            ("Coupe", nil, true),        // the sound, a video, a text
+            ("Appuie sur entrée", .keys("return", "Entrée"), true),
             ("Copie", .keys("cmd+c", "copier"), true),
             ("Ouvre un nouvel onglet", .keys("cmd+t", "nouvel onglet"), true),
             ("S'il te plaît, ferme l'onglet", .keys("cmd+w", "fermer l'onglet"), true),
@@ -3714,7 +3717,8 @@ enum SelfTest {
         for (said, unfinished) in [("Ouvre la", true), ("Clique sur", true), ("Ouvre", true), ("Ouvre Notes", false),
                                    ("Cherche les factures", false), ("Ouvre Safari et", true),
                                    ("Est-ce que tu peux aller", true), ("[lip smack] Va dans les réglages", false),
-                                   ("Super, merci. Est-ce que tu", true), ("Ouvre ce que tu veux", true)] {
+                                   ("Super, merci. Est-ce que tu", true), ("Ouvre ce que tu veux", true), ("Valide", false),
+                                   ("Coupe", true)] {
             check("« \(said) » \(unfinished ? "attend la suite" : "est complet")", FastPath.looksUnfinished(said) == unfinished,
                   FastPath.looksUnfinished(said) ? "attend jusqu'à 2 s" : "part à 0,7 s")
         }

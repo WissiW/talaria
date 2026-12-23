@@ -2,7 +2,7 @@ import Foundation
 
 /// Simple spoken commands run at once, with no model and no screenshot: the routing the fastest
 /// clones use (a scroll starts ~0.3 s after the words). "défile", "ouvre Notes", "clique sur Envoyer",
-/// "valide", "retour", "copie"… Anything else, or anything compound ("ouvre la Calculette et calcule…"),
+/// "retour", "copie"… Anything else, or anything compound ("ouvre la Calculette et calcule…"),
 /// goes to the brain.
 enum FastCommand: Equatable {
     case scroll(String, Int)        // direction, lines
@@ -59,13 +59,11 @@ enum FastPath {
     }
 
     private static let keyPhrases: [(phrases: [String], keys: String, what: String)] = [
-        (["valide", "valider", "entree", "appuie sur entree", "appuyer sur entree", "touche entree", "confirme", "enter"],
-         "return", "Entrée"),
+        (["entree", "appuie sur entree", "appuyer sur entree", "touche entree", "enter"], "return", "Entrée"),
         (["annule la derniere action", "defais", "annule ca", "undo"], "cmd+z", "annuler"),
         (["refais", "retablis", "redo"], "cmd+shift+z", "rétablir"),
         (["copie", "copier", "copy"], "cmd+c", "copier"),
         (["colle", "coller", "paste"], "cmd+v", "coller"),
-        (["coupe", "couper", "cut"], "cmd+x", "couper"),
         (["selectionne tout", "tout selectionner", "select all"], "cmd+a", "tout sélectionner"),
         (["enregistre", "enregistrer", "sauvegarde", "sauvegarder", "save"], "cmd+s", "enregistrer"),
         (["nouvel onglet", "ouvre un nouvel onglet", "ouvre un onglet", "new tab"], "cmd+t", "nouvel onglet"),
@@ -385,7 +383,7 @@ enum FastPath {
         if hanging.contains(last) { return true }
         // "Est-ce que tu peux aller…": a verb and nothing after it, polite words aside.
         let asked = strip(" " + words.joined(separator: " ") + " ").split(separator: " ").map(String.init)
-        return asked.count == 1 && imperatives.contains(asked[0]) && parse(utterance) == nil
+        return asked.count == 1 && imperatives.contains(asked[0]) && !["valide", "valider"].contains(asked[0]) && parse(utterance) == nil
     }
 
     /// The words without what the transcription says of noises ("[lip smack] Ouvre Notes"), even cut in the middle.

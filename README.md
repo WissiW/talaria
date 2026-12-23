@@ -57,7 +57,9 @@ hermes talaria app --open
 ```
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
-On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen.
+On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen. “Reply that Tuesday suits me”
+is written in the page you were looking at, behind what you are doing; before it presses or ticks anything, a card shows
+you the exact text and the exact button, and waits for your yes.
 
 ### Update
 
@@ -160,8 +162,9 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
   the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
-  your voice stays on your Mac; your request goes to the model you chose, the picture of the window in front only if the
-  request is about it, and what your agent knows about you only if it is needed. Nothing comes to us.
+  your voice stays on your Mac; your request goes to the model you chose. If the request is about the window in front, its
+  picture goes too, with the names of the empty boxes, the buttons and the tick boxes of the whole page, even those you
+  have to scroll to. What your agent knows about you goes only if it is needed. Nothing comes to us.
 
 ### What Talaria installs and runs
 

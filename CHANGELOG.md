@@ -74,6 +74,15 @@ What changes for the person using Talaria, version by version. Dates are when th
 - When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions as any request.
 - "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
   kind, and never when the window shows a protected app or site.
+- "Reply that Tuesday suits me", "add this note": Talaria can now write in the page or the window you were looking at,
+  behind what you are doing, even if you have changed app or tab since. It only fills empty boxes, and says when it is
+  written. Before it presses a button or ticks a box, a card at the top shows the page, each text and the exact name of the
+  button; nothing is written before you click. One yes is for those steps, once.
+- It then says what it saw, and whether something was sent or not. It never tries again by itself.
+- It still needs your screen, and asks, to pay, delete or give an access, for a password, a card number or an IBAN, for a
+  text of more than 400 characters with a button to press, and in an ordinary form whose send button is always lit.
+- For this, when your request is about your window, the model you chose also gets the names of the empty boxes, the buttons
+  and the tick boxes of the whole page, with its picture. Never those of a protected app or site.
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
   Recognition the first time, and Dictation must be on: Talaria says where to turn it on. If your Mac cannot do it in
   your language, you type the request instead.

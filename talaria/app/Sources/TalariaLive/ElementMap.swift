@@ -283,6 +283,13 @@ final class ElementMap {
             .filter { seen.insert(Snapper.normalize($0)).inserted }
     }
 
+    /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already.
+    static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8) -> Front {
+        var asked: Set = [app.processIdentifier]
+        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: &asked, app: app, menus: false, whole: true, window: window)
+        return Front(app: app.processIdentifier, title: title, controls: found, cut: found.count >= 400 || Date().timeIntervalSince(start) >= budget)
+    }
+
     /// Self-test: a stand-in for the window in front.
     static var testWindow: (() -> [ScreenControl])?
     /// Self-test: an invented window, read as the one of the app asked for.

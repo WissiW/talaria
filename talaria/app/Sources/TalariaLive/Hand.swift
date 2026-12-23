@@ -135,7 +135,7 @@ enum Hand {
     }
 
     /// Steps this hand can do on these controls: the ones that are there, or that a step waits for.
-    private static func fit(_ steps: [Step], _ places: [Place]) -> Bool {
+    static func fit(_ steps: [Step], _ places: [Place]) -> Bool {
         var there = places, held: Set<Int> = [], written = false
         return !steps.isEmpty && steps.allSatisfy { step in
             switch step {
@@ -393,6 +393,8 @@ class WindowPaper: Paper {
     let site: String, name: String
     private(set) var places: [Place] = []
     let window: AXUIElement
+    /// A Mac app made of a web page: a text typed in it was never seen to arrive.
+    private(set) var isPage = false
     fileprivate let app: NSRunningApplication, root: AXUIElement
     private var kept: [Int: AXUIElement] = [:]
 
@@ -402,8 +404,8 @@ class WindowPaper: Paper {
         self.init(app, window, site: app.localizedName ?? "", name: Self.text(window, kAXTitleAttribute) ?? "")
     }
 
-    fileprivate init(_ app: NSRunningApplication, _ window: AXUIElement, site: String, name: String) {
-        (self.app, self.window, self.site, self.name) = (app, window, site, name)
+    fileprivate init(_ app: NSRunningApplication, _ window: AXUIElement, site: String, name: String, asks: Bool = false) {
+        (self.app, self.window, self.site, self.name, self.asks) = (app, window, site, name, asks)
         root = AXUIElementCreateApplication(app.processIdentifier)
         let there = controls().list.filter { !$0.secret }
         for (id, control) in there.enumerated() {
@@ -623,13 +625,35 @@ class WindowPaper: Paper {
     }
 
     func full(_ on: Bool) {
-        if on { was = was ?? (Self.ask(root, Self.mode).value as? Bool ?? false) }
-        guard let was else { return }
-        AXUIElementSetAttributeValue(root, Self.mode as CFString, (on || was) as CFBoolean)   // it answers no, and does it
-        if !on { self.was = nil }
+        guard on != asks else { return }
+        asks = on
+        Self.full(on, app.processIdentifier)
     }
     private static let mode = "AXEnhancedUserInterface"
-    private var was: Bool?
+    private var asks: Bool
+
+    /// What each app was before it was asked, and how many need it now: the last one puts it back.
+    private static let asked = Locked<[pid_t: (was: Bool, count: Int)]>([:])
+    static func isAsked(_ app: pid_t) -> Bool { asked.withLock { $0[app] != nil } }
+
+    /// For a browser that lists no page before it is asked: its paper comes after (`asks`).
+    static func full(_ on: Bool, _ app: pid_t) {
+        let root = AXUIElementCreateApplication(app)
+        asked.withLock { asked in
+            if on, let now = asked[app] { asked[app] = (now.was, now.count + 1); return }
+            if on { asked[app] = (ask(root, mode).value as? Bool ?? false, 1) }
+            guard let now = asked[app] else { return }
+            if !on, now.count > 1 { asked[app] = (now.was, now.count - 1); return }
+            AXUIElementSetMessagingTimeout(root, 0.3)
+            AXUIElementSetAttributeValue(root, mode as CFString, (on || now.was) as CFBoolean)   // it answers no, and does it
+            if !on { asked[app] = nil }
+        }
+    }
+
+    /// The app quits: nothing stays asked for.
+    static func rest() {
+        for (app, now) in asked.withLock({ $0 }) { (0..<now.count).forEach { _ in full(false, app) } }
+    }
 
     // MARK: Accessibility
 
@@ -642,6 +666,7 @@ class WindowPaper: Paper {
             let (role, children, late) = Self.look(node)
             if late { whole = false }
             if role == "AXWebArea" {   // the page such an app is made of
+                isPage = true
                 let found = Self.search(node, for: Self.keys, most: 500)
                 list += found.nodes.compactMap(Self.control)
                 whole = whole && found.whole
@@ -755,15 +780,16 @@ final class PagePaper: WindowPaper {
     private var theirs: AXUIElement?   // the one they had, while its own is shown
     private var shown = false
 
-    /// `page`: as it was read when they spoke. Nil when it is protected, could not be read, or is not the one shown.
-    init?(app: NSRunningApplication, window: AXUIElement, page: Veil.Page) {
+    /// `page`: as it was read when they spoke. Nil when it is protected, could not be read, or is not the one shown. `asks`: its browser was
+    /// asked for all it can say, and is to be put back.
+    init?(app: NSRunningApplication, window: AXUIElement, page: Veil.Page, asks: Bool = false) {
         let there = Self.shown(in: window)
         guard !Veil.protects(app), !page.late, let address = page.address, Veil.reason(title: "", browser: true, page: page) == nil,
               let node = there.pages.first(where: { Self.text($0, kAXURLAttribute) == address }) else { return nil }
         (self.page, self.address) = (node, address)
         tab = there.tabs.first { $0.on }?.node
         let host = URL(string: address)?.host ?? ""
-        super.init(app, window, site: host.isEmpty ? app.localizedName ?? "" : host, name: page.name)
+        super.init(app, window, site: host.isEmpty ? app.localizedName ?? "" : host, name: page.name, asks: asks)
     }
 
     /// The pages a window shows, and its tabs: what is around the pages, never what is in them.

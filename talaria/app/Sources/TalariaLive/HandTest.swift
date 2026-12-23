@@ -4,7 +4,7 @@ import ApplicationServices
 /// `--selftest --hand`: the hand that acts behind (Hand.swift). First on an invented page, with an invented clock.
 extension SelfTest {
     /// A page as a covered one is: what is read of it follows only when it is aimed at, or nudged.
-    private final class FakePaper: Paper {
+    final class FakePaper: Paper {
         struct Held { var text = "", lit = true, there = true }
         let site = "essai.example", name = "Page"
         var places: [Place], front = false
@@ -100,7 +100,7 @@ extension SelfTest {
     }
 
     /// Its box and that box's button, a form, a box to tick, a button alone, another « Publier » that is not the box's.
-    private static let desk: [Place] = [
+    static let desk: [Place] = [
         Place(id: 0, kind: .button, name: "Publier"), Place(id: 1, kind: .box, name: "Commentaire"), Place(id: 2, kind: .button, name: "Publier", box: 1),
         Place(id: 3, kind: .button, name: "Archiver"), Place(id: 4, kind: .button, name: "Ajouter une note"), Place(id: 5, kind: .box, name: "Nom"),
         Place(id: 6, kind: .box, name: "Ville"), Place(id: 7, kind: .tick, name: "Garder une copie"), Place(id: 8, kind: .button, name: "Enregistrer"),
@@ -316,12 +316,13 @@ extension SelfTest {
     }
 
     /// `--hand [folder of the two pages]`: then on the real screen, for less than three minutes, in a browser of its own (a throwaway
-    /// folder, no network, only our pages) and in two windows of its own. Nothing of theirs is read or touched.
+    /// folder, no network, only our pages) and in two windows of its own. Nothing of theirs is read or touched. `--chain`: only the whole way,
+    /// from the key held to what is said at the end.
     static func handTrial(_ arguments: [String]) {
         if let at = arguments.firstIndex(of: "--behind"), arguments.count > at + 1 { return BackWindow.live(arguments[at + 1]) }
         Trace.testSink = { _ in }   // the trace of what they really do is left alone
-        handSteps()
-        swept()
+        let chain = arguments.contains("--chain")
+        if !chain { handSteps(); swept() }
         line("")
         line("La main derrière, à l'écran")
         let own = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/hand").standardizedFileURL
@@ -329,7 +330,7 @@ extension SelfTest {
         if Hand.locked() { return row("L'essai", nil, "écran verrouillé") }
         guard AXIsProcessTrusted() else { return row("L'essai", nil, "cette copie n'a pas l'autorisation Accessibilité") }
         guard let stage = HandStage(pages: given ?? own) else { return row("L'essai", nil, "les deux pages sont introuvables") }
-        stage.run()
+        chain ? stage.chain() : stage.run()
     }
 
     /// A process that carries the folder of a trial, and one that carries another: the first goes with its folder, the other stays.
@@ -490,12 +491,80 @@ private final class HandStage {
         front = DispatchQueue.main.sync { FrontWindow() }
     }
 
-    func run() {
+    private func open() {
         SelfTest.line("  Dossier jetable : \(folder.path)")
         front.closed = { [weak self] in Thread.detachNewThread { self?.leave("la fenêtre « Devant » a été fermée") } }
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.most) { [weak self] in self?.leave("plus de \(Int(Self.most)) s") }
         Trace.testSink = { SelfTest.line("      " + $0) }
         say("J'ouvre un navigateur d'essai. Ne touche à rien.")
+    }
+
+    /// The key held on our page, their words made up, a stand-in brain that calls the tool; the window, the list, the card and the hand are real.
+    func chain() {
+        open()
+        if let at = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") { chain(at, folder.appendingPathComponent("com.google.Chrome")) }
+        while over { sleep(1) }
+        close()
+    }
+
+    private func chain(_ at: URL, _ profile: URL) {
+        guard CGPreflightScreenCaptureAccess() else { return SelfTest.row("Toute la chaîne", nil, "cette copie n'a pas l'autorisation d'enregistrer l'écran") }
+        guard let app = launch(at, profile, ["--no-startup-window", "--window-position=180,200", "--window-size=900,560"]) else { return SelfTest.row("Toute la chaîne", nil, "le navigateur ne s'ouvre pas à part") }
+        defer { quit(app, profile) }
+        guard until(10, { FileManager.default.fileExists(atPath: profile.appendingPathComponent("Local State").path) }), !app.isTerminated else { return SelfTest.row("Toute la chaîne", nil, "il n'a pas pris le dossier jetable") }
+        _ = launch(at, profile, [folder.appendingPathComponent("ouvrage.html").absoluteString])
+        guard until(8, { !self.windows(app).isEmpty }) else { return SelfTest.row("Toute la chaîne", nil, "aucune fenêtre") }
+        sleep(2)
+        let script = folder.appendingPathComponent("cerveau.py"), sent = folder.appendingPathComponent("recu")
+        try? SelfTest.workBrain.write(to: script, atomically: true, encoding: .utf8)
+        var ears: [SelfTest.FakeEar] = [], clock = 100.0, down = false
+        let behind = DispatchQueue.main.sync { () -> Behind in
+            let session = SessionController()
+            session.dryRun = true
+            Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
+            let behind = Behind(session, edge: NotchEdge())
+            (behind.now, behind.isDown, behind.press) = ({ clock }, { down }, { _ in })
+            behind.makeEar = { ears.append(SelfTest.FakeEar()); return ears[ears.count - 1] }
+            behind.work?.makeBrain = { let brain = BrainProcess(); brain.testCommand = ["/usr/bin/python3", "-u", script.path, sent.path]; return brain }
+            return behind
+        }
+        defer { DispatchQueue.main.sync { behind.work?.end() } }
+        func text() -> String { DispatchQueue.main.sync { behind.pill.testVisible() ? behind.activity.words.text : "" } }
+        /// Held on the page, said, let go; and they are elsewhere at once.
+        func ask(_ steps: String) -> Bool {
+            bring(app.processIdentifier)
+            DispatchQueue.main.sync { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }
+            usleep(1_200_000)
+            DispatchQueue.main.sync { down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("Dans la page \(steps)")) }
+            return toFront()
+        }
+        let words = "Mardi me va, à 10 h 👩\u{200d}💻."
+        guard ask(#"[{"do":"write","name":"Commentaire","text":"\#(words)"},{"do":"press","name":"Publier"}]"#) else { return SelfTest.row("Toute la chaîne", nil, "« Devant » n'est pas passée devant") }
+        let carded = until(15) { text().contains(words) && text().contains("Publier") }, card = text()
+        SelfTest.row("1. La carte montre la page, le texte et le bouton", carded, card.replacingOccurrences(of: "\n", with: " / "))
+        let pointer = CGEvent(source: nil)?.location, clips = NSPasteboard.general.changeCount, losses = DispatchQueue.main.sync { front.losses }
+        usleep(900_000)
+        DispatchQueue.main.sync { behind.pill.onYes?(0) }
+        let done = until(15) { text() == L("C'est publié.") }, said = text(), still = frontmost == getpid() && DispatchQueue.main.sync { front.window.isKeyWindow && front.losses == losses }
+        SelfTest.row("2. « Publier » : fait derrière, et elle le dit", done, said)
+        SelfTest.row("3. Ni le clavier, ni le pointeur, ni le presse-papiers n'ont bougé", still && CGEvent(source: nil)?.location == pointer && NSPasteboard.general.changeCount == clips, "")
+        guard ask(#"[{"do":"write","name":"Nom","text":"Léa Exemple"}]"#) else { return SelfTest.row("4. Écrire seulement", nil, "« Devant » n'est pas passée devant") }
+        SelfTest.row("4. Écrire seulement : sans carte, et elle dit que rien n'est parti", until(15) { text() == L("C'est écrit. Je n'ai rien envoyé.") }, text())
+        // What the page was really given: read by asking its browser again, now that Talaria has put it back.
+        WindowPaper.full(true, app.processIdentifier)
+        defer { WindowPaper.full(false, app.processIdentifier) }
+        bring(app.processIdentifier)
+        var work: PagePaper?
+        _ = until(8) { work = self.paper("ouvrage.html", app); return work != nil }
+        let told = work.flatMap(diary) ?? [:], given = told["sent"] as? [[Any]] ?? []
+        SelfTest.row("5. Le journal de la page : une fois, exact", told.isEmpty ? nil : given.count == 1 && given[0][0] as? String == words && (told["form"] as? [Any])?[0] as? String == "Léa Exemple" && (told["stray"] as? [String])?.isEmpty == true,
+                     "\(given), \(told["form"] ?? "?")")
+        let list = ((try? String(contentsOf: sent, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.first { $0["type"] as? String == "results" }
+        SelfTest.line("      liste envoyée : \((list?["controls"] as? [[String: Any]] ?? []).map { "\($0["id"] ?? "") \($0["kind"] ?? "") « \($0["name"] ?? "") »" }.joined(separator: ", "))")
+    }
+
+    func run() {
+        open()
         openBack()
         // In a folder made for this trial. Never another browser: one was seen joining its owner's real account from such a folder.
         for (name, id) in [("Chrome", "com.google.Chrome")] where !over {

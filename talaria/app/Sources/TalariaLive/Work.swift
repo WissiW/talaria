@@ -43,6 +43,8 @@ final class Work {
     private var now: Request? { didSet { tell() } }
     private var next: Request? { didSet { tell() } }
     private var starting: [String: Request] = [:] { didSet { tell() } }  // their yes for the agent is on its way
+    private var acting: [(request: Request, stop: Locked<Bool>)] = [] { didSet { tell() } }  // in the page they had, or about to
+    private let hand = DispatchQueue(label: "talaria.page", qos: .userInitiated)  // one at a time
     private var jobs: [Job] = [] { didSet { tell() } }
     private var loose = Date.distantPast  // an agent stopped, or lost, may still be at it until then
     private var asked: (what: [String: Any], at: Date)?  // the last answer, when it was a question
@@ -115,7 +117,7 @@ final class Work {
     }
 
     private func post(_ request: Request) {
-        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true]
+        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true]
         if !jobs.isEmpty || agentInFront() { task["agent_busy"] = true }
         task.merge(request.more) { $1 }
         outbox.append(task)
@@ -145,6 +147,8 @@ final class Work {
 
     private func cancel(_ id: String) {
         if next?.id == id { next = nil }
+        acting.first { $0.request.id == id }?.stop.withLock { $0 = true }
+        if now?.id == id { now?.spot?.letGo() }
         if starting.removeValue(forKey: id) != nil || now?.id == id { outbox.removeAll { $0["id"] as? String == id }; brain?.send(["type": "cancel", "id": id]) }
         if now?.id == id { over() }
         top.withdraw(id)
@@ -152,7 +156,7 @@ final class Work {
 
     /// « Stop », said with the key held.
     private func stopLast() -> String {
-        let request = next ?? now
+        let request = next ?? now ?? inPage
         if request == nil { top.forget() }
         if let request { cancel(request.id); return L("C'est arrêté.") }
         asked = nil
@@ -171,7 +175,7 @@ final class Work {
 
     /// The page, and an update, know that something is under way.
     private func tell() {
-        let busy = now != nil || next != nil || !starting.isEmpty || !jobs.isEmpty
+        let busy = now != nil || next != nil || !starting.isEmpty || !acting.isEmpty || !jobs.isEmpty
         if Activity.shared.behind != busy { Activity.shared.behind = busy }
     }
 
@@ -180,7 +184,7 @@ final class Work {
 
     /// Where the work stands.
     private var status: (text: String, stop: () -> String)? {
-        if let request = now { return (L("Je m'en occupe : « %@ »", Self.short(request.words)), { [weak self] in self?.cancel(request.id); return L("C'est arrêté.") }) }
+        if let request = now ?? inPage { return (L("Je m'en occupe : « %@ »", Self.short(request.words)), { [weak self] in self?.cancel(request.id); return L("C'est arrêté.") }) }
         guard let job = jobs.last else { return nil }
         let minutes = Int(clock().timeIntervalSince(job.began) / 60), about = Self.short(job.words)
         return (minutes > 0 ? L("Ton agent travaille depuis %@ min : « %@ »", String(minutes), about) : L("Ton agent travaille : « %@ »", about),
@@ -234,6 +238,8 @@ final class Work {
     /// The app quits.
     func end() {
         ([brain] + jobs.map(\.brain)).forEach { $0?.stop() }
+        acting.forEach { $0.stop.withLock { $0 = true } }
+        WindowPaper.rest()
     }
 
     private func said(_ message: [String: Any], by brain: BrainProcess) {
@@ -306,6 +312,8 @@ final class Work {
     }
 
     private func ended(_ request: Request, _ message: [String: Any]) {
+        if let steps = message["act"] as? [[String: Any]] { return act(request, steps, ask: message["ask"] as? Bool == true) }
+        if message["choices"] == nil { request.spot?.letGo() }  // the one they pick still speaks of that window
         if message["needs"] as? String == "screen" { return askScreen(request, reach: message["reach"] as? String ?? "") }
         if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words) }
         switch message["agent"] as? String {
@@ -344,6 +352,52 @@ final class Work {
         asked = nil
         if let number { _ = slip.answer?(.pick(number)) }
         return true
+    }
+
+    /// To do in the page they had, behind: at once when it only writes; else after their yes on the card that shows these very steps. What is
+    /// not for behind takes the screen, as anything else does.
+    private func act(_ request: Request, _ asked: [[String: Any]], ask: Bool) {
+        guard let spot = request.spot, let board = spot.board, let steps = board.steps(asked, ask: ask) else {
+            request.spot?.letGo()
+            return askScreen(request)
+        }
+        guard ask || Board.asks(steps) else { return act(request, steps, agreed: false) }
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: board.card(steps), button: .answers(Board.yes(steps), L("Annuler"))), folded: late(request.began)) { [weak self] reply in
+            if reply == .yes { self?.act(request, steps, agreed: true) } else { spot.letGo() }
+            return true
+        })
+    }
+
+    private func act(_ request: Request, _ steps: [Step], agreed: Bool) {
+        let stop = Locked(false)
+        acting.append((request, stop))
+        top.works()
+        hand.async { [weak self] in
+            let outcome = request.spot?.act(steps, agreed: agreed, stopped: { stop.withLock { $0 } }) ?? .not(.away, done: 0)
+            DispatchQueue.main.async { self?.acted(request, steps, outcome, agreed: agreed) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in  // it lasts: its square is there without being asked for
+            guard let self, self.inPage?.id == request.id else { return }
+            self.top.show(self.doing(request, L("Je m'en occupe : « %@ »", Self.short(request.words))))
+        }
+    }
+
+    private var inPage: Request? { acting.first { !$0.stop.withLock { $0 } }?.request }
+
+    /// Said once, from what the hand saw. It is never done again by itself.
+    private func acted(_ request: Request, _ steps: [Step], _ outcome: Hand.Outcome, agreed: Bool) {
+        acting.removeAll { $0.request.id == request.id }
+        Trace.log(String(format: "DERRIÈRE \(request.id) : dans la page, \(steps.count) pas, \(outcome), %.1f s", clock().timeIntervalSince(request.began)))
+        top.works()
+        switch outcome {
+        case .not(.refused, done: 0): askScreen(request)
+        case .not(.stopped, done: 0): top.withdraw(request.id)  // they know: nothing was begun
+        default:
+            var slip = notice(request, Board.said(outcome, steps))
+            slip.plain = true
+            slip.folded = !agreed && late(request.began)
+            top.show(slip)
+        }
     }
 
     private func askScreen(_ request: Request, reach: String = "") {

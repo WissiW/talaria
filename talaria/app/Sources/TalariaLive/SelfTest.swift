@@ -986,7 +986,7 @@ enum SelfTest {
     }
 
     /// A made-up ear: no microphone, no recogniser, no permission.
-    private final class FakeEar: Ear {
+    final class FakeEar: Ear {
         var onSound: ((Double) -> Void)?
         var onEnd: ((Heard) -> Void)?
         var isOpen = false, finished = false, dropped = false, brief = false, words = ""
@@ -1431,12 +1431,22 @@ enum SelfTest {
     /// The window they had in front, made up.
     private final class FakeSpot: Spot {
         var there = true, backs = 0, page = false
-        func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba"] }
+        func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba", "controls": board?.listed ?? []] }
         func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(there) }
+        // Where something can be done: an invented page, on its own clock.
+        var paper: FakePaper?, acts = 0, freed = 0
+        private(set) var board: Board?
+        func open(_ paper: FakePaper, _ front: Front) { paper.told = paper.real; self.paper = paper; board = Board(paper, front: front, web: true); paper.calls = []; paper.told = [:] }
+        func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome {
+            guard let paper, board != nil else { return .not(.away, done: 0) }
+            (board, acts) = (nil, acts + 1)
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { false }, stopped: stopped, clock: paper.clock)
+        }
+        func letGo() { board = nil; freed += 1 }
     }
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
-    private static let workBrain = """
+    static let workBrain = """
     import json, select, sys, threading, time
     log = open(sys.argv[1], "a")
     def say(m): sys.stdout.write(json.dumps(m) + "\\n"); sys.stdout.flush()
@@ -1445,6 +1455,7 @@ enum SelfTest {
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
+    page = ""
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
@@ -1452,9 +1463,15 @@ enum SelfTest {
         done = {"type": "done", "id": i, "text": "Fait."}
         if kind == "quit": break
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
+        if kind == "results" and page:
+            steps = json.loads(page[page.index("["):])
+            for s in steps:   # by its name, as a model finds it in the list
+                if "name" in s: s["id"] = next((c["id"] for c in m.get("controls", []) if c["name"] == s["name"] and c["kind"] == {"write": "box", "press": "button"}.get(s["do"], "tick")), -1)
+            say({**done, "text": "", "act": steps, **({"ask": True} if "souvenir" in page else {})}); page = ""; continue
         if kind == "results": say({**done, "text": "C'est un mail sur " + m.get("title", "?"), "personal": True})
         if kind != "task": continue
         if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."}); "longuement" in text and later(0.5, {"type": "announce", "text": "# Les trois devis\\n" + "**Devis B** : le moins cher, livré en `10 jours`.\\n" * 20 + "Voir le compa", "missing": 640})
+        elif "Dans la page" in text: page = text; say({"type": "look", "id": i})
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
         elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
@@ -1769,7 +1786,7 @@ enum SelfTest {
         Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
-        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
+        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
         Trace.testSink = nil
         noted.lock()
@@ -2302,12 +2319,156 @@ enum SelfTest {
         let busy = works()
         look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
         check("Ce qui se fait derrière se dit à Hermes", quiet && busy && !works(), "\(quiet), \(busy)")
+        // What can be done in the page they had, behind: never in front, a button only after their yes on the card that shows it all, nothing twice.
+        func behindThePage() {
+            let settings = Settings.shared.data, rules = plugin()
+            check("Les règles de Hermes se lisent", rules != nil, "talaria/app/Tests/guard_lists.py ne répond pas")
+            Settings.shared.applyGuard(rules)
+            let around = Front(app: 1, title: "Page", controls: [ScreenControl(id: 1, role: "AXStaticText", label: "Un article sur la bière", frame: .zero)])
+            func named(_ controls: [(role: String, name: String)], cut: Bool = false) -> Front {
+                Front(app: 1, title: "Page", controls: controls.enumerated().map { ScreenControl(id: $0.offset, role: $0.element.role, label: $0.element.name, frame: .zero) }, cut: cut)
+            }
+            /// Asked of that page; what the stand-in brain answers is in the words themselves.
+            func askThere(_ steps: String, _ held: [Int: FakePaper.Held] = [:], _ places: [Place] = desk, _ front: Front? = nil, words: String = "Dans la page", _ change: (FakePaper) -> Void = { _ in }) -> FakePaper {
+                let paper = FakePaper(places, held)
+                change(paper)
+                look { spot.open(paper, front ?? around) }
+                ask("\(words) \(steps)", reads: false)
+                return paper
+            }
+            func write(_ id: Int, _ text: String) -> String { #"{"do":"write","id":\#(id),"text":"\#(text)"}"# }
+            func untouched(_ paper: FakePaper) -> Bool { paper.typed == 0 && paper.presses == 0 && !paper.calls.contains("show") }
+            let publish = "[\(write(1, "Bravo !")),{\"do\":\"press\",\"id\":2}]"
+            let card2 = L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Commentaire", "Bravo !") + "\n" + L("J'appuie sur « %@ ».", "Publier")
+            var notes: [String] = []
+            Trace.testSink = { line in noted.lock(); notes.append(line); noted.unlock() }
+
+            var paper = askThere(publish, [5: .init(text: "Léa")])
+            let carded2 = until { text() == card2 }, given = (sent("results").last?["controls"] as? [[String: Any]] ?? [])
+            check("Avec l'image partent les noms de ses cases vides, de ses boutons et de ses cases à cocher, jamais ce qui y est écrit",
+                  given.map { "\($0["id"] ?? "") \($0["kind"] ?? "") \($0["name"] ?? "") \($0["of"] ?? "")\($0["on"] ?? "")" }
+                    == ["1 box Commentaire ", "2 button Publier 1", "3 button Archiver ", "4 button Ajouter une note ", "6 box Ville ", "7 tick Garder une copie 0", "8 button Enregistrer ", "9 button Envoyer "]
+                    && !"\(sent("results").last ?? [:])".contains("Léa"), "\(given)")
+            check("Un bouton : la carte montre la page, chaque texte et le nom du bouton, et rien n'est encore écrit",
+                  carded2 && mode() == .confirm && look { behind.activity.line?.button == .answers(L("Publier"), L("Annuler")) } && untouched(paper), "\(text()), \(paper.calls)")
+            yes()
+            check("« Publier » : ces pas-là, une fois, derrière", until { text() == L("C'est publié.") } && paper.sent == ["Bravo !"] && paper.presses == 1 && look { spot.acts == 1 && spot.backs == 0 && session.phase == .idle }, "\(text()), \(paper.sent), \(look { spot.backs })")
+            yes(); wait(0.3)
+            check("… et le même oui ne sert pas deux fois", paper.presses == 1 && look { spot.acts == 1 }, "\(paper.presses)")
+            fresh()
+
+            paper = askThere(publish); _ = until { text() == card2 }
+            ask("oui", reads: false); wait(0.6)
+            let spoken2 = untouched(paper)
+            _ = until { text() == card2 }; wait(0.6); no(); wait(0.4)
+            ask("stop", reads: false); wait(0.3)   // the stand-in answers nothing to « oui »
+            check("Ni un « oui » dit touche tenue, ni « Annuler » n'y touchent", spoken2 && untouched(paper) && look { spot.acts == 0 }, "\(spoken2), \(paper.calls)")
+            fresh()
+
+            // Writing alone.
+            paper = askThere("[\(write(1, "Bravo !")),\(write(6, "Lille"))]")
+            check("Écrire seulement : fait sans demander, et elle dit que rien n'est parti", until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && mode() == .muted && paper.real[1]?.text == "Bravo !" && paper.real[6]?.text == "Lille" && paper.presses == 0 && look { spot.backs == 0 },
+                  "\(text()), \(paper.calls)")
+            fresh()
+            paper = askThere("[\(write(1, "Bravo !"))]") { paper in paper.during = { if $0 == "type" { Thread.sleep(forTimeInterval: 2.5) } } }
+            _ = until { paper.calls.contains("type") }
+            let during = look { (Activity.shared.behind, behind.status() != nil) }
+            let squared = until(2) { mode() == .behind && look { behind.activity.line?.button == .stop } }
+            square()
+            let quit = text()
+            check("Pendant qu'elle le fait, le même signe que d'habitude et son carré", during == (true, true) && squared && quit == L("C'est arrêté."), "\(during), \(squared), \(quit)")
+            check("… arrêtée après avoir écrit, elle dit ce qui reste dans la page", until(4) { text() == L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.") } && !look { Activity.shared.behind }, text())
+            fresh()
+            paper = askThere(publish) { paper in paper.during = { if $0 == "type" { Thread.sleep(forTimeInterval: 1.5) } } }
+            _ = until { text() == card2 }; yes(); _ = until { paper.calls.contains("type") }
+            ask("stop", reads: false)
+            check("« Stop » après la frappe : le bouton n'est pas pressé", until(4) { text() == L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.") } && paper.presses == 0 && paper.typed > 0, "\(text()), \(paper.presses)")
+            fresh()
+
+            // The same value is shown, typed and compared.
+            paper = askThere("[\(write(1, "Bravo 👩\u{200d}💻  ❤\u{fe0f}  1\u{fe0f}\u{20e3} ça\u{200b} marche")),{\"do\":\"press\",\"id\":2}]")
+            let drawn = "Bravo 👩\u{200d}💻 ❤\u{fe0f} 1\u{fe0f}\u{20e3} ça marche"
+            let shown2 = until { text().unicodeScalars.elementsEqual(card2.replacingOccurrences(of: "Bravo !", with: drawn).unicodeScalars) }
+            yes()
+            check("Montré, tapé, comparé : le même texte, ses emoji entiers et sans signe caché", shown2 && until { text() == L("C'est publié.") } && paper.sent.count == 1 && paper.sent[0].unicodeScalars.elementsEqual(drawn.unicodeScalars), "\(paper.sent.map { Array($0.unicodeScalars) })")
+            fresh()
+            paper = askThere("[\(write(6, "Lille")),{\"do\":\"tick\",\"id\":7,\"on\":true},{\"do\":\"press\",\"id\":8}]", [5: .init(text: "Léa")]) { $0.pressed = { paper, _ in paper.real[5]?.text = ""; paper.real[6]?.text = "" } }
+            let whole = [L("Dans « %@ » :", "Page"), L("Déjà écrit, « %@ » : %@", "Nom", "Léa"), L("« %@ » : %@", "Ville", "Lille"), L("Je coche « %@ ».", "Garder une copie"), L("J'appuie sur « %@ ».", "Enregistrer")].joined(separator: "\n")
+            let all = until { text() == whole } && look { behind.activity.line?.button == .answers(L("Vas-y"), L("Annuler")) } && untouched(paper)
+            yes()
+            check("Ce qui était déjà écrit, et que ce bouton peut envoyer, est sur la carte aussi", all && until { text() == L("C'est fait : j'ai appuyé sur « %@ ».", "Enregistrer") } && paper.real[7]?.text == "on" && paper.presses == 2, "\(text()), \(paper.calls)")
+            fresh()
+            paper = askThere("[\(write(6, "12 rue des Lilas"))]", words: "Dans la page, d'après tes souvenirs")
+            let guarded = until { text() == L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Ville", "12 rue des Lilas") } && mode() == .confirm && untouched(paper)
+            yes()
+            check("Ce que l'agent sait d'eux n'est pas écrit dans une page sans leur oui", guarded && until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && paper.real[6]?.text == "12 rue des Lilas", "\(guarded), \(text())")
+            fresh()
+
+            // Never behind: today's question for the screen, and nothing was touched.
+            func alone(_ name: String, _ kind: Place.Kind = .button) -> [Place] { [Place(id: 0, kind: kind, name: name)] }
+            let press = #"[{"do":"press","id":0}]"#, long = String(repeating: "mot ", count: 101), form = "{\"do\":\"press\",\"id\":8}"
+            let never: [(String, String, [Int: FakePaper.Held], [Place], Front?)] = [
+                ("payer", press, [:], alone("Payer 20 €"), nil), ("supprimer", press, [:], alone("Supprimer"), nil), ("donner un accès", press, [:], alone("Autoriser l'accès"), nil),
+                ("ouvrir un lien à tous", #"[{"do":"tick","id":0,"on":true}]"#, [:], alone("Tous les utilisateurs disposant du lien", .tick), nil),
+                ("« OK » à une question qui supprime", press, [:], alone("OK"), named([("AXStaticText", "Supprimer définitivement le projet ?"), ("AXButton", "Annuler"), ("AXButton", "OK")])),
+                ("« OK » dans une page lue à moitié", press, [:], alone("OK"), named([("AXStaticText", "Un article")], cut: true)),
+                ("un numéro de carte", "[\(write(5, "4242 4242 4242 4242"))]", [:], desk, nil), ("un IBAN", "[\(write(5, "FR76 3000 6000 0112 3456 7890 189"))]", [:], desk, nil),
+                ("une case de mot de passe", "[\(write(0, "abc"))]", [:], alone("Mot de passe", .box), nil), ("le code d'une carte", "[\(write(0, "123"))]", [:], alone("CVV", .box), nil),
+                ("plus de 400 signes sur la carte", "[\(write(5, long)),\(form)]", [:], desk, nil), ("une carte déjà écrite dans la page", "[\(form)]", [5: .init(text: "4242 4242 4242 4242")], desk, nil),
+                ("un bouton d'envoi qui n'est pas celui de la case", "[\(write(5, "Léa")),{\"do\":\"press\",\"id\":9}]", [:], desk, nil), ("un contrôle qui n'était pas dans la liste", #"[{"do":"press","id":0}]"#, [:], desk, nil),
+                ("deux boutons", "[{\"do\":\"press\",\"id\":3},\(form)]", [:], desk, nil), ("une case déjà remplie", "[\(write(5, "Zoé"))]", [5: .init(text: "Léa")], desk, nil),
+            ]
+            for (name, steps, held, places, front) in never {
+                let paper = askThere(steps, held, places, front), asked = until { text() == screen }
+                check("Jamais derrière : \(name)", asked && mode() == .confirm && untouched(paper) && look { spot.acts == 0 }, "\(text()), \(paper.calls)")
+                fresh()
+            }
+            paper = askThere("[\(write(5, long))]")
+            check("Un long texte seul s'écrit sans carte", until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && Hand.same(paper.real[5]?.text ?? "", long), text())
+            fresh()
+
+            // What it says of what went wrong; never a second try.
+            let ends: [(String, String, (FakePaper) -> Void)] = [
+                ("sans effet visible", L("J'ai appuyé sur « %@ », mais je n'ai pas vu le résultat. Regarde la page avant de recommencer.", "Publier"), { $0.pressed = { _, _ in } }),
+                ("page partie", L("La page a changé, ou elle n'est plus là.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.why = { .gone } }),
+                ("case remplie depuis", L("« %@ » contient déjà un texte : je n'y touche pas.", "Commentaire") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.real[1]?.text = "Un brouillon" }),
+                ("hors d'atteinte", L("Je n'atteins plus la page : affiche-la, puis redemande-moi.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.shows = .away }),
+                ("revenue après la frappe", L("Je n'atteins plus la page : affiche-la, puis redemande-moi.") + " " + L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé."), { paper in paper.during = { if $0 == "type" { paper.front = true } } }),
+                ("écran verrouillé", L("Ton écran est verrouillé.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.why = { .locked } }),
+            ]
+            for (name, wanted, change) in ends {
+                let paper = askThere(publish); _ = until { text() == card2 }
+                change(paper)
+                yes()
+                let told = until(4) { text() == wanted }, presses = paper.presses
+                wait(0.5)
+                check("Elle dit la vérité : \(name)", told && paper.presses == presses && presses <= 1 && look { spot.acts == 1 && spot.backs == 0 }, "\(text()), \(paper.presses) appui")
+                fresh()
+            }
+            ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == "Le musée ouvre à 10 h demain." }
+            check("Une réponse donnée, la page n'est plus gardée", look { spot.freed == 1 }, "\(look { spot.freed })")
+            fresh()
+            Trace.testSink = nil
+            noted.lock()
+            check("Le journal dit les pas et leurs millisecondes, jamais un texte, un titre ni un nom",
+                  notes.contains { $0.contains("MAIN essai.example") && $0.contains(" ms") } && !notes.contains { line in ["Bravo", "Commentaire", "Publier", "Lille", "Léa", "« Page »", "Enregistrer"].contains { line.contains($0) } }, "\(notes.filter { $0.contains("Bravo") || $0.contains("Publier") })")
+            noted.unlock()
+            Settings.shared.testData(settings)
+        }
+        behindThePage()
+
         fresh()
         check("Tout ce qui a été demandé derrière l'a dit", sent("task").allSatisfy { !($0["id"] as? String ?? "").hasPrefix("behind") || $0["behind"] as? Bool == true }, "")
         look { behind.work?.end(); Activity.shared.phase = .idle }
 
         // Every sentence whole, in the four languages.
         let kept = Kept["language"]
+        let form: [Step] = [.write("Léa", desk[1]), .press(desk[2])], both: [Step] = [.write("Léa", desk[5]), .press(desk[7], on: true)]
+        let whys: [Hand.Why] = [.away, .gone, .taken, .astray, .mixed, .stuck, .deaf, .missing, .refused, .stopped, .locked, .protected]
+        let said: [(Hand.Outcome, [Step])] = [(.done, form), (.done, both), (.done, [form[0]]), (.done, [.press(desk[8])]), (.done, [.write("Léa", desk[1]), .press(Place(id: 9, kind: .button, name: "Envoyer", box: 1))]), (.unsure, form), (.unsure, both)]
+            + whys.flatMap { why in [0, 1].map { (.not(why, done: $0), form) } } + [(.not(.gone, done: 1), both + form), (.not(.gone, done: 2), both)]
+        look { Language.use("fr") }
+        let french = said.map { Board.said($0.0, $0.1) }
         for language in Language.known {
             look { Language.use(language) }
             let cards: [(String, String, String)] = [
@@ -2321,6 +2482,9 @@ enum SelfTest {
             let lines = [L("J'ai ta réponse. Clique pour la lire."), L("Je regarde ta fenêtre…"), L("Je finis la demande d'avant, puis je m'occupe de celle-ci."), L("J'en ai déjà deux. Redemande-moi dans un instant."),
                          L("Ton agent travaille encore. Redemande-moi quand il a fini."), L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait."), L("Je ne retrouve plus la fenêtre dont tu parlais."), L("Réponds devant : clique, ou écris-le."),
                          L("Ton agent n'a pas pu finir. Redemande-le-moi et je le relance."), L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.")]
+                + said.map { Board.said($0.0, $0.1) }
+            let mute = language == "fr" ? [] : said.map { Board.said($0.0, $0.1) }.filter(french.contains)
+            check("\(language) : ce qu'elle dit d'une page est traduit, et dit toujours si quelque chose est parti", mute.isEmpty && said.allSatisfy { !Board.said($0.0, $0.1).isEmpty }, "\(mute)")
             let tall = lines.filter { Words.height(Words.tied($0)) > 62 }
             check("\(language) : les lignes tiennent en trois lignes au plus", tall.isEmpty, "\(tall)")
         }

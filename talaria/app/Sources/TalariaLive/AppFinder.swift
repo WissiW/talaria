@@ -82,7 +82,7 @@ enum AppFinder {
 
     /// Those, and the ones that run from elsewhere (the Finder).
     static func openable() -> [(String, URL)] {
-        if let testInstalled { return testInstalled }
+        if let testInstalled { return testInstalled + (testRunning == nil ? [] : running().map { ($0.name, $0.url) }) }
         return installed() + NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, let name = app.localizedName, let url = app.bundleURL else { return nil }
             return (name, url)
@@ -98,6 +98,27 @@ enum AppFinder {
             }
         }
         return nil
+    }
+
+    /// The open app whose name was heard with a letter missing or one too many. Not at its end, that a plural changes (« la page » is not Pages),
+    /// and only when no other app of this Mac could be meant (« code » may be Visual Studio Code, not Xcode).
+    static func near(_ said: String, open: [(String, URL)], among apps: [(String, URL)] = AppFinder.openable()) -> Found? {
+        let tight = { (text: String) in Array(Snapper.normalize(text).filter { $0 != " " }) }
+        let heard = tight(said)
+        guard heard.count >= 4 else { return nil }
+        /// They part by one letter: missing or too many, or another in its place.
+        func close(_ name: [Character]) -> Bool {
+            let short = min(name.count, heard.count), long = max(name.count, heard.count)
+            let start = zip(name, heard).prefix { $0 == $1 }.count, end = zip(name.reversed(), heard.reversed()).prefix { $0 == $1 }.count
+            return long - short <= 1 && min(start + end, short) >= long - 1
+        }
+        let inside = { (name: [Character]) in name.count != heard.count && !name.starts(with: heard) && !heard.starts(with: name) }
+        guard let hit = open.first(where: { let name = tight($0.0); return name.count >= 5 && close(name) && inside(name) }) else { return nil }
+        let other = (open + apps).contains { name, url in
+            tight(name) != tight(hit.0) && url != hit.1
+                && (close(tight(name)) || Snapper.normalize(name).split(separator: " ").contains { $0.hasPrefix(Snapper.normalize(said)) })
+        }
+        return other ? nil : Found(url: hit.1, name: hit.0)
     }
 
     /// The best app for a spoken name, or nil with up to three close names to suggest.
@@ -141,4 +162,66 @@ final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
     init(_ value: Value) { self.value = value }
     func withLock<T>(_ body: (inout Value) -> T) -> T { lock.lock(); defer { lock.unlock() }; return body(&value) }
+}
+
+/// What macOS keeps on the screen to bring an app forward: its windows made small at the edge (Stage Manager), its icon in the Dock. They belong
+/// to the system, not to the app in front, and which one is under a point is read there, never guessed.
+enum Shelf {
+    static var testRoots: (dock: AXUIElement, manager: AXUIElement)?   // self-test: their places in Snapper.testTree
+
+    /// The app that a click at this point would only bring forward, "" when it does not say which; nil when something else is there.
+    static func app(at point: CGPoint) -> String? {
+        if let dock = testRoots?.dock ?? root("com.apple.dock"),
+           let icon = pictures("AXDockItem", in: dock).first(where: { $0.values.frame?.contains(point) == true }) {
+            return text(icon, kAXSubroleAttribute) == kAXApplicationDockItemSubrole ? icon.values.name : nil
+        }
+        guard let manager = testRoots?.manager ?? root("com.apple.WindowManager") else { return nil }
+        let kept = pictures("AXButton", in: manager)
+        guard let picture = kept.first(where: { $0.values.frame?.contains(point) == true }) else { return nil }
+        // They go behind a window that comes over them. Those they stand for keep their full size for macOS.
+        let theirs = Set(kept.flatMap(windows))
+        if Veil.windows().contains(where: { $0.frame.contains(point) && !theirs.contains($0.id) && !$0.names.contains("com.apple.WindowManager")
+            && !Veil.seeThrough($0, at: point) }) { return nil }
+        return windows(of: picture).lazy.map(owner).first { !$0.isEmpty } ?? ""
+    }
+
+    private typealias Node = (element: AXUIElement, values: Snapper.Values)
+
+    private static func root(_ id: String) -> AXUIElement? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return nil }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 0.3)
+        return element
+    }
+
+    /// Those of this role, in its lists.
+    private static func pictures(_ role: String, in root: AXUIElement) -> [Node] {
+        var found: [Node] = [], level = [root]
+        for _ in 0..<4 {
+            let nodes = level.map { (element: $0, values: Snapper.attributes(of: $0)) }
+            found += nodes.filter { $0.values.role == role }
+            level = nodes.filter { $0.values.role != role }.flatMap(\.values.children)
+        }
+        return found
+    }
+
+    private static func text(_ node: Node, _ attribute: String) -> String? {
+        if Snapper.testTree != nil { return node.values.value }
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(node.element, attribute as CFString, &value) == .success ? value as? String : nil
+    }
+
+    /// The windows a small picture stands for.
+    private static func windows(of node: Node) -> [CGWindowID] {
+        if Snapper.testTree != nil { return node.values.value.split(separator: " ").compactMap { CGWindowID($0) } }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node.element, "AXWindowsIDs" as CFString, &value) == .success else { return [] }
+        return (value as? [NSNumber] ?? []).map(\.uint32Value)
+    }
+
+    private static func owner(_ window: CGWindowID) -> String {
+        if let test = Veil.testWindows { return test.first { $0.id == window }?.names.first ?? "" }
+        let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first
+        return (info?[kCGWindowOwnerPID as String] as? NSNumber).flatMap { NSRunningApplication(processIdentifier: $0.int32Value)?.localizedName } ?? ""
+    }
 }

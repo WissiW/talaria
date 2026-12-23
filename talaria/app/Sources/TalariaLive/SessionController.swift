@@ -98,6 +98,7 @@ final class SessionController {
     private var lines = Lines()
     private var launching = false    // a shortcut opened what launches apps and addresses: what is typed goes there
     private var geminiField = ""     // what the Gemini voice typed so far in the same field
+    private var pictured = false     // the model was told not to click the picture of an app, in this request
     private var openedHere = false   // Talaria opened an app in this request: a paste they spoke of may have been for elsewhere
     private var begun = ""
     private var errandRuns = false   // the request under way comes from Hermes
@@ -1619,7 +1620,10 @@ final class SessionController {
             if !called.isEmpty, AppFinder.same(Inspector.frontApp(), found.url) { return nil }   // « les photos » of the app in front
             return Opening(command: .open(found.name), sure: sure, called: called)
         }
-        guard let address = gesture["url"] as? String, !address.isEmpty else { return nil }
+        guard let address = gesture["url"] as? String, !address.isEmpty else {
+            guard names.count == 1, called.isEmpty, let found = AppFinder.near(said, open: openApps(), among: apps) else { return nil }
+            return Opening(command: .open(found.name), sure: false, called: [])
+        }
         let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
         return Opening(command: .site(title, address), sure: sure, called: called)
     }
@@ -2431,7 +2435,7 @@ final class SessionController {
         guard id != begun else { return }   // the brain goes on with one the Mac began
         begun = id
         errandRuns = errand
-        (openedHere, launching, geminiField) = (false, false, "")
+        (openedHere, launching, pictured, geminiField) = (false, false, false, "")
         lines.begin()
         look()
     }
@@ -2491,6 +2495,8 @@ final class SessionController {
             if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
         }
         if let behind { task["background"] = behind }
+        let open = openApps().map(\.0)
+        if !open.isEmpty { task["apps"] = open }
         if let frame {
             task["image"] = frame.base64EncodedString()
         } else if safety.frontIsProtected() == nil {  // hidden on purpose: the context says so
@@ -2598,6 +2604,17 @@ final class SessionController {
         // A page signs at the end of its title: a long one is cut before.
         if !title.isEmpty { parts.append("fenêtre « \(title.count > 80 ? title.prefix(50) + "…" + title.suffix(29) : title) »") }
         return parts.joined(separator: ", ")
+    }
+
+    /// The apps that are open, the one in front first. Not the protected ones, nor Talaria.
+    private func openApps() -> [(String, URL)] {
+        let front = Inspector.frontApp()?.bundleURL
+        let apps = AppFinder.running().filter {
+            $0.policy == .regular && !$0.name.isEmpty && $0.url != Bundle.main.bundleURL && !safety.protects([$0.name, $0.id ?? ""], running: true)
+        }
+        let first = apps.filter { app in front.map { AppFinder.same(app.url, app.id, $0) } ?? false }
+        var named = Set<String>()
+        return (first + apps).map { ($0.name, $0.url) }.filter { named.insert($0.0).inserted }
     }
 
     /// The request that ran gives way to what the user just said or typed: its plan folds at once.
@@ -3547,6 +3564,13 @@ final class SessionController {
             [point, end].compactMap { $0 }.compactMap(Veil.owner(at:)).first.map { blocked(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", $0)) }
         }
         if let no = offLimits() { return no }
+        // What only brings an app forward has a surer way: its name. Said once a request, for a second click there is meant.
+        if name == "click", target == nil, !pictured, args["button"] as? String != "right", let point, let app = Shelf.app(at: point) {
+            pictured = true
+            let which = app.isEmpty || safety.protects([app], running: true) ? "an app" : "«\(app)»"
+            return ["ok": false, "error": "Not clicked: that is only a picture of \(which), that the Mac keeps at the edge of the screen. Bring the app they want to the "
+                + "front with open_app and its exact name. Open now: \(openApps().map(\.0).joined(separator: ", ")). Click there again only for one window among several of the same app."]
+        }
         if target?.typed == true { aimsAtTyped = true }
         if name == "click", target == nil, let point {   // in a field, only its title is known not to be what it holds
             let there = Inspector.names(at: point)
@@ -4406,7 +4430,8 @@ final class SessionController {
         if let testOpens { testOpens(trimmed); return ["ok": true] }
         // A running app by its name or bundle ID, else the installed app whose name fits best
         // ("Calculatrice" opens Calculette).
-        let (found, suggestions) = AppFinder.find(trimmed)
+        // An open app may bear another name than its file's.
+        let (found, suggestions) = AppFinder.exact([trimmed]).map { ($0, []) } ?? AppFinder.find(trimmed)
         // The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""], running: true) {
             return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas. L'utilisateur le fait lui-même."]

@@ -654,6 +654,20 @@ def load_computer_use() -> bool:
     return any(t.get("function", {}).get("name") == "computer_use" for t in found)
 
 
+def open_names(windows: list[tuple[str, str]], menu: dict[str, str], refuse: Callable[..., bool]) -> list[str]:
+    """What open_app calls the apps that have a window, the front one first. A window gives the program's name (msedge, WINWORD), that the menu
+    may write otherwise; one that no app of the menu, or several, could be is left out. Nothing of the titles."""
+    found: list[str] = []
+    for app, title in windows:
+        if not app or title in OURS or is_overlay(app, title):
+            continue
+        ran = program(app)
+        named = [name for name, app_id in menu.items() if ran == name or ran in _programs(app_id)]
+        if len(named) == 1 and named[0] not in found and not refuse(app, running=True) and not refuse(named[0]):
+            found.append(named[0])
+    return found
+
+
 OURS = ("Talaria", "Talaria overlay")   # the companion's own windows (main.js): always on top
 
 
@@ -867,6 +881,7 @@ class Driver:
         self._page_at = 0.0   # when a page just opened has had its time to come
         self._away: dict[str, list[tuple[str, str]]] = {}   # what waits in the other tabs of a terminal
         self._cut: dict[str, list[tuple[str, str]]] = {}    # the line Ctrl+U took out: Ctrl+Y puts it back
+        self._windows: list[tuple[str, str]] = []   # those on the screen, as last listed
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
         self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
 
@@ -943,6 +958,7 @@ class Driver:
             windows = visible_windows(self.call)
         except Exception:  # noqa: BLE001 - not known is not the same as none
             windows = []
+        self._windows = windows
         if any(self.policy.app_blocked(app or title, running=True) or self.policy.page_blocked(app, title) for app, title in windows):
             return BESIDE
         return "" if windows else UNLISTED
@@ -1062,10 +1078,10 @@ class Driver:
         """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no
         vision model) and a screenshot of the whole screen from the companion app. Its numbers are what the brain's
         `element` means until the next one."""
-        self._moved = None
+        self._moved, self._windows = None, []
         seen = self._look()
         self.shown = self.screen
-        return seen
+        return {**seen, "apps": open_names(self._windows, _APP_CACHE.get(self.platform) or {}, self.policy.app_blocked)}
 
     def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
         """What the brain is shown after its actions, once what the last gesture opened is there. Controls read a moment

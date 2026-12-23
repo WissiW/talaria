@@ -13,6 +13,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   "sends": (Windows and Linux) this app knows which words of a send's question a yes may repeat ("about", "to" below).
                   One that does not say so is asked without the message nor who gets it
                   "agenda": this app can read the user's calendar. One that does not say so is never asked
+                  "apps"?: the names of the apps that are open, the one in front first; on Windows and Linux the driver finds them
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
@@ -101,6 +102,7 @@ DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the scr
 MAX_STEPS = 30
 USER_CHARS = 6000           # the user's Hermes profile (USER.md), sent with every step
 MEMORY_CHARS = 2000         # the agent's notes (MEMORY.md): mostly other work, so a short head only
+OPEN_APPS = 20              # their names sent with a request, at most
 HISTORY_TURNS = 12          # earlier requests kept as text (their screenshots are dropped)
 MAX_TOKENS = 2500  # room for a long text to type (a letter, a table); a plan of actions stays far below
 DEEDS, DEED_CHARS = 8, 80   # what a request stopped half-way leaves in the history: its latest gestures, cut short
@@ -160,6 +162,9 @@ read is unclear you get the screen instead.
 `app` when the user names a browser, with `say`. Never type into an address bar what open_url can open.
 - A system setting: open_url with the system's own settings link when you know it (x-apple.systempreferences:… on \
 the Mac, ms-settings:… on Windows) to land on its pane in one move, then that pane's controls.
+- An app that is already open (their names come with the request): open_app with its exact name there brings it to the front. The voice may \
+have written that name badly, or the user only describes it (« mon navigateur »): take the nearest one. Never click a picture of its window at the \
+edge of the screen, its Dock icon or its task bar button.
 - x,y only for things without a name.
 - The sound or the volume: set_sound. Never drag a volume slider, unless the user names an app's own volume.
 - What is in the user's calendar (« je suis libre vendredi ? », « j'ai quoi lundi matin ? »): one `read` step with `agenda`, the two \
@@ -263,6 +268,12 @@ def _on_screen(text: Any) -> str:
     head, rest = text.split("\n", 1) if text.startswith(CONTROLS_MARK) and "\n" in text else ("", text)
     rest = rest.translate(_ROUND)
     return f"{head}\n{rest}" if head else rest
+
+
+def _open_apps(names: Any) -> str:
+    """The apps that are open, for the model: their names and nothing else."""
+    kept = [_cut(" ".join(_on_screen(name).split()), 40) for name in names if isinstance(name, str) and name.strip()] if isinstance(names, list) else []
+    return f"[Open apps, the front one first: {', '.join(kept[:OPEN_APPS])}.]" if kept else ""
 
 
 def _result(value: Any) -> Any:
@@ -1542,6 +1553,8 @@ class Brain:
         # The user's words alone in their block: a notice of Talaria's next to them reads as theirs, or as somebody's trick.
         first: list[dict[str, Any]] = [{"type": "text", "text": text}, {"type": "text", "text": (
             f"[Context: {today}. {context} Answer in the language of the request above.]")}, *self._noted()]
+        if apps := _open_apps(task.get("apps")):
+            first.append({"type": "text", "text": apps})
         if task.get("note"):  # the screen is hidden, or could not be read
             first.append({"type": "text", "text": _cut(str(task["note"]), 500)})
         if task.get("elements"):
@@ -3121,7 +3134,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
     if drive and driver is None and dispatch:
-        from .driver import Driver, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
+        from .driver import Driver, _cached_apps, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
@@ -3130,6 +3143,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
         if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
             driver.new_session()
+        threading.Thread(target=_cached_apps, args=(sys.platform,), daemon=True).start()   # slow on Windows, and a request gives the names of the open ones
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
     if "sound" in gestures.PROVEN.get(sys.platform, ()):

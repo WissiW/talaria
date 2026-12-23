@@ -117,7 +117,7 @@ enum Veil {
     }
 
     /// The Dock, the menu bar and notch apps keep see-through windows over the whole screen; so do a recorder, a pen, the pointer.
-    private static func seeThrough(_ window: Window, at point: CGPoint) -> Bool {
+    static func seeThrough(_ window: Window, at point: CGPoint) -> Bool {
         if (20...30).contains(window.layer) || window.layer > 101 || window.names.first == "Window Server" { return true }   // 101: an open menu
         var screen = CGMainDisplayID(), count: UInt32 = 0
         CGGetDisplaysWithPoint(point, 1, &screen, &count)

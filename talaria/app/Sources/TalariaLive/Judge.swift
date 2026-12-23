@@ -335,15 +335,15 @@ enum Judge {
                 : whose.contains(.paste) ? .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux.")) : .allow
         }
         let dangers = risky(line)
-        if lost, pasted == nil { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: start(line, dangers)) }
+        if lost, pasted == nil { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: start(line, dangers), kind: "") }
         if !dangers.isEmpty || read || lost || !whose.isDisjoint(with: [.paste, .danger]) || alone && (whose.contains(.shown) || place == .terminal && runs && whose != [.user]) {
             guard let pasted else {
                 let name = start(line, dangers)
-                return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "")
+                return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "", kind: "")
             }
             let name = start(pasted, risky(pasted)), count = lineCount(pasted), lines = count > 1 ? L(" (%@ lignes)", String(count)) : ""
-            if name.isEmpty { return .ask(L("Je colle dans le terminal ce qui a été copié ?"), control: "") }
-            return .ask(place == .terminal ? L("Je colle dans le terminal « %@ »%@ ?", name, lines) : L("Je colle « %@ »%@ ?", name, lines), control: "")
+            if name.isEmpty { return .ask(L("Je colle dans le terminal ce qui a été copié ?"), control: "", kind: "") }
+            return .ask(place == .terminal ? L("Je colle dans le terminal « %@ »%@ ?", name, lines) : L("Je colle « %@ »%@ ?", name, lines), control: "", kind: "")
         }
         if pasted != nil, place != .terminal || whose == [.user] || !runs { return .allow }   // judged when the line runs
         if place == .terminal, whose != [.user] {
@@ -389,7 +389,7 @@ enum Judge {
         guard !mark.show.isEmpty, !free else { return .allow }
         if !mark.site.isEmpty, let host = URL(string: page ?? "")?.host?.lowercased(), host == mark.site || host.hasSuffix("." + mark.site) { return .allow }
         // It leaves with something that was read, and nobody is there to see it.
-        return mark.carries && alone ? .ask(L("J'ouvre « %@ » ?", shown(mark.show)), control: "") : .confirm(L("J'ouvre %@", shown(mark.show)))
+        return mark.carries && alone ? .ask(L("J'ouvre « %@ » ?", shown(mark.show)), control: "", kind: "") : .confirm(L("J'ouvre %@", shown(mark.show)))
     }
 
     /// Strangers' addresses (`mark.to`), before they go in the field of those who receive; or in one with no name to tell (`fields`: the
@@ -403,9 +403,9 @@ enum Judge {
     /// Before a script is run: `text`, what it says, when it can be read.
     static func script(_ text: String?, alone: Bool = false, free: Bool = false) -> Verdict {
         guard !free else { return .allow }
-        guard let text, !text.allSatisfy(\.isWhitespace) else { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: "") }
+        guard let text, !text.allSatisfy(\.isWhitespace) else { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: "", kind: "") }
         let dangers = risky(text)
-        return dangers.isEmpty && !alone ? .allow : .ask(L("Je lance « %@ » ?", start(text, dangers)), control: "")
+        return dangers.isEmpty && !alone ? .allow : .ask(L("Je lance « %@ » ?", start(text, dangers)), control: "", kind: "")
     }
 
     /// The same, written in the agent's own window. `spoken`: they spoke of their agent.
@@ -423,7 +423,7 @@ enum Judge {
             return read && !asked
                 ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
         }
-        return asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order)
+        return asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order, kind: "")
     }
 }
 

@@ -23,6 +23,14 @@ def test_the_question_names_the_button_and_the_yes_presses_it():
     assert [q["text"] for q in desk.questions] == ["Je clique sur « Passer commande » ?"] and desk.calls and not desk.counts
 
 
+@pytest.mark.parametrize("button", ["Confirmer la commande", "Valider ma commande", "Passer commande"])
+def test_that_button_pays_even_where_the_page_also_asks_about_a_deletion(button):
+    desk = Desk([(1, "Text", "Supprimer cet article ?", (10, 10, 300, 30)), (2, "Button", "Annuler", (10, 50, 90, 30)), (3, "Button", button, (10, 90, 200, 30)),
+                 (4, "Text", "Total : 249,00 €", (10, 130, 300, 30))], app="Chrome", title="Panier - Boutique - Google Chrome")
+    desk.run(("click", {"element": 3, "label": button, "intent": "pay", "about": "Commande Vega 249,00 €"}))
+    assert [(q["text"], q["control"], q["kind"]) for q in desk.questions] == [("Je paie « Commande Vega 249,00 € » ?", button, "pay")]
+
+
 @pytest.mark.parametrize("button", ["Place your order", "Finaliser la commande", "Bestellung abschicken"])
 def test_return_is_not_that_button_either(button):
     window = [("texte", "Total : 45,00 €"), ("bouton", button)]
@@ -42,7 +50,7 @@ DESKTOP = [(1, "ListItem", "Rapport.pdf", FILE), (2, "ListItem", "Corbeille", BI
 def test_something_dropped_on_the_bin_waits_for_a_yes():
     desk = Desk(DESKTOP, title="Bureau")
     assert "ended" in desk.run(DRAG)[0] and not desk.calls
-    assert [(q["text"], q["control"]) for q in desk.questions] == [("Je supprime « Rapport.pdf » ?", "Corbeille")] and not desk.counts
+    assert [(q["text"], q["control"], q["kind"]) for q in desk.questions] == [("Je supprime « Rapport.pdf » ?", "Corbeille", "delete")] and not desk.counts
     desk = Desk(DESKTOP, title="Bureau", answer="yes")
     assert desk.run(DRAG)[0]["ok"] and [c["action"] for c in desk.calls] == ["drag"] and len(desk.questions) == 1
 
@@ -78,6 +86,31 @@ def test_after_the_yes_it_is_the_same_thing_and_the_same_bin():
             desk.controls[at] = (index, role, name, box)
         desk = Desk(DESKTOP, title="Bureau", answer="yes", change=moved)
         assert "ended" in desk.run(DRAG)[0] and not desk.calls, name
+
+
+MAILS = [(1, "ListItem", "Devis de Paul", FILE), (2, "ListItem", "Menu du midi", (100, 110, 60, 60)), (3, "TreeItem", "Corbeille", BIN)]
+
+
+def test_a_notification_does_not_undo_the_yes():
+    def notified(desk):
+        desk.controls.append((9, "Text", "3 nouveaux messages", (400, 10, 200, 30)))
+    desk = Desk(MAILS, title="Courrier", answer="yes", change=notified)
+    assert desk.run(DRAG)[0]["ok"] and [c["action"] for c in desk.calls] == ["drag"]
+
+
+ICON = (1, "Image", "", FILE)   # one on each row, with no name
+
+
+@pytest.mark.parametrize("rows, still", [
+    (MAILS[:2], 0),
+    ([(1, "ListItem", "Rapport.pdf", FILE), (2, "ListItem", "Rapport.pdf", (100, 110, 60, 60))], 0),
+    ([ICON, (2, "ListItem", "Devis de Paul", (200, 50, 400, 60)), (4, "ListItem", "Menu du midi", (200, 110, 400, 60))], 1),
+    ([(1, "ListItem", "Devis de Paul", (100, 110, 60, 60)), (2, "ListItem", "Menu du midi", (100, 170, 60, 60))], 0)], ids=["a name", "the same name", "no name", "nothing"])
+def test_a_list_that_scrolled_puts_something_else_under_the_hand(rows, still):
+    def scrolled(desk):
+        desk.controls = [*rows[:still], *((i, role, label, (box[0], box[1] - 60, *box[2:])) for i, role, label, box in rows[still:]), MAILS[2]]
+    desk = Desk([*rows, MAILS[2]], title="Courrier", answer="yes", change=scrolled)
+    assert "ended" in desk.run(DRAG)[0] and not desk.calls and len(desk.questions) == 1
 
 
 def test_with_the_approvals_off_the_drag_goes():

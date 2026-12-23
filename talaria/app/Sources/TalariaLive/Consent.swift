@@ -12,6 +12,14 @@ struct Front {
     var window: [Consent.Named] {
         controls.filter { $0.role != "AXMenuBarItem" && $0.label != ElementMap.unnamed }.map { (ElementMap.kind($0.role), $0.label) }
     }
+
+    /// What a drag from this point takes: the name of the smallest control there ("" when nothing tells), and where all of that name
+    /// are; with no name, everything.
+    func taken(from point: CGPoint?) -> (name: String, places: [CGRect]) {
+        let there = controls.filter { control in !["", ElementMap.unnamed].contains(control.label) && point.map(control.frame.contains) ?? false }
+        let name = there.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }?.label ?? under.first { !$0.name.isEmpty }?.name ?? ""
+        return (name, controls.filter { name.isEmpty || $0.label == name }.map(\.frame))
+    }
 }
 
 /// A payment or a deletion: which steps wait for the user's yes, and the words of the question. The rules and the word
@@ -237,11 +245,11 @@ enum Consent {
     /// control acted on, and what the model calls it; `waits`: it already waits for a countdown; `typing`: a text has the keyboard.
     static func needs(_ names: [Named], waits: Bool, intent: String = "none", keys: String = "", front: () -> Front = { Front() },
                       web: Bool = false, typing: Bool = false) -> String {
+        if names.contains(where: orders) { return "pay" }   // whatever else the page asks
         if ["return", "space"].contains(keys) || names.contains(where: agrees) {
             let seen = front(), asked = dialogAsks(seen.window, title: seen.title, web: web).kind
             if !asked.isEmpty { return asked }
         }
-        if names.contains(where: orders) { return "pay" }
         guard waits else { return "" }
         if deleteKeys.contains(keys), !(textKeys.contains(keys) && (web || typing)) { return "delete" }
         if names.contains(where: { does($0, deleteWords) }) { return "delete" }
@@ -277,7 +285,7 @@ enum Consent {
                 && !deleteWords.contains { holds(name, $0) }
             return (row ? ask(name) : L("Je clique sur « %@ » ?", name), "")
         }
-        let dialog = short(dialogAsks(front.window, title: front.title, web: web).words)
+        let asked = dialogAsks(front.window, title: front.title, web: web), dialog = asked.kind == needs ? short(asked.words) : ""
         if !about.isEmpty { return (ask(about), dialog.isEmpty ? name : dialog) }
         if needs == "pay" { return (L("Je lance le paiement ?"), dialog.isEmpty ? name : dialog) }
         return keys.isEmpty ? (L("Je clique sur « %@ » ?", name.isEmpty ? "?" : name), dialog)

@@ -1402,7 +1402,7 @@ final class SessionController {
         begin(UUID().uuidString, errand: errand)
     }
     /// What is shown before a step (a question or not), answered at once.
-    var testShown: ((_ asks: Bool, _ text: String) -> Bool)?
+    var testShown: ((_ asks: Bool, _ text: String, _ kind: String) -> Bool)?
     /// The app or the address that would be opened.
     var testOpens: ((String) -> Void)?
     func testHere(_ here: SafetyGuard.Here?, chat: Bool? = nil) { safety.testHere = here; safety.testChat = chat }
@@ -2556,7 +2556,7 @@ final class SessionController {
         }
         func paste(selection: Bool) {
             if place == .terminal, selection {   // nobody can read it from here
-                out.verdict = !free ? .ask(L("Je colle dans le terminal ce qui est sélectionné ?"), control: "") : mark.asked ? .allow : .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux."))
+                out.verdict = !free ? .ask(L("Je colle dans le terminal ce qui est sélectionné ?"), control: "", kind: "") : mark.asked ? .allow : .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux."))
                 return next.lose("…", in: app)
             }
             let into = focus.map { $0.name == ElementMap.unnamed ? "" : $0.name } ?? ""
@@ -2625,13 +2625,14 @@ final class SessionController {
         return out
     }
 
-    /// A send that nobody is there to see, as a question.
-    private func asks(_ name: String, _ args: [String: Any], _ called: String) -> String {
+    /// A send that nobody is there to see, as a question; or keys that delete, in a text or a page.
+    private func asks(_ name: String, _ args: [String: Any], _ called: String) -> Verdict {
         let text = (args["text"] as? String) ?? ""
-        if name == "type_text", !text.isEmpty { return L("J'envoie « %@ » ?", Consent.short(text)) }
-        if name == "click" { return L("Je clique sur « %@ » ?", called.isEmpty ? "?" : Consent.short(called)) }
+        if name == "type_text", !text.isEmpty { return .ask(L("J'envoie « %@ » ?", Consent.short(text)), control: "", kind: "") }
+        if name == "click" { return .ask(L("Je clique sur « %@ » ?", called.isEmpty ? "?" : Consent.short(called)), control: "", kind: "") }
         let combo = name == "press_keys" ? SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") : "return"
-        return combo.hasSuffix("delete") ? L("J'appuie sur %@ pour supprimer ?", Activity.keys(combo)) : L("J'appuie sur %@ pour envoyer ?", Activity.keys(combo))
+        return combo.hasSuffix("delete") ? .ask(L("J'appuie sur %@ pour supprimer ?", Activity.keys(combo)), control: "", kind: "delete")
+            : .ask(L("J'appuie sur %@ pour envoyer ?", Activity.keys(combo)), control: "", kind: "")
     }
 
     private func perform(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
@@ -2809,7 +2810,16 @@ final class SessionController {
         func same(_ hand: Consent.Hand) -> Bool {
             handMeanwhile = hand
             guard let before, safety.frontIsProtected() == nil else { return false }
-            let (yes, control) = Consent.same(known, before: before, now: front(), hand: hand, about: (args["about"] as? String) ?? "")
+            let now = front()
+            var hand = hand, about = (args["about"] as? String) ?? ""
+            if name == "drag" {
+                let taken = before.taken(from: point)
+                guard taken == now.taken(from: point) else { return false }
+                about = taken.name   // what they say yes to, whatever the model calls it
+            } else if known == nil, point != nil, hand == .scrolled {
+                hand = .used   // a bare point: what was scrolled is not under it any more
+            }
+            let (yes, control) = Consent.same(known, before: before, now: now, hand: hand, about: about)
             if yes, let control { target = control; point = control.center }
             return yes
         }
@@ -2826,7 +2836,7 @@ final class SessionController {
         var verdict = own.verdict.over(rails)
         if sends, case .confirm = verdict, alone {   // nobody would see those seconds go by
             before = before ?? front()
-            verdict = .ask(asks(name, args, target?.label ?? snapped?.label ?? label), control: "")
+            verdict = asks(name, args, target?.label ?? snapped?.label ?? label)
         }
         /// The app in front, its window and what has the keyboard, as far as they can be read. A terminal's title is written by its programs.
         func place() -> (app: [String], title: String, focus: (name: String, roles: [String])?) {
@@ -3152,7 +3162,7 @@ final class SessionController {
         let stops = currentStops
         func stopped() -> Bool { currentStops != stops || stopRequested }
         let cancelled: [String: Any] = ["ok": false, "cancelled": true, "error": "The user cancelled this action. Do not retry it unless they ask."]
-        let (yes, hand) = testShown.map { ($0(true, text + (control.isEmpty ? "" : " — " + control)), .away) } ?? put(text, control: control, kind: kind, stopped: stopped)
+        let (yes, hand) = testShown.map { ($0(true, text + (control.isEmpty ? "" : " — " + control), kind), .away) } ?? put(text, control: control, kind: kind, stopped: stopped)
         if stopped() {
             pill.note(L("Annulé"), seconds: 2)
             return cancelled
@@ -3324,7 +3334,7 @@ final class SessionController {
     /// A pause before sending. Esc or a refusal cancels; returns true when the action may run. `hands`: so does the user taking the
     /// mouse or the keyboard, and with `moves` a mouse that only moves. `whole`: it is shown to its end, however long.
     private func countdown(_ what: String, generation started: Int, hands: Bool = true, moves: Bool = true, whole: Bool = false) -> Bool {
-        if let testShown { return testShown(false, what) }
+        if let testShown { return testShown(false, what, "") }
         talk.lock(); countdownWords = ""; countdownText = what; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); (countingDown, countsHands, countsMoves) = (true, hands, hands && moves); lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }

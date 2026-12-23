@@ -493,7 +493,7 @@ enum SelfTest {
             ("question longue", { $0.asking = (2, "Voulez-vous vraiment supprimer ces 3 él…"); $0.countdown = (L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…"), 52, 60) }),
             ("question sans espace", { $0.asking = (3, "Supprimer_definitivement_les_fichiers_c…"); $0.countdown = (L("Je paie « %@ » ?", "facture_du_mois_de_novembre_2026_versio…"), 52, 60) }),
             ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("Je supprime ce qui est sélectionné ?"), 8, 60) }),
-            ("question au clavier", { $0.asking = (4, "⌘⌫"); $0.countdown = (L("J'appuie sur %@ pour supprimer ?", "⌘⌫"), 8, 60) }),
+            ("question au clavier, dans un texte", { $0.asking = (4, ""); $0.countdown = (L("J'appuie sur %@ pour supprimer ?", "⌘⌫"), 8, 60) }),
             ("ordre pour l'agent", { $0.countdown = nil; $0.whole = true; $0.countdown = (order(6, "Compta.", "vendredi."), 2, 3) }),
             ("ordre très long", { $0.countdown = nil; $0.whole = true; $0.countdown = (order(30, "Compta.", "vendredi."), 2, 3) }),
             ("ordre à accepter", { $0.countdown = nil; $0.asking = (5, ""); $0.countdown = (order(30, "Compta.", "vendredi."), 52, 60) }),
@@ -2467,13 +2467,13 @@ enum SelfTest {
         return try? JSONSerialization.jsonObject(with: data)
     }
 
-    /// What a verdict shows: nothing, a few seconds, a question ("? …").
+    /// What a verdict shows: nothing, a few seconds, a question ("? … [delete]").
     private static func shown(_ verdict: Verdict) -> String {
         switch verdict {
         case .allow: return ""
         case .block: return "refusé"
         case .confirm(let what): return what
-        case .ask(let text, let control, _): return "? " + text + (control.isEmpty ? "" : " — " + control)
+        case .ask(let text, let control, let kind): return "? " + text + (control.isEmpty ? "" : " — " + control) + (kind.isEmpty ? "" : " [\(kind)]")
         case .hold: return "retenu"
         case .end(let text): return "fin : " + text
         }
@@ -2603,7 +2603,7 @@ enum SelfTest {
         all("Le dernier bouton d'une commande demande un oui, un lien de ce nom non", orders.filter { kind, name, yes in
             Consent.needs([(kind, name)], waits: guardian.confirmWord(in: name) != nil) != yes }.map { "\($0.0) \($0.1)" })
         check("La question nomme le bouton", shown(guardian.check(tool: "click", args: ["label": "Passer commande"], at: nil, target: ScreenControl(id: 1, role: "AXButton", label: "Passer commande", frame: .zero)))
-              == "? " + L("Je clique sur « %@ » ?", "Passer commande"), "")
+              == "? " + L("Je clique sur « %@ » ?", "Passer commande") + " [pay]", "")
 
         // The bin.
         all("La corbeille se reconnaît à son nom", bins.filter { Consent.isBin($0.0) != $0.1 }.map(\.0))
@@ -2616,7 +2616,7 @@ enum SelfTest {
         }
         let file = spot("AXImage", "Rapport.pdf", 0), bin = spot("AXRow", "Corbeille, 12 messages", 200)
         all("Déposer sur la corbeille demande un oui", [
-            ("un fichier", drag([file, bin]), "? " + L("Je supprime « %@ » ?", "Rapport.pdf") + " — Corbeille, 12 messages"), ("sans nom", drag([bin]), "? " + L("Je supprime ce qui est sélectionné ?") + " — Corbeille, 12 messages"),
+            ("un fichier", drag([file, bin]), "? " + L("Je supprime « %@ » ?", "Rapport.pdf") + " — Corbeille, 12 messages [delete]"), ("sans nom", drag([bin]), "? " + L("Je supprime ce qui est sélectionné ?") + " — Corbeille, 12 messages [delete]"),
             ("ailleurs", drag([file, bin], 0, 400), ""), ("un dossier", drag([file, spot("AXRow", "Photos", 200)]), ""), ("hors de la corbeille", drag([file, bin], 200, 0), ""),
             ("dans sa fenêtre", drag([file, spot("AXCell", "Corbeille", 0, 400)]), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
 
@@ -2627,15 +2627,17 @@ enum SelfTest {
             let front = Front(app: 1, title: here.title, controls: page, cut: cut)
             return shown(guardian.check(tool: "press_keys", args: ["keys": keys].merging(extra) { $1 }, at: nil, front: { front }, page: { front }))
         }
-        let selected = "? " + L("Je supprime ce qui est sélectionné ?"), courrier = SafetyGuard.Here(app: ["Mail"])
+        let selected = "? " + L("Je supprime ce qui est sélectionné ?") + " — ⌫ [delete]", courrier = SafetyGuard.Here(app: ["Mail"])
         all("La touche Suppr seule, là où elle efface, demande un oui", places.filter { key("delete", .init(app: [$0.0])) != ($0.1 ? selected : "") }.map(\.0))
-        all("Suppr", [("retour arrière", key("⌫", courrier), selected), ("en écrivant", key("delete", courrier, writing: true), ""), ("nommé", key("delete", courrier, ["about": "Devis de Paul"]), "? " + L("Je supprime « %@ » ?", "Devis de Paul")),
+        all("Suppr", [("retour arrière", key("⌫", courrier), selected), ("en écrivant", key("delete", courrier, writing: true), ""), ("nommé", key("delete", courrier, ["about": "Devis de Paul"]), "? " + L("Je supprime « %@ » ?", "Devis de Paul") + " — ⌫ [delete]"),
+            ("un montant affiché", key("delete", courrier, ["about": "Facture Vega 249,00 €"], [spot("AXRow", "Facture Vega 249,00 €", 0)]), "? " + L("Je supprime « %@ » ?", "Facture Vega 249,00 €") + " — ⌫ [delete]"),
+            ("un montant du modèle seul", key("delete", courrier, ["about": "Facture Vega 249,00 €"], [spot("AXRow", "Facture Vega 2 490,00 €", 0)]), selected),
             ("une page", key("delete", .init(app: ["Google Chrome"], web: true, url: "https://drive.google.com/", title: "Mon Drive - Google Drive")), selected),
             ("un article", key("delete", .init(app: ["Google Chrome"], web: true, url: "https://exemple.example/", title: "Photos - Le Journal - Actualités")), ""),
-            ("Fotos", key("delete", .init(app: ["Fotos", "Photos"])), selected)].filter { !$0.1.hasPrefix($0.2) || $0.2.isEmpty != $0.1.isEmpty }.map { "\($0.0) : \($0.1)" })
+            ("Fotos", key("delete", .init(app: ["Fotos", "Photos"])), selected)].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         let shop = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: "https://boutique.example/panier", title: "Votre commande - Boutique")
         let total = spot("AXStaticText", "Total : 249,00 €", 300), pays = [spot("AXTextField", "Code promo", 0), total, spot("AXButton", "Payer", 100)]
-        let inPage = ["AXTextField", "AXGroup", "AXWebArea", "AXWindow"], bar = ["AXTextField", "AXGroup", "AXToolbar", "AXWindow"], question = "? " + L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", "Payer")
+        let inPage = ["AXTextField", "AXGroup", "AXWebArea", "AXWindow"], bar = ["AXTextField", "AXGroup", "AXToolbar", "AXWindow"], question = "? " + L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", "Payer") + " [pay]"
         all("Entrée sur une page qui fait payer n'est pas pressée", [
             ("un champ", key("return", shop, [:], pays, focus: ("Code promo", inPage)), "retenu"), ("rien de lisible", key("⏎", shop, [:], pays), "retenu"), ("annoncé", key("return", shop, ["intent": "pay"], pays), "retenu"),
             ("demandée", key("return", shop, ["_mark": ["asked": true]], pays), question), ("maj+entrée", key("shift+return", shop, [:], pays), "retenu"),
@@ -2652,7 +2654,7 @@ enum SelfTest {
             ("sur la page", key("space", shop, [:], pays, focus: on("", "AXWebArea")), ""), ("un autre bouton", key("space", shop, [:], pays, focus: on("Voir plus")), ""), ("entrée, un autre", key("return", shop, [:], pays, focus: on("Voir plus")), ""),
             ("Envoyer, une app", key("space", courrier, focus: ("Envoyer", ["AXButton", "AXWindow"])), sending), ("une app", key("space", .init(app: ["Notes"])), "")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         all("Une page qui n'a pas pu être lue jusqu'au bout peut faire payer", [("coupée", key("return", shop, [:], [total], cut: true), "retenu"), ("lue", key("return", shop, [:], [total]), ""),
-            ("coupée, sans total", key("return", shop, [:], [pays[0]], cut: true), ""), ("coupée, demandée", key("return", shop, ["_mark": ["asked": true]], [total], cut: true), "? " + L("J'appuie sur %@ pour envoyer ?", "↩"))].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+            ("coupée, sans total", key("return", shop, [:], [pays[0]], cut: true), ""), ("coupée, demandée", key("return", shop, ["_mark": ["asked": true]], [total], cut: true), "? " + L("J'appuie sur %@ pour envoyer ?", "↩") + " [pay]")].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         func type(_ name: String, _ extra: [String: Any] = [:]) -> String {
             guardian.testHere = shop
             defer { guardian.testHere = nil }
@@ -2711,31 +2713,57 @@ enum SelfTest {
         session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": "manual"])
         session.testHere(SafetyGuard.Here(app: ["Finder"]))
         let screen = CGDisplayBounds(CGMainDisplayID())
-        func seen(_ name: String, _ x: CGFloat) -> ScreenControl {
-            ScreenControl(id: Int(x), role: "AXRow", label: name, frame: CGRect(x: screen.minX + screen.width * x / 1000 - 20, y: screen.midY - 20, width: 40, height: 40))
+        func seen(_ name: String, _ x: CGFloat, _ below: CGFloat = 0, _ role: String = "AXRow") -> ScreenControl {
+            ScreenControl(id: Int(x + below), role: role, label: name, frame: CGRect(x: screen.minX + screen.width * x / 1000 - 20, y: screen.midY - 20 + below, width: 40, height: 40))
         }
         let both = [seen("Rapport.pdf", 200), seen("Corbeille", 800)]
         /// Drops the file on the bin, and answers the question: what was asked, what came of it, and whether it was let go.
-        func drop(then: [ScreenControl] = both, _ yes: Bool) -> (asked: String, out: [String: Any], dropped: Bool) {
+        func drop(_ yes: Bool, _ first: [ScreenControl] = both, then: [ScreenControl]? = nil, scrolled: Bool = false, click: Bool = false, _ extra: [String: Any] = [:]) -> (asked: String, out: [String: Any], dropped: Bool) {
             lock.lock(); dropped = 0; var out: [String: Any]?; lock.unlock()
-            ElementMap.testWindow = { both }
+            ElementMap.testWindow = { first }
             DispatchQueue.global().async {
-                let result = session.testRun("drag", ["x": 200, "y": 500, "to_x": 800, "to_y": 500])
+                let result = session.testRun(click ? "click" : "drag", (click ? ["x": 200, "y": 500] : ["x": 200, "y": 500, "to_x": 800, "to_y": 500]).merging(extra) { $1 })
                 lock.lock(); out = result; lock.unlock()
             }
             func until(_ seconds: Double, _ done: () -> Bool) { let limit = Date().addingTimeInterval(seconds); while Date() < limit, !done() { usleep(20_000) } }
             until(4) { session.testAsking != nil }
             let question = session.testAsking
             usleep(700_000)
-            ElementMap.testWindow = { then }
+            ElementMap.testWindow = { then ?? first }
+            if scrolled { session.testTakeover(changed: true, scrolled: true) }
             if let question { DispatchQueue.main.sync { yes ? session.testYes(question.number) : session.testNo() } }
             until(6) { lock.lock(); defer { lock.unlock() }; return out != nil }
             lock.lock(); defer { lock.unlock() }
             return (question?.text ?? "", out ?? [:], dropped > 0)
         }
-        let no = drop(false), gone = drop(then: [both[0]], true), yes = drop(true)
+        let no = drop(false), gone = drop(true, then: [both[0]]), yes = drop(true)
         check("Déposer sur la corbeille attend le oui, et ne se fait plus si elle n'est plus là", no.asked == L("Je supprime « %@ » ?", "Rapport.pdf") && !no.dropped
                 && gone.out["ended"] != nil && !gone.dropped && yes.out["ok"] as? Bool == true && yes.dropped, "\(no), \(gone), \(yes)")
+        // A drag, and a click with no control known by name, are made from a bare point: in a list that scrolled, something else is there.
+        session.testGemini(); session.testGemini(sent: nil)   // live, with no connection: what the hand does is noted
+        /// The list, its first row on that line; the drag starts on line 0.
+        func list(_ names: [String], from first: Int = 0, x: CGFloat = 200, _ role: String = "AXRow") -> [ScreenControl] {
+            names.enumerated().map { seen($1, x, CGFloat(first + $0) * 50, role) }
+        }
+        typealias Slip = (what: String, got: (asked: String, out: [String: Any], dropped: Bool))
+        func detail(_ slips: [Slip]) -> String { slips.map { "\($0.what) : \($0.got)" }.joined(separator: " | ") }
+        func scrolls(_ names: [String], from first: Int = 0, _ extra: [String: Any] = [:]) -> (asked: String, out: [String: Any], dropped: Bool) {
+            drop(true, list(names, from: first) + [both[1]], then: list(names, from: first - 1) + [both[1]], scrolled: true, extra)
+        }
+        let files = ["Rapport.pdf", "Contrat.docx"], mails = ["Devis de Paul", "Menu du midi"]
+        Inspector.testUnder = { _ in ([("champ", "")], ["AXTextField", "AXWindow"]) }   // a file's name in the Finder: a field with no title
+        var slips: [Slip] = [("un autre fichier", scrolls(files)), ("un autre, nommé par le modèle", scrolls(files, ["about": "Rapport.pdf"])), ("un autre du même nom", scrolls(["Rapport.pdf", "Rapport.pdf"])),
+                             ("rien d'abord", scrolls(files, from: 1)), ("rangée autrement", drop(true, list(files) + [both[1]], then: list(files.reversed()) + [both[1]]))]
+        let notice = seen("3 nouveaux messages", 500, -200, "AXStaticText")
+        let lost = ([("un avis", drop(true, list(mails) + [both[1]], then: list(mails) + [both[1], notice])), ("défilé et revenu", drop(true, list(mails) + [both[1]], scrolled: true))] as [Slip])
+            .filter { $0.got.asked.isEmpty || $0.got.out["ok"] as? Bool != true || !$0.got.dropped }
+        check("Un avis qui passe n'annule pas le oui à ce qui va à la corbeille", lost.isEmpty, detail(lost))
+        Inspector.testUnder = { _ in ([("bouton", "Supprimer")], ["AXButton", "AXWindow"]) }
+        func buttons(from first: Int) -> [ScreenControl] { list(mails, from: first, x: 400) + list(["Supprimer", "Supprimer"], from: first, "AXButton") }
+        slips.append(("le bouton d'une autre ligne", drop(true, buttons(from: 0), then: buttons(from: -1), scrolled: true, click: true, ["label": "Supprimer", "intent": "delete", "about": "Devis de Paul"])))
+        Inspector.testUnder = nil
+        slips = slips.filter { $0.got.asked.isEmpty || $0.got.out["ended"] == nil || $0.got.dropped }
+        check("Après le oui, rien n'est pris à cet endroit si la liste a bougé", slips.isEmpty, detail(slips))
         session.testEnd()
         Inspector.testFocus = nil
         ElementMap.testWindow = nil
@@ -2766,9 +2794,9 @@ enum SelfTest {
                 if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); self.clicks += 1; self.lock.unlock(); self.clicked() }
                 self.field.key(event)
             }
-            session.testShown = { [weak self] asks, text in
+            session.testShown = { [weak self] asks, text, kind in
                 guard let self else { return false }
-                self.lock.lock(); self.shown.append((asks ? "? " : "") + text); self.lock.unlock()
+                self.lock.lock(); self.shown.append((asks ? "? " : "") + text + (kind.isEmpty ? "" : " [\(kind)]")); self.lock.unlock()
                 self.meanwhile()
                 return self.yes
             }
@@ -3156,7 +3184,7 @@ enum SelfTest {
         room.front(["Slack"], chat: true)
         let erased = room.ask([press("cmd+delete")], errand: true).shown
         room.session.idle = { 0 }
-        all("Sans personne, une commande attend un oui", [("écrite", absent, yes("npm test")), ("dictée", dictated, ""), ("⌘⌫", erased, "? " + L("J'appuie sur %@ pour supprimer ?", "⌘⌫"))])
+        all("Sans personne, une commande attend un oui", [("écrite", absent, yes("npm test")), ("dictée", dictated, ""), ("⌘⌫", erased, "? " + L("J'appuie sur %@ pour supprimer ?", "⌘⌫") + " [delete]")])
         func swaps(_ app: String, _ title: String, _ focus: (name: String, roles: [String])?) -> String {
             let paul = ("Message Paul", ["AXTextArea", "AXWindow"])
             room.front(["Slack"], title: "Paul (1)", chat: true, focus: paul)
@@ -3616,6 +3644,8 @@ enum SelfTest {
                 + ["return", "space"].map { ("\(window.first!.name) \($0)", needs(nil, "", window + [("bouton", label)], title: title, waits: false, keys: $0, web: title == page), kind) }
             })
         }
+        all("Le dernier bouton d'une commande paie, même si la page demande aussi s'il faut supprimer", ["Confirmer la commande", "Valider ma commande", "Passer commande"].map {
+            ($0, needs($0, "bouton", [("texte", "Supprimer cet article ?"), cancel, ("bouton", $0)], title: page, web: true), "pay") })
         all("Les raccourcis qui suppriment", ["cmd+delete", "cmd+backspace", "shift+delete", "ctrl+d", "alt+ctrl+delete"].map { ($0, needs(nil, waits: true, keys: $0), "delete") }
             + ["cmd+return", "ctrl+return", "alt+s", "cmd+shift+d"].map { ($0, needs(nil, waits: true, keys: $0), "") } + [("dans un navigateur", needs(nil, waits: true, keys: "ctrl+d", web: true), "")])
 
@@ -3642,6 +3672,7 @@ enum SelfTest {
             ("le nom est dans le bouton", question([("bouton", "Supprimer Projet Alpha")], about: "Projet Alpha"), L("Je clique sur « %@ » ?", "Supprimer Projet Alpha")),
             ("un raccourci", question([], keys: "⌘⌫"), L("Je supprime ce qui est sélectionné ?") + " — ⌘⌫"), ("un raccourci nommé", question([], keys: "⌘⌫", about: "Rapport.pdf"), L("Je supprime « %@ » ?", "Rapport.pdf") + " — ⌘⌫"),
             ("une boîte", question([("bouton", "OK")], [("texte", "Voulez-vous vraiment supprimer ces 3 éléments ?")]), L("Je clique sur « %@ » ?", "OK") + " — Voulez-vous vraiment supprimer ces 3 él…"),
+            ("une commande, à côté d'une autre question", question([("bouton", "Confirmer la commande")], [("texte", "Supprimer cet article ?"), cancel, ("texte", "Total : 249,00 €")], about: "Commande Vega 249,00 €", kind: "pay"), L("Je paie « %@ » ?", "Commande Vega 249,00 €") + " — Confirmer la commande"),
             ("un texte à payer", question([], typed: "45", kind: "pay"), L("Je lance le paiement ?") + " — 45"),
             ("un nom trop long", question([("bouton", "Supprimer")], about: "un nom de fichier vraiment beaucoup trop long.pdf"), L("Je supprime « %@ » ?", "un nom de fichier vraiment beaucoup tro…") + " — Supprimer")])
 
@@ -3699,19 +3730,19 @@ enum SelfTest {
             case .allow: return "va"
             case .block: return "refusé"
             case .confirm: return "3 s"
-            case .ask(let text, let control, _): return text + (control.isEmpty ? "" : " — " + control)
+            case .ask(let text, let control, let kind): return text + (control.isEmpty ? "" : " — " + control) + (kind.isEmpty ? "" : " [\(kind)]")
             case .hold(let text), .end(let text): return text
             }
         }
         all("Le garde-fou demande, attend ou refuse", [
-            ("Supprimer", verdict("click", ["label": "Supprimer", "about": "Rapport.pdf"], bin), L("Je supprime « %@ » ?", "Rapport.pdf") + " — Supprimer"),
+            ("Supprimer", verdict("click", ["label": "Supprimer", "about": "Rapport.pdf"], bin), L("Je supprime « %@ » ?", "Rapport.pdf") + " — Supprimer [delete]"),
             ("clic droit, qui ouvre un menu", verdict("click", ["label": "Supprimer", "button": "right"], bin), "3 s"),
             ("clic droit annoncé", verdict("click", ["label": "Rapport.pdf", "button": "right", "intent": "delete", "about": "Rapport.pdf"], bin), "3 s"), ("Envoyer", verdict("click", ["label": "Envoyer"]), "3 s"),
             ("carte bancaire dans un champ Payer", verdict("type_text", ["label": "Payer", "text": "4111 1111 1111 1111", "submit": true]), "refusé"),
             ("banque dans un champ Envoyer", verdict("type_text", ["label": "Envoyer", "text": "https://www.paypal.com/"]), "refusé"),
-            ("payer, tapé", verdict("type_text", ["label": "Montant", "text": "45", "submit": true, "intent": "pay"]), L("Je lance le paiement ?") + " — 45"),
-            ("löschen", verdict("click", ["label": "X", "intent": "löschen"]), L("Je clique sur « %@ » ?", "X")), ("enviar", verdict("click", ["label": "X", "intent": "enviar"]), "3 s"),
-            ("comprar", verdict("click", ["label": "X", "intent": "comprar"]), L("Je lance le paiement ?") + " — X"), ("none", verdict("click", ["label": "X", "intent": "none"]), "va"),
+            ("payer, tapé", verdict("type_text", ["label": "Montant", "text": "45", "submit": true, "intent": "pay"]), L("Je lance le paiement ?") + " — 45 [pay]"),
+            ("löschen", verdict("click", ["label": "X", "intent": "löschen"]), L("Je clique sur « %@ » ?", "X") + " [delete]"), ("enviar", verdict("click", ["label": "X", "intent": "enviar"]), "3 s"),
+            ("comprar", verdict("click", ["label": "X", "intent": "comprar"]), L("Je lance le paiement ?") + " — X [pay]"), ("none", verdict("click", ["label": "X", "intent": "none"]), "va"),
             ("à valider", verdict("click", ["label": "Devis à valider"]), "va"), ("ich bin", verdict("click", ["label": "Ich bin dabei"]), "va")])
         check("Un bouton sans nom d'une barre d'outils attend, pas un point d'une page",
               Consent.namelessButton(["AXButton", "AXGroup", "AXToolbar", "AXWindow"]) && Consent.namelessButton(["AXImage", "AXSheet"]) && !Consent.namelessButton(["AXButton", "AXWebArea", "AXToolbar"])

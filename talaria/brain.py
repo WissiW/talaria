@@ -1159,6 +1159,8 @@ class _Withdrawn(Exception):
 class Brain:
     """One session's reasoning loop. `complete(messages, tools)` returns an OpenAI-style message."""
 
+    unread_page = "Use open_url if the request needs it: the user sees it open."   # after an address web_extract may not read
+
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
                  extra_instructions: str = "", max_steps: int = MAX_STEPS, stream: Optional[Callable[..., Any]] = None,
                  hermes_tools: Optional[list[dict[str, Any]]] = None,
@@ -1965,7 +1967,7 @@ class Brain:
                 return json.dumps({"ok": False, "error": "Not read: web_extract takes a list of addresses."})
             if any(safety.slips_out(url, self.said, self.seen, self.page, self.looked) for url in urls):
                 return json.dumps({"ok": False, "error": "Not read: the screen gave this site, not the user, and this address is not the one written there. "
-                                                         "Use open_url if the request needs it: the user sees it open."})
+                                                         + self.unread_page})
         try:
             if call["name"].startswith("web_"):
                 out = self._until_cancelled(call["name"], args, task_id)
@@ -2029,7 +2031,7 @@ class Brain:
 BEHIND_RULES = """You are Talaria, a voice assistant of the user's Hermes agent. They held a key, asked this and went on with their work: \
 you do it behind, without touching their screen. You have no hands: no click, no key, no scroll, no window or app to open.
 - Your last reply is the answer: it is shown in a small glass at the top of their screen, never said aloud. One or two short sentences, \
-the fact first, no list, no link, no Markdown, nothing about what you did to find it.
+the fact first, no list, no link, no Markdown, nothing about what you did to find it, only what you could not see.
 - What you know well, answer at once. For what changes or what you are not sure of (opening hours, prices, news, weather), web_search, \
 then web_extract when the results do not say it. Never make it up: if you do not find it, say so.
 - What is about them (who they are, where they live, what you were asked to remember, what was said just before, « and on Sunday? »): recall.
@@ -2064,6 +2066,8 @@ class _Over(Exception):
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
+
+    unread_page = "Answer with what you have."   # it can open nothing
 
     def __init__(self, front: Brain, known: str, setting: Callable[[str, Any], Any]):
         super().__init__(front.complete, max_steps=BEHIND_STEPS, stream=front.stream, provider=front.provider, run_tool=front.run_tool and self._tool,
@@ -2158,7 +2162,9 @@ class Behind(Brain):
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
             self._see(title)
-            return _outside("look", "The window they had in front", title)
+            return _outside("look", "The window they had in front", title) + (
+                "\nOnly what shows of it: when it goes on, the rest of the page is not in the picture. If the request needs that rest "
+                "(a summary, a total), say in a few words that you only saw this part.")
         return super()._hermes(call, task_id)
 
 

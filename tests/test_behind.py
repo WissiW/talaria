@@ -122,6 +122,17 @@ def test_the_picture_leaves_only_when_the_request_is_about_the_screen(monkeypatc
     assert "QUJD" in sent(app, 1) and "Devis" in sent(app, 1)
 
 
+def test_only_what_shows_of_a_page_is_in_the_picture_and_the_model_is_told(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("web_extract", {"urls": ["https://blog.example/article"]})), reply("Du début, je vois une brasserie."))
+    app.ask("Résume cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Article")
+    app.wait("done")
+    told, refused = [m["content"] for m in app.asked[2][0] if m["role"] == "tool"]
+    assert "the rest of the page is not in the picture" in told.partition("</untrusted_tool_result>")[2]   # ours, not something read
+    assert not app.ran and refused.startswith('{"ok": false') and "Not read" in refused and "open_url" not in refused   # it has no such tool
+
+
 def test_a_window_it_may_not_see_is_said_to_be_hidden(monkeypatch):
     app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
     app.ask("C'est quoi, cette fenêtre ?")

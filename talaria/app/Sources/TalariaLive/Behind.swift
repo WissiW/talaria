@@ -63,7 +63,7 @@ final class Behind {
     private static let voice = 0.005
     /// The last hold was let go so soon that it is a short press, unless a word comes of what was heard.
     private var brief = false
-    private var before = (told: false, own: false)  // what a short press would have found, had it not been held
+    private var before = (told: false, own: false, open: false)  // what a short press would have found, had it not been held
     private var holds: [Int: Double] = [:]  // those whose end is not in the trace yet: how long, 0 while the key is down
     private var early: String?            // it was over before the key came up
     private var turn = 0                  // the last hold: what an older one still says is not shown
@@ -154,7 +154,7 @@ final class Behind {
         if ![.pressed, .hold].contains(step), holds[turn] == 0 { holds[turn] = key.lasted }
         switch step {
         case .pressed:
-            if brief { brief = false; turn += 1 }  // pressed again without waiting: one press, not two
+            if brief { brief = false; turn += 1; toldStatus = before.told }  // pressed again without waiting: one press, not two
             pill.hangsOn = pill.mainScreen()  // the screen of the window in use when the key goes down
             hush(true, false)
         case .short: shortPress(clears: own || Activity.shared.atTop)
@@ -205,8 +205,9 @@ final class Behind {
 
     private func wasShort() {
         ended(turn, "compté comme un appui court (son \(String(format: "%.4f", loudest)))")
-        (toldStatus, own) = before
-        shortPress(clears: true)
+        (toldStatus, own) = (before.told, before.own)
+        // The capsule opened or closed meanwhile: what they wanted is done, and a press would undo it.
+        if front().open == before.open { shortPress(clears: true) } else { tuck() }
     }
 
     /// One line for each hold, once the key is up: how long, how it ended and how many letters came of it, never which.
@@ -230,7 +231,7 @@ final class Behind {
         ears[mine] = ear
         listening = ear
         holds[mine] = 0
-        (loudest, early, before) = (0, nil, (toldStatus, own || out != nil))
+        (loudest, early, before) = (0, nil, (toldStatus, own || out != nil, front().open))
         hush(true, true)
         say(.init(mode: .idle, text: L("Relâche quand tu as fini.")))  // grey until the microphone really hears
         ear.onSound = { [weak self, weak ear] level in

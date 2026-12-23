@@ -1272,6 +1272,21 @@ enum SelfTest {
         quick(0.05); letGo(); press(); letGo(); wait(0.1)
         look { ear.onEnd?(.words("")) }; wait(0.4)
         check("Ils appuient de nouveau sans attendre : un seul appui compte", look { presses == 1 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(text()), \(fates())")
+        // Under way behind, where it stands is on the screen: the next press opens the capsule, even pressed twice.
+        let usual = look { behind.front }
+        look { behind.front = { (false, false) }; behind.status = { ("Je m'en occupe", { "" }) } }
+        quick(0.001); letGo(); wait(0.1)
+        let stands = text(), none = look { presses == 0 }
+        press(); hold(0.61); look { ears.last?.onSound?(0.05) }; letGo(); press(); letGo(); wait(0.1)
+        check("Où ça en est est déjà dit : l'appui suivant, refait sans attendre, ouvre la capsule", stands == "Je m'en occupe" && none && look { presses == 1 }, "\(stands), \(none), \(presses), \(text())")
+        look { ears.forEach { $0.onEnd?(.words("")) }; behind.status = { nil } }
+        // The capsule closes, or opens, while the word is looked for: what they wanted is done.
+        for open in [true, false] {
+            look { behind.front = { (open, false) } }
+            quick(0.05); letGo(); look { behind.front = { (!open, false) }; ear.onEnd?(.words("")) }; wait(0.4)
+            check("La capsule \(open ? "se ferme" : "s'ouvre") pendant qu'elle cherche le mot : l'appui ne la \(open ? "rouvre" : "referme") pas", look { presses == 0 && !behind.pill.testVisible() && hush.last == "écoute" } && fates().count == 1, "\(presses), \(text()), \(fates())")
+        }
+        look { behind.front = usual }
         for (what, why) in [("pas de micro", Heard.noMicrophone("x")), ("pas de reconnaissance", .cannot)] {
             quick(0.001); look { ear.onEnd?(why) }; letGo(); wait(0.4)
             check("Relâchée à 0,7 s, \(what) : l'appui court aussi", look { presses == 1 && fields == 0 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(fields), \(text()), \(fates())")

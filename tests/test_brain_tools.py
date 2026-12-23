@@ -810,6 +810,19 @@ def told(complete):
     return json.dumps(complete.seen, ensure_ascii=False)
 
 
+def test_the_mark_is_explained_when_the_request_itself_holds_it():
+    """An errand from an agent that read it in what Talaria gave back."""
+    from talaria import schemas
+    from talaria.brain import covered_note
+    complete = model(NS(content="Je ne le vois pas.", tool_calls=[]))
+    Brain(complete, stream=None).run({"id": "t", "text": "Écris « Mon IBAN est [masqué] » dans Notes", "errand": True}, lambda m: None, lambda i: None)
+    assert told(complete).count(json.dumps(covered_note(), ensure_ascii=False)[1:60]) == 1
+    assert "ou un numéro qui y ressemble" in covered_note(), "it covers an order's number too, now and then"
+    assert "grande zone grise" in covered_note(), "a large screen is read in several looks"
+    for tool in (schemas.TALARIA_DO, schemas.TALARIA_BATCH):
+        assert "[masqué]" in tool["description"] and "never" in tool["description"].split("[masqué]")[1]
+
+
 def test_what_is_read_on_the_screen_reaches_the_model_covered():
     click = [call(1, "click", {"element": 2, "label": "Compte [masqué]"})]
     complete = model(NS(content="", tool_calls=click), NS(content="Voilà.", tool_calls=[]))

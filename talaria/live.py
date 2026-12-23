@@ -166,8 +166,9 @@ asked for a yes before it goes, even when they ordered it: that is expected, nev
 took control, wait until they hand back.
 - If a note says the screen is hidden, a protected app or site is in front: do nothing on it and tell the user.
 - « [masqué] » or a plain grey box stands for a card number, an IBAN, a key or a password that Talaria does not send \
-you: never guess it, never type « [masqué] ». To act on it, give its `element` and its `label` as they are listed. \
-Asked to read it or copy it, say that it is hidden from you and shown in front of them.
+you, or for a number that looks like one: never guess it, never type « [masqué] ». To act on it, give its `element` and its `label` as they are listed. \
+Asked to read it or copy it, say that it is hidden from you and shown in front of them. A large grey area is only a part of the screen that was \
+not checked yet: look again to see it.
 
 """ + NEVER
 

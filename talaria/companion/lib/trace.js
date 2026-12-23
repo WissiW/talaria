@@ -13,7 +13,7 @@ const WORDS = ['text', 'task', 'request', 'about', 'to', 'value']
 const size = text => `<${String(text ?? '').length} car.>`
 
 // Cards, IBANs, keys and passwords: blunter than safety.cover. A cover too many costs nothing in a log.
-const GAP = '[\\s.\\u200b\\u200e\\u2060\\u2010-\\u2013-]{0,3}'
+const GAP = '[\\s._\\u00b7\\u200b\\u200e\\u2060\\u2010-\\u2015\\u2212-]{0,3}'
 const HIDE = [
   new RegExp(`(?:(?<![A-Za-z0-9])|(?<=IBAN))[A-Z]{2}\\d{2}(?:${GAP}[A-Z0-9]){8,}|(?<![A-Za-z0-9])(?:\\d(?:${GAP}\\d){13,}|4\\d{12}(?!\\d))`, 'g'),
   /(?<![A-Za-z0-9])(?=(?:[a-z]*\d){10})[a-z]{2}\d{2}[a-z0-9]{8,}/g,   // an IBAN as it is typed

@@ -630,7 +630,7 @@ final class SafetyGuard {
 
     /// Card numbers (Luhn) and IBANs (mod 97) are never typed by Talaria.
     static func paymentSecret(in text: String) -> String? {
-        let digitsPattern = "(?<!\\d)(?:\\d[ .\\-\u{00A0}\u{202F}]?){12,18}\\d(?!\\d)"
+        let digitsPattern = "(?<!\\d)(?:\\d[ .\\-\u{00A0}\u{202F}\u{2010}-\u{2015}\u{2212}]?){12,18}\\d(?!\\d)"
         if let regex = try? NSRegularExpression(pattern: digitsPattern) {
             for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text) else { continue }
@@ -638,7 +638,7 @@ final class SafetyGuard {
                 if (13...19).contains(digits.count), luhn(String(digits)) { return L("un numéro de carte") }
             }
         }
-        let ibanPattern = "\\b[A-Z]{2}\\d{2}(?:[ .\\-\u{00A0}\u{202F}]?[A-Z0-9]){11,30}"
+        let ibanPattern = "\\b[A-Z]{2}\\d{2}(?:[ .\\-\u{00A0}\u{202F}\u{2010}-\u{2015}\u{2212}]?[A-Z0-9]){11,30}"
         let upper = text.uppercased()
         if let regex = try? NSRegularExpression(pattern: ibanPattern) {
             for match in regex.matches(in: upper, range: NSRange(upper.startIndex..., in: upper)) {
@@ -1004,9 +1004,13 @@ final class SafetyGuard {
         let text = (args["text"] as? String) ?? "", name = (args["name"] as? String) ?? ""
         switch tool {
         case "type_text":
+            if Mask.isIn(text) { return L("« [masqué] » remplace un numéro que tu ne vois pas : Talaria ne l'écrit jamais. L'utilisateur le saisit lui-même.") }
             if let secret = SafetyGuard.paymentSecret(in: text) { return L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret) }
             return blockedDomain(in: text).map { L("%@ est protégé : Talaria n'y va pas.", $0) }
-        case "open_url": return blockedDomain(in: (args["url"] as? String) ?? "").map { L("%@ est protégé : Talaria n'y va pas.", $0) }
+        case "open_url":
+            let url = (args["url"] as? String) ?? ""
+            if Mask.isIn(url) { return L("« [masqué] » remplace un numéro que tu ne vois pas : Talaria ne l'écrit jamais. L'utilisateur le saisit lui-même.") }
+            return blockedDomain(in: url).map { L("%@ est protégé : Talaria n'y va pas.", $0) }
         case "open_app": return protects([name]) ? L("« %@ » est protégé : Talaria ne l'ouvre pas.", name) : nil
         default: return nil
         }

@@ -23,6 +23,7 @@ class Desk:
 
     def __init__(self, controls=(), app="Files", title="Documents", answer=None, after=2.0, change=None, **kw):
         self.app, self.title, self.controls = app, title, list(controls)
+        self.more = kw.pop("more", 0)   # controls that Hermes leaves out of its answer
         self.answer, self.after, self.change = answer, after, change
         self.calls, self.shown, self.now, self.asked_at = [], [], 0.0, None
         self.gone, self.asked_first, self.asked_was = False, None, None
@@ -37,7 +38,7 @@ class Desk:
         if args["action"] != "capture":
             self.calls.append(args)
             return json.dumps({"ok": True})
-        return json.dumps({"width": 1000, "height": 500, "app": self.app, "window_title": self.title, "elements": [
+        return json.dumps({"width": 1000, "height": 500, "app": self.app, "window_title": self.title, "total_elements": len(self.controls) + self.more, "elements": [
             {"index": i, "role": role, "label": label, "bounds": box and list(box)} for i, role, label, box in self.controls]})
 
     def show(self, message):
@@ -626,19 +627,57 @@ def test_a_question_shows_the_number_and_says_it_covered():
     assert "reads" not in plain.questions[0]
 
 
-def test_a_covered_number_in_the_models_words_is_shown_whole_or_not_at_all():
-    """It never saw the number. The person is asked about the one that goes, never about « [masqué] »."""
+def test_a_covered_number_in_the_models_words_is_shown_when_only_one_can_be_meant():
+    """It never saw the number. The person is asked about the one that goes; when that is not sure, the words stay and say it is hidden."""
     first, second = "FR76 3000 6000 0112 3456 7890 189", "DE89 3704 0044 0532 0130 00"
     rows = [(1, "Button", "Supprimer", (900, 60, 30, 30)), (2, "Text", f"Pro {first}", (10, 60, 400, 30)),
             (3, "Button", "Supprimer", (900, 100, 30, 30)), (4, "Text", f"Perso {second}", (10, 100, 400, 30))]
+
+    def asked(controls, about, element=1, intent="delete", label="Supprimer"):
+        desk = Desk(controls, answer="yes")
+        assert desk.run(("click", {"element": element, "label": label, "intent": intent, "about": about}))[0]["ok"]
+        return desk.questions[0]
     for element, number, other in ((1, first, second), (3, second, first)):
-        desk = Desk(rows, answer="yes")
-        assert desk.run(("click", {"element": element, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"}))[0]["ok"]
-        text, reads = desk.questions[0]["text"], desk.questions[0]["reads"]
+        question = asked(rows, "Compte [masqué]", element)
+        text, reads = question["text"], question["reads"]
         assert number[:16] in text and "masqu" not in text and other[:9] not in text and "[masqué]" in reads and number[:9] not in reads
-    away = Desk([(1, "Button", "Supprimer", BIN), *rows[1::2]], answer="yes")   # on neither line: which one is not known
-    away.run(("click", {"element": 1, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"}))
-    assert away.questions[0]["text"] == "Je clique sur « Supprimer » ?"
+    away = [(1, "Button", "Supprimer", BIN), *rows[1::2]]   # on neither line: which one is not known
+    assert asked(away, "Compte Perso de Paul, [masqué]")["text"] == "Je supprime « Compte Perso de Paul, (numéro masqué) » ?"
+    assert asked(away, "[masqué]")["text"] == "Je clique sur « Supprimer » ?", "nothing but the mark: the button says more"
+    # The holder's own account is in the sidebar, at the button's height; the one to delete is in the dialog, above.
+    beside = [(1, "Button", "Supprimer", (800, 300, 90, 30)), (2, "ListItem", f"Compte courant {first}", (0, 300, 220, 30)),
+              (3, "Text", "Paul Exemple", (500, 200, 200, 24)), (4, "Text", second, (500, 230, 250, 24))]
+    text = asked(beside, "le bénéficiaire Paul Exemple [masqué]")["text"]
+    assert "FR76" not in text and "Paul Exemple" in text
+    named = [(1, "Button", f"Supprimer {first}", BIN), (2, "Button", f"Supprimer {second}", (900, 200, 30, 30))]
+    assert first[:16] in asked(named, "le compte [masqué]", label="Supprimer [masqué]")["text"], "its own name holds it"
+    # Hermes left controls out of its answer: another number may be among them.
+    desk = Desk(rows, answer="yes", more=3)
+    assert desk.run(("click", {"element": 1, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"}))[0]["ok"]
+    assert desk.questions[0]["text"] == "Je supprime « Compte (numéro masqué) » ?"
+    # An amount and a name stay in a payment's question, whether the number is known or not.
+    pays = [(1, "Button", "Payer", BIN), (2, "Text", "Total 250,00 €", (10, 60, 200, 30)), (3, "Text", f"Vers {first}", (10, 200, 400, 30))]
+    for place in ((10, 200, 400, 30), (10, 10, 400, 30)):
+        text = asked([*pays[:2], (3, "Text", f"Vers {first}", place)], "le virement de 250 € à Paul [masqué]", intent="pay", label="Payer")["text"]
+        assert text.startswith("Je paie « le virement de 250 € à Paul (numéro mas"), text
+
+
+def test_the_mark_is_never_typed():
+    """It stands for a number the model was not given: put in a form and validated, it would be somebody's mistake."""
+    form = [(1, "Edit", "IBAN du bénéficiaire", (10, 60, 400, 30)), (2, "Text", "Mon IBAN DE89 3704 0044 0532 0130 00", (10, 100, 400, 30))]
+    for text in ("[masqué]", "Mon IBAN est [masqué], merci", "[ Masque ]"):
+        desk = Desk(form, answer="yes")
+        out = desk.run(("type_text", {"element": 1, "label": "IBAN du bénéficiaire", "text": text, "submit": True}))[0]
+        assert out.get("refused") and "[masqué]" in out["error"] and not desk.calls and not desk.questions, text
+    opened = []
+    desk = Desk(form)
+    desk.driver.browser = opened.append
+    for address in ("https://exemple.fr/payer?iban=[masqué]", "https://exemple.fr/payer?iban=%5Bmasqu%C3%A9%5D"):
+        assert desk.run(("open_url", {"url": address}))[0].get("refused") and not opened
+    desk = Desk(form)
+    assert desk.run(("type_text", {"element": 1, "label": "IBAN du bénéficiaire", "text": "Le prix (masqué) et les éléments masqués"}))[0]["ok"]
+    # The same for Hermes's own tools, whose agent reads the mark in what Talaria gives back.
+    assert Policy().check_computer_use({"action": "type", "text": "[masqué]"})[0] == "block" and Policy().check_browser("browser_exec", {"code": "fill('[masqué]')"})[0] == "block"
 
 
 def test_what_is_said_of_a_step_that_failed_covers_a_number_cut_short_or_in_pieces():

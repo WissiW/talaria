@@ -2114,7 +2114,7 @@ final class SessionController {
             Activity.main { $0.pick(picked.number); $0.dropChoices(after: 0.35) }
         }
         let request = picked.map { "\(words) (\($0.number). \($0.title))" } ?? words
-        NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.prefix(60))")
+        NSLog("Talaria Live: \(id) on the words (\(order ? "order" : "waits for the voice")): \(words.count) characters")
         expire(id)
         if let previous { withdraw(previous) }
         if let command {
@@ -2341,7 +2341,7 @@ final class SessionController {
                 Trace.log("GESTE ouvrir \(thing) \((result["ok"] as? Bool) != true ? "échec" : seen ? "vu" : "pas vu")" + Self.times(mine))
             }
             guard self.isActive(id), !self.stopRequested else { return told("failed") }
-            NSLog("Talaria Live: \(id) ran directly in \(Int(Date().timeIntervalSince(started) * 1000)) ms: \(result)")
+            NSLog("Talaria Live: \(id) ran directly in \(Int(Date().timeIntervalSince(started) * 1000)) ms: \((result["ok"] as? Bool) == true ? "done" : "failed")")
             self.talk.lock(); let more = self.fastLate.removeValue(forKey: id) ?? ""; self.talk.unlock()
             if (result["ok"] as? Bool) == true {
                 if n == nil { self.brain.send(["type": "remember", "text": words, "outcome": said]) } else { told("done", said) }

@@ -342,6 +342,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("“%@” is protected: Talaria does not open it.", "«%@» está protegido: Talaria no lo abre.", "„%@“ ist geschützt: Talaria öffnet es nicht."),
     "Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.":
         ("Talaria never types %@. The user enters it themselves.", "Talaria nunca escribe %@. Lo introduce el usuario.", "Talaria tippt niemals %@. Das gibt der Nutzer selbst ein."),
+    "« [masqué] » remplace un numéro que tu ne vois pas : Talaria ne l'écrit jamais. L'utilisateur le saisit lui-même.":
+        ("“[masqué]” stands for a number you cannot see: Talaria never writes it. The user enters it themselves.", "«[masqué]» sustituye a un número que no ves: Talaria nunca lo escribe. Lo introduce el usuario.", "„[masqué]“ steht für eine Nummer, die du nicht siehst: Talaria schreibt das nie. Das gibt der Nutzer selbst ein."),
+    "(numéro masqué)":
+        ("(hidden number)", "(número oculto)", "(verdeckte Nummer)"),
     "un numéro de carte":
         ("a card number", "un número de tarjeta", "eine Kartennummer"),
     "un IBAN":

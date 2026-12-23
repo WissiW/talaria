@@ -379,3 +379,4 @@ def test_an_answer_is_covered_through_and_through():
 
 def test_a_number_can_still_be_refused_when_typed():
     assert contains_payment_secret("4242 4242 4242 4242") == "card" and contains_payment_secret("FR76 3000 6000 0112 3456 7890 189") == "iban"
+    assert contains_payment_secret("4242\u20144242\u20144242\u20144242") == "card" and contains_payment_secret("DE89\u22123704\u22120044\u22120532\u22120130\u221200") == "iban"

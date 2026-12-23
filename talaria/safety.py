@@ -473,7 +473,7 @@ INPUT_ACTIONS: frozenset[str] = frozenset({
 CLICK_ACTIONS: frozenset[str] = frozenset({"click", "double_click", "right_click", "middle_click"})
 
 _HOST_RE = re.compile(r"(?<![A-Za-z0-9@.-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})(?![A-Za-z0-9-])")
-_SEP = "[ .\\-\u00a0\u202f]"  # space, dot, hyphen, no-break spaces
+_SEP = "[ .\\-\u00a0\u202f\u2010-\u2015\u2212]"  # space, dot, hyphen, no-break spaces, dashes
 _DIGIT_RUN_RE = re.compile(rf"(?<!\d)(?:\d{_SEP}?){{12,18}}\d(?!\d)")
 _IBAN_RE = re.compile(rf"\b[A-Z]{{2}}\d{{2}}(?:{_SEP}?[A-Z0-9]){{11,30}}")
 _USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]*@")
@@ -559,7 +559,7 @@ def contains_payment_secret(text: str) -> Optional[str]:
 # Covered at the exits only (a model, a voice, a journal, a trace); inside, a name stays whole. The same rules as Mask.swift,
 # held together by tests/secrets.json. Nothing to do with contains_payment_secret, which stops what is typed.
 MARK = "[masqué]"
-_GAP = "[ \\t\\r\\n.\\-\u00a0\u2000-\u200b\u200e\u202f\u2060\u2010-\u2013]"   # up to three of them between two groups
+_GAP = "[ \\t\\r\\n.\\-_\u00a0\u00b7\u2000-\u200b\u200e\u202f\u2060\u2010-\u2015\u2212]"   # up to three of them between two groups
 _NEXT_RE, _FIGURES_RE = re.compile(_GAP + "{1,3}"), re.compile(r"\d+")
 _COUNTRY_RE = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=(?i:iban)))(?=([A-Za-z]{{2}}{_GAP}?\d{{2}}(?:{_GAP}{{0,3}}[A-Za-z0-9]){{11,30}}))")
 _IBAN_SIZES = "AD24AE23AL28AT20AZ28BA20BE16BG22BH22BR29BY28CH21CR22CY28CZ24DE22DK18DO28EE20EG29ES24FI18FO18FR27GB22GE22GI23GL18GR27GT28HR21HU28IE22IL23IQ23" \
@@ -568,15 +568,23 @@ _IBAN_SIZE = {_IBAN_SIZES[i:i + 2]: int(_IBAN_SIZES[i + 2:i + 4]) for i in range
 _CARD_GROUPS = {(4, 4, 4, 4), (4, 6, 5), (4, 6, 4), (4, 4, 4, 3), (4, 4, 4, 4, 3)}
 _CARD_WORD_RE = re.compile(r"(?i)cart[ea]|card|karte|tarjeta|diners|visa|cb\b")
 _W = r"[A-Za-z0-9_\-]"
+_WORDS = r"(?:[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*|[A-Z]{2,5})"   # « TypeScript », « HTML »
 _KEYS_RE = re.compile("(?<![A-Za-z0-9])(?:" + "|".join((
     rf"sk-(?={_W}*\d){_W}{{16,}}", r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}", r"gh[pousr]_[A-Za-z0-9]{30,}", r"github_pat_\w{30,}", rf"glpat-{_W}{{20,}}",
     r"xox[abeprs]-[A-Za-z0-9\-]{10,}", r"(?:AKIA|ASIA)[A-Z0-9]{16}", rf"AIza{_W}{{30,}}", r"AQ\.[\w\-.]{16,}", rf"ya29\.{_W}{{20,}}", r"eyJ[\w\-]{10,}\.[\w\-.]{10,}",
     rf"SG\.{_W}{{16,}}\.{_W}{{16,}}", r"hf_[A-Za-z0-9]{30,}", r"npm_[A-Za-z0-9]{30,}", rf"pypi-{_W}{{40,}}", r"xkeysib-[A-Za-z0-9\-]{40,}", r"whsec_[A-Za-z0-9+/=]{20,}",
     r"gsk_[A-Za-z0-9]{20,}", rf"GOCSPX-{_W}{{16,}}", r"shp(?:at|ca|ss|pa)_[a-fA-F0-9]{24,}", rf"\d{{8,10}}:AA{_W}{{30,}}")) + ")"
-    r"|(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )(?![A-Z]?[a-z]+(?:/[A-Z]?[a-z]+)*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com/services/)[^\s\"'«»]{20,}")
+    r"|(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )(?!" + _WORDS + r"(?:/" + _WORDS + r")*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com/services/)[^\s\"'«»]{20,}")
 # What is written after a name that says key or password, in a text or in a line of the list (« champ «Mot de passe» = «…» »).
 _NAMED_RE = re.compile(r"(?i)(?:secret|token|api[ _\-]?key|cl[ée] api|clave api|api-schl[üu]ssel|(?:secret|private|encryption|signing|account|access|master)[ _\-]?key(?:_id|_base)?)[\"'»]?\s*[:=]\s*[\"'«]?([^\s\"'«»]{16,})")
 _PASSWORD_RE = re.compile(r"(?i)(?:mot de passe|\bmdp|pass(?:word|wd|phrase|wort)|(?:\b|_)pass(?=\s*=)|\bpwd|contrase[ñn]a|kennwort)[^:=\n]{0,20}[:=]\s*[\"'«]?([^\s\"'«»]{4,})")
+# The title of a field where one is typed, not what is said about it.
+_ASKING_RE = re.compile(r"(?i)(?:mot de passe|\bmdp|pass(?:word|wd|phrase|wort)|(?:\b|_)pass(?=\s*=)|\bpwd|contrase[ñn]a|kennwort)(?!s\b)|(?:cl[ée] (?:wi-?fi|de s[ée]curit[ée])|(?:wi-?fi|network security) key"
+                        r"|(?:wlan|wi-?fi|netzwerksicherheits)-?schl[üu]ssel|clave (?:wi-?fi|de red|de seguridad))\b")
+_ABOUT_RE = re.compile(r"(?i)oubli|forgot|olvid|vergess|expir|caduc|l[äa]uft ab|longueur|length|l[äa]nge\b|longitud|manager|gestor")
+# « Votre mot de passe expire le : 15/01/2027 ». With no such word, a date may be the password.
+_DATE_RE = re.compile(r"\d{1,4}([-/.])\d{1,2}\1\d{1,4}[.,;)]*")
+_DATED_RE = re.compile(r"(?i)expir|chang(?:ed\b|é)|modifi(?:ed\b|é|cation)|updated\b|\blast\b|derni[èe]re|jusqu|\buntil\b|\bvalid|caduc|\bvence|cambiad|[úu]ltim|abl[äa]uf|l[äa]uft|ge[äa]ndert|g[üu]ltig|zuletzt")
 _ODD_RE = re.compile(r"\d|[^\w\-'’.,…•●*]")   # else a word: « obligatoire », « contactez-nous », or the dots of a password's field
 _TANGLE_RE = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/=_\-]{40,}")
 _PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
@@ -661,7 +669,8 @@ def _hidden(text: str) -> list[tuple[int, int]]:
             found.append((m.start(1), m.start(1) + signs[size - 1] + 1))
     found += [m.span() for rule in (_KEYS_RE, _PEM_RE) for m in rule.finditer(text)]
     found += [m.span(1) for m in _NAMED_RE.finditer(text) if any(ch.isdigit() for ch in m.group(1))]
-    found += [m.span(1) for m in _PASSWORD_RE.finditer(text) if _ODD_RE.search(m.group(1))]
+    found += [m.span(1) for m in _PASSWORD_RE.finditer(text) if _ODD_RE.search(m.group(1))
+              and not (_DATE_RE.fullmatch(m.group(1)) and _DATED_RE.search(text, max(0, m.start() - 40), m.start(1)))]
     for m in _TANGLE_RE.finditer(text):
         word = text[text.rfind(" ", 0, m.start()) + 1:m.end()]
         if _tangled(m.group()) and not re.search(r"://|www\.|\.[a-z]{2,6}/", word):
@@ -685,7 +694,7 @@ def _cut_open(text: str, start: int, end: int) -> list[tuple[int, int]]:
             if shaped and text[a - 1:a] != "+" and any(_issuer(digits[:4].ljust(n, "0")) for n in (14, 15, 16)):
                 return [(a, m.end())]
         return []
-    if signs[:2].isalpha() and signs[2:4].isdigit() and "_" not in run[:5] and "-" not in run[:3]:   # a country, or a few words and an amount
+    if signs[:2].isalpha() and signs[2:4].isdigit() and run[:3] != "sk_" and "-" not in run[:3]:   # a country, or a few words and an amount
         return [m.span()] if signs[:2].upper() in _IBAN_SIZE and sum(ch.isdigit() for ch in signs) * 2 >= len(signs) else []
     return [m.span()]
 
@@ -712,6 +721,14 @@ def cover(text: str, limit: int = 0) -> str:
     return _marked(text, _hidden(text) + (_cut_open(text, 0, len(text)) if limit and len(text) >= limit else []))
 
 
+STANDS_FOR = f"Talaria: “{MARK}” stands for a number, a key or a password that is hidden from you. It is never typed: the user types the real one."
+
+
+def marked(text: str) -> bool:
+    """MARK is in it, as a model writes it back, or as an address does. « (masqué) » is an ordinary word."""
+    return re.search(r"(?i)\[\s*masqu[ée]\s*\]", unquote(text)) is not None
+
+
 def hidden_in(text: str) -> list[str]:
     """What `cover` takes out of it: for the person's own eyes."""
     return [text[a:b] for a, b in _joined(_hidden(text))]
@@ -724,6 +741,18 @@ def covered(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [covered(item) for item in value]
     return {key: covered(item) for key, item in value.items()} if isinstance(value, dict) else value
+
+
+def password_title(text: str) -> bool:
+    """« Mot de passe : », « Confirm password »: the title of a field, not a sentence."""
+    return len(text.split()) <= 7 and _ASKING_RE.search(text) is not None and not _ABOUT_RE.search(text) and not re.search(r"[:=]\s*\S", text)
+
+
+def titled(box: Any, title: Any) -> bool:
+    """Whether what is in this frame stands just under that title, or on its right."""
+    below = title[1] + title[3] - 2 <= box[1] < title[1] + 3 * title[3] and abs(box[0] - title[0]) < max(40, 2 * title[3])
+    beside = abs(title[1] + title[3] / 2 - box[1] - box[3] / 2) < title[3] * .6 and 0 <= box[0] - title[0] - title[2] < title[3] * 15
+    return below or beside
 
 
 def cover_all(names: list[tuple[str, Any]], limit: int = 0) -> list[str]:
@@ -1735,6 +1764,8 @@ class Policy:
             return ("block", off_limits(f"the page in front ({site})"))
         if action == "type" or action == "set_value":
             text = str(args.get("text") if action == "type" else args.get("value") or "")
+            if marked(text):
+                return ("block", STANDS_FOR)
             if (kind := contains_payment_secret(text)) is not None:
                 what = "a card number" if kind == "card" else "an IBAN"
                 return ("block", f"Talaria: typing {what} is never done by the agent. The user types it.")
@@ -1781,6 +1812,8 @@ class Policy:
         blob = " ".join(str(v) for v in _walk_strings(args))
         if (domain := self.blocked_domain_in(blob)) is not None:
             return ("block", off_limits(domain))
+        if tool_name == "browser_exec" and marked(blob):
+            return ("block", STANDS_FOR)
         if tool_name == "browser_exec" and (kind := contains_payment_secret(blob)) is not None:
             what = "a card number" if kind == "card" else "an IBAN"
             return ("block", f"Talaria: the agent never enters {what}. The user types it.")

@@ -33,16 +33,18 @@ from typing import Any, Callable, Optional
 
 from .companion_setup import own_environment
 from .i18n import short, tr
-from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks,
-                     ends_line, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, may_run, may_say, nameless,
-                     names_a_thing, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, pays_here, plain_address, presses, program, receives, risky,
-                     says_enough, sends_out, site_in_front, things, typed_keys, writes_to, yes_for)
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks,
+                     ends_line, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
+                     names_a_thing, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, password_title, pays_here, plain_address, presses, program, receives, risky,
+                     says_enough, sends_out, site_in_front, things, titled, typed_keys, writes_to, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
 BESIDE = ("Une fenêtre protégée est visible sur l'écran, à côté : aucune image ne t'est envoyée. Travaille avec la liste des "
           "contrôles de la fenêtre au premier plan.")
 UNLISTED = "Les fenêtres ouvertes n'ont pas pu être vérifiées : aucune image de l'écran ne t'est envoyée."
+TITLED = ("Le titre d'une fenêtre ouverte montre un numéro ou un mot de passe : l'écran n'est donc pas joint. Sers-toi de la liste et "
+          "n'invente rien.")
 UNCHECKED = "L'écran n'a pas pu être vérifié, il n'est donc pas joint. Sers-toi de la liste et n'invente rien."
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
@@ -276,24 +278,29 @@ class Screen:
     hidden: bool = False    # a protected app or page is in front: neither its controls nor its picture are kept
     missing: int = 0        # controls of the window that computer_use left out of its answer
     cut: int = 0            # the length at which computer_use cuts a name
-    whole: dict[int, tuple[str, Any]] = field(default_factory=dict)   # from Hermes's own file: every control, its name whole
+    whole: dict[int, tuple[str, Any, str]] = field(default_factory=dict)   # from Hermes's own file: every control, its name whole, its frame and role
     _sent: Optional[tuple[dict[int, str], list[Any]]] = field(default=None, repr=False)
 
     def _cover(self) -> tuple[dict[int, str], list[Any]]:
         """Each control's name as it leaves this computer (safety.cover_all), and the frames of those that hold a number."""
         if self._sent is None:
-            known = self.whole or {i: (c.label, c.box) for i, c in self.controls.items()}
-            names = dict(zip(known, cover_all(list(known.values()), 0 if self.whole else self.cut)))
+            known = self.whole or {i: (c.label, c.box, c.role) for i, c in self.controls.items()}
+            names = dict(zip(known, cover_all([(label, box) for label, box, _ in known.values()], 0 if self.whole else self.cut)))
+            # A password that is shown is given as its field's name, under a title of its own.
+            titles = [box for label, box, role in known.values() if box and kind(role) == "texte" and password_title(label)]
+            for i, (label, box, role) in known.items():
+                if box and kind(role) == "champ" and label.strip("•●*.… ") and not password_title(label) and not _looks_for(label) and any(titled(box, title) for title in titles):
+                    names[i] = MARK
             told = {}
             for i, control in self.controls.items():
-                name, whole = names.get(i, ""), known.get(i, ("", None))[0]
+                name, whole = names.get(i, ""), known.get(i, ("",))[0]
                 if not whole.startswith(control.label):   # the file is of another moment
                     name, whole = cover(control.label, self.cut), control.label
                 if name != whole and len(name) > self.cut > 0:
                     at = name.find(MARK, self.cut - len(MARK))
                     name = name[:at + len(MARK) if 0 <= at < self.cut else self.cut]
                 told[i] = control.label if name == whole else name
-            self._sent = told, [box for i, (label, box) in known.items() if names[i] != label]
+            self._sent = told, [box for i, (label, box, _) in known.items() if names[i] != label]
         return self._sent
 
     def sent(self, control: Control) -> str:
@@ -444,11 +451,11 @@ def parse_capture(result: Any) -> Screen:
     return screen
 
 
-def _whole_names(path: Any) -> dict[int, tuple[str, Any]]:
+def _whole_names(path: Any) -> dict[int, tuple[str, Any, str]]:
     """Every control of a capture, as Hermes keeps them in a file when its answer cuts them; none when it cannot be read."""
     try:
         rows = json.loads(Path(str(path)).read_text(encoding="utf-8"))["elements"] if path else []
-        return {int(e["index"]): (str(e.get("label") or ""), tuple(float(v) for v in e["bounds"]) if e.get("bounds") else None) for e in rows}
+        return {int(e["index"]): (str(e.get("label") or ""), tuple(float(v) for v in e["bounds"]) if e.get("bounds") else None, str(e.get("role") or "")) for e in rows}
     except (OSError, ValueError, TypeError, KeyError):
         return {}
 
@@ -928,7 +935,7 @@ class Driver:
         self._to_send = ("", "")     # the app and window where they were said to be a send, or their field was: Return sends there too
         self._tabbed = False         # Tab was pressed since: Return or a space may press the button that sends
         self._last_shot: Optional[dict[str, Any]] = None
-        self._told_unseen = False    # the user knows that no picture is taken while that protected window is there
+        self._told_unseen = ""       # why no picture is taken for now, as the user was told
         self._ax_fresh_target: Optional[str] = None
         self._ax_fresh_at = 0.0
         self.errand = False          # the request comes from the Hermes agent, not from the user
@@ -997,7 +1004,7 @@ class Driver:
 
     def new_session(self) -> None:
         """A new voice session: Hermes's question is asked again, and what it had been granted is taken back."""
-        self._allowed, self._unasked, self._told_unseen = False, set(), False
+        self._allowed, self._unasked, self._told_unseen = False, set(), ""
         if self._grants:
             from tools.approval import clear_session  # noqa: PLC0415
 
@@ -1022,7 +1029,7 @@ class Driver:
         if any(self.policy.app_blocked(app or title, running=True) or self.policy.page_blocked(app, title) for app, title in windows):
             return BESIDE
         if any(cover(title) != title for _, title in windows):   # drawn on the screen, with no frame to cover
-            return UNCHECKED
+            return TITLED
         return "" if windows else UNLISTED
 
     def _capture(self, mode: str) -> tuple[Screen, Any]:
@@ -1202,9 +1209,9 @@ class Driver:
                     note = f"{note} {unseen or UNCHECKED}".strip()
                 else:
                     self.screen.image, self.screen.mime = image, str(shot.get("mime") or "image/jpeg")
-                if unseen == BESIDE and not self._told_unseen:
-                    self.show({"type": "notice", "what": "unseen"})
-                self._told_unseen = unseen == BESIDE
+                if (why := {BESIDE: "unseen", TITLED: "titled"}.get(unseen, "")) and why != self._told_unseen:
+                    self.show({"type": "notice", "what": why})
+                self._told_unseen = why
         elif not with_image and self._last_shot is not None:
             # Keep display extent across control-only polls so coordinate clicks and cursor glides stay scaled.
             self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
@@ -1300,14 +1307,21 @@ class Driver:
         sent = [screen.sent(c) for screen in (self.screen, self.shown) for c in screen.controls.values() if c.label == name]
         return next((covered for covered in sent if covered != name), cover(name))
 
-    def _in_full(self, said: str, cu: dict[str, Any]) -> str:
-        """The model's words, for the person's eyes: « [masqué] » is the number on the line of what it aims at. When that cannot be told, none
-        of them: the question names the control itself."""
-        if _MARKED_RE.search(said) is None:
+    def _in_full(self, said: str, cu: dict[str, Any], needs: str) -> str:
+        """The model's words, for the person's eyes: « [masqué] » is the number in the name of what it aims at; or the one on its line, when each
+        of the window's others is on the line of another button of that name. Else the words stay and say that it is hidden: the wrong account is
+        never named. So do a payment's, whose question holds no number but its amount (may_say). Nothing but the mark: the control's name says more."""
+        if not (marks := _MARKED_RE.findall(said)):
             return said
-        line = [c for aimed in self._under(cu)[:1] for c in _in_line(self.screen, aimed)]
-        numbers = {number for c in line for number in hidden_in(c.label)}
-        return _MARKED_RE.sub(lambda _: numbers.pop(), said, count=1) if len(numbers) == 1 and len(_MARKED_RE.findall(said)) == 1 else ""
+        screen, found = self.screen, set()
+        for aimed in self._under(cu)[:1]:
+            rows = {c.index: {o.index for o in _in_line(screen, c) if screen.sent(o) != o.label} for c in (aimed, *_namesakes(screen, aimed))}
+            told = [set(hidden_in(screen.controls[i].label)) for i in rows[aimed.index]]
+            alone = len(set().union(*rows.values())) == len(screen.covered()) and all(told) and bool(screen.whole or not screen.missing)
+            found = set(hidden_in(aimed.label)) or (set().union(*told) if alone else set())
+        if needs != "pay" and len(marks) == len(found) == 1:
+            return _MARKED_RE.sub(lambda _: found.pop(), said)
+        return _MARKED_RE.sub(_say("hidden_number"), said) if re.search(r"\w", _MARKED_RE.sub("", said)) else ""
 
     def _uncovered(self, args: dict[str, Any]) -> Optional[dict[str, Any]]:
         """The call with the real name of a control that the brain knows covered (« Compte [masqué] »): the one its number was
@@ -1520,7 +1534,7 @@ class Driver:
         if self._astray(cu):
             return {"ok": False, "error": f"Not done: things have moved since you looked, or several are called “{self._told(what) or called}”. "
                                           "Give its number, or its place, from the new list."}
-        self._about = self._in_full(self._about, cu)
+        self._about = self._in_full(self._about, cu, needs)
         if (refused := self._refused(cu)):
             return refused
         before, under = self.screen, self._under(cu)
@@ -2377,6 +2391,8 @@ class Driver:
             url = str(args.get("url") or "")
             if not re.match(r"(?i)^ms-settings:", url):
                 url = plain_address(url)   # what is judged is what opens
+            if marked(str(args.get("url") or "")):
+                return {"ok": False, "refused": True, "error": STANDS_FOR}
             for shows in (True, False):   # again after those seconds: it may have been protected meanwhile
                 if (domain := self.policy.blocked_domain_in(url)) is not None:
                     return {"ok": False, "refused": True, "error": off_limits(domain)}

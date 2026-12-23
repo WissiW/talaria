@@ -8,15 +8,16 @@ enum Mask {
 
     private static func re(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
     /// Between two groups, up to three of them.
-    private static let gaps = " \\t\\r\\n.\\-\\u00A0\\u2000-\\u200B\\u200E\\u202F\\u2060\\u2010-\\u2013"
-    private static let gapSigns = Set(" \t\r\n.-".utf16).union(0x2000...0x200B).union(0x2010...0x2013).union([0xA0, 0x200E, 0x202F, 0x2060])
+    private static let gaps = " \\t\\r\\n.\\-_\\u00A0\\u00B7\\u2000-\\u200B\\u200E\\u202F\\u2060\\u2010-\\u2015\\u2212"
+    private static let gapSigns = Set(" \t\r\n.-_".utf16).union(0x2000...0x200B).union(0x2010...0x2015).union([0xA0, 0xB7, 0x200E, 0x202F, 0x2060, 0x2212])
     private static let W = "[A-Za-z0-9_\\-]"
+    private static let words = "(?:[A-Z]?[a-z]+(?:[A-Z][a-z]{2,})*|[A-Z]{2,5})"   // « TypeScript », « HTML »
     private static let keys = re("(?<![A-Za-z0-9])(?:" + [
         "sk-(?=\(W)*\\d)\(W){16,}", "(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}", "gh[pousr]_[A-Za-z0-9]{30,}", "github_pat_\\w{30,}", "glpat-\(W){20,}",
         "xox[abeprs]-[A-Za-z0-9\\-]{10,}", "(?:AKIA|ASIA)[A-Z0-9]{16}", "AIza\(W){30,}", "AQ\\.[\\w\\-.]{16,}", "ya29\\.\(W){20,}", "eyJ[\\w\\-]{10,}\\.[\\w\\-.]{10,}",
         "SG\\.\(W){16,}\\.\(W){16,}", "hf_[A-Za-z0-9]{30,}", "npm_[A-Za-z0-9]{30,}", "pypi-\(W){40,}", "xkeysib-[A-Za-z0-9\\-]{40,}", "whsec_[A-Za-z0-9+/=]{20,}",
         "gsk_[A-Za-z0-9]{20,}", "GOCSPX-\(W){16,}", "shp(?:at|ca|ss|pa)_[a-fA-F0-9]{24,}", "\\d{8,10}:AA\(W){30,}"].joined(separator: "|") + ")"
-        + "|(?<=[Bb]earer )[\\w\\-.=+/]{16,}|(?<=[Bb]asic )(?![A-Z]?[a-z]+(?:/[A-Z]?[a-z]+)*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\\s:@]+:[^/\\s@]+(?=@)|(?<=hooks\\.slack\\.com/services/)[^\\s\"'«»]{20,}")
+        + "|(?<=[Bb]earer )[\\w\\-.=+/]{16,}|(?<=[Bb]asic )(?!\(words)(?:/\(words))*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\\s:@]+:[^/\\s@]+(?=@)|(?<=hooks\\.slack\\.com/services/)[^\\s\"'«»]{20,}")
     // What is written after a name that says key or password, in a text or in a line of the list (« champ «Mot de passe» = «…» »).
     private static let named = re("(?i)(?:secret|token|api[ _\\-]?key|cl[ée] api|clave api|api-schl[üu]ssel|(?:secret|private|encryption|signing|account|access|master)[ _\\-]?key(?:_id|_base)?)[\"'»]?\\s*[:=]\\s*[\"'«]?([^\\s\"'«»]{16,})")
     private static let says = "(?i)(?:mot de passe|\\bmdp|pass(?:word|wd|phrase|wort)|(?:\\b|_)pass(?=\\s*=)|\\bpwd|contrase[ñn]a|kennwort)"
@@ -24,6 +25,9 @@ enum Mask {
     // The name of a field where one is typed, or the title of one that is shown; not what is said about it.
     private static let asking = re(says + "(?!s\\b)|(?i)(?:cl[ée] (?:wi-?fi|de s[ée]curit[ée])|(?:wi-?fi|network security) key|(?:wlan|wi-?fi|netzwerksicherheits)-?schl[üu]ssel|clave (?:wi-?fi|de red|de seguridad))\\b")
     private static let about = re("(?i)oubli|forgot|olvid|vergess|expir|caduc|l[äa]uft ab|longueur|length|l[äa]nge\\b|longitud|manager|gestor")
+    // « Votre mot de passe expire le : 15/01/2027 ». With no such word, a date may be the password.
+    private static let date = re("^\\d{1,4}([-/.])\\d{1,2}\\1\\d{1,4}[.,;)]*$")
+    private static let dated = re("(?i)expir|chang(?:ed\\b|é)|modifi(?:ed\\b|é|cation)|updated\\b|\\blast\\b|derni[èe]re|jusqu|\\buntil\\b|\\bvalid|caduc|\\bvence|cambiad|[úu]ltim|abl[äa]uf|l[äa]uft|ge[äa]ndert|g[üu]ltig|zuletzt")
     private static let odd = re("\\d|[^\\w\\-'’.,…•●*]")   // else a word: « obligatoire », « contactez-nous », or the dots of a password's field
     private static let tangle = re("(?<![A-Za-z0-9+/=_\\-])[A-Za-z0-9+/=_\\-]{40,}")
     private static let address = re("://|www\\.|\\.[a-z]{2,6}/")
@@ -188,7 +192,10 @@ enum Mask {
         if long, text.contains("-----BEGIN") || text.contains("PRIVATE KEY") { found += pem.matches(in: text, range: all).map(\.range) }
         if named, has(labels, text) {
             found += Mask.named.matches(in: text, range: all).map { $0.range(at: 1) }.filter { s.substring(with: $0).contains(where: \.isNumber) }
-            found += password.matches(in: text, range: all).map { $0.range(at: 1) }.filter { has(odd, s.substring(with: $0)) }
+            found += password.matches(in: text, range: all).filter { one in
+                let value = s.substring(with: one.range(at: 1)), from = max(0, one.range.location - 40)
+                return has(odd, value) && !(has(date, value) && has(dated, s.substring(with: NSRange(location: from, length: one.range(at: 1).location - from))))
+            }.map { $0.range(at: 1) }
         }
         for at in dots {   // a name shortened in a question, or by its own app
             let from = max(0, at - 130)
@@ -267,7 +274,7 @@ enum Mask {
             }
             return []
         }
-        if start.allSatisfy(\.isLetter), signs.dropFirst(2).prefix(2).allSatisfy(\.isNumber), signs.count > 3, !run.prefix(5).contains("_"), !run.prefix(3).contains("-") {
+        if start.allSatisfy(\.isLetter), signs.dropFirst(2).prefix(2).allSatisfy(\.isNumber), signs.count > 3, run.prefix(3) != "sk_", !run.prefix(3).contains("-") {
             // A country, or a few words and an amount.
             return ibanSizes[start.uppercased()] != nil && signs.filter(\.isNumber).count * 2 >= signs.count ? [m.range] : []
         }
@@ -294,6 +301,9 @@ enum Mask {
     /// The text with « [masqué] » in place of each card, IBAN, key and password. `cut`: the length at which it may have been cut (0: it
     /// is whole).
     static func cover(_ text: String, cut: Int = 0) -> String { marked(text, places(text, cut)) }
+
+    /// `mark` is in it, as a model writes it back, or as an address does. « (masqué) » is an ordinary word.
+    static func isIn(_ text: String) -> Bool { (text.removingPercentEncoding ?? text).range(of: "(?i)\\[\\s*masqu[ée]\\s*\\]", options: .regularExpression) != nil }
 
     /// What `cover` takes out of it, for the person's own eyes.
     static func numbers(in text: String) -> [String] { joined(hidden(text)).map { (text as NSString).substring(with: $0) } }

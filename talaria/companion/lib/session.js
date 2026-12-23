@@ -975,8 +975,8 @@ class Session {
         break
       }
       case 'notice':  // the driver, once: it works without a picture of the screen
-        if (!this.active || message.what !== 'unseen') break
-        Object.assign(this.add('action', L('unseen')), { started: true, ended: true })
+        if (!this.active || !['unseen', 'titled'].includes(message.what)) break
+        Object.assign(this.add('action', L(message.what)), { started: true, ended: true })
         this.changed()
         break
       case 'overlay':

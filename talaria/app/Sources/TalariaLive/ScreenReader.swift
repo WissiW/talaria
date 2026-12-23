@@ -5,8 +5,9 @@ import Vision
 /// changed since the last picture are read again.
 final class ScreenReader {
     static let shared = ScreenReader()
-    /// Past this, a look has no picture: that long for its turn, then that long for its own reading, which goes on; the next look finds it done.
-    static let limit = 2.5
+    /// Past this, a look has what was read by then, or no picture: that long for its turn, then that long for its own reading, which goes on; the next
+    /// look finds it done.
+    static var limit = 2.5   // the self-test gives a slow Mac more
 
     /// What macOS reads in a picture, each line with its best guesses; nil: it could not. The self-test puts its own.
     typealias Recognize = (CGImage, _ minimumHeight: Float) -> [(VNRecognizedTextObservation, [VNRecognizedText])]?
@@ -64,8 +65,8 @@ final class ScreenReader {
     /// What it knows of the last screen goes with the session.
     func forget() { queue.async { self.known = [:]; self.last = nil } }
 
-    /// Where something is to be covered, in points from the top left; `size`: the screen, in points. nil when that cannot be known: macOS
-    /// refused, it is still being prepared, or it took too long. Waits: never on the main thread.
+    /// Where something is to be covered, in points from the top left; `size`: the screen, in points. What there was no time to read is covered
+    /// too. nil when that cannot be known: macOS refused, it is still being prepared, or nothing was read in time. Waits: never on the main thread.
     func places(in image: CGImage, of size: CGSize) -> [CGRect]? {
         warm()
         while let from = lock.withLock({ preparing }) {   // only the first looks wait for it, and no picture is kept meanwhile
@@ -73,23 +74,26 @@ final class ScreenReader {
             usleep(20_000)
         }
         let begun = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
-        var found: [CGRect]?, late = false
+        var found: [CGRect]?, late = false, soFar: (() -> [CGRect]?)?
         queue.async {
             guard !self.lock.withLock({ late }) else { return }
             begun.signal()
-            let places = self.read(image, size)
+            let places = self.read(image, size) { part in self.lock.withLock { soFar = part } }
             self.lock.withLock { found = places }
             done.signal()
         }
-        let read = begun.wait(timeout: .now() + Self.limit) == .success && done.wait(timeout: .now() + Self.limit) == .success
-        return lock.withLock { late = true; return read ? found : nil }
+        guard begun.wait(timeout: .now() + Self.limit) == .success else { lock.withLock { late = true }; return nil }
+        if done.wait(timeout: .now() + Self.limit) == .success { return lock.withLock { found } }
+        return lock.withLock { soFar }?()
     }
 
     // MARK: Reading
 
     /// Every piece is 2000 x 1520 pixels. The screen is read at two pixels a point, then at one, then at a half, until it fits in one piece: a
-    /// number is whole in a piece at the size where it is of an ordinary height, so nothing has to be put together across an edge.
-    private func read(_ image: CGImage, _ size: CGSize) -> [CGRect]? {
+    /// number is whole in a piece at the size where it is of an ordinary height, so nothing has to be put together across an edge. `begun` is
+    /// given what tells, at any time, what is found so far: once what is large has been read, and one piece at least of the rest, whose others are
+    /// then covered whole.
+    private func read(_ image: CGImage, _ size: CGSize, _ begun: (@escaping () -> [CGRect]?) -> Void) -> [CGRect]? {
         guard size.width > 0, size.height > 0 else { return nil }
         let native = CGFloat(image.width) / size.width
         var pieces: [(at: CGRect, scale: CGFloat, least: Float)] = [], scale: CGFloat = 2
@@ -101,8 +105,15 @@ final class ScreenReader {
             if columns.count == 1, rows.count == 1 { break }
             scale /= 2
         }
+        pieces.sort { $0.scale < $1.scale }
+        let parts = pieces
         var found = [(lines: [Line], unread: [Row])?](repeating: nil, count: pieces.count), marks = [Int](repeating: 0, count: pieces.count)
         let pixels = image.dataProvider?.data, start = pixels.flatMap { CFDataGetBytePtr($0) }, known = self.known, some = NSLock()
+        begun {
+            let now = zip(parts, some.withLock { found }), rest = now.filter { $1 == nil }.map(\.0)
+            guard rest.allSatisfy({ $0.scale == 2 }), rest.count < parts.filter({ $0.scale == 2 }).count else { return nil }
+            return Self.covers(now.map(\.1)).map { $0 + rest.map(\.at) }
+        }
         DispatchQueue.concurrentPerform(iterations: pieces.count) { i in
             let at = pieces[i].at
             let cut = CGRect(x: at.minX * native, y: at.minY * native, width: at.width * native, height: at.height * native).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
@@ -134,10 +145,7 @@ final class ScreenReader {
         }
         guard !found.contains(where: { $0 == nil }) else { return nil }
         if start != nil, let last, last.marks == marks { return last.places }
-        let lines = found.flatMap { $0?.lines ?? [] }, unread = found.flatMap { $0?.unread ?? [] }
-        guard !lines.isEmpty || unread.isEmpty else { return nil }   // it read nothing at all of what is written there
-        // Still unread, and as even as figures: covered. Another writing (Arabic, Chinese) is left as it is.
-        let places = Self.places(lines) + unread.filter { $0.even && Self.missing($0, lines) > 3 }.map(\.box)
+        guard let places = Self.covers(found) else { return nil }
         self.known = [:]
         last = nil
         if start != nil {
@@ -145,6 +153,14 @@ final class ScreenReader {
             last = (marks, places)
         }
         return places
+    }
+
+    /// What is to be covered in these pieces.
+    private static func covers(_ found: [(lines: [Line], unread: [Row])?]) -> [CGRect]? {
+        let lines = found.flatMap { $0?.lines ?? [] }, unread = found.flatMap { $0?.unread ?? [] }
+        guard !lines.isEmpty || unread.isEmpty else { return nil }   // it read nothing at all of what is written there
+        // Still unread, and as even as figures: covered. Another writing (Arabic, Chinese) is left as it is.
+        return places(lines) + unread.filter { $0.even && missing($0, lines) > 3 }.map(\.box)
     }
 
     private static func cuts(_ all: Int, _ most: Int, overlap: Int) -> [(from: Int, size: Int)] {

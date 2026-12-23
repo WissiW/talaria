@@ -1,5 +1,8 @@
 """Model-facing schema for talaria_batch. Kept compact: it rides every request."""
 
+HIDDEN = ("“[masqué]” or a plain grey box in what comes back is a card number, an IBAN, a key or a password that Talaria keeps from you: say that it is hidden, "
+          "never guess it, never give it as text to type.")
+
 TALARIA_BATCH = {
     "name": "talaria_batch",
     "description": (
@@ -12,7 +15,7 @@ TALARIA_BATCH = {
         "uses indices. A send, publication, payment or deletion goes to Hermes's own approval; when the user turned approvals "
         "off, nothing is asked, so get their explicit yes in the conversation first. Stops at the first step that "
         "fails or is blocked, and when the user presses Stop; read `talaria_batch.stopped` and follow `detail`. "
-        "Same approvals as computer_use."
+        "Same approvals as computer_use. " + HIDDEN
     ),
     "parameters": {
         "type": "object",
@@ -63,7 +66,7 @@ TALARIA_DO = {
         "call, in plain words, with every detail it needs (names, dates, text to type); it cannot ask you questions. "
         "Sending, publishing, paying, deleting or giving an access waits there for the user's own yes: you cannot give it "
         "for them, and no answer means it is not done (also when Hermes's approvals are off). Banking, tax and "
-        "password apps are off limits. Report its answer to the user in your own words."
+        "password apps are off limits. Report its answer to the user in your own words. " + HIDDEN
     ),
     "parameters": {
         "type": "object",

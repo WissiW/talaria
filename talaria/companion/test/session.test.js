@@ -2378,6 +2378,24 @@ test('clean keeps leading minus signs on negative numbers while stripping stray 
   assert.equal(clean('- 1. item'), '1. item')
 })
 
+test('no picture while a window has a number in its title: said too, in the user\'s language', () => {
+  const said = new Set(['fr', 'en', 'es', 'de'].map(language => {
+    useLanguage(language)
+    const r = rig()
+    live(r)
+    r.session.onUserText('Exporte le tableau')
+    r.session.onDelegation('del-1')
+    r.tick(700)
+    r.session.onBrain({ type: 'notice', what: 'titled' })
+    const line = r.session.snapshot().action
+    assert.equal(line, L('titled'))
+    assert.ok(line && line !== L('unseen') && r.spoken.length === 0)
+    return line
+  }))
+  useLanguage('fr')
+  assert.equal(said.size, 4)
+})
+
 test('no picture while a protected window is visible beside: said in one line, in the user\'s language, not as a step of the plan', () => {
   const said = new Set(['fr', 'en', 'es', 'de'].map(language => {
     useLanguage(language)

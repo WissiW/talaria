@@ -330,9 +330,10 @@ def _covers(blocks: list[dict[str, Any]]) -> bool:
 
 def covered_note() -> str:
     """Said once in a request, beside the first thing that was covered."""
-    return (f"« {safety.MARK} » et les cases grises remplacent un numéro de carte, un IBAN, une clé ou un mot de passe que Talaria n'envoie pas. "
+    return (f"« {safety.MARK} » et les cases grises remplacent un numéro de carte, un IBAN, une clé ou un mot de passe que Talaria n'envoie pas, ou un numéro qui y ressemble. "
             f"Ne le devine pas, ne tape jamais « {safety.MARK} ». Pour agir dessus, donne son numéro dans la liste et son nom tel qu'il y est écrit. "
-            f"Si on te demande de le lire, réponds : « {spoken('covered_read')} » De le copier : « {spoken('covered_copy')} »")
+            f"Si on te demande de le lire, réponds : « {spoken('covered_read')} » De le copier : « {spoken('covered_copy')} » "
+            "Une grande zone grise n'est rien de tout cela : elle n'a pas encore été vérifiée, regarde l'écran à nouveau pour la voir.")
 
 
 def _image_part(b64: str, mime: str = "image/jpeg") -> dict[str, Any]:
@@ -1044,6 +1045,7 @@ SPOKEN: dict[str, dict[str, str]] = {
     # The question before a payment, a deletion, an access or a send. No sentence here holds a word that counts as a yes (companion/lib/words.js):
     # the voice says them while the microphone listens.
     "ask_delete": {"fr": "Je supprime « {name} » ?", "en": "Shall I delete “{name}”?", "es": "¿Borro «{name}»?", "de": "Soll ich „{name}“ löschen?"},
+    "hidden_number": {"fr": "(numéro masqué)", "en": "(hidden number)", "es": "(número oculto)", "de": "(verdeckte Nummer)"},   # in them, for « [masqué] »
     "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
     "ask_pay_any": {"fr": "Je lance le paiement ?", "en": "Shall I make the payment?", "es": "¿Hago el pago?", "de": "Soll ich die Zahlung auslösen?"},
     # {name}: the sentence of the window that asks for the access; then the same when it is a question, or the window's title.
@@ -1121,10 +1123,10 @@ SPOKEN: dict[str, dict[str, str]] = {
               "es": "Algo ha cambiado mientras tanto, así que no he hecho nada. ¿Lo intento otra vez?",
               "de": "Inzwischen hat sich etwas geändert, also habe ich nichts gemacht. Soll ich es noch einmal versuchen?"},
     # Asked for a number that no model is sent.
-    "covered_read": {"fr": "Je ne peux pas te le lire : Talaria masque les IBAN, les cartes et les mots de passe avant de m'envoyer l'écran. Il est affiché devant toi.",
-                     "en": "I can't read it to you: Talaria hides IBANs, cards and passwords before it sends me the screen. It is right in front of you.",
-                     "es": "No puedo leértelo: Talaria oculta los IBAN, las tarjetas y las contraseñas antes de enviarme la pantalla. Lo tienes delante.",
-                     "de": "Ich kann es dir nicht vorlesen: Talaria verdeckt IBANs, Karten und Passwörter, bevor es mir den Bildschirm schickt. Du hast es vor dir."},
+    "covered_read": {"fr": "Je ne peux pas te le lire : Talaria masque ce qui ressemble à un IBAN, à une carte ou à un mot de passe avant de m'envoyer l'écran. Il est affiché devant toi.",
+                     "en": "I can't read it to you: Talaria hides what looks like an IBAN, a card or a password before it sends me the screen. It is right in front of you.",
+                     "es": "No puedo leértelo: Talaria oculta lo que parece un IBAN, una tarjeta o una contraseña antes de enviarme la pantalla. Lo tienes delante.",
+                     "de": "Ich kann es dir nicht vorlesen: Talaria verdeckt, was nach IBAN, Karte oder Passwort aussieht, bevor es mir den Bildschirm schickt. Du hast es vor dir."},
     "covered_copy": {"fr": "Je ne vois pas ce numéro, il est masqué pour moi. Sélectionne-le et copie-le toi-même.",
                      "en": "I can't see that number, it is hidden from me. Select it and copy it yourself.",
                      "es": "No veo ese número, está oculto para mí. Selecciónalo y cópialo tú.",
@@ -1485,7 +1487,7 @@ class Brain:
             first.append({"type": "text", "text": _on_screen(task["elements"])})
         if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply
             first.append({"type": "text", "text": _cut(_on_screen(task["background"]), 4000)})
-        if (explained := _covers(first[1:]) or bool(task.get("covered"))):
+        if (explained := _covers(first) or bool(task.get("covered"))):
             first.append({"type": "text", "text": covered_note()})
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
@@ -2226,7 +2228,7 @@ class Behind(Brain):
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
             self._see(title)
-            return _outside("look", "The window they had in front", safety.cover(title)) + (f"\nUnder a grey box in the picture: {safety.MARK}." if window.get("covered") else "") + (
+            return _outside("look", "The window they had in front", safety.cover(title)) + (f"\nUnder a grey box in the picture: {safety.MARK}; under a large one: what was not checked in time." if window.get("covered") else "") + (
                 "\nOnly what shows of it: when it goes on, the rest of the page is not in the picture. If the request needs that rest "
                 "(a summary, a total), say in a few words that you only saw this part.")
         return super()._hermes(call, task_id)

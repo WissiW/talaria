@@ -15,7 +15,8 @@ const WORDS = {
     click: 'Je clique sur « %s »', clickAny: 'Je clique', double: 'Je double-clique sur « %s »', right: 'Je fais un clic droit sur « %s »',
     open: 'J’ouvre %s', search: 'Je cherche « %s »', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
     choiceHint: 'Dis son numéro ou son nom, ou clique.', scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends',
-    unseen: 'Une app ou une page protégée est à l’écran : je continue sans le regarder.'
+    unseen: 'Une app ou une page protégée est à l’écran : je continue sans le regarder.',
+    titled: 'Une fenêtre a un numéro ou un mot de passe dans son titre : je continue sans regarder l’écran.'
   },
   en: {
     ready: 'Listening', hello: 'Hello!',
@@ -30,7 +31,8 @@ const WORDS = {
     click: 'Clicking “%s”', clickAny: 'Clicking', double: 'Double-clicking “%s”', right: 'Right-clicking “%s”',
     open: 'Opening %s', search: 'Searching for “%s”', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
     choiceHint: 'Say its number or its name, or click.', scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting',
-    unseen: 'A protected app or page is on the screen: I carry on without looking at it.'
+    unseen: 'A protected app or page is on the screen: I carry on without looking at it.',
+    titled: 'A window has a number or a password in its title: I carry on without looking at the screen.'
   },
   es: {
     ready: 'Te escucho', hello: '¡Hola!',
@@ -45,7 +47,8 @@ const WORDS = {
     click: 'Hago clic en «%s»', clickAny: 'Hago clic', double: 'Hago doble clic en «%s»', right: 'Hago clic derecho en «%s»',
     open: 'Abro %s', search: 'Busco «%s»', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
     choiceHint: 'Di su número o su nombre, o haz clic.', scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero',
-    unseen: 'Hay una app o una página protegida en la pantalla: sigo sin mirarla.'
+    unseen: 'Hay una app o una página protegida en la pantalla: sigo sin mirarla.',
+    titled: 'Una ventana tiene un número o una contraseña en el título: sigo sin mirar la pantalla.'
   },
   de: {
     ready: 'Ich höre zu', hello: 'Hallo!',
@@ -60,7 +63,8 @@ const WORDS = {
     click: 'Ich klicke auf „%s“', clickAny: 'Ich klicke', double: 'Ich doppelklicke auf „%s“', right: 'Ich rechtsklicke auf „%s“',
     open: 'Ich öffne %s', search: 'Ich suche nach „%s“', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
     choiceHint: 'Sag die Nummer oder den Namen, oder klick.', scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte',
-    unseen: 'Eine geschützte App oder Seite ist auf dem Bildschirm: Ich mache weiter, ohne hinzusehen.'
+    unseen: 'Eine geschützte App oder Seite ist auf dem Bildschirm: Ich mache weiter, ohne hinzusehen.',
+    titled: 'Ein Fenster hat eine Nummer oder ein Passwort im Titel: Ich mache weiter, ohne auf den Bildschirm zu schauen.'
   }
 }
 

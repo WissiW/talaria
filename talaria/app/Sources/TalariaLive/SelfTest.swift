@@ -231,8 +231,9 @@ enum SelfTest {
               guardian.blockedDomain(in: "https://user@paypal.com/") == "paypal.com"
                   && guardian.blockedDomain(in: "écris à service@paypal.com") == nil
                   && SafetyGuard.paymentSecret(in: "FR7630006000011234567890189 merci") != nil
-                  && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil,
-              "paypal.com, FR76… merci, 4111.1111…")
+                  && SafetyGuard.paymentSecret(in: "4111.1111.1111.1111") != nil
+                  && SafetyGuard.paymentSecret(in: "4242\u{2014}4242\u{2014}4242\u{2014}4242") != nil && SafetyGuard.paymentSecret(in: "DE89\u{2212}3704\u{2212}0044\u{2212}0532\u{2212}0130\u{2212}00") != nil,
+              "paypal.com, FR76… merci, 4111.1111…, 4242—4242…")
         let named = ["PayPal: Résumé", "PayPal : Résumé — Navigation privée", "Virements | Qonto", "LCL - Banque et assurance", "Mon espace - impots.gouv.fr",
                      "Connectez-vous à votre compte PayPal", "Connectez-vous à votre compte PayPal — Navigation privée", "Espace client | Fortuneo Banque",
                      "Revolut Business", "Banque CIC", "Qonto | Transactions", "Search | PayPal - Google Chrome", "Connectez-vous à votre compte PayPal - Personnel - Microsoft\u{200B} Edge",
@@ -4558,7 +4559,7 @@ enum SelfTest {
         check("La question montre le vrai numéro du bon bouton, la réponse au modèle non", second.shown.contains(other.prefix(25)) && second.clicks == 1 && second.back.contains("\"clicked\":\"Supprimer [masqué]\"") && !second.back.contains("2004 1010"), "\(second)")
         let unclear = gemini("click", ["label": "Supprimer [masqué]"])
         check("Sans numéro, aucun des deux n'est touché", unclear.clicks == 0 && unclear.shown.isEmpty && unclear.back.contains("\"ok\":false"), "\(unclear)")
-        // What the model says it deletes, that it only knows covered: the question shows the number of that line, or names the button.
+        // What the model says it deletes, that it only knows covered: the question shows the number of that line, or says that it is hidden.
         let table2 = [control(1, "AXButton", "Supprimer", x: -80_000, y: -90_000), control(2, "AXStaticText", "Pro \(mine)", x: -90_000, y: -90_000),
                       control(3, "AXButton", "Supprimer", x: -80_000, y: -89_900), control(4, "AXStaticText", "Perso \(other)", x: -90_000, y: -89_900)]
         ElementMap.testWindow = { table2 }
@@ -4567,8 +4568,20 @@ enum SelfTest {
         ElementMap.testWindow = { [control(1, "AXButton", "Supprimer", x: -80_000, y: -89_000), table2[1], table2[3]] }
         _ = gemini("read")
         let unknown = gemini("click", ["element": 1, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"])
-        check("Elle montre le numéro de la ligne à supprimer, ou le nom du bouton, jamais « [masqué] »", row.shown.contains(other.prefix(16)) && !row.shown.contains("FR76") && !(row.shown + unknown.shown).contains("masqu") && unknown.shown.contains("Supprimer") && row.clicks == 1,
-              "\(row), \(unknown)")
+        check("Elle montre le numéro de la ligne à supprimer, ou dit qu'il est masqué", row.shown.contains(other.prefix(16)) && !row.shown.contains("FR76") && !row.shown.contains("masqu") && row.clicks == 1
+                && unknown.shown.contains("Je supprime « Compte (numéro masqué) » ?") && unknown.clicks == 1, "\(row), \(unknown)")
+        // The holder's own account is in the sidebar, at the button's height; the one to delete is in the dialog, above.
+        let own = [control(1, "AXButton", "Supprimer", x: 800, y: 300), control(2, "AXStaticText", "Compte courant \(mine)", x: 0, y: 300), control(3, "AXStaticText", "Paul Exemple", x: 500, y: 200), control(4, "AXStaticText", other, x: 500, y: 230)]
+        let field = [own[0], own[1], control(3, "AXTextField", "IBAN", other, x: 500, y: 200)], names2 = [control(1, "AXButton", "Supprimer \(mine)"), control(2, "AXButton", "Supprimer \(other)")]
+        let hiddenWords = L("(numéro masqué)"), said2 = [("le voisin", ElementMap.inFull("Paul Exemple [masqué]", beside: 1, in: own), "Paul Exemple \(hiddenWords)"), ("dans un champ", ElementMap.inFull("Paul [masqué]", beside: 1, in: field), "Paul \(hiddenWords)"),
+            ("sa ligne", ElementMap.inFull("Compte [masqué]", beside: 3, in: table2), "Compte \(other)"), ("une liste incomplète", ElementMap.inFull("Compte [masqué]", beside: 3, in: table2, missing: true), "Compte \(hiddenWords)"),
+            ("son propre nom", ElementMap.inFull("le compte [masqué]", beside: 2, in: names2), "le compte \(other)"), ("un paiement", ElementMap.inFull("250 € à Paul [masqué]", beside: 3, in: table2, pays: true), "250 € à Paul \(hiddenWords)"),
+            ("deux", ElementMap.inFull("de [masqué] vers [masque]", beside: 3, in: table2), "de \(hiddenWords) vers \(hiddenWords)"), ("rien d'autre", ElementMap.inFull("[masqué]", beside: 1, in: own), ""), ("sans marque", ElementMap.inFull("Rapport", beside: 1, in: own), "Rapport")] as [(String, String, String)]
+        all("Et jamais celui d'un autre compte", said2.filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        // It stands for a number: put in a form and validated, it would be somebody's mistake.
+        let guardian = SafetyGuard(), written = [("type_text", "text", "[masqué]"), ("type_text", "text", "Mon IBAN est [ masque ], merci"), ("open_url", "url", "https://exemple.fr/payer?iban=[masqué]"), ("open_url", "url", "https://exemple.fr/payer?iban=%5Bmasqu%C3%A9%5D")].map { guardian.refuses($0.0, [$0.1: $0.2]) ?? "" }
+        let free = guardian.refuses("type_text", ["text": "Le prix (masqué) et les éléments masqués"])
+        check("« [masqué] » n'est jamais tapé ni ouvert", written.allSatisfy { $0.contains("[masqué]") } && free == nil, "\(written), \(free ?? "")")
         room.clicked = { room.front(["Banque Exemple"], [("AXButton", "Supprimer \(mine)"), ("AXButton", "Compte \(mine)"), ("AXButton", "Nouveau")]) }
         room.front(["Banque Exemple"], [("AXButton", "Supprimer \(mine)"), ("AXButton", "Compte \(other)"), ("AXButton", "Nouveau")])
         _ = gemini("read")
@@ -4751,6 +4764,9 @@ enum SelfTest {
         func counts() -> (out: Int, unread: [Bool]) { guarded.withLock { (out.count, unread) } }
 
         line(String(format: "  – lecteur prêt en %.0f ms", warmed() * 1000))
+        let usual = ScreenReader.limit
+        ScreenReader.limit = 20   // what is covered, however slow this Mac is; the limit has its own checks, below
+        defer { ScreenReader.limit = usual }
         let macbook = CGSize(width: 1512, height: 982), wide = CGSize(width: 1920, height: 1080)
         for (what, size, scale) in [("MacBook", macbook, 2), ("1920", wide, 1), ("3440", CGSize(width: 3440, height: 1440), 1)] as [(String, CGSize, CGFloat)] {
             let streamer = screen(size, scale)
@@ -4806,6 +4822,32 @@ enum SelfTest {
         let arabic = "الدفعة جاهزة، سنتحدث عنها صباح الغد في الورشة مع الفريق بأكمله.", list = Drawn(wide, 1) { d in for i in 0..<6 { d.text(card, 60, 100 + CGFloat(i) * 20); d.text("Ligne ordinaire numéro \(i) : le brassin est prêt.", 620, 100 + CGFloat(i) * 20) }; d.text(arabic, 60, 400) }
         let holed = look(screen(wide, 1, ScreenReader { image, least in ScreenReader.vision(image, least)?.filter { !($0.1.first?.string.contains("4242") ?? false) } }), list)
         check("Il tait une rangée de chiffres : elle part sous un cache, une autre écriture reste", list.hidden(card, in: holed?.jpeg) >= 0.97 && (0...0.2).contains(list.hidden(arabic, in: holed?.jpeg)), "\(Int(list.hidden(card, in: holed?.jpeg) * 100)) %, \(Int(list.hidden(arabic, in: holed?.jpeg) * 100)) %")
+        ScreenReader.limit = usual
+        // A large screen full of text takes longer than that: what was read of it leaves, plain grey over the rest, and the next look has it all.
+        var pieces = 0
+        let half = ScreenReader { image, least in
+            if least == 0, guarded.withLock({ pieces += 1; return pieces > 3 }) { usleep(3_000_000) }
+            return ScreenReader.vision(image, least)
+        }
+        warmed(half)
+        let rooms = ["Atelier un", "Atelier deux", "Atelier trois", "Atelier quatre", "Atelier cinq", "Atelier six"]
+        let large = Drawn(wide, 1) { d in
+            for (i, room) in rooms.enumerated() {
+                let x = CGFloat(40 + i % 3 * 860), y = CGFloat(60 + i / 3 * 860)
+                d.text(card, x, y); d.text(room, x, y + 40)
+            }
+        }
+        func shows(_ jpeg: Data?) -> Int { rooms.filter { (0...0.3).contains(large.hidden($0, in: jpeg)) }.count }
+        let big = screen(wide, 1, half)
+        guarded.withLock { pieces = 0 }
+        let part = look(big, large), told3 = counts(), shown3 = shows(part?.jpeg)
+        guarded.withLock { pieces = -100 }
+        ScreenReader.limit = 20
+        let rest = look(big, large)
+        ScreenReader.limit = usual
+        let safe3 = large.hidden(card, in: part?.jpeg) >= 0.97 && large.hidden(card, in: rest?.jpeg) >= 0.97
+        check("Trop longue à lire : ce qui l'a été part, le reste sous un cache gris, puis tout", part?.covered == true && told3.unread.isEmpty && (1...5).contains(shown3) && shows(rest?.jpeg) == 6 && safe3,
+              "\(told3), \(shown3) puis \(shows(rest?.jpeg)) sur 6, \(Int(large.hidden(card, in: part?.jpeg) * 100)) %")
         var slow = 0.0
         let tired = ScreenReader { image, least in let wait = guarded.withLock { slow }; usleep(useconds_t(wait * 1_000_000)); return ScreenReader.vision(image, least) }
         warmed(tired)
@@ -4849,6 +4891,7 @@ enum SelfTest {
         let seen3 = look(both, after3, settled: true)
         check("Un regard après un geste a son image, même derrière celle du minuteur", after3.hidden(card, in: seen3?.jpeg) >= 0.97 && counts().unread.isEmpty, "\(counts())")
         guarded.withLock { slow = 0 }
+        ScreenReader.limit = 20
 
         // What happens while it is read.
         func during(_ settled: Bool, _ act: @escaping (ScreenStreamer) -> Void) -> (jpeg: Data, at: Date, covered: Bool)? {

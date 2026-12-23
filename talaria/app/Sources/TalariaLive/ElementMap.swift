@@ -27,6 +27,7 @@ final class ElementMap {
     /// Up to this many controls go to the brain (the list costs prompt tokens).
     var limit = 120
     private var left = 0   // how many more were read, at least: the list says so
+    private var short = false   // so was the list the brain was sent
     private var told: [String: String] = [:]   // the names and values that hold a card, an IBAN, a key or a password, as they leave
 
     var controls: [ScreenControl] {
@@ -192,7 +193,7 @@ final class ElementMap {
 
     /// The list as the brain reads it: `12 button «Transactions» 312,45` (position 0-1000 across the frame).
     func describe(frame: (CGPoint) -> (Double, Double)) -> String {
-        lock.lock(); sent = latest; let list = sent, left = left; lock.unlock()
+        lock.lock(); sent = latest; short = left > 0; let list = sent, left = left; lock.unlock()
         remember(list, anew: true)
         return ElementMap.describe(list, frame: frame)
             + (left > 0 && !list.isEmpty ? "\n(au moins \(left) autres contrôles ne sont pas dans cette liste : cible-les par leur label)" : "")
@@ -253,25 +254,34 @@ final class ElementMap {
     }
     private static let written = #"(?i)[\[(]\s*masqu[ée]\s*[\])]"#   // Mask.mark, as a model writes it back
 
-    /// What the model says a step is about, for the person's eyes: « [masqué] » is the number on the line of the control it gives. "" when that
-    /// cannot be told: the question names the control itself.
-    private static func inFull(_ about: String, beside number: Int?, in list: [ScreenControl]) -> String {
-        let marks = about.components(separatedBy: Mask.mark).count - 1
-        guard marks > 0 || about.range(of: written, options: .regularExpression) != nil else { return about }
-        guard marks < 2, let aimed = list.first(where: { $0.id == number }) else { return "" }
-        let numbers = Set(Consent.line(of: aimed, in: list).flatMap { Mask.numbers(in: $0.label) })
-        guard numbers.count == 1, let number = numbers.first else { return "" }
-        return about.replacingOccurrences(of: written, with: NSRegularExpression.escapedTemplate(for: number), options: .regularExpression)
+    /// What the model says a step is about, for the person's eyes: « [masqué] » is the number in the name of the control it gives; or the one on
+    /// its line, when each of the window's others is on the line of another button of that name. Else the words stay and say that it is hidden: the
+    /// wrong account is never named. So do a payment's, whose question holds no number but its amount (Consent.maySay). Nothing but the mark: "",
+    /// the control's name says more. The same as in driver.py. `missing`: the list is not whole.
+    static func inFull(_ about: String, beside number: Int?, in list: [ScreenControl], missing: Bool = false, pays: Bool = false) -> String {
+        func put(_ words: String) -> String { about.replacingOccurrences(of: written, with: NSRegularExpression.escapedTemplate(for: words), options: .regularExpression) }
+        let rest = put("")
+        guard rest != about else { return about }
+        var found = Set<String>()
+        if !pays, about.ranges(of: try! Regex(written)).count == 1, let aimed = list.first(where: { $0.id == number }) {
+            func numbers(_ one: ScreenControl) -> [String] { Mask.numbers(in: one.label) + Mask.numbers(in: one.value) }
+            let hidden = zip(list, covered(list)).filter { $0.label != $1.label || $0.value != $1.value }.map(\.0), there = Consent.line(of: aimed, in: hidden)
+            let rows = Set(list.filter { $0.role == aimed.role && $0.label == aimed.label }.flatMap { Consent.line(of: $0, in: hidden) }.map(\.id))
+            found = Set(Mask.numbers(in: aimed.label))
+            if found.isEmpty, !missing, rows.count == hidden.count, there.allSatisfy({ !numbers($0).isEmpty }) { found = Set(there.flatMap(numbers)) }
+        }
+        if found.count == 1, let number = found.first { return put(number) }
+        return rest.contains { $0.isLetter || $0.isNumber } ? put(L("(numéro masqué)")) : ""
     }
 
     /// A call that names a control as the model got it, covered: with its real name, when its number or the list tells which it is.
     func uncovered(_ args: [String: Any]) -> [String: Any] {
         var args = args, number = (args["element"] as? NSNumber)?.intValue ?? (args["element"] as? String).flatMap { Int($0) }
-        lock.lock(); let list = sent; lock.unlock()
+        lock.lock(); let list = sent, short = short; lock.unlock()
         if let label = args["label"] as? String, let given = number, let found = ElementMap.hidden(label, in: list), let one = found.first(where: { $0.id == given }) ?? (found.count == 1 ? found[0] : nil) {
             (args["element"], args["label"], number) = (one.id, one.label, one.id)
         }
-        if let about = args["about"] as? String { args["about"] = ElementMap.inFull(about, beside: number, in: list) }
+        if let about = args["about"] as? String { args["about"] = ElementMap.inFull(about, beside: number, in: list, missing: short, pays: Consent.declared(args["intent"] as? String ?? "") == "pay") }
         return args
     }
 

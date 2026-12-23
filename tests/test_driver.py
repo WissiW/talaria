@@ -1302,6 +1302,21 @@ def test_a_covered_control_is_a_grey_box_in_the_picture():
     assert grey(350, 160) and min(picture.getpixel((100, 160))) > 240
 
 
+def test_a_password_shown_under_its_title_is_covered():
+    """Its eye was pressed: the app gives it as the field's name, or its value, and the title is a text of its own."""
+    def form(title, field, role="edit", place=(60, 126, 200, 24)):
+        rows = [("text", title, (60, 100, 120, 24)), (role, field, place), ("button", "Se connecter", (60, 160, 120, 24)), ("edit", "12 rue de l'Exemple", (60, 300, 200, 24))]
+        return json.dumps({"width": 1000, "height": 500, "app": "Notes", "window_title": "Notes", "elements": [
+            {"index": i, "role": role, "label": label, "bounds": list(box)} for i, (role, label, box) in enumerate(rows, 1)]})
+    for summary in (form("Mot de passe", "Tulipe-Bleue42!"), form("Confirm password", "cheval batterie agrafe"), form("Contraseña", "Tulipe-Bleue42!", place=(200, 100, 200, 24))):
+        screen = parse_capture(summary)
+        listed = screen.listing()
+        assert "2 champ «[masqué]»" in listed and "«Se connecter»" in listed and "«12 rue de l'Exemple»" in listed and len(screen.covered()) == 1, listed
+    for title, field, role in (("Mot de passe", "••••••", "edit"), ("Mot de passe", "Confirmer le mot de passe", "edit"), ("Mot de passe", "Afficher", "button"), ("Mot de passe oublié ?", "Adresse e-mail", "edit"),
+                               ("Mots de passe", "Rechercher", "edit"), ("Mot de passe", "", "edit")):
+        assert not parse_capture(form(title, field, role)).covered(), (title, field)
+
+
 def test_no_picture_when_the_number_cannot_be_covered_in_it():
     fine = paper(("Facture", at(1)))
     assert looked(fine)[1]["image"] == "AAAA", "nothing to cover: the picture leaves as it came"
@@ -1327,6 +1342,14 @@ def test_no_picture_when_a_windows_title_holds_the_number():
     d = Driver(hands, POLICY, platform="linux", sleep=lambda s: None, snap=lambda: {"image": "AAAA", "width": 1000, "height": 500, "scale": 1})
     seen = d.look()
     assert seen["image"] == "" and "n'est donc pas joint" in seen["note"]
+    shown = []
+    d.show = shown.append
+    d.look(), d.look()
+    assert not shown, "said once"
+    hands.windows = [{"window_id": 1, "app_name": "Notes", "title": "Facture"}]
+    assert d.look()["image"] == "AAAA"
+    hands.windows = [{"window_id": 1, "app_name": "Notes", "title": "Facture"}, {"window_id": 2, "app_name": "Mail", "title": f"Carte {CARD}"}]
+    assert d.look()["image"] == "" and shown == [{"type": "notice", "what": "titled"}], "said, even for a window behind: the picture is missed for as long as it is there"
 
 
 def test_no_picture_without_pillow(monkeypatch):

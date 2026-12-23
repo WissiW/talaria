@@ -142,6 +142,25 @@ def test_a_window_it_may_not_see_is_said_to_be_hidden(monkeypatch):
     assert "image_url" not in sent(app, 1) and "personal" not in done   # nothing of theirs in it
 
 
+def test_a_picture_that_was_only_missed_asks_for_the_screen(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
+    app.ask("Résume cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", hidden=True, why="missed")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"} and len(app.asked) == 1
+
+
+@pytest.mark.parametrize("why, true, false", [("protected", "protected app or site", "Screen Recording"), ("access", "Screen Recording", "protected"), (None, "protected app or site, or", "Screen Recording")])
+def test_a_window_it_may_not_see_is_told_with_its_true_reason(monkeypatch, why, true, false):
+    app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
+    app.ask("C'est quoi, cette fenêtre ?")
+    app.wait("look")
+    app.say(type="results", id="behind-1", hidden=True, **({"why": why} if why else {}))
+    assert "needs" not in app.wait("done")   # a protected window is never asked for another way
+    told = [m["content"] for m in app.asked[1][0] if m["role"] == "tool"][0]
+    assert true in told and false not in told and ("or Talaria may not" in told) is (why is None)
+
+
 @pytest.mark.parametrize("told, waits", [({"personal": False}, False), ({"personal": True}, True), ({}, True)])
 def test_an_answer_about_a_page_shows_at_once_and_waits_for_a_click_about_a_mail(monkeypatch, told, waits):
     app = App(monkeypatch, reply("", ("look", {})), reply("L'article parle d'une brasserie."))

@@ -2050,6 +2050,9 @@ RECALL = {"type": "function", "function": {
 LOOK = {"type": "function", "function": {
     "name": "look", "description": "A picture of the window the user had in front when they asked. Only when the request is about it.",
     "parameters": {"type": "object", "properties": {}}}}
+UNSEEN = {   # why there is no picture, when the app says it
+    "protected": "This window is a protected app or site: Talaria never looks at one. Say so.",
+    "access": "macOS does not let Talaria see the screen. Say so, and where to allow it: System Settings, Privacy & Security, Screen Recording."}
 REACHES = ("mail", "messages", "calendar", "files")
 USE_SCREEN = {"type": "function", "function": {
     "name": "use_screen", "description": "The request needs the screen: they are asked whether you may use it, and it starts there with a yes. Ends the request.",
@@ -2156,7 +2159,10 @@ class Behind(Brain):
             self.app({"type": "look", "id": task_id})
             window = self.receive(task_id) or {}
             if not window.get("image"):
-                return json.dumps({"ok": False, "error": "This window is hidden: a protected app or site, or Talaria may not see the screen. Say that you cannot see it."})
+                if window.get("why") == "missed":   # too slow, or the page was still loading: nothing forbids it
+                    raise _Over({"needs": "screen"})
+                return json.dumps({"ok": False, "error": UNSEEN.get(str(window.get("why")), "This window is hidden: a protected app or site, or Talaria may not see "
+                                                                                            "the screen. Say that you cannot see it.")})
             self.looked = self.read = True
             self.personal |= window.get("personal") is not False   # a mail, a message, or an app that does not say
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))

@@ -108,10 +108,14 @@ class Talaria:
         rules alone decide, unless the user widened the scope to every conversation."""
         return _IN_BATCH.get() or self.live_for(key) or str(self.setting("guard_scope", "talaria")) == "everywhere"
 
-    @staticmethod
-    def handed() -> bool:
-        """This Hermes was started by Talaria for a request it handed over: what is protected stays so there."""
-        return os.environ.get("TALARIA_AGENT") == "1"
+    def handed(self) -> bool:
+        """A run that another program started, as Talaria starts the agent it hands a request to (`--source tool`): what is protected
+        stays so there. Hermes says it of the turn; this process is its gateway, that every conversation shares."""
+        source = getattr(self.ctx, "session_source", None)
+        try:
+            return callable(source) and source() == "tool"
+        except Exception:   # not known: what is protected stays so
+            return True
 
     def nobody_there(self) -> bool:
         """A run where nobody can say yes: a cron job, `hermes chat -q`, a program's call, a turn Hermes starts by itself, a helper
@@ -124,7 +128,7 @@ class Talaria:
             if str(ask("session_surface") or "").lower() in _PROGRAMS:
                 return True
             if "hermes_cli.plugin_host_child" in sys.modules:   # this process belongs to no turn: only the ways above know
-                return ask("session_source") == "oneshot"
+                return ask("session_source") in ("oneshot", "tool")
             try:
                 from gateway.session_context import get_session_env  # noqa: PLC0415
             except ImportError:

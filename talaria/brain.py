@@ -2548,7 +2548,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
                 if agent["stopped"]:
                     raise RuntimeError("stopped")
                 child = agent["child"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                                          env={**own_environment(), "TALARIA_AGENT": "1"})   # Talaria.handed
+                                                          env=own_environment())
             try:
                 child.wait(timeout=AGENT_TIMEOUT_S)
             except subprocess.TimeoutExpired:
@@ -2563,8 +2563,8 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
 
     def work(task: str) -> None:
         try:
-            # Default source: the conversation shows in Hermes like any other (the gateway refuses unknown sources).
-            done = run([hermes, "chat", "-q", task, "-Q"])
+            # Hermes's label for a run another program starts: the only thing of it that reaches the plugin's hooks (Talaria.handed).
+            done = run([hermes, "chat", "--source", "tool", "-q", task, "-Q"])
             lines = [l for l in (done.stdout or "").strip().splitlines() if not l.startswith("session_id:")]
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:

@@ -98,7 +98,7 @@ def test_ask_agent_returns_at_once_and_announces_the_answer():
     sent, gate = [], threading.Event()
 
     def run(argv):
-        assert argv[:3] == ["hermes", "chat", "-q"] and "--source" not in argv
+        assert argv == ["hermes", "chat", "--source", "tool", "-q", "Prépare le rapport", "-Q"]   # what tells the plugin's hooks whose run it is
         gate.wait(2)
         return NS(returncode=0, stdout="Rapport prêt dans Documents.\n\nsession_id: local-1\n", stderr="")
     start = agent_runner(sent.append, run=run)

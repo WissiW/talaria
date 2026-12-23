@@ -103,14 +103,22 @@ def test_a_stranger_s_address_is_not_typed_in_an_app_protected_meanwhile():
 
 MUTUELLE = {"window_title": "Ma Mutuelle — Mozilla Firefox", "app": "Firefox", "elements": [{"index": 1, "role": "AXButton", "label": "Télécharger mon relevé", "bounds": [0, 0, 80, 30]}]}
 AS_TEXT = "capture mode=som 1000x500 app=Firefox window='Ma Mutuelle — Mozilla Firefox'\n  #1 AXButton 'Télécharger mon relevé' @ (0, 0, 80, 30)"
+
+
+def started(source="tool", **settings):
+    """What Hermes tells the plugin of a run started as Talaria starts its agent."""
+    ctx = Ctx(**settings)
+    ctx.session_source = lambda: source
+    return ctx
+
+
 STEPS = [{"action": "click", "element": 1}, {"action": "type", "text": "Bonjour"}, {"action": "key", "keys": "return"}]
 
 
 @pytest.mark.parametrize("capture", [json.dumps(MUTUELLE), AS_TEXT, {"_multimodal": True, "content": [{"type": "text", "text": AS_TEXT}], "text_summary": AS_TEXT}])
-def test_the_agent_does_nothing_on_a_protected_site_that_is_open(monkeypatch, capture):
-    monkeypatch.setenv("TALARIA_AGENT", "1")
+def test_the_agent_does_nothing_on_a_protected_site_that_is_open(capture):
     ran = []
-    plugin = Talaria(Ctx(blocked_domains=["mamutuelle.fr"]), pipeline=lambda *a, **k: ran.append(a) or '{"ok": true}')
+    plugin = Talaria(started(blocked_domains=["mamutuelle.fr"]), pipeline=lambda *a, **k: ran.append(a) or '{"ok": true}')
     plugin.post_tool_call("computer_use", {"action": "capture"}, capture, session_id="a")
     assert {plugin.pre_tool_call("computer_use", step, session_id="a")["action"] for step in STEPS} == {"block"}
     batch = json.loads(plugin.batch_handler({"steps": STEPS, "verify": "none"}, session_id="a"))["talaria_batch"]
@@ -119,11 +127,9 @@ def test_the_agent_does_nothing_on_a_protected_site_that_is_open(monkeypatch, ca
 
 @pytest.mark.parametrize("capture", [json.dumps(MUTUELLE), {"_multimodal": True, "content": [{"type": "text", "text": AS_TEXT}], "text_summary": AS_TEXT},
                                      json.dumps({**MUTUELLE, "app": "1Password", "window_title": "Coffre"})])
-def test_nor_does_it_see_it(monkeypatch, capture):
-    plugin = Talaria(Ctx(blocked_domains=["mamutuelle.fr"]))
-    monkeypatch.delenv("TALARIA_AGENT", raising=False)
-    assert plugin.transform_tool_result("computer_use", {"action": "capture"}, capture) is None, "the user's own conversations are Hermes's"
-    monkeypatch.setenv("TALARIA_AGENT", "1")
+def test_nor_does_it_see_it(capture):
+    assert Talaria(started("gui", blocked_domains=["mamutuelle.fr"])).transform_tool_result("computer_use", {"action": "capture"}, capture) is None, "the user's own conversations are Hermes's"
+    plugin = Talaria(started(blocked_domains=["mamutuelle.fr"]))
     said = plugin.transform_tool_result("computer_use", {"action": "capture"}, capture)
     assert json.loads(said)["ok"] is False and "relevé" not in said
     plain = json.dumps({**MUTUELLE, "window_title": "Météo — Mozilla Firefox"})

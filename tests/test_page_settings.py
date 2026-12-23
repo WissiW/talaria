@@ -376,28 +376,35 @@ def test_a_protected_site_is_not_handed_to_the_agent_either(hands):
 
 
 def test_the_agent_talaria_starts_is_held_by_the_rails(monkeypatch, tmp_path):
-    from talaria import Talaria, companion_setup
+    from talaria import Talaria
     from tests.test_plugin import Ctx
     told, sent = threading.Event(), []
     hermes = tmp_path / "hermes"
-    hermes.write_text(f"#!{sys.executable}\nimport os\nprint(os.environ.get('TALARIA_AGENT'))\n", encoding="utf-8")
+    hermes.write_text(f"#!{sys.executable}\nimport os, sys\nprint(sys.argv[1:], os.environ.get('TALARIA_AGENT'))\n", encoding="utf-8")
     hermes.chmod(0o755)
     if sys.platform != "win32":
         brain.agent_runner(lambda m: (sent.append(m), told.set()), hermes=str(hermes))("Range mes factures")
-        assert told.wait(10) and sent[0]["text"] == "1"
-    plugin = Talaria(Ctx(blocked_domains=["mabanque.fr"]))
+        assert told.wait(10) and sent[0]["text"] == "['chat', '--source', 'tool', '-q', 'Range mes factures', '-Q'] None"
+    ctx = Ctx(blocked_domains=["mabanque.fr"])
+    plugin = Talaria(ctx)
     visit, send = {"code": "goto('https://mabanque.fr/virement')"}, {"action": "key", "keys": "cmd+return"}
-    monkeypatch.delenv("TALARIA_AGENT", raising=False)
-    assert plugin.pre_tool_call("browser_exec", visit, session_id="a") is None
+    # The hooks run in Hermes's gateway, that every conversation shares: what is in its own environment says nothing of the turn.
     monkeypatch.setenv("TALARIA_AGENT", "1")
+    for whose in ("", "cli", "gui", "oneshot"):
+        ctx.session_source = lambda: whose
+        assert plugin.pre_tool_call("browser_exec", visit, session_id="a") is None, whose
+    monkeypatch.delenv("TALARIA_AGENT")
+    ctx.session_source = lambda: "tool"
     assert plugin.pre_tool_call("browser_exec", visit, session_id="a")["action"] == "block"
     assert plugin.pre_tool_call("computer_use", {"action": "focus_app", "app": "1Password"}, session_id="a")["action"] == "block"
     monkeypatch.setattr(driver, "_cached_apps", lambda platform: {"fichiers": "org.gnome.Nautilus"})
     monkeypatch.setattr(driver.their_policy, "__defaults__", ("linux",))
-    assert Talaria(Ctx(blocked_apps=["Fichiers"])).pre_tool_call("computer_use", {"action": "focus_app", "app": "nautilus"}, session_id="a")["action"] == "block"
+    ctx.settings = {"blocked_apps": ["Fichiers"]}
+    assert plugin.pre_tool_call("computer_use", {"action": "focus_app", "app": "nautilus"}, session_id="a")["action"] == "block"
     assert plugin.pre_tool_call("browser_exec", {"code": "goto('https://exemple.fr')"}, session_id="a") is None
     assert plugin.pre_tool_call("computer_use", send, session_id="a") is None   # nobody is there to say yes: Hermes's own rules decide
-    assert "TALARIA_AGENT" not in companion_setup.own_environment()   # nor does what that agent opens keep it
+    ctx.session_source = lambda: 1 / 0   # not known: what is protected stays so
+    assert plugin.pre_tool_call("computer_use", {"action": "focus_app", "app": "1Password"}, session_id="a")["action"] == "block"
 
 
 # ── The text comes on the input, never among the arguments ─────────────────

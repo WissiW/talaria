@@ -94,7 +94,8 @@ def test_in_the_isolated_host_the_question_goes_through_the_plugin_s_own_way_onl
     monkeypatch.setitem(sys.modules, "hermes_cli.plugin_host_child", types.ModuleType("hermes_cli.plugin_host_child"))
     hermes(monkeypatch, HERMES_CRON_SESSION="1")
     assert Talaria(asks(session_source="desktop")).pre_tool_call("talaria_do", ERRAND)["action"] == "approve"
-    assert Talaria(asks(session_source="oneshot")).pre_tool_call("talaria_do", ERRAND)["action"] == "block"
+    for source in ("oneshot", "tool"):   # a script's `hermes chat -q`, or one that another program starts
+        assert Talaria(asks(session_source=source)).pre_tool_call("talaria_do", ERRAND)["action"] == "block", source
 
 
 def test_an_errand_of_a_person_in_a_conversation_still_goes_to_hermes_s_approval(monkeypatch):

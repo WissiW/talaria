@@ -41,4 +41,9 @@ test('a trace left by an older version, with the texts it typed, goes; any other
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   trace(at)('DÉMARRAGE')
   assert.equal(fs.readFileSync(file, 'utf8').split('\n').length, 3)
+  for (const line of ['DEMANDE écrite : « Écris à Léa »', 'FIN typed-1 : « C’est écrit. »']) {
+    fs.writeFileSync(file, `2026-12-22 10:00:00.000 ${line}\n`)
+    trace(at)('DÉMARRAGE')
+    assert.match(fs.readFileSync(file, 'utf8'), /^\S+ \S+ DÉMARRAGE\n$/, line)
+  }
 })

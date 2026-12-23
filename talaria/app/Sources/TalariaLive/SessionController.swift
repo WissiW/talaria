@@ -607,7 +607,7 @@ final class SessionController {
             self.heardText = ""; self.saidText = ""
             self.saidToGemini = ""; self.geminiRequests += 1
             self.talk.unlock()
-            if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit « \(said) »") }
+            if !heard.isEmpty || !said.isEmpty { Trace.log("GEMINI entendu « \(heard) » → dit \(Trace.size(said))") }
             self.pill.newTurn()
             if self.phase == .live { self.rest() }
         }
@@ -1387,7 +1387,7 @@ final class SessionController {
         talk.unlock()
         if none { Activity.main { $0.dropChoices() } }
         guard let number else { return (text, false) }
-        Trace.log("CHOIX : « \(text) » → \(number)")
+        Trace.log("CHOIX : \(number)")
         Activity.main { $0.pick(number); $0.dropChoices(after: 0.35) }
         return ("\(text) (\(number). \(list[number - 1].title))", true)
     }
@@ -1402,7 +1402,7 @@ final class SessionController {
     func choose(_ number: Int) {
         talk.lock(); let list = offered; talk.unlock()
         guard let choice = list.first(where: { $0.id == number }) else { return }
-        Trace.log("CHOIX cliqué : \(number). \(choice.title)")
+        Trace.log("CHOIX cliqué : \(number)")
         Activity.main { $0.pick(number) }
         dropChoices(after: 0.35)
         pill.typed(choice.title)
@@ -1704,12 +1704,12 @@ final class SessionController {
     /// A request ended: the voice says the result, or keeps it until the voice delegates that request. `kept`: what is written
     /// in its place, when it holds titles of the user's calendar.
     private func finish(_ id: String, text: String, kept: String? = nil, choices raw: [[String: Any]] = []) {
-        Trace.log("FIN \(id) : « \(kept ?? text) »")
+        Trace.log("FIN \(id) : \(Trace.size(text))")
         Activity.main { if let kept { $0.dated(id, kept) }; $0.worked(id); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
-            Trace.log("CHOIX \(id) : " + choices.map { "\($0.id). \($0.title)" }.joined(separator: " | "))
+            Trace.log("CHOIX \(id) : \(choices.count) proposés")
             talk.lock(); offered = choices; offeredBy = id; talk.unlock()
             Activity.main { $0.offer(text, choices) }
         }
@@ -1749,7 +1749,7 @@ final class SessionController {
     private func runFast(_ command: FastCommand, words: String, id: String) {
         talk.lock(); lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         let started = Date()
-        Trace.log("DIRECT \(id) : « \(words) » → \(command)")
+        Trace.log("DIRECT \(id) : \(Trace.request(words, id)) → \(command)")
         working(id)
         actions.async {
             let generation = self.currentGeneration
@@ -1966,7 +1966,7 @@ final class SessionController {
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
         brain.send(task)
-        Trace.log("DEMANDE \(id) : « \(text) » (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
+        Trace.log("DEMANDE \(id) : \(Trace.request(text, id)) (\(list.isEmpty ? 0 : list.split(separator: "\n").count - 1) contrôles, \(Inspector.frontApp()?.localizedName ?? "?"))")
     }
 
     /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
@@ -2145,7 +2145,7 @@ final class SessionController {
             guard isActive(id), let items = message["items"] as? [String], items.isEmpty || items.count >= 3 else { return }
             if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
             let why = message["why"] as? String ?? ""
-            Trace.log("PLAN \(id) : \(items.joined(separator: " | "))\(why.isEmpty ? "" : " (\(why))")")
+            Trace.log("PLAN \(id) : \(items.count) étapes")
             follows(id) { $0.planned(id, items, why: why) }
         case "stage":   // of the plan, that the brain does itself: the calendar
             if let part = (message["part"] as? NSNumber)?.intValue { follows(id) { $0.stageBegins(part, of: id) } }

@@ -89,3 +89,5 @@ def test_what_leaves_is_never_in_the_trace():
     """trace.log goes with bug reports. The countdown's sentence holds the message itself; the step's own words do not."""
     session = (SOURCES / "SessionController.swift").read_text(encoding="utf-8")
     assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:what|written|wrote\.\w+|words\.text)\)", line)] == []
+    # Nor what Talaria answers, offers or plans, which can quote it.
+    assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:kept \?\? text|text|said|why|items\.joined.*|\$?\w+\.title)\)", line)] == []

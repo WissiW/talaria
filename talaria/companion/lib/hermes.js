@@ -81,7 +81,9 @@ class Brain {
         const line = this.buffer.slice(0, end).trim()
         this.buffer = this.buffer.slice(end + 1)
         if (!line.startsWith('{')) continue
-        try { this.onMessage(JSON.parse(line)) } catch (e) { this.log('brain line: ' + e.message) }
+        try { this.onMessage(JSON.parse(line)) } catch (e) {
+          this.log('brain line: ' + (e instanceof SyntaxError ? `${line.length} characters, unreadable` : e.message))   // that error quotes them
+        }
       }
     })
     child.stderr.setEncoding('utf8')

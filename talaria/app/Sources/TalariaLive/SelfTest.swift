@@ -2814,8 +2814,9 @@ enum SelfTest {
         check("Un texte qui contient « %@ » reste entier dans une phrase", L("Je colle « %@ »%@ ?", "a %@ b", "") == L("Je colle « %@ »%@ ?", "a # b", "").replacingOccurrences(of: "#", with: "%@"), L("Je colle « %@ »%@ ?", "a %@ b", ""))
 
         // The trace.
-        let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À"])
-        check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.>", told)
+        let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À", "to": "Léa", "value": "42", "changed": ["a", "b"]])
+        check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit",
+              told == "changed=<2> label=À task=<15 car.> text=<7 car.> to=<3 car.> value=<2 car.>", told)
 
         // Keys: whatever the spelling, one verdict.
         Inspector.testField = { nil }   // not the field that has the keyboard on this Mac
@@ -3276,6 +3277,8 @@ enum SelfTest {
         room.ask([type("rm -rf MIRABELLE")]); room.ask([type("echo MIRABELLE")])
         room.ask([open(["show": "verif.example/?c=MIRABELLE", "site": "verif.example"])]); room.ask([("ask_agent", ["task": "Range MIRABELLE", "_mark": [:]])])
         room.session.testBrainSays(["type": "announce", "task": "Range MIRABELLE", "text": "MIRABELLE est rangée", "detail": "MIRABELLE"])
+        room.session.testBrainSays(["type": "tool", "id": "t", "name": "web_extract", "about": "https://lea:MIRABELLE@verif.example/?c=MIRABELLE", "chars": 3])
+        room.session.testBrainSays(["type": "tool", "id": "t", "name": "web_search", "about": "Bearer MIRABELLE, sk-MIRABELLE-0000000000", "chars": 3])
         hermes(room, approvals: "off")
         room.ask([type("Bonjour MIRABELLE", "", ["intent": "send"])])
         hermes(room, approvals: "manual")
@@ -3647,6 +3650,14 @@ enum SelfTest {
         lock.lock(); let asked = traces.filter { $0.hasPrefix("QUESTION") || $0.hasPrefix("ACCORD") }, leaks = traces.filter { $0.contains("rm -rf") }; lock.unlock()
         check("La trace dit qu'une question a été posée, jamais laquelle", asked.count == 2 && leaks.isEmpty, "\(asked), \(leaks)")
         check("Le cerveau apprend ce qui est devant après les gestes", said().contains("devant=App au premier plan"), said())
+        lock.lock(); traces = []; lock.unlock()
+        Trace.testSink = { text in lock.lock(); traces.append(text); lock.unlock() }
+        main { session.testType("Écris MIRABELLE dans la note") }
+        let ended = until(6) { lock.lock(); defer { lock.unlock() }; return traces.contains { $0.hasPrefix("FIN typed-") } }
+        Trace.testSink = nil
+        lock.lock(); let typed = traces; lock.unlock()
+        check("La trace dit qu'une demande a été écrite et finie, jamais ses mots",
+              ended && typed.contains { $0.hasPrefix("DEMANDE typed-") } && typed.allSatisfy { !$0.contains("MIRABELLE") }, "\(typed)")
 
         usleep(4_600_000)
         let second = ask("Range le terminal")

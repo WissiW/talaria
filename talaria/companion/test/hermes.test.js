@@ -27,6 +27,12 @@ test('a brain that Hermes cannot start says why, not only its code', async () =>
   fs.rmSync(folder, { recursive: true })
 })
 
+test('a line of the brain cut half way is not quoted in the trace', async () => {
+  const { trace } = await ending([process.execPath, '-e', 'console.log(\'{"text": MIRABELLE}\')'])
+  assert.match(trace, /brain line: /)
+  assert.doesNotMatch(trace, /MIRABELLE/)
+})
+
 test('Hermes moved or gone: the sentence that says what to do, never « spawn ENOENT »', async () => {
   assert.equal((await ending(['talaria-no-such-command'])).reason, L('noHermes'))
   assert.equal((await ending(path.join(os.tmpdir(), 'no-such-folder', 'hermes.cmd'))).reason, L('noHermes'))

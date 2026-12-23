@@ -358,3 +358,21 @@ test('erasing takes the words everywhere on this computer, and not during a sess
   done = await app.link.ask('forget', { which: 'all' })
   assert.deepEqual([done.ok, done.sessions, all(), (await app.state()).items], [true, [], [], []])
 })
+
+test('the trace says that something was asked, typed and answered, never in which words', async t => {
+  const app = await launch(t, { config: { hermes: 'h' } })
+  await app.talk()
+  const { ipcMain } = app.electron
+  ipcMain.emit('ui:ask', {}, { text: 'Écris à Léa : MIRABELLE' })
+  ipcMain.emit('voice:event', {}, { type: 'gemini.call', id: 'g1', name: 'do', args: { request: 'Écris MIRABELLE' } })
+  const id = app.brain.sent.findLast(m => m.type === 'task').id
+  app.brain.tell({ type: 'action', id, call: { call_id: 'a', name: 'type_text', args: { text: 'MIRABELLE', about: 'MIRABELLE', to: 'MIRABELLE', label: 'Message' } } })
+  app.brain.tell({ type: 'done', id, text: 'J’ai écrit « MIRABELLE ».' })
+  app.brain.tell({ type: 'announce', task: 'Range MIRABELLE', text: 'x', failed: true, detail: 'MIRABELLE' })
+  app.brain.tell({ type: 'error', id: 'other', error: 'x', detail: 'HTTP 400 at https://lea:pw@service.example/v1/MIRABELLE?key=MIRABELLE' })
+  ipcMain.emit('voice:error', {}, 'refused: Bearer abc.MIRABELLE and sk-MIRABELLE-0000000000 and AIzaMIRABELLE0000000000')
+  const trace = fs.readFileSync(path.join(app.folder, 'trace.log'), 'utf8')
+  assert.doesNotMatch(trace, /MIRABELLE|lea:pw/)
+  for (const line of [/DEMANDE écrite : <23 car\.>/, /GEMINI do g1 : request=<15 car\.>/, /type_text .*label=Message .*text=<9 car\.>/, /FIN \S+ : <25 car\.>/, /AGENT <15 car\.> → <9 car\.>/,
+    /ERREUR error other : HTTP 400 at https:\/\/service\.example$/m, /VOIX erreur : refused/]) assert.match(trace, line)
+})

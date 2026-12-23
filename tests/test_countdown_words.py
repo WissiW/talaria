@@ -64,10 +64,52 @@ def test_a_name_beside_the_open_conversation_is_not_who_gets_it(monkeypatch):
     assert sends(WHATSAPP, at_once, monkeypatch=monkeypatch) == ["J'envoie dans « Écrire à Famille » : « ok pour demain »"]
     assert sends(WHATSAPP, ("type_text", {"text": "ok"}), SEND, monkeypatch=monkeypatch) == ["J'envoie : « ok »"]
     web = WHATSAPP.replace("app=WhatsApp.exe window='WhatsApp'", "app=chrome.exe window='WhatsApp - Google Chrome'")
-    assert sends(web, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « WhatsApp » : « ok pour demain »"]
+    assert sends(web, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Écrire à Famille » : « ok pour demain »"]
     paul = WHATSAPP.replace("Famille", "Paul Martin")
     for steps in ((TEXT, SEND), (at_once,)):
         assert sends(paul, *steps, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
+
+
+def test_a_box_that_names_somebody_else_is_right_whatever_the_title_says(monkeypatch):
+    marie = SLACK.replace("Message Paul Martin", "Message à Marie Durand")
+    for to in ({"to": "Paul Martin"}, {}):
+        send = ("click", {"element": 2, "label": "Envoyer", "intent": "send", **to})
+        assert sends(marie, TEXT, send, monkeypatch=monkeypatch) == ["J'envoie dans « Message à Marie Durand » : « ok pour demain »"]
+    reply = SLACK.replace("Message Paul Martin", "Répondre à Marie Durand")
+    assert sends(reply, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Paul Martin (DM) » : « ok pour demain »"]
+    for box in ("Écrivez un message ici…", "Nachricht eingeben"):
+        assert sends(SLACK.replace("Message Paul Martin", box), TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
+
+
+def test_where_nobody_knows_which_box_has_the_keyboard_no_name_is_said(monkeypatch):
+    two = SLACK + "  #3 AXTextField 'Message à Marie Durand' @ (600, 400, 300, 30)\n"
+    key = ("press_keys", {"keys": "return", "intent": "send", "to": "Paul Martin"})
+    for summary in (two, SLACK.replace("Message Paul Martin", "Message à Marie Durand")):
+        assert "Paul" not in sends(summary, key, monkeypatch=monkeypatch)[0]
+        assert sends(summary, ("type_text", {"text": "ok"}), key, monkeypatch=monkeypatch) == ["J'envoie : « ok »"]
+    assert sends(two, TEXT, key, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"]
+
+
+def test_words_typed_in_another_conversation_are_not_what_leaves(monkeypatch):
+    now, clock = {"is": SLACK}, {"t": 0.0}
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    said = []
+    d = Driver(lambda a: now["is"] if a["action"] == "capture" else json.dumps({"ok": True}), Policy.from_settings(lambda k, v: v),
+               show=said.append, sleep=lambda s: clock.__setitem__("t", clock["t"] + s), clock=lambda: clock["t"], platform="linux", browser=lambda u: None)
+    d.look()
+    d.run([{"call_id": "a", "name": TEXT[0], "args": TEXT[1]}], lambda: False)
+    now["is"] = SLACK.replace("Paul Martin", "Marie Durand")
+    d.look()
+    d.run([{"call_id": "b", "name": SEND[0], "args": SEND[1]}], lambda: False)
+    words = [m["text"] for m in said if m["type"] == "countdown"][-1]
+    assert "Paul" not in words and "ok pour demain" not in words and "Marie Durand" in words
+    now["is"] = SLACK.replace("window='", "window='(2) ")   # an unread message is no other conversation
+    d.look()
+    d.run([{"call_id": "c", "name": TEXT[0], "args": TEXT[1]}], lambda: False)
+    now["is"] = SLACK
+    d.look()
+    d.run([{"call_id": "d", "name": SEND[0], "args": SEND[1]}], lambda: False)
+    assert [m["text"] for m in said if m["type"] == "countdown"][-1] == "J'envoie à Paul Martin : « ok pour demain »"
 
 
 def test_the_address_field_of_a_mail_says_who_gets_it(monkeypatch):
@@ -192,9 +234,10 @@ MAIL = GMAIL + "  #3 AXTextField 'À : {}' @ (0, 0, 9, 9)\n  #4 AXTextField 'Cc{
 def test_a_message_to_several_people_does_not_say_one_name(monkeypatch):
     assert sends(GROUP, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Paul Martin, Marie… » : « ok pour demain »"]
     assert sends(GROUP, None, SEND, monkeypatch=monkeypatch) == ["J'envoie : « Paul Martin, Marie Durand, Direction »"]
-    for place in ("Message Équipe Paul Martin", "Message #paul-martin", "Répondre à Paul Martin", "Message Paul Martin et 3 autres"):
+    for place, where in (("Message Équipe Paul Martin", "Équipe"), ("Message #paul-martin", "Message #paul-martin"), ("Répondre à Paul Martin", "Équipe"),
+                         ("Message Paul Martin et 3 autres", "Paul Martin et 3 autres")):
         said = sends(TEAM.replace("Message Équipe", place), TEXT, SEND, monkeypatch=monkeypatch)
-        assert said == ["J'envoie dans « Équipe » : « ok pour demain »"], place
+        assert said == [f"J'envoie dans « {where} » : « ok pour demain »"], place
     for to, copy in (("Paul Martin, direction@exemple.fr", ""), ("Paul Martin", " : Toute la société"), ("Marie Durand", " : Paul Martin")):
         assert "à Paul" not in sends(MAIL.format(to, copy), TEXT, SEND, monkeypatch=monkeypatch)[0], (to, copy)
     for to, copy in (("Paul Martin", ""), ("Paul Martin <paul@exemple.fr>", "/Cci"), ("Paul Martin", " : Paul Martin")):

@@ -25,6 +25,7 @@ import unicodedata
 import webbrowser
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from itertools import dropwhile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -103,6 +104,10 @@ SUBJECT = {"objet", "subject", "asunto", "betreff"}
 PLAIN = set("envoyer envoie ecrire ecris send write enviar escribir escribe senden schreiben schreibe un une new nouveau message messages "
             "mensaje nachricht eine dm direct prive private privado chat conversation conversacion avec with con mit web microsoft "
             "whatsapp slack teams discord telegram signal messenger".split())
+# And what a message's own box says beside them, that names no conversation. A reply's box names who is answered, not who gets it.
+BOX = PLAIN | set("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
+                  "ecrivez envoyez ici here start aqui tu su eingeben verfassen deine ihre hier dans in en im".split())
+REPLIES = {"repondre", "repondez", "reply", "responder", "antworten"}
 _SECRET_RE = re.compile(r"\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\b")
 MASK = "••••"   # a password, as its own field shows it
 
@@ -671,11 +676,17 @@ def _short(text: str, most: int = SHOWN_NAME) -> str:
     return _cut(_shown(text), most)
 
 
-def _named(place: str, person: str) -> tuple[bool, bool]:
-    """Whether a field or a title names that person, and whether it says anything that may be somebody else."""
+def _named(place: str, person: str, known: Any = frozenset()) -> tuple[bool, bool]:
+    """Whether a field or a title names that person, and whether it says anything that may be somebody else, `known` words aside."""
     text = fold(re.sub(r"[<(][^<>()\s]+@[^<>()\s]+[>)]", "", place))   # their address after their name is them
-    rest, found = re.subn(rf"(?<![a-z0-9]){re.escape(fold(person))}(?![a-z0-9])", " ", text)
-    return found > 0, "#" in place or not set(rest.split()) <= PLAIN | ADDRESSED | COPIED
+    rest, found = re.subn(rf"(?<![a-z0-9]){re.escape(fold(person))}(?![a-z0-9])", " ", text) if fold(person) else (text, 0)
+    return found > 0, "#" in place or not set(rest.split()) <= PLAIN | ADDRESSED | COPIED | known
+
+
+def _somebody_else(field: str, person: str, title: str) -> bool:
+    """The box of a message names somebody that neither the person nor the window's title is: the box is right."""
+    first = (fold(field).split() or [""])[0]
+    return (first in BOX or bool(fold(person)) and first in REPLIES) and _named(field, person, BOX | REPLIES | set(re.findall(r"\w+", fold(title))))[1]
 
 
 def _hides(control: Optional[Control], label: str = "") -> bool:
@@ -804,7 +815,7 @@ class Driver:
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
         self._pasted = ("", 0.0)     # the text of the last paste, and when
-        self.wrote = ("", "", "")    # the app, words and field of what was typed last and not sent yet: what a send sends
+        self.wrote = ("", "", "", "")   # the app, window, words and field of what was typed last and not sent yet: what a send sends
         self.sending = False         # the step under way sends them
         self._last_shot: Optional[dict[str, Any]] = None
         self._told_unseen = False    # the user knows that no picture is taken while that protected window is there
@@ -1113,7 +1124,7 @@ class Driver:
             if not out.get("ok", True):
                 stop = True
             elif self.sending:   # gone: the next send is not of these words
-                self.wrote = ("", "", "")
+                self.wrote = ("", "", "", "")
             told(c, out)
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
@@ -1313,7 +1324,7 @@ class Driver:
         now = self.clock()
         if errand is not None:
             self.errand, self._acted, self._field, self._writing = errand, [], "", False
-            self.wrote = ("", "", "")   # sent, changed or dropped by the user since
+            self.wrote = ("", "", "", "")   # sent, changed or dropped by the user since
             self._lines = {app: parts for app, parts in self._lines.items() if is_terminal(app) or _AGENT_APP_RE.search(app)}   # an editor's cursor is anywhere by now
             self._touched = now if not isinstance(idle, (int, float)) else now - idle
         elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
@@ -1755,10 +1766,16 @@ class Driver:
             return combo == "return" or combo in SEND_KEYS
         return combo in SEND_KEYS and bool(MAIL & set(fold(self.screen.app).split()) or WEBMAIL & set(fold(self.screen.title).split()))
 
+    def _window_now(self) -> tuple[str, str]:
+        """The app and the window in front, told apart from the other conversations of the same app. A mail's title follows its subject."""
+        app, title = self.screen.app, self.screen.title
+        mail = MAIL & set(fold(app).split()) or WEBMAIL & set(fold(title).split())
+        return app, "mail" if mail else _still(title).strip()
+
     def _leaving(self, args: dict[str, Any], intent: str, what: str, text: str = "") -> tuple[str, str]:
         """The countdown's words. For a send: what leaves and to whom. The words typed last in this app; the person the
         model names, only when the place they go to says so, and nobody else: the same name in a list beside it proves
-        nothing. Then what a yes may repeat: not those words nor that name, « Oui, mardi » corrects them."""
+        nothing, and a box that names somebody else is right. Then what a yes may repeat: not those words nor that name, « Oui, mardi » corrects them."""
         named = fold(what).split()
         if intent != "send" and (intent != "none" or not named or named[0] not in SENDS) or amounts(what):   # a sum stays in sight
             return what, ""
@@ -1766,10 +1783,17 @@ class Driver:
         app, title = re.sub(r"(?i)\.exe$", "", self.screen.app), self.screen.title
         title = "" if fold(title) == fold(app) else re.sub(rf"(?i)\s*[-–—|]\s*[\w ]*{re.escape(app)}$", "", title) if app else title
         aimed = self._target(args, wait=False)[0] if text else None
-        text, field = (text, aimed.label if aimed else "") if text else self.wrote[1:] if self.wrote[0] == self.screen.app else ("", "")
-        where = short(_shown(title or field), 24) if text else ""   # short: the message must fit after it
+        text, field = (text, aimed.label if aimed else "") if text else self.wrote[2:] if self.wrote[:2] == self._window_now() else ("", "")
         person, heads = _shown(args.get("to") or ""), [c.label for c in self.screen.controls.values()
                                                        if kind(c.role) == "champ" and fold(c.label).split(" ")[0] in ADDRESSED | COPIED]
+        if not heads and _somebody_else(field, person, title):
+            if fold(field).split()[0] in BOX:   # not cut before the name
+                title = field if len(field) <= 24 else " ".join(dropwhile(lambda word: fold(word) in BOX | ADDRESSED, field.split()))
+            person = ""
+        # Which box has the keyboard is not known unless it was typed in: it may be this one. A mail's title is its subject.
+        elif not heads and not field and self._window_now()[1] != "mail" and any(kind(c.role) == "champ" and _somebody_else(c.label, person, title) for c in self.screen.controls.values()):
+            title = person = ""
+        where = short(_shown(title or field), 24) if text else ""   # short: the message must fit after it
         # A mail: its fields say who gets it, all of them; its title is its subject.
         sure = [] if not fold(person) or any(_named(head, person)[1] for head in heads) else \
             [place for place in heads or [title, field] if _named(place, person) == (True, False)]
@@ -1894,7 +1918,7 @@ class Driver:
                 self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=ran and (submit or not code), intent=intent, spoken=bool(mark.get("agent")))
             self._writing = True
             if fold(control.label if control else self._field).split(" ")[0] not in SUBJECT:   # a subject is not the message
-                self.wrote = (self.screen.app, shown, control.label if control else "")
+                self.wrote = (*self._window_now(), shown, control.label if control else "")
             if (refused := self._refused(value)):   # protected while one of these was shown
                 return refused
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it

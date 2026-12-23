@@ -468,12 +468,12 @@ def test_a_stop_while_the_message_is_typed_keeps_it_from_leaving(approvals):
     assert out[0]["result"].get("cancelled") and calls[-1]["action"] == "type"
 
 
-@pytest.mark.parametrize("name", ["Envoyer un message dans #general", "Enviar mensaje a #general", "Nachricht an Paul senden"])
-def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name):
+@pytest.mark.parametrize("name, where", [("Envoyer un message dans #general", "#general"), ("Enviar mensaje a #general", "#general"), ("Nachricht an Paul senden",) * 2])
+def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name, where):
     d, calls, shown, _ = make("Discord", "", [(1, "Edit", name, BOX)])
     run(d, ("type_text", {"label": name, "text": "ok pour demain", "submit": True}))
     [said] = [m["text"] for m in countdowns(shown)]
-    assert said.startswith(f"I'm sending in “{name[:15]}") and said.endswith("“ok pour demain”")
+    assert said == f"I'm sending in “{where}”: “ok pour demain”"
 
 
 @pytest.mark.parametrize("name", ["Rechercher ou démarrer une discussion", "Search", "Champ de recherche", "Buscar un chat", "Suchen"])

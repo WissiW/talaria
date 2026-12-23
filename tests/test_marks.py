@@ -1289,11 +1289,11 @@ def test_two_fields_typed_one_after_the_other_are_not_one_address():
     assert not Room("Outlook", "Courrier - Outlook", window).ask(("Écris à Paul, lea@x.example en copie", [act(*steps)])).waits
 
 
-@pytest.mark.parametrize("label", ["Message #partage-docs", "Message Groupe invités mariage", "Message #share-team"])
-def test_in_a_chat_the_message_itself_is_shown(label):
+@pytest.mark.parametrize("label, where", [("Message #partage-docs",) * 2, ("Message Groupe invités mariage", "Groupe invités mariage"), ("Message #share-team",) * 2])
+def test_in_a_chat_the_message_itself_is_shown(label, where):
     text = "Son mail : lea@orange.example, elle quitte Paul"
     room = Room("Slack", "Paul - Slack", [("Edit", label)]).ask(("Envoie ici l'adresse de Léa", [act(("type_text", {"label": label, "text": text, "submit": True}))]))
-    assert room.waits == [f"J'envoie dans « Paul » : « {text} »"]
+    assert room.waits == [f"J'envoie dans « {where} » : « {text} »"]
 
 
 # Keys that delete or pay

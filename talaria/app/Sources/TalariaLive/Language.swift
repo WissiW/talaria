@@ -72,6 +72,22 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("There you go.", "Listo.", "Bitte schön."),
     "%@ est ouvert.":
         ("%@ is open.", "%@ está abierto.", "%@ ist geöffnet."),
+    "%@ s'ouvre.":
+        ("%@ is opening.", "%@ se está abriendo.", "%@ wird geöffnet."),
+    "J'ouvre les réglages":
+        ("I'm opening the settings", "Abro los ajustes", "Ich öffne die Einstellungen"),
+    "Les réglages s'ouvrent.":
+        ("The settings are opening.", "Los ajustes se están abriendo.", "Die Einstellungen werden geöffnet."),
+    "Les réglages sont ouverts.":
+        ("The settings are open.", "Los ajustes están abiertos.", "Die Einstellungen sind offen."),
+    "Voilà les réglages du son.":
+        ("Here are the sound settings.", "Aquí tienes los ajustes de sonido.", "Hier sind die Einstellungen für den Ton."),
+    "Voilà les réglages du Wi-Fi.":
+        ("Here are the Wi-Fi settings.", "Aquí tienes los ajustes del Wi-Fi.", "Hier sind die WLAN-Einstellungen."),
+    "Voilà les réglages du Bluetooth.":
+        ("Here are the Bluetooth settings.", "Aquí tienes los ajustes de Bluetooth.", "Hier sind die Bluetooth-Einstellungen."),
+    "Voilà les réglages de l'écran.":
+        ("Here are the display settings.", "Aquí tienes los ajustes de la pantalla.", "Hier sind die Einstellungen für den Bildschirm."),
     "D'accord.":
         ("Okay.", "Vale.", "Okay."),
     "Le moteur audio s'est arrêté.":

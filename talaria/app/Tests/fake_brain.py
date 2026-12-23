@@ -27,7 +27,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "combien de gestes": how many times the app asked what words mean;
 - "comme hier": the sound set by the model, and nothing else; "bloque le haut-parleur", "débranche le volume": it no longer moves, has none;
 - anything else: one action, then "Fait".
-With `--gestures`, it does the everyday gestures as the real one does, with the plugin's own code, on a volume that is not the Mac's.
+With `--gestures`, it does the everyday gestures as the real one does, with the plugin's own code, on a volume that is not the Mac's;
+with `--openings` too, it understands what the Mac opens itself.
 """
 import base64
 import json
@@ -70,7 +71,7 @@ class Speakers:
 if "--gestures" in sys.argv:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
     from talaria import brain, gestures, sound
-    gestures.PROVEN[sys.platform] = ("sound",)
+    gestures.PROVEN[sys.platform] = ("sound", "open") if "--openings" in sys.argv else ("sound",)
     os.environ["TALARIA_LANG"] = "fr"   # as the words of the self-test
     speakers = Speakers()
     direct = brain.Direct(sound.Sound(speakers), send, keep=lambda text, show: remembered.append(text))
@@ -305,6 +306,8 @@ for raw in sys.stdin:
             direct.hear(message)
     elif kind == "gesture_do" and direct:
         direct.order(message)
+    elif kind == "gesture_done" and direct:
+        direct.did(message)
     elif kind == "note":
         notes.append(str(message.get("text")))
     elif kind == "stop_agent" and handed:   # says nothing with no agent to stop, as the real one

@@ -45,13 +45,13 @@ enum AppFinder {
 
     private static let identifiers = Locked<[String: String?]>([:])
 
-    private static var cache: (Date, [(String, URL)])?
+    private static let cache = Locked<(at: Date, apps: [(String, URL)])?>(nil)
     static var testInstalled: [(String, URL)]?   // self-test: the apps of an invented Mac
 
     /// Every app in the usual folders, by display (localized) name and file name.
     static func installed() -> [(String, URL)] {
         if let testInstalled { return testInstalled }
-        if let cache, Date().timeIntervalSince(cache.0) < 60 { return cache.1 }
+        if let known = cache.withLock({ $0 }), Date().timeIntervalSince(known.at) < 60 { return known.apps }
         let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
                        NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
         var apps: [(String, URL)] = []
@@ -66,8 +66,28 @@ enum AppFinder {
                 if display != String(item.dropLast(4)) { apps.append((display, url)) }
             }
         }
-        cache = (Date(), apps)
+        cache.withLock { $0 = (Date(), apps) }
         return apps
+    }
+
+    /// Those, and the ones that run from elsewhere (the Finder).
+    static func openable() -> [(String, URL)] {
+        if let testInstalled { return testInstalled }
+        return installed() + NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, let name = app.localizedName, let url = app.bundleURL else { return nil }
+            return (name, url)
+        }
+    }
+
+    /// The app that has one of these very names, spaced otherwise at most: « Word » never opens « Passwords ».
+    static func exact(_ names: [String], among apps: [(String, URL)] = AppFinder.openable()) -> Found? {
+        let tight = { (text: String) in Snapper.normalize(text).replacingOccurrences(of: " ", with: "") }
+        for shape in [Snapper.normalize, tight] {
+            for name in names.map(shape) where !name.isEmpty {
+                if let hit = apps.first(where: { shape($0.0) == name }) { return Found(url: hit.1, name: hit.0) }
+            }
+        }
+        return nil
     }
 
     /// The best app for a spoken name, or nil with up to three close names to suggest.

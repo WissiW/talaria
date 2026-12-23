@@ -207,6 +207,8 @@ enum SelfTest {
               "")
         let search = Activity.describe("open_url", ["url": "https://www.google.com/search?q=Mont-Saint-Michel&udm=2"])
         let page = Activity.describe("open_url", ["url": "https://www.wikipedia.org/"])
+        let settings = [("open_app", ["name": "com.apple.systempreferences"]), ("open_url", ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"])].map { Activity.describe($0.0, $0.1) }
+        check("Les réglages se disent par leur nom, pas par leur adresse", settings.allSatisfy { $0 == "J'ouvre les réglages" }, settings.joined(separator: " / "))
         check("Une recherche dit ce qu'elle cherche", search.contains("Mont-Saint-Michel") && page.contains("www.wikipedia.org"),
               "\(search) / \(page)")
         let guardian = SafetyGuard()
@@ -1989,6 +1991,14 @@ enum SelfTest {
             let found = AppFinder.find(said, among: apps).0?.name
             check("L'app « \(said) »", found == expected, "→ \(found ?? "aucune")")
         }
+        // Opened without the model: that very name, or one of its other names, and nothing that looks like it.
+        let strict = ["Notes", "Passwords", "Google Chrome", "FaceTime", "VisualStudioCode", "LibreOffice"].map { ($0, URL(fileURLWithPath: "/Applications/\($0).app")) }
+        for (names, expected) in [(["notes", "notas", "notizen"], "Notes"), (["chrome", "google chrome"], "Google Chrome"), (["face time"], "FaceTime"), (["visual studio code"], "VisualStudioCode"),
+                                  (["word", "microsoft word"], nil), (["note"], nil), (["office"], nil), (["pass"], nil), (["notes de paul"], nil), ([], nil)] as [([String], String?)] {
+            let found = AppFinder.exact(names, among: strict)?.name
+            check("Le nom exact « \(names.first ?? "") »", found == expected, "→ \(found ?? "aucune")")
+        }
+        check("Le Finder se trouve aussi, sans être dans un dossier d'apps", AppFinder.exact(["finder"])?.name == "Finder", AppFinder.exact(["finder"])?.name ?? "aucune")
     }
 
     /// The same cases as the companion's plan.test.js.
@@ -5258,16 +5268,29 @@ enum SelfTest {
         session.testEnd()
     }
 
-    /// `--selftest --openings <fake_brain.py>`: what an opening says of itself. An invented Mac, and nothing really opens.
+    /// `--selftest --openings <fake_brain.py>`: an app, the settings or a known site opened without the model. An invented Mac, and nothing really opens.
     private static func openingTrial(fakeBrain: String) {
         line("")
-        line("Ouvrir (apps inventées, rien ne s'ouvre)")
+        line("Ouvrir, sans attendre le modèle (cerveau factice, apps inventées, rien ne s'ouvre)")
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit { if done() { return true }; usleep(5_000) }
+            return done()
+        }
         func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
         func place(_ name: String) -> URL { URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
         AppFinder.testInstalled = ["Notes", "Carnet Verif", "Passwords", "Photos", "Google Chrome", "Spotify"].map { ($0, place($0)) }
-        let traced = Trace.enabled
+        ElementMap.testWindow = { [] }
+        Inspector.testTitle = "Verif"
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        let log = Log()
         Trace.enabled = false
-        defer { AppFinder.testInstalled = nil; Trace.enabled = traced }
+        Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
+        defer { (AppFinder.testInstalled, ElementMap.testWindow, Inspector.testTitle) = (nil, nil, nil); (Trace.enabled, Trace.testSink) = (traced, nil) }
+
+        // 1. What macOS answers, and what is seen of it.
         let room = Room()
         room.session.testOpens = nil
         func open(_ name: String, _ args: [String: Any], direct: Bool = true, _ mac: SessionController.Mac, meanwhile: (() -> Void)? = nil) -> (out: [String: Any], took: Double) {
@@ -5296,7 +5319,205 @@ enum SelfTest {
         let page = ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"], preferences = NSWorkspace.shared.urlForApplication(toOpen: URL(string: page["url"]!)!)
         let pane = open("open_url", page, direct: false, Mac(front: { preferences.map { ($0, true) } })), none = open("open_url", page, direct: false, Mac(front: { (place("Photos"), true) }))
         check("Une page de réglages est vue quand les réglages sont devant", pane.out["seen"] as? Bool == true && none.out["ok"] as? Bool == true && none.out["seen"] as? Bool == false, "\(pane.out), \(none.out)")
+        let mail = ["url": "https://mail.google.com"], browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: mail["url"]!)!)
+        let site = open("open_url", mail, Mac(front: { browser.map { ($0, true) } }, page: { "https://mail.google.com/mail/u/0/" }))
+        let elsewhere = open("open_url", mail, Mac(front: { browser.map { ($0, true) } }, page: { "https://accounts.google.com/signin" }))
+        check("Un site est vu quand la page est la sienne", site.out["seen"] as? Bool == true && site.took < 1.5 && elsewhere.out["seen"] as? Bool == false && elsewhere.took < 3.8, "\(site), \(elsewhere)")
         room.close()
+        ElementMap.testWindow = { [] }
+        for (what, there, link, expected) in [("une autre langue", "https://fr.wikipedia.org/wiki/Accueil", "https://www.wikipedia.org", true), ("une adresse voisine", "https://notyoutube.com/", "https://www.youtube.com", false),
+                                              ("une page qu'on ne lit pas", nil, "https://x.com", false)] as [(String, String?, String, Bool)] {
+            check("Le bon site : \(what)", SessionController.sameSite(there, URL(string: link)!) == expected, "")
+        }
+
+        // 2. In a session.
+        var session: SessionController!
+        main { session = SessionController() }
+        session.locked = { false }
+        session.dryRun = true
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain, "--gestures", "--openings"]) else {
+            check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))")
+            return
+        }
+        main { Activity.shared.begin() }
+        var from = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        func traces(_ kinds: String...) -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
+        }
+        /// What went to the model; what was opened, or done; what the voice said.
+        func asks() -> [String] { traces("DEMANDE", "SUITE").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
+        func hands() { turn += 1; session.testDelegate("o\(turn)") }
+        func state() -> String { "\(did()), au modèle : \(asks()), dit : \(said())" }
+        /// These words, the voice handing them over 0.9 s after, then the time to answer.
+        func hear(_ words: String) {
+            pause(4.6)
+            fresh()
+            session.testHear(words)
+            pause(0.9)
+            hands()
+            pause(1.6)
+        }
+        let preferencesApp = "open_app com.apple.systempreferences", sound = "open_url x-apple.systempreferences:com.apple.Sound-Settings.extension"
+
+        fresh()
+        let began = Date()
+        session.testHear("Ouvre Notes")
+        _ = until(1.5) { !did().isEmpty }
+        let took = Date().timeIntervalSince(began)
+        pause(0.3)
+        hands()
+        pause(0.4)
+        check("« Ouvre Notes » part en une demi-seconde, sans modèle", did() == ["open_app Notes"] && asks().isEmpty && took > 0.3 && took < 0.6, String(format: "%.0f ms, ", took * 1000) + state())
+        check("La voix le dit une fois", said() == ["Notes est ouvert."], state())
+        let measured = traces("GESTE ").first ?? "rien"
+        check("La trace dit les temps, jamais les mots", ["voix->texte ", "texte->geste ", "geste->relu ", "voix=0"].allSatisfy(measured.contains) && !measured.lowercased().contains("notes"), measured)
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        hands()   // the voice is quicker than the pause
+        pause(1.2)
+        check("La voix passe la main tout de suite : une seule ouverture, et elle le dit", did() == ["open_app Notes"] && asks().isEmpty && said() == ["Notes est ouvert."], state())
+        /// Seconds before something opens, with a voice still heard until `loud`.
+        func wait(_ words: String, loud: Double = 0) -> Double {
+            pause(4.6)
+            fresh()
+            let began = Date()
+            session.testSound(0)
+            session.testHear(words)
+            while did().isEmpty, Date().timeIntervalSince(began) < 2 { if Date().timeIntervalSince(began) < loud { session.testSound(0); session.testSound(0.5) }; pause(0.02) }
+            return Date().timeIntervalSince(began)
+        }
+        let still = wait("Ouvre Notes", loud: 0.7), google = wait("Ouvre Google")
+        check("Le micro entend encore la voix : il attend", still > 0.9 && still < 1.4 && did().count == 1, String(format: "%.0f ms", still * 1000))
+        check("« Ouvre Google » attend un peu plus, « Maps » peut suivre", google > 0.65 && google < 1.1 && did() == ["open_url https://www.google.com"], String(format: "%.0f ms, ", google * 1000) + state())
+
+        for (words, why) in [("Ouvre Word", "« Passwords » n'est pas Word"), ("Ouvre la note", "« Notes » n'est pas la note")] {
+            hear(words)
+            check("\(why) : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
+        }
+        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Photos", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+        hear("Ouvre les photos")
+        check("« Ouvre les photos » avec un bouton Photos à l'écran : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre les photos"], state())
+        ElementMap.testWindow = { [] }
+        hear("Ouvre les photos")
+        check("Sans ce bouton : l'app", did() == ["open_app Photos"] && asks().isEmpty, state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Google")
+        pause(0.5)
+        session.testHear(" Maps")
+        pause(0.9)
+        hands()
+        pause(0.4)
+        check("« Ouvre Google… Maps » : un seul site, le bon", did() == ["open_url https://www.google.com/maps"] && asks().isEmpty && said() == ["Google Maps est ouvert."], state())
+        hear("Ouvre YouTube")
+        check("Un site connu s'ouvre, et se dit bien", did() == ["open_url https://www.youtube.com"] && asks().isEmpty && said() == ["YouTube est ouvert."], state())
+        hear("Ouvre Spotify")
+        check("L'app installée passe avant le site", did() == ["open_app Spotify"] && asks().isEmpty, state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre les réglages")
+        pause(1)
+        session.testHear(" du son")
+        pause(0.8)
+        Inspector.testTitle = "Son"
+        hands()
+        pause(1)
+        check("« Ouvre les réglages… du son » : les réglages, puis leur page", did() == [preferencesApp, sound] && asks().isEmpty, state())
+        hear("Ouvre les réglages du son")
+        check("La page du son est dite quand elle est là", did() == [sound] && said() == ["Voilà les réglages du son."], state())
+        Inspector.testTitle = "Général"
+        hear("Ouvre les réglages du son")
+        check("Sinon, seulement que les réglages sont ouverts", did() == [sound] && said() == ["Les réglages sont ouverts."], state())
+
+        session.testOpened = ["seen": false]
+        hear("Ouvre Notes")
+        check("Pas encore de fenêtre : « s'ouvre »", did() == ["open_app Notes"] && said() == ["Notes s'ouvre."], state())
+        session.testOpened = ["ok": false, "error": "abîmée"]
+        hear("Ouvre les réglages")
+        let refused = asks()
+        session.testOpened = [:]
+        check("Un refus de macOS va au modèle", did().first == preferencesApp && refused == ["Ouvre les réglages"], state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(0.5)
+        session.testHear(".")
+        pause(0.5)
+        session.testHear("S'il te plaît")
+        pause(0.8)
+        hands()
+        pause(2)
+        check("Le point final et « s'il te plaît » : rien de plus, rien au modèle", did() == ["open_app Notes"] && asks().isEmpty && said().first == "Notes est ouvert.", state())
+        pause(4.6)
+        fresh()
+        session.testHear("Baisse le son")
+        pause(1)
+        session.testHear("Ouvre Notes")
+        pause(1)
+        session.testHear("Annule")
+        pause(0.8)
+        hands()
+        pause(0.5)
+        check("« Annule » après une ouverture ne touche pas au son d'avant", did() == ["open_app Notes"] && !traces("GESTE ").contains { $0.contains("undo") } && asks().isEmpty, "\(traces("GESTE ")), " + state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(2.9)
+        session.testHear("Ouvre Notes")
+        pause(0.8)
+        hands()
+        pause(1)
+        check("Pendant une tâche, une ouverture la remplace, comme avant", did().last == "open_app Notes" && said().last == "Notes est ouvert.", state())
+        pause(4.6)
+        fresh()
+        session.testHear("Envoie le mot à Paul")
+        let counting = until(2.5) { session.testCounting() }
+        session.testHear("Ouvre Notes")
+        pause(1.2)
+        check("Pendant un décompte, rien ne s'ouvre directement", counting && traces("DIRECT").isEmpty && traces("GESTE ").isEmpty, state())
+        pause(5)
+        session.locked = { true }
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(1.5)
+        session.locked = { false }
+        check("Mac verrouillé : rien", did().isEmpty && asks().isEmpty, state())
+
+        pause(4.6)
+        fresh()
+        session.testOwnKey()
+        main { session.testType("Ouvre Notes") }
+        let free = !session.testHolds
+        pause(0.5)
+        check("Écrit dans la capsule aussi, sans attendre la fin de la frappe", free && did() == ["open_app Notes"] && asks().isEmpty, "\(free), " + state())
+        session.testEnd()
+
+        // 3. A brain that does not offer openings is not asked about them: as yesterday.
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(1.2)
+        hands()
+        pause(0.4)
+        main { session.ask("Cherche combien de gestes") }
+        pause(1.2)
+        let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+        check("Un cerveau d'avant n'est jamais interrogé, et les ouvertures restent celles d'hier", did().first == "open_app notes" && traces("GESTE ").isEmpty && told.contains("gestes=0"), "\(told), " + state())
+        session.testEnd()
     }
 
     /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.

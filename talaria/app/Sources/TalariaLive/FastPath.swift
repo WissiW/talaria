@@ -7,6 +7,8 @@ import Foundation
 enum FastCommand: Equatable {
     case scroll(String, Int)        // direction, lines
     case open(String)               // app name as said
+    case site(String, String)       // a known site: its name, its address
+    case settings(String)           // the Mac's settings: "" or one of their pages
     case click(String)              // control name as said
     case keys(String, String)       // shortcut, what it does (for the log)
     case back                       // the page or view before (a Back button, else ⌘← in a browser)

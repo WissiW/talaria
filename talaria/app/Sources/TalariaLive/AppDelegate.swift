@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Since 27.3 macOS no longer asks for the first of them by itself.
         if #available(macOS 27.3, *) { AccessGuide.shared.help(invite: !AXIsProcessTrusted()) } else { AccessGuide.shared.help(invite: false) }
         session.prewarm()
+        ScreenReader.shared.warm()
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
         link.start()
         Activity.shared.onChange = { [weak link] in link?.publish() }

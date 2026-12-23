@@ -214,6 +214,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Connection lost", "Conexión perdida", "Verbindung verloren"),
     "Talaria ne regarde pas cette fenêtre (protégée).":
         ("Talaria is not looking at this window (protected).", "Talaria no mira esta ventana (protegida).", "Talaria sieht dieses Fenster nicht an (geschützt)."),
+    "Je prépare la lecture de l'écran. En attendant, je travaille sans image.":
+        ("I'm getting ready to read the screen. Until then I work without a picture.", "Me estoy preparando para leer la pantalla. Mientras tanto, trabajo sin imagen.", "Ich bereite das Lesen des Bildschirms vor. Bis dahin arbeite ich ohne Bild."),
     "Le cerveau de Talaria n'a pas démarré : %@":
         ("Talaria's brain did not start: %@", "El cerebro de Talaria no arrancó: %@", "Talarias Gehirn ist nicht gestartet: %@"),
     "GPT-Live ne répond pas. Réessaie dans un instant.":

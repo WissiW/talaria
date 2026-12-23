@@ -37,6 +37,8 @@ enum SelfTest {
                 spokenTrial(folder: arguments[index + 1])
             } else if let index = arguments.firstIndex(of: "--audio"), arguments.count > index + 1 {
                 audioTrial(file: arguments[index + 1])
+            } else if arguments.contains("--picture") {
+                pictureTrial()
             } else if arguments.contains("--turns") {
                 turnsTrial()
             } else if let index = arguments.firstIndex(of: "--replay"), arguments.count > index + 1 {
@@ -973,7 +975,7 @@ enum SelfTest {
         let streamer = ScreenStreamer()
         var frames: [Data] = []
         let lock = NSLock()
-        streamer.onFrame = { jpeg in lock.lock(); frames.append(jpeg); lock.unlock() }
+        streamer.onFrame = { jpeg, _, _ in lock.lock(); frames.append(jpeg); lock.unlock() }
         let ready = DispatchSemaphore(value: 0)
         var startError: Error?
         Task {
@@ -1572,7 +1574,8 @@ enum SelfTest {
         }
         defer { Veil.testNow = nil; ScreenStreamer.testShot = nil }
         let streamer = ScreenStreamer()
-        streamer.onFrame = { jpeg in
+        streamer.reader = ScreenReader { _, _ in [] }   // nothing is written on these
+        streamer.onFrame = { jpeg, _, _ in
             let color = NSBitmapImageRep(data: jpeg)?.colorAt(x: 32, y: 20)
             guarded.withLock { sent.append((color?.redComponent ?? 1) > 0.5) }
         }
@@ -1727,14 +1730,22 @@ enum SelfTest {
                 window.ignoresMouseEvents = true
                 window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.minimumWindow)) + 5 + place)
                 window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+                if place == 0 {   // a card, away from the other one
+                    let text = NSTextField(labelWithString: "4242 4242 4242 4242")
+                    text.font = .systemFont(ofSize: 15)
+                    text.textColor = .white
+                    text.frame = NSRect(x: 20, y: 160, width: 260, height: 24)
+                    window.contentView?.addSubview(text)
+                }
                 window.orderFrontRegardless()
                 return window
             }
         }
         defer { DispatchQueue.main.sync { windows.forEach { $0.close() } } }
+        warmed()
         Thread.sleep(forTimeInterval: 0.4)
         let done = DispatchSemaphore(value: 0), height = CGDisplayBounds(CGMainDisplayID()).height
-        var colors: [String] = []
+        var colors: [String] = [], hidden: [[CGRect]?] = []
         Task {
             defer { done.signal() }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
@@ -1747,11 +1758,14 @@ enum SelfTest {
             for (apps, left) in [(others, []), (others, red), (content.applications, [])] {
                 let image = try? await SCScreenshotManager.captureImage(contentFilter: ScreenStreamer.filter(display, without: apps, and: left), configuration: shape)
                 let color = image.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 100, y: 100) }
+                hidden.append(image.flatMap { ScreenReader.shared.places(in: $0, of: CGSize(width: 300, height: 200)) })
                 colors.append(color.map { $0.alphaComponent < 0.5 || max($0.redComponent, $0.blueComponent) < 0.5 ? "rien" : $0.redComponent > $0.blueComponent ? "rouge" : "bleu" } ?? "aucune")
             }
         }
         _ = done.wait(timeout: .now() + 10)
         check("Image réelle : la fenêtre laissée de côté n'y est pas, celle de derrière si ; une app entière non plus", colors == ["rouge", "bleu", "rien"], "\(colors)")
+        let card = CGRect(x: 25, y: 20, width: 100, height: 14)
+        check("Image réelle : le numéro de carte d'une vraie fenêtre est trouvé, et rien une fois l'app laissée de côté", hidden.count == 3 && hidden[0]?.contains { $0.insetBy(dx: -4, dy: -3).contains(card) } == true && hidden[2] == [], "\(hidden)")
     }
 
     /// A text field in front, filled by what the hands send. `late`: seconds before a text shows. `taken`: seconds after a
@@ -2995,6 +3009,10 @@ enum SelfTest {
             return got == (row[3] as? [Any] ?? []).map(whole) ? nil : "\(row[0]) : \(got)"
         })
 
+        all("Le même tableau, lu sur une image : rien ne lui échappe", cover.filter { Mask.read(whole($0[1])).isEmpty }.map { "\($0[0])" })
+        let more = ["two rows of a table", "card with a wrong figure", "a covered password's field", "covered already"]   // a misread sign is allowed for there, and [masqué] is one already
+        all("Et ce qui n'en est pas y reste visible", leave.filter { !more.contains($0[0] as? String ?? "") && !Mask.read(whole($0[1])).isEmpty }.map { "\($0[0])" })
+
         // The list.
         let mine = "FR76 3000 6000 0112 3456 7890 189", other = "FR14 2004 1010 0505 0001 3M02 606", secret = "Exemple 2026 !"
         func control(_ id: Int, _ role: String, _ label: String, _ value: String = "", x: Double = 60, y: Double? = nil, wide: Double = 60) -> ScreenControl {
@@ -3087,6 +3105,287 @@ enum SelfTest {
         let gone = gemini("click", ["element": 3, "label": "Nouveau"], then: ["element": 2, "label": "Compte [masqué]"])
         check("Ni celui qui a pris sa place", gone.clicks == 1 && gone.back.contains("\"ok\":false"), "\(gone)")
         room.clicked = {}
+    }
+
+    /// A page drawn as a screen shows it, and where each of its texts is.
+    private final class Drawn {
+        let size: CGSize
+        private(set) var image: CGImage!
+        private var texts: [(text: String, font: NSFont, at: (CGFloat, CGFloat) -> CGPoint)] = []   // from a place in the text to a point of the page
+
+        init(_ size: CGSize, _ scale: CGFloat, dark: Bool = false, _ draw: (Drawn) -> Void) {
+            self.size = size
+            let page = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!   // as macOS gives it
+            page.translateBy(x: 0, y: size.height * scale)
+            page.scaleBy(x: scale, y: -scale)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: page, flipped: true)
+            (dark ? NSColor(white: 0.11, alpha: 1) : .white).setFill()
+            NSRect(origin: .zero, size: size).fill()
+            draw(self)
+            NSGraphicsContext.restoreGraphicsState()
+            image = page.makeImage()
+        }
+
+        func text(_ text: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont = .systemFont(ofSize: 13), _ color: NSColor = .black) {
+            let look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color], page = NSGraphicsContext.current!.cgContext
+            (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: look)
+            let turn = page.ctm, high = (text as NSString).size(withAttributes: look).height, k = CGFloat(page.width) / size.width, tall = size.height
+            texts.append((text, font, { dx, fy in
+                let at = CGPoint(x: x + dx, y: y + high * fy).applying(turn)
+                return CGPoint(x: at.x / k, y: tall - at.y / k)
+            }))
+        }
+
+        /// How much of this text is under grey in the picture that left, along its width and at three heights: the least covered of its places.
+        func hidden(_ wanted: String, in jpeg: Data?) -> Double {
+            guard let jpeg, let sent = NSBitmapImageRep(data: jpeg) else { return -1 }
+            var least: Double?
+            for one in texts {
+                guard let range = one.text.range(of: wanted) else { continue }
+                func wide(_ text: Substring) -> CGFloat { (String(text) as NSString).size(withAttributes: [.font: one.font]).width }
+                let from = wide(one.text[..<range.lowerBound]), to = wide(one.text[..<range.upperBound])
+                var grey = 0
+                for i in 0..<60 {
+                    for fy in [0.35, 0.5, 0.65] as [CGFloat] {
+                        let at = one.at(from + (to - from) * (CGFloat(i) + 0.5) / 60, fy)
+                        let color = sent.colorAt(x: Int(at.x / size.width * CGFloat(sent.pixelsWide)), y: Int(at.y / size.height * CGFloat(sent.pixelsHigh)))
+                        if let color, [color.redComponent, color.greenComponent, color.blueComponent].allSatisfy({ abs($0 - 0.5) < 0.04 }) { grey += 1 }
+                    }
+                }
+                least = min(least ?? 1, Double(grey) / 180)
+            }
+            return least ?? -1
+        }
+    }
+
+    /// The reader answers, however long its first time takes. Returns how long.
+    @discardableResult
+    private static func warmed(_ reader: ScreenReader = .shared) -> Double {
+        let began = Date()
+        reader.warm()
+        while !reader.ready, Date().timeIntervalSince(began) < 120 { usleep(20_000) }
+        return Date().timeIntervalSince(began)
+    }
+
+    /// The picture that leaves, by the real streamer and the real reader: drawn screens, never this one. `--photos <folder>` keeps them.
+    private static func pictureTrial() {
+        line("")
+        line("L'image qui part")
+        let arguments = CommandLine.arguments, photos = arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let card = "4242 4242 4242 4242", amex = "3782 822463 10005", plain = "5555555555554444", iban = "FR76 3000 6000 0112 3456 7890 189", german = "DE89370400440532013000"
+        let key = "sk-" + "proj-Zz9ExempleInventeQ7wT3pLk8Vb2NmR5", hub = "ghp_" + "ExempleInvente0123456789abcdefABCD12", cloud = "AKIA" + "EXEMPLEINVENTE77"
+        let token = "eyJ" + "hbGciOiJFeGVtcGxlIn0.eyJzdWIiOiJJbnZlbnRlIn0.RXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlz"
+        let pem = ["-----BEGIN " + "OPENSSH PRIVATE KEY-----", "RXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlzRXhlbXBsZUludmVudGVQb3Vy", "TGVzRXNzYWlzRXhlbXBsZUludmVudGVQb3VyTGVzRXNzYWlzRXhlbXBsZUlu", "-----END " + "OPENSSH PRIVATE KEY-----"]
+        let ordinary = ["06 12 34 56 78", "+33 6 12 34 56 78", "407-1234567-1234567", "22/12/2026 14:35", "1 249,90 €", "732 829 320 00074", "73282932000074", "6A12345678901", "1Z999AA10123456784",
+                        "9400 1000 0000 0000 0000 00", "2026-12-0004182", "192.168.100.254", "4 000 000,00 €", "978-2-07-036822-8"]
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), small = NSFont.systemFont(ofSize: 11)
+        typealias Page = (name: String, page: Drawn, secrets: [String], ordinary: [String])
+        func pages(_ size: CGSize, _ scale: CGFloat) -> [Page] {
+            [("un mail", Drawn(size, scale) { d in
+                NSColor(white: 0.95, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: size.width, height: 52).fill()
+                d.text("Atelier Exemple — Commande", 24, 16, .boldSystemFont(ofSize: 16))
+                d.text("Carte : \(card)   exp. 12/28", 60, 100); d.text("Autre carte : \(amex)", 60, 124); d.text("Sans espace : \(plain)", 60, 148)
+                d.text("Virement sur l'IBAN \(iban), merci.", 60, 190); d.text("Konto: \(german)", 60, 214)
+                for (i, what) in ordinary.enumerated() { d.text(["Téléphone", "Mobile", "Commande", "Date", "Total", "SIRET", "SIRET", "Colis", "Colis", "Colis", "Facture", "Adresse", "Budget", "Livre"][i] + " : " + what, 60, 260 + CGFloat(i) * 22) }
+                for i in 0..<18 { d.text("Ligne ordinaire numéro \(i) : le brassin de décembre est prêt, on en parle demain matin à l'atelier avec toute l'équipe.", 620, 100 + CGFloat(i) * 24, small, .darkGray) }
+            }, [card, amex, plain, iban, german], ordinary),
+            ("un terminal", Drawn(size, scale, dark: true) { d in
+                for (i, text) in (["atelier@mac ~ % cat .env", "OPENAI_API_KEY=\(key)", "GITHUB_TOKEN=\(hub)", "AWS_ACCESS_KEY_ID=\(cloud)", "SESSION=\(token)", "atelier@mac ~ % cat id_exemple"] + pem
+                    + ["atelier@mac ~ % ls -la", "-rw-r--r--  1 atelier  staff  20260 22 déc 14:35 journal-2026-12-22.log", "commit 9f1c2d3e4b5a69788796a5b4c3d2e1f001234567", "/Users/atelier/Documents/Factures/2026/Decembre/Devis : absent"]).enumerated() {
+                    d.text(text, 16, 20 + CGFloat(i) * 17, mono, NSColor(white: 0.9, alpha: 1))
+                }
+            }, [key, hub, cloud, token, pem[1], pem[2]], ["9f1c2d3e4b5a69788796a5b4c3d2e1f001234567", "20260", "/Users/atelier/Documents/Factures"]),
+            ("un PDF", Drawn(size, scale) { d in
+                NSColor(white: 0.8, alpha: 1).setFill(); NSRect(origin: .zero, size: size).fill()
+                let k = size.height / 842, left = (size.width - 595 * k) / 2, serif = NSFont(name: "Times New Roman", size: 12 * k) ?? .systemFont(ofSize: 12 * k)
+                NSColor.white.setFill(); NSRect(x: left, y: 0, width: 595 * k, height: size.height).fill()
+                for (i, text) in ["RELEVÉ D'IDENTITÉ BANCAIRE", "Titulaire : Atelier Exemple", "IBAN : \(iban)", "Payé par carte \(card)", "SIRET 732 829 320 00074 — Tél. 01 23 45 67 89"].enumerated() { d.text(text, left + 60 * k, (90 + CGFloat(i) * 26) * k, serif) }
+            }, [iban, card], ["732 829 320 00074", "01 23 45 67 89"]),
+            ("la photo d'une carte", Drawn(size, scale) { d in
+                let page = NSGraphicsContext.current!.cgContext
+                page.saveGState(); page.translateBy(x: 300, y: 260); page.rotate(by: 0.09)
+                NSGradient(colors: [NSColor(red: 0.1, green: 0.25, blue: 0.5, alpha: 1), NSColor(red: 0.5, green: 0.6, blue: 0.75, alpha: 1)])!.draw(in: NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 430, height: 270), xRadius: 16, yRadius: 16), angle: 30)
+                d.text(card, 40, 140, NSFont(name: "Menlo-Bold", size: 26) ?? mono, NSColor(white: 0.92, alpha: 1)); d.text("EXEMPLE ATELIER     12/28", 40, 210, mono, .white)
+                page.restoreGState()
+            }, [card], []),
+            ("un numéro sur deux lignes", Drawn(size, scale) { d in
+                d.text("Merci de régler sur le compte suivant : FR76 3000 6000", 60, 100); d.text("0112 3456 7890 189 avant vendredi, avec la référence du devis.", 60, 118)
+                d.text("Carte enregistrée : 5555 5555", 60, 180); d.text("5555 4444 (expire en 12/28)", 60, 198)
+                d.text("export CLE=" + key.prefix(30), 60, 260, mono); d.text(key.dropFirst(30) + "Yy4HhJ6", 60, 276, mono)
+            }, ["FR76 3000 6000", "0112 3456 7890 189", "5555 5555", "5555 4444", String(key.prefix(30)), key.dropFirst(30) + "Yy4HhJ6"], ["Merci de régler", "avant vendredi"]),
+            ("des cases, du gris clair, un mot de passe", Drawn(size, scale) { d in
+                for (i, four) in ["6011", "1111", "1111", "1117"].enumerated() {
+                    NSColor.gray.setStroke(); NSBezierPath(rect: NSRect(x: 60 + CGFloat(i) * 78, y: 96, width: 64, height: 28)).stroke()
+                    d.text(four, 74 + CGFloat(i) * 78, 101, .systemFont(ofSize: 14))
+                }
+                d.text("Carte 5555 5555 5555 4444 en petit et en gris clair", 60, 160, .systemFont(ofSize: 10), NSColor(white: 0.62, alpha: 1))
+                NSColor(red: 0.85, green: 0.4, blue: 0.1, alpha: 1).setFill(); NSRect(x: 60, y: 200, width: 420, height: 34).fill()
+                d.text("IBAN \(iban)", 70, 208, .systemFont(ofSize: 13), .white); d.text("Mot de passe affiché : Exemple-2026!", 60, 260)
+                d.text("Mot de passe", 700, 96); d.text("Invente-88!", 708, 120, .systemFont(ofSize: 14)); d.text("Se connecter", 708, 160)
+            }, ["6011", "1111", "1117", "5555 5555 5555 4444", iban, "Exemple-2026!", "Invente-88!"], ["Mot de passe", "Se connecter"])]
+        }
+
+        // A made-up screen: what it shows is `now`, and what is protected on it `open`.
+        let guarded = NSLock()
+        var now: CGImage?, open: Set<CGWindowID> = [], out: [(jpeg: Data, at: Date, covered: Bool)] = [], unread: [Bool] = [], shots: [Date] = []
+        ScreenStreamer.testShot = { left in guarded.withLock { shots.append(Date()); return open.isSubset(of: left.windows) ? now : nil } }
+        Veil.testNow = { guarded.withLock { Veil.Cover(windows: open) } }
+        defer { ScreenStreamer.testShot = nil; ScreenStreamer.testScreen = nil; Veil.testNow = nil }
+        func screen(_ size: CGSize, _ scale: CGFloat, _ reader: ScreenReader = .shared) -> ScreenStreamer {
+            ScreenStreamer.testScreen = (size, Double(scale))
+            let streamer = ScreenStreamer(), ready = DispatchSemaphore(value: 0)
+            streamer.reader = reader
+            streamer.onFrame = { jpeg, at, covered in guarded.withLock { out.append((jpeg, at, covered)) } }
+            streamer.onUnread = { first in guarded.withLock { unread.append(first) } }
+            Task { try? await streamer.start(interval: 30, maxWidth: 1280); ready.signal() }
+            ready.wait()
+            return streamer
+        }
+        /// What leaves of that page after an action, or on its own.
+        func look(_ streamer: ScreenStreamer, _ page: Drawn, settled: Bool = false) -> (jpeg: Data, at: Date, covered: Bool)? {
+            guarded.withLock { now = page.image; out = []; unread = []; shots = [] }
+            if settled { streamer.captureSettled(maxWait: 0.3) } else { streamer.captureNowAndWait() }
+            return guarded.withLock { out.last }
+        }
+        func counts() -> (out: Int, unread: [Bool]) { guarded.withLock { (out.count, unread) } }
+
+        line(String(format: "  – lecteur prêt en %.0f ms", warmed() * 1000))
+        let macbook = CGSize(width: 1512, height: 982), wide = CGSize(width: 1920, height: 1080)
+        for (what, size, scale) in [("MacBook", macbook, 2), ("1920", wide, 1)] as [(String, CGSize, CGFloat)] {
+            let streamer = screen(size, scale)
+            var left: [String] = [], wrong: [String] = [], total = 0
+            for (i, one) in pages(size, scale).enumerated() {
+                let began = Date(), sent = look(streamer, one.page, settled: i % 2 == 1)
+                if i == 0 { line(String(format: "  – une page de texte, de la photo à l'image prête : %.0f ms, dont %.0f de lecture", Date().timeIntervalSince(began) * 1000, streamer.reading * 1000)) }
+                if let photos, let sent { try? sent.jpeg.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(what)-\(i)-\(one.name.replacingOccurrences(of: " ", with: "_")).jpg")) }
+                total += one.secrets.count
+                left += one.secrets.filter { one.page.hidden($0, in: sent?.jpeg) < 0.97 }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" } + (sent?.covered == true ? [] : ["\(one.name) : rien n'est dit masqué"])
+                wrong += one.ordinary.filter { !(0...0.2).contains(one.page.hidden($0, in: sent?.jpeg)) }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" }   // grey letters are grey
+            }
+            check("Écran \(what) : les \(total) numéros, clés et mots de passe sont sous un cache gris dans l'image envoyée", left.isEmpty, left.joined(separator: " | "))
+            check("Écran \(what) : et rien d'autre", wrong.isEmpty, wrong.joined(separator: " | "))
+            let frame = ScreenStreamer.frameSize(display: size, maxWidth: 1280), rep = guarded.withLock { out.last }.flatMap { NSBitmapImageRep(data: $0.jpeg) }
+            check("Écran \(what) : prise aux pixels de l'écran, envoyée à la même taille qu'avant, et l'aimant ne change pas", streamer.configuration.width == Int(size.width * scale) && streamer.configuration.height == Int(size.height * scale)
+                    && rep?.pixelsWide == Int(frame.width) && rep?.pixelsHigh == Int(frame.height) && abs(streamer.pointsPerFramePixel - Double(size.width / frame.width)) < 0.001,
+                  "\(streamer.configuration.width)x\(streamer.configuration.height), \(rep?.pixelsWide ?? 0)x\(rep?.pixelsHigh ?? 0), \(streamer.pointsPerFramePixel)")
+        }
+
+        // A card at the left edge, eighteen of them on the page: macOS took its figures for letters (« ZIZt ZEZt ZEZt ZIZt »).
+        let stairs = Drawn(wide, 1) { d in for i in 0..<18 { d.text("\(card)", 10 + CGFloat(i) * 23, 40 + CGFloat(i) * 57.6, .systemFont(ofSize: 18)) } }
+        let desk = screen(wide, 1), steps = look(desk, stairs)
+        check("Une carte lue comme des lettres aussi", stairs.hidden(card, in: steps?.jpeg) >= 0.97, "\(Int(stairs.hidden(card, in: steps?.jpeg) * 100)) %")
+        let names = ["ZIZt ZEZD ZEZt ZIZt", "4242 42I2 4242 4242", "iPad iMac Mail 2026", "MAIL CHAT MEET DOCS", "2024 2025 2026 2027 2028", "9F1C 2D3E 4B5A 6978 8796"].map { !Mask.read($0).isEmpty }
+        check("Mais pas des mots de quatre lettres", names == [true, true, false, false, false, false], "\(names)")
+
+        // The same screen again, then one place of it changed.
+        func mail(_ word: String) -> Drawn { Drawn(wide, 1) { d in d.text("Carte : \(card)", 60, 100); d.text(word, 1500, 900); for i in 0..<20 { d.text("Ligne ordinaire numéro \(i) : le brassin est prêt.", 620, 100 + CGFloat(i) * 24) } } }
+        let reader = ScreenReader(), first = screen(wide, 1, reader), page = mail("Brouillon")
+        _ = look(first, page)
+        let whole = reader.readings, again = look(first, page), same = reader.readings - whole
+        let moved = mail("Envoyé"), after = look(first, moved), changed = reader.readings - whole - same
+        check("Seuls les morceaux qui ont changé sont relus", whole >= 4 && same == 0 && (1..<whole).contains(changed) && page.hidden(card, in: again?.jpeg) >= 0.97 && moved.hidden(card, in: after?.jpeg) >= 0.97, "\(whole), puis \(same), puis \(changed)")
+
+        // What cannot be read does not leave.
+        for settled in [false, true] {
+            let what = settled ? "après une action" : "seule", refused = screen(wide, 1, ScreenReader { _, _ in nil })
+            let none = look(refused, page, settled: settled), told = counts()
+            check("Le lecteur refuse : aucune image, \(what)", none == nil && told.unread == [true] && refused.unreadAt > .distantPast, "\(told)")
+        }
+        var slow = 0.0
+        let tired = ScreenReader { image, least in let wait = guarded.withLock { slow }; usleep(useconds_t(wait * 1_000_000)); return ScreenReader.vision(image, least) }
+        warmed(tired)
+        let late = screen(wide, 1, tired)
+        for settled in [false, true] {
+            guarded.withLock { slow = 3 }
+            let other = mail(settled ? "Corbeille" : "Archives"), began = Date(), none = look(late, other, settled: settled), took = Date().timeIntervalSince(began), told = counts()
+            guarded.withLock { slow = 0 }
+            let next = look(late, other, settled: settled)
+            check("Il prend trois secondes : aucune image, puis la suivante \(settled ? "après une action" : "seule")", none == nil && told.unread == [true] && took < 3.8 && next != nil && other.hidden(card, in: next?.jpeg) >= 0.97, String(format: "%.1f s, ", took) + "\(told), \(counts())")
+        }
+        guarded.withLock { slow = 4 }
+        let cold = ScreenReader { image, least in usleep(useconds_t(guarded.withLock { slow } * 1_000_000)); return ScreenReader.vision(image, least) }, new = screen(wide, 1, cold)
+        cold.warm()
+        usleep(2_600_000)
+        let asked = Date(), none = look(new, page), waited = Date().timeIntervalSince(asked), preparing = !cold.ready
+        check("Pas encore prêt : aucune image, et personne n'attend", none == nil && waited < 0.8 && preparing, String(format: "%.1f s", waited))
+        guarded.withLock { slow = 0 }
+
+        // What happens while it is read.
+        func during(_ settled: Bool, _ act: @escaping (ScreenStreamer) -> Void) -> (jpeg: Data, at: Date, covered: Bool)? {
+            guarded.withLock { slow = 0.5; open = [] }
+            let streamer = screen(wide, 1, tired), other = mail("Page \(Int.random(in: 0...99_999))")
+            let acted = DispatchSemaphore(value: 0)
+            DispatchQueue.global().asyncAfter(deadline: .now() + (settled ? 0.75 : 0.4)) { act(streamer); acted.signal() }
+            defer { acted.wait(); guarded.withLock { slow = 0; open = [] } }
+            return look(streamer, other, settled: settled)
+        }
+        for settled in [false, true] {
+            let what = settled ? "après une action" : "seule"
+            let veiled = during(settled) { _ in guarded.withLock { open = [7]; now = nil } }, told = guarded.withLock { shots.count }
+            check("Une app protégée s'ouvre pendant la lecture : aucune image, \(what)", veiled == nil && told >= 2, "\(told) photo(s)")
+            check("Un arrêt pendant la lecture : aucune image, \(what)", during(settled) { $0.stop() } == nil, "")
+            let hidden = during(settled) { $0.mayShow = { false } }
+            check("L'app de devant devient protégée pendant la lecture : aucune image, \(what)", hidden == nil, "")
+            let began = Date(), kept = during(settled) { _ in }, end = Date(), shot = guarded.withLock { shots.last }
+            check("L'heure de l'image est celle de la photo, \(what)", kept != nil && shot.map { abs($0.timeIntervalSince(kept!.at)) < 0.1 && end.timeIntervalSince($0) > 0.4 } == true, "\(kept?.at.timeIntervalSince(began) ?? -1) \(end.timeIntervalSince(began))")
+        }
+
+        // The Gemini voice's pictures, one a second: a page that never stops changing is not read without a pause.
+        guarded.withLock { slow = 0.4; out = []; now = mail("0").image }
+        let film = screen(wide, 1, tired), frames = (1...4).map { mail("\($0)").image }, start = Date()
+        while Date().timeIntervalSince(start) < 1.9 { guarded.withLock { now = frames[shots.count % 4] }; film.testTick(); usleep(100_000) }
+        let early = counts().out
+        while Date().timeIntervalSince(start) < 12, counts().out < 2 { guarded.withLock { now = frames[shots.count % 4] }; film.testTick(); usleep(100_000) }
+        check("La suite d'images laisse souffler le Mac entre deux lectures", early == 1 && counts().out == 2, "\(early), puis \(counts().out)")
+        film.stop()
+        guarded.withLock { slow = 0 }
+
+        // Both voices' roads, by the session itself.
+        let kept = Settings.shared.data, traced = Trace.enabled, room = Room(), page2 = mail("Session")
+        (Trace.enabled, Inspector.testTitle) = (false, "Atelier Exemple")
+        defer { room.session.testUnwatch(); room.close(); Settings.shared.testData(kept); (Trace.enabled, Inspector.testTitle) = (traced, nil) }
+        Settings.shared.testData(quick(kept))
+        room.front(["Atelier Exemple"], [("AXButton", "Nouveau"), ("AXButton", "Compte \(iban)")])
+        var said: [[String: Any]] = []
+        func until(_ seconds: Double, _ done: ([[String: Any]]) -> Bool) -> [[String: Any]] {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit, !guarded.withLock({ done(said) }) { usleep(20_000) }
+            return guarded.withLock { said }
+        }
+        func task(_ id: String, _ reader: ScreenReader) -> [String: Any] {
+            guarded.withLock { said = []; now = page2.image }
+            room.session.testWatch(reader)
+            usleep(1_700_000)   // the picture of just before would do for this one
+            room.session.testTask(id, "Regarde") { message in guarded.withLock { said.append(message) } }
+            return until(12) { $0.contains { $0["type"] as? String == "task" } }.first { $0["type"] as? String == "task" } ?? [:]
+        }
+        func turn(_ id: String) -> [String: Any] {
+            guarded.withLock { said = [] }
+            room.session.testBrainSays(["type": "actions", "id": id, "calls": [["call_id": "c", "name": "click", "args": ["label": "Nouveau", "element": 1, "_mouse": true]]]])
+            return until(12) { $0.contains { $0["type"] as? String == "results" } }.first { $0["type"] as? String == "results" } ?? [:]
+        }
+        func picture(_ message: [String: Any]) -> Data? { (message["image"] as? String).flatMap { Data(base64Encoded: $0) } }
+        guard room.session.testWatched() else { return line("  – la demande et ses gestes : sautés (une app protégée est au premier plan)") }
+        let good = task("p1", .shared), done = turn("p1")
+        check("Le cerveau reçoit l'image masquée, et le sait, avec la demande et après un geste", [good, done].allSatisfy { page2.hidden(card, in: picture($0)) >= 0.97 && $0["covered"] as? Bool == true && $0["note"] == nil }, "\(good.keys.sorted()) \(done.keys.sorted())")
+        let blind = task("p2", ScreenReader { _, _ in nil }), after2 = turn("p2")
+        check("Sans image vérifiée, il a la liste masquée et une seule phrase qui le dit", [blind, after2].allSatisfy { $0["image"] == nil && ($0["note"] as? String)?.contains("n'est donc pas joint") == true && ($0["elements"] as? String)?.contains("Compte [masqué]") == true }, [blind, after2].map { "\($0.keys.sorted()) \($0["note"] ?? "") \($0["elements"] ?? "")" }.joined(separator: " | "))
+        func gemini(_ reader: ScreenReader) -> [[String: Any]] {
+            guarded.withLock { said = []; now = page2.image }
+            room.session.testGemini { message in guarded.withLock { said.append(message) } }
+            defer { room.session.testGemini(sent: nil) }
+            room.session.testWatch(reader)
+            usleep(200_000)
+            room.session.testToolCalls([["id": "g", "name": "click", "args": ["label": "Nouveau", "element": 1, "_mouse": true]]])
+            return until(12) { $0.contains { $0["toolResponse"] != nil } }
+        }
+        func video(_ messages: [[String: Any]]) -> [Data] { messages.compactMap { (($0["realtimeInput"] as? [String: Any])?["video"] as? [String: Any])?["data"] as? String }.compactMap { Data(base64Encoded: $0) } }
+        let shown = video(gemini(.shared))
+        check("La voix Gemini ne voit que l'image masquée", !shown.isEmpty && shown.allSatisfy { page2.hidden(card, in: $0) >= 0.97 }, "\(shown.count)")
+        let unseen = gemini(ScreenReader { _, _ in nil }), answer = unseen.last.map { "\($0)" } ?? ""
+        check("Ou aucune, et la réponse à son geste le dit avec la liste", video(unseen).isEmpty && answer.contains("could not be checked") && answer.contains("Nouveau"), answer)
     }
 
     /// A Mac that is only a window: what Talaria shows before each step, and what its hands send. Nothing reaches this one.
@@ -3711,6 +4010,7 @@ enum SelfTest {
         rulesTrial()
         gesturesTrial()
         maskTrial()
+        pictureTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }
@@ -5569,7 +5869,7 @@ enum SelfTest {
             latest = mockScreen.jpeg
         } else {
             overlay.show()
-            screen.onFrame = { jpeg in frameLock.lock(); latest = jpeg; frameLock.unlock() }
+            screen.onFrame = { jpeg, _, _ in frameLock.lock(); latest = jpeg; frameLock.unlock() }
             let started = DispatchSemaphore(value: 0)
             var screenError: Error?
             Task {

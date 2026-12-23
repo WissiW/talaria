@@ -57,7 +57,8 @@ final class SessionController {
     private var specWords: [String: String] = [:]      // what a request started on the words was started with
     private var acknowledgedAt = Date.distantPast      // the user last just said "ok", "ouais"…
     private var latestFrame: Data?
-    private var latestFrameAt = Date.distantPast
+    private var latestFrameAt = Date.distantPast       // when it was taken, not when its reading ended
+    private var latestFrameCovered = false             // something in it is under a grey box
     private var lastPrefetch = Date.distantPast
     private let prefetchQueue = DispatchQueue(label: "talaria.prefetch")
     private var brainInfo: [String: Any]?   // the brain's "ready": engine, rails, model
@@ -589,10 +590,10 @@ final class SessionController {
             guard let self, self.micOn else { return }
             self.live.sendAudio(pcm)
         }
-        screen.onFrame = { [weak self] jpeg in
+        screen.onFrame = { [weak self] jpeg, at, covered in
             guard let self else { return }
             if self.useGPT {
-                self.talk.lock(); self.latestFrame = jpeg; self.latestFrameAt = Date(); self.talk.unlock()
+                self.talk.lock(); self.latestFrame = jpeg; self.latestFrameAt = at; self.latestFrameCovered = covered; self.talk.unlock()
             } else {
                 self.live.sendFrame(jpeg)
                 self.tellControls()
@@ -605,6 +606,15 @@ final class SessionController {
             self.noteToModel("[Talaria] The screen is hidden: a protected app or site (password, bank, taxes) is in "
                              + "front. Do nothing on it; tell the user it is theirs to handle.")
             self.pill.note(L("Talaria ne regarde pas cette fenêtre (protégée)."), seconds: 4)
+        }
+
+        screen.onUnread = { [weak self] first in
+            guard let self else { return }
+            if first, !self.screen.reader.ready { self.pill.note(L("Je prépare la lecture de l'écran. En attendant, je travaille sans image."), seconds: 6) }
+            guard !self.useGPT else { return }   // the brain is told with the request, or with the results
+            self.talk.lock(); let running = self.toolsRunning; self.talk.unlock()
+            if first, !running { self.live.sendNote("[Talaria] " + Self.unreadForGemini) }   // else with what the tool answers
+            self.tellControls()
         }
 
         Activity.shared.underWay = { [weak self] id in self?.isActive(id) ?? false }
@@ -819,6 +829,10 @@ final class SessionController {
         voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, elements.covered(result) as? [String: Any] ?? [:])).",
                    delegation: delegation)
     }
+
+    /// In place of a picture that could not be read, so what it shows could not be covered. The same words as on Windows and Linux.
+    private static let unread = "L'écran n'a pas pu être vérifié, il n'est donc pas joint. Sers-toi de la liste et n'invente rien."
+    private static let unreadForGemini = "The screen could not be checked, so no picture of it is sent. Use the list of controls and make nothing up."
 
     private func noteToModel(_ text: String) {
         if useGPT { brain.send(["type": "note", "text": text]) } else { live.sendNote(text) }
@@ -1424,6 +1438,16 @@ final class SessionController {
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
+    /// The screen of the self-test, looked at with this reader.
+    func testWatch(_ reader: ScreenReader) { screen.reader = reader; watchScreen() }
+    func testUnwatch() { screen.stop() }
+    func testWatched() -> Bool { safety.frontIsProtected() == nil }
+    /// A request as the brain gets it, and what it is sent.
+    func testTask(_ id: String, _ text: String, sent: @escaping ([String: Any]) -> Void) {
+        brain.testSent = sent
+        talk.lock(); activeTask = id; talk.unlock()
+        actions.async { self.sendTask(id: id, text: text, announce: false) }
+    }
     func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
@@ -1860,9 +1884,10 @@ final class SessionController {
         }
         if let behind { task["background"] = behind }
         if let frame {
-            task["image"] = frame.base64EncodedString()
+            task["image"] = frame.jpeg.base64EncodedString()
+            if frame.covered { task["covered"] = true }
         } else if safety.frontIsProtected() == nil {  // hidden on purpose: the context says so
-            task["note"] = "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
+            task["note"] = screen.unreadAt >= asked ? "[\(Self.unread)]" : "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
                 + "N'invente rien de ce qu'il montre.]"
         }
         let list = controlList()
@@ -1879,8 +1904,8 @@ final class SessionController {
     }
 
     /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
-    private func picture(since: Date) -> Data? {
-        func fresh() -> Data? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame : nil }
+    private func picture(since: Date) -> (jpeg: Data, covered: Bool)? {
+        func fresh() -> (jpeg: Data, covered: Bool)? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame.map { ($0, latestFrameCovered) } : nil }
         if let frame = fresh() { return frame }
         screen.captureNowAndWait()
         return fresh()
@@ -2292,19 +2317,24 @@ final class SessionController {
             let looked = Date()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
-                Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
+                Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms, lu en \(Int(self.screen.reading * 1000)) ms")
             } else {
                 self.screen.captureNowAndWait()
             }
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
-            let frame = self.picture(since: looked)
+            let unread = self.screen.unreadAt >= looked   // tried: another would take as long
+            let frame = unread ? nil : self.picture(since: looked)
             var reply: [String: Any] = ["type": "results", "id": id, "results": results, "context": self.contextLine()]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "
                     + "pas été. Repars de cet écran, sans refaire ce qui est fait.]"
             }
-            if let frame { reply["image"] = frame.base64EncodedString() }
+            if unread { reply["note"] = [reply["note"] as? String, "[\(Self.unread)]"].compactMap { $0 }.joined(separator: " ") }
+            if let frame {
+                reply["image"] = frame.jpeg.base64EncodedString()
+                if frame.covered { reply["covered"] = true }
+            }
             let list = self.controlList()
             if !list.isEmpty {
                 reply["elements"] = list
@@ -2419,7 +2449,13 @@ final class SessionController {
             if acted {
                 // The model's next step must see the result: wait for the screen to settle, send that frame.
                 let limit = Settings.shared.data.settleSeconds * (slow ? 2 : 1)
+                let looked = Date()
                 self.screen.captureSettled(maxWait: limit)
+                if self.screen.unreadAt >= looked, !responses.isEmpty {
+                    var response = responses[responses.count - 1]["response"] as? [String: Any] ?? [:]
+                    response["screen"] = Self.unreadForGemini
+                    responses[responses.count - 1]["response"] = response
+                }
             }
             if !responses.isEmpty, self.safety.frontIsProtected() == nil {
                 self.elements.capture()

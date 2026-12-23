@@ -30,6 +30,12 @@ enum Mask {
     private static let edge = re("(?:(?<![A-Za-z0-9])[A-Za-z]{2}[\(gaps)]?\\d{2}(?:[\(gaps)]{0,3}[A-Za-z0-9]){4,}|(?<!\\d)\\d(?:[\(gaps)]{0,3}\\d){5,18}"
         + "|(?<![A-Za-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|SG\\.|hf_|npm_|pypi-|gsk_|GOCSPX-|shp)[\\w\\-.]*)(?=\\W{0,3}$)")
     private static let twoOfEight = re("^\\d{8}\\D+\\d{8}$")
+    // Read off a picture, where a sign may be taken for another.
+    private static let keyRead = re("(?<![A-Za-z0-9])(?:sk[-_ ](?:proj|ant|live|test)|gh[pousr][_ ]|github_pat|glpat|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|ya29|xkeysib|gsk_|GOCSPX|shpat)(?=\\S*\\d)\\S{10,}")
+    private static let keyStart = re("(?<![A-Za-z0-9])(?:sk[-_ ]|[rp]k_|gh[pousr][_ ]|github_pat|glpat|xox|AKIA|ASIA|AIza|eyJ|ya29|xkeysib|gsk_|GOCSPX|shpat|hf_|npm_|pypi-|whsec_|SG\\.)")
+    private static let fourSigns = re("(?<![A-Za-z0-9])[A-Za-z0-9]{4}(?![A-Za-z0-9])")
+    private static let word = re("^[a-z]?[A-Z]?[a-z]+$")
+    private static let passwordLabel = re("(?i)^\\W*(?:(?:votre |ton |your |ihr |tu |su )?(?:mot de passe|mdp|password|passphrase|contrase[ñn]a|passwort|kennwort))(?: actuel| \\w{1,12})?\\W*$")
     /// What makes the rules by name worth trying.
     private static let labels = re("(?i)pass|mdp|pwd|kennwort|contrase|secret|token|key|cl[ée]|clave|schl")
 
@@ -70,8 +76,9 @@ enum Mask {
             && (word.split(separator: "/").map(\.count).max() ?? 0) >= 20
     }
 
-    /// Whole groups of figures only: « 2 4242… » is an amount and something else.
-    private static func cards(_ u: [UInt16]) -> [NSRange] {
+    /// Whole groups of figures only: « 2 4242… » is an amount and something else. `read`: off a picture, where one figure may be wrong: four
+    /// groups of four with nothing beside them are then enough. `joined`: made of several lines of it.
+    private static func cards(_ u: [UInt16], read: Bool = false, joined: Bool = false) -> [NSRange] {
         var groups: [(from: Int, to: Int)] = [], i = 0
         while i < u.count {
             guard digit(u[i]) else { i += 1; continue }
@@ -96,8 +103,8 @@ enum Mask {
                 sizes.append(groups[b].to - groups[b].from)
                 if digits.count > 19 { break }
                 let alone = sizes.count == 1
-                let shaped = alone || cardGroups.contains(sizes) || sizes == [8, 8] && !u[groups[a].from..<groups[b].to].contains(10) || sizes.count > 3 && Set(sizes) == [1]
-                guard digits.count >= 13, shaped, issuer(digits), luhn(digits) else { continue }
+                let shaped = alone || cardGroups.contains(sizes) || sizes == [8, 8] && !joined && !u[groups[a].from..<groups[b].to].contains(10) || sizes.count > 3 && Set(sizes) == [1]
+                guard digits.count >= 13, shaped, issuer(digits), luhn(digits) || read && !joined && sizes == [4, 4, 4, 4] && fours(a) == 4 else { continue }
                 if digits.count == 14, alone {   // a SIRET is made the same way
                     let from = max(0, groups[a].from - 30)
                     guard has(cardWord, String(decoding: u[from..<groups[a].from], as: UTF16.self)) else { continue }
@@ -113,20 +120,26 @@ enum Mask {
         return found + (table.count * 4 == four.filter { $0 }.count ? table : [])   // a long row of fours: only cards end to end count
     }
 
-    /// From each place where a country may begin: its length, its check figures.
-    private static func ibans(_ u: [UInt16]) -> [NSRange] {
+    /// From each place where a country may begin: its length, its check figures. `read`: off a picture, groups of four, mostly figures, are enough.
+    private static func ibans(_ u: [UInt16], read: Bool = false) -> [NSRange] {
         func up(_ c: UInt16) -> UInt16 { (97...122).contains(c) ? c - 32 : c }
         func word(_ signs: ArraySlice<UInt16>) -> String { String(decoding: signs.map(up), as: UTF16.self) }
         var found: [NSRange] = []
         for i in u.indices where i + 14 < u.count && letter(u[i]) && letter(u[i + 1]) {
             if i > 0, letter(u[i - 1]) || digit(u[i - 1]), i < 4 || word(u[i - 4..<i]) != "IBAN" { continue }
             guard let size = ibanSizes[word(u[i...i + 1])] else { continue }
-            var signs: [UInt16] = [], j = i, last = i, skipped = 0
+            var signs: [UInt16] = [], j = i, last = i, skipped = 0, groups = [0]
             while j < u.count, signs.count < size {
-                if letter(u[j]) || digit(u[j]) { signs.append(up(u[j])); last = j + 1; skipped = 0 } else if skipped < 3, gapSigns.contains(u[j]) { skipped += 1 } else { break }
+                if letter(u[j]) || digit(u[j]) || read && u[j] == 47 {   // a slash for a 7 or a 1
+                    signs.append(up(u[j])); last = j + 1; skipped = 0; groups[groups.count - 1] += 1
+                } else if skipped < 3, gapSigns.contains(u[j]) { if skipped == 0 { groups.append(0) }; skipped += 1 } else { break }
                 j += 1
             }
-            guard signs.count == size, digit(signs[2]), digit(signs[3]) else { continue }
+            if read, signs.count >= size - 1, up(u[i]) == u[i], up(u[i + 1]) == u[i + 1], groups.count >= 4, groups.dropLast().allSatisfy({ $0 == 4 }), signs.filter(digit).count * 10 >= signs.count * 6 {
+                found.append(NSRange(location: i, length: last - i))
+                continue
+            }
+            guard signs.count == size, digit(signs[2]), digit(signs[3]), !signs.contains(47) else { continue }
             let rest = (signs[4...] + signs[..<4]).reduce(0) { digit($1) ? ($0 * 10 + Int($1) - 48) % 97 : ($0 * 100 + Int($1) - 55) % 97 }
             if rest == 1 { found.append(NSRange(location: i, length: last - i)) }
         }
@@ -164,6 +177,42 @@ enum Mask {
         }
         return found
     }
+
+    /// Where one is written in a line read off a picture. `joined`: this is several lines put end to end, the first of which begins as a key
+    /// when `key`.
+    static func read(_ text: String, joined: Bool = false, key: Bool = false) -> [Range<String.Index>] {
+        let u = Array(text.utf16), all = NSRange(location: 0, length: u.count)
+        var found = joined ? [] : hidden(text)
+        if u.lazy.filter(digit).count >= 8 { found += cards(u, read: true, joined: joined) + ibans(u, read: true) }
+        if key { found += keys.matches(in: text, range: all).map(\.range) }
+        if key || !joined { found += keyRead.matches(in: text, range: all).map(\.range) }
+        if !joined, u.count >= 19 { found += lettered(text, u) }
+        return found.compactMap { Range($0, in: text) }
+    }
+
+    /// A card whose figures were taken for letters, « ZIZt ZEZD ZEZt ZIZt »: four groups of four signs with nothing beside them, none of them
+    /// a word.
+    private static func lettered(_ text: String, _ u: [UInt16]) -> [NSRange] {
+        var runs: [[NSRange]] = []
+        for m in fourSigns.matches(in: text, range: NSRange(location: 0, length: u.count)) where !has(word, (text as NSString).substring(with: m.range)) {
+            if let before = runs.last?.last, m.range.location == NSMaxRange(before) + 1, u[m.range.location - 1] == 32 { runs[runs.count - 1].append(m.range) } else { runs.append([m.range]) }
+        }
+        return runs.filter { run in
+            let groups = run.map { u[$0.location..<NSMaxRange($0)] }, words = groups.filter { $0.allSatisfy { (65...90).contains($0) } }.count
+            return run.count == 4 && words < 2 && groups.contains { $0.contains(where: letter) && !$0.allSatisfy { (65...90).contains($0) } }
+        }.map { NSUnionRange($0[0], $0[3]) }
+    }
+
+    /// The beginning of a key, whose end may be on the line below.
+    static func startsKey(_ text: String) -> Bool { has(keyStart, text) }
+    /// « Mot de passe : », alone on its line.
+    static func isPasswordLabel(_ text: String) -> Bool { has(passwordLabel, text) }
+    /// What is written under or beside it, and is no word of the form.
+    static func maybePassword(_ text: String) -> Bool {
+        let words = text.split(separator: " ")
+        return words.count <= 3 && text.count >= 4 && words.contains { has(odd, String($0)) } && !isPasswordLabel(text)
+    }
+    static func isFour(_ text: String) -> Bool { let text = text.filter { !$0.isWhitespace }; return text.count == 4 && text.allSatisfy(\.isNumber) }
 
     /// A text cut short may end inside a number: what could be the beginning of one goes too.
     private static func cutOpen(_ text: String, _ range: NSRange) -> [NSRange] {
@@ -218,7 +267,7 @@ enum Mask {
         let seen = names.enumerated().compactMap { i, one in one.box.flatMap { $0.width > 0 && one.text.contains(where: \.isNumber) ? (i: i, text: one.text, box: $0) : nil } }
             .sorted { $0.box.minX < $1.box.minX }
         typealias Piece = (i: Int, text: String, box: CGRect)
-        func four(_ piece: Piece) -> Bool { let text = piece.text.filter { !$0.isWhitespace }; return text.count == 4 && text.allSatisfy(\.isNumber) }
+        func four(_ piece: Piece) -> Bool { isFour(piece.text) }
         func together(_ chain: [Piece]) {
             var text = "", starts: [Int] = []
             for piece in chain {

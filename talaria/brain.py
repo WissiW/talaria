@@ -6,9 +6,10 @@ asks the vision model what to do, and sends back the actions; the app runs them 
 sends their results with a fresh screenshot; and so on until the model answers in words, which the
 voice says aloud. The model's credential stays inside Hermes (Hermes's own provider client).
 
-    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?}
+    app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "covered"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
                   "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none
+                  "covered": something is under a grey box in "image" (a card, an IBAN, a key, a password); with "results" too
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
                   then {"type": "actions_end", "id", "say"?}     (or one {"type": "actions", "calls": [...]})
@@ -1304,7 +1305,7 @@ class Brain:
             first.append({"type": "text", "text": _on_screen(task["elements"])})
         if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply
             first.append({"type": "text", "text": _cut(_on_screen(task["background"]), 4000)})
-        if (explained := _covers(first[1:])):
+        if (explained := _covers(first[1:]) or bool(task.get("covered"))):
             first.append({"type": "text", "text": covered_note()})
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
@@ -1568,7 +1569,7 @@ class Brain:
                 self._see(answer["elements"], screen=True)
             if self.notes:  # words the user said after the request left, or what the Mac reported meanwhile
                 follow += self._noted()
-            if not explained and (explained := _covers([*replies, *follow])):
+            if not explained and (explained := _covers([*replies, *follow]) or bool(answer.get("covered"))):
                 follow.append({"type": "text", "text": covered_note()})
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))

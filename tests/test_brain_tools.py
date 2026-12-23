@@ -845,6 +845,16 @@ def test_one_note_says_what_a_cover_stands_for_and_only_when_there_is_one(monkey
     assert told(late).count("Ne le devine pas") == 1 and "3000" not in told(late)
 
 
+@pytest.mark.parametrize("first", [True, False])
+def test_a_grey_box_that_no_text_names_is_explained_once_too(monkeypatch, first):
+    """On the Mac the picture is read: a number in a PDF is covered there, and no control says so."""
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    complete = model(NS(content="", tool_calls=[call(1, "scroll", {})]), NS(content="Voilà.", tool_calls=[]))
+    Brain(complete, stream=None).run({"id": "t", "text": "Descends", "image": "aaaa", "covered": first}, lambda m: None,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}}], "image": "bbbb", "covered": True})
+    assert [json.dumps(turn, ensure_ascii=False).count("les cases grises") for turn in complete.seen] == [int(first), 1]
+
+
 def test_the_users_own_words_reach_the_model_as_they_were_said():
     complete = model(NS(content="Compris.", tool_calls=[]))
     brain = Brain(complete, stream=None)

@@ -64,6 +64,8 @@ final class Activity: ObservableObject {
     @Published var given = false
     /// The Hermes agent works in the background on what it was handed.
     @Published var agent = false
+    /// Something asked with the key held down is under way (Work.swift): the app is not closed for an update.
+    @Published var behind = false
     @Published private(set) var items: [Item] = []
     @Published private(set) var speaking = false
     private(set) var startedAt: Date?
@@ -566,6 +568,7 @@ final class Activity: ObservableObject {
             out["countdown"] = shown
         }
         if agent { out["agent"] = true }
+        if behind { out["behind"] = true }
         return out
     }
 

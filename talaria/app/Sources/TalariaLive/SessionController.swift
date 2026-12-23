@@ -175,6 +175,8 @@ final class SessionController {
         audio.muted = !micOn || hushed
         voice.setMuted(!micOn || hushed)
     }
+    /// They speak to the top, or what they said there is being written. Main thread; read by what counts the seconds.
+    var behindListens = false
     /// `shown`: its capsule says « Micro coupé » meanwhile; a short press goes by without a word. Main thread.
     func hush(_ on: Bool, shown: Bool) {
         guard on || hushed else { return }
@@ -696,7 +698,15 @@ final class SessionController {
     /// The capsule's stop button: a running task first, as Esc does, and the agent in the background; the session once
     /// nothing runs, as ⌃Espace does.
     func pressStop() {
-        if Activity.shared.busy || Activity.shared.countdown != nil || agentWorks { cancelCurrent(); stopAgent() } else { stop(reason: L("Arrêté.")) }
+        if !stopWork() { stop(reason: L("Arrêté.")) }
+    }
+
+    /// What runs, or is about to; the session goes on. False: there was nothing.
+    func stopWork() -> Bool {
+        guard Activity.shared.busy || Activity.shared.countdown != nil || agentWorks else { return false }
+        cancelCurrent()
+        stopAgent()
+        return true
     }
 
     private var agentWorks: Bool { talk.lock(); defer { talk.unlock() }; return agentRuns }
@@ -830,15 +840,29 @@ final class SessionController {
         stopRequested = false
         engine = "gpt-live"  // the brain does the work, with no voice call
         wireGPT()
-        if !brain.isRunning, let error = brain.start() {
-            quiet = false
-            return error.localizedDescription
+        if !brain.isRunning {
+            talk.lock(); brainInfo = nil; talk.unlock()
+            if let error = brain.start() {
+                quiet = false
+                return error.localizedDescription
+            }
         }
+        actions.async { self.waitForBrain() }  // before anything is asked of it, or done by hand
         pill.show()
         if !dryRun { overlay.show() }
         goLive()
         pill.setMic(on: false)  // nothing listens in a quiet session
         return nil
+    }
+
+    /// What only Hermes knows (the apps and sites they protect, how they approve) comes with the brain's first word.
+    private func waitForBrain() {
+        let limit = Date().addingTimeInterval(20)
+        while Date() < limit, !stopRequested, brain.isRunning {
+            talk.lock(); let ready = brainInfo != nil; talk.unlock()
+            if ready { return }
+            usleep(50_000)
+        }
     }
 
     /// Asked with the key held down, then given the screen: it starts in front as their own words. Why it could not, if so.
@@ -1761,14 +1785,12 @@ final class SessionController {
         talk.lock()
         let errand = errands[id] != nil && errands[id]!.done == false
         if errand { errands[id]!.done = true; errands[id]!.text = listed.isEmpty ? text : text + "\n" + listed }
-        talk.unlock()
-        if errand || given { closeQuietSoon() }
-        talk.lock()
         if activeTask == id { activeTask = nil }
         lastOutcome = (text, kept, Date())
         let waitsForVoice = claims.contains(id) && voiceFor[id] == nil
         if waitsForVoice { heldResult[id] = text } else { gates[id] = nil }  // still unconfirmed: small talk, maybe
         talk.unlock()
+        if errand || given { closeQuietSoon(after: text) }
         defer { rest() }
         if waitsForVoice { return }
         if let target = voiceTarget(id) {
@@ -1783,8 +1805,8 @@ final class SessionController {
 
     /// A quiet session closes a few seconds after its last request, so the answer can be read. A question is waited for when it
     /// is the person who has to answer it.
-    private func closeQuietSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+    private func closeQuietSoon(after text: String = "") {
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(6, Behind.reading(text))) { [weak self] in
             guard let self, self.quiet, self.phase == .live else { return }
             self.talk.lock(); let busy = self.activeTask != nil, asks = Activity.isQuestion(self.lastOutcome.0); self.talk.unlock()
             if busy { return }
@@ -3380,6 +3402,12 @@ final class SessionController {
 
     // MARK: A payment, a deletion or an access waits for a yes
 
+    /// These words are the yes that the question on screen waits for.
+    func agrees(_ words: String) -> Bool {
+        talk.lock(); defer { talk.unlock() }
+        return question.map { $0.answer == nil && FastPath.isYes(words, to: $0.text, kind: $0.kind) } ?? false
+    }
+
     private var asking: Bool { talk.lock(); defer { talk.unlock() }; return question.map { $0.answer == nil } ?? false }
 
     /// Self-test: seconds a question waits.
@@ -3443,6 +3471,7 @@ final class SessionController {
         var tenths = 0
         pill.countdown(text, left: testAskSeconds, total: testAskSeconds, asking: (number, control))
         read(number)
+        var hidden = false
         while tenths < testAskSeconds * 10 {
             usleep(100_000)
             talk.lock()
@@ -3450,11 +3479,21 @@ final class SessionController {
             talk.unlock()
             if stopped() { break }
             if answer == true { return (true, hand) }
+            if hidden, !pill.unseen { again(number) }
+            hidden = pill.unseen
             if held || answer == false || pill.unseen { continue }  // turned down: its stop is on its way
             tenths += 1
             if tenths % 10 == 0 { pill.countdown(text, left: testAskSeconds - tenths / 10, total: testAskSeconds, asking: (number, control)) }
         }
         return (false, .away)
+    }
+
+    /// Hidden for a while, it is there again: it is read again, and only what is said from now on answers it.
+    private func again(_ number: Int) {
+        talk.lock()
+        if question?.number == number, question?.answer == nil { (question!.asked, question!.words, question!.tooEarly, question!.early, question!.readAt) = (Date(), "", "", nil, nil) }
+        talk.unlock()
+        read(number)
     }
 
     /// The voice reads the question; a neutral one when its own words, or the thing's name, could pass for the user's yes.
@@ -3493,6 +3532,7 @@ final class SessionController {
     /// Words said while a question is up (under talk). Those from before it could be heard, or read, answer nothing, nor does the
     /// end of their breath.
     private func heard(_ delta: String, at now: Date) {
+        if pill.unseen { return }  // a yes to what they do not see is for something else
         let opens = question!.readAt?.addingTimeInterval(1) ?? question!.asked.addingTimeInterval(quiet || written ? 1 : 1.5)
         if now < opens || question!.early.map({ now.timeIntervalSince($0) < 1 }) ?? false {
             question!.tooEarly += delta
@@ -3568,7 +3608,8 @@ final class SessionController {
     /// « Oui… vas-y »: the second half of a yes already taken, no request of its own (under talk).
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words, kind: agreedKind) }
 
-    /// A pause before sending, for them to see it: while the capsule is hidden it does not run, and it starts again after. Esc or a refusal cancels; returns true when the action may run. `about`: the words of it that a yes may repeat, when
+    /// A pause before sending, for them to see it: while the capsule is hidden, or they say something with the key held (it may be
+    /// « stop »), it does not run, and it starts again after. Esc or a refusal cancels; returns true when the action may run. `about`: the words of it that a yes may repeat, when
     /// not all of them. `hands`: so does the user taking the
     /// mouse or the keyboard, and with `moves` a mouse that only moves. `whole`: it is shown to its end, however long.
     private func countdown(_ what: String, about: String? = nil, generation started: Int, hands: Bool = true, moves: Bool = true, whole: Bool = false) -> Bool {
@@ -3589,7 +3630,7 @@ final class SessionController {
             }
             talk.lock(); let held = Date().timeIntervalSince(countdownHeld) < 1.5; talk.unlock()  // HOLD in driver.py
             let before = left
-            if pill.unseen { (left, tenths) = (seconds, 0) } else if !held { tenths += 1 }
+            if pill.unseen || hushed || behindListens { (left, tenths) = (seconds, 0) } else if !held { tenths += 1 }
             if tenths == 10 { (left, tenths) = (left - 1, 0) }
             if left != before, left > 0 { pill.countdown(what, left: left, total: seconds, whole: whole) }
         }

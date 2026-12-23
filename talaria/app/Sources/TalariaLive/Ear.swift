@@ -45,19 +45,9 @@ final class MacEar: Ear {
     func open() {
         guard let recognizer = Self.recognizer() else { return end(.cannot) }
         self.recognizer = recognizer
-        switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized: break
-        case .notDetermined:
-            onEnd?(.asks)
-            // Allowed: the key is no longer held, and nothing was heard. The next hold is.
-            SFSpeechRecognizer.requestAuthorization { answer in
-                DispatchQueue.main.async { self.end(answer == .authorized ? .words("") : .cannot) }
-            }
-            return
-        default: return end(.cannot)
-        }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            return end(.noMicrophone(L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")))
+        if let missing = Self.missing {
+            if [.microphone, .speech].contains(missing) { onEnd?(.asks) }
+            return ask()
         }
         recognize()
         let began = Date()
@@ -70,6 +60,28 @@ final class MacEar: Ear {
             // Let go while it was opening.
             if !self.isWanted { self.close() }
             Trace.log(String(format: "DERRIÈRE micro ouvert en %.2f s", Date().timeIntervalSince(began)))
+        }
+    }
+
+    enum Missing { case microphone, speech, refusedMicrophone, refusedSpeech }
+    private static var missing: Missing? { missing(AVCaptureDevice.authorizationStatus(for: .audio), SFSpeechRecognizer.authorizationStatus()) }
+
+    /// What macOS has not allowed: never asked for, or refused.
+    static func missing(_ microphone: AVAuthorizationStatus, _ speech: SFSpeechRecognizerAuthorizationStatus) -> Missing? {
+        if microphone != .authorized { return microphone == .notDetermined ? .microphone : .refusedMicrophone }
+        if speech != .authorized { return speech == .notDetermined ? .speech : .refusedSpeech }
+        return nil
+    }
+
+    /// macOS asks for one, then for the other. Both allowed: the key is no longer held, and nothing was heard. The next hold is.
+    private func ask() {
+        guard !over else { return }
+        switch Self.missing {
+        case .microphone: AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.ask() } }
+        case .speech: SFSpeechRecognizer.requestAuthorization { _ in DispatchQueue.main.async { self.ask() } }
+        case .refusedMicrophone: end(.noMicrophone(L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")))
+        case .refusedSpeech: end(.cannot)
+        case nil: end(.words(""))
         }
     }
 

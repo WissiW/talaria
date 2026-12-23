@@ -669,6 +669,8 @@ enum SelfTest {
             after { $0.micOn = true; layout.hover = false; layout.clicked = false }
             check("La souris partie, la capsule reprend sa largeur\(side)", DispatchQueue.main.sync { layout.glass.width < 300 }, "\(DispatchQueue.main.sync { layout.glass })")
         }
+        DispatchQueue.main.sync { layout.rest(); layout.opensLeft = false; Activity.shared.begin(); Activity.shared.phase = .live }
+        yesUnderMouse(pill, up: { 29 }, "posée ailleurs")
         DispatchQueue.main.sync { pill.onStop = nil; layout.rest(); layout.opensLeft = false; let a = Activity.shared; a.begin(); a.phase = .live }
     }
 
@@ -984,7 +986,27 @@ enum SelfTest {
         look { let glass = pill.testLayout().glass; _ = pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }
         Thread.sleep(forTimeInterval: 0.2)
         check("Sous la souris, d'autres boutons, sans que le stop bouge", hovered.width == 438 && hovered.maxY == 1066 && look { stops == 1 }, "\(hovered), \(stops) arrêt(s)")
+        // The mouse is on the stop button, and a plan opens: neither moves.
+        Thread.sleep(forTimeInterval: 1)  // the real one is elsewhere, and the click before said so
+        look { stops = 0; pill.testLayout().hover = true }
+        let short = after { $0.asked("Note le prix de mon billet"); $0.working("s"); $0.action = "Je clique sur « Billet Paris-Lyon »" }
+        let wide = after { $0.planned("s", ["Ouvrir Mail", "Trouver le billet", "Le noter"], why: ""); $0.stageBegins(1, of: "s") }
+        look { _ = pill.testDrag(from: short.width / 2 - 29, up: pill.testLayout().glass.height - 29, by: .zero) }
+        Thread.sleep(forTimeInterval: 0.2)
+        check("Un plan s'ouvre sous la souris : le stop ne bouge pas", wide.width == short.width && wide.height > short.height + 40 && look { stops == 1 }, "\(short.size) puis \(wide.size), \(stops)")
+        _ = after { $0.action = ""; $0.stageEnded(true, of: "s"); $0.worked("s"); $0.finishPlan("s") }
         look { pill.testLayout().rest() }
+        var chosen: [Int] = []
+        look { pill.onChoose = { chosen.append($0) } }
+        _ = after { $0.asked("Lequel ?"); $0.offer("Il y a trois musées qui portent ce nom dans la ville. Lequel de ces trois musées veux-tu que je regarde ?", Choices.make([["title": "Un"], ["title": "Deux"], ["title": "Trois"]])) }
+        /// The choice that far under the top of the glass, if any.
+        func choice(_ down: CGFloat) -> Int? { look { chosen = []; _ = pill.testDrag(from: 0, up: pill.testLayout().glass.height - down, by: .zero) }; Thread.sleep(forTimeInterval: 0.1); return look { chosen.first } }
+        let spot = stride(from: CGFloat(60), to: 160, by: 6).first { choice($0) == 1 } ?? 0
+        look { pill.testLayout().hover = true }
+        Thread.sleep(forTimeInterval: 0.8)
+        check("La souris arrive sur la liste : les choix ne descendent pas", spot > 0 && choice(spot + 6) == 1, "\(spot), \(chosen)")
+        look { pill.onChoose = nil; shared.dropChoices(); pill.testLayout().rest() }
+        yesUnderMouse(pill, up: { pill.testLayout().glass.height - 29 }, "en haut")
         let list = after { $0.offer("Lequel ?", Choices.make([["title": "Un"], ["title": "Deux"], ["title": "Trois"]])) }
         check("Une liste : 505 points, vers le bas", list.width == 505 && list.maxY == 1066 && list.height > 120, "\(list)")
         look { pill.stepAside(true) }
@@ -1026,6 +1048,33 @@ enum SelfTest {
         check("Posée où on veut, sa fenêtre est celle d'avant", look { pill.testPanel()?.frame.size == Pill.size && pill.testPanel()?.hasShadow == false && NSStringFromPoint(NSPoint(x: pill.testPlace().x + 500, y: pill.testPlace().y)) == place },
               "\(look { pill.testPlace() }), \(place ?? "")")
         look { pill.hide() }
+    }
+
+    /// A question comes up with its « Oui » just where the mouse is about to click something else.
+    private static func yesUnderMouse(_ pill: Pill, up: @escaping () -> CGFloat, _ place: String) {
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+        var yes = 0
+        let real = look { pill.mouse }
+        look { pill.onYes = { _ in yes += 1 } }
+        func click(_ x: CGFloat) -> Int { look { yes = 0; _ = pill.testDrag(from: x, up: up(), by: .zero) }; wait(0.1); return look { yes } }
+        func ask(_ number: Int) { pill.countdown("Je clique sur « Payer 45 € » ?", left: 60, total: 60, asking: (number, "")); wait(0.9) }
+        look { pill.mouse = { .zero } }
+        ask(901)
+        let x = stride(from: CGFloat(-240), to: 250, by: 8).first { click($0) == 1 } ?? 999
+        pill.countdown(nil); wait(0.8)
+        look { let frame = pill.testPanel()?.frame ?? .zero, point = pill.testAt(x, up: up()); pill.mouse = { NSPoint(x: frame.minX + point.x, y: frame.minY + point.y) } }
+        ask(902)
+        let first = click(x), double = click(x)
+        wait(0.7)
+        let again = click(x)
+        pill.countdown(nil); wait(0.8)
+        ask(903)
+        let moved = click(x + 10)
+        check("« Oui » venu sous une souris immobile : le clic qui partait ne le dit pas, le suivant oui (\(place))", x != 999 && [first, double, again, moved] == [0, 0, 1, 1], "\(x) : \(first), \(double), \(again), \(moved)")
+        pill.countdown(nil)
+        look { pill.onYes = nil; pill.mouse = real }
+        wait(0.5)
     }
 
     /// The key held down, from the press to the words, with everything that can go wrong on the way.
@@ -1116,7 +1165,7 @@ enum SelfTest {
         check("Rien entendu : elle dit comment faire", look { taken.isEmpty } && text().replacingOccurrences(of: "\u{a0}", with: " ") == L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), text())
         fresh()
         press(); hold(0.6); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
-        check("Pas de micro : elle le dit, et le relâchement n'y change rien", mode() == .error && look { taken.isEmpty && !ear.finished }, text())
+        check("Pas de micro : elle le dit, avec un champ pour écrire", mode() == .error && look { taken.isEmpty && !ear.finished && fields == 1 && behind.activity.line?.field == true }, text())
         fresh()
         press(); hold(0.6); look { ear.onEnd?(.cannot) }; wait(0.1)
         let early = look { fields }
@@ -1192,11 +1241,14 @@ enum SelfTest {
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
     private static let workBrain = """
-    import json, sys, threading
+    import json, select, sys, threading, time
     log = open(sys.argv[1], "a")
     def say(m): sys.stdout.write(json.dumps(m) + "\\n"); sys.stdout.flush()
     def later(s, m): threading.Timer(s, say, [m]).start()
-    say({"type": "ready", "engine": "gpt-live", **({"behind": True} if len(sys.argv) < 3 else {})})
+    if "slow" in sys.argv:
+        time.sleep(2)
+        if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
+    say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
         m = json.loads(line); kind, i, text = m["type"], m.get("id", ""), m.get("text", "")
@@ -1207,11 +1259,13 @@ enum SelfTest {
         if kind != "task": continue
         if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."}); "longuement" in text and later(0.5, {"type": "announce", "text": "# Les trois devis\\n" + "**Devis B** : le moins cher, livré en `10 jours`.\\n" * 20 + "Voir le compa", "missing": 640})
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
+        elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
         elif "bouton" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Envoyer"}}})
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
         elif "mails" in text: say({**done, "text": "", "needs": "screen", "reach": "mail"})
-        elif "devis" in text: say({**done, "text": "", "needs": "agent", "order": text}) if not m.get("agent_busy") else say({**done, "text": "", "agent": "busy"})
+        elif "rendez-vous" in text: say({**done, "text": "Demain, tu as le dentiste à 9 h. " * 12} if not m.get("behind") else {**done, "text": "", "needs": "screen", "reach": "calendar"})
+        elif "devis" in text: say({**done, "text": "", "needs": "agent", "order": text, **({"asked": True} if "Demande" in text else {})}) if not m.get("agent_busy") else say({**done, "text": "", "agent": "busy"})
         elif "fenêtre" in text: later(1, {"type": "look", "id": i})
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
@@ -1230,12 +1284,13 @@ enum SelfTest {
         defer { try? FileManager.default.removeItem(atPath: folder) }
         try? workBrain.write(toFile: folder + "/brain.py", atomically: true, encoding: .utf8)
         let command = ["/usr/bin/python3", "-u", folder + "/brain.py", folder + "/sent"], air = airScreen(-9_000), plain = plainScreen(-9_000)
-        var ears: [FakeEar] = [], presses = 0, clock = 100.0, down = false, spot = FakeSpot(), brains: [BrainProcess] = [], away = 0.0, idle = 0.0, full = false, old = false
+        var ears: [FakeEar] = [], presses = 0, clock = 100.0, down = false, spot = FakeSpot(), brains: [BrainProcess] = [], away = 0.0, idle = 0.0, full = false, old: [String] = []
+        var spoken: [String] = []
         let session = look { () -> SessionController in
             let session = SessionController()
             session.dryRun = true
             session.locked = { false }
-            session.testSpoken = { _, _ in }
+            session.testSpoken = { text, _ in spoken.append(text) }
             session.testScreen(air)
             session.testPicture(-600)  // a made-up picture, whenever it wants one
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
@@ -1256,7 +1311,7 @@ enum SelfTest {
             behind.pace = 0.2
             behind.work?.look = { spot }
             behind.work?.clock = { Date(timeIntervalSinceNow: away) }
-            behind.work?.makeBrain = { let brain = BrainProcess(); brain.testCommand = command + (old ? ["old"] : []); brains.append(brain); return brain }
+            behind.work?.makeBrain = { let brain = BrainProcess(); brain.testCommand = command + old; brains.append(brain); return brain }
             return behind
         }
         func text() -> String { look { behind.pill.testVisible() ? behind.activity.words.text : "" } }
@@ -1273,11 +1328,12 @@ enum SelfTest {
         func click() { look { _ = behind.pill.testDrag(from: 0, up: 29, by: .zero) }; wait(0.3) }
         func square() { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }; wait(0.2) }
         /// The mouse, that far from the right end of the glass, whatever is there.
-        func tap(_ right: CGFloat) { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - right - Pill.size.width / 2, up: 29, by: .zero) } }
+        func tap(_ right: CGFloat) { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - right - Pill.size.width / 2, up: glass.height - 29, by: .zero) } }
         func yes() { wait(0.9); look { behind.pill.onYes?(0) } }  // the card has been there a moment
         func no() { look { behind.pill.onCancel?() } }
         func fresh() { look { for number in 0..<200 { behind.withdraw("behind-\(number)") }; behind.tuck(); idle = 0; away = 0; full = false; presses = 0; spot = FakeSpot() }; wait(0.4) }
         let screen = L("J'ai besoin de l'écran quelques secondes."), card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
+        func carded(_ words: String) -> String { card + "\n" + words }
 
         // The gate: a gesture asked behind is never made, whichever way it comes.
         for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "ouvre Notes", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut"] {
@@ -1337,17 +1393,77 @@ enum SelfTest {
         look { session.testEscape(); behind.tuck() }; wait(0.6)
         before = session.testActions.count
         session.testAskSeconds = 2
-        ask("Compare les trois devis"); _ = until { text() == card }
+        session.testAskSeconds = 60
+        for top in [true, false] {
+            look { session.setPlace(top ? "top" : "free") }
+            before = session.testActions.count
+            ask("Compare les trois devis"); _ = until { text() == carded("Compare les trois devis") }
+            look { session.testType("Cherche la commande à payer") }
+            _ = until { session.testAsking != nil }
+            let number = session.testAsking?.number ?? 0, alone = until(3) { front().seen && gone() }
+            look { session.testYes(number) }; wait(0.1)
+            let hasty = session.testActions.count
+            wait(0.8); look { session.testYes(number) }
+            check("Une question devant : la carte de derrière lui laisse la place, et le clic qu'elle attendait ne dit pas oui\(top ? ", en haut" : "")",
+                  number != 0 && alone && (hasty == before || !top) && until { session.testActions.count == before + 1 }, "\(number), \(alone), \(hasty - before), \(session.testActions.suffix(from: before))")
+            look { session.testEscape() }  // nothing more is done in front
+            check("… puis la carte revient d'elle-même", until { text() == carded("Compare les trois devis") }, text())
+            fresh()
+        }
+        look { session.setPlace("top") }
+        // Said aloud in the open conversation while its question is hidden, a yes answers nothing.
+        for (what, words) in [("Cherche la commande à payer", "Oui"), ("Cherche la commande à payer", "Vas-y, paie"), ("Cherche le rapport à supprimer", "Oui")] {
+            before = session.testActions.count
+            look { session.testType(what) }
+            _ = until { session.testAsking != nil }
+            wait(1.8)
+            look { behind.say(.init(mode: .muted, text: "Le musée ouvre à 10 h demain.", button: .close)) }; wait(0.3)
+            let blind = !front().seen
+            session.testHear(words); wait(1.5)
+            let kept = session.testActions.count == before && session.testAsking != nil, read = spoken.count
+            look { behind.tuck() }; _ = until { front().seen }; wait(0.3)
+            let again = spoken.count > read
+            wait(1.8); session.testHear(words)
+            check("« \(what) » cachée : « \(words) » dit à voix haute ne vaut rien ; revenue, elle est relue et il compte", blind && kept && again && until { session.testActions.count == before + 1 },
+                  "\(blind), \(kept), \(again), \(session.testActions.suffix(from: before))")
+            wait(0.6)
+        }
+        // « Stop », said with the key held, stops what the capsule in front is about to do; the seconds wait for the words.
+        for top in [true, false] {
+            look { session.setPlace(top ? "top" : "free") }
+            before = session.testActions.count
+            look { session.testType("Trouve le bouton Envoyer") }
+            _ = until { look { Activity.shared.countdown != nil } }; wait(1.5)
+            look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }; wait(2.2)
+            let holding = session.testActions.count == before
+            look { down = false; behind.key(down: false, at: clock) }; wait(3.5)
+            let writing = session.testActions.count == before
+            look { ears.last?.onEnd?(.words("stop")) }; wait(0.3)
+            let said = text()
+            wait(4)
+            check("Touche tenue, « stop » arrête ce que la capsule allait envoyer\(top ? ", en haut" : "")", holding && writing && session.testActions.count == before && said == L("C'est arrêté.") && look { Activity.shared.countdown == nil && session.phase == .live },
+                  "\(holding), \(writing), \(said), \(session.testActions.suffix(from: before))")
+            look { session.testEscape(); behind.tuck() }; wait(0.6)
+        }
+        look { session.testType("Trouve le bouton Envoyer") }
+        _ = until { look { Activity.shared.countdown != nil } }
+        before = session.testActions.count
+        ask("À quelle heure ouvre le musée demain ?", reads: false)
+        check("… une autre demande la laisse partir", until(8) { session.testActions.count == before + 1 }, "\(session.testActions.suffix(from: before))")
+        fresh()
+        // A yes said with the key held is for what is behind: the question in front is answered in front.
+        before = session.testActions.count
         look { session.testType("Cherche la commande à payer") }
         _ = until { session.testAsking != nil }
-        wait(3)
-        let number = session.testAsking?.number ?? 0, waits = !front().seen
-        no(); _ = until { front().seen }
-        look { session.testYes(number) }; wait(0.3)
-        let hasty = session.testActions.count
-        wait(0.4); look { session.testYes(number) }
-        check("Sa question attend de même, et le clic de la carte d'avant ne lui dit pas oui", number != 0 && waits && hasty == before && until { session.testActions.count == before + 1 }, "\(number), \(waits), \(hasty - before), \(session.testActions.suffix(from: before))")
-        session.testAskSeconds = 60
+        let tasks = sent("task").count
+        ask("vas-y, paie", reads: false)
+        let hint = text()
+        wait(0.8)
+        check("Touche tenue, « vas-y, paie » à la question de devant : elle dit où répondre", hint == L("Réponds devant : clique, ou écris-le.") && session.testActions.count == before && sent("task").count == tasks, "\(hint), \(sent("task").count - tasks)")
+        ask("non", reads: false)
+        check("… et « non » l'arrête", until { session.testAsking == nil } && text() == L("C'est arrêté.") && session.testActions.count == before, text())
+        fresh()
+        look { session.setPlace("top") }
         look { session.stepAside(true); session.setPlace("free") }
         let free = front().seen
         look { session.setPlace("top") }
@@ -1499,10 +1615,10 @@ enum SelfTest {
 
         // The agent.
         ask("Compare les trois devis")
-        let honest = until { text() == card }
+        let honest = until { text() == carded("Compare les trois devis") }
         no(); wait(0.4)
         check("Un long travail : la question d'abord ; non, c'est non", honest && gone() && sent("task").allSatisfy { $0["agent"] == nil }, text())
-        ask("Compare les trois devis"); _ = until { text() == card }
+        ask("Compare les trois devis"); _ = until { text().hasPrefix(card) }
         yes()
         check("Oui : ton agent commence, le bord tourne", until { sent("task").last?["agent"] as? String == "Compare les trois devis" && look { edge.look == .turning } }, "\(sent("task").last ?? [:])")
         before = session.testActions.count
@@ -1530,13 +1646,13 @@ enum SelfTest {
         check("À peine arrêté, il peut finir son geste : toujours refusé ; puis la porte rouvre", door["error"] as? String == "behind" && reopened["ok"] as? Bool == true, "\(door), \(reopened)")
         wait(1.3)
         check("… et rien ne revient de lui", gone() && look { edge.look != .turning }, "\(text()), \(look { edge.look })")
-        ask("Compare vite les devis"); _ = until { text() == card }
+        ask("Compare vite les devis"); _ = until { text().hasPrefix(card) }
         yes()
         let answered = until { text() == neutral }
         click()
         check("Sa réponse attend un clic", answered && text() == "Le devis B est le moins cher.", text())
         fresh()
-        ask("Compare les trois devis"); _ = until { text() == card }
+        ask("Compare les trois devis"); _ = until { text().hasPrefix(card) }
         yes(); _ = until { look { edge.look == .turning } }
         look { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }
         look { brains.last?.send(["type": "stop_agent"]) }  // it fails, whatever the reason
@@ -1545,7 +1661,7 @@ enum SelfTest {
 
         before = session.testActions.count
         ask("Compare les trois devis", reads: false); ask("ferme la fenêtre")
-        _ = until { text() == card }
+        _ = until { text().hasPrefix(card) }
         wait(0.9); tap(114)
         let second = until(2) { text() == screen }
         wait(0.1); tap(114); wait(0.6)
@@ -1558,8 +1674,74 @@ enum SelfTest {
         check("« Stop » arrête l'agent, et la question remise à plus tard ne revient pas", one == L("J'ai arrêté ton agent.") && gone() && look { edge.look != .turning }, "\(one), \(mode()), \(text())")
         fresh()
 
+        // They named their agent: what it is handed is shown first, long enough to stop it.
+        let named = "Demande à mon agent de comparer les devis", leaving = L("Je confie à ton agent : %@", named)
+        func handed() -> Int { sent("task").filter { $0["agent"] != nil }.count }
+        var gave = handed()
+        ask(named, reads: false)
+        var there = until { text() == leaving } && handed() == gave
+        check("Ton agent est nommé : ce qui lui est confié se montre, puis part", there && until { handed() == gave + 1 } && look { edge.look == .turning }, "\(there), \(handed() - gave), \(text())")
+        wait(0.3); press(0.1); wait(0.2); square(); fresh()
+        gave = handed()
+        ask(named, reads: false); there = until { text() == leaving }
+        square(); wait(1.2)
+        check("… le carré l'arrête", there && handed() == gave && gone(), "\(there), \(handed() - gave), \(text())")
+        ask(named, reads: false); there = until { text() == leaving }
+        ask("stop", reads: false); wait(1.4)
+        check("… « stop » aussi", there && handed() == gave && gone(), "\(there), \(handed() - gave), \(text())")
+        ask(named, reads: false); there = until { text() == leaving }
+        press(0.6); wait(0.8)
+        let hid = handed() == gave && text() != leaving
+        look { ears.last?.onEnd?(.words("")) }
+        check("… cachée, elle attend, et se montre de nouveau en entier", there && hid && until { text() == leaving } && handed() == gave && until { handed() == gave + 1 }, "\(there), \(hid), \(handed() - gave)")
+        wait(0.3); fresh(); press(0.1); wait(0.2); square(); fresh()
+        gave = handed()
+        ask(named, reads: false); there = until { text() == leaving }
+        look { down = true; behind.key(down: true, at: clock) }; wait(1.5)
+        let stays = handed() == gave
+        look { clock += 0.1; down = false; behind.key(down: false, at: clock) }
+        check("… la touche qui descend la retient aussi", there && stays && until { handed() == gave + 1 }, "\(there), \(stays), \(handed() - gave)")
+        wait(0.3); fresh(); press(0.1); wait(0.2); square(); fresh()
+        gave = handed()
+        look { Activity.shared.phase = .live; Activity.shared.countdown = ("Envoyer ?", 3, 3) }
+        ask(named); wait(1)
+        let patient = handed() == gave && gone()
+        look { Activity.shared.countdown = nil; Activity.shared.phase = .idle }
+        check("… et attend la fin de ce qui se fait devant", patient && until { handed() == gave + 1 }, "\(patient), \(handed() - gave)")
+        wait(0.3); fresh(); press(0.1); wait(0.2); square(); fresh()
+        ask(named, reads: false); there = until { text() == leaving }; gave = handed()
+        look { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }; wait(1.2)
+        check("… plus personne devant l'écran : elle ne part pas", there && handed() == gave && gone(), "\(there), \(handed() - gave)")
+        fresh()
+
+        // The calendar is read in front of them, whatever window they had.
+        ask("Quels sont mes rendez-vous ?")
+        let diary = until { text() == L("Ton agenda, je ne le lis que devant toi. Je le fais ?") }
+        look { spot.there = false }
+        yes()
+        check("L'agenda : elle dit pourquoi, et n'a pas besoin de ta fenêtre", diary && until { look { session.phase == .live } } && look { spot.backs == 0 }, "\(diary), \(look { spot.backs }), \(text())")
+        wait(9)
+        check("… et sa réponse reste le temps de la lire", look { session.phase == .live }, "")
+        look { session.stop(reason: "") }; wait(0.4); fresh()
+
+        // Just after the Mac has opened: nothing is done in front before the brain has said what is protected.
+        for (words, given) in [("descends", false), ("prends l'écran et trouve le musée", true)] {
+            wait(4.6)  // the one that gets ready after each session is
+            look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+            before = session.testActions.count
+            let known = sent("task").count
+            ask(words, reads: false)
+            if !given { _ = until { text() == screen }; yes() }
+            wait(0.8)
+            let nothing = session.testActions.count == before
+            check("Le cerveau de devant n'est pas prêt : « \(words) » l'attend", nothing && until(6) { given ? sent("task").count > known : session.testActions.count == before + 1 } && sent("early").isEmpty,
+                  "\(nothing), \(session.testActions.suffix(from: before)), \(sent("early").count)")
+            look { session.stop(reason: "") }; wait(0.6); fresh()
+        }
+        look { session.testStopBrain(); session.testBrain(command) }
+
         // The long answer of the agent.
-        ask("Compare longuement les devis"); _ = until { text() == card }
+        ask("Compare longuement les devis"); _ = until { text().hasPrefix(card) }
         yes(); _ = until { text() == neutral }
         look { behind.pace = 0.05 }
         click()
@@ -1639,10 +1821,41 @@ enum SelfTest {
         check("Il meurt pendant que tu parles : le micro se ferme", open && until { look { ears.last?.isOpen == false && ears.last?.dropped == true } }, "")
         look { down = false; behind.key(down: false, at: clock) }; wait(0.3)
         fresh()
-        look { old = true }
+        look { old = ["old"] }
         ask("À quelle heure ouvre le musée demain ?")
         check("Un plugin d'avant : elle le dit au lieu d'agir", until { text() == L("Je n'y arrive pas : %@.", L("mets le plugin Talaria à jour")) } && session.testActions.count >= before, text())
-        look { old = false }
+        look { old = [] }
+        fresh()
+        // The lists that only Hermes knows are there before the first window is judged.
+        let apps = Settings.shared.data.blockedApps
+        look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }; wait(0.5)
+        look { old = ["guard"]; behind.tuck() }
+        ask("Que dit cette fenêtre ?"); _ = until { !text().isEmpty && text() != L("Je regarde ta fenêtre…") }
+        check("Les apps que tu as protégées sont connues dès la première demande", Settings.shared.data.blockedApps.contains("Coffre-fort"), "")
+        look { old = [] }
+        let frame = CGRect(x: 0, y: 30, width: 700, height: 800)
+        func window(_ id: CGWindowID, _ name: String, _ title: String = "Boutique") -> Veil.Window { Veil.Window(id: id, pid: 77, names: [name], title: title, frame: frame, browser: name == "Navigateur") }
+        let mine = Veil.Page(address: "https://mon-coffre.example/"), domains = Settings.shared.data.blockedDomains
+        let atFirst = MacSpot.mayLeave(window(1, "Notes"), .init()) && MacSpot.mayLeave(window(1, "Navigateur"), mine)
+        Settings.shared.applyGuard(["blocked_domains": domains + ["mon-coffre.example"]])
+        check("Une image déjà prise est jugée de nouveau avant de partir", atFirst && !MacSpot.mayLeave(window(1, "Coffre-fort"), .init()) && !MacSpot.mayLeave(window(1, "Navigateur"), mine), "\(atFirst)")
+        Settings.shared.applyGuard(["blocked_apps": apps, "blocked_domains": domains])
+        Veil.testWindows = [window(1, "Notes"), window(2, "Mail")]
+        let foremost = MacSpot.inFront(77, frame)?.id == 1
+        Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
+        check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.inFront(77, frame) == nil, "\(foremost)")
+        Veil.testWindows = nil; Veil.testNow = nil
+        check("Le micro puis la reconnaissance se demandent au premier appui, l'un après l'autre",
+              MacEar.missing(.notDetermined, .notDetermined) == .microphone && MacEar.missing(.authorized, .notDetermined) == .speech && MacEar.missing(.authorized, .authorized) == nil
+                  && MacEar.missing(.denied, .notDetermined) == .refusedMicrophone && MacEar.missing(.authorized, .denied) == .refusedSpeech, "")
+        fresh()
+        // What runs behind is said to Hermes, whose update waits for it.
+        func works() -> Bool { look { Activity.shared.snapshot()["behind"] as? Bool == true } }
+        let quiet = !works()
+        ask("Une demande lente")
+        let busy = works()
+        look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
+        check("Ce qui se fait derrière se dit à Hermes", quiet && busy && !works(), "\(quiet), \(busy)")
         fresh()
         check("Tout ce qui a été demandé derrière l'a dit", sent("task").allSatisfy { !($0["id"] as? String ?? "").hasPrefix("behind") || $0["behind"] as? Bool == true }, "")
         look { behind.work?.end(); Activity.shared.phase = .idle }
@@ -1653,14 +1866,14 @@ enum SelfTest {
             look { Language.use(language) }
             let cards: [(String, String, String)] = [
                 (L("J'ai besoin de l'écran quelques secondes."), L("Vas-y"), L("Plus tard")), (L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"), L("Vas-y"), L("Plus tard")),
-                (L("D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?"), L("Vas-y"), L("Plus tard")), (L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander."), L("Oui"), L("Non"))]
+                (L("D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?"), L("Vas-y"), L("Plus tard")), (L("Ton agenda, je ne le lis que devant toi. Je le fais ?"), L("Vas-y"), L("Plus tard")), (L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander."), L("Oui"), L("Non"))]
             for (words, yes, no) in cards {
                 look { behind.pill.hangsOn = air; behind.say(.init(mode: .confirm, text: words, button: .answers(yes, no))) }; wait(0.7)
                 let frame = look { behind.pill.testPanel()?.frame ?? .zero }
                 check("\(language) : « \(words) »", frame.width == 505 && frame.maxY == 1066 && frame.height <= 78, "\(frame.size)")
             }
             let lines = [L("J'ai ta réponse. Clique pour la lire."), L("Je regarde ta fenêtre…"), L("Je finis la demande d'avant, puis je m'occupe de celle-ci."), L("J'en ai déjà deux. Redemande-moi dans un instant."),
-                         L("Ton agent travaille encore. Redemande-moi quand il a fini."), L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait."), L("Je ne retrouve plus la fenêtre dont tu parlais."),
+                         L("Ton agent travaille encore. Redemande-moi quand il a fini."), L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait."), L("Je ne retrouve plus la fenêtre dont tu parlais."), L("Réponds devant : clique, ou écris-le."),
                          L("Ton agent n'a pas pu finir. Redemande-le-moi et je le relance."), L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.")]
             let tall = lines.filter { Words.height(Words.tied($0)) > 62 }
             check("\(language) : les lignes tiennent en trois lignes au plus", tall.isEmpty, "\(tall)")

@@ -433,8 +433,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I can't reach your mail from here. Shall I look on the screen?", "Desde aquí no puedo ver tus correos. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Mails. Soll ich am Bildschirm nachsehen?"),
     "D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?":
         ("I can't reach your messages from here. Shall I look on the screen?", "Desde aquí no puedo ver tus mensajes. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Nachrichten. Soll ich am Bildschirm nachsehen?"),
-    "D'ici, je n'ai pas accès à ton agenda. Je regarde à l'écran ?":
-        ("I can't reach your calendar from here. Shall I look on the screen?", "Desde aquí no puedo ver tu calendario. ¿Miro en la pantalla?", "Von hier komme ich nicht an deinen Kalender. Soll ich am Bildschirm nachsehen?"),
+    "Ton agenda, je ne le lis que devant toi. Je le fais ?":
+        ("I only read your calendar in front of you. Shall I?", "Tu calendario solo lo leo delante de ti. ¿Lo hago?", "Deinen Kalender lese ich nur vor deinen Augen. Soll ich?"),
+    "Réponds devant : clique, ou écris-le.":
+        ("Answer in the capsule: click, or type it.", "Responde en la cápsula: haz clic o escríbelo.", "Antworte in der Kapsel: Klick, oder schreib es."),
     "D'ici, je n'ai pas accès à tes fichiers. Je regarde à l'écran ?":
         ("I can't reach your files from here. Shall I look on the screen?", "Desde aquí no puedo ver tus archivos. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Dateien. Soll ich am Bildschirm nachsehen?"),
     "Vas-y":

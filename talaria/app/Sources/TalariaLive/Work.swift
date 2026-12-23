@@ -20,9 +20,16 @@ final class Work {
     var hands: (_ name: String, _ args: [String: Any], _ id: String) -> [String: Any] = { _, _, _ in [:] }
     /// Starts it in front; what is said when it cannot.
     var front: (_ words: String) -> String? = { _ in nil }
+    /// Stops what the capsule in front does, or is about to do. False: it was doing nothing.
+    var stopFront: () -> Bool = { false }
+    /// It shows what it is about to do, or asks for a yes; whether these words are that yes.
+    var asksInFront: () -> Bool = { Activity.shared.countdown != nil }
+    var agreesInFront: (String) -> Bool = { _ in false }
     var agentInFront: () -> Bool = { Activity.shared.agent }
     var makeBrain: () -> BrainProcess = { BrainProcess() }
     var look: () -> Spot = { MacSpot() }
+    /// A request is about their window: macOS may have to allow it first.
+    var looks: () -> Void = {}
     var clock: () -> Date = { Date() }
     var idle = 600.0  // seconds without a request before its brain is let go
 
@@ -32,10 +39,10 @@ final class Work {
     private var ready = false
     private var outbox: [[String: Any]] = []
     private var count = 0
-    private var now: Request?
-    private var next: Request?
-    private var starting: [String: Request] = [:]  // their yes for the agent is on its way
-    private var jobs: [Job] = []
+    private var now: Request? { didSet { tell() } }
+    private var next: Request? { didSet { tell() } }
+    private var starting: [String: Request] = [:] { didSet { tell() } }  // their yes for the agent is on its way
+    private var jobs: [Job] = [] { didSet { tell() } }
     private var loose = Date.distantPast  // an agent stopped, or lost, may still be at it until then
     private var asked: (what: [String: Any], at: Date)?  // the last answer, when it was a question
     private var slept = Date.distantPast
@@ -69,7 +76,11 @@ final class Work {
     private func take(_ words: String) -> String? {
         count += 1
         if picks(words) { return nil }
-        if FastPath.parse(words) == .stop { return stopLast() }
+        if agreesInFront(words) { return L("Réponds devant : clique, ou écris-le.") }
+        if FastPath.parse(words) == .stop || asksInFront() && FastPath.isBareRefusal(words) {
+            let stopped = stopFront(), said = stopLast()
+            return stopped ? L("C'est arrêté.") : said
+        }
         if FastPath.stopsAgent(words), let job = jobs.last { return stop(job) }
         begin(words, spot: top.spot)
         return nil
@@ -134,9 +145,10 @@ final class Work {
 
     /// « Stop », said with the key held.
     private func stopLast() -> String {
-        if let request = next ?? now { cancel(request.id); return L("C'est arrêté.") }
+        let request = next ?? now
+        top.forget(questions: request == nil)
+        if let request { cancel(request.id); return L("C'est arrêté.") }
         asked = nil
-        top.forget()
         return jobs.last.map(stop) ?? L("C'est arrêté.")
     }
 
@@ -148,6 +160,12 @@ final class Work {
         if job.brain !== brain { DispatchQueue.main.asyncAfter(deadline: .now() + 12) { job.brain.stop() } }
         top.works()
         return L("J'ai arrêté ton agent.")
+    }
+
+    /// The page, and an update, know that something is under way.
+    private func tell() {
+        let busy = now != nil || next != nil || !starting.isEmpty || !jobs.isEmpty
+        if Activity.shared.behind != busy { Activity.shared.behind = busy }
     }
 
     /// The agent called from here has the errand of any Hermes agent: the app takes none while it is at work.
@@ -219,6 +237,7 @@ final class Work {
         case "ready":
             // A plugin from before the held key would take the request for one of the capsule's.
             guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
+            Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
             ready = true
             flush()
         case "fatal":
@@ -227,6 +246,7 @@ final class Work {
         case "look":
             guard let request = now, request.id == id else { return }
             top.show(doing(request, L("Je regarde ta fenêtre…")))
+            looks()
             DispatchQueue.global(qos: .userInitiated).async {
                 brain.send((request.spot?.seen() ?? ["hidden": true]).merging(["type": "results", "id": id]) { $1 })
             }
@@ -276,7 +296,7 @@ final class Work {
 
     private func ended(_ request: Request, _ message: [String: Any]) {
         if message["needs"] as? String == "screen" { return askScreen(request, reach: message["reach"] as? String ?? "") }
-        if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words) }
+        if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words, named: message["asked"] as? Bool == true) }
         switch message["agent"] as? String {
         case "started":
             if let brain { jobs.append(Job(brain: brain, words: request.words, began: clock())) }
@@ -319,37 +339,47 @@ final class Work {
         switch reach {
         case "mail": text = L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?")
         case "messages": text = L("D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?")
-        case "calendar": text = L("D'ici, je n'ai pas accès à ton agenda. Je regarde à l'écran ?")
+        case "calendar": text = L("Ton agenda, je ne le lis que devant toi. Je le fais ?")
         case "files": text = L("D'ici, je n'ai pas accès à tes fichiers. Je regarde à l'écran ?")
         default: text = L("J'ai besoin de l'écran quelques secondes.")
         }
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), folded: late(request.began)) { [weak self] reply in
             guard reply == .yes else { return false }
-            self?.start(request)
+            self?.start(request, anywhere: reach == "calendar")
             return true
         })
     }
 
-    private func askAgent(_ request: Request, _ order: String) {
-        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
-        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), folded: late(request.began)) { [weak self] reply in
-            if let self, reply == .yes {
-                var request = request
-                request.more["agent"] = order
-                self.starting[request.id] = request
-                self.post(request)
-            }
+    /// What it is to be handed is shown whole. `named`: they asked for their agent, and nothing but their words went into the
+    /// order: the time to read it, and it goes. Else it waits for a yes: it may hold words that somebody else wrote.
+    private func askAgent(_ request: Request, _ order: String, named: Bool) {
+        let shown = Judge.shown(order, marks: true)
+        let hand = { [weak self] in
+            guard let self else { return }
+            var request = request
+            request.more["agent"] = order
+            self.starting[request.id] = request
+            self.post(request)
+        }
+        if named {
+            let line = Activity.Line(mode: .behind, text: L("Je confie à ton agent : %@", shown), button: .stop)
+            return top.show(.init(id: request.id, line: line, folded: late(request.began), stops: { L("C'est arrêté.") }, goes: hand))
+        }
+        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.") + "\n" + shown
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), folded: late(request.began)) { reply in
+            if reply == .yes { hand() }
             return true
         })
     }
 
-    /// In front, as their own words: first the window they had when they asked. Without it, nothing is done.
-    private func start(_ request: Request) {
+    /// In front, as their own words: first the window they had when they asked. Without it, nothing is done; `anywhere`: it is
+    /// not about a window.
+    private func start(_ request: Request, anywhere: Bool = false) {
         let go = { [weak self] (there: Bool) in
             guard let self else { return }
             if let why = there ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
         }
-        if let spot = request.spot { spot.comeBack(go) } else { go(true) }
+        if let spot = request.spot, !anywhere { spot.comeBack(go) } else { go(true) }
     }
 
     /// « Prends l'écran et… »: they gave it themselves.

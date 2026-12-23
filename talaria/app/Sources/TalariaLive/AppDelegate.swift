@@ -41,8 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.prewarm()
     }
 
+    private func askOnce() {
+        if !accessAsked { accessAsked = true; askAccess() }
+    }
+
     func follow(_ phase: SessionController.Phase) {
-        if phase != .idle && !accessAsked { accessAsked = true; askAccess() }
+        if phase != .idle { askOnce() }
         // Without it nothing on screen can be done: said when a session opens, not found out later.
         if phase == .connecting { invite() }
     }
@@ -66,7 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Activity.shared.guided = Settings.shared.data.guided
         NotchEdge.shared.update()
-        _ = behind  // it is told when the capsule leaves an agent at work, or when the Mac sleeps
+        // Made now: it is told when the capsule leaves an agent at work, or when the Mac sleeps.
+        behind.work?.looks = { [weak self] in if !CGPreflightScreenCaptureAccess() { self?.askOnce() } }
         holdKeys()
         opened(CommandLine.arguments)
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }

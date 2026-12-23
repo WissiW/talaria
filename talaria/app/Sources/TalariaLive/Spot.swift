@@ -15,7 +15,7 @@ final class MacSpot: Spot {
     private var app: NSRunningApplication?
     private var window: AXUIElement?
     private var title = ""
-    private var picture: Data?
+    private var shot: (picture: Data, window: Veil.Window, page: Veil.Page)?
 
     init() { queue.async { self.take() } }
 
@@ -24,16 +24,39 @@ final class MacSpot: Spot {
         guard let app else { return }
         window = Inspector.frontWindow(of: app)
         title = Inspector.frontWindowTitle()
-        guard CGPreflightScreenCaptureAccess(), SafetyGuard().frontIsProtected() == nil, let frame = Inspector.frontWindowFrame() else { return }
-        picture = Self.capture(app.processIdentifier, frame)
+        guard CGPreflightScreenCaptureAccess(), SafetyGuard().frontIsProtected() == nil, let frame = Inspector.frontWindowFrame(),
+              let there = Self.inFront(app.processIdentifier, frame) else { return }
+        let page = page(there)
+        guard let picture = Self.capture(there.id), let after = Self.inFront(app.processIdentifier, frame), after.id == there.id else { return }
+        // Another page may have come while it was taken.
+        let now = self.page(after)
+        guard !there.browser || (now.address ?? after.title) == (page.address ?? there.title), Self.mayLeave(after, now) else { return }
+        shot = (picture, there, page)
     }
 
-    private static func capture(_ pid: pid_t, _ frame: CGRect) -> Data? {
+    private func page(_ there: Veil.Window) -> Veil.Page {
+        there.browser ? window.map { Veil.read($0, until: Date().addingTimeInterval(0.5)) } ?? .init() : .init()
+    }
+
+    /// The first there, front to back, unless something in it is protected: one of two pages side by side is enough.
+    static func inFront(_ pid: pid_t, _ frame: CGRect) -> Veil.Window? {
+        Veil.windows().first { $0.pid == pid && $0.layer == 0 && abs($0.frame.minX - frame.minX) < 3 && abs($0.frame.minY - frame.minY) < 3 && abs($0.frame.width - frame.width) < 3 }
+            .flatMap { isCovered($0) ? nil : $0 }
+    }
+
+    private static func isCovered(_ window: Veil.Window) -> Bool {
+        let cover = Veil.now(fresh: true)
+        return cover.windows.contains(window.id) || cover.apps.contains(window.pid)
+    }
+
+    /// Judged once more by the lists there are now: at the first hold, the apps and sites they protect come after the picture.
+    static func mayLeave(_ window: Veil.Window, _ page: Veil.Page) -> Bool { Veil.cover([window]) { _ in page }.why.isEmpty }
+
+    private static func capture(_ id: CGWindowID) -> Data? {
         let done = DispatchSemaphore(value: 0)
         var image: CGImage?
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, _ in
-            guard let window = content?.windows.first(where: { $0.owningApplication?.processID == pid && $0.windowLayer == 0
-                && abs($0.frame.minX - frame.minX) < 3 && abs($0.frame.minY - frame.minY) < 3 && abs($0.frame.width - frame.width) < 3 }) else { done.signal(); return }
+            guard let window = content?.windows.first(where: { $0.windowID == id }) else { done.signal(); return }
             let size = ScreenStreamer.frameSize(display: window.frame.size, maxWidth: 0), how = SCStreamConfiguration()
             how.width = Int(size.width)
             how.height = Int(size.height)
@@ -49,8 +72,8 @@ final class MacSpot: Spot {
 
     func seen() -> [String: Any] {
         queue.sync {
-            guard let picture else { return ["hidden": true] }
-            return ["image": picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title]
+            guard let shot, Self.mayLeave(shot.window, shot.page), !Self.isCovered(shot.window) else { return ["hidden": true] }
+            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title]
         }
     }
 

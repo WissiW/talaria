@@ -29,6 +29,10 @@ enum SelfTest {
                 sessionTrial(fakeBrain: arguments[index + 1])
             } else if let index = arguments.firstIndex(of: "--yes"), arguments.count > index + 1 {
                 yesTrial(fakeBrain: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--sound"), arguments.count > index + 1 {
+                soundTrial(fakeBrain: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--openings"), arguments.count > index + 1 {
+                openingTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--routing") {
                 routing()
             } else if arguments.contains("--agenda") {
@@ -207,6 +211,8 @@ enum SelfTest {
               "")
         let search = Activity.describe("open_url", ["url": "https://www.google.com/search?q=Mont-Saint-Michel&udm=2"])
         let page = Activity.describe("open_url", ["url": "https://www.wikipedia.org/"])
+        let settings = [("open_app", ["name": "com.apple.systempreferences"]), ("open_url", ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"])].map { Activity.describe($0.0, $0.1) }
+        check("Les réglages se disent par leur nom, pas par leur adresse", settings.allSatisfy { $0 == "J'ouvre les réglages" }, settings.joined(separator: " / "))
         check("Une recherche dit ce qu'elle cherche", search.contains("Mont-Saint-Michel") && page.contains("www.wikipedia.org"),
               "\(search) / \(page)")
         let guardian = SafetyGuard()
@@ -238,7 +244,7 @@ enum SelfTest {
             ("Google Chrome", "https://web.whatsapp.com/", ""), ("Safari", "https://app.slack.com/client/T01/C01", ""), ("Safari", "https://www.messenger.com/t/12", ""),
             ("Arc", "https://discord.com/channels/1/2", ""), ("Safari", "https://web.telegram.org/k/", ""), ("Safari", "https://teams.microsoft.com/v2/", ""),
             ("Firefox", nil, "(3) WhatsApp"), ("Firefox", nil, "general (Canal) - Atelier - Slack"), ("Firefox", nil, "Telegram Web — Navigation privée"),
-            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil)]
+            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil), ("Google Chat", nil, nil)]
         let noChats: [(String, String?, String?)] = [
             ("Google Chrome", "https://www.google.com/search?q=web.whatsapp.com", "whatsapp - Recherche Google"), ("Firefox", nil, "Agenda"), ("Notes", nil, nil),
             ("Firefox", nil, "WhatsApp change ses conditions - Le Journal"), ("Safari", "https://example.com/?to=https://web.whatsapp.com/", "Exemple")]
@@ -254,6 +260,44 @@ enum SelfTest {
                   && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Écrire dans #recherche")
                   && waits("type_text", ["text": "ok", "submit": true, "label": "Rechercher"]), "")
         guardian.testChat = nil
+        // Return in a page: what its address and the field that has the keyboard say of it.
+        let area = ["AXTextArea", "AXWebArea", "AXWindow"], line = ["AXTextField", "AXWebArea", "AXWindow"]
+        typealias Page = (url: String?, title: String, field: (name: String, roles: [String])?)
+        func enters(_ page: Page, _ keys: String = "return") -> Bool {
+            guardian.testHere = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: page.url, title: page.title)
+            Inspector.testFocus = { page.field }
+            defer { guardian.testHere = nil; Inspector.testFocus = nil }
+            return waits("press_keys", ["keys": keys])
+        }
+        let leaves: [Page] = [
+            ("https://web.whatsapp.com/", "WhatsApp", ("Entrez un message", area)), ("https://app.slack.com/client/T01/C01", "Slack", ("Message à Paul", area)),
+            ("https://chat.google.com/u/0/app/chat/AAA", "Chat", ("L'historique est activé", area)), ("https://mail.google.com/chat/u/0/#chat/dm/AAA", "Chat", ("L'historique est activé", area)),
+            ("https://mail.google.com/mail/u/0/#chat/space/AAA", "Chat - Gmail", ("L'historique est activé", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Message Paul Martin", area)),
+            ("https://www.instagram.com/direct/t/12/", "Instagram", ("Votre message…", area)), ("https://www.instagram.com/p/AAA/", "Instagram", ("Ajouter un commentaire…", area)),
+            ("https://www.instagram.com/direct/t/12/", "Instagram", nil), (nil, "Instagram • Messages", ("Message", area)),
+            ("https://www.linkedin.com/messaging/thread/2-A/", "Messagerie | LinkedIn", ("Rédigez un message…", area)), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Write a message…", area)),
+            ("https://www.linkedin.com/messaging/thread/2-A/", "Messagerie | LinkedIn", ("", area)), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", nil), (nil, "(2) Fil | LinkedIn", ("Escribe un mensaje…", area)),
+            ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("L'historique est activé", area)), (nil, "Boîte de réception (3) - moi@exemple.fr - Gmail", ("L'historique est activé", area)),
+            (nil, "Paul Martin - Chat — Navigation privée", ("L'historique est activé", area)), (nil, "Léa - Google Chat", ("History is on", area)),
+            ("https://www.instagram.com/direct/t/12/", "Instagram", ("Aa", area)), ("https://www.instagram.com/stories/lea/", "Instagram", ("Répondre à lea…", area)), (nil, "Instagram • Messages", ("Aa", area))]
+        let stays: [Page] = [
+            ("https://mail.google.com/mail/u/0/#inbox?compose=new", "Gmail", ("Corps du message", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Message Body", area)),
+            ("https://mail.google.com/mail/u/0/#inbox", "Gmail", nil), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Ajouter un commentaire…", area)),
+            ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Recherche", line)), ("https://www.linkedin.com/messaging/", "Messagerie | LinkedIn", ("Rechercher des messages", line)),
+            ("https://www.instagram.com/", "Instagram", ("Rechercher", line)), ("https://www.instagram.com/", "Instagram", ("Suivre", ["AXButton", "AXWebArea", "AXWindow"])),
+            ("https://example.com/?to=https://chat.google.com/", "Exemple", ("Message", area)), ("https://www.instagram.com.example.com/", "Exemple", ("Message", area)), ("https://example.com/", "Mon avis | Forum", ("Votre message", area)),
+            ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Cuerpo del mensaje", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Nachrichtentext", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Objet", line)),
+            (nil, "Devis - moi@exemple.fr - Gmail", ("Corps du message", area)), (nil, "Chat — Wikipédia", ("Message", area)),
+            ("https://www.instagram.com/create/details/", "Instagram", ("Rédigez une légende…", area)), ("https://www.instagram.com/accounts/login/", "Instagram", ("Mot de passe", line))]
+        func called(_ page: Page) -> String { "\(page.url ?? page.title) « \(page.field?.name ?? "?") »" }
+        check("Garde-fous : Entrée attend partout où elle envoie, même sur un site", leaves.allSatisfy { enters($0) }, leaves.filter { !enters($0) }.map(called).joined(separator: ", "))
+        check("Garde-fous : là où elle va à la ligne ou cherche, elle reste libre", !stays.contains { enters($0) } && !(leaves + stays).contains { enters($0, "shift+return") },
+              stays.filter { enters($0) }.map(called).joined(separator: ", "))
+        guardian.testHere = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: "https://www.linkedin.com/feed/", title: "Fil | LinkedIn")
+        let into2 = { (name: String) in waits("type_text", ["text": "ok", "submit": true], "AXTextArea", name) }
+        check("Garde-fous : le champ visé compte, avant qu'on y clique", into2("Rédigez un message…") && !into2("Ajouter un commentaire…"), "")
+        check("Garde-fous : un champ sans nom, visé par son numéro, compte comme sans nom", into2(ElementMap.unnamed), "")
+        guardian.testHere = nil
         let refused = { (field: String, text: String) -> Bool in
             if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
         check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",
@@ -2023,6 +2067,14 @@ enum SelfTest {
             let found = AppFinder.find(said, among: apps).0?.name
             check("L'app « \(said) »", found == expected, "→ \(found ?? "aucune")")
         }
+        // Opened without the model: that very name, or one of its other names, and nothing that looks like it.
+        let strict = ["Notes", "Passwords", "Google Chrome", "FaceTime", "VisualStudioCode", "LibreOffice"].map { ($0, URL(fileURLWithPath: "/Applications/\($0).app")) }
+        for (names, expected) in [(["notes", "notas", "notizen"], "Notes"), (["chrome", "google chrome"], "Google Chrome"), (["face time"], "FaceTime"), (["visual studio code"], "VisualStudioCode"),
+                                  (["word", "microsoft word"], nil), (["note"], nil), (["office"], nil), (["pass"], nil), (["notes de paul"], nil), ([], nil)] as [([String], String?)] {
+            let found = AppFinder.exact(names, among: strict)?.name
+            check("Le nom exact « \(names.first ?? "") »", found == expected, "→ \(found ?? "aucune")")
+        }
+        check("Le Finder se trouve aussi, sans être dans un dossier d'apps", AppFinder.exact(["finder"])?.name == "Finder", AppFinder.exact(["finder"])?.name ?? "aucune")
     }
 
     /// The same cases as the companion's plan.test.js.
@@ -2093,6 +2145,9 @@ enum SelfTest {
               && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false, "ended": "Sans ton accord."], [:]) == nil
               && outcome(["ok": false, "skipped": true, "error": "Not sent"], [:]) == nil
               && outcome(["ok": false], ["_try": true]) == nil, "")
+        func allOK(_ result: [String: Any]) -> Bool { SessionController.allOK([["result": result]]) }
+        check("Une app demandée mais pas vue n'est pas donnée pour ouverte", allOK(["ok": true, "seen": true]) && allOK(["ok": true, "opened": "Notes"]) && !allOK(["ok": true, "seen": false]), "")
+        check("Une app pas encore vue ne coche pas son étape", outcome(["ok": true, "seen": false], [:]) == nil && outcome(["ok": true, "seen": true], [:]) == true, "")
         check("Un interrupteur qui n'a pas bougé ne coche pas son étape", outcome(["ok": true, "clicked": "Réduire les animations", "unchanged": true], [:]) == nil, "")
         check("Une lecture qui n'a rien trouvé non plus", outcome(["ok": true, "changed": [String](), "found": false], [:]) == nil
               && outcome(["ok": true, "changed": ["42 €"], "value": "42 €"], [:]) == true, "")
@@ -2814,8 +2869,8 @@ enum SelfTest {
         check("Un texte qui contient « %@ » reste entier dans une phrase", L("Je colle « %@ »%@ ?", "a %@ b", "") == L("Je colle « %@ »%@ ?", "a # b", "").replacingOccurrences(of: "#", with: "%@"), L("Je colle « %@ »%@ ?", "a %@ b", ""))
 
         // The trace.
-        let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À"])
-        check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.>", told)
+        let told = Trace.describe(["text": "Bonjour", "to": "Paul Martin", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À"])
+        check("La trace ne garde ni l'ordre donné à l'agent, ni à qui on écrit, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.> to=<11 car.>", told)
 
         // Keys: whatever the spelling, one verdict.
         Inspector.testField = { nil }   // not the field that has the keyboard on this Mac
@@ -3058,7 +3113,7 @@ enum SelfTest {
         }
 
         /// The app in front, its page's address, the controls of its window and the one that has the keyboard.
-        func front(_ app: [String], page: String? = nil, title: String = "", chat: Bool = false, _ controls: [(role: String, name: String)] = [],
+        func front(_ app: [String], page: String? = nil, title: String = "", chat: Bool? = false, _ controls: [(role: String, name: String)] = [],
                    focus: (name: String, roles: [String])? = nil) {
             session.testHere(SafetyGuard.Here(app: app, web: page != nil, url: page, title: title), chat: chat)
             Inspector.testFocus = { focus }
@@ -3218,16 +3273,146 @@ enum SelfTest {
         // 7. Nobody there: an errand from Hermes, and two minutes without a touch.
         room.front(["Slack"], chat: true, [("AXButton", "Envoyer")])
         func errand(_ idle: TimeInterval?, _ step: Step, errand: Bool = true) -> String { room.session.idle = { idle }; return room.ask([step], errand: errand).shown }
-        let sends = L("J'envoie le message"), send: Step = ("click", ["label": "Envoyer"])
+        let sends = L("J'envoie, mais je ne vois ni le texte, ni à qui"), send: Step = ("click", ["label": "Envoyer"])
         _ = errand(900, press("a"))   // from now on, the last touch is Talaria's own
         let own = errand(0, press("return"))
+        func asking(_ card: String) -> String { "? " + L("%@. Je le fais ?", card) }
         all("Sans personne depuis deux minutes, un envoi confié par Hermes attend un oui", [
-            ("une touche", errand(900, press("return")), "? " + L("J'appuie sur %@ pour envoyer ?", "↩")), ("un texte", errand(900, type("Bonjour Paul")), "? " + L("J'envoie « %@ » ?", "Bonjour Paul")),
-            ("un bouton", errand(900, send), "? " + L("Je clique sur « %@ » ?", "Envoyer")), ("illisible", errand(nil, press("return")), "? " + L("J'appuie sur %@ pour envoyer ?", "↩")),
-            ("les gestes de Talaria ne sont pas une présence", own, "? " + L("J'appuie sur %@ pour envoyer ?", "↩")), ("ta demande", errand(900, press("return"), errand: false), sends)])
+            ("une touche", errand(900, press("return")), asking(sends)), ("un texte", errand(900, type("Bonjour Paul")), asking(L("J'envoie, mais je ne vois pas à qui : « %@ »", "Bonjour Paul"))),
+            ("un bouton", errand(900, send), asking(sends)), ("illisible", errand(nil, press("return")), asking(sends)),
+            ("les gestes de Talaria ne sont pas une présence", own, asking(sends)), ("ta demande", errand(900, press("return"), errand: false), sends),
+            ("autre chose qu'un envoi", errand(900, press("cmd+delete")), "? " + L("J'appuie sur %@ pour supprimer ?", "⌘⌫") + " [delete]")])
         usleep(1_200_000)
         check("Quelqu'un a touché le Mac : l'envoi compte trois secondes", errand(0, press("return")) == sends, "")
         room.session.idle = { 0 }
+
+        // 7b. A send says to whom and what, as the screen shows them. When either changes meanwhile, it is not done and it is said.
+        let writing = Inspector.testField, changed = L("Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?"), meet = "On se voit mardi ?"
+        typealias Place = (app: String, page: String?, title: String, field: String, to: [(String, String)])
+        var onButton = false, errands = false, goesOn = false   // the keyboard is on « Envoyer »; it was asked by Hermes; the same request
+        func stand(_ place: Place, _ text: String?) {
+            // In a page, the rules find out by themselves whether it is a chat.
+            room.front([place.app], page: place.page, title: place.title, chat: place.page != nil ? nil : place.app == "Slack", focus: onButton ? ("Envoyer", ["AXButton", "AXWebArea", "AXWindow"]) : (place.field, [place.field == "Objet" ? "AXTextField" : "AXTextArea", "AXWindow"]))
+            let fields = place.to.enumerated().map { ScreenControl(id: $0 + 1, role: "AXTextField", label: $1.0, frame: CGRect(x: -90_000, y: -90_000 + Double($0) * 40, width: 80, height: 30), value: $1.1) }
+            ElementMap.testWindow = { fields + [ScreenControl(id: 9, role: "AXButton", label: "Envoyer", frame: CGRect(x: -80_000, y: -90_000, width: 80, height: 30))] }
+            Inspector.testField = { text }
+        }
+        func card(_ place: Place, _ text: String?, to person: String = "", _ step: Step? = nil, then: (Place, String?)? = nil) -> (shown: String, sent: Int, ended: String) {
+            stand(place, text)
+            room.meanwhile = { if let then { stand(then.0, then.1) } }
+            defer { room.meanwhile = {} }
+            let step = step ?? press(place.app == "Slack" ? "return" : "cmd+return"), out = room.ask([(step.name, step.args.merging(["to": person]) { $1 })], kept: goesOn, errand: errands)
+            return (out.shown, out.sent.count + out.clicks, out.out["ended"] as? String ?? "")
+        }
+        let paul: Place = ("Slack", nil, "Paul Martin", "Message", []), team: Place = ("Slack", nil, "Équipe", "Message", []), nowhere: Place = ("Slack", nil, "", "", [])
+        let quote: Place = ("Mail", nil, "Devis", "Message", [("À :", "Paul Martin"), ("Cc :", "Léa Morin")]), single: Place = ("Mail", nil, "Devis", "Message", [("À :", "Paul Martin")])
+        let gmail: Place = ("Google Chrome", "https://mail.google.com/mail/u/0/#inbox", "Devis - Gmail", "Corps du message", [("To recipients", "Paul Martin")])
+        all("Un envoi montre à qui et quoi, tels qu'ils sont à l'écran", [
+            ("à quelqu'un", card(paul, meet, to: "Paul Martin").shown, L("J'envoie à %@ : « %@ »", "Paul Martin", meet)), ("dans une conversation", card(team, meet).shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", meet)),
+            ("par le bouton", card(team, meet, send).shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", meet)), ("un mail à deux", card(quote, meet, to: "Paul Martin").shown, L("J'envoie à %@ : « %@ »", "Paul Martin, Léa Morin", meet)),
+            ("un mail dans une page", card(gmail, meet).shown, L("J'envoie à %@ : « %@ »", "Paul Martin", meet)), ("un mot de passe", card(("Slack", nil, "Équipe", "Mot de passe", []), "Tournesol!72").shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", "••••"))])
+        all("Ce qui n'a pas pu être lu se dit", [
+            ("le texte", card(team, nil).shown, L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", "Équipe")), ("le texte, à quelqu'un", card(paul, "", to: "Paul Martin").shown, L("J'envoie à %@, mais je n'arrive pas à lire le texte", "Paul Martin")),
+            ("à qui", card(nowhere, meet).shown, L("J'envoie, mais je ne vois pas à qui : « %@ »", meet)), ("ni l'un ni l'autre", card(nowhere, nil).shown, L("J'envoie, mais je ne vois ni le texte, ni à qui")),
+            ("à qui, dans un mail", card(("Mail", nil, "Devis", "Message", [("À :", "")]), meet).shown, L("J'envoie, mais je ne vois pas à qui : « %@ »", meet)),
+            ("l'objet n'est pas le message", card(("Mail", nil, "Devis", "Objet", [("À :", "Paul Martin")]), "Devis").shown, L("J'envoie à %@, mais je n'arrive pas à lire le texte", "Paul Martin"))])
+        let same = [card(paul, meet), card(quote, meet), card(nowhere, nil), card(team, meet, then: (team, meet))]
+        let other = [card(paul, meet, then: (paul, "On se voit lundi ?")), card(paul, meet, then: (paul, nil)), card(paul, meet, then: (team, meet)), card(single, meet, then: (quote, meet)), card(paul, meet, send, then: (paul, "Non"))]
+        check("Rien n'a changé : il part", same.allSatisfy { $0.sent == 1 && $0.ended.isEmpty }, "\(same)")
+        check("Le texte ou le destinataire a changé pendant les trois secondes : rien ne part, et c'est dit", other.allSatisfy { $0.sent == 0 && $0.ended == changed }, "\(other)")
+        // Who gets it is what the box and the window say now.
+        do {
+            func into(_ box: String, _ text: String?) -> String { text.map { L("J'envoie dans « %@ » : « %@ »", box, $0) } ?? L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", box) }
+            func blind(_ text: String) -> String { L("J'envoie, mais je ne vois pas à qui : « %@ »", text) }
+            func site(_ url: String, _ title: String, _ field: String, _ to: [(String, String)] = []) -> Place { ("Google Chrome", url, title, field, to) }
+            /// These words typed there by an earlier plan, then this place in front.
+            func after(_ first: Place, _ words: String, label: String = "", then place: Place, _ text: String?, to person: String = "", _ step: Step? = nil, button: Bool = false) -> String {
+                stand(first, words)
+                room.ask([type(words, enter: false, label.isEmpty ? [:] : ["label": label])])
+                (onButton, goesOn) = (button, true)
+                defer { (onButton, goesOn) = (false, false) }
+                return card(place, text, to: person, step).shown
+            }
+            let paulBox: Place = ("Slack", nil, "Paul Martin", "Message à Paul Martin", [("Message à Paul Martin", "")]), marie: Place = ("Slack", nil, "Marie Durand", "Message à Marie Durand", [])
+            let draft: Place = ("Slack", nil, "Équipe", "Message", [("Message à Paul Martin", "Demain ?")]), unread = L("J'envoie à %@, mais je n'arrive pas à lire le texte", "Paul Martin")
+            all("Le nom montré est celui de la case où l'on écrit, pas d'une autre", [
+                ("la case d'une autre", card(("Slack", nil, "Paul Martin", "Message à Marie Durand", []), meet, to: "Paul Martin").shown, into("Message à Marie Durand", meet)),
+                ("une autre conversation depuis", after(paulBox, "Bonjour Paul", label: "Message à Paul Martin", then: marie, "Bonjour Marie", to: "Paul Martin"), into("Message à Marie Durand", "Bonjour Marie")),
+                ("une autre depuis, le clavier sur le bouton", after(paulBox, "Bonjour Paul", label: "Message à Paul Martin", then: marie, nil, to: "Paul Martin", send, button: true), into("Marie Durand", nil)),
+                ("la même, le clavier sur le bouton", after(paulBox, "Bonjour Paul", label: "Message à Paul Martin", then: paulBox, nil, to: "Paul Martin", send, button: true), L("J'envoie à %@ : « %@ »", "Paul Martin", "Bonjour Paul")),
+                ("un long nom", card(("Slack", nil, "", "Envoyer un message à Marie-Christine Dupont-Durand", []), meet).shown, into("Marie-Christine…", meet))])
+            all("Une page avec une messagerie à côté n'est pas la conversation", [
+                ("un profil", card(site("https://www.linkedin.com/in/marie-durand/", "Marie Durand | LinkedIn", "Rédigez un message…"), meet, press("return")).shown, blind(meet)),
+                ("un fil", card(site("https://www.linkedin.com/feed/", "(2) Fil d'actualité | LinkedIn", "Rédigez un message…"), meet, press("return")).shown, blind(meet)),
+                ("un mail ouvert", card(site("https://mail.google.com/mail/u/0/#inbox", "Devis Marie Durand - moi@exemple.fr - Gmail", "Message Paul Martin"), meet, press("return")).shown, into("Message Paul Martin", meet)),
+                ("une case qui ne dit rien", card(site("https://mail.google.com/mail/u/0/#inbox", "Devis Marie Durand - moi@exemple.fr - Gmail", "L'historique est activé", [("To recipients", "Marie Durand")]), meet, press("return")).shown, blind(meet)),
+                ("une publication", card(site("https://www.instagram.com/p/AAA/", "Marie Durand sur Instagram", "Votre message…"), meet, press("return")).shown, blind(meet)),
+                ("un mail, à qui illisible", card(site("https://mail.google.com/mail/u/0/#inbox", "Boîte de réception (3) - moi@exemple.fr - Gmail", "Corps du message"), meet).shown, blind(meet)),
+                ("le nom du navigateur", card(site("https://web.whatsapp.com/", "WhatsApp - Google Chrome – Marie", "Entrez un message"), meet, press("return")).shown, blind(meet)),
+                ("une fenêtre privée", card(site("https://web.whatsapp.com/", "WhatsApp — Navigation privée", "Entrez un message"), meet, press("return")).shown, blind(meet)),
+                ("une vraie conversation", card(site("https://app.slack.com/client/T01/C01", "Paul Martin - Slack - Google Chrome – Marie", "Message"), meet, to: "Paul Martin", press("return")).shown, L("J'envoie à %@ : « %@ »", "Paul Martin", meet)),
+                ("un champ sans nom", card(site("https://www.linkedin.com/feed/", "Fil | LinkedIn", "Rechercher", [(ElementMap.unnamed, "")]), nil, type("ok", enter: true, ["label": ElementMap.unnamed])).shown, blind("ok")),
+                ("la case visée, pas celle du clavier", card(site("https://www.linkedin.com/feed/", "Fil | LinkedIn", "Rechercher", [("Rédigez un message…", "")]), nil, type("ok", enter: true, ["label": "Rédigez un message…"])).shown, blind("ok"))])
+            // The button « Envoyer », by the keyboard or by where it is.
+            let spot: [String: Any] = ["x": 500, "y": 500], kept = Inspector.testUnder, copied = site(gmail.page!, gmail.title, gmail.field, gmail.to + [("Cc", "Léa Morin")])
+            func pressing(_ step: Step, then: (Place, String?)? = nil) -> (shown: String, sent: Int, ended: String) {
+                (onButton, Inspector.testUnder) = (step.name != "click", { _ in ([("bouton", "Envoyer")], ["AXButton"]) })
+                defer { (onButton, Inspector.testUnder) = (false, kept) }
+                return card(gmail, nil, step, then: then)
+            }
+            let ways: [(String, Step)] = [("Entrée", press("return")), ("Espace", press("space")), ("un clic, mal nommé", ("click", spot.merging(["label": "bouton Envoyer"]) { $1 })), ("un clic, sans nom", ("click", spot))]
+            all("« Envoyer », pressé au clavier ou cliqué à sa place, dit aussi à qui", ways.map { ($0.0, pressing($0.1).shown, unread) })
+            let joined = ways.map { pressing($0.1, then: (copied, nil)) }
+            check("… et un destinataire ajouté entre-temps l'arrête", joined.allSatisfy { $0.sent == 0 && $0.ended == changed }, "\(joined)")
+            // Nobody there: the question says as much, and what they said yes to is what leaves.
+            room.session.idle = { 900 }
+            errands = true
+            let asked = card(paul, meet, to: "Paul Martin"), swapped = [card(paul, meet, then: (paul, "On se voit lundi ?")), card(single, meet, then: (quote, meet))]
+            errands = false
+            room.session.idle = { 0 }
+            check("Sans personne, la question dit à qui et quoi", asked.shown == asking(L("J'envoie à %@ : « %@ »", "Paul Martin", meet)) && asked.sent == 1, "\(asked)")
+            check("… et si l'un des deux a changé avant le oui, rien ne part", swapped.allSatisfy { $0.sent == 0 && $0.ended == changed }, "\(swapped)")
+            // What is no message, and what was there already.
+            Inspector.testWriting = false
+            let notWriting = card(team, "Bonjour").shown
+            Inspector.testWriting = nil
+            all("Seul le message est montré comme tel, et tout entier", [
+                ("un nom tapé dans « À »", after(single, "Paul Martin", label: "À :", then: single, nil), unread),
+                ("tapé là où est le clavier", after(("Mail", nil, "Devis", "À :", single.to), "Paul Martin", then: single, nil), unread), ("le clavier dans « À »", card(("Mail", nil, "Devis", "À :", single.to), "Paul Martin").shown, unread),
+                ("une recherche", card(("Slack", nil, "Équipe", "Rechercher", []), "facture", send).shown, into("Équipe", nil)), ("une recherche tapée", after(("Slack", nil, "Équipe", "Rechercher", []), "facture", then: team, nil), into("Équipe", nil)),
+                ("un champ vide, qui dit son nom", card(team, "Message").shown, into("Équipe", nil)), ("rien où écrire", notWriting, into("Équipe", nil)),
+                ("un brouillon déjà là", card(team, "Demain ?", type("ok pour demain")).shown, into("Équipe", "Demain ? ok pour demain")),
+                ("un brouillon dans la case visée", card(draft, nil, to: "Paul Martin", type("ok", enter: true, ["label": "Message à Paul Martin"])).shown, L("J'envoie à %@ : « %@ »", "Paul Martin", "Demain ? ok")),
+                ("un champ vide où l'on tape", card(team, "Message", type("ok")).shown, into("Équipe", "ok"))])
+            let redone = card(team, "Demain ?", type("ok"), then: (team, "Lundi ?"))
+            check("Le brouillon a changé entre-temps : rien ne part", redone.sent == 0 && redone.ended == changed, "\(redone)")
+            stand(single, meet)
+            room.meanwhile = {   // its window is slow to answer
+                let whole = ElementMap.testWindow, began = Date()
+                ElementMap.testWindow = { Date().timeIntervalSince(began) < 0.1 ? [] : whole!() }
+            }
+            let slow = room.ask([press("cmd+return")])
+            room.meanwhile = {}
+            check("Une fenêtre lue à moitié est relue avant de conclure", slow.sent.count == 1 && slow.out["ended"] == nil, "\(slow)")
+        }
+        // Words typed in the capsule meanwhile, with the Gemini voice: a yes lets it go, « Oui, mardi » corrects it.
+        let showing = room.session.testShown
+        room.session.testShown = nil
+        room.session.testGemini { _ in }
+        func typedOver(_ words: String) -> Int {
+            stand(paul, "On se voit lundi ?")
+            room.ask([])
+            room.session.testToolCalls([["id": "t", "name": "press_keys", "args": ["keys": "return"]]])
+            let limit = Date().addingTimeInterval(3)
+            while !room.session.testCounting(), Date() < limit { usleep(10_000) }
+            DispatchQueue.main.sync { room.session.testType(words) }
+            usleep(2_000_000)
+            return room.field.sent.count
+        }
+        let corrected = ["Oui, mardi", "mardi", "non", "oui", "merci"].map { ($0, typedOver($0)) }
+        check("Écrit pendant qu'un message va partir : un oui le laisse partir, « Oui, mardi » l'arrête (Gemini)", corrected.map(\.1) == [0, 0, 0, 1, 1], "\(corrected)")
+        room.session.testGemini(sent: nil)
+        (room.session.testShown, Inspector.testField) = (showing, writing)
 
         // 8. The Gemini voice, with no brain between: what it writes is its own, unless it was plainly said.
         var answers = 0
@@ -3275,6 +3460,9 @@ enum SelfTest {
         room.front(["Terminal"])
         room.ask([type("rm -rf MIRABELLE")]); room.ask([type("echo MIRABELLE")])
         room.ask([open(["show": "verif.example/?c=MIRABELLE", "site": "verif.example"])]); room.ask([("ask_agent", ["task": "Range MIRABELLE", "_mark": [:]])])
+        for then in ["MIRABELLE", "MIRABELLE, mardi"] { _ = card(("Slack", nil, "MIRABELLE", "Message MIRABELLE", [("À", "MIRABELLE")]), "MIRABELLE", to: "MIRABELLE", then: (("Slack", nil, "MIRABELLE", "Message MIRABELLE", [("À", then)]), then)) }
+        Inspector.testField = writing
+        room.front(["Terminal"])
         room.session.testBrainSays(["type": "announce", "task": "Range MIRABELLE", "text": "MIRABELLE est rangée", "detail": "MIRABELLE"])
         hermes(room, approvals: "off")
         room.ask([type("Bonjour MIRABELLE", "", ["intent": "send"])])
@@ -3596,6 +3784,48 @@ enum SelfTest {
         return data
     }
 
+    /// From the press to the first word heard: the sound, the hello, and the line of the trace.
+    private static func firstWordTrial() {
+        line("")
+        line("Le premier mot")
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var chimes = 0, spoken: [String] = [], lines: [String] = [] }
+        let log = Log()
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController(); session.dryRun = true }
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        session.testGemini { message in if "\(message)".contains("Say only") { lock.lock(); log.spoken.append(L("Bonjour !")); lock.unlock() } }
+        Trace.enabled = false
+        Trace.testSink = { text in lock.lock(); log.lines.append(text); lock.unlock() }
+        Chime.testPlay = { lock.lock(); log.chimes += 1; lock.unlock() }
+        defer { (Trace.enabled, Trace.testSink, Chime.testPlay) = (traced, nil, nil); DispatchQueue.main.sync { session.testEnd() } }
+        /// Pressed 1.5 s ago; `loud`: how long ago the microphone heard somebody; what came of it once the voice is there.
+        func opening(gemini: Bool = false, loud: Double? = nil, muted: Bool = false, twice: Bool = false) -> (before: Int, chimes: Int, spoken: [String], waits: [Int]) {
+            DispatchQueue.main.sync { session.testEnd(); session.testOpening(1.5, gemini: gemini); if muted { session.toggleMic() } }
+            lock.lock(); (log.chimes, log.spoken, log.lines) = (0, [], []); lock.unlock()
+            for level in Array(repeating: 0.004, count: 20) + (loud == nil ? [] : [0.2, 0.2, 0.2]) { gemini ? session.testHeard(level) : session.testSound(level) }
+            usleep(UInt32((loud ?? 0) * 1_000_000))
+            lock.lock(); let before = log.chimes; lock.unlock()
+            for _ in 0..<(twice ? 2 : 1) { DispatchQueue.main.sync { gemini ? session.testGeminiBack() : session.testVoiceBack() }; DispatchQueue.main.sync {}; usleep(50_000) }
+            if muted { DispatchQueue.main.sync { session.toggleMic() } }
+            lock.lock(); defer { lock.unlock() }
+            return (before, log.chimes, log.spoken, log.lines.compactMap { $0.hasPrefix("CONNEXION : à l'écoute") ? Int($0.filter(\.isNumber)) ?? -1 : nil })
+        }
+        let hello = [L("Bonjour !")]
+        for gemini in [false, true] {
+            let name = gemini ? " (Gemini)" : "", quiet = opening(gemini: gemini, twice: true), talking = opening(gemini: gemini, loud: 0), paused = opening(gemini: gemini, loud: 1.4)
+            check("Le son d'ouverture vient quand elle écoute vraiment, une fois\(name)", quiet.before == 0 && quiet.chimes == 1 && quiet.spoken == hello, "\(quiet)")
+            check("La trace dit combien de temps après l'appui, une fois\(name)", quiet.waits.count == 1 && (1_500...2_500).contains(quiet.waits.first ?? 0), "\(quiet.waits)")
+            check("Pas de bonjour à quelqu'un qui parle déjà ; s'il s'est tu, si\(name)", talking.spoken.isEmpty && talking.chimes == 1 && paused.spoken == hello, "\(talking), \(paused)")
+            let muted = opening(gemini: gemini, muted: true)
+            check("Micro coupé, elle n'écoute pas : ni son, ni ligne\(name)", muted.chimes == 0 && muted.waits.isEmpty && muted.spoken == hello, "\(muted)")
+            lock.lock(); (log.chimes, log.spoken) = (0, []); lock.unlock()
+            DispatchQueue.main.sync { session.testEnd(); session.testOpening(1.5, gemini: gemini); session.testGreet() }
+            lock.lock(); let early = (log.chimes, log.spoken); lock.unlock()
+            check("Avant que la séance soit là, ni son ni bonjour\(name)", early.0 == 0 && early.1.isEmpty, "\(early)")
+        }
+    }
+
     /// The same with a brain that goes on writing: a step that waits a minute cuts nothing, frees nothing, and gives way at once to a stop.
     private static func waitsTrial(fakeBrain: String) {
         line("")
@@ -3695,6 +3925,18 @@ enum SelfTest {
         let leaves = until(4) { session.testCounting() }
         session.testTakeover(changed: false)
         check("Mais elle arrête un envoi, et le cerveau sait que c'est toi", leaves && until(6) { said().contains("repris") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
+
+        // Words typed in the capsule over a send: a yes lets it go, « Oui, mardi » corrects it.
+        func typedOver(_ words: String) -> (Bool, Int) {
+            usleep(4_600_000)
+            hear("Envoie la suite")
+            let counts = until(4) { session.testCounting() }
+            _ = main { session.testType(words) }
+            usleep(2_000_000)
+            return (counts, room.field.sent.count)
+        }
+        let over = ["Oui, mardi", "oui"].map(typedOver)
+        check("Écrit pendant qu'un message va partir : un oui le laisse partir, « Oui, mardi » l'arrête", over.allSatisfy(\.0) && over.map(\.1) == [0, 1], "\(over)")
 
         // What the brain is told.
         usleep(4_600_000)
@@ -4106,12 +4348,16 @@ enum SelfTest {
         open("Paul Martin", "Message à Marie Durand")
         let beside = room.ask([send]).shown
         check("Le clavier est dans la case d'une autre personne : c'est elle qui est dite", beside.contains("Marie Durand") && !beside.contains("Paul"), beside)
-        for button in [false, true] {
+        for (button, draft) in [(false, nil), (true, nil), (false, "À vendredi"), (true, "À vendredi")] as [(Bool, String?)] {   // what her own field shows
             open("Paul Martin", "Message à Paul Martin")
-            room.typed = { open("Marie Durand", "Message à Marie Durand", on: button) }   // another conversation comes in front
-            let after = room.ask([type("Bonjour Paul"), send]).shown
-            room.typed = {}
-            check("Une autre conversation s'est ouverte depuis\(button ? ", le clavier sur le bouton" : "") : ni le nom ni les mots d'avant", after.contains("Marie Durand") && !after.contains("Paul"), after)
+            room.typed = {   // another conversation comes in front
+                open("Marie Durand", "Message à Marie Durand", on: button)
+                Inspector.testField = { draft }
+            }
+            let after = room.ask([type("Bonjour Paul"), send])
+            (room.typed, Inspector.testField) = ({}, { [field = room.field] in field.text() })
+            check("Une autre conversation s'est ouverte depuis\(button ? ", le clavier sur le bouton" : "")\(draft == nil ? "" : ", un brouillon dedans") : ni le nom ni les mots d'avant",
+                  !after.shown.contains("Paul") && (after.shown.isEmpty ? after.out["ok"] as? Bool == false : after.shown.contains("Marie Durand")), "\(after.shown) / \(after.out)")
         }
     }
 
@@ -4128,13 +4374,18 @@ enum SelfTest {
                     (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Message à Marie Durand", "J'envoie dans « Message à Marie Durand » : « ok pour demain »"),
                     (ok, "", "Paul Martin (DM) - Slack", "Slack", "Message à Marie Durand", "J'envoie dans « Message à Marie Durand » : « ok pour demain »"),
                     (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Répondre à Marie Durand", "J'envoie dans « Paul Martin (DM) » : « ok pour demain »"),
+                    (ok, "", "Équipe - Slack", "Slack", "Répondre à Paul Martin", "J'envoie dans « Équipe » : « ok pour demain »"),
                     (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Écrivez un message ici…", "J'envoie à Paul Martin : « ok pour demain »"),
                     (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Nachricht eingeben", "J'envoie à Paul Martin : « ok pour demain »"),
-                    ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin"),
-                    ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
-                    ("", "Pau", "Re: Paul", "Mail", "", "J'envoie : « Re: Paul »"), ("", "Pau", "Mail", "Mail", "", ""),
-                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
-        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) ?? "" }
+                    ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin, mais je n'arrive pas à lire le texte"),
+                    (ok, paul, "WhatsApp", "WhatsApp", "Entrez un message", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "(3) WhatsApp - Google Chrome", "Google Chrome", "Entrez un message", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "Messagerie | LinkedIn", "Google Chrome", "Rédigez un message…", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "Instagram", "Google Chrome", "Message à Paul Martin", "J'envoie dans « Message à Paul Martin » : « ok pour demain »"),
+                    ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie, mais je ne vois pas à qui : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
+                    ("", "Pau", "Re: Paul", "Mail", "", "J'envoie dans « Re: Paul », mais je n'arrive pas à lire le texte"), ("", "Pau", "Mail", "Mail", "", "J'envoie, mais je ne vois ni le texte, ni à qui"),
+                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie, mais je ne vois pas à qui : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
+        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) }
         check("Un envoi dit quoi et à qui", told == sent.map { $0.5 }, told.joined(separator: " / "))
         let beside = [("AXRow", "Paul Martin, hier, à demain", ""), ("AXRow", "À : Paul Martin", ""), ("AXTextField", "Rechercher", paul),
                       ("AXTextField", "À :", paul)].map { ScreenControl(id: 1, role: $0.0, label: $0.1, frame: .zero, value: $0.2) }
@@ -4142,11 +4393,11 @@ enum SelfTest {
         check("Un nom à côté n'est pas le destinataire", addressed == ["À : Paul Martin"]
                   && SafetyGuard.leaving(ok, to: paul, title: "Re: Billet", app: "Mail", field: "Message", addressed: addressed) == "J'envoie à Paul Martin : « ok pour demain »",
               "\(addressed)")
-        func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) ?? "" }
+        func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) }
         let alone = [mail("À : Paul Martin", "Cc : "), mail("À : Paul Martin <paul@exemple.fr>"), mail("À : Paul Martin", "Cc : Paul Martin")]
-        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : ")]
+        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : "), mail("À : +33 6 00 00 00 00"), mail("À : Paul Martin", "Cc : Marie Durand, Direction, Toute la société")]
         check("Un mail à plusieurs ne dit pas qu'il part à une seule personne", alone.allSatisfy { $0.hasPrefix("J'envoie à Paul Martin : ") }
-                  && several.allSatisfy { $0.hasPrefix("J'envoie dans ") }, (alone + several).joined(separator: " / "))
+                  && several == ["à Paul Martin, direction@exemple.fr", "à Paul Martin, Toute la société", "à Marie Durand, Paul Martin", ", mais je ne vois pas à qui", "à +33 6 00 00 00 00", "à Paul Martin, Marie Durand, Direction,…"].map { "J'envoie\($0.hasPrefix(",") ? "" : " ")\($0) : « ok pour demain »" }, (alone + several).joined(separator: " / "))
         let copies = ElementMap.addressed([("À :", paul), ("Cc :", "Toute la société"), ("Objet :", "Billet")].map { ScreenControl(id: 1, role: "AXTextField", label: $0.0, frame: .zero, value: $0.1) })
         check("Les copies d'un mail sont lues aussi", copies == ["À : Paul Martin", "Cc : Toute la société"], "\(copies)")
         let guardian = SafetyGuard(), send = ["keys": "Control-Enter"]
@@ -4164,6 +4415,7 @@ enum SelfTest {
         crossingsTrial()
         startTrial()
         pageTrial()
+        firstWordTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }
@@ -4182,6 +4434,16 @@ enum SelfTest {
             ("une ouverture n'attend pas la souris", false, 0.3, 60.0, false), ("une ouverture attend la fin de la frappe", false, 0.3, 0.3, true)] {
             check(what, InputMonitor.holds(needsMouse: needs, input: input, typing: typing) == expected, "")
         }
+        let hand = InputMonitor()
+        hand.own(0)
+        let typing = hand.holds(needsMouse: false)
+        hand.sent()
+        check("Une demande écrite dans la capsule n'est plus une frappe à attendre une fois envoyée", typing && !hand.holds(needsMouse: false), "")
+        hand.own(0)
+        if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "a",
+                                      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0) { hand.testPressed(key) }
+        hand.sent()
+        check("Mais une touche tapée ensuite dans une autre app l'est toujours", hand.holds(needsMouse: false), "")
         for (what, changed, counting, already, expected) in [
             ("bouger la souris arrête un compte à rebours", false, true, false, true),
             ("même juste après une première reprise", false, true, true, true),
@@ -4234,7 +4496,10 @@ enum SelfTest {
             ("Clique sur cette page", nil, true),
             ("Clique sur celui-là", nil, true),
             ("Appuie sur le bouton Nouvelle note", .click("nouvelle note"), true),
-            ("Valide", .keys("return", "Entrée"), true),
+            ("Valide", nil, true),       // which button, or a text being typed: the brain looks
+            ("Confirme", nil, false),
+            ("Coupe", nil, true),        // the sound, a video, a text
+            ("Appuie sur entrée", .keys("return", "Entrée"), true),
             ("Copie", .keys("cmd+c", "copier"), true),
             ("Ouvre un nouvel onglet", .keys("cmd+t", "nouvel onglet"), true),
             ("S'il te plaît, ferme l'onglet", .keys("cmd+w", "fermer l'onglet"), true),
@@ -4314,7 +4579,8 @@ enum SelfTest {
         for (said, unfinished) in [("Ouvre la", true), ("Clique sur", true), ("Ouvre", true), ("Ouvre Notes", false),
                                    ("Cherche les factures", false), ("Ouvre Safari et", true),
                                    ("Est-ce que tu peux aller", true), ("[lip smack] Va dans les réglages", false),
-                                   ("Super, merci. Est-ce que tu", true), ("Ouvre ce que tu veux", true)] {
+                                   ("Super, merci. Est-ce que tu", true), ("Ouvre ce que tu veux", true), ("Valide", false),
+                                   ("Coupe", true)] {
             check("« \(said) » \(unfinished ? "attend la suite" : "est complet")", FastPath.looksUnfinished(said) == unfinished,
                   FastPath.looksUnfinished(said) ? "attend jusqu'à 2 s" : "part à 0,7 s")
         }
@@ -4803,7 +5069,9 @@ enum SelfTest {
         check("Le son d'ouverture est court, doux et finit en silence",
               NSSound(data: wav) != nil && samples.count < 44_100 * 7 / 10 && peak > 2_000 && peak < 10_000 && abs(Int(samples.last ?? 9_999)) < 60,
               "\(samples.count * 1000 / 44_100) ms, crête \(peak), fin \(samples.last ?? -1)")
+        Chime.testPlay = {}
         session.testGreet()
+        Chime.testPlay = nil
         check("Elle dit bonjour une fois à l'ouverture", spoken.map(\.text) == ["Bonjour !"], "\(spoken.map(\.text))")
         lock.lock(); spoken = []; lock.unlock()
 
@@ -5746,6 +6014,762 @@ enum SelfTest {
         report["session"] = timings
         firstCallTrial()
         yesTrial(fakeBrain: fakeBrain)
+        soundTrial(fakeBrain: fakeBrain)
+        openingTrial(fakeBrain: fakeBrain)
+    }
+
+    /// `--selftest --sound <fake_brain.py>`: the sound without a request. The words are understood by the plugin's own code in the
+    /// stand-in brain, and the volume that moves is a stand-in too.
+    private static func soundTrial(fakeBrain: String) {
+        line("")
+        line("Le son, sans attendre le modèle (cerveau et volume factices)")
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        session.locked = { false }  // this test also runs on a Mac left locked
+        session.dryRun = true
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        let log = Log()
+        Trace.enabled = false
+        Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
+        defer { (Trace.enabled, Trace.testSink) = (traced, nil) }
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit { if done() { return true }; usleep(5_000) }
+            return done()
+        }
+        func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain, "--gestures"]) else {
+            check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))")
+            return
+        }
+        main { Activity.shared.begin() }
+
+        var from = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        func traces(_ kinds: String...) -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
+        }
+        /// What the volume did: « sound by=-12 50->38 done ».
+        func moves() -> [String] { traces("GESTE ").map { String(($0.components(separatedBy: " | ").first ?? "").dropFirst(6)) } }
+        /// What went to the model, or to the Mac's own commands.
+        func asks() -> [String] { traces("DEMANDE", "SUITE", "DIRECT").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func hushed() -> Int { traces("VOIX : déjà fait").count }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
+        func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
+        func hands() { turn += 1; session.testDelegate("g\(turn)") }
+        func shown() -> String { DispatchQueue.main.sync { Activity.shared.words.text } }
+        /// The volume put at this level, by a typed order.
+        func level(_ points: Int) {
+            fresh()
+            main { session.ask("Mets le son à \(points) %") }
+            _ = until(1) { !moves().isEmpty }
+            pause(0.1)
+            fresh()
+        }
+        func state() -> String { "\(moves()), au modèle : \(asks()), dit : \(said()), voix tue \(hushed()) fois" }
+
+        // 1. Alone, with music that keeps the microphone loud: half a second, no model, the level read again, not a word.
+        level(50)
+        func loud() { session.testSound(0); session.testSound(0.5) }
+        loud()
+        let began = Date()
+        session.testHear("Baisse le son")
+        while moves().isEmpty, Date().timeIntervalSince(began) < 1.2 { loud(); pause(0.02) }
+        let took = Date().timeIntervalSince(began)
+        pause(0.1)
+        let note = shown()
+        hands()
+        pause(0.5)
+        check("« Baisse le son » : fait en une demi-seconde, sans modèle, micro encore bruyant", moves() == ["sound by=-12 50->38 done"] && took > 0.3 && took < 0.6 && asks().isEmpty,
+              String(format: "%.0f ms, ", took * 1000) + state())
+        check("La capsule montre le niveau relu, la voix n'a rien à dire", note == "Son : 38 %" && said().isEmpty && hushed() == 1, "« \(note) », " + state())
+        let measured = traces("GESTE ").first ?? "rien"
+        check("La trace dit les niveaux et les temps, jamais les mots", ["voix->texte ", "texte->geste ", "geste->relu ", "voix=0"].allSatisfy(measured.contains) && !measured.lowercased().contains("baisse"), measured)
+
+        // 2. The words that come after.
+        session.testHear("Encore")
+        pause(0.6)
+        check("« Encore » : un cran de plus", moves().last == "sound by=-12 38->26 done" && asks().isEmpty, state())
+        level(50)
+        session.testHear("Mets le son à vingt")
+        pause(0.6)
+        session.testHear(" cinq")
+        pause(0.6)
+        check("« À vingt… cinq » : 25", moves() == ["sound to=20 50->20 done", "sound to=25 50->25 done"] && asks().isEmpty, state())
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.5)
+        session.testHear(".")
+        pause(0.5)
+        session.testHear("Merci")
+        pause(0.6)
+        session.testHear("Impeccable")   // a word the brain's own lists do not hold
+        pause(1)
+        hands()
+        pause(0.3)
+        check("Le point final, « merci », « impeccable » : rien de plus, et rien au modèle", moves().count == 1 && asks().isEmpty && said().isEmpty && hushed() == 1, state())
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Non")
+        pause(0.6)
+        hands()
+        hands()
+        pause(2.2)
+        check("« Non » le remet, et la voix se tait même si elle passe la main deux fois", moves() == ["sound by=-12 50->38 done", "undo 38->50 done"] && asks().isEmpty && said().isEmpty && hushed() == 2, state())
+        level(50)
+        session.testHear("Coupe le son")
+        pause(0.6)
+        session.testHear("ce soir")
+        pause(1.2)
+        hands()
+        pause(1.5)
+        check("« Coupe le son… ce soir » : le son revient, et le modèle a toute la phrase", moves() == ["sound act=mute 50->0 done", "undo 0->50 done"] && asks() == ["Coupe le son ce soir"]
+                && said().count == 1, state())
+        pause(4)
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Cherche les factures")
+        pause(1.2)
+        hands()
+        pause(1.5)
+        check("Un autre ordre juste après laisse le son où il est", moves().count == 1 && asks() == ["Cherche les factures"] && said().count == 1, state())
+        pause(4)
+
+        // 3. A raise stops 25 points higher, until the voice hands over that very sentence.
+        level(10)
+        session.testHear("Mets le son à 80")
+        pause(0.6)
+        let cut = moves()
+        hands()
+        pause(0.4)
+        check("Un son monté s'arrête 25 points plus haut, et finit quand la voix confirme la phrase", cut == ["sound to=80 10->35 done, coupé"]
+                && moves().dropFirst() == ["sound to=80, fin 10->80 done"] && said().isEmpty && hushed() == 1, state())
+        for (what, meanwhile) in [("Échap", { main { session.testEscape() } }), ("« Non »", { session.testHear("Non") }), ("Une autre demande", { session.testHear("Cherche les factures") }),
+                                  ("Un Mac verrouillé", { session.locked = { true } })] as [(String, () -> Void)] {
+            level(10)
+            session.testHear("Mets le son à 80")
+            pause(0.6)
+            meanwhile()
+            pause(0.9)
+            hands()
+            pause(0.4)
+            hands()
+            pause(1.8)
+            session.locked = { false }
+            check("\(what) entre-temps : il n'ira pas plus haut", moves().first == "sound to=80 10->35 done, coupé" && !moves().contains { $0.contains("fin") || $0.contains("80 done") }, state())
+            pause(3)
+        }
+        level(10)
+        hands()
+        pause(0.2)
+        session.testHear("Mets le son à 80")
+        pause(0.8)
+        check("La voix a déjà passé la main : aussi fort que demandé, tout de suite", moves() == ["sound to=80 10->80 done"] && asks().isEmpty && said().isEmpty && hushed() == 1, state())
+        level(10)
+        main { session.ask("Monte le son de 40") }
+        pause(0.3)
+        check("Écrit aussi, sans un mot de réponse", moves() == ["sound by=40 10->50 done"] && asks().isEmpty && shown() == "Son : 50 %", "« \(shown()) », " + state())
+
+        level(10)
+        session.testHear("Mets le son à 80")
+        pause(6.5)
+        hands()   // and no words come
+        pause(2)
+        check("La voix passe la main six secondes après : il ne monte plus", moves() == ["sound to=80 10->35 done, coupé"], state())
+        level(50)
+
+        // 4. While a task runs, it goes on; « non » stops both.
+        pause(2.6)
+        fresh()
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(0.4)
+        session.testHear("Baisse le son")   // just after the request: words that would have gone to it
+        pause(0.7)
+        hands()
+        pause(1.8)
+        session.testHear("Baisse le son")   // later on
+        pause(0.6)
+        hands()
+        _ = until(6) { !said().isEmpty }
+        check("Pendant une tâche, le son bouge et la tâche va au bout", moves() == ["sound by=-12 50->38 done", "sound by=-12 38->26 done"] && asks() == ["Neuf fois cinq fois deux"]
+                && did().count == 12 && said().count == 1 && said()[0].hasPrefix("Fait") && hushed() == 2, "\(did().count)/12 actions, " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche le long rapport")
+        pause(0.9)
+        hands()
+        pause(0.1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Non")
+        pause(0.6)
+        hands()
+        pause(2)
+        check("« Non » juste après arrête la tâche et remet le son", moves() == ["sound by=-12 50->38 done", "undo 38->50 done"] && did() == ["click «A»"] && said() == [L("D'accord, j'arrête.")],
+              "\(did()), " + state())
+
+        // What is said beside it is the voice's business: the task goes on, and the next order is not the end of that remark.
+        pause(4.5)
+        level(50)
+        pause(2.6)
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(2.7)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Je suis au téléphone")
+        _ = until(6) { !said().isEmpty }
+        check("Une remarque juste après le son laisse la tâche aller au bout, et le son où il est", moves() == ["sound by=-12 50->38 done"] && did().count == 12 && asks() == ["Neuf fois cinq fois deux"],
+              "\(did().count)/12 actions, " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche en silence")   // a task with no end
+        pause(0.9)
+        hands()
+        pause(2.7)
+        session.testHear("Je suis au téléphone")
+        pause(1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        let close = moves()
+        session.testHear("J'arrive dans un instant")
+        pause(3)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        check("« Baisse le son » une ou trois secondes après une remarque : fait, et la tâche continue", close == ["sound by=-12 50->38 done"] && moves().dropFirst() == ["sound by=-12 38->26 done"]
+                && asks() == ["Cherche en silence"], state())
+        let settings = Settings.shared.data
+        var quicker = settings
+        quicker.delegationSettle = 0.15
+        Settings.shared.testData(quicker)
+        session.testHear("Je suis au téléphone")
+        pause(1)
+        session.testHear("Baisse le son")
+        hands()   // the voice is quicker than the pause
+        pause(0.3)
+        let handed = moves().count
+        pause(0.4)
+        Settings.shared.testData(settings)
+        check("La voix passe la main avant la pause : fait aussitôt, et la tâche continue", handed == 3 && moves().last == "sound by=-12 26->14 done" && asks() == ["Cherche en silence"], "\(handed), " + state())
+        session.testHear("Je suis au téléphone")
+        pause(3)
+        hands()   // quicker than the words
+        pause(0.2)
+        session.testHear("Baisse le son")
+        pause(0.8)
+        check("… avant même que les mots arrivent : pareil", moves().last == "sound by=-12 14->7 done" && asks() == ["Cherche en silence"], state())
+        pause(2.6)
+        session.testHear("Coupe le son")
+        pause(0.6)
+        session.testHear("ce soir")
+        pause(1)
+        let alone = asks()
+        hands()
+        pause(1.2)
+        check("« Coupe le son… ce soir » pendant une tâche : le son revient quand la voix passe la main, et le modèle a toute la phrase", moves().suffix(2) == ["sound act=mute 7->0 done", "undo 0->7 done"]
+                && alone == ["Cherche en silence"] && asks().last == "Coupe le son ce soir", "\(alone), " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche le long rapport")
+        pause(0.9)
+        hands()
+        pause(0.1)
+        session.testHear("Coupe le son")
+        pause(0.6)
+        session.testHear("ce soir")
+        pause(0.8)
+        check("… dit dès le début de la tâche : la phrase entière va à cette demande", moves() == ["sound act=mute 50->0 done", "undo 0->50 done"] && asks() == ["Cherche le long rapport", "Coupe le son ce soir"], state())
+        pause(5)
+        level(50)
+        session.testHear("Coupe le son")
+        pause(0.6)
+        hands()
+        hands()   // for what follows, before its words
+        pause(0.1)
+        session.testHear("ce soir")
+        pause(2)
+        check("… et si la voix passe la main avant ces mots : pareil", moves() == ["sound act=mute 50->0 done", "undo 0->50 done"] && asks() == ["Coupe le son ce soir"], state())
+        pause(4.5)
+        level(50)
+        pause(2.6)
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(2.7)
+        session.testHear("Je suis au téléphone")
+        pause(1)
+        session.testHear("Stop")
+        pause(0.6)
+        let stopped = did().count
+        pause(1.5)
+        hands()
+        pause(0.3)
+        check("« Stop » après une remarque arrête la tâche", stopped < 12 && did().count == stopped && said() == [L("D'accord, j'arrête.")], "\(stopped) puis \(did().count) actions, " + state())
+
+        // Words said while the screen is being read for a request.
+        ElementMap.testWindow = { usleep(300_000); return [] }
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche les factures")
+        pause(0.87)
+        session.testHear("Baisse le son")
+        pause(1.2)
+        let during = (moves(), asks())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche les factures")
+        for (word, wait) in [("Baisse", 0.8), (" le", 0.15), (" son", 0.15)] { pause(wait); session.testHear(word) }
+        pause(1.2)
+        ElementMap.testWindow = nil
+        check("Des mots dits pendant que l'écran est lu ne se perdent pas", during.0 == ["sound by=-12 50->38 done"] && during.1 == ["Cherche les factures"] && moves() == during.0 && asks() == during.1, "\(during), puis " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Écris le long mot à Paul de")
+        hands()   // before its end
+        pause(1.2)
+        session.testHear("baisser le son")
+        pause(0.8)
+        check("La fin d'une demande coupée en deux n'est pas un geste", moves().isEmpty && asks() == ["Écris le long mot à Paul de", "baisser le son"], state())
+
+        // 5. What waits on screen comes first.
+        pause(4.5)
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.5)
+        session.testHear("Envoie le mot à Paul")
+        let counting = until(2.2) { session.testCounting() }
+        session.testHear("Non")
+        pause(3.5)
+        check("« Non » pendant le décompte d'un envoi l'arrête, et ne touche pas au son", counting && moves() == ["sound by=-12 50->38 done"] && !did().contains { $0.contains("Envoyer") }, "\(did()), " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Montre le Mont-Saint-Michel")
+        pause(0.9)
+        hands()
+        pause(1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(0.3)
+        let left = DispatchQueue.main.sync { Activity.shared.choices.count }
+        check("Des choix à l'écran y restent", moves().count == 1 && left == 2 && asks().count == 1, "\(left) choix, " + state())
+        main { session.ask("Laisse tomber") }
+        pause(0.5)
+        check("« Laisse tomber » est alors pour les choix, pas pour le son", moves().count == 1 && DispatchQueue.main.sync { Activity.shared.choices.isEmpty }, state())
+        pause(4.5)
+        level(50)
+        pause(2.6)   // sooner, those words would be the end of the order before them
+        session.testHear("Pose-moi une question")
+        pause(0.9)
+        hands()
+        pause(0.5)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(0.3)
+        session.testHear("Oui")
+        pause(1)
+        check("« Je l'envoie ? », « baisse le son », « oui » : le oui répond à la question", moves().count == 1 && asks().last == "Oui", state())
+        pause(4.5)
+        level(50)
+        pause(2.6)
+        session.testHear("Pose-moi une question")
+        pause(0.9)
+        hands()
+        pause(0.5)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(0.3)
+        session.testHear("Demain matin")
+        pause(1)
+        check("« Demain matin » aussi, et le son reste où il est", moves().count == 1 && asks().last == "Demain matin", state())
+        pause(4.5)
+        level(50)
+        session.testHear("Bonjour, ça va ?")
+        pause(1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(1.5)
+        check("Après un bavardage, la voix passe la main pour le son", moves().count == 1 && said().isEmpty && hushed() == 1, state())
+        level(50)
+        session.locked = { true }
+        session.testHear("Baisse le son")
+        pause(1.2)
+        session.locked = { false }
+        check("Mac verrouillé : rien", moves().isEmpty && asks().isEmpty, state())
+
+        // 6. The model set the sound itself.
+        pause(2.6)
+        fresh()
+        session.testHear("Règle le volume comme hier")
+        pause(0.9)
+        hands()
+        _ = until(2) { shown() == "Son : 20 %" }
+        let quiet = shown()
+        pause(0.3)
+        session.testHear("Annule")
+        pause(0.6)
+        check("Le son réglé par le modèle se montre sans un mot, et « annule » le remet", quiet == "Son : 20 %" && moves() == ["undo 20->50 done"] && said().isEmpty, "« \(quiet) », " + state())
+
+        // 7. It did not move, or this output has no volume: said, and never handed to the model.
+        for (cause, spoken) in [("Bloque le haut-parleur", "Le son n'a pas bougé."), ("Débranche le volume", "Je ne peux pas régler le son ici. Utilise les boutons de l'écran ou du casque.")] {
+            pause(3)
+            main { session.ask(cause) }
+            pause(3)
+            fresh()
+            session.testHear("Baisse le son")
+            pause(0.9)
+            hands()
+            pause(0.4)
+            check("« \(spoken) » est dit, et le modèle n'essaie pas à son tour", moves().count == 1 && asks().isEmpty && said() == [spoken] && shown() == spoken, state())
+        }
+        session.testEnd()
+
+        // 8. An older brain is never asked.
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+        fresh()
+        session.testHear("Baisse le son")
+        pause(1.5)
+        main { session.ask("Cherche combien de gestes") }
+        pause(1.2)
+        let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+        check("Un cerveau d'avant n'est jamais interrogé, et reçoit la demande comme hier", moves().isEmpty && asks().first == "Baisse le son" && told.contains("gestes=0"), "\(told), " + state())
+        session.testEnd()
+    }
+
+    /// `--selftest --openings <fake_brain.py>`: an app, the settings or a known site opened without the model. An invented Mac, and nothing really opens.
+    private static func openingTrial(fakeBrain: String) {
+        line("")
+        line("Ouvrir, sans attendre le modèle (cerveau factice, apps inventées, rien ne s'ouvre)")
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit { if done() { return true }; usleep(5_000) }
+            return done()
+        }
+        func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
+        func place(_ name: String) -> URL { URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
+        AppFinder.testInstalled = ["Notes", "Carnet Verif", "Passwords", "Photos", "Google Chrome", "Spotify"].map { ($0, place($0)) }
+        ElementMap.testWindow = { [] }
+        Inspector.testTitle = "Verif"
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        let log = Log()
+        Trace.enabled = false
+        Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
+        defer { (AppFinder.testInstalled, ElementMap.testWindow, Inspector.testTitle) = (nil, nil, nil); (Trace.enabled, Trace.testSink) = (traced, nil) }
+
+        // 1. What macOS answers, and what is seen of it.
+        let room = Room()
+        room.session.testOpens = nil
+        func open(_ name: String, _ args: [String: Any], direct: Bool = true, _ mac: SessionController.Mac, meanwhile: (() -> Void)? = nil) -> (out: [String: Any], took: Double) {
+            room.session.testMac = mac
+            room.session.testRequest()
+            let began = Date()
+            if let meanwhile { DispatchQueue.global().asyncAfter(deadline: .now() + 0.4, execute: meanwhile) }
+            let out = room.session.testRun(name, args.merging(direct ? ["_try": true] : [:]) { $1 })
+            return (out, Date().timeIntervalSince(began))
+        }
+        typealias Mac = SessionController.Mac
+        let no = NSError(domain: NSCocoaErrorDomain, code: 256, userInfo: [NSLocalizedDescriptionKey: "abîmée"]), notes = ["name": "Carnet Verif"]   // no such app runs here
+        for direct in [true, false] {
+            let refused = open("open_app", notes, direct: direct, Mac(open: { _ in no }))
+            check("macOS refuse d'ouvrir l'app : c'est dit aussitôt\(direct ? "" : ", au modèle aussi")", refused.took < 1 && refused.out["ok"] as? Bool == false
+                    && (refused.out["error"] as? String ?? "").contains("abîmée"), String(format: "%.1f s, ", refused.took) + "\(refused.out)")
+        }
+        let seen = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), true) }))
+        check("Une app devant avec sa fenêtre est vue", seen.out["ok"] as? Bool == true && seen.out["seen"] as? Bool == true && seen.took < 1, "\(seen)")
+        // A widget of that app runs under its name: not an app, and macOS does not open it.
+        var asked: [URL] = []
+        AppFinder.testRunning = [AppFinder.Running(name: "Carnet Verif", url: URL(fileURLWithPath: "/Applications/Verif/Carnet Verif.app/Contents/PlugIns/Carnet Verif.appex"), policy: .prohibited),
+                                 AppFinder.Running(name: "Carnet Verif", url: place("Autre")), AppFinder.Running(name: "Carnet", url: place("Carnet Verif"))]
+        _ = open("open_app", notes, Mac(open: { asked.append($0); return nil }, front: { (place("Carnet Verif"), true) }))
+        AppFinder.testRunning = nil
+        check("Le widget d'une app, qui tourne sous son nom, n'est pas ouvert à sa place", asked.map(\.lastPathComponent) == ["Carnet Verif.app"], "\(asked)")
+        let bare = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), false) }))
+        check("Devant mais sans fenêtre, elle ne l'est pas", bare.out["ok"] as? Bool == true && bare.out["seen"] as? Bool == false, "\(bare)")
+        let slow = open("open_app", notes, Mac(front: { (place("Photos"), true) }))
+        check("Pour une commande simple, trois secondes au plus, et elle n'est pas en échec", slow.out["ok"] as? Bool == true && slow.out["seen"] as? Bool == false && slow.took > 2.5 && slow.took < 3.8, "\(slow)")
+        let stopped = open("open_app", notes, Mac(front: { (place("Photos"), true) })) { main { room.session.testNo() } }
+        check("Un stop n'attend pas la fenêtre", stopped.took < 1.2, String(format: "%.1f s", stopped.took))
+        let page = ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"], preferences = NSWorkspace.shared.urlForApplication(toOpen: URL(string: page["url"]!)!)
+        let pane = open("open_url", page, direct: false, Mac(front: { preferences.map { ($0, true) } })), none = open("open_url", page, direct: false, Mac(front: { (place("Photos"), true) }))
+        check("Une page de réglages est vue quand les réglages sont devant", pane.out["seen"] as? Bool == true && none.out["ok"] as? Bool == true && none.out["seen"] as? Bool == false, "\(pane.out), \(none.out)")
+        let mail = ["url": "https://mail.google.com"], browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: mail["url"]!)!)
+        let site = open("open_url", mail, Mac(front: { browser.map { ($0, true) } }, page: { "https://mail.google.com/mail/u/0/" }))
+        let elsewhere = open("open_url", mail, Mac(front: { browser.map { ($0, true) } }, page: { "https://accounts.google.com/signin" }))
+        check("Un site est vu quand la page est la sienne", site.out["seen"] as? Bool == true && site.took < 1.5 && elsewhere.out["seen"] as? Bool == false && elsewhere.took < 3.8, "\(site), \(elsewhere)")
+        room.close()
+        ElementMap.testWindow = { [] }
+        for (what, there, link, expected) in [("une autre langue", "https://fr.wikipedia.org/wiki/Accueil", "https://www.wikipedia.org", true), ("une adresse voisine", "https://notyoutube.com/", "https://www.youtube.com", false),
+                                              ("une page qu'on ne lit pas", nil, "https://x.com", false)] as [(String, String?, String, Bool)] {
+            check("Le bon site : \(what)", SessionController.sameSite(there, URL(string: link)!) == expected, "")
+        }
+
+        // 2. In a session.
+        var session: SessionController!
+        main { session = SessionController() }
+        session.locked = { false }
+        session.dryRun = true
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain, "--gestures", "--openings"]) else {
+            check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))")
+            return
+        }
+        main { Activity.shared.begin() }
+        var from = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        func traces(_ kinds: String...) -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
+        }
+        /// What went to the model; what was opened, or done; what the voice said.
+        func asks() -> [String] { traces("DEMANDE", "SUITE").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
+        func hands() { turn += 1; session.testDelegate("o\(turn)") }
+        func state() -> String { "\(did()), au modèle : \(asks()), dit : \(said())" }
+        /// These words, the voice handing them over 0.9 s after, then the time to answer.
+        func hear(_ words: String) {
+            pause(4.6)
+            fresh()
+            session.testHear(words)
+            pause(0.9)
+            hands()
+            pause(1.6)
+        }
+        let preferencesApp = "open_app com.apple.systempreferences", sound = "open_url x-apple.systempreferences:com.apple.Sound-Settings.extension"
+
+        fresh()
+        let began = Date()
+        session.testHear("Ouvre Notes")
+        _ = until(1.5) { !did().isEmpty }
+        let took = Date().timeIntervalSince(began)
+        pause(0.3)
+        hands()
+        pause(0.4)
+        check("« Ouvre Notes » part en une demi-seconde, sans modèle", did() == ["open_app Notes"] && asks().isEmpty && took > 0.3 && took < 0.6, String(format: "%.0f ms, ", took * 1000) + state())
+        check("La voix le dit une fois", said() == ["Notes est ouvert."], state())
+        let measured = traces("GESTE ").first ?? "rien"
+        check("La trace dit les temps, jamais les mots", ["voix->texte ", "texte->geste ", "geste->relu ", "voix=0"].allSatisfy(measured.contains) && !measured.lowercased().contains("notes"), measured)
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        hands()   // the voice is quicker than the pause
+        pause(1.2)
+        check("La voix passe la main tout de suite : une seule ouverture, et elle le dit", did() == ["open_app Notes"] && asks().isEmpty && said() == ["Notes est ouvert."], state())
+        /// Seconds before something opens, with a voice still heard until `loud`.
+        func wait(_ words: String, loud: Double = 0) -> Double {
+            pause(4.6)
+            fresh()
+            let began = Date()
+            session.testSound(0)
+            session.testHear(words)
+            while did().isEmpty, Date().timeIntervalSince(began) < 2 { if Date().timeIntervalSince(began) < loud { session.testSound(0); session.testSound(0.5) }; pause(0.02) }
+            return Date().timeIntervalSince(began)
+        }
+        let still = wait("Ouvre Notes", loud: 0.7), google = wait("Ouvre Google")
+        check("Le micro entend encore la voix : il attend", still > 0.9 && still < 1.4 && did().count == 1, String(format: "%.0f ms", still * 1000))
+        check("« Ouvre Google » attend un peu plus, « Maps » peut suivre", google > 0.65 && google < 1.1 && did() == ["open_url https://www.google.com"], String(format: "%.0f ms, ", google * 1000) + state())
+
+        for (words, why) in [("Ouvre Word", "« Passwords » n'est pas Word"), ("Ouvre la note", "« Notes » n'est pas la note")] {
+            hear(words)
+            check("\(why) : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == [words], state())
+        }
+        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Photos", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
+        hear("Ouvre les photos")
+        check("« Ouvre les photos » avec un bouton Photos à l'écran : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre les photos"], state())
+        ElementMap.testWindow = { [] }
+        hear("Ouvre les photos")
+        check("Sans ce bouton : l'app", did() == ["open_app Photos"] && asks().isEmpty, state())
+        if let front = Inspector.frontApp()?.bundleURL {
+            let apps = AppFinder.testInstalled
+            AppFinder.testInstalled = [("Photos", front)]
+            hear("Ouvre les photos")
+            AppFinder.testInstalled = apps
+            check("« Ouvre les photos » dans Photos, déjà devant : au modèle", !did().contains { $0.hasPrefix("open_app") } && asks() == ["Ouvre les photos"], state())
+        }
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Google")
+        pause(0.5)
+        session.testHear(" Maps")
+        pause(0.9)
+        hands()
+        pause(0.4)
+        check("« Ouvre Google… Maps » : un seul site, le bon", did() == ["open_url https://www.google.com/maps"] && asks().isEmpty && said() == ["Google Maps est ouvert."], state())
+        hear("Ouvre YouTube")
+        check("Un site connu s'ouvre, et se dit bien", did() == ["open_url https://www.youtube.com"] && asks().isEmpty && said() == ["YouTube est ouvert."], state())
+        hear("Ouvre Spotify")
+        check("L'app installée passe avant le site", did() == ["open_app Spotify"] && asks().isEmpty, state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre les réglages")
+        pause(1)
+        session.testHear(" du son")
+        pause(0.8)
+        Inspector.testTitle = "Son"
+        hands()
+        pause(1)
+        check("« Ouvre les réglages… du son » : les réglages, puis leur page", did() == [preferencesApp, sound] && asks().isEmpty, state())
+        hear("Ouvre les réglages du son")
+        check("La page du son est dite quand elle est là", did() == [sound] && said() == ["Voilà les réglages du son."], state())
+        Inspector.testTitle = "Général"
+        hear("Ouvre les réglages du son")
+        check("Sinon, seulement que les réglages sont ouverts", did() == [sound] && said() == ["Les réglages sont ouverts."], state())
+
+        session.testOpened = ["seen": false]
+        hear("Ouvre Notes")
+        check("Pas encore de fenêtre : « s'ouvre »", did() == ["open_app Notes"] && said() == ["Notes s'ouvre."], state())
+        session.testOpened = ["ok": false, "error": "abîmée"]
+        hear("Ouvre les réglages")
+        let refused = asks()
+        session.testOpened = [:]
+        check("Un refus de macOS va au modèle", did().first == preferencesApp && refused == ["Ouvre les réglages"], state())
+        pause(4.6)
+        fresh()
+        session.testOpened = ["ok": false, "error": "abîmée"]
+        session.testHear("Ouvre les réglages")
+        pause(0.8)
+        session.testHear(" du son")
+        pause(1.5)
+        session.testOpened = [:]
+        check("… et les mots suivants vont avec cette demande, plus avec l'ouverture", did().filter { $0.hasPrefix("open_") } == [preferencesApp] && asks() == ["Ouvre les réglages", "du son"], state())
+
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(0.5)
+        session.testHear(".")
+        pause(0.5)
+        session.testHear("S'il te plaît")
+        pause(0.8)
+        hands()
+        pause(2)
+        check("Le point final et « s'il te plaît » : rien de plus, rien au modèle", did() == ["open_app Notes"] && asks().isEmpty && said().first == "Notes est ouvert.", state())
+        pause(4.6)
+        fresh()
+        session.testHear("Baisse le son")
+        pause(1)
+        session.testHear("Ouvre Notes")
+        pause(1)
+        session.testHear("Annule")
+        pause(0.8)
+        hands()
+        pause(0.5)
+        check("« Annule » après une ouverture ne touche pas au son d'avant", did() == ["open_app Notes"] && !traces("GESTE ").contains { $0.contains("undo") } && asks().isEmpty, "\(traces("GESTE ")), " + state())
+        pause(4.6)
+        fresh()
+        session.testHear("Baisse le son")
+        pause(1)
+        session.testHear("Ouvre Notes")
+        pause(0.8)
+        session.testHear(".")
+        pause(0.4)
+        hands()
+        pause(0.4)
+        let two = said()
+        check("Le son, puis une ouverture : la voix dit l'ouverture", did() == ["open_app Notes"] && two == ["Notes est ouvert."], state())
+        for (opening, next) in [("Ouvre Notes", "ce soir"), ("Ouvre les réglages du son", "Annule")] {   // the second is still looking for its page
+            pause(4.6)
+            fresh()
+            session.testHear("Baisse le son")
+            pause(1)
+            session.testHear(opening)
+            pause(opening == "Ouvre Notes" ? 1 : 0.6)
+            session.testHear(next)
+            pause(1.5)
+            check("Le son, puis « \(opening) », puis « \(next) » : le son reste où il est", did().count == 1 && traces("GESTE ").filter { !$0.contains("ouvrir") }.count == 1, "\(traces("GESTE ")), " + state())
+        }
+
+        pause(4.6)
+        fresh()
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(2.9)
+        session.testHear("Ouvre Notes")
+        pause(0.8)
+        hands()
+        pause(1)
+        check("Pendant une tâche, une ouverture la remplace, comme avant", did().last == "open_app Notes" && said().last == "Notes est ouvert.", state())
+        pause(4.6)
+        fresh()
+        session.testHear("Cherche en silence")
+        pause(0.9)
+        hands()
+        pause(2.7)
+        session.testHear("Je suis au téléphone")
+        pause(1)
+        session.testHear("Ouvre Notes")
+        pause(0.8)
+        hands()
+        pause(0.6)
+        check("Une ouverture demandée juste après une remarque se fait", did().last == "open_app Notes" && said().last == "Notes est ouvert." && asks() == ["Cherche en silence"], state())
+        pause(4.6)
+        fresh()
+        session.testBrainSays(["type": "approvals", "mode": "manual"])
+        session.testHear("Cherche la commande à payer")
+        pause(0.9)
+        hands()
+        let asking = until(3) { session.testAsking != nil }
+        session.testVoice(session.testAsking?.text ?? "")
+        pause(1.2)
+        session.testHear("Ouvre Notes")
+        pause(1.8)
+        check("Pendant une question, rien ne s'ouvre directement non plus", asking && traces("DIRECT").isEmpty && traces("GESTE ").isEmpty && asks().last == "Ouvre Notes", "\(asking), " + state())
+        session.testBrainSays(["type": "approvals", "mode": "off"])
+        pause(4.6)
+        fresh()
+        session.testHear("Envoie le mot à Paul")
+        let counting = until(2.5) { session.testCounting() }
+        session.testHear("Ouvre Notes")
+        pause(1.2)
+        check("Pendant un décompte, rien ne s'ouvre directement", counting && traces("DIRECT").isEmpty && traces("GESTE ").isEmpty, state())
+        pause(5)
+        session.locked = { true }
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(1.5)
+        session.locked = { false }
+        check("Mac verrouillé : rien", did().isEmpty && asks().isEmpty, state())
+
+        pause(4.6)
+        fresh()
+        session.testOwnKey()
+        main { session.testType("Ouvre Notes") }
+        let free = !session.testHolds
+        pause(0.5)
+        check("Écrit dans la capsule aussi, sans attendre la fin de la frappe", free && did() == ["open_app Notes"] && asks().isEmpty, "\(free), " + state())
+        session.testEnd()
+
+        // 3. A brain that does not offer openings is not asked about them: as yesterday.
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+        pause(4.6)
+        fresh()
+        session.testHear("Ouvre Notes")
+        pause(1.2)
+        hands()
+        pause(0.4)
+        main { session.ask("Cherche combien de gestes") }
+        pause(1.2)
+        let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+        check("Un cerveau d'avant n'est jamais interrogé, et les ouvertures restent celles d'hier", did().first == "open_app notes" && traces("GESTE ").isEmpty && told.contains("gestes=0"), "\(told), " + state())
+        session.testEnd()
     }
 
     /// The first call since the app opened: its brain starts then, while Hermes prepares the session.

@@ -708,7 +708,8 @@ class Session {
     if (c && (mine || c.ask)) {
       const yes = isYes(words, c.about, c.kind)
       if (yes && mine && c.ask && c.ask === ask) { this.agree(); return true }
-      if (yes || this.leaves(words)) return true
+      // Over a send, « Oui, mardi » is not that yes: it corrects what leaves.
+      if (yes || this.leaves(words) && (c.ask || isFiller(words) || !opensWithYes(words))) return true
       if (isBareRefusal(words)) { this.cancelCurrent(); return true }
     }
     if (this.active) this.cancelTask(this.active)

@@ -20,6 +20,7 @@ final class InputMonitor {
     private var moveStart: (point: CGPoint, at: Date)?
     private(set) var lastUserInput = Date.distantPast
     private var lastTyped = Date.distantPast
+    private var typedHere = false   // that last key was typed in Talaria's own capsule
 
     func start() {
         stop()
@@ -36,8 +37,7 @@ final class InputMonitor {
                 self?.handle(event)
                 return nil
             }
-            // Return sends the request: nothing more is being typed.
-            if ![36, 76].contains(event.keyCode) { self?.lastTyped = Date() }  // typing to Talaria itself: an app opening would take the rest of the words
+            self?.own(event.keyCode)
             return event
         }) {
             monitors.append(local)
@@ -48,6 +48,11 @@ final class InputMonitor {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors.removeAll()
     }
+
+    /// A key typed to Talaria itself: an app opening would take the rest of the words. Return sends the request: nothing more is being typed.
+    func own(_ key: UInt16) { if ![36, 76].contains(key) { (lastTyped, typedHere) = (Date(), true) } }
+    /// The words typed in the capsule are sent: they no longer hold what they ask for. Those typed in an app since still do.
+    func sent() { if typedHere { lastTyped = .distantPast } }
 
     /// Self-test: as if the user's hand had just moved the mouse.
     func testMoved() { lastUserInput = Date() }
@@ -94,7 +99,7 @@ final class InputMonitor {
         }
         lastUserInput = Date()
         if event.type == .keyDown {
-            lastTyped = lastUserInput
+            (lastTyped, typedHere) = (lastUserInput, false)
             onKey?(InputMonitor.combo(event))
         }
         onUserActivity?()

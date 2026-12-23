@@ -48,7 +48,9 @@ Speak little, in the language the user speaks, and with « tu » to someone who 
 a few words when something needs the user, one short sentence when the backend reports it is done. No filler while \
 the backend works. If the user corrects you or says stop (« stop », « arrête »), pass it to the backend \
 immediately. The backend often starts on the user's words before you delegate and may already be done: delegate \
-anyway, and just say its result."""
+anyway, and just say its result.
+
+For the sound or the music: hand it over and say nothing at all, unless the backend gives you a sentence."""
 
 def _schema(node: Any) -> Any:
     """Gemini's OpenAPI-style declaration (types in capitals) → JSON Schema for Responses tools."""

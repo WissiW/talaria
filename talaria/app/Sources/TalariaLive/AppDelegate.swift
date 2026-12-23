@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var openedAt = Date.distantPast
     lazy var press: () -> Void = { [weak self] in self?.session.toggle() }
     /// The keys, whether macOS has them, and the end; the self-test puts its own.
-    var bind: (UInt32, UInt32, @escaping () -> Void) -> AnyObject? = { HotKey(keyCode: $0, modifiers: $1, handler: $2) }
+    var bind: (UInt32, UInt32, @escaping (_ pressed: Date) -> Void) -> AnyObject? = { HotKey(keyCode: $0, modifiers: $1, handler: $2) }
     var macKeeps: (UInt32, UInt32) -> Bool = { HotKey.keptByMacOS($0, $1) }
     var leave: () -> Void = { NSApp.terminate(nil) }
 
@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func holdKeys() {
         let data = Settings.shared.data
-        hotKey = bind(data.hotKeyCode, data.hotKeyModifiers) { [weak self] in self?.session.toggle() }
+        hotKey = bind(data.hotKeyCode, data.hotKeyModifiers) { [weak self] in self?.session.toggle(pressed: $0) }
         rebuildMenu()
         checkShortcut()
     }
@@ -152,7 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let keys = HotKey.offered.first(where: { $0.id == id }) else { return "unknown_choice" }
         guard !macKeeps(keys.code, keys.modifiers) else { return "taken" }
         if id == HotKey.id, hotKey != nil { return nil }
-        guard let new = bind(keys.code, keys.modifiers, { [weak self] in self?.session.toggle() }) else { return "taken" }
+        guard let new = bind(keys.code, keys.modifiers, { [weak self] in self?.session.toggle(pressed: $0) }) else { return "taken" }
         guard Settings.shared.keep({ $0.hotKeyCode = keys.code; $0.hotKeyModifiers = keys.modifiers }) else { return "not_kept" }
         hotKey = new
         rebuildMenu()

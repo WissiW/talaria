@@ -29,12 +29,13 @@ enum AppFinder {
     /// Whether a running app is the one at this location. Not by path alone: /Applications/Safari.app is a link to
     /// where Safari really runs from (a system volume), so the paths differ for the same app. Same bundle ID, or
     /// the same path once links are followed.
-    static func same(_ app: NSRunningApplication?, _ url: URL) -> Bool {
-        guard let app, let running = app.bundleURL else { return false }
+    static func same(_ app: NSRunningApplication?, _ url: URL) -> Bool { same(app?.bundleURL, app?.bundleIdentifier, url) }
+    static func same(_ running: URL?, _ id: String?, _ url: URL) -> Bool {
+        guard let running else { return false }
         if running.resolvingSymlinksInPath().standardizedFileURL == url.resolvingSymlinksInPath().standardizedFileURL {
             return true
         }
-        guard let id = app.bundleIdentifier else { return false }
+        guard let id else { return false }
         return identifiers.withLock { cache in
             if let known = cache[url.path] { return known == id }
             let found = Bundle(url: url)?.bundleIdentifier
@@ -45,11 +46,13 @@ enum AppFinder {
 
     private static let identifiers = Locked<[String: String?]>([:])
 
-    private static var cache: (Date, [(String, URL)])?
+    private static let cache = Locked<(at: Date, apps: [(String, URL)])?>(nil)
+    static var testInstalled: [(String, URL)]?   // self-test: the apps of an invented Mac
 
     /// Every app in the usual folders, by display (localized) name and file name.
     static func installed() -> [(String, URL)] {
-        if let cache, Date().timeIntervalSince(cache.0) < 60 { return cache.1 }
+        if let testInstalled { return testInstalled }
+        if let known = cache.withLock({ $0 }), Date().timeIntervalSince(known.at) < 60 { return known.apps }
         let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
                        NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]
         var apps: [(String, URL)] = []
@@ -64,8 +67,37 @@ enum AppFinder {
                 if display != String(item.dropLast(4)) { apps.append((display, url)) }
             }
         }
-        cache = (Date(), apps)
+        cache.withLock { $0 = (Date(), apps) }
         return apps
+    }
+
+    struct Running { let name: String; var id: String?; let url: URL; var policy = NSApplication.ActivationPolicy.regular }
+    static var testRunning: [Running]?   // self-test: what runs on it
+    /// The apps that run. A widget runs under its app's name too: it is not one.
+    static func running() -> [Running] {
+        (testRunning ?? NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleURL.map { Running(name: app.localizedName ?? "", id: app.bundleIdentifier, url: $0, policy: app.activationPolicy) }
+        }).filter { $0.url.pathExtension == "app" && $0.policy != .prohibited }
+    }
+
+    /// Those, and the ones that run from elsewhere (the Finder).
+    static func openable() -> [(String, URL)] {
+        if let testInstalled { return testInstalled }
+        return installed() + NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, let name = app.localizedName, let url = app.bundleURL else { return nil }
+            return (name, url)
+        }
+    }
+
+    /// The app that has one of these very names, spaced otherwise at most: « Word » never opens « Passwords ».
+    static func exact(_ names: [String], among apps: [(String, URL)] = AppFinder.openable()) -> Found? {
+        let tight = { (text: String) in Snapper.normalize(text).replacingOccurrences(of: " ", with: "") }
+        for shape in [Snapper.normalize, tight] {
+            for name in names.map(shape) where !name.isEmpty {
+                if let hit = apps.first(where: { shape($0.0) == name }) { return Found(url: hit.1, name: hit.0) }
+            }
+        }
+        return nil
     }
 
     /// The best app for a spoken name, or nil with up to three close names to suggest.

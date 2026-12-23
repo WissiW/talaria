@@ -85,6 +85,13 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
         assert said == [french, *table[french]]
 
 
+def test_the_opening_sound_is_not_played_at_the_press():
+    """It says that Talaria listens: a word said before that would be lost."""
+    session = (SOURCES / "SessionController.swift").read_text(encoding="utf-8")
+    start = session.split("func start(resume:", 1)[1].split("\n    }\n", 1)[0]
+    assert "pill.show()" in start and "Chime" not in start
+
+
 def test_what_leaves_is_never_in_the_trace():
     """trace.log goes with bug reports. The countdown's sentence holds the message itself; the step's own words do not."""
     session = (SOURCES / "SessionController.swift").read_text(encoding="utf-8")

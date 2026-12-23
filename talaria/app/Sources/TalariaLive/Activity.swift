@@ -574,9 +574,11 @@ final class Activity: ObservableObject {
         case "click": return on("Je clique sur « %@ »", "Je clique")
         case "double_click": return on("Je double-clique sur « %@ »", "Je double-clique")
         case "right_click": return on("Je fais un clic droit sur « %@ »", "Je fais un clic droit")
+        case "open_app" where text("name") == "com.apple.systempreferences": return L("J'ouvre les réglages")
         case "open_app": return L("J'ouvre %@", text("name") ?? L("l'app"))
         case "open_url":
             let address = URL(string: text("url") ?? "")
+            if address?.scheme == "x-apple.systempreferences" { return L("J'ouvre les réglages") }
             if let words = address.flatMap(Self.searched) { return L("Je cherche « %@ »", words) }  // not « J'ouvre www.google.com »
             return L("J'ouvre %@", address?.host ?? L("la page"))
         case "type_text": return L("J'écris")

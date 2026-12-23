@@ -449,7 +449,7 @@ enum Verdict {
     case allow
     case block(String)
     case confirm(String)  // what is about to happen, for the countdown banner
-    case ask(String, control: String, kind: String = "")  // the question the user says yes to first, the control's own name beside it; "pay" or "delete"
+    case ask(String, control: String, kind: String)  // the question the user says yes to first, the control's own name beside it; "pay", "delete" or ""
     case hold(String)     // Return, or a space, could be this button, which pays ("" for one that was not read): not pressed, the brain is told to click the one it means
     case end(String)      // not done, and what is said of it ends the request (validations off: there is no question to ask)
 
@@ -837,9 +837,8 @@ final class SafetyGuard {
             let space = ["space", "shift+space"].contains(combo)
             if space || Judge.endsLine(combo), let pressed = pressed(Inspector.focus(), space: space) { return pressed }
             if combo == "delete", !Inspector.writes(), erasesHere() {
-                _ = front()
-                // An amount of the model's own is not said.
-                return .ask(about.isEmpty || !Consent.amounts(about).isEmpty ? L("Je supprime ce qui est sélectionné ?") : L("Je supprime « %@ » ?", Consent.short(about)), control: "", kind: "delete")
+                let (text, control) = Consent.question("delete", under: [], keys: Activity.keys(combo), about: about, front: front(), web: Inspector.frontIsBrowser())
+                return .ask(text, control: control, kind: "delete")
             }
             let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
@@ -848,10 +847,8 @@ final class SafetyGuard {
             if combo == "return" && frontIsMessaging { return .confirm(L("J'envoie le message")) }
         case "drag":
             if let into = bin(from: point, to: to, in: page()) {
-                let seen = front(), size = { (control: ScreenControl) in control.frame.width * control.frame.height }
-                let names = seen.controls.filter { point.map($0.frame.contains) ?? false }.sorted { size($0) < size($1) }.map(\.label) + seen.under.map(\.name)
-                let thing = names.first { !$0.isEmpty && $0 != ElementMap.unnamed }
-                return .ask(thing.map { L("Je supprime « %@ » ?", Consent.short($0)) } ?? L("Je supprime ce qui est sélectionné ?"), control: Consent.short(into), kind: "delete")
+                let thing = front().taken(from: point).name
+                return .ask(thing.isEmpty ? L("Je supprime ce qui est sélectionné ?") : L("Je supprime « %@ » ?", Consent.short(thing)), control: Consent.short(into), kind: "delete")
             }
         case "open_url":
             if let domain = blockedDomain(in: (args["url"] as? String) ?? "") {

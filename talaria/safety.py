@@ -854,13 +854,13 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
     ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
     names, window, combo = list(names), list(window), canon_keys(keys)
+    if any(_orders(kind, label) for kind, label in names):   # whatever else the page asks
+        return "pay"
     if (combo in ("return", "space") or any(_agrees(kind, label) for kind, label in names)) and (asked := dialog_asks(window, title, app)[0]):
         return asked
     if combo == "delete" and not writing and any(kind in ("ligne", "image") for kind, _ in window) and any(
             _ERASES_RE.search(_fold(place)) for place in (_page_title(app, title) or [app])[-2:]):
         return "delete"
-    if any(_orders(kind, label) for kind, label in names):
-        return "pay"
     if not waits:
         return ""
     if combo in DELETE_KEYS and not (combo in TEXT_KEYS and on_web(app, title)):

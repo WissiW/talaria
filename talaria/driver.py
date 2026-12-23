@@ -1355,7 +1355,8 @@ class Driver:
         if cu.get("action") == "set_value":   # a text typed as part of it
             return (_say("ask_delete", name=about or _short(what)), "") if needs == "delete" else \
                 (_say("ask_pay", name=about) if about else _say("ask_pay_any"), _short(what))
-        dialog = _short(dialog_asks(self._window(), self.screen.title, self.screen.app)[1])
+        asked, words = dialog_asks(self._window(), self.screen.title, self.screen.app)
+        dialog = _short(words) if asked == needs else ""
         if about:
             return _say(f"ask_{needs}", name=about), dialog or name
         if needs == "pay":
@@ -1384,10 +1385,12 @@ class Driver:
             raise Ended("moved")
         cu = {"coordinate": start}
         before, under, self._asked = self.screen, self._under(cu), "yes"
-        what = next((c.label for c in under if c.label), "")
+        self._about = what = next((c.label for c in under if c.label), "")   # what they say yes to, whatever the model calls it
         self._ask(_say("ask_delete", name=_short(what)) if what else _say("ask_keys"), _short(into), cancelled, "delete")
         self._find_again(before, under, cu, cancelled)
-        if self._bin_at(start, end) != into:
+        # It is taken from a bare point: nothing of that name has moved, and nothing at all when it has none.
+        was, now = ([c.box for c in screen.controls.values() if c.label == what or not what] for screen in (before, self.screen))
+        if self._bin_at(start, end) != into or now != was:
             raise Ended("moved")
 
     def _agree_here(self, question: str, cancelled: Callable[[], bool], kind: str = "", long: bool = False, control: str = "") -> None:

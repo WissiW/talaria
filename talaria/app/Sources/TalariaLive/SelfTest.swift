@@ -5262,6 +5262,7 @@ enum SelfTest {
     private static func openingTrial(fakeBrain: String) {
         line("")
         line("Ouvrir (apps inventées, rien ne s'ouvre)")
+        func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
         func place(_ name: String) -> URL { URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
         AppFinder.testInstalled = ["Notes", "Carnet Verif", "Passwords", "Photos", "Google Chrome", "Spotify"].map { ($0, place($0)) }
         let traced = Trace.enabled
@@ -5269,21 +5270,29 @@ enum SelfTest {
         defer { AppFinder.testInstalled = nil; Trace.enabled = traced }
         let room = Room()
         room.session.testOpens = nil
-        func open(_ name: String, _ args: [String: Any], direct: Bool = true, _ mac: SessionController.Mac) -> (out: [String: Any], took: Double) {
+        func open(_ name: String, _ args: [String: Any], direct: Bool = true, _ mac: SessionController.Mac, meanwhile: (() -> Void)? = nil) -> (out: [String: Any], took: Double) {
             room.session.testMac = mac
             room.session.testRequest()
             let began = Date()
+            if let meanwhile { DispatchQueue.global().asyncAfter(deadline: .now() + 0.4, execute: meanwhile) }
             let out = room.session.testRun(name, args.merging(direct ? ["_try": true] : [:]) { $1 })
             return (out, Date().timeIntervalSince(began))
         }
         typealias Mac = SessionController.Mac
-        let notes = ["name": "Carnet Verif"]   // no such app runs here
+        let no = NSError(domain: NSCocoaErrorDomain, code: 256, userInfo: [NSLocalizedDescriptionKey: "abîmée"]), notes = ["name": "Carnet Verif"]   // no such app runs here
+        for direct in [true, false] {
+            let refused = open("open_app", notes, direct: direct, Mac(open: { _ in no }))
+            check("macOS refuse d'ouvrir l'app : c'est dit aussitôt\(direct ? "" : ", au modèle aussi")", refused.took < 1 && refused.out["ok"] as? Bool == false
+                    && (refused.out["error"] as? String ?? "").contains("abîmée"), String(format: "%.1f s, ", refused.took) + "\(refused.out)")
+        }
         let seen = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), true) }))
         check("Une app devant avec sa fenêtre est vue", seen.out["ok"] as? Bool == true && seen.out["seen"] as? Bool == true && seen.took < 1, "\(seen)")
         let bare = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), false) }))
         check("Devant mais sans fenêtre, elle ne l'est pas", bare.out["ok"] as? Bool == true && bare.out["seen"] as? Bool == false, "\(bare)")
         let slow = open("open_app", notes, Mac(front: { (place("Photos"), true) }))
         check("Pour une commande simple, trois secondes au plus, et elle n'est pas en échec", slow.out["ok"] as? Bool == true && slow.out["seen"] as? Bool == false && slow.took > 2.5 && slow.took < 3.8, "\(slow)")
+        let stopped = open("open_app", notes, Mac(front: { (place("Photos"), true) })) { main { room.session.testNo() } }
+        check("Un stop n'attend pas la fenêtre", stopped.took < 1.2, String(format: "%.1f s", stopped.took))
         let page = ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"], preferences = NSWorkspace.shared.urlForApplication(toOpen: URL(string: page["url"]!)!)
         let pane = open("open_url", page, direct: false, Mac(front: { preferences.map { ($0, true) } })), none = open("open_url", page, direct: false, Mac(front: { (place("Photos"), true) }))
         check("Une page de réglages est vue quand les réglages sont devant", pane.out["seen"] as? Bool == true && none.out["ok"] as? Bool == true && none.out["seen"] as? Bool == false, "\(pane.out), \(none.out)")

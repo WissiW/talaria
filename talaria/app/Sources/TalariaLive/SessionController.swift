@@ -3686,11 +3686,11 @@ final class SessionController {
     /// seconds, and pushing it forward would hide the app that has the link. The browser is pushed only while
     /// nothing at all has come forward. True when one is there with a window.
     private func waitOpened(_ expected: URL?, before: NSRunningApplication?, seconds: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
+        let deadline = Date().addingTimeInterval(seconds), stops = currentStops
         let started = Date()
         let me = ProcessInfo.processInfo.processIdentifier
         var nextPush = Date().addingTimeInterval(1.0)
-        while Date() < deadline && !stopRequested {
+        while Date() < deadline && !stopRequested && currentStops == stops {
             if let expected, inFront(expected) {
                 return waitInFront(expected, seconds: max(0.2, deadline.timeIntervalSinceNow)) && windowFrame != nil
             }
@@ -3735,8 +3735,9 @@ final class SessionController {
     }
 
     /// Waits until the app at `url` is in front with a window (or 1.5 s in front without one: some have none).
-    /// With `still`, the window must also stand still a moment.
-    private func waitInFront(_ url: URL, seconds: TimeInterval, still: Bool = true) -> Bool {
+    /// With `still`, the window must also stand still a moment. A stop ends it, as does `over`.
+    private func waitInFront(_ url: URL, seconds: TimeInterval, still: Bool = true, over: () -> Bool = { false }) -> Bool {
+        let stops = currentStops
         let wanted = url
         let deadline = Date().addingTimeInterval(seconds)
         // Already in front with a window: nothing to wait for.
@@ -3744,7 +3745,7 @@ final class SessionController {
         var frontSince: Date?
         var ready: (frame: CGRect, since: Date)?
         var nextPush = Date().addingTimeInterval(0.35)
-        while Date() < deadline && !stopRequested {
+        while Date() < deadline && !stopRequested && currentStops == stops && !over() {
             if inFront(wanted) {
                 // macOS says "in front" a little before the window takes clicks: the first one was lost (12 × 7 typed
                 // as 2 × 7). Wait for the window to be there, and still, for a moment; but an app that has been in
@@ -3791,6 +3792,7 @@ final class SessionController {
         var opened: String?
         var location: URL?
         var wasInFront = false
+        let refused = Locked<Error?>(nil), stops = currentStops
         DispatchQueue.main.sync {
             let workspace = NSWorkspace.shared
             if let running = workspace.runningApplications.first(where: { app in
@@ -3811,6 +3813,7 @@ final class SessionController {
             if let location {
                 wasInFront = inFront(location) && windowFrame != nil
                 let told: (Error?) -> Void = { error in
+                    refused.withLock { $0 = error }
                     if let error { Trace.log("OUVERTURE refusée par macOS : \(error.localizedDescription) (\((error as NSError).code))") }
                 }
                 if let testMac { return told(testMac.open(location)) }
@@ -3827,9 +3830,13 @@ final class SessionController {
         // In front with a window is enough: a click by name waits for its control, and keys typed blind wait for the
         // window to stand still (settleIfJustOpened).
         let limit = Date().addingTimeInterval(direct ? 3 : 6)
-        let there = location.map { waitInFront($0, seconds: direct ? 3 : 6, still: false) } ?? true
+        func over() -> Bool { refused.withLock { $0 != nil } }
+        let there = location.map { waitInFront($0, seconds: direct ? 3 : 6, still: false, over: over) } ?? true
+        if !there, let error = refused.withLock({ $0 }) {
+            return ["ok": false, "error": "macOS did not open \(opened): \(error.localizedDescription)"]
+        }
         if !there, !direct { return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."] }
-        while direct, there, windowFrame == nil, Date() < limit, !stopRequested { usleep(50_000) }
+        while direct, there, windowFrame == nil, Date() < limit, !stopRequested, currentStops == stops { usleep(50_000) }
         if !wasInFront { openedAt = Date() }   // already in front with its window: nothing is settling
         return self.opened(opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened], seen: there && windowFrame != nil)
     }

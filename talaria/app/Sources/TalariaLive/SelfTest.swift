@@ -789,8 +789,9 @@ enum SelfTest {
         textTrial(pill, photos: photos)
         planLayoutTrial(pill)
         stopTrial(pill, photos: photos)
-        let card = DispatchQueue.main.sync { AccessGuide.testWindow() }
+        let card = DispatchQueue.main.sync { AccessGuide.testWindow(minor: 2) }, later = DispatchQueue.main.sync { AccessGuide.testWindow(minor: 3) }
         check("La fenêtre d'aide a sa taille, son icône se prend au premier clic", card.size.width == AccessGuide.width && card.size.height > 200 && card.held, "\(card)")
+        check("Depuis macOS 27.3, son icône ne se prend plus", later.size.width == AccessGuide.width && later.size.height > 200 && !later.held, "\(later)")
         for (name, stage, minor) in [("aide invitation", AccessGuide.Stage.invite, 3), ("aide gestes 27.3", .steps(.act), 3), ("aide gestes 27.2", .steps(.act), 2),
                                      ("aide ecran", .steps(.see), 3), ("aide fin", .done, 3)] {
             let data = DispatchQueue.main.sync { MainActor.assumeIsolated { AccessGuide.testPhoto(stage, major: 27, minor: minor) } }
@@ -3517,8 +3518,11 @@ enum SelfTest {
         let steps = { (need: Access, major: Int, minor: Int) in
             AccessGuide.steps(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
         let now = steps(.act, 27, 3), before = steps(.act, 27, 2)
-        check("Depuis macOS 27.3 : le +, puis glisser dans la fenêtre de choix",
+        check("Depuis macOS 27.3 : le +, puis chercher l'app",
               now.count == 4 && now[1].contains("+") && now[2].contains("Choisir une app") && now[3].contains("« Ignorer les protections du système »") && steps(.act, 28, 0) == now, now.joined(separator: " / "))
+        // Seen on macOS 27.3: the icon can be let go nowhere there. A card that says « Drag me » wastes their time.
+        let drags = { (need: Access, major: Int, minor: Int) in AccessGuide.drags(need, on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
+        check("Elle ne propose de glisser son icône que là où macOS la prend", drags(.act, 27, 2) && drags(.act, 14, 0) && !drags(.act, 27, 3) && !drags(.act, 28, 0) && !drags(.see, 27, 2) && !drags(.see, 27, 3), "")
         check("Avant : glisser dans la liste", before.count == 3 && before[1].contains("Glisse son icône dedans") && !before.joined().contains("Choisir une app"), before.joined(separator: " / "))
         // An update leaves Talaria switched on in the list, for the previous version only: macOS says no to the new one.
         let see = steps(.see, 27, 3)

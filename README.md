@@ -74,7 +74,7 @@ Talaria Live from the list with −, then add it back with +.
 
 | System | Talaria Live | Notes |
 |---|---|---|
-| macOS 14 or later | Native Swift app, built on your Mac | Built with Apple's command line tools, installed on the way if missing. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings, with the app's icon to drag there. Every build is signed for your Mac alone, so no other program can pass itself off as Talaria to inherit them. |
+| macOS 14 or later | Native Swift app, built on your Mac | Built with Apple's command line tools, installed on the way if missing. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings. Every build is signed for your Mac alone, so no other program can pass itself off as Talaria to inherit them. |
 | Windows 10 or later | Electron app | Electron is downloaded and its checksum verified. Gestures go through Hermes `computer_use`, whose driver Hermes installs on the way. |
 | Linux (X11, Wayland) | Electron app | Same as Windows. |
 

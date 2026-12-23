@@ -7,7 +7,7 @@ import SwiftUI
 enum Access { case act, see }
 
 /// A small card beside System Settings, for the permissions macOS leaves to the user: what to do there, and Talaria's
-/// own icon, to be dragged into it. It goes on by itself once the permission is given. It never gives one.
+/// own icon, to find it by, or to drag into the list where macOS still takes it. It goes on by itself once the permission is given. It never gives one.
 final class AccessGuide: ObservableObject {
     static let shared = AccessGuide()
 
@@ -81,15 +81,14 @@ final class AccessGuide: ObservableObject {
 
     // MARK: What to do there
 
-    /// Since macOS 27.3 an app no longer adds itself to the list, nor can it be dropped there: only in the window that
-    /// « + » opens. After an update it is still there, switched on, but for the previous version only: it has to go first.
+    /// Since macOS 27.3 an app no longer adds itself to the list, nor can it be dropped there: the « + » finds it. After an update it is still there, switched on, but for the previous version only: it has to go first.
     static func steps(_ need: Access, on os: OperatingSystemVersion) -> [String] {
         if need == .see {
             return [L("Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −."),
                     L("Elle n'y est pas ? Clique sur +, puis cherche « Talaria »."),
                     L("macOS propose de la rouvrir : accepte.")]
         }
-        guard os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3) else {
+        if drags(need, on: os) {
             return [L("Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −."),
                     L("Elle n'y est pas ? Glisse son icône dedans."), L("Confirme avec ton mot de passe ou Touch ID.")]
         }
@@ -98,6 +97,9 @@ final class AccessGuide: ObservableObject {
                 L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria »."),
                 L("« Ignorer les protections du système », puis confirme.")]
     }
+
+    /// Whether the list takes the icon dropped on it: that of acting did, before 27.3.
+    static func drags(_ need: Access, on os: OperatingSystemVersion) -> Bool { need == .act && !(os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3)) }
 
     static func payload(_ app: URL) -> NSPasteboardWriting { app as NSURL }
 
@@ -173,8 +175,9 @@ final class AccessGuide: ObservableObject {
     }
 
     /// Self-test: the real window, away from the screen: its size, and whether the icon can be picked up at the first click.
-    static func testWindow() -> (size: NSSize, held: Bool) {
+    static func testWindow(minor: Int) -> (size: NSSize, held: Bool) {
         let guide = AccessGuide()
+        guide.system = OperatingSystemVersion(majorVersion: 27, minorVersion: minor, patchVersion: 0)
         guide.stage = .steps(.act)
         let panel = guide.build()
         panel.setFrameOrigin(NSPoint(x: -5_000, y: -5_000))
@@ -219,6 +222,7 @@ private struct AccessCard: View {
                 }
                 .buttonStyle(.plain)
             case .steps(let need):
+                let drags = AccessGuide.drags(need, on: guide.system)
                 VStack(alignment: .leading, spacing: 9) {
                     ForEach(Array(AccessGuide.steps(need, on: guide.system).enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -231,13 +235,13 @@ private struct AccessCard: View {
                     icon(56)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Talaria Live").font(.system(size: 13, weight: .semibold))
-                        Text(L("Glisse-moi")).font(.system(size: 12)).opacity(0.75)
+                        if drags { Text(L("Glisse-moi")).font(.system(size: 12)).opacity(0.75) }
                     }
                     Spacer(minLength: 0)
                 }
                 .padding(10)
                 .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay { if !flat { DragSource(moving: guide.dragging) } }
+                .overlay { if drags, !flat { DragSource(moving: guide.dragging) } }
             case .done:
                 HStack(spacing: 12) { icon(44); Text(HotKey.words.map { L("Tu peux lui parler : %@.", $0) } ?? "Talaria Live").font(.system(size: 13)) }
             }

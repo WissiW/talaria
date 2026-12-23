@@ -14,8 +14,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: when that happens just after you open Talaria, the field already has the keyboard: you type without clicking. If
   you are already writing somewhere else, your keys stay there.
 - Mac: help with macOS's permissions. Since macOS 27.3 an app no longer shows up by itself in the list that lets it click
-  and type ("System & App Protection Override"). A small card now opens beside System Settings, says what to do there on
-  your version of macOS, and holds Talaria's icon, ready to be dragged. It moves on by itself once the permission is given.
+  and type ("System & App Protection Override"). A small card now opens beside System Settings and says what to do there on
+  your version of macOS: where the list no longer takes an icon dropped on it, how to find Talaria with "+". It moves on
+  by itself once the permission is given.
   After an update it also says to remove Talaria from the list first: macOS keeps showing it switched on, but only for
   the previous version.
 - Mac: Talaria Live has its own icon.

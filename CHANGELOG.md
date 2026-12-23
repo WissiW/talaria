@@ -54,6 +54,26 @@ What changes for the person using Talaria, version by version. Dates are when th
   past it.
 - Windows and Linux: the countdown of a send is shown whole, and an amount is never cut in the middle.
 
+**Hold the key and talk, on a Mac**
+
+- Hold the shortcut, say what you want, let go. Talaria does it in the background: the answer is written at the top of
+  your screen and nothing is said aloud. It touches neither your mouse, nor your keyboard, nor your windows. A short press
+  opens the capsule as before.
+- When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions and the same
+  seconds as any request.
+- "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
+  kind, and never when the window shows a protected app or site.
+- Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
+  Recognition the first time. If your Mac cannot do it in your language, you type the request instead.
+- A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes.
+  When you asked for your agent yourself, it shows the order a few seconds, then hands it over. A short press says where
+  the job stands, with a button to stop it.
+- An answer about you waits for a click before it shows. These requests are kept neither in Hermes nor in the history on
+  your Mac; a job given to your agent shows in Hermes, like any other.
+- Your calendar is only read in front of you: Talaria offers to do it there.
+- The capsule can stay at the top of the screen, under the notch or below the menu bar: drag it there, or choose it on the
+  Talaria page.
+
 **Your day, on a Mac**
 
 - Ask "What do I have this afternoon?", "What's on tomorrow?", "this week?" or "When is my next appointment?" and

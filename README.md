@@ -37,7 +37,7 @@ session into your Hermes history.
 - **Asks before it matters.** Sends wait a few seconds so you can stop them; payments, deletions, giving an app
   or a site access and dangerous commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
-- **Two ways in.** Call it from any app with the shortcut, or hand it an errand from a Hermes conversation.
+- **Three ways in.** Call it from any app with the shortcut, hold the shortcut and talk to have it done in the background (Mac), or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
 
 ## Quick start
@@ -57,6 +57,7 @@ hermes talaria app --open
 ```
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
+On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen.
 
 ### Update
 
@@ -135,7 +136,7 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Your approvals rule.** Payments, deletions, giving an access and dangerous commands wait for your yes: a click, or a yes said or typed
   after the question. Sends and publications are shown for three seconds, for you to stop them. A command Talaria wrote
   itself, an order to your agent and a site you did not name are shown first too. Turn approvals off in Hermes and none
-  of this is asked.
+  of this is asked, except for an order to your agent given with the shortcut held down.
 - **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard: the capsule
   shows you that question once a session, and your answer is the one Hermes gets. On the Mac, Talaria uses its own hands.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
@@ -147,7 +148,9 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   controls on it, your request, and what your Hermes agent knows about you (the head of its `USER.md` and `MEMORY.md`).
   Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
   the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
-  and Linux, no picture leaves while one is visible. A web search goes through Hermes. Nothing comes to us.
+  and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
+  your voice stays on your Mac; your request goes to the model you chose, the picture of the window in front only if the
+  request is about it, and what your agent knows about you only if it is needed. Nothing comes to us.
 
 ### What Talaria installs and runs
 
@@ -155,7 +158,7 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 
 | | What | Where |
 |---|---|---|
-| **Network** | During a session: the screenshot, the names of on-screen controls and your request go to the brain model you picked, through Hermes's own provider. Your voice goes to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. A web search goes through Hermes's own `web_search`. | Only while a session is open |
+| **Network** | During a session: the screenshot, the names of on-screen controls and your request go to the brain model you picked, through Hermes's own provider. Your voice goes to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. A web search goes through Hermes's own `web_search`. | Only while a session is open, or for a request made with the shortcut held down |
 | **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
@@ -163,8 +166,8 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug; never the texts typed into your apps, only their length. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
-| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, and keeps protected sites and apps out of reach of the screen and browser tools of the agent Talaria hands work to (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
-| **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. Calendars, read only, asked at your first question about your calendar. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
+| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, and keeps protected sites and apps out of reach of the screen and browser tools of the agent Talaria hands work to (in every conversation only if you set `guard_scope: everywhere`), and keeps the screen tools from an agent called with the shortcut held down; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises that agent by the last line of its order; `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
+| **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. Speech Recognition, asked the first time you hold the shortcut: it is done on your Mac. Calendars, read only, asked at your first question about your calendar. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
 
 ## Develop
 

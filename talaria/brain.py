@@ -1030,12 +1030,11 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_run": {"fr": "Je lance « {name} » ?", "en": "Shall I run “{name}”?", "es": "¿Ejecuto «{name}»?", "de": "Soll ich „{name}“ ausführen?"},
     "ask_type": {"fr": "Je tape « {name} » et j'appuie sur Entrée ?", "en": "Shall I type “{name}” and press Enter?",
                  "es": "¿Escribo «{name}» y pulso Intro?", "de": "Soll ich „{name}“ eintippen und Enter drücken?"},
-    "ask_paste": {"fr": "Je colle{place} « {name} »{lines} ?", "en": "Shall I paste “{name}”{lines}{place}?",
-                  "es": "¿Pego «{name}»{lines}{place}?", "de": "Soll ich „{name}“{lines}{place} einfügen?"},
+    # What was copied goes beside the question, on the screen only: the voice reads the question before any answer.
+    "ask_paste": {"fr": "Je colle{place} ce qui a été copié ?", "en": "Shall I paste what was copied{place}?",
+                  "es": "¿Pego{place} lo que se ha copiado?", "de": "Soll ich das Kopierte{place} einfügen?"},
     "in_terminal": {"fr": " dans le terminal", "en": " into the terminal", "es": " en el terminal", "de": " ins Terminal"},
     "lines": {"fr": " ({n} lignes)", "en": " ({n} lines)", "es": " ({n} líneas)", "de": " ({n} Zeilen)"},
-    "ask_paste_any": {"fr": "Je colle dans le terminal ce qui a été copié ?", "en": "Shall I paste what was copied into the terminal?",
-                      "es": "¿Pego en el terminal lo que se ha copiado?", "de": "Soll ich das Kopierte ins Terminal einfügen?"},
     "ask_paste_selected": {"fr": "Je colle dans le terminal ce qui est sélectionné ?", "en": "Shall I paste what is selected into the terminal?",
                            "es": "¿Pego en el terminal lo que está seleccionado?", "de": "Soll ich das Ausgewählte ins Terminal einfügen?"},
     # The line is not known any more: it was changed, or it is another tab's.

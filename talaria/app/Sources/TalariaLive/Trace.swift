@@ -59,14 +59,16 @@ enum Trace {
     static func size(_ text: String) -> String { "<\(text.count) car.>" }
 
     /// A request: one that was typed, or comes from the user's agent, by its length; one that was said, as it was heard.
-    static func request(_ text: String, _ id: String) -> String { id.hasPrefix("typed-") || id.hasPrefix("hermes-") ? size(text) : "« \(text) »" }
+    static func request(_ text: String, _ id: String) -> String { written(id) ? size(text) : "« \(text) »" }
+    static func written(_ id: String) -> Bool { id.hasPrefix("typed-") || id.hasPrefix("hermes-") }
 
     /// An action's arguments or its result, without what it types, reads or hands to the agent, for whom, where it browses in full, nor what
-    /// the brain adds for itself (_…).
-    static func describe(_ args: [String: Any]) -> String {
+    /// the brain adds for itself (_…). `typed`: what it names is typed text itself. What is under the cursor may always be.
+    static func describe(_ args: [String: Any], typed: Bool = false) -> String {
         args.filter { !$0.key.hasPrefix("_") }.sorted { $0.key < $1.key }.map { key, value in
+            if typed, ["label", "clicked", "name", "error"].contains(key) { return "\(key)=" + size("\(value)") }
             switch key {
-            case "text", "task", "about", "to", "value": return "\(key)=" + size((value as? String) ?? "\(value)")
+            case "text", "task", "about", "to", "value", "under_cursor": return "\(key)=" + size((value as? String) ?? "\(value)")
             case "changed": return "changed=<\((value as? [Any])?.count ?? 0)>"
             case "url": return "url=\(URL(string: (value as? String) ?? "")?.host ?? "?")"
             default: return "\(key)=\(value)"

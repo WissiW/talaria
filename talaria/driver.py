@@ -1573,10 +1573,9 @@ class Driver:
     def _order(self, order: str, asked: bool, screen: bool, cancelled: Callable[[], bool]) -> None:
         """What is handed to the user's agent, whole."""
         order = " ".join(UNSEEN.sub("", order).split())
-        if self.approvals == "off":
-            if screen and not asked:
-                raise Ended("unsaid_order")
-        elif asked:
+        if self.approvals == "off" and screen and not asked:
+            raise Ended("unsaid_order")
+        if asked:   # shown whatever Hermes's approvals: with them off, nothing is asked in the run it starts either
             self._count(_say("agent", name=order), COUNTDOWN, cancelled, long=True)
             self._asked = "count"
         else:
@@ -1606,14 +1605,15 @@ class Driver:
         if lost and pasted is None:
             self._agree_here(_say("ask_run_any"), cancelled, control=_start(line, dangers))
         elif dangers or read or lost or whose & {"paste", "danger"} or ("shown" in whose or where == "terminal" and runs and whose != {"user"}) and self._alone():
-            if pasted is None:
+            if pasted is None and "paste" in whose:
+                self._agree_here(_say("ask_run_any"), cancelled, control=_start(line, dangers))   # it holds what was copied, that the voice does not read
+            elif pasted is None:
                 name = _start(line, dangers)
                 self._agree_here(_say("ask_run" if where == "terminal" else "ask_type", name=name), cancelled, long=len(name) > 2 * SHOWN_COMMAND)
-            elif pasted.strip():
-                count, place = len(pasted.strip().splitlines()), _say("in_terminal") if where == "terminal" else ""
-                self._agree_here(_say("ask_paste", name=_start(pasted, risky(pasted)), lines=_say("lines", n=str(count)) if count > 1 else "", place=place), cancelled)
             else:
-                self._agree_here(_say("ask_paste_any"), cancelled)
+                count = len(pasted.strip().splitlines())
+                self._agree_here(_say("ask_paste", place=_say("in_terminal") if where == "terminal" else ""), cancelled,
+                                 control=_start(pasted, risky(pasted)) + (_say("lines", n=str(count)) if count > 1 else ""))
         elif pasted is not None and (where != "terminal" or whose == {"user"} or not runs):
             return   # judged with the rest of the line, when it runs
         elif where == "terminal" and whose != {"user"}:

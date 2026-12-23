@@ -341,11 +341,12 @@ enum Judge {
         if !dangers.isEmpty || read || lost || !whose.isDisjoint(with: [.paste, .danger]) || alone && (whose.contains(.shown) || place == .terminal && runs && whose != [.user]) {
             guard let pasted else {
                 let name = start(line, dangers)
+                if whose.contains(.paste) { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: name, kind: "") }   // it holds what was copied, that the voice does not read
                 return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "", kind: "")
             }
+            // What was copied goes beside the question, on the screen only: the voice reads the question before any answer.
             let name = start(pasted, risky(pasted)), count = lineCount(pasted), lines = count > 1 ? L(" (%@ lignes)", String(count)) : ""
-            if name.isEmpty { return .ask(L("Je colle dans le terminal ce qui a été copié ?"), control: "", kind: "") }
-            return .ask(place == .terminal ? L("Je colle dans le terminal « %@ »%@ ?", name, lines) : L("Je colle « %@ »%@ ?", name, lines), control: "", kind: "")
+            return .ask(place == .terminal ? L("Je colle dans le terminal ce qui a été copié ?") : L("Je colle ce qui a été copié ?"), control: name + lines, kind: "")
         }
         if pasted != nil, place != .terminal || whose == [.user] || !runs { return .allow }   // judged when the line runs
         if place == .terminal, whose != [.user] {
@@ -416,14 +417,14 @@ enum Judge {
         return text.allSatisfy(\.isWhitespace) ? .allow : order(text, asked: spoken || whose == [.user], read: whose.contains(.screen), free: free)
     }
 
-    /// What is handed to the Hermes agent, whole.
+    /// What is handed to the Hermes agent, whole. Shown whatever Hermes's approvals: with them off (`free`), nothing is asked in the run it
+    /// starts either.
     static func order(_ task: String, _ mark: Mark, free: Bool = false) -> Verdict { order(task, asked: mark.asked, read: mark.from == .screen, free: free) }
 
     private static func order(_ task: String, asked: Bool, read: Bool, free: Bool) -> Verdict {
         let order = shown(task, marks: true)
-        if free {
-            return read && !asked
-                ? .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux.")) : .allow
+        if free, read, !asked {
+            return .end(L("Cette demande pour ton agent était écrite à l'écran ou sur une page, alors je ne la lui passe pas de moi-même. Dis-la-moi si tu la veux."))
         }
         return asked ? .confirm(L("Je confie à ton agent : %@", order)) : .ask(L("Je confie ça à ton agent ?"), control: order, kind: "")
     }

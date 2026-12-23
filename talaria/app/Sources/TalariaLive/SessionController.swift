@@ -1749,7 +1749,8 @@ final class SessionController {
     private func runFast(_ command: FastCommand, words: String, id: String) {
         talk.lock(); lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         let started = Date()
-        Trace.log("DIRECT \(id) : \(Trace.request(words, id)) → \(command)")
+        let unsaid = Trace.written(id), order = "\(command)"
+        Trace.log("DIRECT \(id) : \(Trace.request(words, id)) → \(unsaid ? String(order.prefix { $0 != "(" }) : order)")
         working(id)
         actions.async {
             let generation = self.currentGeneration
@@ -1773,11 +1774,11 @@ final class SessionController {
                 }
                 said = L("Voilà.")
             case .open(let name):
-                result = self.run("open_app", ["name": name, "_try": true], generation: generation)
+                result = self.run("open_app", ["name": name, "_try": true, "_typed": unsaid], generation: generation)
                 said = L("%@ est ouvert.", (result["opened"] as? String) ?? name.capitalized)
             case .click(let label):
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
-                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true, "_mark": ["asked": true]], generation: generation)
+                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true, "_typed": unsaid, "_mark": ["asked": true]], generation: generation)
             case .keys(let keys, _):
                 result = self.run("press_keys", ["keys": keys, "_mark": ["asked": true]], generation: generation)  // their own words
             case .back, .forward:
@@ -2125,7 +2126,8 @@ final class SessionController {
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" { agent(true) }
-            Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
+            let about = message["about"] as? String ?? ""
+            Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") \(about.hasPrefix("http") && !about.contains(" ") ? about : Trace.size(about)) → \(message["chars"] as? Int ?? 0) car.")
         case "agenda":  // what is in the user's calendar between two times
             agenda.answer(message, wanted: { self.isActive(id) }) { found in Activity.main { $0.read(found) }; self.brain.send(found) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
@@ -2153,7 +2155,8 @@ final class SessionController {
             if message["part"] != nil { let ok = message["ok"] as? Bool; follows(id) { $0.stageEnded(ok, of: id) } }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
-            Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe((call["args"] as? [String: Any]) ?? [:]))")
+            let args = (call["args"] as? [String: Any]) ?? [:]
+            Trace.log("CERVEAU \(id) : \(call["name"] as? String ?? "?") \(Trace.describe(args, typed: namesTyped(args)))")
             queueBrainAction(id: id, call: call)
         case "actions_end":
             guard isActive(id) else { return }
@@ -2265,7 +2268,7 @@ final class SessionController {
             if let part { Activity.main { $0.stageBegins(part, of: id) } }
             if name == "click", let refusal = self.repeated(args, id: id) {
                 if part != nil { Activity.main { $0.stageEnded(false, of: id) } }
-                Trace.log("REFUSÉ \(id) : déjà cliqué \(Trace.describe(args))")
+                Trace.log("REFUSÉ \(id) : déjà cliqué \(Trace.describe(args, typed: self.namesTyped(args)))")
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": refusal]])
                 return
             }
@@ -2550,8 +2553,15 @@ final class SessionController {
         return nil
     }
 
+    /// What the step names is the text of a field, for want of a title: for the brain and the screen, not for the trace nor the history.
+    private func namesTyped(_ args: [String: Any]) -> Bool {
+        [number(args["element"]).flatMap { elements.control(Int($0)) }, elements.sentNamed((args["label"] as? String) ?? "")].contains { $0?.typed == true }
+    }
+    private var aimsAtTyped = false   // the same, for the step under way
+
     private func run(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
         let began = Date()
+        aimsAtTyped = namesTyped(args)
         if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
         let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
         if aims { pill.letThrough(true) }  // what it aims at may be under the capsule
@@ -2562,13 +2572,16 @@ final class SessionController {
         talk.lock(); agreedWords = nil; talk.unlock()  // one yes, one step
         if aims { pill.letThrough(false) }
         if !dryRun {
-            let ok = (result["ok"] as? Bool) == true
+            let ok = (result["ok"] as? Bool) == true, typed = aimsAtTyped
             Activity.main {
                 $0.action = ""
                 // A shortcut that did not work is not a step: the brain does it right after. Nor is a send that waits.
-                if name != "wait", ok || (args["_try"] == nil && result["skipped"] == nil) { $0.add("action", Activity.describe(name, args, result), ok: ok) }
+                if name != "wait", ok || (args["_try"] == nil && result["skipped"] == nil) {
+                    $0.add("action", typed ? Activity.describe(name, args.filter { $0.key != "label" }) : Activity.describe(name, args, result), ok: ok)
+                }
             }
-            Trace.log("\(ok ? "OK   " : "ÉCHEC") \(name) \(Trace.describe(args)) → \(Trace.describe(result)) "
+            let hides = typed || !ok && args["_typed"] as? Bool == true
+            Trace.log("\(ok ? "OK   " : "ÉCHEC") \(name) \(Trace.describe(args, typed: hides)) → \(Trace.describe(result, typed: hides)) "
                       + "[\(Inspector.frontApp()?.localizedName ?? "?"), \(Int(Date().timeIntervalSince(began) * 1000)) ms]")
         }
         return result
@@ -2895,7 +2908,7 @@ final class SessionController {
                     return ["ok": false, "error": "Not done: number \(id) is «\(control.label)», the opposite of «\(label)», which is not in the list. "
                                                    + "Look at the new screenshot and list of controls."]
                 }
-                if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom") }
+                if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.told) » mais nom « \(meant.told) » : je suis le nom") }
                 aim = meant.center
                 // Earlier actions of this turn may have moved things: aim where the control is now.
                 target = turnActed ? (elements.relocate(meant) ?? meant) : meant
@@ -2941,6 +2954,11 @@ final class SessionController {
             [point, end].compactMap { $0 }.compactMap(Veil.owner(at:)).first.map { blocked(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", $0)) }
         }
         if let no = offLimits() { return no }
+        if target?.typed == true { aimsAtTyped = true }
+        if name == "click", target == nil, let point {   // in a field, only its title is known not to be what it holds
+            let there = Inspector.names(at: point)
+            if there.roles.contains(where: { ElementMap.kind($0) == "champ" }), !there.names.contains(where: { $0.name == snapped?.label ?? label }) { aimsAtTyped = true }
+        }
         if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
             let there = Inspector.label(at: aim)
             if Snapper.opposed(label, there) {
@@ -3021,6 +3039,7 @@ final class SessionController {
             let here = safety.here
             return (here.app, Judge.place(here.app) == .terminal ? "" : Consent.still(here.title), Inspector.focus())
         }
+        let free = approvals == "off" && !(own.whole && own.verdict.shows)   // an order to the agent is shown all the same
         switch verdict {
         case .block(let reason):
             return blocked(reason)
@@ -3035,7 +3054,7 @@ final class SessionController {
                                                              app: app, field: writes ? keyboard!.name : words.field, addressed: elements.addressed()) ?? said
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
-            if approvals == "off" {
+            if free {
                 Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(Trace.size(said))")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
@@ -3056,7 +3075,7 @@ final class SessionController {
             if leaves, name != "type_text" { wrote = Wrote() }
         case .ask(let text, _, _):
             if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
-            if approvals == "off" {
+            if free {
                 Trace.log("SANS ACCORD (validations Hermes coupées) : \(Trace.size(text))")
                 break
             }
@@ -3086,7 +3105,7 @@ final class SessionController {
             button = pressable()
             if name == "click" { pill.letThrough(true) }
         case .hold(let button):
-            if approvals == "off" {
+            if free {
                 Trace.log("SANS ACCORD (validations Hermes coupées) : la touche peut être « \(button) »")
                 if name != "type_text", let wait = unsent() { return wait }
                 sends = true
@@ -3134,7 +3153,7 @@ final class SessionController {
                 if !same(handMeanwhile) { return Self.moved() }
             }
             if press != .refused {
-                Trace.log("SANS SOURIS : « \(target?.label ?? snapped?.label ?? "?") »" + (press == .unsure ? " (sans réponse sûre)" : ""))
+                Trace.log("SANS SOURIS : « \(aimsAtTyped ? ElementMap.unnamed : target?.label ?? snapped?.label ?? "?") »" + (press == .unsure ? " (sans réponse sûre)" : ""))
             } else if !actuator.click(at: point, right: right, count: count, flags: held,
                                       proceed: { late() == nil }) {
                 return late() ?? ["ok": false, "error": "Stopped by the user."]  // stopped while the pointer was on its way
@@ -3158,7 +3177,7 @@ final class SessionController {
                     state = ["note": "The control is gone after the click: its state could not be read."]
                 } else {
                     state = ["unchanged": true, "note": "Clicked, but its state did not change."]
-                    Trace.log("INCHANGÉ : « \(target?.label ?? snapped?.label ?? "?") » (\(before.role)) n'a pas changé d'état")
+                    Trace.log("INCHANGÉ : « \(aimsAtTyped ? ElementMap.unnamed : target?.label ?? snapped?.label ?? "?") » (\(before.role)) n'a pas changé d'état")
                 }
             }
             if press == .unsure, state["state"] == nil { state["unchanged"] = true }  // nothing seen that proves it

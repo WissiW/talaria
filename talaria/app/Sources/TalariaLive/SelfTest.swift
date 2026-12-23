@@ -40,6 +40,8 @@ enum SelfTest {
                 routing()
             } else if arguments.contains("--agenda") {
                 agendaTrial()
+            } else if arguments.contains("--hand") {
+                handTrial(arguments)
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
                 findApps(Array(arguments[(index + 1)...]))
             } else if let index = arguments.firstIndex(of: "--scenario"), arguments.count > index + 1 {

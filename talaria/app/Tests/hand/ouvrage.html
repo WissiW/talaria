@@ -1,0 +1,57 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><title>Ouvrage</title>
+<!-- The page that --selftest --hand works in, from behind (HandTest.swift). It keeps its own diary: what it was really given. -->
+<style>body{font:15px sans-serif;max-width:640px;margin:16px auto}.box{border:1px solid #888;min-height:44px;padding:8px}button{padding:5px 10px}input{padding:4px}#journal{font:11px monospace;color:#666;overflow-wrap:anywhere}</style>
+<article><b>Camille Fictive</b><p>Le café du matin ?</p><button>Publier</button> <button>Suivre</button></article>
+<div id="compose"></div>
+<article><b>Paul Inventé</b><p>Moi non.</p><button>Publier</button> <button>Suivre</button></article>
+<p><button id="alone">Archiver</button> <button id="opens">Ajouter une note</button> <button id="view">Aperçu</button></p>
+<div id="note"></div>
+<form><label>Nom <input id="name"></label> <label>Ville <input id="town"></label> <label><input id="copy" type="checkbox"> Garder une copie</label></form>
+<div id="again" class="box" role="textbox" aria-label="Mes notes" contenteditable="true"></div>
+<p id="journal"></p>
+<script>
+// As the big sites do: the box grows when it is entered and its button is made again elsewhere, off while the box is empty; the page
+// writes the text itself, from the event; a letter typed outside a box is a shortcut.
+const diary = { sent: [], stray: [], archived: [], opened: [], note: "", mine: "", form: ["", "", false], dead: 0, others: 0, real: true };
+let text = "", large = false, zone = document.createElement("div");
+const box = document.createElement("div");
+for (const [name, value] of [["role", "textbox"], ["aria-label", "Commentaire"], ["aria-multiline", "true"], ["aria-placeholder", "Écris ici"], ["contenteditable", "true"]]) box.setAttribute(name, value);
+box.className = "box";
+function tell() { journal.textContent = JSON.stringify(diary); }
+function button(label, press) { const b = document.createElement("button"); b.textContent = label; b.onclick = press; return b; }
+function draw() {
+  const line = document.createElement("div"), leaf = document.createElement("span");
+  if (text) leaf.textContent = text; else leaf.append(document.createElement("br"));
+  line.append(leaf); box.replaceChildren(line);
+  if (document.activeElement === box) { const r = document.createRange(); r.selectNodeContents(leaf); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); }
+  const fresh = document.createElement("div");
+  if (large) fresh.append(button("Ajouter une photo", () => diary.others++), button("Ajouter un emoji", () => diary.others++));
+  const send = button("Publier", e => {
+    if (send.getAttribute("aria-disabled") === "true") { diary.dead++; return tell(); }
+    diary.sent.push([text, e.isTrusted]); text = ""; draw(); tell();
+  });
+  send.setAttribute("aria-disabled", text.trim() ? "false" : "true");
+  fresh.append(send); zone.replaceWith(fresh); zone = fresh;
+}
+compose.append(box, zone); draw();
+box.addEventListener("focus", () => { if (!large) { large = true; setTimeout(draw, 30); } });
+box.addEventListener("textInput", e => { e.preventDefault(); if (!e.isTrusted) diary.real = false; text += e.data; draw(); tell(); });
+// One text makes the box they are in again; another makes the page busy when its box is left.
+box.addEventListener("textInput", e => { if (/refaite/.test(e.data)) again.replaceWith(again.cloneNode(true)); });
+box.addEventListener("focusout", () => { if (/lourde/.test(text)) { const end = performance.now() + 500; while (performance.now() < end); } });
+document.addEventListener("input", e => { if (e.target.id === "again") { diary.mine = again.textContent; tell(); } });
+document.querySelectorAll("article button").forEach(b => b.onclick = () => { diary.others++; tell(); });
+alone.onclick = e => { diary.archived.push(e.isTrusted); alone.textContent = "Archivé"; alone.disabled = true; tell(); };
+view.onclick = () => { view.disabled = true; const own = window.open("about:blank", "", "width=300,height=200"); setTimeout(() => own.close(), 900); };
+opens.onclick = e => {
+  diary.opened.push(e.isTrusted); tell();
+  setTimeout(() => {   // it comes a little later, as from a server
+    note.innerHTML = '<label>Note <textarea id="written"></textarea></label>';
+    written.oninput = () => { diary.note = written.value; tell(); };
+  }, 200);
+};
+document.querySelector("form").onsubmit = e => e.preventDefault();
+document.querySelector("form").oninput = () => { diary.form = [document.getElementById("name").value, town.value, copy.checked]; tell(); };
+document.addEventListener("keydown", e => { if (!e.target.isContentEditable && !/INPUT|TEXTAREA/.test(e.target.tagName)) { diary.stray.push(e.key); tell(); } });
+tell();
+</script>

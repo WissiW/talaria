@@ -11,8 +11,8 @@ BOX = (10, 10, 80, 30)
 CHAT = "Bonjour Paul,\nD'accord pour demain.\nCamille"
 
 
-def make(app, title="", controls=(), beside=(), **kw):
-    """A driver in front of one window, `beside` being the others that are visible. Returns it with the calls that left, what the app was shown, and the look."""
+def make(app, title="", controls=(), beside=(), agrees=True, **kw):
+    """A driver in front of one window, `beside` being the others that are visible, a yes to each question when `agrees`. Returns it with the calls that left, what the app was shown, and the look."""
     calls, shown, clock = [], [], {"t": 0.0}
 
     def hands(args):
@@ -24,7 +24,8 @@ def make(app, title="", controls=(), beside=(), **kw):
         return json.dumps({"mode": "ax", "width": 1000, "height": 500, "app": app, "window_title": title, "elements": [
             {"index": i, "role": role, "label": label, "bounds": list(box)} for i, role, label, box in controls]})
     kw.setdefault("snap", lambda: {"image": "AAAA", "mime": "image/jpeg", "width": 1000, "height": 500, "scale": 1})
-    d = Driver(hands, Policy(), platform="linux", show=shown.append, browser=lambda url: None,
+    kw.setdefault("show", lambda message: shown.append(message) or agrees and message.get("ask") and d.yes(message["ask"]))
+    d = Driver(hands, Policy(), platform="linux", browser=lambda url: None,
                sleep=lambda s: clock.__setitem__("t", clock["t"] + s), clock=lambda: clock["t"], **kw)
     seen = d.look()
     calls.clear()
@@ -37,7 +38,11 @@ def run(d, *steps):
 
 
 def countdowns(shown):
-    return [m for m in shown if m["type"] == "countdown"]
+    return [m for m in shown if m["type"] == "countdown" and not m.get("ask")]
+
+
+def questions(shown):
+    return [m["text"] for m in shown if m["type"] == "countdown" and m.get("ask")]
 
 
 FIELD = [(1, "Edit", "Message", BOX)]
@@ -427,7 +432,7 @@ CHATS = [("WhatsApp.Root", ""), ("ms-teams.exe", ""), ("Slack", "general (Canal)
                                   ("press_keys", {"keys": "Enter"})])
 def test_enter_in_a_chat_waits_even_when_the_model_did_not_say_it_sends(app, title, step):
     d, calls, shown, _ = make(app, title, FIELD)
-    assert run(d, step)[0]["ok"] and len(countdowns(shown)) == 1
+    assert run(d, step)[0]["ok"] and len(questions(shown)) == 1 and not countdowns(shown)
     assert calls[-1] == {"action": "key", "keys": "return"}
 
 
@@ -435,7 +440,7 @@ def test_enter_in_a_chat_waits_even_when_the_model_did_not_say_it_sends(app, tit
 def test_enter_elsewhere_stays_free(app, title):
     d, calls, shown, _ = make(app, title, FIELD)
     run(d, ("type_text", {"text": "météo", "submit": True}), ("press_keys", {"keys": "return"}))
-    assert not countdowns(shown)
+    assert not countdowns(shown) + questions(shown)
 
 
 @pytest.mark.parametrize("step", [
@@ -443,21 +448,21 @@ def test_enter_elsewhere_stays_free(app, title):
     ("type_text", {"text": "ok", "label": "Envoyer un message", "submit": True}),
     ("press_keys", {"keys": "cmd+return", "intent": "send"}),
 ])
-def test_one_gesture_is_counted_down_once(step):
+def test_one_gesture_is_asked_once(step):
     d, calls, shown, _ = make("Discord", "", [(1, "Edit", "Envoyer un message", BOX)])
-    assert run(d, step)[0]["ok"] and len(countdowns(shown)) == 1
+    assert run(d, step)[0]["ok"] and len(questions(shown)) == 1 and not countdowns(shown)
 
 
-def test_the_countdown_before_enter_shows_what_is_sent():
+def test_the_question_before_enter_shows_what_is_sent():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, ("type_text", {"text": "ok pour demain", "submit": True}))
-    assert [m["text"] for m in countdowns(shown)] == ["I'm sending: “ok pour demain”"]
+    assert questions(shown) == ["Shall I send this: “ok pour demain”?"]
 
 
-def test_two_sends_in_one_plan_wait_twice():
+def test_two_sends_in_one_plan_are_asked_twice():
     d, calls, shown, _ = make("WhatsApp", "", FIELD)
     run(d, *[("type_text", {"text": text, "submit": True}) for text in ("à demain", "bonne soirée")])
-    assert [m["text"] for m in countdowns(shown)] == ["I'm sending: “à demain”", "I'm sending: “bonne soirée”"]
+    assert questions(shown) == ["Shall I send this: “à demain”?", "Shall I send this: “bonne soirée”?"]
 
 
 @pytest.mark.parametrize("approvals", ["manual", "off"])
@@ -469,11 +474,10 @@ def test_a_stop_while_the_message_is_typed_keeps_it_from_leaving(approvals):
 
 
 @pytest.mark.parametrize("name, where", [("Envoyer un message dans #general", "#general"), ("Enviar mensaje a #general", "#general"), ("Nachricht an Paul senden",) * 2])
-def test_a_field_named_after_sending_shows_the_message_in_its_countdown(name, where):
+def test_a_field_named_after_sending_shows_the_message_in_its_question(name, where):
     d, calls, shown, _ = make("Discord", "", [(1, "Edit", name, BOX)])
     run(d, ("type_text", {"label": name, "text": "ok pour demain", "submit": True}))
-    [said] = [m["text"] for m in countdowns(shown)]
-    assert said == f"I'm sending in “{where}”: “ok pour demain”"
+    assert questions(shown) == [f"Shall I send this in “{where}”: “ok pour demain”?"] and not countdowns(shown)
 
 
 @pytest.mark.parametrize("name", ["Rechercher ou démarrer une discussion", "Search", "Champ de recherche", "Buscar un chat", "Suchen"])
@@ -481,7 +485,7 @@ def test_looking_for_someone_in_a_chat_app_does_not_wait(name):
     d, calls, shown, _ = make("WhatsApp.Root", "", [(1, "Edit", name, BOX), (2, "Edit", "Message", (10, 400, 80, 30))])
     run(d, ("type_text", {"label": name, "text": "Paul", "submit": True}),
         ("type_text", {"label": "Message", "text": "ok pour demain", "submit": True, "intent": "send"}))
-    assert [m["text"] for m in countdowns(shown)] == ["I'm sending in “Message”: “ok pour demain”"]
+    assert questions(shown) == ["Shall I send this in “Message”: “ok pour demain”?"] and not countdowns(shown)
 
 
 @pytest.mark.parametrize("name,said,intent", [
@@ -492,7 +496,7 @@ def test_looking_for_someone_in_a_chat_app_does_not_wait(name):
 def test_a_field_not_known_to_be_a_search_still_waits(name, said, intent):
     d, calls, shown, _ = make("Slack", "", [(1, "Edit", name, BOX)])
     run(d, ("type_text", {"element": 1, "label": said, "text": "ok", "submit": True, "intent": intent}))
-    assert len(countdowns(shown)) == 1
+    assert len(questions(shown)) == 1 and not countdowns(shown)
 
 
 CONFIRM_FIELDS = ["Confirmer l'adresse e-mail", "Confirm email", "E-Mail bestätigen", "Confirmar correo"]
@@ -520,17 +524,17 @@ ICONS = [(1, "Pane", "Conversation", (0, 0, 1000, 500)), (2, "Button", "", (900,
 @pytest.mark.parametrize("step", [
     ("click", {"element": 2, "label": "Envoyer"}),
     ("click", {"label": "Bouton Envoyer", "x": 920, "y": 940}),
-    ("type_text", {"element": 3, "label": "Envoyer", "text": "ok"}),
 ])
 def test_a_button_without_a_name_is_what_the_model_calls_it(step):
     d, calls, shown, _ = make("Notes", "", ICONS)
     assert run(d, step)[0]["ok"]
-    assert [m["text"] for m in countdowns(shown)] == [step[1]["label"]]
+    assert questions(shown) == [f"Shall I click “{step[1]['label']}”?"] and not countdowns(shown)
 
 
-def test_an_ordinary_nameless_button_is_clicked_at_once():
+@pytest.mark.parametrize("step", [("click", {"element": 2, "label": "Emoji"}), ("type_text", {"element": 3, "label": "Envoyer", "text": "ok"})])
+def test_an_ordinary_nameless_button_or_a_field_is_clicked_at_once(step):
     d, calls, shown, _ = make("Notes", "", ICONS)
-    assert run(d, ("click", {"element": 2, "label": "Emoji"}))[0]["ok"] and not countdowns(shown)
+    assert run(d, step)[0]["ok"] and not countdowns(shown) + questions(shown)
 
 
 # ── Hermes's approvals, changed while Talaria runs ───────────────────────────
@@ -557,13 +561,13 @@ def two_requests(monkeypatch, modes, **kw):
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-def test_approvals_turned_back_on_count_from_the_next_request(monkeypatch):
+def test_approvals_turned_back_on_ask_from_the_next_request(monkeypatch):
     d, *_ = make("Mail", "", [(1, "Button", "OK", BOX)])
     shown = []
     d.show = lambda message: shown.append(message)
     d.approvals = "off"
     two_requests(monkeypatch, ["off", "off", "manual"], drive=True, driver=d)   # at start, first request, second one
-    assert len(countdowns(shown)) == 1
+    assert len(questions(shown)) == 1
 
 
 def test_the_app_is_told_when_the_approvals_change_and_only_then(monkeypatch):
@@ -578,7 +582,7 @@ def test_the_app_is_told_when_the_approvals_change_and_only_then(monkeypatch):
 def test_whatever_the_model_declares_counts_but_none(said, waits):
     d, calls, shown, _ = make("Notes", "", FIELD)
     run(d, ("press_keys", {"keys": "return", "intent": said}))
-    assert bool(countdowns(shown)) is waits
+    assert bool(questions(shown)) is waits and not countdowns(shown)
 
 
 def test_a_control_s_name_cannot_write_another_line_of_the_list():
@@ -589,8 +593,11 @@ def test_a_control_s_name_cannot_write_another_line_of_the_list():
     assert d.screen.find("Annuler") is not None   # matched on the real name
 
 
+LOSE = "Ne pas enregistrer"
+
+
 def test_the_countdown_waits_while_the_user_speaks():
-    d, calls, shown, _ = make("Mail", controls=[(1, "Button", "Envoyer", BOX)])
+    d, calls, shown, _ = make("Notes", controls=[(1, "Button", LOSE, BOX)])
     step, seen = d.sleep, []
 
     def sleep(seconds):   # two seconds in, the user starts to speak, for four seconds
@@ -599,18 +606,18 @@ def test_the_countdown_waits_while_the_user_speaks():
             d.hold()
         seen.append(d.clock())
     d.sleep = sleep
-    assert run(d, ("click", {"label": "Envoyer"}))[0]["ok"]
+    assert run(d, ("click", {"label": LOSE}))[0]["ok"]
     assert len(countdowns(shown)) == 1 and seen[-1] >= 6.0 + 1.0
 
 
 def test_words_said_before_the_countdown_do_not_lengthen_it():
     def lasts(spoke):
-        d, *_ = make("Mail", controls=[(1, "Button", "Envoyer", BOX)])
+        d, *_ = make("Notes", controls=[(1, "Button", LOSE, BOX)])
         if spoke:
             d.hold()
             d.sleep(module.HOLD)
         began = d.clock()
-        assert run(d, ("click", {"label": "Envoyer"}))[0]["ok"]
+        assert run(d, ("click", {"label": LOSE}))[0]["ok"]
         return round(d.clock() - began, 2)
     assert lasts(True) == lasts(False)
 

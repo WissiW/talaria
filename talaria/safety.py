@@ -162,6 +162,15 @@ DELETE_WORDS: tuple[str, ...] = (
     "supprimer", "delete", "effacer", "erase", "corbeille", "poubelle", "trash", "recycle bin", "bin", "eliminar", "borrar",
     "suprimir", "papelera", "basura", "löschen", "papierkorb", "mülleimer",
 )
+# The ones that send or publish: a yes too (see sends_out). A form is sent; a link opened to everyone is published.
+SEND_WORDS: tuple[str, ...] = (
+    "envoyer", "envoi", "send", "enviar", "senden", "absenden", "abschicken", "verschicken", "versenden", "soumettre", "submit", "einreichen",
+)
+PUBLISH_WORDS: tuple[str, ...] = (
+    "publier", "publish", "post", "publicar", "postear", "veröffentlichen", "posten",
+    "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
+    "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
+)
 # The ones that name a place or a thing: a link called so only opens it.
 PLACE_WORDS: tuple[str, ...] = (
     "corbeille", "poubelle", "trash", "recycle bin", "bin", "papelera", "basura", "papierkorb", "mülleimer",
@@ -984,6 +993,12 @@ def _does(kind: str, label: str, words: Iterable[str]) -> bool:
     return kind in ("ligne", "texte") and _plain(text) in verbs
 
 
+def sends_out(names: Iterable[tuple[str, str]]) -> str:
+    """"send" or "publish" when one of these controls (kind, name) does it, else "": a field named after it, or a row that speaks of it, does not."""
+    names = list(names)
+    return next((does for words, does in ((SEND_WORDS, "send"), (PUBLISH_WORDS, "publish")) if any(_does(kind, label, words) for kind, label in names)), "")
+
+
 def _orders(kind: str, label: str) -> bool:
     return kind in ("bouton", "contrôle", "") and _does(kind, label, ORDER_WORDS)
 
@@ -1164,7 +1179,7 @@ def _agrees(kind: str, label: str) -> bool:
 
 def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
             window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "", writing: bool = True) -> str:
-    """"pay", "delete" or "allow" when the user has to say yes first, "" when it runs or its few seconds are enough.
+    """"pay", "delete" or "allow" when the user has to say yes first, "" when it runs, its few seconds are enough, or it is a send (sends_out).
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
     ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
     names, window, combo, web = list(names), list(window), canon_keys(keys), on_web(app, title)
@@ -1263,8 +1278,8 @@ class Policy:
                    confirm_words=DEFAULT_CONFIRM_WORDS + as_tuple(get("confirm_words", [])))
 
     def for_field(self) -> "Policy":
-        """The same rails for a click that only puts the cursor in a field."""
-        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS))
+        """The same rails for a click that only puts the cursor in a field: that sends nothing, whatever the field is called."""
+        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS + SEND_WORDS + PUBLISH_WORDS))
 
     # ── primitives ──────────────────────────────────────────────────────────
     def app_blocked(self, app: Optional[str], running: bool = False) -> bool:

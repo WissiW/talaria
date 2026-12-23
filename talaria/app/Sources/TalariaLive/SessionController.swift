@@ -56,6 +56,9 @@ final class SessionController {
     private var lastOutcome = (text: "", at: Date.distantPast)
     private var specWords: [String: String] = [:]      // what a request started on the words was started with
     private var acknowledgedAt = Date.distantPast      // the user last just said "ok", "ouais"…
+    private var meaning: Meaning?                      // of the latest words, for the sound
+    private var meanings = 0
+    private var gesture: Gesture?                      // the last one done: what the words just after speak of
     private var latestFrame: Data?
     private var latestFrameAt = Date.distantPast
     private var lastPrefetch = Date.distantPast
@@ -713,6 +716,7 @@ final class SessionController {
 
     /// Cancels what is running or about to run; the session goes on.
     func cancelCurrent() {
+        talk.lock(); gesture?.cut = false; talk.unlock()
         cancelAll()
         dropChoices()
         if useGPT { cancelTask(say: L("D'accord, j'arrête.")) }
@@ -1004,18 +1008,23 @@ final class SessionController {
             let continuesRequest = spoken && now < self.lateUntil && self.question == nil
                 && now.timeIntervalSince(self.lastUserWords) < 2.5 && !stop && !unconfirmed
             if continuesRequest {
+                let more = !self.lateWords.isEmpty
                 self.lateWords += delta
+                self.wonder(FastPath.cleaned(self.lateWords), more: more)
                 self.lateUntil = now.addingTimeInterval(1.5)
                 self.lateFlush += 1
                 let ticket = self.lateFlush
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { self.flushLateWords(ticket) }
             } else {
-                if self.utterance.isEmpty { self.utteranceBegan = now }
+                let more = !self.utterance.isEmpty
+                if !more { self.utteranceBegan = now }
                 self.utterance += delta
+                let sound = self.wonder(FastPath.cleaned(self.utterance), more: more)
                 self.endpointTicket += 1
                 let ticket = self.endpointTicket
                 let settle = stop ? 0.2 : Settings.shared.data.speculativeSettle  // "stop" never waits
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + settle) { self.endpoint(ticket) }
+                if sound, !stop { DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + Self.gestureSettle) { self.endpoint(ticket, early: true) } }
             }
             self.lastUserWords = now
             // While the user speaks, take the screenshot the request will need: ready when it is understood.
@@ -1138,10 +1147,12 @@ final class SessionController {
             let gate = gates[task]
             let held = heldResult.removeValue(forKey: task)
             if held != nil { voiceFor[task] = nil }
-            let running = activeTask == task
+            let running = activeTask == task, done = gesture?.id == task
+            if done { voiceFor[task] = nil; gates[task] = nil }
             talk.unlock()
             NSLog("Talaria Live: delegation matched to \(task)")
             gate?.open()
+            if done { handedOver(id); return }
             if let held {
                 say(held, delegation: id)
             } else if running {
@@ -1202,6 +1213,14 @@ final class SessionController {
                 }
                 return
             }
+            // The sound: done beside the task, which goes on.
+            let step = everyday(words, delegation: id)
+            if case .done(let after)? = step {
+                utterance = ""
+                talk.unlock()
+                after()
+                return
+            }
             // « Arrête l'agent »: the one in the background, not the task.
             if agentRuns, FastPath.stopsAgent(words), FastPath.parse(words) != .stop {
                 utterance = ""
@@ -1213,7 +1232,10 @@ final class SessionController {
             }
             // « Du coup », « t'en es où ? », a remark: the task goes on. Only a stop, a correction or a new order
             // replaces it; anything but a filler reaches the brain as a note, read at its next step.
-            if !FastPath.redirects(words) {
+            if case .whole(let all)? = step {
+                putBack()
+                utterance = all
+            } else if !FastPath.redirects(words) {
                 utterance = ""
                 voiceFor[previous] = id
                 claims.removeAll { $0 == previous }
@@ -1252,6 +1274,16 @@ final class SessionController {
             let current = self.activeTask
             var words = FastPath.cleaned(self.utterance)
             self.utterance = ""
+            let step = current == id && !self.stopRequested ? self.everyday(words, delegation: id) : nil
+            if case .done(let after)? = step {   // nothing to start
+                self.activeTask = nil
+                if self.utteranceOwner == id { self.utteranceOwner = nil }
+                self.talk.unlock()
+                if let previous { Activity.main { $0.worked(previous, answering: false) } }
+                after()
+                return
+            }
+            if case .whole(let all)? = step { self.putBack(); words = all }
             // A correction said right after a request went to that request as a note: it is this one too.
             if words.isEmpty, Date().timeIntervalSince(self.lastLate.at) < 4 { words = self.lastLate.text }
             if self.utteranceOwner == id { self.utteranceOwner = nil }
@@ -1289,6 +1321,174 @@ final class SessionController {
                 return
             }
             self.sendTask(id: id, text: request)
+        }
+    }
+
+    // MARK: The sound, done without a request
+
+    // The brain understands the words and moves the volume itself (gestures.py, sound.py): asked at each piece of text, its answer
+    // is there before they settle. No model, and a task that runs goes on.
+
+    /// What the brain makes of the latest words.
+    private struct Meaning {
+        let n: Int
+        let text: String
+        let over: Bool                    // said while a countdown or a question was up: they are for it
+        var then: String?                 // what they do to the gesture before them; nil until the brain has answered
+        var gesture: [String: Any]?
+    }
+    private struct Gesture {
+        let id: String, n: Int
+        let words: String                 // the whole sentence, with what corrected it since
+        let order: String                 // for the trace, as the next line
+        let heardAt: Date, voiceEnd: Date, voice: Bool, typed: Bool
+        let at = Date()
+        var delegation: String?           // the voice that handed it over, until it is told
+        var answered = false
+        var say = ""                      // what the voice says of it: nothing when it worked
+        var cut = false                   // a raise that stopped on its way, until the voice hands over its sentence
+        var endsAt: Date?                 // when it was sent to its end
+    }
+    private enum Everyday {
+        case done(() -> Void)             // the rest of it, once `talk` is let go
+        case whole(String)                // they change what the gesture before them meant: putBack(), and this is for the model
+    }
+    private static let gestureSettle = 0.35   // seconds of silence: the next words can still put it back
+
+    /// Something on screen waits for the user's words (under talk).
+    private var waitsForWords: Bool {
+        lock.lock(); let counting = countingDown; lock.unlock()
+        return counting || agreedWords != nil || question.map { $0.answer == nil } ?? false
+    }
+
+    /// Asks the brain about the words said so far; `more`: they go on. Under talk, as each order is: it gets them in the order they
+    /// were said. An older brain is not asked.
+    @discardableResult private func wonder(_ words: String, more: Bool = false) -> Bool {
+        let over = waitsForWords || more && meaning?.over == true
+        meaning = nil
+        guard Settings.shared.data.fastPath, (brainInfo?["gestures"] as? [String])?.contains("sound") == true else { return false }
+        meanings += 1
+        meaning = Meaning(n: meanings, text: words, over: over)
+        brain.send(["type": "gesture", "n": meanings, "text": words])
+        return true
+    }
+
+    /// Does what these words ask of the sound. Nil: they are for the usual path. Under talk. `delegation`: the voice has handed them
+    /// over already; so, or `typed`, a raise goes as far as asked.
+    private func everyday(_ words: String, delegation: String? = nil, typed: Bool = false) -> Everyday? {
+        // Its full stop, that comes after it, or the voice handing it over once more.
+        if let last = gesture, !words.contains(where: { $0.isLetter || $0.isNumber }),
+           Date().timeIntervalSince(last.at) < 2.5 || words.isEmpty && Date().timeIntervalSince(last.at) < 8 && last.at > max(lastOutcome.at, lastLate.at) {
+            return .done { self.handedOver(delegation) }
+        }
+        guard let heard = meaning, heard.text == words, let then = heard.then, !heard.over, !waitsForWords,
+              offered.isEmpty || Choices.pick(words, among: offered) == nil && !Choices.isNone(words) else { return nil }
+        if then == "nothing" {
+            acknowledgedAt = Date()
+            return .done { self.handedOver(delegation) }
+        }
+        if then == "rest" {
+            // An order, a question or a reaction of its own leaves the sound where it is.
+            guard let last = gesture, !FastPath.isImperative(words), !FastPath.isQuestion(words), !FastPath.isFiller(words) else { return nil }
+            return .whole(last.words + " " + words)
+        }
+        let undo = then == "undo"
+        guard undo || heard.gesture?["do"] as? String == "sound" else { return nil }
+        if locked() { return .done {} }
+        // As for any request: what was said before and never handed over was small talk.
+        let chat = typed ? [] : claims.filter { gates[$0]?.isWaiting == true }
+        let stops = undo && activeTask.map { $0 != delegation && !chat.contains($0) } ?? false
+        let sentence = ["again", "change"].contains(then) ? (gesture.map { $0.words + " " } ?? "") + words : words
+        carryOut(heard, undo ? nil : heard.gesture, words: sentence, delegation: delegation, typed: typed)
+        if stops { gesture!.say = L("D'accord, j'arrête.") }
+        if delegation == nil, !typed {
+            claims.append(gesture!.id)
+            claimStarted[gesture!.id] = Date()
+        }
+        return .done {
+            chat.forEach(self.discard)
+            if stops {
+                self.cancelAll()
+                self.cancelTask(say: nil)
+            }
+        }
+    }
+
+    /// The words that followed changed its meaning: the sound as it was. Under talk.
+    private func putBack() {
+        if let heard = meaning { carryOut(heard, nil, words: "", delegation: nil, typed: false) }
+    }
+
+    /// Sends it to the brain; nil: undo the last one. Under talk.
+    private func carryOut(_ heard: Meaning, _ asked: [String: Any]?, words: String, delegation: String?, typed: Bool) {
+        meaning = nil
+        claims.removeAll { $0 == gesture?.id }   // what corrects a gesture is handed over with it
+        let what = asked.map { "sound " + $0.filter { $0.key != "do" && $0.key != "exact" }.map { "\($0.key)=\($0.value)" }.joined(separator: " ") }
+        gesture = Gesture(id: "gest-\(heard.n)", n: heard.n, words: words, order: what ?? "undo", heardAt: lastUserWords, voiceEnd: micLoudAt,
+                          voice: Date().timeIntervalSince(voiceUntil) < 1.5, typed: typed, delegation: delegation)
+        brain.send(["type": "gesture_do", "n": heard.n].merging(asked == nil ? ["undo": true] : ["free": delegation != nil || typed]) { $1 })
+    }
+
+    /// The volume was read again: shown, and said only when it could not be done.
+    private func gestureSaid(_ message: [String: Any]) {
+        let show = message["show"] as? String ?? "", say = message["say"] as? String ?? "", cut = message["cut"] as? Bool == true
+        var line = [message["from"], message["to"]].compactMap { ($0 as? NSNumber)?.stringValue }.joined(separator: "->")
+        line += (line.isEmpty ? "" : " ") + (message["kind"] as? String ?? "") + (cut ? ", coupé" : "")
+        var written = false
+        talk.lock()
+        if let mine = gesture, mine.n == (message["n"] as? NSNumber)?.intValue, !mine.answered {
+            func ms(_ from: Date, _ to: Date) -> String {   // "?": the microphone heard nothing, or music too
+                let seconds = to.timeIntervalSince(from)
+                return (0..<60).contains(seconds) ? "\(Int(seconds * 1000)) ms" : "?"
+            }
+            line = "\(mine.order)\(mine.endsAt == nil ? "" : ", fin") \(line) | "
+                + (mine.endsAt != nil ? "" : mine.typed ? "écrit, " : "voix->texte \(ms(mine.voiceEnd, mine.heardAt)), texte->geste \(ms(mine.heardAt, mine.at)), ")
+                + "geste->relu \(ms(mine.endsAt ?? mine.at, Date())) | voix=\(mine.voice ? 1 : 0)"
+            gesture!.answered = true
+            gesture!.cut = cut
+            if !say.isEmpty { gesture!.say = say }
+            written = mine.typed && !gesture!.say.isEmpty
+        }
+        let words = gesture?.say ?? ""
+        talk.unlock()
+        Trace.log("GESTE \(line)")
+        pill.note(show, seconds: 3)
+        Activity.main { $0.actedAt = Date() }
+        if written { pill.appendTalaria(words + " ") }
+        told()
+    }
+
+    /// The voice handed over the last gesture, or words that change nothing to it.
+    private func handedOver(_ delegation: String?) {
+        guard let delegation else { return }
+        talk.lock()
+        gesture?.delegation = delegation
+        claims.removeAll { $0 == gesture?.id }
+        talk.unlock()
+        told()
+    }
+
+    /// Once it is done and handed over: a raise that was cut goes to its end, the brain making sure that nothing else was said
+    /// since; and the voice is told to keep quiet, or what went wrong.
+    private func told() {
+        talk.lock()
+        guard let mine = gesture, let delegation = mine.delegation, mine.answered else { talk.unlock(); return }
+        let goesOn = mine.cut && mine.endsAt == nil && Date().timeIntervalSince(mine.at) < 6 && !locked()
+        gesture!.cut = false
+        if goesOn {
+            gesture!.answered = false
+            gesture!.endsAt = Date()
+            brain.send(["type": "gesture_do", "n": mine.n, "free": true])
+        } else {
+            gesture!.delegation = nil
+        }
+        talk.unlock()
+        if goesOn { return }
+        if mine.say.isEmpty {
+            Trace.log("VOIX : déjà fait, rien à dire")
+            voice.note("[Talaria] Already done, and shown on the screen. Say nothing.", delegation: delegation)
+        } else {
+            say(mine.say, delegation: delegation)
         }
     }
 
@@ -1333,8 +1533,21 @@ final class SessionController {
         Activity.main { seconds > 0 ? $0.dropChoices(after: seconds) : $0.dropChoices() }
     }
 
-    private func typed(_ text: String) {
-        let (text, picked) = answering(text)
+    private func typed(_ said: String) {
+        talk.lock(); let sound = wonder(said); talk.unlock()
+        let limit = Date().addingTimeInterval(0.15)
+        func understood() -> Bool { talk.lock(); defer { talk.unlock() }; return meaning?.then != nil }
+        while sound, !understood(), Date() < limit { usleep(2_000) }
+        talk.lock()
+        let step = everyday(said, typed: true)
+        if case .whole = step { putBack() }
+        talk.unlock()
+        var (text, picked) = (said, false)
+        switch step {
+        case .done(let after): after(); return
+        case .whole(let all): text = all
+        case nil: (text, picked) = answering(said)
+        }
         typedCount += 1
         let id = "typed-\(typedCount)"
         talk.lock()
@@ -1454,16 +1667,26 @@ final class SessionController {
     /// The user paused: start the request now. A simple command runs at once; anything else goes to the brain,
     /// which acts at once on an order ("ouvre…", "clique…") and, for other words, only once GPT-Live delegates
     /// them (small talk never moves the mouse).
-    private func endpoint(_ ticket: Int, force: Bool = false) {
+    /// `early`: for the sound alone.
+    private func endpoint(_ ticket: Int, force: Bool = false, early: Bool = false) {
         guard useGPT, phase == .live, !stopRequested else { return }
         let data = Settings.shared.data
         talk.lock()
         let quiet = Date().timeIntervalSince(lastUserWords)
         var words = FastPath.cleaned(utterance)
         guard ticket == endpointTicket, utteranceOwner == nil, !words.isEmpty, question?.answer != nil || question == nil,
-              force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
+              early || force || quiet >= (FastPath.parse(words) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
             talk.unlock(); return
         }
+        // Whatever the microphone still hears, music maybe: the next words can put it back.
+        let step = everyday(words)
+        if case .done(let after)? = step {
+            utterance = ""
+            talk.unlock()
+            after()
+            return
+        }
+        if early { talk.unlock(); return }
         // The words paused but the microphone still hears the user (a long word, a breath): a little more.
         if !force, Date().timeIntervalSince(micLoudAt) < 0.3, quiet < 1.2 {
             talk.unlock()
@@ -1478,6 +1701,8 @@ final class SessionController {
         }
         // "Tu pourrais…" and nothing yet: keep it, the rest is coming.
         if FastPath.isOpenerOnly(words) { talk.unlock(); return }
+        var whole = false
+        if case .whole(let all)? = step { putBack(); (words, whole) = (all, true) }
         // Choices on screen: words that clearly pick one go to the brain at once, named; anything else, as usual.
         var picked: (number: Int, title: String)?
         if !offered.isEmpty, let number = Choices.pick(words, among: offered) {
@@ -1515,7 +1740,7 @@ final class SessionController {
         }
         var command = data.fastPath && !answer ? FastPath.parse(words) : nil
         if Date().timeIntervalSince(refusedAt) < 6, FastPath.isBareRefusal(words) { command = .stop }  // the send it stopped is all it meant
-        let order = command != nil || FastPath.isImperative(words) || answer
+        let order = command != nil || FastPath.isImperative(words) || answer || whole
         if let previous, !order, gates[previous]?.isWaiting != true { talk.unlock(); return }  // small talk while working: the voice decides
         utterance = ""
         lateWords = ""
@@ -1919,8 +2144,11 @@ final class SessionController {
     private func flushLateWords(_ ticket: Int) {
         talk.lock()
         guard ticket == lateFlush, !lateWords.isEmpty else { talk.unlock(); return }
-        let words = FastPath.cleaned(lateWords)
+        var words = FastPath.cleaned(lateWords)
         lateWords = ""
+        let step = everyday(words)
+        if case .done(let after)? = step { talk.unlock(); after(); return }
+        if case .whole(let all)? = step { putBack(); words = all }
         lastLate = (words, Date())
         let current = activeTask ?? ""
         let fast = current.hasPrefix("fast-")
@@ -2000,6 +2228,7 @@ final class SessionController {
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
             agent(false)  // a new brain knows nothing of an agent left at work
             talk.lock()
+            (meaning, gesture) = (nil, nil)
             brainInfo = message
             Settings.shared.applyGuard(message["guard"] as? [String: Any])   // an errand opens no voice, which would bring them
             let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals"].contains($0.key) }
@@ -2016,6 +2245,15 @@ final class SessionController {
             } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
                 brain.stop()  // Gemini is the engine: no brain needed
             }
+        case "gesture":  // what the words asked about mean
+            talk.lock()
+            if let n = (message["n"] as? NSNumber)?.intValue, meaning?.n == n {
+                meaning!.gesture = message["gesture"] as? [String: Any]
+                meaning!.then = message["then"] as? String ?? ""
+            }
+            talk.unlock()
+        case "gesture_said":
+            gestureSaid(message)
         case "approvals":  // changed in Hermes since the brain started
             follow(approvals: message["mode"] as? String ?? "manual")
         case "rtc":

@@ -27,6 +27,8 @@ enum SelfTest {
                 sessionTrial(fakeBrain: arguments[index + 1])
             } else if let index = arguments.firstIndex(of: "--yes"), arguments.count > index + 1 {
                 yesTrial(fakeBrain: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--sound"), arguments.count > index + 1 {
+                soundTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--routing") {
                 routing()
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
@@ -4949,6 +4951,278 @@ enum SelfTest {
         session.testEnd()
         report["session"] = timings
         yesTrial(fakeBrain: fakeBrain)
+        soundTrial(fakeBrain: fakeBrain)
+    }
+
+    /// `--selftest --sound <fake_brain.py>`: the sound without a request. The words are understood by the plugin's own code in the
+    /// stand-in brain, and the volume that moves is a stand-in too.
+    private static func soundTrial(fakeBrain: String) {
+        line("")
+        line("Le son, sans attendre le modèle (cerveau et volume factices)")
+        var session: SessionController!
+        DispatchQueue.main.sync { session = SessionController() }
+        session.locked = { false }  // this test also runs on a Mac left locked
+        session.dryRun = true
+        let traced = Trace.enabled, lock = NSLock()
+        final class Log { var lines: [(text: String, at: Date)] = [], spoken: [String] = [] }
+        let log = Log()
+        Trace.enabled = false
+        Trace.testSink = { text in lock.lock(); log.lines.append((text, Date())); lock.unlock() }
+        defer { (Trace.enabled, Trace.testSink) = (traced, nil) }
+        session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
+        func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while Date() < limit { if done() { return true }; usleep(5_000) }
+            return done()
+        }
+        func main(_ work: @escaping () -> Void) { DispatchQueue.main.sync(execute: work) }
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain, "--gestures"]) else {
+            check("Cerveau factice prêt", false, "ne démarre pas (\(fakeBrain))")
+            return
+        }
+        main { Activity.shared.begin() }
+
+        var from = 0, spokenFrom = 0, acts = 0, turn = 0
+        func fresh() { lock.lock(); from = log.lines.count; spokenFrom = log.spoken.count; lock.unlock(); acts = session.testActions.count }
+        func traces(_ kinds: String...) -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return log.lines.dropFirst(from).map(\.text).filter { text in kinds.contains { text.hasPrefix($0) } }
+        }
+        /// What the volume did: « sound by=-12 50->38 done ».
+        func moves() -> [String] { traces("GESTE ").map { String(($0.components(separatedBy: " | ").first ?? "").dropFirst(6)) } }
+        /// What went to the model, or to the Mac's own commands.
+        func asks() -> [String] { traces("DEMANDE", "SUITE", "DIRECT").compactMap { $0.components(separatedBy: "« ").last?.components(separatedBy: " »").first } }
+        func hushed() -> Int { traces("VOIX : déjà fait").count }
+        func said() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(log.spoken.dropFirst(spokenFrom)) }
+        func did() -> [String] { Array(session.testActions.dropFirst(acts)) }
+        func hands() { turn += 1; session.testDelegate("g\(turn)") }
+        func shown() -> String { DispatchQueue.main.sync { Activity.shared.words.text } }
+        /// The volume put at this level, by a typed order.
+        func level(_ points: Int) {
+            fresh()
+            main { session.ask("Mets le son à \(points) %") }
+            _ = until(1) { !moves().isEmpty }
+            pause(0.1)
+            fresh()
+        }
+        func state() -> String { "\(moves()), au modèle : \(asks()), dit : \(said()), voix tue \(hushed()) fois" }
+
+        // 1. Alone, with music that keeps the microphone loud: half a second, no model, the level read again, not a word.
+        level(50)
+        func loud() { session.testSound(0); session.testSound(0.5) }
+        loud()
+        let began = Date()
+        session.testHear("Baisse le son")
+        while moves().isEmpty, Date().timeIntervalSince(began) < 1.2 { loud(); pause(0.02) }
+        let took = Date().timeIntervalSince(began)
+        pause(0.1)
+        let note = shown()
+        hands()
+        pause(0.5)
+        check("« Baisse le son » : fait en une demi-seconde, sans modèle, micro encore bruyant", moves() == ["sound by=-12 50->38 done"] && took > 0.3 && took < 0.6 && asks().isEmpty,
+              String(format: "%.0f ms, ", took * 1000) + state())
+        check("La capsule montre le niveau relu, la voix n'a rien à dire", note == "Son : 38 %" && said().isEmpty && hushed() == 1, "« \(note) », " + state())
+        let measured = traces("GESTE ").first ?? "rien"
+        check("La trace dit les niveaux et les temps, jamais les mots", ["voix->texte ", "texte->geste ", "geste->relu ", "voix=0"].allSatisfy(measured.contains) && !measured.lowercased().contains("baisse"), measured)
+
+        // 2. The words that come after.
+        session.testHear("Encore")
+        pause(0.6)
+        check("« Encore » : un cran de plus", moves().last == "sound by=-12 38->26 done" && asks().isEmpty, state())
+        level(50)
+        session.testHear("Mets le son à vingt")
+        pause(0.6)
+        session.testHear(" cinq")
+        pause(0.6)
+        check("« À vingt… cinq » : 25", moves() == ["sound to=20 50->20 done", "sound to=25 50->25 done"] && asks().isEmpty, state())
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.5)
+        session.testHear(".")
+        pause(0.5)
+        session.testHear("Merci")
+        pause(0.6)
+        session.testHear("Impeccable")   // a word the brain's own lists do not hold
+        pause(1)
+        hands()
+        pause(0.3)
+        check("Le point final, « merci », « impeccable » : rien de plus, et rien au modèle", moves().count == 1 && asks().isEmpty && said().isEmpty && hushed() == 1, state())
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Non")
+        pause(0.6)
+        hands()
+        hands()
+        pause(2.2)
+        check("« Non » le remet, et la voix se tait même si elle passe la main deux fois", moves() == ["sound by=-12 50->38 done", "undo 38->50 done"] && asks().isEmpty && said().isEmpty && hushed() == 2, state())
+        level(50)
+        session.testHear("Coupe le son")
+        pause(0.6)
+        session.testHear("ce soir")
+        pause(1.2)
+        hands()
+        pause(1.5)
+        check("« Coupe le son… ce soir » : le son revient, et le modèle a toute la phrase", moves() == ["sound act=mute 50->0 done", "undo 0->50 done"] && asks() == ["Coupe le son ce soir"]
+                && said().count == 1, state())
+        pause(4)
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Cherche les factures")
+        pause(1.2)
+        hands()
+        pause(1.5)
+        check("Un autre ordre juste après laisse le son où il est", moves().count == 1 && asks() == ["Cherche les factures"] && said().count == 1, state())
+        pause(4)
+
+        // 3. A raise stops 25 points higher, until the voice hands over that very sentence.
+        level(10)
+        session.testHear("Mets le son à 80")
+        pause(0.6)
+        let cut = moves()
+        hands()
+        pause(0.4)
+        check("Un son monté s'arrête 25 points plus haut, et finit quand la voix confirme la phrase", cut == ["sound to=80 10->35 done, coupé"]
+                && moves().dropFirst() == ["sound to=80, fin 10->80 done"] && said().isEmpty && hushed() == 1, state())
+        for (what, meanwhile) in [("Échap", { main { session.testEscape() } }), ("« Non »", { session.testHear("Non") }), ("Une autre demande", { session.testHear("Cherche les factures") }),
+                                  ("Un Mac verrouillé", { session.locked = { true } })] as [(String, () -> Void)] {
+            level(10)
+            session.testHear("Mets le son à 80")
+            pause(0.6)
+            meanwhile()
+            pause(0.9)
+            hands()
+            pause(0.4)
+            hands()
+            pause(1.8)
+            session.locked = { false }
+            check("\(what) entre-temps : il n'ira pas plus haut", moves().first == "sound to=80 10->35 done, coupé" && !moves().contains { $0.contains("fin") || $0.contains("80 done") }, state())
+            pause(3)
+        }
+        level(10)
+        hands()
+        pause(0.2)
+        session.testHear("Mets le son à 80")
+        pause(0.8)
+        check("La voix a déjà passé la main : aussi fort que demandé, tout de suite", moves() == ["sound to=80 10->80 done"] && asks().isEmpty && said().isEmpty && hushed() == 1, state())
+        level(10)
+        main { session.ask("Monte le son de 40") }
+        pause(0.3)
+        check("Écrit aussi, sans un mot de réponse", moves() == ["sound by=40 10->50 done"] && asks().isEmpty && shown() == "Son : 50 %", "« \(shown()) », " + state())
+
+        // 4. While a task runs, it goes on; « non » stops both.
+        pause(2.6)
+        fresh()
+        session.testHear("Neuf fois cinq fois deux")
+        pause(0.9)
+        hands()
+        pause(0.4)
+        session.testHear("Baisse le son")   // just after the request: words that would have gone to it
+        pause(0.7)
+        hands()
+        pause(1.8)
+        session.testHear("Baisse le son")   // later on
+        pause(0.6)
+        hands()
+        _ = until(6) { !said().isEmpty }
+        check("Pendant une tâche, le son bouge et la tâche va au bout", moves() == ["sound by=-12 50->38 done", "sound by=-12 38->26 done"] && asks() == ["Neuf fois cinq fois deux"]
+                && did().count == 12 && said().count == 1 && said()[0].hasPrefix("Fait") && hushed() == 2, "\(did().count)/12 actions, " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche le long rapport")
+        pause(0.9)
+        hands()
+        pause(0.1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        session.testHear("Non")
+        pause(0.6)
+        hands()
+        pause(2)
+        check("« Non » juste après arrête la tâche et remet le son", moves() == ["sound by=-12 50->38 done", "undo 38->50 done"] && did() == ["click «A»"] && said() == [L("D'accord, j'arrête.")],
+              "\(did()), " + state())
+
+        // 5. What waits on screen comes first.
+        pause(4.5)
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.5)
+        session.testHear("Envoie le mot à Paul")
+        let counting = until(2.2) { session.testCounting() }
+        session.testHear("Non")
+        pause(3.5)
+        check("« Non » pendant le décompte d'un envoi l'arrête, et ne touche pas au son", counting && moves() == ["sound by=-12 50->38 done"] && !did().contains { $0.contains("Envoyer") }, "\(did()), " + state())
+        pause(4.5)
+        level(50)
+        session.testHear("Montre le Mont-Saint-Michel")
+        pause(0.9)
+        hands()
+        pause(1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(0.3)
+        let left = DispatchQueue.main.sync { Activity.shared.choices.count }
+        check("Des choix à l'écran y restent", moves().count == 1 && left == 2 && asks().count == 1, "\(left) choix, " + state())
+        main { session.ask("Laisse tomber") }
+        pause(0.5)
+        check("« Laisse tomber » est alors pour les choix, pas pour le son", moves().count == 1 && DispatchQueue.main.sync { Activity.shared.choices.isEmpty }, state())
+        pause(4.5)
+        level(50)
+        pause(2.6)   // sooner, those words would be the end of the order before them
+        session.testHear("Pose-moi une question")
+        pause(0.9)
+        hands()
+        pause(0.5)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(0.3)
+        session.testHear("Oui")
+        pause(1)
+        check("« Je l'envoie ? », « baisse le son », « oui » : le oui répond à la question", moves().count == 1 && asks().last == "Oui", state())
+        pause(4.5)
+        level(50)
+        session.testHear("Bonjour, ça va ?")
+        pause(1)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(1.5)
+        check("Après un bavardage, la voix passe la main pour le son", moves().count == 1 && said().isEmpty && hushed() == 1, state())
+        level(50)
+        session.locked = { true }
+        session.testHear("Baisse le son")
+        pause(1.2)
+        session.locked = { false }
+        check("Mac verrouillé : rien", moves().isEmpty && asks().isEmpty, state())
+
+        // 6. It did not move, or this output has no volume: said, and never handed to the model.
+        for (cause, spoken) in [("Bloque le haut-parleur", "Le son n'a pas bougé."), ("Débranche le volume", "Je ne peux pas régler le son ici. Utilise les boutons de l'écran ou du casque.")] {
+            pause(3)
+            main { session.ask(cause) }
+            pause(3)
+            fresh()
+            session.testHear("Baisse le son")
+            pause(0.9)
+            hands()
+            pause(0.4)
+            check("« \(spoken) » est dit, et le modèle n'essaie pas à son tour", moves().count == 1 && asks().isEmpty && said() == [spoken] && shown() == spoken, state())
+        }
+        session.testEnd()
+
+        // 7. An older brain is never asked.
+        guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+        fresh()
+        session.testHear("Baisse le son")
+        pause(1.5)
+        main { session.ask("Cherche combien de gestes") }
+        pause(1.2)
+        let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+        check("Un cerveau d'avant n'est jamais interrogé, et reçoit la demande comme hier", moves().isEmpty && asks().first == "Baisse le son" && told.contains("gestes=0"), "\(told), " + state())
+        session.testEnd()
     }
 
     /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.

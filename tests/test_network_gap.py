@@ -1,6 +1,8 @@
 """The computer loses its network for a minute while the voice, opened before, goes on: the question to the model waits and
 leaves again by itself. A provider that answers, even to say no, is not that."""
+import io
 import json
+import queue
 import socket
 import threading
 import time
@@ -9,10 +11,18 @@ from types import SimpleNamespace as NS
 import pytest
 
 from talaria import brain, live_rtc
+from talaria.driver import Driver
 from tests.test_behind import App, reply
+from tests.test_driver import POLICY, Hands
 
 LANGS = ("fr", "en", "es", "de")
 OFFLINE = {"fr": "connexion Internet", "en": "Internet connection", "es": "conexión a Internet", "de": "Internetverbindung"}
+PROBE_S = brain.GAP_PROBE_S   # the real one
+CHAT = """capture mode=ax 1000x500 app=Slack window='#equipe'
+2 interactable element(s):
+  #1 AXTextField 'Message à #equipe' @ (10, 450, 800, 40)
+  #2 AXButton 'Ajouter' @ (900, 450, 80, 40)
+"""
 
 
 class ClaudeAPIError(Exception):
@@ -314,3 +324,74 @@ def test_a_sign_in_that_cannot_be_renewed_without_network_waits(monkeypatch):
     up.append(1)
     thread.join(3)
     assert ended(sent) == [{"type": "done", "id": "t1", "text": "C'est ouvert."}]
+
+
+def test_no_account_and_a_slow_connection_is_no_gap(monkeypatch):
+    """Hermes has no access to the model, and its portal takes 2.5 s to answer: the network is there."""
+    monkeypatch.setattr(brain, "GAP_PROBE_S", PROBE_S)
+    monkeypatch.setattr(live_rtc, "_online", lambda: time.sleep(2.5) or True)
+    sent, mind = [], brain.Brain(brain.hermes_complete("m", "openai-codex", resolve=lambda *a, **k: (None, None)))
+    mind.run({"id": "t1", "text": "Ouvre"}, sent.append, lambda i: None)
+    assert not waits(sent) and ended(sent)[0]["error"] == brain.spoken("no_access", model="m")
+
+
+def test_what_is_shown_of_the_gap_goes_as_soon_as_it_acts_again(monkeypatch):
+    net = Net(reply("", ("click", {"label": "Factures"})), reply("C'est ouvert."))
+    sent, _, thread = start(monkeypatch, net)
+    until(lambda: waits(sent))
+    net.up = True
+    thread.join(3)
+    kinds = [(m["type"], m.get("text")) for m in sent if m["type"] in ("wait", "action")]
+    assert kinds.index(("wait", "")) < kinds.index(("action", None)) and kinds.count(("wait", "")) == 1
+
+
+class Computer:
+    """The real `serve` with the hands of Windows and Linux, asked for one thing while the network is gone."""
+
+    def __init__(self, monkeypatch, net, streamed):
+        monkeypatch.setattr(live_rtc, "_online", net.online)
+        self.hands, self.lines, self.out = Hands(), queue.Queue(), io.StringIO()
+        driver = Driver(self.hands, POLICY, platform="linux", browser=lambda url: None, launch=self.hands.opens, sleep=lambda s: time.sleep(min(s, .01)),
+                        show=lambda m: m.get("ask") and driver.yes(m["ask"]))   # whatever is asked, they agree
+        complete = lambda *a: net.complete(*a)   # noqa: E731
+        complete.stream = net.stream if streamed else None
+        threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True,
+                         kwargs={"stdin": iter(self.lines.get, None), "stdout": self.out, "complete": complete, "drive": True, "driver": driver}).start()
+        self.lines.put(json.dumps({"type": "task", "id": "t1", "text": "Écris « Je pars demain » dans mon brouillon"}) + "\n")
+        until(lambda: waits(self.told))
+
+    @property
+    def told(self):
+        return [json.loads(line) for line in self.out.getvalue().splitlines()]
+
+    def another_in_front(self):
+        self.hands.summary, self.hands.windows = CHAT, [{"window_id": 2, "app_name": "Slack", "title": "#equipe"}, *self.hands.windows]
+
+    def did(self):
+        until(lambda: ended(self.told), 5)
+        return [call["action"] for call in self.hands.calls if call["action"] != "capture"]
+
+
+@pytest.mark.parametrize("streamed", (True, False))
+@pytest.mark.parametrize("step", (("type_text", {"text": "Je pars demain"}), ("type_text", {"text": "Je pars demain", "submit": True}),
+                                  ("click", {"x": 940, "y": 940, "label": ""}), ("press_keys", {"keys": "return"})))
+def test_nothing_goes_in_a_window_that_came_in_front_during_the_wait(monkeypatch, step, streamed):
+    net = Net(reply("", step), reply("Une autre fenêtre est devant."))
+    computer = Computer(monkeypatch, net, streamed)
+    computer.another_in_front()
+    net.up = True
+    assert computer.did() == []
+    assert "#equipe" not in net.asked[-2] and "Message à #equipe" in net.asked[-1]   # and it is asked again, on the screen of now
+    assert not [m for m in computer.told if m["type"] == "result" and (m["ok"] or m.get("proved") is not False)]
+
+
+@pytest.mark.parametrize("moved, steps, did", (
+    (False, [("type_text", {"text": "Je pars demain"})], ["type"]),
+    (True, [("open_app", {"name": "Thunderbird"}), ("type_text", {"text": "Je pars demain"})], ["type"])))
+def test_the_same_window_or_the_one_it_opens_is_acted_on_after_the_wait(monkeypatch, moved, steps, did):
+    net = Net(reply("", *steps), reply("C'est écrit."))
+    computer = Computer(monkeypatch, net, True)
+    if moved:
+        computer.another_in_front()
+    net.up = True
+    assert computer.did() == did

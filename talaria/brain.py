@@ -975,7 +975,7 @@ GAP_LOOK_S = 1.0     # between two looks at the network
 GAP_ASK_S = 5.0      # between two questions while nothing says that it is back: the address looked at may be the one missing
 GAP_SAY_S = 8.0      # shown at once; said only when it lasts that long
 GAP_FOUND_S = 10.0   # the rest of the Internet answers and the model's address is still not found: it is that address
-GAP_PROBE_S = 2.0    # the longest a look may hold up an answer
+GAP_PROBE_S = 4.5    # the longest a look may hold up an answer: a slow connection has its 4 s (live_rtc._online)
 
 # Nobody was found at the other end, or no way to it: each system, and Node, in their own words.
 _NOWHERE = re.compile(r"getaddrinfo|gaierror|name resolution|name or service not known|nodename nor servname|no address associated"
@@ -1091,12 +1091,14 @@ SPOKEN: dict[str, dict[str, str]] = {
                  "es": "la red de este ordenador se corta y no llego al modelo. Tu petición no está hecha, pídemela otra vez en un momento",
                  "de": "das Netz dieses Computers bricht ab und das Modell ist nicht erreichbar. Deine Anfrage ist nicht erledigt, frag mich "
                        "gleich noch einmal"},
-    "gap_half": {"fr": "le réseau de cet ordinateur coupe et le modèle est injoignable. Ta demande n'est pas finie, redemande-moi la suite dans un moment",
-                 "en": "this computer's network keeps dropping and the model is out of reach. Your request is not finished, ask me for the rest "
-                       "in a moment",
-                 "es": "la red de este ordenador se corta y no llego al modelo. Tu petición no está terminada, pídeme el resto en un momento",
-                 "de": "das Netz dieses Computers bricht ab und das Modell ist nicht erreichbar. Deine Anfrage ist nicht fertig, frag mich "
-                       "gleich nach dem Rest"},
+    "gap_half": {"fr": "le réseau de cet ordinateur coupe et le modèle est injoignable. Ta demande n'est peut-être pas finie : regarde où elle en est, puis "
+                       "redemande-moi la suite dans un moment",
+                 "en": "this computer's network keeps dropping and the model is out of reach. Your request may not be finished: see where it stands, "
+                       "then ask me for the rest in a moment",
+                 "es": "la red de este ordenador se corta y no llego al modelo. Quizá tu petición no esté terminada: mira cómo ha quedado y "
+                       "pídeme el resto en un momento",
+                 "de": "das Netz dieses Computers bricht ab und das Modell ist nicht erreichbar. Deine Anfrage ist vielleicht nicht fertig: sieh nach, "
+                       "wie weit sie ist, und frag mich gleich nach dem Rest"},
     "refused": {"fr": "le modèle a refusé la demande, tu peux la reformuler",
                 "en": "the model turned the request down, you can put it another way",
                 "es": "el modelo ha rechazado la petición, puedes decirla de otra forma",
@@ -1927,6 +1929,17 @@ class Brain:
         """The model's next move. While this computer has no network, the same question is asked again until it passes: nothing of it was
         done (a reply that had begun to act is kept as it is), and what was done before is in it."""
         gap: Optional[_Gap] = None
+        shown = False   # the app shows that it waits
+
+        def over() -> None:
+            nonlocal shown
+            if shown:
+                shown = False
+                send({"type": "wait", "id": task_id, "text": ""})
+
+        def acts(message: dict[str, Any]) -> None:   # the first step of a reply leaves before its end
+            over()
+            send(message)
 
         def still(lasted: float) -> None:
             if task_id in self.cancelled:
@@ -1939,22 +1952,22 @@ class Brain:
         try:
             while True:
                 try:
-                    return self._reply(messages, task_id, send, choice, once=gap is not None and not gap.back)
+                    return self._reply(messages, task_id, acts, choice, once=gap is not None and not gap.back)
                 except (_Withdrawn, _Amended):
                     raise
                 except Exception as exc:
                     if not _cut_off(exc):
                         raise
-                    if gap is None:
-                        gap = _Gap()
+                    gap = gap or _Gap()
+                    if not shown:
+                        shown = True
                         send({"type": "wait", "id": task_id, "text": spoken("gap")})
                     if not gap.wait(still):
                         if gap.back:   # the network is there: this address is not
                             raise
                         raise Unavailable(spoken("gap_over"), str(exc), cut=True) from exc
         finally:
-            if gap is not None:
-                send({"type": "wait", "id": task_id, "text": ""})
+            over()
 
     def _reply(self, messages: list[dict[str, Any]], task_id: str, send: Callable[[dict[str, Any]], None],
                choice: str = "auto", once: bool = False) -> tuple[list[dict[str, Any]], str, bool]:
@@ -3312,6 +3325,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         """Drive mode: the app is told each step (to show it) and the driver runs it here: at once when it comes alone,
         the model still writing the next ones."""
         kind = message.get("type")
+        if kind == "wait" and message["text"]:
+            driver.waited = True
         if kind in ("actions", "actions_end") and message.get("quick"):
             quick.add(str(message.get("id")))
         if kind == "action":

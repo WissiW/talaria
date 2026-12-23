@@ -884,6 +884,7 @@ class Driver:
         self._windows: list[tuple[str, str]] = []   # those on the screen, as last listed
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
         self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
+        self.waited = False   # the brain waited for the network since it was shown the screen: up to a minute and a half
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
         """One call of computer_use. The first time in a session, Hermes asks the user in the middle of it: after their
@@ -1080,7 +1081,7 @@ class Driver:
         `element` means until the next one."""
         self._moved, self._windows = None, []
         seen = self._look()
-        self.shown = self.screen
+        self.shown, self.waited = self.screen, False
         return {**seen, "apps": open_names(self._windows, _APP_CACHE.get(self.platform) or {}, self.policy.app_blocked)}
 
     def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
@@ -1092,7 +1093,7 @@ class Driver:
             self._until_settled(seconds, cancelled, since=at, before=before, quiet=quiet)
             self._moved = None
         seen = self._look(reuse_ax=True)
-        self.shown = self.screen
+        self.shown, self.waited = self.screen, False
         return seen
 
     def _look(self, *, with_image: bool = True, reuse_ax: bool = False) -> dict[str, Any]:
@@ -2003,6 +2004,11 @@ class Driver:
             self.sleep(left)   # the window of a page is there before the page, with buttons of the browser's own
             if cancelled():
                 raise Stopped()
+        waited, self.waited = self.waited, False
+        if waited and name not in ("open_app", "open_url"):   # those bring their own window
+            self._look(with_image=False)
+            if not self.screen.app or self._front() != (self.shown.app, self.shown.title):
+                return {"ok": False, "cancelled": True, "error": "Not run: another window took over the front while the network was gone. Go on from the new screen."}
         if name in ("click", "type_text", "press_keys", "scroll", "drag"):
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)

@@ -29,6 +29,8 @@ enum SelfTest {
                 yesTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--routing") {
                 routing()
+            } else if arguments.contains("--agenda") {
+                agendaTrial()
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
                 findApps(Array(arguments[(index + 1)...]))
             } else if let index = arguments.firstIndex(of: "--scenario"), arguments.count > index + 1 {
@@ -67,12 +69,12 @@ enum SelfTest {
         NSApplication.shared.run()
     }
 
-    private static func line(_ text: String) {
+    static func line(_ text: String) {
         print(text)
         fflush(stdout)
     }
 
-    private static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
+    static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
         if !ok && counts { failures += 1 }
         line("  \(ok ? "✓" : (counts ? "✗" : "–")) \(name) : \(detail)")
     }

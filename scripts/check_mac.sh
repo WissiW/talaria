@@ -10,6 +10,7 @@ APP="$OUT/Talaria Live.app/Contents/MacOS/TalariaLive"
 FR=(-language fr)
 "$APP" --selftest --routing "${FR[@]}"
 "$APP" --selftest --turns "${FR[@]}"
+"$APP" --selftest --agenda "${FR[@]}"
 "$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py" "${FR[@]}"
 # The capsule's sphere and Talaria's cursor are drawn with Metal: on a Mac with no GPU (GitHub's Intel ones), their
 # pictures are left to a real Mac.

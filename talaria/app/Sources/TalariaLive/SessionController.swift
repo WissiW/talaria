@@ -24,6 +24,7 @@ final class SessionController {
     // GPT-Live engine (the default, on the Hermes subscription): the voice, and Hermes's brain process.
     private let voice = GPTLive()
     private let brain = BrainProcess()
+    var agenda = Agenda()   // the self-test gives it a stand-in calendar
     private var engine = "gemini"
     private var releaseID: String?
     private let talk = NSLock()
@@ -1853,7 +1854,8 @@ final class SessionController {
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
         // "marks": these hands show what the brain marks, and start no order for the agent before it is agreed to.
-        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true]
+        // "agenda": the user's calendar can be read here, but not for an errand, whose answer goes back to a model.
+        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true, "agenda": !errand]
         if errand {
             task["errand"] = true
             if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
@@ -2035,6 +2037,8 @@ final class SessionController {
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" { agent(true) }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
+        case "agenda":  // what is in the user's calendar between two times
+            agenda.answer(message, wanted: { self.isActive(id) }) { self.brain.send($0) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true

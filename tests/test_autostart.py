@@ -328,6 +328,15 @@ def test_an_app_that_runs_and_does_not_answer_is_not_opened_again(monkeypatch, t
     assert ran.count("/usr/bin/open") == 2
 
 
+def test_no_other_program_runs_inside_the_app_macos_trusts():
+    """Without the hardened runtime, DYLD_INSERT_LIBRARIES puts anybody's code in the process that has the screen and the keyboard."""
+    script = (MAC.parents[1] / "build.sh").read_text(encoding="utf-8")
+    signs = re.findall(r"codesign --force[^\n]*", script)
+    assert len(signs) == 2 and all('--options runtime --entitlements "$RIGHTS"' in line for line in signs)
+    assert set(re.findall(r"<key>(com\.apple\.security\.[\w.-]+)</key>", script)) == {
+        "com.apple.security.device.audio-input", "com.apple.security.automation.apple-events", "com.apple.security.personal-information.calendars"}
+
+
 def test_the_talaria_of_someone_else_on_this_mac_is_not_waited_for(monkeypatch, tmp_path):
     mac = Mac(monkeypatch)
     mac.install(tmp_path)

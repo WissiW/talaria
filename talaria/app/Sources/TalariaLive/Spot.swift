@@ -18,6 +18,8 @@ final class MacSpot: Spot {
     private var shot: (picture: Data, window: Veil.Window, page: Veil.Page)?
 
     init() { queue.async { self.take() } }
+    /// Self-test: a picture taken a moment ago.
+    init(shot: (picture: Data, window: Veil.Window, page: Veil.Page)) { self.shot = shot }
 
     private func take() {
         app = Inspector.frontApp()
@@ -26,16 +28,22 @@ final class MacSpot: Spot {
         title = Inspector.frontWindowTitle()
         guard CGPreflightScreenCaptureAccess(), SafetyGuard().frontIsProtected() == nil, let frame = Inspector.frontWindowFrame(),
               let there = Self.inFront(app.processIdentifier, frame) else { return }
-        let page = page(there)
+        let page = page(there, 0.5)
         guard let picture = Self.capture(there.id), let after = Self.inFront(app.processIdentifier, frame), after.id == there.id else { return }
-        // Another page may have come while it was taken.
-        let now = self.page(after)
-        guard !there.browser || (now.address ?? after.title) == (page.address ?? there.title), Self.mayLeave(after, now) else { return }
-        shot = (picture, there, page)
+        // Another page may have come while it was taken. They are still speaking: a slow browser has the time to answer.
+        let now = self.page(after, 1.5)
+        guard !there.browser || Self.same(page, there.title, now, after.title), Self.mayLeave(after, page), Self.mayLeave(after, now) else { return }
+        shot = (picture, there, now.address == nil ? page : now)
     }
 
-    private func page(_ there: Veil.Window) -> Veil.Page {
-        there.browser ? window.map { Veil.read($0, until: Date().addingTimeInterval(0.5)) } ?? .init() : .init()
+    /// By their addresses; by the window's title when the browser gave only one of them in time.
+    static func same(_ page: Veil.Page, _ title: String, _ now: Veil.Page, _ titleNow: String) -> Bool {
+        if let was = page.address, let address = now.address { return was == address }
+        return title == titleNow
+    }
+
+    private func page(_ there: Veil.Window, _ seconds: Double) -> Veil.Page {
+        there.browser ? window.map { Veil.read($0, until: Date().addingTimeInterval(seconds)) } ?? .init() : .init()
     }
 
     /// The first there, front to back, unless something in it is protected: one of two pages side by side is enough.
@@ -72,8 +80,10 @@ final class MacSpot: Spot {
 
     func seen() -> [String: Any] {
         queue.sync {
-            guard let shot, Self.mayLeave(shot.window, shot.page), !Self.isCovered(shot.window) else { return ["hidden": true] }
-            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title]
+            // What is in the picture is judged, not what the window shows now: they may have gone on to something else.
+            guard let shot, Self.mayLeave(shot.window, shot.page), !shot.window.browser || shot.page.address != nil || !Self.isCovered(shot.window) else { return ["hidden": true] }
+            let letter = SafetyGuard.isLetter(app: shot.window.names, browser: shot.window.browser, address: shot.page.address, title: shot.window.title)
+            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter]
         }
     }
 

@@ -111,6 +111,6 @@ say "  Au premier lancement, autorise-la dans Réglages Système → Confidentia
     "  On first launch, allow it in System Settings → Privacy & Security:"
 say "  Enregistrement de l'écran, Accessibilité (« Ignorer les protections du système et des apps » depuis macOS 27.3) et Micro." \
     "  Screen Recording, Accessibility (“System & App Protection Override” since macOS 27.3) and Microphone."
-say "  Une petite fenêtre t'y guide, avec l'icône à glisser. Puis Contrôle-Espace pour démarrer." \
-    "  A small card guides you there, with the icon to drag. Then Control-Space to start."
+say "  Une petite fenêtre t'y guide. Puis Contrôle-Espace pour démarrer." \
+    "  A small card guides you there. Then Control-Space to start."
 say "  Vérification : \"$APP/Contents/MacOS/TalariaLive\" --selftest" "  Check: \"$APP/Contents/MacOS/TalariaLive\" --selftest"

@@ -67,11 +67,13 @@ What changes for the person using Talaria, version by version. Dates are when th
 - "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
   kind, and never when the window shows a protected app or site.
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
-  Recognition the first time. If your Mac cannot do it in your language, you type the request instead.
+  Recognition the first time, and Dictation must be on: Talaria says where to turn it on. If your Mac cannot do it in
+  your language, you type the request instead.
 - A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes.
   When you asked for your agent yourself, it shows the order a few seconds, then hands it over. A short press says where
   the job stands, with a button to stop it.
-- An answer about you waits for a click before it shows. These requests are kept neither in Hermes nor in the history on
+- An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
+  sees your screen. These requests are kept neither in Hermes nor in the history on
   your Mac; a job given to your agent shows in Hermes, like any other.
 - Your calendar is only read in front of you: Talaria offers to do it there.
 - The capsule can stay at the top of the screen, under the notch or below the menu bar: drag it there, or choose it on the

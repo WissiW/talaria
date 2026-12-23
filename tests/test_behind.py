@@ -127,7 +127,25 @@ def test_a_window_it_may_not_see_is_said_to_be_hidden(monkeypatch):
     app.ask("C'est quoi, cette fenêtre ?")
     app.wait("look")
     app.say(type="results", id="behind-1", hidden=True)
-    assert app.wait("done") and "image_url" not in sent(app, 1)
+    done = app.wait("done")
+    assert "image_url" not in sent(app, 1) and "personal" not in done   # nothing of theirs in it
+
+
+@pytest.mark.parametrize("told, waits", [({"personal": False}, False), ({"personal": True}, True), ({}, True)])
+def test_an_answer_about_a_page_shows_at_once_and_waits_for_a_click_about_a_mail(monkeypatch, told, waits):
+    app = App(monkeypatch, reply("", ("look", {})), reply("L'article parle d'une brasserie."))
+    app.ask("Résume cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Article", **told)
+    assert app.wait("done").get("personal", False) is waits
+
+
+def test_what_it_knows_of_them_still_waits_for_a_click_beside_a_page(monkeypatch):
+    app = App(monkeypatch, reply("", ("recall", {})), reply("", ("look", {})), reply("C'est à dix minutes de chez toi."))
+    app.ask("C'est loin de chez moi ?")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Musée", personal=False)
+    assert app.wait("done")["personal"] is True
 
 
 @pytest.mark.parametrize("reach", ["mail", ""])

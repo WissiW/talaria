@@ -86,7 +86,7 @@ final class AccessGuide: ObservableObject {
     static func steps(_ need: Access, on os: OperatingSystemVersion) -> [String] {
         if need == .see {
             return [L("Active Talaria Live dans la liste. Elle l'est déjà ? Retire-la avec −."),
-                    L("Elle n'y est pas ? Clique sur +, puis cherche « Talaria » ou glisse son icône."),
+                    L("Elle n'y est pas ? Clique sur +, puis cherche « Talaria »."),
                     L("macOS propose de la rouvrir : accepte.")]
         }
         guard os.majorVersion > 27 || (os.majorVersion == 27 && os.minorVersion >= 3) else {
@@ -95,7 +95,7 @@ final class AccessGuide: ObservableObject {
         }
         return [L("Talaria Live est déjà dans la liste ? Retire-la avec −."),
                 L("Clique sur + sous la liste."),
-                L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria » ou glisse son icône."),
+                L("Choisis Talaria Live. Elle n'y est pas ? « Choisir une app… », puis cherche « Talaria »."),
                 L("« Ignorer les protections du système », puis confirme.")]
     }
 

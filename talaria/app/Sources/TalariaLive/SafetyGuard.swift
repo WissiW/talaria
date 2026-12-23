@@ -712,11 +712,23 @@ final class SafetyGuard {
         return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
     }
 
-    /// A mail is in front, in its app or its page. The same names as in driver.py.
-    var frontIsMail: Bool {
-        let here = here, words = { (text: String) in Set(Snapper.normalize(text).split(separator: " ").map(String.init)) }
-        return here.app.contains { !words($0).isDisjoint(with: ["outlook", "olk", "thunderbird", "mail", "geary", "evolution"]) }
-            || here.web && !words(here.title).isDisjoint(with: ["gmail", "outlook"])
+    /// A mail is in front, in its app or its page.
+    var frontIsMail: Bool { Self.mails(app: here.app, title: here.web ? here.title : nil) }
+
+    /// The same names as in driver.py. `title`: only for a page.
+    static func mails(app: [String], title: String?) -> Bool {
+        let words = { (text: String) in Set(Snapper.normalize(text).split(separator: " ").map(String.init)) }
+        return app.contains { !words($0).isDisjoint(with: ["outlook", "olk", "thunderbird", "mail", "geary", "evolution"]) }
+            || !words(title ?? "").isDisjoint(with: ["gmail", "outlook"])
+    }
+
+    /// A mail or a message: what is said of it is not for whoever passes. A page whose address is not known may be one.
+    static func isLetter(app names: [String], browser: Bool, address: String?, title: String) -> Bool {
+        if !browser { return mails(app: names, title: nil) || names.contains { chats(app: $0, url: nil, title: nil) || Settings.shared.data.messagingApps.contains($0) } }
+        guard let address else { return true }
+        return mails(app: [], title: title) || chats(app: "", url: address, title: nil)
+            || has(address.lowercased(), "^https?://([a-z0-9-]+\\.)*((web)?mail|outlook|messages|chat)\\.[a-z0-9.-]+(?![a-z0-9.-])"
+                   + "|^https?://([a-z0-9-]+\\.)*(x|twitter|linkedin|instagram|icloud|facebook)\\.com/(i/chat|messages|messaging|direct|mail)(?![a-z0-9-])")
     }
 
     /// The title of the window in front.

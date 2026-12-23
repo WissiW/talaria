@@ -2057,7 +2057,7 @@ class _Over(Exception):
 
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
-    window, their agent) makes the answer personal: the app then waits for a click before it shows it."""
+    window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
 
     def __init__(self, front: Brain, known: str, setting: Callable[[str, Any], Any]):
         super().__init__(front.complete, max_steps=BEHIND_STEPS, stream=front.stream, provider=front.provider, run_tool=front.run_tool and self._tool,
@@ -2143,12 +2143,12 @@ class Behind(Brain):
             known = [(self.known + thread(self.setting)).strip(), *(["Asked this way before:"] if self.past else []), *told]
             return "\n".join(part for part in known if part) or "Nothing is known."
         if name == "look":
-            self.personal = True
             self.app({"type": "look", "id": task_id})
             window = self.receive(task_id) or {}
             if not window.get("image"):
                 return json.dumps({"ok": False, "error": "This window is hidden: a protected app or site, or Talaria may not see the screen. Say that you cannot see it."})
             self.looked = self.read = True
+            self.personal |= window.get("personal") is not False   # a mail, a message, or an app that does not say
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
             self._see(title)

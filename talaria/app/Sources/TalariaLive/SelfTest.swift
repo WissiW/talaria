@@ -1510,10 +1510,18 @@ enum SelfTest {
         fresh()
 
         // An answer, and what left the Mac for it.
+        let noted = NSLock()
+        var traces: [String] = []
+        Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
         check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
+        Trace.testSink = nil
+        noted.lock()
+        let ends = traces.filter { $0.contains("réponse montrée") }
+        check("Le journal dit qu'une réponse s'est montrée, sa longueur et son temps, jamais ses mots", ends.count == 1 && ends[0].contains("29 signes") && !traces.contains { $0.contains("musée") }, "\(traces)")
+        noted.unlock()
         wait(1.2)
         check("Lue, elle s'en va", gone(), text())
         fresh()
@@ -1850,6 +1858,30 @@ enum SelfTest {
         let foremost = MacSpot.inFront(77, frame)?.id == 1
         Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
         check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.inFront(77, frame) == nil, "\(foremost)")
+        // They went to another window before the picture left: their browser, behind it now, does not answer in time.
+        Veil.testNow = nil
+        Snapper.testTree = [:]
+        let article = Veil.Page(address: "https://journal.example/article"), work = Veil.Window(id: 9, pid: 88, names: ["Atelier"], title: "Atelier", frame: frame)
+        Veil.testWindows = [work, window(1, "Navigateur")]
+        let behindIt = Veil.now(fresh: true).windows == [1]
+        func leaves(_ page: Veil.Page) -> Bool { MacSpot(shot: (Data([1]), window(1, "Navigateur"), page)).seen()["image"] != nil }
+        let read = leaves(article), unread = leaves(.init(late: true)), guarded = leaves(.init(address: "https://www.paypal.com/"))
+        check("Ils passent à autre chose avant la réponse : l'image de la page lue part quand même, pas celle d'une page protégée ou jamais lue", behindIt && read && !unread && !guarded, "\(behindIt), \(read), \(unread), \(guarded)")
+        let unanswered = Veil.Page(late: true)
+        check("Un navigateur lent à répondre ne fait pas perdre l'image ; une autre page, si",
+              MacSpot.same(article, "Boutique", unanswered, "Boutique") && MacSpot.same(unanswered, "Boutique", article, "Boutique") && !MacSpot.same(article, "Boutique", unanswered, "Banque")
+                  && !MacSpot.same(article, "Boutique", .init(address: "https://journal.example/autre"), "Boutique"), "")
+        func waits(_ name: String, _ bundle: String = "", _ title: String = "Accueil", _ address: String? = nil, browser: Bool = true) -> Bool? {
+            MacSpot(shot: (Data([1]), Veil.Window(id: 3, pid: 77, names: [name, bundle], title: title, frame: frame, browser: browser), Veil.Page(address: address))).seen()["personal"] as? Bool
+        }
+        let pages = [waits("Navigateur", "", "Un article", "https://journal.example/article"), waits("Navigateur", "", "Camille sur X", "https://x.com/camille/status/1"), waits("Aperçu", "com.apple.Preview", "Facture.pdf", browser: false),
+                      waits("Navigateur", "", "Mailing : tarifs", "https://mailing.example/tarifs")]
+        let letters = [waits("Mail", "com.apple.mail", "Boîte de réception", browser: false), waits("Messages", "com.apple.MobileSMS", "Camille", browser: false), waits("Slack", "com.tinyspeck.slackmacgap", "équipe", browser: false),
+                   waits("Navigateur", "", "Boîte de réception (3) - Messagerie Atelier", "https://mail.google.com/mail/u/0/#inbox"), waits("Navigateur", "", "Courrier", "https://outlook.office.com/mail/"),
+                   waits("Navigateur", "", "Messages", "https://x.com/messages/12"), waits("Navigateur", "", "Messagerie", "https://www.linkedin.com/messaging/thread/2"), waits("Navigateur", "", "WhatsApp", "https://web.whatsapp.com/"),
+                   waits("Navigateur", "", "Une page", nil)]
+        check("Une page se résume sans clic ; un mail, un message ou une page jamais lue attend le clic", pages.allSatisfy { $0 == false } && letters.allSatisfy { $0 == true }, "\(pages), \(letters)")
+        Snapper.testTree = nil
         Veil.testWindows = nil; Veil.testNow = nil
         check("Le micro puis la reconnaissance se demandent au premier appui, l'un après l'autre",
               MacEar.missing(.notDetermined, .notDetermined) == .microphone && MacEar.missing(.authorized, .notDetermined) == .speech && MacEar.missing(.authorized, .authorized) == nil

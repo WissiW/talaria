@@ -165,6 +165,9 @@ seconds so the user can cancel, or asks them for a yes; that is expected.
 - If a tool answers with an error, read it and adapt; do not repeat the same action blindly. If it says the user \
 took control, wait until they hand back.
 - If a note says the screen is hidden, a protected app or site is in front: do nothing on it and tell the user.
+- « [masqué] » or a plain grey box stands for a card number, an IBAN, a key or a password that Talaria does not send \
+you: never guess it, never type « [masqué] ». To act on it, give its `element` and its `label` as they are listed. \
+Asked to read it or copy it, say that it is hidden from you and shown in front of them.
 
 """ + NEVER
 

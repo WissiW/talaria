@@ -2336,3 +2336,26 @@ test('no picture while a protected window is visible beside: said in one line, i
   useLanguage('fr')
   assert.ok(said.size === 4 && !said.has('unseen'), [...said].join(' / '))
 })
+
+test('the voice reads a question with its number covered; the capsule shows it whole', () => {
+  const r = rig()
+  live(r)
+  r.session.active = 'task-1'
+  const text = 'Je clique sur « Compte FR76 3000 6000 0112 3456 7890 189 » ?'
+  r.session.onBrain({ type: 'countdown', ask: 1, seconds: 60, text, reads: 'Je clique sur « Compte [masqué] » ?' })
+  assert.deepEqual(r.spoken.pop(), ['Je clique sur « Compte [masqué] » ?', null])
+  assert.equal(r.session.snapshot().countdown.text, text)
+  r.session.onVoiceText('Je clique sur Compte masqué')   // its own reading is still known for its own
+  assert.ok(r.session.countdown.readAt)
+})
+
+test('nothing a voice is given holds a card or an IBAN: what it says, its notes, its answers', () => {
+  const r = rig()
+  live(r)
+  r.session.voice.speak('Ton agent a trouvé : FR76 3000 6000 0112 3456 7890 189.', 'del-1')
+  r.session.voice.note('Choices shown on screen, not said:\n1. Carte 4242 4242 4242 4242', null)
+  r.session.voice.respond('g1', 'do', 'Carte 4242 4242 4242 4242 ouverte')
+  assert.deepEqual(r.spoken, [['Ton agent a trouvé : [masqué].', 'del-1']])
+  assert.match(r.notes.pop(), /1\. Carte \[masqué\]$/)
+  assert.deepEqual(r.responses.pop(), ['g1', 'do', 'Carte [masqué] ouverte'])
+})

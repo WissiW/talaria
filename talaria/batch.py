@@ -10,10 +10,12 @@ one capture of the same app so the model sees the result without another call.
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Callable, Optional
 
-from .safety import Policy
+from .driver import _ELEMENT_RE, UNCHECKED, painted, parse_capture
+from .safety import Policy, cover, covered
 from .tracker import ScreenState
 
 BATCH_ACTIONS = frozenset({
@@ -37,8 +39,8 @@ def _parse(result: Any) -> dict[str, Any]:
     try:
         payload = json.loads(result) if isinstance(result, str) else {}
     except ValueError:
-        return {"ok": False, "error": str(result)[:300]}
-    return payload if isinstance(payload, dict) else {"ok": False, "error": str(payload)[:300]}
+        return {"ok": False, "error": cover(str(result))[:300]}
+    return payload if isinstance(payload, dict) else {"ok": False, "error": cover(str(payload))[:300]}
 
 
 def _failed(payload: dict[str, Any], decision: Optional[str]) -> bool:
@@ -66,6 +68,45 @@ def _step_report(index: int, step: dict[str, Any], payload: dict[str, Any]) -> d
         if verdict.get("hint"):
             report["hint"] = verdict["hint"]
     return report
+
+
+# Hermes keeps the whole names and the picture in files, and says where: what is covered here would be read there.
+_FILES_RE = re.compile(r"(?m)^ *\((?:shareable screenshot|(?:full )?element tree\b).* saved to .*\n?")
+_FILE_HINT = "the full tree is in elements_file — read_file/search_files it, or "
+
+
+def _sent(result: Any) -> Any:
+    """The capture as it leaves this computer: cards, IBANs, keys and passwords covered, in the names, the text and the picture."""
+    screen = parse_capture(result)
+    names = {i: screen.sent(control) for i, control in screen.controls.items() if screen.sent(control) != control.label}
+
+    def told(text: Any) -> str:
+        lines = []
+        for line in _FILES_RE.sub("", str(text or "")).replace(_FILE_HINT, "").split("\n"):
+            if (m := _ELEMENT_RE.match(line)) is not None and int(m.group("index")) in names:   # a name cut short, or a piece of a number
+                line = line[:m.start("label")] + repr(names[int(m.group("index"))]) + line[m.end("label"):]
+            lines.append(line)
+        return cover("\n".join(lines))
+    if isinstance(result, dict) and isinstance(result.get("content"), list):
+        image, content = painted(screen, screen.image) if screen.image else "", []
+        for part in result["content"]:
+            if isinstance(part, dict) and part.get("type") == "text":
+                part = {**part, "text": told(part.get("text"))}
+            elif screen.image and isinstance(part, dict) and part.get("type") == "image_url" and image != screen.image:
+                part = {"type": "image_url", "image_url": {"url": f"data:{screen.mime};base64,{image}"}} if image else {"type": "text", "text": UNCHECKED}
+            content.append(part)
+        meta = {key: value for key, value in (result.get("meta") or {}).items() if key not in ("elements_file", "screenshot_path")}
+        return {**result, "content": content, "text_summary": told(result.get("text_summary")), "meta": meta}
+    try:
+        payload = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return told(result)
+    if not isinstance(payload, dict):
+        return covered(payload)
+    payload = {key: value for key, value in payload.items() if key not in ("elements_file", "screenshot_path")}
+    if isinstance(payload.get("elements"), list):
+        payload["elements"] = [{**e, "label": names[e["index"]]} if isinstance(e, dict) and e.get("index") in names else e for e in payload["elements"]]
+    return covered({**payload, **({"summary": told(payload["summary"])} if payload.get("summary") else {})})
 
 
 def validate_steps(steps: Any, max_steps: int) -> Optional[str]:
@@ -178,10 +219,10 @@ def run_batch(
         summary["detail"] = detail
 
     if verify == "none" or stopped == "stopped_by_user" or interrupted():
-        return json.dumps({"talaria_batch": summary})
+        return json.dumps(covered({"talaria_batch": summary}))
 
-    result = capture(verify)
-    report_line = json.dumps({"talaria_batch": summary})
+    result = _sent(capture(verify))
+    report_line = json.dumps(covered({"talaria_batch": summary}))
     if isinstance(result, dict) and result.get("_multimodal") and isinstance(result.get("content"), list):
         envelope = dict(result)
         envelope["content"] = [dict(part) for part in result["content"]]
@@ -192,8 +233,4 @@ def run_batch(
             envelope["content"].insert(0, {"type": "text", "text": report_line})
         envelope["text_summary"] = report_line + "\n\n" + str(result.get("text_summary") or "")
         return envelope
-    try:
-        captured = json.loads(result) if isinstance(result, str) else result
-    except ValueError:
-        captured = result
-    return json.dumps({"talaria_batch": summary, "capture": captured})
+    return json.dumps({**json.loads(report_line), "capture": result})

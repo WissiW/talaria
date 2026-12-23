@@ -1,4 +1,6 @@
 """talaria_batch: order, stopping, confirmation, and the capture at the end."""
+import base64
+import io
 import json
 
 import pytest
@@ -84,3 +86,65 @@ def test_a_lost_window_is_not_clicked_blindly():
                                    [{"action": "wait"}] * 13])
 def test_bad_plans_are_refused(steps):
     assert validate_steps(steps, 12)
+
+
+CARD, IBAN = "4242 4242 4242 4242", "FR76 3000 6000 0112 3456 7890 189"
+CAPTURE = "\n".join(["capture mode=som 500x250 app=Notes window='Compte " + IBAN + "'", "2 interactable element(s):",
+                     "  (shareable screenshot saved to /tmp/computer_use_1.png)",
+                     "  (full element tree with untruncated labels saved to /tmp/elements_1.json — read_file/search_files it if you need dropped label text or elements beyond the cap)",
+                     "  #1 AXStaticText 'Carte " + CARD + "' @ (300, 150, 100, 20)", "  #2 AXButton 'Envoyer' @ (10, 10, 80, 20)"])
+
+
+def batch(result, answers=None):
+    desk = Desk(answers=answers)
+    inner = desk.dispatch
+    return run_batch({"steps": STEPS[:1]}, dispatch=lambda tool, args: result if args["action"] == "capture" else inner(tool, args), policy=Policy(),
+                     screen=lambda: desk.state, record_capture=lambda r: None, interrupted=lambda: False, hooks_active=True, sleep=lambda s: None)
+
+
+def test_the_capture_at_the_end_is_covered_and_names_no_file():
+    payload = {"mode": "ax", "app": "Notes", "window_title": f"Compte {IBAN}", "elements": [{"index": 1, "role": "AXStaticText", "label": f"Carte {CARD}", "bounds": [1, 1, 9, 9]}],
+               "summary": CAPTURE + "\n  (response truncated to 1 of 2 elements; the full tree is in elements_file — read_file/search_files it, or pass app= to narrow scope)",
+               "elements_file": "/tmp/elements_1.json", "screenshot_path": "/tmp/computer_use_1.png"}
+    out = batch(json.dumps(payload), {1: {"ok": True, "message": f"clicked Carte {CARD}"}})
+    assert not any(word in out for word in ("4242", "3000 6000", "elements_file", "elements_1", "screenshot_path", "computer_use_1", "read_file"))
+    told = json.loads(out)
+    assert told["capture"]["elements"][0]["label"] == "Carte [masqué]" and "Compte [masqué]" in told["capture"]["summary"] and "'Envoyer'" in told["capture"]["summary"]
+    assert told["talaria_batch"]["steps"][0]["message"] == "clicked Carte [masqué]"
+
+
+def picture(size=(500, 250)):
+    Image = pytest.importorskip("PIL.Image")
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def envelope(summary, image):
+    return {"_multimodal": True, "content": [{"type": "text", "text": summary}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}}],
+            "text_summary": summary, "meta": {"mode": "som", "width": 500, "height": 250, "elements_file": "/tmp/elements_1.json", "screenshot_path": "/tmp/computer_use_1.png"}}
+
+
+def test_no_picture_at_the_end_when_the_windows_title_holds_a_number():
+    out = batch(envelope(CAPTURE, "AAAA"))
+    assert not any(word in json.dumps(out) for word in ("4242", "3000 6000", "elements_1", "computer_use_1"))
+    assert [part["type"] for part in out["content"]] == ["text", "text"] and "n'est donc pas joint" in out["content"][1]["text"]
+
+
+def test_a_picture_with_a_covered_control_is_painted():
+    Image = pytest.importorskip("PIL.Image")
+    out = batch(envelope(CAPTURE.replace(IBAN, "courant"), picture()))
+    seen = Image.open(io.BytesIO(base64.b64decode(out["content"][1]["image_url"]["url"].split(",", 1)[1])))
+    assert all(abs(v - 128) < 12 for v in seen.getpixel((350, 160))[:3]) and min(seen.getpixel((50, 100))[:3]) > 240
+    same = envelope(CAPTURE.replace(IBAN, "courant").replace(CARD, "bleue"), picture())
+    assert batch(same)["content"][1] == same["content"][1], "nothing to cover: the picture is Hermes's own"
+
+
+def test_no_picture_at_the_end_when_a_number_has_no_place():
+    out = batch(envelope(CAPTURE.replace(IBAN, "courant").replace("@ (300, 150, 100, 20)", "@ bounds-unknown (click by element index)"), "AAAA"))
+    assert [part["type"] for part in out["content"]] == ["text", "text"] and "n'est donc pas joint" in out["content"][1]["text"]
+
+
+def test_a_step_that_failed_is_covered_before_its_message_is_cut():
+    out = batch("x" * 290 + f" {CARD}", {1: {"ok": False, "error": f"no {CARD}"}})
+    assert "4242" not in out

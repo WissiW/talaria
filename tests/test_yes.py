@@ -602,3 +602,15 @@ def test_a_page_that_only_shows_a_price_or_an_app_takes_its_return():
     for app, title, button in (("chrome", "Vélo - Google Chrome", "Voir l'offre à 120 €"), ("chrome", "Vélo - Google Chrome", "Acheter"), ("Caisse", "Caisse", "Payer 45 €")):
         desk = Desk([SHOP[0], (2, "Button", button, BUTTON)], app=app, title=title)
         assert desk.run(("type_text", {"element": 1, "label": SHOP[0][2], "text": "Bonjour", "submit": True}))[0]["ok"], button
+
+
+def test_a_question_shows_the_number_and_says_it_covered():
+    iban = "FR76 3000 6000 0112 3456 7890 189"
+    desk = Desk([(1, "Button", f"Supprimer {iban}", BIN), *ROWS[1:]], answer="yes")
+    out = desk.run(("click", {"element": 1, "label": "Supprimer [masqué]", "intent": "delete", "about": iban}))[0]
+    question = desk.questions[0]
+    assert iban[:25] in question["text"] and question["reads"] == "Je clique sur « Supprimer [masqué]… » ?"
+    assert out == {"ok": True, "clicked": "Supprimer [masqué]"} and desk.calls == [{"action": "click", "element": 1}], "the check after the yes knows the real name"
+    plain = Desk(ROWS, answer="yes")
+    plain.run(DELETE)
+    assert "reads" not in plain.questions[0]

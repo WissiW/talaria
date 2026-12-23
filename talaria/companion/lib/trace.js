@@ -7,13 +7,28 @@ const path = require('path')
 const MOST = 1_000_000
 const WITH_ITS_TEXTS = /^\S+ \S+ (?:CERVEAU|GEMINI) .* : (?:\w+ )?\{"/m   // the arguments whole, as 0.17 and before wrote them
 
+// Cards, IBANs, keys and passwords: blunter than safety.cover, and the same as in the Mac's Trace.swift. A cover too many costs nothing in a log.
+const GAP = '[\\s.\\u2010-\\u2013-]{0,3}'
+const HIDE = [
+  new RegExp(`(?:(?<![A-Za-z0-9])|(?<=IBAN))[A-Z]{2}\\d{2}(?:${GAP}[A-Z0-9]){8,}|(?<![A-Za-z0-9])(?:\\d(?:${GAP}\\d){13,}|4\\d{12}(?!\\d))`, 'g'),
+  /(?<![A-Za-z0-9])(?:(?:sk[-_]|rk_|gh[a-z]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|hf_|npm_|pypi-|gsk_|GOCSPX|shpat_|whsec_)(?=\S*\d)\S{8,}|\d{8,10}:AA[\w-]{30,})/g,
+  /(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )[A-Za-z0-9+/]{12,}={0,2}|(?<=:\/\/)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com\/services\/)[^\s"'«»]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*/g,
+  /(?<=(?:secret|token|key|cl[ée] api|clave api|api-schl[üu]ssel)["'»]?\s*[:=]\s*["'«]?)(?=[^\s"'«»]*\d)[^\s"'«»]{16,}/gi,
+  /(?<=(?:mot de passe|\bmdp|pass(?:word|wd|phrase|wort)|(?:\b|_)pass(?=\s*=)|\bpwd|contrase[ñn]a|kennwort)[^:=\n]{0,20}[:=]\s*["'«]?)(?=[^\s"'«»]*[^\p{L}_'’.,…•●*\s"«»-])[^\s"'«»]{4,}/giu
+]
+
+/** The text with « [masqué] » in place of each of them: before any cut, which would leave half a number that no rule knows. */
+function covered (text) {
+  return HIDE.reduce((left, rule) => left.replace(rule, '[masqué]'), String(text))
+}
+
 /** An action's arguments, without what it types or hands on, or where it browses in full. */
 function described (args) {
-  return Object.entries(args || {}).filter(([key]) => !key.startsWith('_')).sort(([a], [b]) => a < b ? -1 : 1).map(([key, value]) => {
+  return covered(Object.entries(args || {}).filter(([key]) => !key.startsWith('_')).sort(([a], [b]) => a < b ? -1 : 1).map(([key, value]) => {
     if (key === 'text' || key === 'task') return `${key}=<${String(value).length} car.>`
     if (key === 'url') return `url=${/^[/\\]*(?:[^/@?#]*@)?([^/\\?#:]+)/.exec(String(value).replace(/^https?:/i, ''))?.[1] || '?'}`
     return `${key}=${typeof value === 'object' ? JSON.stringify(value) : value}`
-  }).join(' ')
+  }).join(' '))
 }
 
 /** Writes one line at a time in the folder's trace.log, a file of the user's alone; past a megabyte it becomes the previous one. */
@@ -31,9 +46,9 @@ function trace (folder) {
       const d = new Date()
       const two = n => String(n).padStart(2, '0')
       const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`
-      fs.appendFileSync(file, `${stamp} ${String(line).replace(/\n/g, ' ')}\n`, { mode: 0o600 })
+      fs.appendFileSync(file, `${stamp} ${covered(line).replace(/\n/g, ' ')}\n`, { mode: 0o600 })
     } catch (e) {}
   }
 }
 
-module.exports = { described, trace }
+module.exports = { covered, described, trace }

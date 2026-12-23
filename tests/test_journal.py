@@ -152,3 +152,32 @@ def test_raw_utf8_history_syncs_even_under_a_cp1252_default_locale(tmp_path, mon
     assert ("write", f"{sid}.tmp", "utf-8") in seen_encodings
     assert ("read", f"{sid}.journal", "utf-8") in seen_encodings
     assert all(enc == "utf-8" for _, _, enc in seen_encodings)
+
+
+def test_the_conversation_is_written_covered_and_the_app_s_own_file_is_not_touched(tmp_path, monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    iban, card = "FR76 3000 6000 0112 3456 7890 189", "4242 4242 4242 4242"
+    fake = Fake()
+    sid = save(tmp_path, [{"turn": 1, "kind": "you", "text": f"Retrouve le virement vers {iban}"}, {"turn": 1, "kind": "action", "text": f"Je clique sur « Carte {card} »"},
+                          {"turn": 1, "kind": "talaria", "text": f"Il est sur le compte {iban}."}])
+    before = (tmp_path / f"{sid}.json").read_text()
+    sync(sid, folder=tmp_path, writer_factory=lambda: fake)
+    written = json.dumps([fake.titles, fake.messages], ensure_ascii=False)
+    assert "3000" not in written and "4242" not in written and written.count("[masqué]") == 4
+    assert (tmp_path / f"{sid}.json").read_text() == before
+
+
+def test_what_was_written_before_is_covered_when_it_is_read(monkeypatch):
+    import contextlib
+    import sys
+    from types import SimpleNamespace as NS
+    from talaria import journal
+    rows = [NS(role="user", content="Mon IBAN est FR76 3000 6000 0112 3456 7890 189"), NS(role="assistant", content="4242 4242 4242 4242 " + "x" * 3985)]
+    store = NS(sessions=NS(get=lambda which: which), messages=NS(read_transcript=lambda which, how: rows))
+    monkeypatch.setitem(sys.modules, "persistence_assembly", NS(open_persistence=lambda scope: contextlib.nullcontext(store), profile_scope=lambda: None))
+    monkeypatch.setitem(sys.modules, "persistence.conversation.messages", NS(TranscriptRead=lambda **kw: kw))
+    monkeypatch.setitem(sys.modules, "persistence", NS())
+    monkeypatch.setitem(sys.modules, "persistence.conversation", NS())
+    end = journal.recent(chars=100_000)
+    assert "Mon IBAN est [masqué]" in end and "3000" not in end
+    assert "4242" not in journal.recent(), "cut in the middle of the number, nothing is left of it"

@@ -797,3 +797,72 @@ def test_a_plan_stops_where_it_types_nothing():
 def test_a_space_a_line_break_or_a_zero_is_text():
     for text in (" ", "\n", 0):
         assert ends([call(1, "type_text", {"text": text})], {"c1": OK})[2][1]["calls"][0]["name"] == "type_text"
+
+
+# ── Cards, IBANs, keys and passwords stay on this computer ───────────────────
+CARD, IBAN = "4242 4242 4242 4242", "FR76 3000 6000 0112 3456 7890 189"
+LIST = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
+
+
+def told(complete):
+    """All that the model was sent, in one text."""
+    return json.dumps(complete.seen, ensure_ascii=False)
+
+
+def test_what_is_read_on_the_screen_reaches_the_model_covered():
+    click = [call(1, "click", {"element": 2, "label": "Compte [masqué]"})]
+    complete = model(NS(content="", tool_calls=click), NS(content="Voilà.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    listing = f"{LIST}\n1 texte «Canal [équipe]» 1,1\n2 bouton «Compte {IBAN}» 500,30\n3 champ «Mot de passe» = «Exemple-2026!» 5,5"
+    brain.note(f"[Déjà fait par le Mac : clic sur « Carte {CARD} »]")
+    brain.run({"id": "t", "text": "Ouvre mon compte", "context": f"App au premier plan : Notes, fenêtre « Compte {IBAN} »", "elements": listing,
+               "background": f"{LIST}\n9 texte «Carte {CARD}» 1,1", "note": "x" * 480 + f" {CARD}"}, lambda m: None,
+              lambda i: {"results": [{"call_id": "c1", "result": {"ok": True, "clicked": f"Compte {IBAN}", "changed": [f"Carte {CARD}"]}}],
+                         "elements": listing, "note": f"Contrôles illisibles : {IBAN}"})
+    sent = told(complete)
+    assert "4242" not in sent and "3000 6000" not in sent and "Exemple-2026" not in sent
+    assert sent.count("2 bouton «Compte [masqué]» 500,30") == 2, "the mark keeps its own brackets, in the first list as in the next one"
+    assert "fenêtre « Compte [masqué] »" in sent and "clic sur « Carte [masqué] »" in sent and "9 texte «Carte [masqué]»" in sent
+    assert "3 champ «Mot de passe» = «[masqué]» 5,5" in sent and '\\"clicked\\": \\"Compte [masqué]\\"' in sent and "Contrôles illisibles : [masqué]" in sent
+    assert "Canal (équipe)" in sent, "the brackets of the screen are still made round"
+
+
+def test_one_note_says_what_a_cover_stands_for_and_only_when_there_is_one(monkeypatch):
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    listing = f"{LIST}\n1 texte «Carte {CARD}» 1,1"
+    complete = model(NS(content="", tool_calls=[call(1, "scroll", {})]), NS(content="Voilà.", tool_calls=[]))
+    Brain(complete, stream=None).run({"id": "t", "text": "Descends", "elements": listing}, lambda m: None,
+                                     lambda i: {"results": [{"call_id": "c1", "result": {"ok": True}}], "elements": listing})
+    last = json.dumps(complete.seen[-1], ensure_ascii=False)
+    assert last.count("Ne le devine pas") == 1 and "Je ne peux pas te le lire" in last
+    plain = model(NS(content="Voilà.", tool_calls=[]))
+    Brain(plain, stream=None).run({"id": "t", "text": "Descends", "elements": f"{LIST}\n1 texte «Total 12» 1,1"}, lambda m: None, lambda i: None)
+    assert "Ne le devine pas" not in told(plain)
+    # The first number can come with a later screen, or in a result alone.
+    late = model(NS(content="", tool_calls=[call(1, "read", {})]), NS(content="Voilà.", tool_calls=[]))
+    Brain(late, stream=None).run({"id": "t", "text": "Lis"}, lambda m: None,
+                                 lambda i: {"results": [{"call_id": "c1", "result": {"ok": True, "changed": [IBAN, CARD]}}], "elements": ""})
+    assert told(late).count("Ne le devine pas") == 1 and "3000" not in told(late)
+
+
+def test_the_users_own_words_reach_the_model_as_they_were_said():
+    complete = model(NS(content="Compris.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    brain.note(f"[L'utilisateur a dit pendant la tâche : « c'est le {IBAN} »]")
+    brain.run({"id": "t", "text": f"Retrouve le virement vers {IBAN}"}, lambda m: None, lambda i: None)
+    assert told(complete).count(IBAN) == 2
+
+
+def test_a_value_that_is_a_number_to_hide_is_neither_said_nor_kept():
+    act = [call(1, "act", {"steps": [{"tool": "read", "args": {}}], "say": "Ton IBAN est {read}."})]
+    complete = model(NS(content="", tool_calls=act), NS(content="Je ne peux pas te le lire.", tool_calls=[]))
+    sent = go(Brain(complete, stream=None), [{"call_id": "c1.0", "result": {"ok": True, "value": IBAN, "changed": [IBAN]}}])
+    assert sent[-1]["text"] == "Je ne peux pas te le lire." and "3000 6000" not in told(complete)
+
+
+def test_what_was_done_before_goes_covered_in_the_next_request():
+    complete = model(NS(content="Oui.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    brain.remember("Ouvre le compte", f"J'ai cliqué sur « Compte {IBAN} ».")
+    brain.run({"id": "t", "text": "Continue"}, lambda m: None, lambda i: None)
+    assert "« Compte [masqué] »" in told(complete) and "3000 6000" not in told(complete)

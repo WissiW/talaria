@@ -5,6 +5,7 @@
 
 const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 const { Plan } = require('./plan')
+const { covered } = require('./trace')
 
 const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
@@ -40,8 +41,10 @@ const stepText = item => item.text + (item.ok === false ? ' (failed)' : item.end
 class Session {
   constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '', folds = process.platform !== 'linux' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
-    this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
-                             //   speak(text, delegation), note(text, delegation), mute(bool) }
+    // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(), speak(text, delegation),
+    //   note(text, delegation), mute(bool) }. A voice is a model elsewhere: no card's number goes to it.
+    this.voice = { ...voice, speak: (text, ...rest) => voice.speak(covered(text), ...rest), note: (text, ...rest) => voice.note(covered(text), ...rest),
+      respond: (id, name, text) => voice.respond(id, name, covered(text)) }
     this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
     this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
@@ -503,7 +506,7 @@ class Session {
 
   /** The voice reads the question, unless the thing's name holds a yes the microphone could take for the user's. */
   readQuestion (c) {
-    c.reads = c.reads || holdsYes(c.text) ? L('look') : c.text
+    c.reads = c.reads || holdsYes(c.text) ? L('look') : c.aloud || c.text
     Object.assign(c, { voiced: '', readAt: 0, from: this.clock(), early: 0, tooEarly: '' })
     this.voice.speak(c.reads, null, true)
   }
@@ -896,7 +899,7 @@ class Session {
       case 'countdown': {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
-        const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
+        const c = this.countdown = { text: String(message.text || ''), aloud: String(message.reads || ''), left: total, total, said: '', long: Boolean(message.long) }
         c.about = String(message.about || c.text)  // of a message that leaves, not its own words nor its title: « Oui, mardi » corrects it
         if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'

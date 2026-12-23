@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { described, trace } = require('../lib/trace.js')
+const { covered, described, trace } = require('../lib/trace.js')
 
 const folder = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'talaria-')), 'live')
 
@@ -41,4 +41,28 @@ test('a trace left by an older version, with the texts it typed, goes; any other
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   trace(at)('DÉMARRAGE')
   assert.equal(fs.readFileSync(file, 'utf8').split('\n').length, 3)
+})
+
+const SECRETS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'tests', 'secrets.json'), 'utf8'))
+const whole = text => [].concat(text).join('')   // some are in pieces: see tests/test_safety.py
+
+test('no card, IBAN, key or password in the trace nor in what a voice is given: the rule is blunter than the other two', () => {
+  for (const [name, text] of SECRETS.cover) {
+    if (name.startsWith('AWS secret') || name === 'a card shortened by its app') continue   // known only by its look; four figures short of a card
+    const left = covered(whole(text))
+    assert.match(left, /\[masqué\]/, name)
+    assert.doesNotMatch(left, /4242|3000|7890|0044|Exemple|Invente|ExempleInvente/, name)
+  }
+  for (const line of ['JOURNAL 1766500000000 {"ok":true,"written":1}', 'MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)', 'DÉLÉGATION dlg_01J8ZK3V5T9Q2W', 'CERVEAU t1 : click element=12 x=512 y=300',
+    'DÉMARRAGE Talaria Live 0.17.1 (win32, Electron 39.2.0), raccourci Control+Space', 'DEMANDE écrite : « appelle le 06 12 34 56 78 avant 14:35 le 22/12/2026 »', 'JOURNAL talaria_1766500000000',
+    'Mot de passe : obligatoire', 'Ton rendez-vous est le 22 décembre à 14 h 30, au 12 rue de l’Exemple, 75000 Paris.']) assert.equal(covered(line), line)
+})
+
+test('a line is covered before it is cut, and again as it is written', () => {
+  assert.equal(described({ label: 'x'.repeat(280) + ' 4242 4242 4242 4242' }).slice(0, 300), `label=${'x'.repeat(280)} [masqué]`)
+  const at = folder()
+  trace(at)('DEMANDE écrite : « mon IBAN est FR76 3000 6000 0112 3456 7890 189, garde-le »')
+  assert.match(fs.readFileSync(path.join(at, 'trace.log'), 'utf8'), /« mon IBAN est \[masqué\], garde-le »/)
+  // Where main.js cuts a text itself, it covers it first.
+  for (const cut of fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').matchAll(/log\(.*?\.slice\(0, [23]00\)/g)) assert.match(cut[0], /covered\(|described\(/)
 })

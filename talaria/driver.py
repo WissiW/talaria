@@ -13,6 +13,8 @@ approvals are off).
 from __future__ import annotations
 
 import ast
+import base64
+import io
 import json
 import os
 import re
@@ -29,7 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .i18n import short, tr
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, cover, cover_all, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
                      plain_address, receives, risky, says_enough, site_in_front, things, yes_for)
 
@@ -38,6 +40,7 @@ HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   
 BESIDE = ("Une fenêtre protégée est visible sur l'écran, à côté : aucune image ne t'est envoyée. Travaille avec la liste des "
           "contrôles de la fenêtre au premier plan.")
 UNLISTED = "Les fenêtres ouvertes n'ont pas pu être vérifiées : aucune image de l'écran ne t'est envoyée."
+UNCHECKED = "L'écran n'a pas pu être vérifié, il n'est donc pas joint. Sers-toi de la liste et n'invente rien."
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
@@ -104,6 +107,7 @@ PLAIN = set("envoyer envoie ecrire ecris send write enviar escribir escribe send
             "whatsapp slack teams discord telegram signal messenger".split())
 _SECRET_RE = re.compile(r"\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\b")
 MASK = "••••"   # a password, as its own field shows it
+_MARKED_RE = re.compile(r"(?i)[\[(]\s*masqu[ée]\s*[\])]")   # MARK, as a model writes it back
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -236,8 +240,10 @@ def _clipboard() -> Optional[str]:
 
 
 def _shown(text: str) -> str:
-    """A text of the screen as the brain reads it: on one line, without the marks that frame a name or the user's words."""
-    return " ".join(UNSEEN.sub("", str(text)).translate(str.maketrans("[]«»", "()\"\"")).split())
+    """A text of the screen as the brain reads it: on one line, without the marks that frame a name or the user's words.
+    What stands for a number keeps its own."""
+    parts = UNSEEN.sub("", str(text)).split(MARK)
+    return " ".join(MARK.join(part.translate(str.maketrans("[]«»", "()\"\"")) for part in parts).split())
 
 
 @dataclass
@@ -261,6 +267,34 @@ class Screen:
     extent: Optional[tuple[float, float]] = None   # what 0-1000 spans, in element coordinates (the whole screen)
     hidden: bool = False    # a protected app or page is in front: neither its controls nor its picture are kept
     missing: int = 0        # controls of the window that computer_use left out of its answer
+    cut: int = 0            # the length at which computer_use cuts a name
+    whole: dict[int, tuple[str, Any]] = field(default_factory=dict)   # from Hermes's own file: every control, its name whole
+    _sent: Optional[tuple[dict[int, str], list[Any]]] = field(default=None, repr=False)
+
+    def _cover(self) -> tuple[dict[int, str], list[Any]]:
+        """Each control's name as it leaves this computer (safety.cover_all), and the frames of those that hold a number."""
+        if self._sent is None:
+            known = self.whole or {i: (c.label, c.box) for i, c in self.controls.items()}
+            names = dict(zip(known, cover_all(list(known.values()), 0 if self.whole else self.cut)))
+            told = {}
+            for i, control in self.controls.items():
+                name, whole = names.get(i, ""), known.get(i, ("", None))[0]
+                if not whole.startswith(control.label):   # the file is of another moment
+                    name, whole = cover(control.label, self.cut), control.label
+                if name != whole and len(name) > self.cut > 0:
+                    at = name.find(MARK, self.cut - len(MARK))
+                    name = name[:at + len(MARK) if 0 <= at < self.cut else self.cut]
+                told[i] = control.label if name == whole else name
+            self._sent = told, [box for i, (label, box) in known.items() if names[i] != label]
+        return self._sent
+
+    def sent(self, control: Control) -> str:
+        """A control's name as it leaves this computer: cards, IBANs, keys and passwords covered."""
+        return self._cover()[0].get(control.index, "") if self.controls.get(control.index) is control else cover(control.label, self.cut)
+
+    def covered(self) -> list[Any]:
+        """The frames to cover in the picture; None for one whose place is not known."""
+        return self._cover()[1]
 
     def area(self) -> Optional[tuple[float, float]]:
         if self.extent:
@@ -312,7 +346,7 @@ class Screen:
         for control in list(self.controls.values())[:MAX_CONTROLS]:
             centre = self.position(control)
             where = f" {round(centre[0])},{round(centre[1])}" if centre else ""
-            lines.append(f"{control.index} {kind(control.role)} «{_shown(control.label)}»{where}")
+            lines.append(f"{control.index} {kind(control.role)} «{_shown(self.sent(control))}»{where}")
         if (missing := self.missing + max(0, len(self.controls) - MAX_CONTROLS)):
             lines.append(f"({missing} autres contrôles ne sont pas dans cette liste : pour l'un d'eux, donne son label et sa place x, y)")
         return "\n".join(lines)
@@ -354,6 +388,7 @@ def parse_capture(result: Any) -> Screen:
             elif isinstance(part, dict) and part.get("type") == "text" and not text:
                 text = str(part.get("text") or "")
         meta = result.get("meta") or {}
+        screen.whole = _whole_names(meta.get("elements_file"))
         if isinstance(meta.get("bounds_scale"), (int, float)) and meta["bounds_scale"] > 0:
             screen.scale = float(meta["bounds_scale"])
     elif isinstance(result, str):
@@ -376,6 +411,7 @@ def parse_capture(result: Any) -> Screen:
                         tuple(float(v) for v in box) if isinstance(box, list) and len(box) == 4 else None)  # type: ignore[arg-type]
             if isinstance(payload.get("total_elements"), int):
                 screen.missing = max(0, payload["total_elements"] - len(payload["elements"]))
+            screen.cut, screen.whole = 120, _whole_names(payload.get("elements_file"))
             return screen
         text = str((payload or {}).get("summary") or result) if isinstance(payload, dict) else result
     total = 0
@@ -396,8 +432,41 @@ def parse_capture(result: Any) -> Screen:
             total = int(count.group(1))
         elif (scale := _SCALE_RE.search(line)) is not None:
             screen.scale = float(scale.group("scale"))
-    screen.missing = max(0, total - len(screen.controls))
+    screen.missing, screen.cut = max(0, total - len(screen.controls)), 60
     return screen
+
+
+def _whole_names(path: Any) -> dict[int, tuple[str, Any]]:
+    """Every control of a capture, as Hermes keeps them in a file when its answer cuts them; none when it cannot be read."""
+    try:
+        rows = json.loads(Path(str(path)).read_text(encoding="utf-8"))["elements"] if path else []
+        return {int(e["index"]): (str(e.get("label") or ""), tuple(float(v) for v in e["bounds"]) if e.get("bounds") else None) for e in rows}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
+def painted(screen: Screen, image: str, left: float = 0, top: float = 0) -> Optional[str]:
+    """The picture (base64) with a grey box over each control that holds a number. ``left``, ``top``: where its corner is, in element
+    coordinates. None when one of them has no known place, or the picture cannot be painted: it then stays here."""
+    boxes, area = screen.covered(), screen.area()
+    if cover(screen.title) != screen.title:   # drawn at the top of its window, with no frame of its own
+        return None
+    if not boxes:
+        return image
+    if area is None or not area[0] or not area[1] or any(not box or box[2] <= 0 or box[3] <= 0 for box in boxes):
+        return None
+    try:
+        from PIL import Image, ImageDraw  # noqa: PLC0415 - comes with Hermes
+        with Image.open(io.BytesIO(base64.b64decode(image))) as shot:
+            picture, written = shot.convert("RGB"), shot.format
+        wide, high, draw = picture.width / area[0], picture.height / area[1], ImageDraw.Draw(picture)
+        for x, y, width, height in boxes:
+            draw.rectangle(((x - left) * wide - 2, (y - top) * high - 2, (x - left + width) * wide + 2, (y - top + height) * high + 2), fill=(128, 128, 128))
+        out = io.BytesIO()
+        picture.save(out, written, **({"quality": 80} if written == "JPEG" else {}))
+        return base64.b64encode(out.getvalue()).decode()
+    except Exception:  # noqa: BLE001 - no Pillow, or not a picture it knows
+        return None
 
 
 def extent_for(screen: Screen, shot: dict[str, Any], *, platform: Optional[str] = None) -> Optional[tuple[float, float]]:
@@ -722,6 +791,7 @@ class Driver:
         self.target = ""   # the app Talaria opened in this request; "" = the window in front
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
         self.shown: dict[int, str] = {}   # the numbered list the brain last saw: what its element numbers mean
+        self.told: dict[int, str] = {}    # and those names as it got them, numbers covered
         self.typed: list[str] = []   # what was typed since: its echo is never the value read
         self._held: Optional[float] = None   # when the user last spoke during a countdown
         self._asked = ""             # this step has had its countdown ("count") or its "yes": its second half does not wait again
@@ -820,7 +890,7 @@ class Driver:
         """A capture, emptied when a password app or a bank's page is in front: what is on it never leaves here."""
         screen = parse_capture(raw)
         if self.policy.app_blocked(screen.app, running=True) or self.policy.page_blocked(screen.app, screen.title):
-            screen.hidden, screen.controls, screen.image = True, {}, ""
+            screen.hidden, screen.controls, screen.whole, screen.image = True, {}, {}, ""
         return screen
 
     def _unseen(self) -> str:
@@ -832,6 +902,8 @@ class Driver:
             windows = []
         if any(self.policy.app_blocked(app or title, running=True) or self.policy.page_blocked(app, title) for app, title in windows):
             return BESIDE
+        if any(cover(title) != title for _, title in windows):   # drawn on the screen, with no frame to cover
+            return UNCHECKED
         return "" if windows else UNLISTED
 
     def _capture(self, mode: str) -> tuple[Screen, Any]:
@@ -886,8 +958,11 @@ class Driver:
         numeric = [t for t in changed if any(ch.isdigit() for ch in t)
                    and all(ch.isdigit() or ch in " \u00a0\u202f,.-−%€$£" for ch in t)]
         value = changed[0] if len(changed) == 1 else numeric[0] if len(numeric) == 1 else None
+        told: dict[str, str] = {}
+        for control in self.screen.controls.values():   # of two with the same name, the one that is a piece of a number
+            told[control.label] = self.screen.sent(control) if told.get(control.label, control.label) == control.label else told[control.label]
         self.seen = [c.label for c in self.screen.controls.values() if c.label]   # a second read: what is new since
-        return {"ok": True, "changed": changed[:8], **({"value": value} if value else {"found": False})}
+        return {"ok": True, "changed": [told[label] for label in changed[:8]], **({"value": told[value]} if value else {"found": False})}
 
     def _app_in_front(self, name: str, before: Optional[list[tuple[Any, str, str]]]) -> Optional[bool]:
         """Waits for the app just opened, ready once a window of its own is in front with its controls. Whether it was seen there;
@@ -951,7 +1026,7 @@ class Driver:
         `element` means until the next one."""
         self._moved = None
         seen = self._look()
-        self.shown = self.screen.labels()
+        self._numbered()
         return seen
 
     def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
@@ -963,8 +1038,12 @@ class Driver:
             self._until_settled(seconds, cancelled, since=at, before=before, quiet=quiet)
             self._moved = None
         seen = self._look(reuse_ax=True)
-        self.shown = self.screen.labels()
+        self._numbered()
         return seen
+
+    def _numbered(self) -> None:
+        self.shown = self.screen.labels()
+        self.told = {i: self.screen.sent(c) for i, c in self.screen.controls.items()}
 
     def _look(self, *, with_image: bool = True, reuse_ax: bool = False) -> dict[str, Any]:
         mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
@@ -992,7 +1071,7 @@ class Driver:
                     note = HIDDEN
                 elif not self.screen.controls and not self.screen.image:
                     text = raw if isinstance(raw, str) else str(raw.get("text_summary") or raw.get("error") or raw)
-                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({_shown(text)[:300]})."
+                    note = f"Aucun contrôle lisible dans la fenêtre au premier plan ({_shown(cover(text))[:300]})."
             except Exception as exc:  # a capture that fails leaves the brain with the picture only, not dead
                 self.screen = Screen()
                 note = f"Contrôles illisibles : {type(exc).__name__}: {exc}"
@@ -1004,17 +1083,21 @@ class Driver:
             if shot.get("image") and not self.screen.hidden:   # taken before it was known what is in front: dropped here
                 self._last_shot = {"width": shot.get("width"), "height": shot.get("height"), "scale": shot.get("scale")}
                 self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
+                points = self.screen.extent[0] / float(shot["width"]) if self.screen.extent else 1.0
                 unseen = unseen or self._unseen()   # one may have come up while it was taken
-                if unseen:
-                    note = f"{note} {unseen}".strip()
+                image = None if unseen else painted(self.screen, str(shot["image"]), float(shot.get("x") or 0) * points, float(shot.get("y") or 0) * points)
+                if image is None:
+                    note = f"{note} {unseen or UNCHECKED}".strip()
                 else:
-                    self.screen.image, self.screen.mime = str(shot["image"]), str(shot.get("mime") or "image/jpeg")
+                    self.screen.image, self.screen.mime = image, str(shot.get("mime") or "image/jpeg")
                 if unseen == BESIDE and not self._told_unseen:
                     self.show({"type": "notice", "what": "unseen"})
                 self._told_unseen = unseen == BESIDE
         elif not with_image and self._last_shot is not None:
             # Keep display extent across control-only polls so coordinate clicks and cursor glides stay scaled.
             self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
+        elif self.screen.image and (image := painted(self.screen, self.screen.image)) != self.screen.image:   # Hermes's own picture
+            self.screen.image, note = image or "", note if image else f"{note} {UNCHECKED}".strip()
         self.seen = [c.label for c in self.screen.controls.values() if c.label]
         return {"image": self.screen.image, "mime": self.screen.mime, "elements": self.screen.listing(),
                 **({"note": note} if note else {})}
@@ -1062,7 +1145,9 @@ class Driver:
 
     def _target(self, args: dict[str, Any], *, wait: bool = True) -> tuple[Optional[Control], Optional[list[int]]]:
         """The control the call names (element checked against label), or its point."""
-        element, label = args.get("element"), str(args.get("label") or "")
+        if (known := self._uncovered(args)) is None:
+            return None, None
+        element, label = known.get("element"), str(known.get("label") or "")
         control = None
         if element is not None:
             try:
@@ -1096,6 +1181,25 @@ class Driver:
             if not opposed(label, next(filter(None, self.screen.labels_at(point) or []), "")):
                 return None, point
         return None, None
+
+    def _uncovered(self, args: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """The call with the real name of a control that the brain knows covered (« Compte [masqué] »): the one its number was
+        given to, else the only one of that name. None when nothing says which."""
+        label = str(args.get("label") or "")
+        if "masqu" not in fold(label):
+            return args
+        named = [c for c in self.screen.controls.values() if fold(self.screen.sent(c)) == fold(label)]
+        hidden = [c for c in named if self.screen.sent(c) != c.label]
+        if not hidden:
+            return None if _MARKED_RE.search(label) and not named else args
+        try:
+            number = int(args["element"])
+        except (KeyError, TypeError, ValueError):
+            number = 0
+        if number in self.shown and fold(self.told.get(number, "")) == fold(label):   # that very one, or nothing
+            hidden = [c for c in hidden if c.label == self.shown[number]]
+            hidden = [c for c in hidden if c.index == number] or hidden[:1]
+        return {**args, "element": hidden[0].index, "label": hidden[0].label} if len(hidden) == 1 else None
 
     def _glide(self, control: Optional[Control], args: dict[str, Any], to: Optional[tuple[Any, Any]] = None) -> None:
         """The companion draws Talaria's cursor gliding to where it acts: computer_use acts in the background and
@@ -1172,8 +1276,9 @@ class Driver:
     def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "",
                kind: str = "", long: bool = False, about: str = "") -> bool:
         """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does.
-        `long`: the capsule grows, to show it whole. `about`: the words of it that a yes may repeat, when not all of them."""
-        self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what,
+        `long`: the capsule grows, to show it whole. `about`: the words of it that a yes may repeat, when not all of them.
+        `reads`: what a voice is given to say of it."""
+        self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what, **({"reads": reads} if (reads := cover(what)) != what else {}),
                    **({"control": control} if control else {}), **({"kind": kind} if kind else {}), **({"long": True} if long else {}),
                    **({"about": about} if about else {})})
         left, before = seconds, self.clock()
@@ -1697,7 +1802,7 @@ class Driver:
             self._writing = control is not None and kind(control.role) == "champ"
             self._field = control.label if self._writing else called if control is None else ""   # after a button, the cursor may be anywhere
             self.show({"type": "overlay", "name": "cursor_click", "args": {}})
-            return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
+            return {"ok": _ok(out), "clicked": self.screen.sent(control) if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
             text = str(args.get("text") or "")
             cu = {"action": "type", "text": text}
@@ -1941,7 +2046,7 @@ def _err(out: Any) -> dict[str, Any]:
     if _ok(out):
         return {}
     text = out.get("error") if isinstance(out, dict) else str(out)
-    return {"error": str(text)[:400]}
+    return {"error": cover(str(text))[:400]}
 
 
 def _seen_there(seen: Optional[bool]) -> dict[str, bool]:

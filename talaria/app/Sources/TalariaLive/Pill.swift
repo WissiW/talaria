@@ -16,6 +16,8 @@ final class Pill: NSObject, NSWindowDelegate {
     /// The second door's: its cross, and the field closed without a word.
     var onClose: (() -> Void)?
     var onFieldLeft: (() -> Void)?
+    /// A click on that glass, beside its buttons.
+    var onOpen: (() -> Void)?
 
     /// Twice as wide as the widest capsule: the sphere sits in the middle, the capsule opens to either side of it.
     static let size = NSSize(width: 1000, height: 480)
@@ -187,6 +189,7 @@ final class Pill: NSObject, NSWindowDelegate {
     }
 
     var isUnderMouse: Bool { layout.hover }
+    var isOut: Bool { onScreen }
 
     /// The sphere's centre on the screen.
     private func sphere(_ panel: NSPanel) -> NSPoint {
@@ -283,8 +286,12 @@ final class Pill: NSObject, NSWindowDelegate {
     /// event was the drag's own, not for the buttons below.
     private var held: (mouse: NSPoint, origin: NSPoint)?
     private func dragging(_ event: NSEvent, _ panel: KeyablePanel) -> Bool {
-        guard !second else { return false }
         let at = event.locationInWindow
+        if second {
+            if event.type == .leftMouseDown { opening = onWords(at) }
+            if event.type == .leftMouseUp, opening, onWords(at) { onOpen?() }
+            return false
+        }
         switch event.type {
         case .leftMouseDown:
             // Not from the text field at the bottom, where a drag selects words.
@@ -317,6 +324,13 @@ final class Pill: NSObject, NSWindowDelegate {
         default: break
         }
         return false
+    }
+
+    private var opening = false
+    /// On the second glass, away from its buttons.
+    private func onWords(_ point: NSPoint) -> Bool {
+        guard let line = activity.line, inGlass(point) else { return false }
+        return line.button == .none || !line.asks && canvas(point).x < layout.glass.maxX - 50
     }
 
     /// A click on the capsule opens it at once; on a card above it, no.
@@ -631,7 +645,8 @@ struct PillView: View {
         let words = activity.words
         let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
         let long = words.reply && Words.height(text) > Words.limit
-        let asks = activity.asking != nil  // read whole, beside two buttons
+        let asks = activity.asking != nil || activity.line?.asks == true  // read whole, beside two buttons
+        let room = !asks ? Words.width : activity.line.map { Words.room(beside: $0.button) } ?? 290
         let lines = words.yours ? 2 : words.reply || asks ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
         let top = layout.top
@@ -648,7 +663,7 @@ struct PillView: View {
         let wide = top ? !sphere : layout.typing && live || (layout.hover ? layout.row.wide : list)
         let held = layout.hover && !wide
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
-        let full = list || layout.typing && live || activity.countdown != nil || activity.line?.field == true
+        let full = list || layout.typing && live || activity.countdown != nil || activity.line?.field == true || activity.line?.asks == true
         let hung = max(sphere ? PillLayout.sphereAlone : full ? PillLayout.full : PillLayout.withWords, layout.hover ? layout.row.width + 12 : 0)
         // At the top, the buttons of the mouse never push the words nor the stop button: beside a short line, or under it.
         let beside = !top || Words.width(text) <= 240
@@ -672,12 +687,12 @@ struct PillView: View {
                                     // With a list or a field, the words start where they do, and the buttons of the mouse
                                     // come beside the sphere: nothing moves under it.
                                     controls(extras: !wide).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
-                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width).padding(.leading, bare ? 14 : 0) }
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room).padding(.leading, bare ? 14 : 0) }
                                     if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                                 }
                                 Orb(activity: activity).frame(width: 46, height: 46)
                                 if !left && !sphere {
-                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width, hung: top).padding(.trailing, bare ? 14 : 0).frame(maxWidth: top ? .infinity : nil, alignment: .leading) }
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room, hung: top).padding(.trailing, bare ? 14 : 0).frame(maxWidth: top ? .infinity : nil, alignment: .leading) }
                                     if wide && !(top && !text.isEmpty) { Spacer(minLength: 0) }
                                     controls(extras: beside).fixedSize().frame(height: top ? 46 : nil).frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
                                 }
@@ -700,7 +715,7 @@ struct PillView: View {
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {
-                            Text(L("Dis son numéro ou son nom, ou clique."))
+                            Text(activity.line == nil ? L("Dis son numéro ou son nom, ou clique.") : L("Clique, ou tiens ⌃ Espace et dis son numéro."))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.72))
                                 .padding(.leading, left ? 50 : 56)
@@ -800,6 +815,7 @@ struct PillView: View {
             case .none: EmptyView()
             case .stop: RoundButton(symbol: "stop.fill", help: L("Arrêter"), on: true, action: stop)
             case .close: RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
+            case .answers(let first, let second): HStack(spacing: 6) { answer(first) { yes(0) }; answer(second, action: cancel) }
             }
         } else if activity.countdown != nil {
             HStack(spacing: 6) {
@@ -878,6 +894,13 @@ struct Words: View {
         var words = text.split(separator: " ")
         while words.count > 1, height("… " + words.joined(separator: " ")) > 42 { words.removeFirst() }
         return "… " + words.joined(separator: " ")
+    }
+
+    /// What the answers of a card leave to its words: all of it has the width of a list.
+    static func room(beside button: Activity.Line.Button) -> CGFloat {
+        guard case .answers(let first, let second) = button else { return width }
+        let labels = (first + second as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        return (350 - labels).rounded(.down)
     }
 
     /// On one line.

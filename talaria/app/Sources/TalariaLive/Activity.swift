@@ -11,13 +11,15 @@ final class Activity: ObservableObject {
 
     /// What the glass of the second door shows, told to it whole: nothing there comes from a conversation.
     struct Line: Equatable {
-        enum Button { case none, stop, close }
+        /// `answers`: two of them, the yes first.
+        enum Button: Equatable { case none, stop, close, answers(String, String) }
         var mode = Mode.muted
         var text = ""
         var yours = false  // the person's own words
         var button = Button.none
         var field = false  // to be answered in writing
         var half = false   // without a notch, at work: the sphere alone, half under the menu bar
+        var asks: Bool { if case .answers = button { return true } else { return false } }
     }
     /// The capsule itself has none.
     @Published var line: Line?
@@ -55,6 +57,8 @@ final class Activity: ObservableObject {
     @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil, asking != nil { asking = nil } } }
     /// The countdown waits for a yes, and silence is a no: its number, and the control's own name beside the question.
     @Published var asking: (number: Int, control: String)?
+    /// Opened for what was asked with the key held down: at work with its microphone closed, its sphere is grey.
+    @Published var given = false
     /// The Hermes agent works in the background on what it was handed.
     @Published var agent = false
     @Published private(set) var items: [Item] = []
@@ -133,9 +137,9 @@ final class Activity: ObservableObject {
         }
         if countdown != nil { return .confirm }
         if paused { return .paused }
-        if !action.isEmpty { return .acting }
+        if !action.isEmpty { return given ? .behind : .acting }
         if speaking { return .speaking }
-        if workTurn != 0 { return .acting }
+        if workTurn != 0 { return given ? .behind : .acting }
         return micOn ? .listening : .muted
     }
 
@@ -157,7 +161,7 @@ final class Activity: ObservableObject {
     func begin() {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
-        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
+        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false; given = false
         items = []
         plan = Plan()
         dropChoices()
@@ -410,7 +414,7 @@ final class Activity: ObservableObject {
     /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the
     /// answer, then your own words while you speak. Nothing while it listens.
     var words: (text: String, yours: Bool, reply: Bool) {
-        if let line { return (line.text, line.yours, false) }
+        if let line { return (line.text, line.yours, line.button == .close) }
         if let countdown { return (countdown.text + (asking.map { $0.control.isEmpty ? "" : " — " + $0.control } ?? ""), false, false) }
         if failed || paused { return (status, false, false) }
         if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
@@ -484,7 +488,7 @@ final class Activity: ObservableObject {
 
     func snapshot() -> [String: Any] {
         var out: [String: Any] = [
-            "running": true, "mode": mode.rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
+            "running": true, "mode": (mode == .behind ? .acting : mode).rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
             "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),

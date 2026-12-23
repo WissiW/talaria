@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Permissions.askAll()
         // Since 27.3 macOS no longer asks for the first of them by itself.
         if #available(macOS 27.3, *) { AccessGuide.shared.help(invite: !AXIsProcessTrusted()) } else { AccessGuide.shared.help(invite: false) }
+        _ = behind  // it is told when the capsule leaves an agent at work, or when the Mac sleeps
         session.prewarm()
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
         link.start()
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting ends the session first, and waits for a session on Nous credits to be closed (billed until then).
     func applicationWillTerminate(_ notification: Notification) {
         link?.stop()
+        behind.work?.end()
         session.stop(reason: L("Arrêté."), waitForRelease: true)
     }
 }

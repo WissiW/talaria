@@ -867,15 +867,20 @@ test('during a countdown too, the capsule names the action that runs', () => {
   assert.match(capsuleLine(r.session), /Je clique sur/)
 })
 
-/** Home, on the Talaria page of Hermes Desktop, with a stand-in for Hermes's own components: its words. */
-function home (state, language) {
+/** The Talaria page of Hermes Desktop, with a stand-in for Hermes's own components. */
+function page () {
   const fs = require('fs')
   const path = require('path')
   const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
     .replace(/^import .*$/gm, '').replace('export default', 'const page =')
   const element = (type, props) => ({ type, props })
   const sdk = { atom: value => ({ get: () => value, set () {} }), useValue: atom => atom.get(), host: {} }
-  const { Home, LOCALES } = require('vm').runInNewContext(source + '\n;({ Home, LOCALES })', { sdk, jsx: element, jsxs: element, Fragment: '', useState: v => [v, () => {}], useEffect () {}, useRef: v => ({ current: v }) })
+  return require('vm').runInNewContext(source + '\n;({ Home, LOCALES, forPlatform })', { sdk, jsx: element, jsxs: element, Fragment: '', useState: v => [v, () => {}], useEffect () {}, useRef: v => ({ current: v }) })
+}
+
+/** Its home, in words. */
+function home (state, language) {
+  const { Home, LOCALES } = page()
   const words = node => Array.isArray(node) ? node.map(words).join(' ') : node && typeof node === 'object' ? words(node.props.children) : String(node ?? '')
   return words(Home({ state, t: key => LOCALES[language][key], open () {} }))
 }
@@ -893,6 +898,17 @@ test('the page offers the shortcut only when it works', () => {
   }
   assert.match(home({ running: true, platform: 'darwin' }, 'fr'), /Prête ⌃ Espace pour l'appeler/)
   assert.match(home({ running: true, platform: 'darwin', shortcut: null }, 'fr'), /⌃ Espace est déjà pris/)
+})
+
+test('only the Mac is told to hold the shortcut: elsewhere it is one press', () => {
+  const { LOCALES, forPlatform } = page()
+  const holds = { en: /hold/i, fr: /tiens/i, es: /mant[eé]n/i, de: /halt/i }
+  for (const language of Object.keys(holds)) {
+    const [mac, pc] = ['darwin', 'win32'].map(platform => forPlatform(key => LOCALES[language][key], platform)('wayKeyText'))
+    assert.match(mac, holds[language])
+    assert.match(pc, /^Ctrl \+ /)
+    assert.doesNotMatch(pc, holds[language])
+  }
 })
 
 // ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──

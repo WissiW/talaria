@@ -1,0 +1,364 @@
+import AppKit
+
+/// What is asked with the key held down, done by a brain of its own that has no hands: a question, a page to find, a job for
+/// the agent. What needs the screen is asked for, and starts in front on a click. Main thread.
+final class Work {
+    /// In the id of all that comes from here: the way to the Mac is closed to it (SessionController.run).
+    static let mark = "behind-"
+
+    struct Request {
+        let id: String
+        let words: String
+        let spot: Spot?
+        let began: Date
+        var more: [String: Any] = [:]  // sent with the words
+    }
+    /// What the agent was handed, and the brain that started it.
+    private struct Job { let brain: BrainProcess; let words: String; let began: Date }
+
+    // The app and the Mac; the self-test puts its own.
+    var hands: (_ name: String, _ args: [String: Any], _ id: String) -> [String: Any] = { _, _, _ in [:] }
+    /// Starts it in front; what is said when it cannot.
+    var front: (_ words: String) -> String? = { _ in nil }
+    var agentInFront: () -> Bool = { Activity.shared.agent }
+    var makeBrain: () -> BrainProcess = { BrainProcess() }
+    var look: () -> Spot = { MacSpot() }
+    var clock: () -> Date = { Date() }
+    var idle = 600.0  // seconds without a request before its brain is let go
+
+    private unowned let top: Behind
+    private var brain: BrainProcess?
+    private var made: [String] = []        // what that brain was started with
+    private var ready = false
+    private var outbox: [[String: Any]] = []
+    private var count = 0
+    private var now: Request?
+    private var next: Request?
+    private var starting: [String: Request] = [:]  // their yes for the agent is on its way
+    private var jobs: [Job] = []
+    private var asked: (what: [String: Any], at: Date)?  // the last answer, when it was a question
+    private var slept = Date.distantPast
+    private var uses = 0
+
+    init(_ top: Behind) {
+        self.top = top
+        top.held = { [weak self] in self?.held() }  // the window, and the brain gets ready
+        top.cancel = { [weak self] in if let self { self.cancel("\(Work.mark)\(self.count)") } }
+        top.status = { [weak self] in self?.status }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            if let self { self.slept = self.clock() }
+        }
+        top.take = { [weak self] words in self?.take(words) }  // the second door is open
+    }
+
+    // MARK: A request
+
+    private func held() -> Spot {
+        if made.first == "" { made = wanted }  // the page had not been told of it yet
+        // Another model was chosen on the page: with nothing under way, it starts again with that one.
+        if let brain, made != wanted, now == nil, starting.isEmpty, !jobs.contains(where: { $0.brain === brain }) {
+            self.brain = nil
+            brain.stop()
+        }
+        warm()
+        rest()
+        return look()
+    }
+
+    private func take(_ words: String) {
+        count += 1
+        if !picks(words) { begin(words, spot: top.spot) }
+    }
+
+    private func begin(_ words: String, spot: Spot?, answering before: [String: Any]? = nil) {
+        var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock())
+        let command = FastPath.parse(words)
+        if command == .stop { return top.note(stopLast()) }
+        if FastPath.stopsAgent(words), let job = jobs.last { return top.note(stop(job)) }
+        if Work.givesScreen(words) { return start(request) }
+        if let command, let hand = SessionController.hand(for: command) {
+            // A simple command skips the brain, not the gate.
+            _ = hands(hand.name, hand.args, request.id)
+            return askScreen(request)
+        }
+        if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
+        asked = nil
+        if now == nil { return send(request) }
+        guard next == nil else { return top.show(notice(request, L("J'en ai déjà deux. Redemande-moi dans un instant."))) }
+        next = request
+        top.show(doing(request, L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")))
+    }
+
+    /// Where it is, with its square.
+    private func doing(_ request: Request, _ text: String) -> Behind.Slip {
+        .init(id: request.id, line: .init(mode: .behind, text: text, button: .stop), stops: { [weak self] in self?.cancel(request.id); return L("C'est arrêté.") })
+    }
+
+    private func send(_ request: Request) {
+        now = request
+        post(request)
+        top.works()
+    }
+
+    private func post(_ request: Request) {
+        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true]
+        if !jobs.isEmpty || agentInFront() { task["agent_busy"] = true }
+        task.merge(request.more) { $1 }
+        outbox.append(task)
+        warm()
+        flush()
+    }
+
+    private func flush() {
+        guard ready, let brain else { return }
+        outbox.forEach(brain.send)
+        outbox = []
+    }
+
+    /// The request under way is over: the one that waits begins.
+    private func over() {
+        now = nil
+        if let request = next { next = nil; top.withdraw(request.id); send(request) }
+        top.works()
+        rest()
+    }
+
+    private func cancel(_ id: String) {
+        if next?.id == id { next = nil }
+        if starting.removeValue(forKey: id) != nil || now?.id == id { outbox.removeAll { $0["id"] as? String == id }; brain?.send(["type": "cancel", "id": id]) }
+        if now?.id == id { over() }
+        top.withdraw(id)
+    }
+
+    /// « Stop », said with the key held.
+    private func stopLast() -> String {
+        guard let request = next ?? now else { return jobs.last.map(stop) ?? L("C'est arrêté.") }
+        cancel(request.id)
+        return L("C'est arrêté.")
+    }
+
+    private func stop(_ job: Job) -> String {
+        jobs.removeAll { $0.brain === job.brain }
+        job.brain.send(["type": "stop_agent"])
+        // It ends the agent, by force if it must, before it goes.
+        if job.brain !== brain { DispatchQueue.main.asyncAfter(deadline: .now() + 12) { job.brain.stop() } }
+        top.works()
+        return L("J'ai arrêté ton agent.")
+    }
+
+    /// Where the work stands.
+    private var status: (text: String, stop: () -> String)? {
+        if let request = now { return (L("Je m'en occupe : « %@ »", Self.short(request.words)), { [weak self] in self?.cancel(request.id); return L("C'est arrêté.") }) }
+        guard let job = jobs.last else { return nil }
+        let minutes = Int(clock().timeIntervalSince(job.began) / 60), about = Self.short(job.words)
+        return (minutes > 0 ? L("Ton agent travaille depuis %@ min : « %@ »", String(minutes), about) : L("Ton agent travaille : « %@ »", about),
+                { [weak self] in self?.stop(job) ?? "" })
+    }
+
+    private static func short(_ words: String) -> String { words.count <= 60 ? words : words.prefix(58).trimmingCharacters(in: .whitespaces) + "…" }
+
+    // MARK: Its brain
+
+    private var wanted: [String] { ["model", "provider", "effort"].map { Activity.shared.brain[$0] as? String ?? "" } + [Language.code] }
+
+    /// Started by the first hold and kept: closing the capsule, or a request in front, never touches it.
+    private func warm() {
+        guard brain == nil else { return }
+        let brain = makeBrain()
+        self.brain = brain
+        made = wanted
+        ready = false
+        listen(to: brain)
+        DispatchQueue.global(qos: .userInitiated).async {  // the microphone is opening: finding Hermes may take a moment
+            if let error = brain.start() { DispatchQueue.main.async { self.died(brain, error.localizedDescription) } }
+        }
+    }
+
+    private func listen(to brain: BrainProcess) {
+        brain.onMessage = { [weak self, weak brain] message in DispatchQueue.main.async { if let self, let brain { self.said(message, by: brain) } } }
+        brain.onExit = { [weak self, weak brain] why in DispatchQueue.main.async { if let self, let brain { self.died(brain, why) } } }
+    }
+
+    /// Unused for a while, it goes: the next hold starts another.
+    private func rest() {
+        uses += 1
+        let mine = uses
+        DispatchQueue.main.asyncAfter(deadline: .now() + idle) { [weak self] in
+            guard let self, self.uses == mine, self.now == nil, self.starting.isEmpty, let brain = self.brain, !self.jobs.contains(where: { $0.brain === brain }) else { return }
+            self.brain = nil
+            brain.stop()
+        }
+    }
+
+    /// The capsule closes while the agent it called is at work: its brain stays here until the agent has answered.
+    func adopt(_ brain: BrainProcess, _ words: String) {
+        DispatchQueue.main.async {  // before anything it says from now on
+            self.jobs.append(Job(brain: brain, words: words, began: self.clock()))
+            self.top.works()
+        }
+        listen(to: brain)
+    }
+
+    /// The app quits.
+    func end() {
+        ([brain] + jobs.map(\.brain)).forEach { $0?.stop() }
+    }
+
+    private func said(_ message: [String: Any], by brain: BrainProcess) {
+        let kind = message["type"] as? String ?? "", id = message["id"] as? String ?? ""
+        if kind == "announce" { return announced(message, by: brain) }
+        guard brain === self.brain else { return }
+        switch kind {
+        case "ready":
+            // A plugin from before the held key would take the request for one of the capsule's.
+            guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
+            ready = true
+            flush()
+        case "fatal":
+            brain.stop()
+            died(brain, message["error"] as? String ?? L("erreur"))
+        case "look":
+            guard let request = now, request.id == id else { return }
+            top.show(doing(request, L("Je regarde ta fenêtre…")))
+            DispatchQueue.global(qos: .userInitiated).async {
+                brain.send((request.spot?.seen() ?? ["hidden": true]).merging(["type": "results", "id": id]) { $1 })
+            }
+        case "action", "actions":  // it has no hands, and here is why it does not matter: the same gate
+            guard let request = now, request.id == id else { return }
+            for call in message["calls"] as? [[String: Any]] ?? [message["call"] as? [String: Any] ?? [:]] {
+                _ = hands(call["name"] as? String ?? "", call["args"] as? [String: Any] ?? [:], id)
+            }
+            cancel(id)
+            askScreen(request)
+        case "done", "error":
+            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
+            if let request = starting.removeValue(forKey: id) { return ended(request, message) }
+            guard let request = now, request.id == id else { return }
+            now = nil
+            ended(request, message)
+            over()
+        default: break
+        }
+    }
+
+    /// It stopped by itself: nobody is left to do what is being said.
+    private func died(_ brain: BrainProcess, _ why: String) {
+        if brain === self.brain {
+            self.brain = nil
+            outbox = []
+            var lost = [now].compactMap { $0 } + starting.values
+            if lost.isEmpty, top.isHeld { lost = [Request(id: "\(Work.mark)held", words: "", spot: nil, began: clock())] }  // they were speaking
+            top.drop()
+            starting = [:]
+            if now != nil { over() }
+            lost.forEach { top.show(.init(id: $0.id, line: .init(mode: .error, text: SessionController.refusal(why), button: .close), folded: late($0.began))) }
+        }
+        if jobs.contains(where: { $0.brain === brain }) {
+            announced(["failed": true, "text": L("Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.")], by: brain)
+        }
+    }
+
+    // MARK: What comes back
+
+    private func late(_ began: Date) -> Bool { clock().timeIntervalSince(began) > 30 }
+
+    private func notice(_ request: Request, _ text: String) -> Behind.Slip {
+        .init(id: request.id, line: .init(mode: .muted, text: text, button: .close))
+    }
+
+    private func ended(_ request: Request, _ message: [String: Any]) {
+        if message["needs"] as? String == "screen" { return askScreen(request, reach: message["reach"] as? String ?? "") }
+        if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words) }
+        switch message["agent"] as? String {
+        case "started":
+            if let brain { jobs.append(Job(brain: brain, words: request.words, began: clock())) }
+            top.withdraw(request.id)
+            return top.works()
+        case "busy": return top.show(notice(request, L("Ton agent travaille encore. Redemande-moi quand il a fini.")))
+        default: break
+        }
+        let failed = message["type"] as? String == "error", personal = message["personal"] as? Bool == true
+        let text = failed ? SessionController.refusal(message["error"] as? String ?? L("erreur")) : Activity.clean(message["text"] as? String ?? "")
+        let choices = failed ? [] : Choices.make(message["choices"] as? [[String: Any]] ?? [])
+        let before: [String: Any] = ["said": request.words, "asked": ([text] + choices.map { "\($0.id). \($0.title)" }).joined(separator: "\n"), "personal": personal]
+        if !failed, Activity.isQuestion(text) || !choices.isEmpty { asked = (before, clock()) }
+        var slip = Behind.Slip(id: request.id, line: .init(mode: failed ? .error : .muted, text: text, button: choices.isEmpty ? .close : .stop), choices: choices, personal: personal, folded: late(request.began))
+        if !choices.isEmpty {
+            slip.answer = { [weak self] reply in
+                if let self, case .pick(let number) = reply, let choice = choices.first(where: { $0.id == number }) {
+                    self.count += 1
+                    self.begin("\(number). \(choice.title)", spot: request.spot, answering: before)
+                }
+                return true
+            }
+        }
+        top.show(slip)
+    }
+
+    /// Their words are a number or a name of the list, or say that it is none of them.
+    private func picks(_ words: String) -> Bool {
+        guard let slip = top.asking else { return false }
+        let number = Choices.pick(words, among: slip.choices)
+        guard number != nil || Choices.isNone(words) else { return false }
+        top.withdraw(slip.id)
+        asked = nil
+        if let number { _ = slip.answer?(.pick(number)) }
+        return true
+    }
+
+    private func askScreen(_ request: Request, reach: String = "") {
+        let text: String
+        switch reach {
+        case "mail": text = L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?")
+        case "messages": text = L("D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?")
+        case "calendar": text = L("D'ici, je n'ai pas accès à ton agenda. Je regarde à l'écran ?")
+        case "files": text = L("D'ici, je n'ai pas accès à tes fichiers. Je regarde à l'écran ?")
+        default: text = L("J'ai besoin de l'écran quelques secondes.")
+        }
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), folded: late(request.began)) { [weak self] reply in
+            guard reply == .yes else { return false }
+            self?.start(request)
+            return true
+        })
+    }
+
+    private func askAgent(_ request: Request, _ order: String) {
+        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), folded: late(request.began)) { [weak self] reply in
+            if let self, reply == .yes {
+                var request = request
+                request.more["agent"] = order
+                self.starting[request.id] = request
+                self.post(request)
+            }
+            return true
+        })
+    }
+
+    /// In front, as their own words: first the window they had when they asked. Without it, nothing is done.
+    private func start(_ request: Request) {
+        let go = { [weak self] (there: Bool) in
+            guard let self else { return }
+            if let why = there ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
+        }
+        if let spot = request.spot { spot.comeBack(go) } else { go(true) }
+    }
+
+    /// « Prends l'écran et… »: they gave it themselves.
+    static func givesScreen(_ words: String) -> Bool {
+        Snapper.normalize(words).range(of: "^(?:(?:talaria|ok|alors|allez|vas y|please|bitte|por favor) )*(?:prends (?:l ecran|la main|la souris)|(?:take|use) (?:over )?(?:the|my) screen"
+                                       + "|take over\\b|(?:toma|coge|usa) la pantalla|(?:nimm|benutze|ubernimm) (?:dir )?den bildschirm)\\b", options: .regularExpression) != nil
+    }
+
+    private func announced(_ message: [String: Any], by brain: BrainProcess) {
+        guard let at = jobs.firstIndex(where: { $0.brain === brain }) else { return }  // stopped, and said so
+        let job = jobs.remove(at: at)
+        if brain !== self.brain { brain.stop() }
+        top.works()
+        rest()
+        let failed = message["failed"] as? Bool == true, asleep = failed && slept > job.began
+        let text = asleep ? L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait.") : Activity.clean(message["text"] as? String ?? "")
+        guard !text.isEmpty else { return }
+        top.show(.init(id: "agent \(job.began)", line: .init(mode: failed ? .error : .muted, text: text, button: .close), personal: !asleep, folded: late(job.began)))
+    }
+}

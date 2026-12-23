@@ -65,7 +65,8 @@ const LOCALES = {
     voiceSub: "The one that listens and answers",
     wayChatText: "Ask your agent to act on the screen: Talaria does the moves, the answer stays in the conversation.",
     wayChatTitle: "In a Hermes conversation",
-    wayKeyText: "⌃ Space, then talk. The capsule stays on screen until you say “stop” or press again.",
+    wayKeyText: "⌃ Space: a short press and it comes. Hold it and talk, and it does it in the background.",
+    wayKeyTextPc: "⌃ Space, then talk. The capsule stays on screen until you say “stop” or press again.",
     wayKeyTitle: "From any app",
     updateApp: "The plugin is now {v}: run \"hermes talaria app\" in a terminal to bring the app up to date.",
     waysNote: "Talaria uses your Hermes agent's memory and tools, and hands it what takes longer.",
@@ -180,7 +181,8 @@ const LOCALES = {
     voiceSub: "Celle qui t’écoute et te répond",
     wayChatText: "Demande à ton agent d'agir sur l'écran : Talaria fait les gestes, la réponse reste dans la discussion.",
     wayChatTitle: "Dans une discussion Hermes",
-    wayKeyText: "⌃ Espace, puis parle. La capsule reste à l'écran jusqu'à ce que tu dises « stop » ou que tu rappuies.",
+    wayKeyText: "⌃ Espace : un appui court, elle vient. Tiens et parle, elle s'en occupe derrière.",
+    wayKeyTextPc: "⌃ Espace, puis parle. La capsule reste à l'écran jusqu'à ce que tu dises « stop » ou que tu rappuies.",
     wayKeyTitle: "Depuis n'importe quelle app",
     updateApp: "Le plugin est passé en {v} : lance « hermes talaria app » dans un terminal pour mettre l'app à jour.",
     waysNote: "Talaria utilise la mémoire et les outils de ton agent Hermes, et lui confie ce qui demande plus de temps.",
@@ -295,7 +297,8 @@ const LOCALES = {
     voiceSub: "La que te escucha y te responde",
     wayChatText: "Pide a tu agente que actúe en la pantalla: Talaria hace los gestos y la respuesta queda en la conversación.",
     wayChatTitle: "En una conversación de Hermes",
-    wayKeyText: "⌃ Espacio y habla. La cápsula se queda en pantalla hasta que digas «stop» o vuelvas a pulsar.",
+    wayKeyText: "⌃ Espacio: una pulsación corta y viene. Mantén y habla, y se ocupa en segundo plano.",
+    wayKeyTextPc: "⌃ Espacio y habla. La cápsula se queda en pantalla hasta que digas «stop» o vuelvas a pulsar.",
     wayKeyTitle: "Desde cualquier app",
     updateApp: "El plugin ya está en la {v}: ejecuta «hermes talaria app» en un terminal para actualizar la app.",
     waysNote: "Talaria usa la memoria y las herramientas de tu agente Hermes, y le confía lo que lleva más tiempo.",
@@ -438,7 +441,8 @@ const LOCALES = {
     voiceSub: "Die Stimme, die zuhört und antwortet",
     wayChatText: "Bitte deinen Agenten, auf dem Bildschirm zu handeln: Talaria macht die Bewegungen, die Antwort bleibt im Gespräch.",
     wayChatTitle: "In einem Hermes-Gespräch",
-    wayKeyText: "⌃ Leertaste, dann sprechen. Die Kapsel bleibt sichtbar, bis du „Stopp“ sagst oder erneut drückst.",
+    wayKeyText: "⌃ Leertaste: kurz drücken, und sie kommt. Halten und sprechen, und sie erledigt es im Hintergrund.",
+    wayKeyTextPc: "⌃ Leertaste, dann sprechen. Die Kapsel bleibt sichtbar, bis du „Stopp“ sagst oder erneut drückst.",
     wayKeyTitle: "Aus jeder App",
     updateApp: "Das Plugin ist jetzt {v}: Starte „hermes talaria app“ im Terminal, um die App zu aktualisieren.",
     waysNote: "Talaria nutzt das Gedächtnis und die Werkzeuge deines Hermes-Agenten und gibt ihm ab, was länger dauert.",
@@ -1236,8 +1240,8 @@ const INSTALL_ERRORS = {
   driver: { text: 'driverFailed', code: 'hermes computer-use install' }
 }
 
-/** Windows and Linux: the companion app, Ctrl + Space, no macOS access to grant. */
-const PC_KEYS = new Set(['appMissing', 'appMissingSub', 'installingSub'])
+/** Windows and Linux: the companion app, Ctrl + Space with one meaning, no macOS access to grant. */
+const PC_KEYS = new Set(['appMissing', 'appMissingSub', 'installingSub', 'wayKeyText'])
 function forPlatform(t, platform) {
   if (!platform || platform === 'darwin') return t
   return (key, ...rest) => String(t(PC_KEYS.has(key) ? key + 'Pc' : key, ...rest)).replace(/⌃ ?/g, 'Ctrl + ')

@@ -23,7 +23,13 @@ final class SessionController {
     private let live = GeminiLive()
     // GPT-Live engine (the default, on the Hermes subscription): the voice, and Hermes's brain process.
     private let voice = GPTLive()
-    private let brain = BrainProcess()
+    /// Asked from every queue, and another one takes its place when it is left to the agent it called (endGPT).
+    private var brain: BrainProcess {
+        get { brainLock.lock(); defer { brainLock.unlock() }; return currentBrain }
+        set { brainLock.lock(); currentBrain = newValue; brainLock.unlock() }
+    }
+    private let brainLock = NSLock()
+    private var currentBrain = BrainProcess()
     private var engine = "gemini"
     private var releaseID: String?
     private let talk = NSLock()
@@ -138,6 +144,7 @@ final class SessionController {
     private var agreedKind = ""
     private var voiceUntil = Date.distantPast       // the voice was heard until then (under talk)
     private var agentRuns = false                   // the Hermes agent works on what it was handed (under talk)
+    private var agentWords = ""                     // and the request it came from (the same)
     private var reconnecting = false
     /// What the capsule shows is what both voices obey, in this session and in the next ones.
     private var micOn = true {
@@ -727,6 +734,7 @@ final class SessionController {
     private var errands: [String: (done: Bool, text: String, steps: [String], failed: Bool, ended: Bool)] = [:]  // under `talk`
     private var errandCount = 0
     private var quiet = false
+    private var given = false  // opened for what they asked behind: the quiet session answers them, not the agent
 
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
@@ -736,19 +744,8 @@ final class SessionController {
         errandCount += 1
         let id = "hermes-\(errandCount)"
         if phase == .idle {
-            quiet = true
             Journal.skip = true
-            stopRequested = false
-            engine = "gpt-live"  // the brain does the work, with no voice call
-            wireGPT()
-            if !brain.isRunning, let error = brain.start() {
-                quiet = false
-                return ["ok": false, "error": error.localizedDescription]
-            }
-            pill.show()
-            overlay.show()
-            goLive()
-            pill.setMic(on: false)  // nothing listens in a quiet session
+            if let error = openQuiet() { return ["ok": false, "error": error] }
         }
         talk.lock()
         errands[id] = (false, "", [], false, false)
@@ -759,6 +756,38 @@ final class SessionController {
         pill.typed(text)
         actions.async { self.sendTask(id: id, text: text) }
         return ["ok": true, "id": id]
+    }
+
+    /// A session with no voice and no microphone, for one request; why it could not open.
+    private func openQuiet() -> String? {
+        quiet = true
+        given = false
+        stopRequested = false
+        engine = "gpt-live"  // the brain does the work, with no voice call
+        wireGPT()
+        if !brain.isRunning, let error = brain.start() {
+            quiet = false
+            return error.localizedDescription
+        }
+        pill.show()
+        if !dryRun { overlay.show() }
+        goLive()
+        pill.setMic(on: false)  // nothing listens in a quiet session
+        return nil
+    }
+
+    /// Asked with the key held down, then given the screen: it starts in front as their own words. Why it could not, if so.
+    func inFront(_ words: String) -> String? {
+        if locked() { return Self.asleep }
+        if phase == .connecting { return L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.") }
+        if phase == .live { ask(words); return nil }
+        if let error = openQuiet() { return Self.refusal(error) }
+        given = true
+        DispatchQueue.main.async {  // once the capsule is there, which forgets what came before it
+            Activity.shared.given = true
+            self.ask(words)
+        }
+        return nil
     }
 
     func errandResult(_ id: String) -> [String: Any] {
@@ -787,7 +816,7 @@ final class SessionController {
         let mine = errands[id].map { !$0.done } ?? false
         if mine { errands[id]!.done = true; errands[id]!.text = L("Arrêté."); errands[id]!.ended = question != nil }
         talk.unlock()
-        if mine { closeQuietSoon() }
+        if mine || given { closeQuietSoon() }
     }
 
     /// The conversation's Stop button.
@@ -1069,6 +1098,10 @@ final class SessionController {
             self.voiceFailed(message == "no-mic" ? L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")
                              : message.hasSuffix(".") ? message : "GPT-Live : \(message)")
         }
+        wireBrain()
+    }
+
+    private func wireBrain() {
         brain.onMessage = { [weak self] message in self?.brainSaid(message) }
         brain.onExit = { [weak self] message in
             guard let self else { return }
@@ -1079,9 +1112,21 @@ final class SessionController {
         }
     }
 
+    /// The capsule closes while the agent works on what it was handed there: its brain goes on until it has answered.
+    var onLeaving: ((BrainProcess, _ words: String) -> Void)?
+
     private func endGPT(waitForRelease: Bool) {
         guard useGPT else { return }
-        brain.stop()
+        if agentWorks, !waitForRelease, let onLeaving {
+            let old = brain, fresh = BrainProcess(), words = agentWords
+            fresh.testCommand = old.testCommand
+            brain = fresh
+            wireBrain()
+            agent(false)
+            DispatchQueue.main.async { onLeaving(old, words) }
+        } else {
+            brain.stop()
+        }
         talk.lock(); brainInfo = nil; pendingOffer = nil; talk.unlock()
         voice.close()
         pill.unhost()
@@ -1392,6 +1437,7 @@ final class SessionController {
 
     func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
     func testGoesLive() { goLive() }
+    func testScreen(_ screen: TopScreen) { pill.mainScreen = { screen }; pill.allScreens = { [screen] } }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
     /// The voice says this; it was heard until now.
@@ -1610,7 +1656,7 @@ final class SessionController {
         let errand = errands[id] != nil && errands[id]!.done == false
         if errand { errands[id]!.done = true; errands[id]!.text = listed.isEmpty ? text : text + "\n" + listed }
         talk.unlock()
-        if errand { closeQuietSoon() }
+        if errand || given { closeQuietSoon() }
         talk.lock()
         if activeTask == id { activeTask = nil }
         lastOutcome = (text, Date())
@@ -1629,12 +1675,14 @@ final class SessionController {
         }
     }
 
-    /// A quiet session (opened for an errand) closes a few seconds after its last errand, so the answer can be read.
+    /// A quiet session closes a few seconds after its last request, so the answer can be read. A question is waited for when it
+    /// is the person who has to answer it.
     private func closeQuietSoon() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.quiet, self.phase == .live else { return }
-            self.talk.lock(); let busy = self.activeTask != nil; self.talk.unlock()
-            if !busy { self.stop(reason: L("Terminé.")) }
+            self.talk.lock(); let busy = self.activeTask != nil, asks = Activity.isQuestion(self.lastOutcome.0); self.talk.unlock()
+            if busy { return }
+            if self.given, asks || !Activity.shared.choices.isEmpty || self.pill.isUnderMouse { self.closeQuietSoon() } else { self.stop(reason: L("Terminé.")) }
         }
     }
 
@@ -1658,28 +1706,27 @@ final class SessionController {
             case .scroll(let direction, let lines):
                 let point = self.scrollPoint()
                 for _ in 0..<(lines >= 100 ? 6 : 1) {
-                    result = self.run("scroll", ["direction": direction, "amount": min(lines, 50), "_at": point],
-                                      generation: generation)
+                    result = self.run("scroll", ["direction": direction, "amount": min(lines, 50), "_at": point], for: id, generation: generation)
                     if (result["ok"] as? Bool) != true { break }
                     usleep(40_000)
                 }
                 said = L("Voilà.")
             case .open(let name):
-                result = self.run("open_app", ["name": name, "_try": true], generation: generation)
+                result = self.run("open_app", ["name": name, "_try": true], for: id, generation: generation)
                 said = L("%@ est ouvert.", (result["opened"] as? String) ?? name.capitalized)
             case .click(let label):
                 // Already on screen or not: the brain, which sees the screen, should not wait for a name nobody has.
-                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], generation: generation)
+                result = self.run("click", ["label": label, "_wait": 0.5, "_try": true], for: id, generation: generation)
             case .keys(let keys, _):
-                result = self.run("press_keys", ["keys": keys], generation: generation)
+                result = self.run("press_keys", ["keys": keys], for: id, generation: generation)
             case .back, .forward:
                 let names = command == .back ? ["Précédent", "Retour", "Back", "Reculer", "Go back"]
                     : ["Suivant", "Avancer", "Forward", "Go forward"]
                 let buttons = self.elements.capture().filter { $0.role == "AXButton" }
                 if let control = names.lazy.compactMap({ ElementMap.best($0, in: buttons) }).first {
-                    result = self.run("click", ["element": control.id, "label": control.label], generation: generation)
+                    result = self.run("click", ["element": control.id, "label": control.label], for: id, generation: generation)
                 } else if Inspector.frontIsBrowser() {
-                    result = self.run("press_keys", ["keys": command == .back ? "cmd+left" : "cmd+right"], generation: generation)
+                    result = self.run("press_keys", ["keys": command == .back ? "cmd+left" : "cmd+right"], for: id, generation: generation)
                 } else {
                     result = ["ok": false, "error": "No Back or Forward button in this window."]
                 }
@@ -1713,6 +1760,22 @@ final class SessionController {
                           note: "[Essai direct de « \(words) » sans succès : \(error)]")
         }
     }
+
+    /// The gesture a simple command makes.
+    static func hand(for command: FastCommand) -> (name: String, args: [String: Any])? {
+        switch command {
+        case .scroll(let direction, let lines): return ("scroll", ["direction": direction, "amount": min(lines, 50)])
+        case .open(let name): return ("open_app", ["name": name, "_try": true])
+        case .click(let label): return ("click", ["label": label, "_wait": 0.5, "_try": true])
+        case .keys(let keys, _): return ("press_keys", ["keys": keys])
+        case .back: return ("press_keys", ["keys": "cmd+left"])
+        case .forward: return ("press_keys", ["keys": "cmd+right"])
+        case .stop: return nil
+        }
+    }
+
+    /// What was asked behind and wants the Mac: it takes the way every gesture takes, and is stopped there.
+    func fromBehind(_ name: String, _ args: [String: Any], for id: String) -> [String: Any] { run(name, args, for: id, generation: currentGeneration) }
 
     /// Where "défile" scrolls: under the mouse if it is over the front window, else the middle of that window.
     private func scrollPoint() -> CGPoint {
@@ -1971,7 +2034,10 @@ final class SessionController {
             } ?? ""
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
-            if message["name"] as? String == "ask_agent" { agent(true) }
+            if message["name"] as? String == "ask_agent" {
+                talk.lock(); agentWords = taskWords; talk.unlock()
+                agent(true)
+            }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
@@ -2104,7 +2170,7 @@ final class SessionController {
                 self.turnResults.append(["call_id": callID, "result": ["ok": false, "error": "Nothing typed: another app came to the front. Look at the new screenshot."]])
                 return
             }
-            let result = self.run(name, args, generation: self.turnGeneration)
+            let result = self.run(name, args, for: id, generation: self.turnGeneration)
             if (result["took_over"] as? Bool) == true {
                 self.turnInterrupted = true  // replanned once they let go
                 if name == "click" { self.uncount(args) }
@@ -2334,7 +2400,7 @@ final class SessionController {
                         ["ok": false, "skipped": true, "error": "Not run: an earlier action of this turn failed."]])
                     continue
                 }
-                var response = self.run(name, args, generation: startGeneration)
+                var response = self.run(name, args, for: id, generation: startGeneration)
                 failed = (response["ok"] as? Bool) != true
                 let ended = response["ended"] as? String
                 if self.wasCancelled(id) {  // withdrawn while the question was up: no answer expected, but the outcome is told
@@ -2377,7 +2443,10 @@ final class SessionController {
         return nil
     }
 
-    private func run(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
+    /// The one way to the Mac, whoever asks. What was asked with the key held down stops here, whatever it is: its place is in
+    /// front, once the person has given their screen.
+    private func run(_ name: String, _ args: [String: Any], for id: String, generation started: Int) -> [String: Any] {
+        if id.hasPrefix(Work.mark) { return ["ok": false, "refused": true, "error": "Asked behind: nothing is done on the screen before the user gives it."] }
         let began = Date()
         if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
         let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
@@ -2442,12 +2511,12 @@ final class SessionController {
     }
 
     /// Self-test: one real action, through the same path as the brain's.
-    func testPerform(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
+    func testPerform(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, for: "", generation: currentGeneration) }
     /// The same, planned before the user took over (or said stop).
     func testPerformLate(_ name: String, _ args: [String: Any], stopped: Bool) -> [String: Any] {
         let planned = currentGeneration
         cancelAll(byTakeover: !stopped)
-        return run(name, args, generation: planned)
+        return run(name, args, for: "", generation: planned)
     }
 
     /// Nothing but the desktop under this point, while some app is in front.

@@ -373,6 +373,12 @@ enum Inspector {
         return true
     }
 
+    static func frontWindow(of app: NSRunningApplication) -> AXUIElement? {
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute as CFString, &window) == .success else { return nil }
+        return window.map { unsafeBitCast($0, to: AXUIElement.self) }
+    }
+
     /// Title of the focused window of the front app.
     static func frontWindowTitle() -> String {
         if let testTitle { return testTitle }

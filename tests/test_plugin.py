@@ -2,10 +2,12 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 import talaria
 from talaria import Talaria
+from talaria.brain import spoken
 
 ROOT = Path(__file__).resolve().parent.parent / "talaria"
 CAPTURE = json.dumps({"app": "1Password", "elements": [{"index": 1, "label": "Copy"}]})
@@ -32,6 +34,21 @@ def test_an_errand_waits_for_hermes_s_own_approval_and_always_covers_that_one_on
         ("Dans Mail, réponds à Paul : oui", "b"), ("dans mail,  réponds à Paul : oui ", "a"), ("Dans Mail, réponds à Paul : non", "a"))]
     assert first["rule_key"] == keys[0] == keys[1] != keys[2] and first["rule_key"].startswith("talaria:errand:")
     assert plugin.pre_tool_call("talaria_do", {"task": " "}) is None
+
+
+@pytest.mark.parametrize("language", ["fr", "en", "es", "de"])
+def test_the_agent_called_with_the_key_held_has_no_hands_on_the_screen(monkeypatch, language):
+    monkeypatch.setenv("TALARIA_LANG", language)
+    order = "Compare les trois devis\n\n" + spoken("behind")
+    monkeypatch.setenv("TALARIA_LANG", "en")   # Hermes runs it elsewhere, and does not know the app's language
+    plugin = Talaria(Ctx())
+    plugin.pre_llm_call(session_id="a", user_message=order)
+    hands = [("talaria_do", {"task": "Clique sur Envoyer"}), ("talaria_batch", {"steps": []}), ("computer_use", {"action": "click", "element": 1})]
+    assert [plugin.pre_tool_call(tool, args, session_id="a")["action"] for tool, args in hands] == ["block"] * 3
+    assert plugin.pre_tool_call("web_search", {"query": "x"}, session_id="a") is None
+    assert [(plugin.pre_tool_call(tool, args, session_id="b") or {}).get("action") for tool, args in hands] == ["approve", None, None]
+    plugin.pre_llm_call(session_id="a", user_message="Vas-y, clique")   # they came to that conversation, and ask it there
+    assert plugin.pre_tool_call("talaria_do", {"task": "Clique sur Envoyer"}, session_id="a")["action"] == "approve"
 
 
 def test_other_conversations_are_untouched():

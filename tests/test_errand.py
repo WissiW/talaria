@@ -63,6 +63,12 @@ def test_a_busy_app_says_so():
     assert "busy" in go(App(takes=False))["error"]
 
 
+def test_the_screen_is_not_given_to_an_agent_called_with_the_key_held():
+    out = json.loads(run_errand("Clique sur Envoyer", ask=lambda r: {"ok": True} if r["cmd"] == "state" else {"ok": False, "error": "behind"},
+                                interrupted=lambda: False, platform="darwin"))
+    assert out["ok"] is False and "Use computer_use" not in out["error"] and "another way" in out["error"]
+
+
 def test_an_unknown_system():
     out = json.loads(run_errand("x", interrupted=lambda: False, platform="sunos5", ask=lambda r: None,
                                 wake=lambda a, s: False))

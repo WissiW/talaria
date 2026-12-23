@@ -6,7 +6,25 @@ import Combine
 final class Activity: ObservableObject {
     static let shared = Activity()
 
-    enum Mode: String { case idle, connecting, listening, speaking, acting, paused, muted, confirm, error }
+    /// `behind`: at work with the microphone closed.
+    enum Mode: String { case idle, connecting, listening, speaking, acting, behind, paused, muted, confirm, error }
+
+    /// What the glass of the second door shows, told to it whole: nothing there comes from a conversation.
+    struct Line: Equatable {
+        /// `answers`: two of them, the yes first.
+        enum Button: Equatable { case none, stop, close, answers(String, String) }
+        var mode = Mode.muted
+        var text = ""
+        var yours = false  // the person's own words
+        var button = Button.none
+        var field = false  // to be answered in writing
+        var half = false   // without a notch, at work: the sphere alone, half under the menu bar
+        var asks: Bool { if case .answers = button { return true } else { return false } }
+    }
+    /// The capsule itself has none.
+    @Published var line: Line?
+    /// The capsule is kept at the top of the screen instead of where it was put down.
+    @Published var atTop = Kept["capsuleAtTop"] != nil { didSet { Kept["capsuleAtTop"] = atTop ? "yes" : nil } }
 
     struct Item: Identifiable {
         let id: Int
@@ -42,6 +60,8 @@ final class Activity: ObservableObject {
     @Published var asking: (number: Int, control: String)?
     /// This one is read to its end, an order for the agent, without a question.
     @Published var whole = false
+    /// Opened for what was asked with the key held down: at work with its microphone closed, its sphere is grey.
+    @Published var given = false
     /// The Hermes agent works in the background on what it was handed.
     @Published var agent = false
     @Published private(set) var items: [Item] = []
@@ -112,7 +132,7 @@ final class Activity: ObservableObject {
     private var notifying = false
     private var watch: AnyCancellable?
 
-    private init() {
+    init() {
         watch = objectWillChange.sink { [weak self] in
             guard let self, !self.notifying else { return }
             self.notifying = true
@@ -121,6 +141,7 @@ final class Activity: ObservableObject {
     }
 
     var mode: Mode {
+        if let line { return line.mode }
         if failed { return .error }
         switch phase {
         case .idle: return .idle
@@ -129,9 +150,9 @@ final class Activity: ObservableObject {
         }
         if countdown != nil { return .confirm }
         if paused { return .paused }
-        if !action.isEmpty { return .acting }
+        if !action.isEmpty { return given ? .behind : .acting }
         if speaking { return .speaking }
-        if workTurn != 0 { return .acting }
+        if workTurn != 0 { return given ? .behind : .acting }
         return micOn ? .listening : .muted
     }
 
@@ -139,7 +160,10 @@ final class Activity: ObservableObject {
     var busy: Bool { workTurn != 0 || !action.isEmpty }
 
     /// The session listens and there is nothing to read: the capsule is the sphere alone.
-    var restsAsSphere: Bool { phase == .live && words.text.isEmpty && choices.isEmpty && stages.isEmpty && countdown == nil && !failed }
+    var restsAsSphere: Bool {
+        if let line { return line.half || line.text.isEmpty && line.button == .none }
+        return phase == .live && words.text.isEmpty && choices.isEmpty && stages.isEmpty && countdown == nil && !failed
+    }
 
     static func main(_ work: @escaping (Activity) -> Void) {
         if Thread.isMainThread { work(shared) } else { DispatchQueue.main.async { work(shared) } }
@@ -150,7 +174,7 @@ final class Activity: ObservableObject {
     func begin() {
         turn += 1
         you = ""; said = ""; note = ""; action = ""
-        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false
+        countdown = nil; failed = false; paused = false; speaking = false; problem = ""; dropped = false; given = false
         items = []; dates = [:]; titles = []; datedAt = .distantFuture; hush = false
         plan = Plan()
         dropChoices()
@@ -445,6 +469,7 @@ final class Activity: ObservableObject {
     /// The one thing the capsule gives to read: a question or a problem first, then what is being done, then the
     /// answer, then your own words while you speak. Nothing while it listens.
     var words: (text: String, yours: Bool, reply: Bool) {
+        if let line { return (line.text, line.yours, line.button == .close) }
         if let countdown { return (countdown.text + (asking.map { $0.control.isEmpty ? "" : " — " + $0.control } ?? ""), false, false) }
         if failed || paused { return (status, false, false) }
         if dropped { return (L("Reconnexion…"), false, false) }  // the voice dropped: say so, never a mute sphere
@@ -519,7 +544,7 @@ final class Activity: ObservableObject {
 
     func snapshot() -> [String: Any] {
         var out: [String: Any] = [
-            "running": true, "mode": mode.rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
+            "running": true, "mode": (mode == .behind ? .acting : mode).rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : status, "mic": micOn, "guided": guided,
             "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),
@@ -528,6 +553,7 @@ final class Activity: ObservableObject {
             "items": items.suffix(120).map(Self.plain),
             "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError, "color_error": colorError,
             "plan": plan.stages.map { ["text": $0.text, "state": $0.state.rawValue] }, "why": plan.why,
+            "place": atTop ? "top" : "free",
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
             "hello": Settings.shared.data.hello, "keys": HotKey.id, "shortcuts": HotKey.offered.map(\.id),
         ]

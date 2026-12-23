@@ -6,11 +6,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var hotKey: AnyObject?
     let session = SessionController()
+    private lazy var behind = Behind(session)
     private var link: ControlServer?
     var openedAt = Date.distantPast
     lazy var press: () -> Void = { [weak self] in self?.session.toggle() }
     /// The keys, whether macOS has them, and the end; the self-test puts its own.
-    var bind: (UInt32, UInt32, @escaping () -> Void) -> AnyObject? = { HotKey(keyCode: $0, modifiers: $1, handler: $2) }
+    var bind: (UInt32, UInt32, @escaping HotKey.Handler) -> AnyObject? = { HotKey(keyCode: $0, modifiers: $1, handler: $2) }
     var macKeeps: (UInt32, UInt32) -> Bool = { HotKey.keptByMacOS($0, $1) }
     var leave: () -> Void = { NSApp.terminate(nil) }
 
@@ -64,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.follow(phase)
         }
         Activity.shared.guided = Settings.shared.data.guided
+        NotchEdge.shared.update()
+        _ = behind  // it is told when the capsule leaves an agent at work, or when the Mac sleeps
         holdKeys()
         opened(CommandLine.arguments)
         let link = ControlServer { [weak self] command, request in self?.command(command, request) ?? ["ok": false] }
@@ -78,9 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A short press, or a hold (Behind.swift).
+    private lazy var pressed: HotKey.Handler = { [weak self] down, at in self?.behind.key(down: down, at: at) }
+
     func holdKeys() {
         let data = Settings.shared.data
-        hotKey = bind(data.hotKeyCode, data.hotKeyModifiers) { [weak self] in self?.session.toggle() }
+        hotKey = bind(data.hotKeyCode, data.hotKeyModifiers, pressed)
         rebuildMenu()
         checkShortcut()
     }
@@ -106,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             default: return ["ok": false, "error": "bad_value"]
             }
             rebuildMenu()
+        case "place": session.setPlace(request["which"] as? String ?? "")
         case "permissions": Permissions.open(request["which"] as? String ?? "")
         case "say":
             let text = ((request["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let keys = HotKey.offered.first(where: { $0.id == id }) else { return "unknown_choice" }
         guard !macKeeps(keys.code, keys.modifiers) else { return "taken" }
         if id == HotKey.id, hotKey != nil { return nil }
-        guard let new = bind(keys.code, keys.modifiers, { [weak self] in self?.session.toggle() }) else { return "taken" }
+        guard let new = bind(keys.code, keys.modifiers, pressed) else { return "taken" }
         guard Settings.shared.keep({ $0.hotKeyCode = keys.code; $0.hotKeyModifiers = keys.modifiers }) else { return "not_kept" }
         hotKey = new
         rebuildMenu()
@@ -219,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting ends the session first, and waits for a session on Nous credits to be closed (billed until then).
     func applicationWillTerminate(_ notification: Notification) {
         link?.stop()
+        behind.work?.end()
         session.stop(reason: L("Arrêté."), waitForRelease: true)
     }
 }

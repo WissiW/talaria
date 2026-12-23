@@ -98,6 +98,14 @@ const LOCALES = {
     keyAgain: "Once more: it closes.",
     mouse: "The mouse",
     keyMouse: "Take it: Talaria lets you, then looks at where you are.",
+    pressShort: "short press",
+    keyShort: "It comes and acts in front of you. Once more: it closes.",
+    pressLong: "long press",
+    keyLong: "Hold and talk: it does it in the background, and you carry on.",
+    place: "Where the capsule sits",
+    placeText: "For the short press. At the top: under the notch if your screen has one, otherwise just below the menu bar.",
+    placeFree: "Where I put it",
+    placeTop: "Top of the screen",
     waysTitle: "Write to it, or go through Hermes",
     wayWrite: "Write to it",
     wayWriteText: "Move the mouse over the capsule, then click the keyboard.",
@@ -312,6 +320,14 @@ const LOCALES = {
     keyAgain: "Encore une fois : elle se ferme.",
     mouse: "La souris",
     keyMouse: "Prends-la : elle te laisse la main, puis regarde où tu en es.",
+    pressShort: "appui court",
+    keyShort: "Elle vient et agit devant toi. Encore une fois : elle se ferme.",
+    pressLong: "appui long",
+    keyLong: "Tiens et parle : elle s'en occupe derrière, et toi tu continues.",
+    place: "Place de la capsule",
+    placeText: "Pour l'appui court. En haut : sous l'encoche si ton écran en a une, sinon juste sous la barre des menus.",
+    placeFree: "Où je la pose",
+    placeTop: "En haut de l'écran",
     waysTitle: "Lui écrire, ou passer par Hermes",
     wayWrite: "Lui écrire",
     wayWriteText: "Passe la souris sur la capsule, puis clique sur le clavier.",
@@ -526,6 +542,14 @@ const LOCALES = {
     keyAgain: "Otra vez: se cierra.",
     mouse: "El ratón",
     keyMouse: "Cógelo: te deja el control y luego mira por dónde vas.",
+    pressShort: "pulsación corta",
+    keyShort: "Viene y actúa delante de ti. Otra vez: se cierra.",
+    pressLong: "pulsación larga",
+    keyLong: "Mantén y habla: se ocupa en segundo plano, y tú sigues con lo tuyo.",
+    place: "Lugar de la cápsula",
+    placeText: "Para la pulsación corta. Arriba: bajo el notch si tu pantalla lo tiene; si no, justo debajo de la barra de menús.",
+    placeFree: "Donde la pongo",
+    placeTop: "Arriba de la pantalla",
     waysTitle: "Escribirle, o pasar por Hermes",
     wayWrite: "Escribirle",
     wayWriteText: "Pasa el ratón por la cápsula y haz clic en el teclado.",
@@ -740,6 +764,14 @@ const LOCALES = {
     keyAgain: "Noch einmal: Sie schließt sich.",
     mouse: "Die Maus",
     keyMouse: "Nimm sie: Sie lässt dich machen und schaut dann, wo du bist.",
+    pressShort: "kurz drücken",
+    keyShort: "Sie kommt und handelt vor dir. Noch einmal: Sie schließt sich.",
+    pressLong: "gedrückt halten",
+    keyLong: "Halten und sprechen: Sie erledigt es im Hintergrund, und du machst weiter.",
+    place: "Platz der Kapsel",
+    placeText: "Für das kurze Drücken. Oben: unter der Notch, wenn dein Bildschirm eine hat, sonst direkt unter der Menüleiste.",
+    placeFree: "Wo ich sie hinlege",
+    placeTop: "Oben am Bildschirm",
     waysTitle: "Ihr schreiben oder über Hermes gehen",
     wayWrite: "Ihr schreiben",
     wayWriteText: "Fahr mit der Maus über die Kapsel und klick auf die Tastatur.",
@@ -933,7 +965,7 @@ const CSS = `
 .tal-note{font-size:var(--tal-small);line-height:1.5;color:var(--tal-mute);text-wrap:pretty}.tal-told{color:var(--tal-ink)}
 .tal .tal-glass+.tal-note{margin-top:9px}
 .tal-say{margin-top:18px}.tal .tal-say ul{display:grid;gap:3px;margin-top:3px}
-.tal .tal-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;margin-top:18px;align-items:baseline;font-size:var(--tal-small)}.tal-keys dt{justify-self:start;font-weight:500}.tal-keys dd{line-height:1.5;color:var(--tal-mute)}
+.tal .tal-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;margin-top:18px;align-items:baseline;font-size:var(--tal-small)}.tal-keys dt{display:grid;gap:3px;justify-self:start;font-weight:500}.tal .tal-keys small{font-size:var(--tal-small);font-weight:400;color:var(--tal-ink)}.tal-keys dd{line-height:1.5;color:var(--tal-mute)}
 .tal-guard{display:grid;gap:14px}
 .tal .tal-never{display:grid;gap:3px;margin-top:2px}.tal-never li{padding-left:14px;position:relative}.tal-never li::before{content:"";position:absolute;left:2px;top:.62em;width:4px;height:4px;border-radius:50%;background:var(--tal-faint)}
 .tal-add form{display:flex;gap:6px;margin-top:8px}.tal .tal-add form+.tal-note{margin-top:7px}
@@ -1610,7 +1642,9 @@ function Talk({ state, t }) {
   const mac = onMac(state)
   const keys = state.keys ?? 'ctrl+space'
   const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t(approvals(state) !== 'on' ? 'wayLongTextOff' : 'wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
-  const list = [[t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(state.shortcut === null || !state.running && noKeys(state) ? [] : [['[KEY]', t('keyAgain')]]), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
+  const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && mac && Boolean(state.place)
+  const list = [...(held ? [['[KEY]', t('keyShort'), t('pressShort')], ['[KEY]', t('keyLong'), t('pressLong')]] : []),
+    [t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(works && !held ? [['[KEY]', t('keyAgain')]] : []), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),
     jsxs('div', { className: 'tal-glass', role: 'img', 'aria-label': t('capsuleLabel'), children: [
@@ -1619,7 +1653,7 @@ function Talk({ state, t }) {
     ] }),
     jsx('p', { className: 'tal-note', children: t('capsuleText') }),
     jsxs('div', { className: 'tal-say', children: [jsx('h3', { children: t('sayTitle') }), jsxs('ul', { children: [jsx('li', { children: t('sayShare') }), jsx('li', { children: t('sayClick') })] })] }),
-    jsx('dl', { className: 'tal-keys', children: list.map(([key, text]) => jsxs(Fragment, { children: [jsx('dt', { children: jsx(Rich, { text: key, keys, t }) }), jsx('dd', { children: text })] }, text)) }),
+    jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys, t }), press ? jsx('small', { children: press }) : null] }), jsx('dd', { children: text })] }, text)) }),
     jsx(More, { title: t('waysTitle'), children: ways })
   ] })
 }
@@ -1899,6 +1933,13 @@ function HelloRow({ state, t }) {
     jsx(Segments, { title: t('hello'), list: [['on', t('helloYes')], ['off', t('helloNo')]], now: state.hello ? 'on' : 'off', onPick: which => void ask('hello', which) }) })
 }
 
+/** Where the short press puts the capsule: a Mac app that says where it is. */
+function PlaceRow({ state, t }) {
+  const [ask, refused] = useApp(t)
+  return jsx(Row, { title: t('place'), sub: t('placeText'), error: refused.place, children:
+    jsx(Segments, { title: t('place'), list: [['free', t('placeFree')], ['top', t('placeTop')]], now: state.place, onPick: which => void ask('place', which) }) })
+}
+
 /** The one fold: what one sets once, or never. A row whose key the state does not have is not shown. */
 function Extra({ state, t, open, onOpen, shortcut }) {
   const [ask, refused] = useApp(t)
@@ -1975,6 +2016,7 @@ function Page() {
           model,
           state.hello === undefined ? null : jsx(HelloRow, { state, t }),
           colour,
+          onMac(state) && state.place ? jsx(PlaceRow, { state, t }) : null,
           kept.journal === undefined ? null : jsx(KeepRow, { state, t })
         ] }),
         jsx(Extra, { state, t, open: fold, onOpen: setFold, shortcut })

@@ -399,4 +399,68 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I hand this to your agent?", "¿Se lo encargo a tu agente?", "Soll ich das deinem Agenten geben?"),
     "Je confie ça à ton agent":
         ("Handing this to your agent", "Se lo encargo a tu agente", "Ich gebe das deinem Agenten"),
+    "Arrêter":
+        ("Stop", "Detener", "Stoppen"),
+    "C'est arrêté.":
+        ("Stopped.", "Detenido.", "Gestoppt."),
+    "Relâche quand tu as fini.":
+        ("Let go when you're done.", "Suelta cuando termines.", "Lass los, wenn du fertig bist."),
+    "J'écris ce que tu as dit…":
+        ("Writing down what you said…", "Escribo lo que has dicho…", "Ich schreibe auf, was du gesagt hast…"),
+    "le raccourci":
+        ("the shortcut", "el atajo", "das Tastenkürzel"),
+    "Je n'ai rien entendu. Tiens %@ pendant que tu parles.":
+        ("I didn't hear anything. Hold %@ while you talk.", "No he oído nada. Mantén %@ mientras hablas.", "Ich habe nichts gehört. Halte %@ gedrückt, während du sprichst."),
+    "La touche est restée enfoncée. Je n'ai rien gardé.":
+        ("The key stayed down. I kept nothing.", "La tecla se ha quedado pulsada. No he guardado nada.", "Die Taste blieb gedrückt. Ich habe nichts behalten."),
+    "Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande.":
+        ("I can't listen to you this way yet. Type your request instead.", "Todavía no puedo escucharte así. Escríbeme lo que necesitas.", "So kann ich dir noch nicht zuhören. Schreib mir deine Anfrage."),
+    "Je regarde ta fenêtre…":
+        ("I'm looking at your window…", "Miro tu ventana…", "Ich sehe mir dein Fenster an…"),
+    "Je m'en occupe : « %@ »":
+        ("I'm on it: “%@”", "Estoy en ello: «%@»", "Ich bin dran: „%@“"),
+    "Ton agent travaille : « %@ »":
+        ("Your agent is working: “%@”", "Tu agente está trabajando: «%@»", "Dein Agent arbeitet: „%@“"),
+    "Ton agent travaille depuis %@ min : « %@ »":
+        ("Your agent has been working for %@ min: “%@”", "Tu agente lleva %@ min trabajando: «%@»", "Dein Agent arbeitet seit %@ min: „%@“"),
+    "La suite est dans Hermes.":
+        ("The rest is in Hermes.", "El resto está en Hermes.", "Der Rest steht in Hermes."),
+    "J'ai ta réponse. Clique pour la lire.":
+        ("I have your answer. Click to read it.", "Tengo tu respuesta. Haz clic para leerla.", "Ich habe deine Antwort. Klick, um sie zu lesen."),
+    "J'ai besoin de l'écran quelques secondes.":
+        ("I need the screen for a few seconds.", "Necesito la pantalla unos segundos.", "Ich brauche den Bildschirm ein paar Sekunden."),
+    "D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?":
+        ("I can't reach your mail from here. Shall I look on the screen?", "Desde aquí no puedo ver tus correos. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Mails. Soll ich am Bildschirm nachsehen?"),
+    "D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?":
+        ("I can't reach your messages from here. Shall I look on the screen?", "Desde aquí no puedo ver tus mensajes. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Nachrichten. Soll ich am Bildschirm nachsehen?"),
+    "D'ici, je n'ai pas accès à ton agenda. Je regarde à l'écran ?":
+        ("I can't reach your calendar from here. Shall I look on the screen?", "Desde aquí no puedo ver tu calendario. ¿Miro en la pantalla?", "Von hier komme ich nicht an deinen Kalender. Soll ich am Bildschirm nachsehen?"),
+    "D'ici, je n'ai pas accès à tes fichiers. Je regarde à l'écran ?":
+        ("I can't reach your files from here. Shall I look on the screen?", "Desde aquí no puedo ver tus archivos. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Dateien. Soll ich am Bildschirm nachsehen?"),
+    "Vas-y":
+        ("Go ahead", "Adelante", "Leg los"),
+    "Plus tard":
+        ("Later", "Luego", "Später"),
+    "Je ne retrouve plus la fenêtre dont tu parlais.":
+        ("I can't find the window you were talking about any more.", "Ya no encuentro la ventana de la que hablabas.", "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."),
+    "Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.":
+        ("Shall I give this to your agent? It can use your accounts without asking you again.", "¿Se lo paso a tu agente? Puede usar tus cuentas sin volver a preguntarte.", "Soll ich das deinem Agenten geben? Er kann deine Konten nutzen, ohne noch mal zu fragen."),
+    "Clique, ou tiens %@ et dis son numéro.":
+        ("Click, or hold %@ and say its number.", "Haz clic, o mantén %@ y di su número.", "Klick, oder halt %@ und sag die Nummer."),
+    "Je finis la demande d'avant, puis je m'occupe de celle-ci.":
+        ("I'll finish the one before, then get to this one.", "Termino lo anterior y luego me pongo con esto.", "Ich mache erst das andere fertig, dann kommt das hier dran."),
+    "J'en ai déjà deux. Redemande-moi dans un instant.":
+        ("I already have two. Ask me again in a moment.", "Ya tengo dos. Pídemelo otra vez en un momento.", "Ich habe schon zwei. Frag mich gleich noch mal."),
+    "Ton agent travaille encore. Redemande-moi quand il a fini.":
+        ("Your agent is still working. Ask me again when it's done.", "Tu agente sigue trabajando. Pídemelo otra vez cuando termine.", "Dein Agent arbeitet noch. Frag mich noch mal, wenn er fertig ist."),
+    "Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.":
+        ("Your agent could not finish. Ask me again and I will start it over.", "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.", "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."),
+    "Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait.":
+        ("Your agent stopped while the Mac was asleep. Check what it already did.", "Tu agente se detuvo mientras el Mac dormía. Mira lo que ya ha hecho.", "Dein Agent hat im Ruhezustand aufgehört. Sieh nach, was er schon gemacht hat."),
+    "J'ai arrêté ton agent.":
+        ("I stopped your agent.", "He detenido a tu agente.", "Ich habe deinen Agenten gestoppt."),
+    "La conversation est en train de s'ouvrir. Redemande-moi dans un instant.":
+        ("The conversation is opening. Ask me again in a moment.", "La conversación se está abriendo. Pídemelo otra vez en un momento.", "Das Gespräch öffnet sich gerade. Frag mich gleich noch mal."),
+    "mets le plugin Talaria à jour":
+        ("update the Talaria plugin", "actualiza el plugin Talaria", "aktualisiere das Talaria-Plugin"),
 ]

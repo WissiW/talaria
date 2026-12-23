@@ -16,5 +16,6 @@ FR=(-language fr)
 # pictures are left to a real Mac.
 if [ -z "${TALARIA_NO_GPU:-}" ]; then
   "$APP" --selftest --capsule "${FR[@]}"
+  "$APP" --selftest --top "${FR[@]}"
   "$APP" --selftest --mark "$(mktemp -d)" "${FR[@]}"
 fi

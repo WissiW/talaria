@@ -34,7 +34,7 @@ link = _load("link")
 companion = _load("companion_setup")
 steps = _load("setup_steps")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
-COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
+COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "place", "permissions", "say", "choose",
                       "history", "conversation", "forget", "install", "autostart", "update", "quit", "hello", "shortcut"})
 # They answer « not running » when the app is closed: pressing one is not a wish to open it.
 QUIET = frozenset({"stop", "cancel", "mic", "say", "autostart", "quit", "hello", "shortcut", "forget"})

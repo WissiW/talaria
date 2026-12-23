@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The small glass capsule at the bottom of the screen: the sphere, the one thing to read right now, the mic and the
 /// stop button; a field to type a request when the mouse is over it. It can be dragged anywhere and comes back where it was left.
+/// It can also be kept at the top of the screen (Top.swift): held by its top, and its window is then the glass alone.
 final class Pill: NSObject, NSWindowDelegate {
     /// A request typed, and the question that was on screen when it was begun (0: none).
     var onSubmit: ((String, Int) -> Void)?
@@ -12,6 +13,11 @@ final class Pill: NSObject, NSWindowDelegate {
     /// « Oui », for the question of this number.
     var onYes: ((Int) -> Void)?
     var onChoose: ((Int) -> Void)?
+    /// The second door's: its cross, and the field closed without a word.
+    var onClose: (() -> Void)?
+    var onFieldLeft: (() -> Void)?
+    /// A click on that glass, beside its buttons.
+    var onOpen: (() -> Void)?
 
     /// Twice as wide as the widest capsule: the sphere sits in the middle, the capsule opens to either side of it.
     static let size = NSSize(width: 1000, height: 480)
@@ -20,7 +26,21 @@ final class Pill: NSObject, NSWindowDelegate {
     private var contentHost: NSView?
     private var hosted: NSView?
     private var showing = 0
-    private let activity = Activity.shared
+    private let activity: Activity
+    /// The second door's glass: always at the top, it shows the line it is told.
+    private let second: Bool
+    private let edge: NotchEdge
+    /// The screen it hangs on at the top.
+    var hangsOn: TopScreen?
+    /// The screen in use, and all of them; the self-test puts its own.
+    var mainScreen: () -> TopScreen? = { (NSScreen.main ?? NSScreen.screens.first).map(TopScreen.init) }
+    var allScreens: () -> [TopScreen] = { NSScreen.screens.map(TopScreen.init) }
+
+    init(activity: Activity = .shared, second: Bool = false, edge: NotchEdge = .shared) {
+        self.activity = activity
+        self.second = second
+        self.edge = edge
+    }
 
     private func build() -> NSPanel {
         let panel = KeyablePanel(contentRect: NSRect(origin: .zero, size: Pill.size),
@@ -42,14 +62,18 @@ final class Pill: NSObject, NSWindowDelegate {
                             yes: { [weak self] number in self?.onYes?(number) },
                             choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() },
-                            dismiss: { [weak self] in self?.hide() })
+                            dismiss: { [weak self] in if let close = self?.onClose { close() } else { self?.hide() } })
         let content = NSHostingView(rootView: view)
         content.sizingOptions = []
         content.frame = NSRect(origin: .zero, size: Pill.size)
-        panel.contentView = content
+        let window = NSView(frame: content.frame)  // at the top it shows only the glass
+        window.autoresizesSubviews = false
+        window.addSubview(content)
+        panel.contentView = window
         contentHost = content
         panel.delegate = self
-        layout.typed = { [weak self] in self?.giveKeysBack() }
+        layout.typed = { [weak self] in self?.giveKeysBack(); self?.onFieldLeft?() }
+        layout.moved = { [weak self] in DispatchQueue.main.async { self?.hang() } }
         return panel
     }
 
@@ -58,10 +82,18 @@ final class Pill: NSObject, NSWindowDelegate {
     private static let positionKey = "capsulePosition"
 
     private func place(_ panel: NSPanel) {
+        layout.top = second || activity.atTop
+        unseen = aside && layout.top
+        if layout.top {
+            if !second || hangsOn == nil { hangsOn = mainScreen() }
+            hang(exact: true)
+            return
+        }
+        release(panel)
         let size = Pill.size
         if let saved = Kept[Pill.positionKey] {
             let point = NSPointFromString(saved)
-            if Pill.keeps(point, on: NSScreen.screens.map(\.visibleFrame)) {
+            if Pill.keeps(point, on: allScreens().map(\.visible)) {
                 panel.setFrameOrigin(NSPoint(x: point.x - size.width / 2, y: point.y))
                 // Left higher on a larger screen: whole on this one for now, its place there is kept.
                 if let area = area(panel) {
@@ -72,21 +104,147 @@ final class Pill: NSObject, NSWindowDelegate {
                 return
             }
         }
-        guard let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        guard let frame = mainScreen()?.visible else { return }
         panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY))
         side(panel)
     }
 
+    // MARK: At the top
+
+    /// The window is the glass and nothing more: all around it, clicks go to what is there. While the glass goes from one
+    /// size to another, it holds both.
+    private func hang(exact: Bool = false) {
+        guard layout.top, !layout.dragging, !sliding, let panel, let host = contentHost, let screen = hangsOn else { return }
+        let alone = aside || layout.half
+        var size = alone ? NSSize(width: PillLayout.sphereAlone, height: PillLayout.sphereAlone)
+            : NSSize(width: layout.glass.width.rounded(.up), height: layout.glass.height.rounded(.up))
+        guard size.width > 0, size.height > 0 else { return }
+        if !exact {
+            if onScreen, !alone { size = NSSize(width: max(size.width, panel.frame.width), height: max(size.height, panel.frame.height)) }
+            fitting += 1
+            let mine = fitting
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { if self.fitting == mine { self.hang(exact: true) } }
+        }
+        let frame = layout.half ? screen.half(size) : screen.hang(size)
+        panel.setFrame(frame, display: true)
+        // The canvas is held by its top, in the middle.
+        host.setFrameOrigin(NSPoint(x: ((size.width - Pill.size.width) / 2).rounded(.down), y: frame.height - Pill.size.height + (layout.half ? size.height / 2 : 0)))
+        panel.hasShadow = true  // drawn outside the window by macOS: it stops no click
+        panel.invalidateShadow()
+    }
+    private var fitting = 0
+
+    /// Free again: the large transparent window, held by its bottom.
+    private func release(_ panel: NSPanel) {
+        guard panel.frame.size != Pill.size else { return }
+        panel.hasShadow = false
+        panel.setFrame(NSRect(origin: panel.frame.origin, size: Pill.size), display: false)
+        contentHost?.setFrameOrigin(.zero)
+    }
+
+    /// It comes down from under the notch or the menu bar, and goes back up there. With less motion, it only fades.
+    private var sliding = false
+    private func slide(_ panel: NSPanel, out: Bool) {
+        let mine = showing
+        let rest = panel.frame, up = rest.offsetBy(dx: 0, dy: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 66)
+        sliding = true
+        if out { panel.setFrame(up, display: true) }
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = out ? 0.3 : 0.2
+            $0.timingFunction = CAMediaTimingFunction(name: out ? .easeOut : .easeIn)
+            panel.animator().alphaValue = out ? 1 : 0
+            panel.animator().setFrame(out ? rest : up, display: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (out ? 0.32 : 0.22)) {
+            self.sliding = false
+            guard self.showing == mine else { return }
+            if out { panel.alphaValue = 1; self.hang(exact: true) } else { panel.orderOut(nil) }
+        }
+    }
+
+    /// The second door's glass: this line, or nothing and it goes. Main thread.
+    func say(_ line: Activity.Line?) {
+        guard let line else { if onScreen { close() }; return }
+        activity.line = line
+        layout.half = line.half
+        if onScreen, let panel { place(panel) } else { open() }
+    }
+
+    /// The other glass is out at the top: one at a time. This one stays behind its sphere, unseen: ordered out, the voice
+    /// it hosts would be silenced. Main thread.
+    func stepAside(_ on: Bool) {
+        guard aside != on else { return }
+        aside = on
+        unseen = on && layout.top
+        if !on { back = Date() }
+        guard let panel, onScreen, layout.top else { return }
+        hang(exact: true)
+        panel.alphaValue = on ? 0 : 1
+    }
+    private var aside = false
+    private var back = Date.distantPast
+    /// Nobody can see what it asks, or is about to do. Read as it is by what counts the seconds, away from the main thread.
+    private(set) var unseen = false
+    /// Nor could they half a second ago: a click is meant for what was there.
+    var justBack: Bool { unseen || layout.top && Date().timeIntervalSince(back) < 0.5 }
+
+    /// Its place was changed on the page.
+    func changePlace() {
+        edge.update()
+        guard let panel, onScreen else { return }
+        place(panel)
+        panel.alphaValue = unseen ? 0 : 1
+        edge.glass(self, out: layout.top)
+    }
+
+    var isUnderMouse: Bool { layout.hover }
+    var isOut: Bool { onScreen }
+
+    /// The sphere's centre on the screen.
+    private func sphere(_ panel: NSPanel) -> NSPoint {
+        guard layout.top, let host = contentHost else { return NSPoint(x: panel.frame.midX, y: panel.frame.minY + 53) }
+        return NSPoint(x: panel.frame.minX + host.frame.minX + layout.glass.minX + 29, y: panel.frame.minY + host.frame.maxY - layout.glass.minY - 29)
+    }
+
+    /// Let go near the top, it stays there; pulled away from it, it is free again, with its sphere where it was let go.
+    private func land(_ panel: NSPanel) {
+        let sphere = sphere(panel), there = allScreens().first { $0.takes(sphere) }
+        edge.near = false
+        if let screen = there {
+            settling += 1
+            if !layout.top { Kept[Pill.positionKey] = freePlace }  // the way there is not its place
+            activity.atTop = true
+            layout.top = true
+            unseen = aside
+            panel.alphaValue = unseen ? 0 : 1
+            hangsOn = screen
+            hang(exact: true)
+            edge.glass(self, out: true)
+            return
+        }
+        if layout.top {
+            activity.atTop = false
+            layout.top = false
+            release(panel)
+            panel.setFrameOrigin(NSPoint(x: sphere.x - Pill.size.width / 2, y: sphere.y - 53))
+            Kept[Pill.positionKey] = NSStringFromPoint(NSPoint(x: sphere.x, y: panel.frame.minY))
+            edge.glass(self, out: false)
+        }
+        keepOnScreen()
+    }
+    private var freePlace: String?
+
     /// Its screen was removed or made smaller: back to where a new session would put it. Main thread.
     func comeBack() {
-        guard let panel, onScreen, !Pill.keeps(NSPoint(x: panel.frame.midX, y: panel.frame.minY), on: NSScreen.screens.map(\.visibleFrame)) else { return }
+        if layout.top, let panel, onScreen { return place(panel) }
+        guard let panel, onScreen, !Pill.keeps(NSPoint(x: panel.frame.midX, y: panel.frame.minY), on: allScreens().map(\.visible)) else { return }
         place(panel)
     }
 
     /// The screen the sphere is on: the panel, much larger, can be mostly on the one above.
     private func area(_ panel: NSPanel) -> NSRect? {
         let sphere = NSPoint(x: panel.frame.midX, y: panel.frame.minY + 50)
-        return (NSScreen.screens.first { $0.frame.contains(sphere) } ?? panel.screen ?? NSScreen.main)?.visibleFrame
+        return allScreens().first { $0.frame.contains(sphere) }?.visible ?? (panel.screen ?? NSScreen.main)?.visibleFrame
     }
 
     /// The capsule opens towards the middle of the screen the sphere is on.
@@ -110,7 +268,7 @@ final class Pill: NSObject, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard let panel, NSEvent.pressedMouseButtons & 1 == 1 else { return }  // moved by the user, not by us
+        guard let panel, !layout.top, NSEvent.pressedMouseButtons & 1 == 1 else { return }  // moved by the user, not by us
         keepOnScreen()
         Kept[Pill.positionKey] = NSStringFromPoint(NSPoint(x: panel.frame.midX, y: panel.frame.minY))
     }
@@ -121,7 +279,7 @@ final class Pill: NSObject, NSWindowDelegate {
         settling += 1
         let mine = settling
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, self.settling == mine, let panel = self.panel else { return }
+            guard let self, self.settling == mine, !self.layout.top, let panel = self.panel else { return }
             if NSEvent.pressedMouseButtons & 1 == 1 { return self.keepOnScreen() }
             self.side(panel)  // once released: never flips while it is being dragged
             guard let area = self.area(panel) else { return }
@@ -140,22 +298,29 @@ final class Pill: NSObject, NSWindowDelegate {
     private var held: (mouse: NSPoint, origin: NSPoint)?
     private func dragging(_ event: NSEvent, _ panel: KeyablePanel) -> Bool {
         let at = event.locationInWindow
+        if second {
+            if event.type == .leftMouseDown { opening = onWords(at) }
+            if event.type == .leftMouseUp, opening, onWords(at) { onOpen?() }
+            return false
+        }
         switch event.type {
         case .leftMouseDown:
             // Not from the text field at the bottom, where a drag selects words.
-            let field = layout.typing && activity.phase == .live && Pill.size.height - at.y > layout.glass.maxY - 46
+            let field = layout.typing && activity.phase == .live && canvas(at).y > layout.glass.maxY - 46
             // Nor while it counts down to a send: a press then is for « Annuler », however it trembles.
             held = inGlass(at) && !field && activity.countdown == nil ? (mouse(), panel.frame.origin) : nil
+            freePlace = Kept[Pill.positionKey]
         case .leftMouseDragged:
             guard let held else { return false }
             let now = mouse(), by = NSSize(width: now.x - held.mouse.x, height: now.y - held.mouse.y)
             if !layout.dragging {
                 // Away from the sphere are the buttons: a click that trembles stays a click.
-                guard hypot(by.width, by.height) >= (abs(at.x - Pill.size.width / 2) <= 29 ? 4 : 12) else { return true }
+                guard hypot(by.width, by.height) >= (abs(canvas(at).x - (layout.top ? layout.glass.minX + 29 : Pill.size.width / 2)) <= 29 ? 4 : 12) else { return true }
                 layout.dragging = true
                 panel.letGo(event)  // a button it was held by must not take this for a click
             }
             panel.setFrameOrigin(NSPoint(x: held.origin.x + by.width, y: held.origin.y + by.height))
+            edge.near = { sphere in allScreens().contains { $0.takes(sphere) } }(sphere(panel))
             return true
         case .leftMouseUp:
             defer { held = nil }
@@ -164,12 +329,19 @@ final class Pill: NSObject, NSWindowDelegate {
                 return false
             }
             layout.dragging = false
-            keepOnScreen()
+            land(panel)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.checkMouse() }  // it may have left meanwhile
             return true
         default: break
         }
         return false
+    }
+
+    private var opening = false
+    /// On the second glass, away from its buttons.
+    private func onWords(_ point: NSPoint) -> Bool {
+        guard let line = activity.line, inGlass(point) else { return false }
+        return line.button == .none || !line.asks && canvas(point).x < layout.glass.maxX - 50
     }
 
     /// A click on the capsule opens it at once; on a card above it, no.
@@ -178,8 +350,16 @@ final class Pill: NSObject, NSWindowDelegate {
     }
 
     /// Whether a point of the panel (from its bottom left corner) is on the capsule, not on a card or beside it.
-    private func inGlass(_ point: NSPoint) -> Bool {
-        layout.glass.contains(CGPoint(x: point.x, y: Pill.size.height - point.y))
+    private func inGlass(_ point: NSPoint) -> Bool { layout.glass.contains(canvas(point)) }
+
+    /// A point of the panel, as the views count: from the top left corner of their canvas.
+    private func canvas(_ point: NSPoint) -> CGPoint {
+        let place = contentHost?.frame ?? NSRect(origin: .zero, size: Pill.size)
+        return CGPoint(x: point.x - place.minX, y: place.maxY - point.y)
+    }
+    private func window(_ point: CGPoint) -> NSPoint {
+        let place = contentHost?.frame ?? NSRect(origin: .zero, size: Pill.size)
+        return NSPoint(x: point.x + place.minX, y: place.maxY - point.y)
     }
 
     /// The field closed: the keyboard goes back to the app in front. A panel gives it up only by leaving the screen.
@@ -207,8 +387,9 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// A request typed in the capsule's field.
     private func submitted(_ text: String, _ asked: Int) {
+        if second { activity.line?.field = false }
         layout.typing = false  // sent: the field closes, the capsule can fold again
-        if activity.asking == nil { Activity.main { $0.asked(text) } }  // an answer to a question is not a request
+        if !second, activity.asking == nil { Activity.main { $0.asked(text) } }  // an answer to a question is not a request
         onSubmit?(text, asked)
     }
 
@@ -221,7 +402,7 @@ final class Pill: NSObject, NSWindowDelegate {
     func testDrag(from start: CGFloat, up: CGFloat? = nil, by move: NSSize) -> NSSize {
         guard let panel else { return .zero }
         let origin = panel.frame.origin, before = mouse
-        let point = NSPoint(x: Pill.size.width / 2 + start, y: Pill.size.height - (up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
+        let point = window(CGPoint(x: Pill.size.width / 2 + start, y: up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
         let first = NSPoint(x: origin.x + point.x, y: origin.y + point.y)
         for (type, part) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1)] {
             mouse = { NSPoint(x: first.x + move.width * part, y: first.y + move.height * part) }
@@ -238,7 +419,8 @@ final class Pill: NSObject, NSWindowDelegate {
     var mouse: () -> NSPoint = { NSEvent.mouseLocation }
     func testPoint(inGlass inside: Bool) -> NSPoint {
         guard let panel else { return .zero }
-        return inside ? NSPoint(x: panel.frame.minX + layout.glass.midX, y: panel.frame.maxY - layout.glass.midY)
+        let middle = window(CGPoint(x: layout.glass.midX, y: layout.glass.midY))
+        return inside ? NSPoint(x: panel.frame.minX + middle.x, y: panel.frame.minY + middle.y)
                       : NSPoint(x: panel.frame.minX - 50, y: panel.frame.minY - 50)
     }
 
@@ -249,6 +431,8 @@ final class Pill: NSObject, NSWindowDelegate {
     /// Self-test: away from the screen, to be photographed without being in the way.
     func testMove(to point: NSPoint) { panel?.setFrameOrigin(point) }
     func testPlace() -> NSPoint { panel?.frame.origin ?? .zero }
+    func testPanel() -> NSPanel? { panel }
+    func testSphere() -> NSPoint { panel.map(sphere) ?? .zero }
 
     /// Self-test: where a new session puts the panel, without showing it.
     func testNewPlace() -> NSRect {
@@ -260,13 +444,22 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: the capsule drawn into an image, with a plain background instead of the system's glass.
     @MainActor func testPhoto(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> Data? {
+        Pill.picture(testView(opensLeft: opensLeft, hover: hover, typing: typing))
+    }
+
+    /// Self-test: the capsule as it is now, to be drawn in a picture.
+    func testView(opensLeft: Bool = false, hover: Bool = false, typing: Bool = false) -> some View {
         let side = PillLayout()
+        side.top = layout.top
         side.opensLeft = opensLeft
         side.hover = hover
         side.typing = typing
         side.row = layout.row
-        let view = PillView(activity: activity, layout: side, submit: { _, _ in }, stop: {}, toggleMic: {}, cancel: {}, yes: { _ in }, choose: { _ in }, focus: {}, dismiss: {})
+        return PillView(activity: activity, layout: side, submit: { _, _ in }, stop: {}, toggleMic: {}, cancel: {}, yes: { _ in }, choose: { _ in }, focus: {}, dismiss: {})
             .environment(\.flat, true).frame(width: Pill.size.width, height: Pill.size.height)
+    }
+
+    @MainActor static func picture(_ view: some View) -> Data? {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         // Plain sRGB, 8 bits: an app icon can turn the whole picture into HDR, which most viewers show faded.
@@ -277,19 +470,26 @@ final class Pill: NSObject, NSWindowDelegate {
         return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
-    func show() {
-        DispatchQueue.main.async {
-            self.showing += 1
-            self.onScreen = true
-            self.held = nil
-            self.layout.rest()  // a new session: nothing the mouse or the keyboard opened before still holds
-            let panel = self.panel ?? self.build()
-            self.panel = panel
-            self.activity.begin()
-            self.place(panel)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 }
+    func show() { DispatchQueue.main.async { self.open() } }
+    private func open() {
+        showing += 1
+        onScreen = true
+        held = nil
+        layout.rest()  // a new session: nothing the mouse or the keyboard opened before still holds
+        let panel = self.panel ?? build()
+        self.panel = panel
+        if !second { activity.begin() }
+        sliding = false
+        place(panel)
+        edge.glass(self, out: layout.top)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        guard layout.top else { return NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 } }
+        let mine = showing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {  // once its views have their size
+            guard self.showing == mine else { return }
+            self.hang(exact: true)
+            if !self.aside { self.slide(panel, out: true) }
         }
     }
 
@@ -297,13 +497,19 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.async {
             let mine = self.showing
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-                guard self.showing == mine, let panel = self.panel else { return }  // started again meanwhile
-                self.onScreen = false
-                NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
-                    if self.showing == mine { panel.orderOut(nil) }
-                })
+                if self.showing == mine { self.close() }  // else started again meanwhile
             }
         }
+    }
+    private func close() {
+        guard let panel else { return }
+        let mine = showing
+        onScreen = false
+        edge.glass(self, out: false)
+        if layout.top { return slide(panel, out: false) }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
+            if self.showing == mine { panel.orderOut(nil) }
+        })
     }
 
     func setState(_ text: String, paused: Bool = false) { Activity.main { $0.status = text; $0.paused = paused } }
@@ -390,6 +596,12 @@ extension EnvironmentValues {
 /// Which way the capsule opens from the sphere: towards the middle of the screen, so the sphere never moves.
 final class PillLayout: ObservableObject {
     @Published var opensLeft = false
+    /// Hung at the top of the screen: held by its top, in the middle, and only three widths, so that the sphere and the
+    /// buttons stay still while the words change.
+    @Published var top = false
+    static let sphereAlone: CGFloat = 58, withWords: CGFloat = 438, full: CGFloat = 505
+    /// Without a notch, at work: only the lower half of the sphere is out of the menu bar.
+    var half = false
     /// Clicked: open at once, until the mouse leaves.
     @Published var clicked = false
     /// The mouse stayed on it.
@@ -405,7 +617,9 @@ final class PillLayout: ObservableObject {
     var dragging = false
 
     /// Where the capsule's glass is in the panel, from its top left corner.
-    var glass = CGRect.zero
+    var glass = CGRect.zero { didSet { if glass != oldValue { moved?() } } }
+    /// Told when the glass takes another size.
+    var moved: (() -> Void)?
 
     /// The sphere's row as it is now: its width, whether its two ends are apart, and whether the stop button is there with
     /// no other beside it. The mouse on it, it keeps all three.
@@ -438,36 +652,43 @@ struct PillView: View {
     @FocusState private var fieldFocused: Bool
 
     private var live: Bool { activity.phase == .live }
-    private var alert: Bool { activity.countdown != nil || activity.failed }
+    private var alert: Bool { activity.countdown != nil || activity.failed || activity.line?.mode == .confirm || activity.line?.mode == .error }
 
     var body: some View {
         let words = activity.words
         let text = words.yours ? Words.latest(Words.tied(words.text)) : Words.tied(words.text)
-        let asks = activity.asking != nil  // read whole, beside two buttons
+        let asks = activity.asking != nil || activity.line?.asks == true  // read whole, beside two buttons
         let whole = asks || activity.whole, tall = whole && Words.height(text) > Words.most
         let long = words.reply && Words.height(text) > Words.limit || tall
+        let room = !asks ? Words.width : activity.line.map { Words.room(beside: $0.button) } ?? 290
         let lines = words.yours ? 2 : words.reply || whole ? nil : 4
         let choices = activity.countdown == nil && !activity.failed ? activity.choices : []
-        let cards = Choices.cards(choices)
+        let top = layout.top
+        let cards = !top && Choices.cards(choices)
         let stages = long ? [] : activity.stages  // a long answer takes the room
         // Nothing to read and nobody at it: the sphere alone. It opens for words, a question, a problem, the mouse.
-        let sphere = activity.restsAsSphere && !layout.hover && !layout.typing && !layout.clicked
+        // What the second door shows has nothing more for the mouse.
+        let sphere = activity.restsAsSphere && (activity.line != nil || !layout.hover && !layout.typing && !layout.clicked)
         let left = layout.opensLeft
         // Something wider above or below: the sphere and the buttons stay at the two ends of their row.
         let list = !choices.isEmpty || !stages.isEmpty
         // The mouse on it, the row keeps its shape and never gets narrower: a list that opens or folds, a shorter text
         // must not take the stop button from under it.
-        let wide = layout.typing && live || (layout.hover ? layout.row.wide : list)
+        let wide = top ? !sphere : layout.typing && live || (layout.hover ? layout.row.wide : list)
         let held = layout.hover && !wide
         // The buttons the mouse brings come past the stop button, never in its place.
         let alone = layout.hover ? layout.row.alone : !sphere && !wide && !text.isEmpty && !alert && activity.micOn
         let past = held && alone
         let bare = activity.phase == .idle && !activity.failed && activity.countdown == nil  // no button beside the words
+        let full = list || layout.typing && live || activity.countdown != nil || activity.line?.field == true || activity.line?.asks == true
+        let hung = max(sphere ? PillLayout.sphereAlone : full ? PillLayout.full : PillLayout.withWords, layout.hover ? layout.row.width + 12 : 0)
+        // At the top, the buttons of the mouse never push the words nor the stop button: beside a short line, or under it.
+        let beside = !top || Words.width(text) <= 240
         HStack(spacing: 0) {
             // The sphere's centre stays in the middle of the panel: 29 points from the capsule's edge (6 + 46 / 2).
-            if left { Spacer(minLength: 0) } else { Spacer().frame(width: Pill.size.width / 2 - 29) }
+            if left || top { Spacer(minLength: 0) } else { Spacer().frame(width: Pill.size.width / 2 - 29) }
             VStack(alignment: left ? .trailing : .leading, spacing: 0) {
-                Spacer(minLength: 0)
+                if !top { Spacer(minLength: 0) }
                 if !choices.isEmpty && cards {
                     ChoiceCards(choices: choices, picked: activity.picked, choose: choose)
                         .padding(.bottom, 10)
@@ -476,27 +697,21 @@ struct PillView: View {
                 Hug(width: 505) {
                     VStack(alignment: .leading, spacing: 8) {
                         // Above the sphere's row, which stays where it is: the capsule is held by its bottom.
-                        if !stages.isEmpty {
-                            StageList(stages: stages, why: activity.plan.why)
-                                .padding(.leading, left ? 50 : 56)
-                                .padding(.trailing, 16)
-                                .padding(.top, 12)
-                                .transition(.opacity)
-                        }
-                        Hug(width: held ? layout.row.width : 493) {  // all of the glass inside its padding
-                            HStack(alignment: long ? .top : .center, spacing: 10) {
+                        if !stages.isEmpty && !top { plan(stages, left).padding(.top, 12) }
+                        Hug(width: held ? layout.row.width : top ? hung - 12 : 493) {  // all of the glass inside its padding
+                            HStack(alignment: long || top ? .top : .center, spacing: 10) {
                                 if left && !sphere {
                                     // With a list or a field, the words start where they do, and the buttons of the mouse
                                     // come beside the sphere: nothing moves under it.
                                     controls(extras: !wide, past: past).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .leading).padding(.leading, 6)
-                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width, top: tall).padding(.leading, bare ? 14 : 0) }
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room, top: tall).padding(.leading, bare ? 14 : 0) }
                                     if wide { Spacer(minLength: 0); if activity.countdown == nil && !activity.failed { extraButtons } }
                                 }
                                 Orb(activity: activity).frame(width: 46, height: 46)
                                 if !left && !sphere {
-                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: asks ? 290 : Words.width, top: tall).padding(.trailing, bare ? 14 : 0) }
-                                    if wide { Spacer(minLength: 0) }
-                                    controls(extras: true, past: past).fixedSize().frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room, top: tall, hung: top, whole: activity.line != nil).padding(.trailing, bare ? 14 : 0).frame(maxWidth: top ? .infinity : nil, alignment: .leading) }
+                                    if wide && !(top && !text.isEmpty) { Spacer(minLength: 0) }
+                                    controls(extras: beside, past: past).fixedSize().frame(height: top ? 46 : nil).frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
                                 }
                             }
                         }
@@ -506,6 +721,10 @@ struct PillView: View {
                                 .onChange(of: box.size.width) { _, now in layout.row.width = now }
                         })
                         .frame(maxWidth: list ? .infinity : nil, alignment: left ? .trailing : .leading)
+                        if !beside && !sphere && activity.line == nil && activity.countdown == nil && !activity.failed && live && (layout.hover || layout.typing || !activity.micOn) {
+                            HStack(spacing: 2) { Spacer(minLength: 0); extraButtons }.padding(.trailing, 6).frame(width: hung - 12)
+                        }
+                        if !stages.isEmpty && top { plan(stages, left).padding(.bottom, 12) }  // held by its top: it opens downwards
                         if !choices.isEmpty && !cards {
                             ChoiceList(choices: choices, picked: activity.picked, choose: choose)
                                 .padding(.leading, left ? 40 : 46)
@@ -513,7 +732,7 @@ struct PillView: View {
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {
-                            Text(L("Dis son numéro ou son nom, ou clique."))
+                            Text(activity.line == nil ? L("Dis son numéro ou son nom, ou clique.") : L("Clique, ou tiens %@ et dis son numéro.", HotKey.words ?? L("le raccourci")))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.72))
                                 .padding(.leading, left ? 50 : 56)
@@ -548,16 +767,18 @@ struct PillView: View {
                 .overlay(Rim(alert: alert, live: activity.phase != .idle))
                 .background(GeometryReader { box in
                     Color.clear
-                        .onAppear { layout.glass = box.frame(in: .global) }
-                        .onChange(of: box.frame(in: .global)) { _, now in layout.glass = now }
+                        .onAppear { layout.glass = box.frame(in: .named(PillView.canvas)) }
+                        .onChange(of: box.frame(in: .named(PillView.canvas))) { _, now in layout.glass = now }
                 })
                 .onHover(perform: hovered)
-                .padding(.bottom, 24)  // room for the shadow of the glass, cut off otherwise
+                .padding(.bottom, top ? 0 : 24)  // room for the shadow of the glass, cut off otherwise
+                if top { Spacer(minLength: 0) }
             }
-            if left { Spacer().frame(width: Pill.size.width / 2 - 29) } else { Spacer(minLength: 0) }
+            if top { Spacer(minLength: 0) } else if left { Spacer().frame(width: Pill.size.width / 2 - 29) } else { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: wide, initial: true) { _, now in layout.row.wide = now }
+        .coordinateSpace(.named(PillView.canvas))
+        .onChange(of: wide && !top, initial: true) { _, now in layout.row.wide = now }
         .onChange(of: alone, initial: true) { _, now in layout.row.alone = now }
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: words.text)
@@ -567,6 +788,15 @@ struct PillView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: layout.typing)
         .animation(.spring(response: 0.34, dampingFraction: 0.9), value: sphere)
         .animation(.easeOut(duration: 0.15), value: layout.hover)
+    }
+
+    private static let canvas = "capsule"
+
+    private func plan(_ stages: [Plan.Stage], _ left: Bool) -> some View {
+        StageList(stages: stages, why: activity.plan.why)
+            .padding(.leading, left ? 50 : 56)
+            .padding(.trailing, 16)
+            .transition(.opacity)
     }
 
     /// The mouse opens the capsule after a short stay, so passing over it does nothing; it folds back a little after.
@@ -598,7 +828,14 @@ struct PillView: View {
     }
 
     @ViewBuilder private func controls(extras: Bool, past: Bool) -> some View {
-        if activity.countdown != nil {
+        if let line = activity.line {
+            switch line.button {
+            case .none: EmptyView()
+            case .stop: RoundButton(symbol: "stop.fill", help: L("Arrêter"), on: true, action: stop)
+            case .close: RoundButton(symbol: "xmark", help: L("Fermer"), on: true, action: dismiss)
+            case .answers(let first, let second): HStack(spacing: 6) { answer(first) { yes(0) }; answer(second, action: cancel) }
+            }
+        } else if activity.countdown != nil {
             HStack(spacing: 6) {
                 if let asking = activity.asking { answer(L("Oui")) { yes(asking.number) } }
                 answer(activity.asking == nil ? L("Annuler") : L("Non"), action: cancel).help(L("Échap pour annuler"))
@@ -657,6 +894,10 @@ struct Words: View {
     let lines: Int?
     var room = Words.width
     var top = false   // read from its beginning, unlike an answer, which is followed as it is said
+    /// At the top one or two lines face the sphere, and more go on below it: it never moves.
+    var hung = false
+    /// It came all at once and no voice reads it: a long one starts at its first words.
+    var whole = false
 
     @Environment(\.flat) private var flat
 
@@ -666,7 +907,7 @@ struct Words: View {
 
     /// A number keeps its thousands and its unit, and a French sign its word: « 16 h », « Lequel ? » are never cut between two lines.
     static func tied(_ text: String) -> String {
-        text.replacingOccurrences(of: "(?<=\\d) (?=\\d{3}\\b|(?:h|min|s|€|%|km|m|cm|kg|g|°C|Go|Mo|ko)\\b|[€%])|(?<=«) | (?=[?!:;»])", with: "\u{a0}", options: .regularExpression)
+        text.replacingOccurrences(of: "(?<=\\d) (?=\\d{3}\\b|(?:h|min|s|€|%|km|m|cm|kg|g|°C|Go|Mo|ko)\\b|[€%])|(?<=[«⌃⌥⇧]) | (?=[?!:;»])", with: "\u{a0}", options: .regularExpression)
     }
 
     /// The end of what is being said, whole words, on two lines at most.
@@ -677,6 +918,16 @@ struct Words: View {
         return "… " + words.joined(separator: " ")
     }
 
+    /// What the answers of a card leave to its words: all of it has the width of a list.
+    static func room(beside button: Activity.Line.Button) -> CGFloat {
+        guard case .answers(let first, let second) = button else { return width }
+        let labels = (first + second as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        return (350 - labels).rounded(.down)
+    }
+
+    /// On one line.
+    static func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width }
+
     static func height(_ text: String) -> CGFloat {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3
@@ -686,24 +937,25 @@ struct Words: View {
 
     var body: some View {
         if long && flat {
-            label.frame(width: room, height: tall, alignment: top ? .top : .bottom).mask(fade).padding(.vertical, 10)
+            label.frame(width: room, height: tall, alignment: first ? .top : .bottom).mask(fade).padding(.vertical, 10)
         } else if long {
-            ScrollView { label.frame(maxWidth: .infinity, alignment: .leading) }
-                .defaultScrollAnchor(top ? .top : .bottom)
+            ScrollView { label.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, whole ? 24 : 0) }  // its last line clears the fade
+                .defaultScrollAnchor(first ? .top : .bottom)
                 .scrollIndicators(.never)
                 .frame(width: room, height: tall)
                 .mask(fade)
                 .padding(.vertical, 10)
         } else {
-            Hug(width: room) { label }.padding(.vertical, 10)
+            Hug(width: room) { label }.padding(.vertical, hung ? 3 : 10).frame(minHeight: hung ? 46 : nil)
         }
     }
 
     private var tall: CGFloat { top ? Words.most : Words.limit }
+    private var first: Bool { top || whole }
 
     private var fade: some View {
         LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)],
-                       startPoint: top ? .bottom : .top, endPoint: top ? .top : .bottom)
+                       startPoint: first ? .bottom : .top, endPoint: first ? .top : .bottom)
     }
 
     private var label: some View {
@@ -943,11 +1195,11 @@ private struct RoundButton: View {
 /// Liquid Glass on macOS 26 and later; the classic translucent material before. Darkened a little so that white
 /// text stays readable over a white page as well as over a dark one.
 /// The edge of the capsule: a thin rainbow that turns slowly, as on a soap bubble. Copper when it is about to act.
-private struct Rim: View {
+struct Rim: View {
     let alert: Bool
     let live: Bool
     @Environment(\.accessibilityReduceMotion) private var still
-    private static let rainbow = [Color(red: 1, green: 0.45, blue: 0.60), Color(red: 1, green: 0.72, blue: 0.42), Color(red: 0.98, green: 0.93, blue: 0.52),
+    static let rainbow = [Color(red: 1, green: 0.45, blue: 0.60), Color(red: 1, green: 0.72, blue: 0.42), Color(red: 0.98, green: 0.93, blue: 0.52),
                                   Color(red: 0.45, green: 0.93, blue: 0.68), Color(red: 0.38, green: 0.78, blue: 1), Color(red: 0.68, green: 0.55, blue: 1),
                                   Color(red: 1, green: 0.45, blue: 0.60)]
 

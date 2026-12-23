@@ -317,7 +317,7 @@ final class ScreenStreamer {
         }
     }
 
-    private static func jpeg(_ image: CGImage) -> Data? {
+    static func jpeg(_ image: CGImage) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62])
     }

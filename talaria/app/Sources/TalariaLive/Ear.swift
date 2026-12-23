@@ -1,0 +1,205 @@
+import AVFoundation
+import Speech
+
+/// What listens while the key is held. All of it on the main thread.
+protocol Ear: AnyObject {
+    /// The microphone really hears: how loud.
+    var onSound: ((Double) -> Void)? { get set }
+    /// What came of it; before the end of the hold when it cannot listen.
+    var onEnd: ((Heard) -> Void)? { get set }
+    func open()
+    /// The key is let go: the microphone closes, then the words come.
+    func finish()
+    /// The microphone closes, the sound is thrown away, and nothing is told.
+    func drop()
+}
+
+enum Heard: Equatable {
+    case words(String)
+    /// macOS is asking the person whether Talaria may recognise their voice; the answer comes after.
+    case asks
+    /// Not in this language on this Mac, or not allowed: the request can still be typed.
+    case cannot
+    case noMicrophone(String)
+}
+
+/// The Mac's own recognition, on this Mac only: the sound stays in memory, is never written to a file and never leaves.
+/// Nothing is downloaded either: a language the Mac does not have yet is typed.
+final class MacEar: Ear {
+    var onSound: ((Double) -> Void)?
+    var onEnd: ((Heard) -> Void)?
+
+    // Opening and closing the microphone takes a moment: away from the main thread, one at a time.
+    private static let queue = DispatchQueue(label: "talaria.ear", qos: .userInitiated)
+    private let engine = AVAudioEngine()
+    private var observer: NSObjectProtocol?
+    private let lock = NSLock()
+    private var wanted = true                                        // under lock: the key is down
+    private var request = SFSpeechAudioBufferRecognitionRequest()    // under lock: the sound goes to it
+    // Main thread.
+    private var recognizer: SFSpeechRecognizer?
+    private var task: SFSpeechRecognitionTask?
+    private var said = Said()
+    private var over = false
+
+    func open() {
+        guard let recognizer = Self.recognizer() else { return end(.cannot) }
+        self.recognizer = recognizer
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: break
+        case .notDetermined:
+            onEnd?(.asks)
+            // Allowed: the key is no longer held, and nothing was heard. The next hold is.
+            SFSpeechRecognizer.requestAuthorization { answer in
+                DispatchQueue.main.async { self.end(answer == .authorized ? .words("") : .cannot) }
+            }
+            return
+        default: return end(.cannot)
+        }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            return end(.noMicrophone(L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")))
+        }
+        recognize()
+        let began = Date()
+        Self.queue.async {
+            guard self.isWanted else { return }
+            do { try self.listen() } catch {
+                self.close()
+                return DispatchQueue.main.async { self.end(.noMicrophone(L("Micro indisponible : %@", error.localizedDescription))) }
+            }
+            // Let go while it was opening.
+            if !self.isWanted { self.close() }
+            Trace.log(String(format: "DERRIÈRE micro ouvert en %.2f s", Date().timeIntervalSince(began)))
+        }
+    }
+
+    func finish() {
+        shut()
+        Self.queue.async {
+            self.close()
+            self.lock.withLock { self.request }.endAudio()
+        }
+        // The words that came so far, if the last ones never do.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.end(.words(self.said.text)) }
+    }
+
+    func drop() {
+        over = true
+        shut()
+        task?.cancel()
+        Self.queue.async { self.close() }
+    }
+
+    private var isWanted: Bool { lock.withLock { wanted } }
+    private func shut() { lock.withLock { wanted = false } }
+
+    private func end(_ heard: Heard) {
+        guard !over else { return }
+        drop()
+        onEnd?(heard)
+    }
+
+    // MARK: The microphone
+
+    private func listen() throws {
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false) else {
+            throw TalariaError(L("aucun micro trouvé"))
+        }
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] sound, _ in self?.heard(sound, mono) }
+        engine.prepare()
+        try engine.start()
+        // Headphones plugged in, another microphone chosen: the engine stops by itself, and hears nothing more.
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.isWanted, !self.engine.isRunning else { return }
+            self.end(.noMicrophone(L("Micro indisponible : %@", L("Le moteur audio s'est arrêté."))))
+        }
+    }
+
+    private func close() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        guard engine.isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private func heard(_ sound: AVAudioPCMBuffer, _ mono: AVAudioFormat) {
+        guard let voice = sound.floatChannelData?[0], sound.frameLength > 0,
+              let copy = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: sound.frameLength), let samples = copy.floatChannelData?[0] else { return }
+        copy.frameLength = sound.frameLength
+        let step = sound.format.isInterleaved ? Int(sound.format.channelCount) : 1
+        var sum: Float = 0
+        for index in 0..<Int(sound.frameLength) { samples[index] = voice[index * step]; sum += samples[index] * samples[index] }
+        let kept = lock.withLock { () -> Bool in
+            if wanted { request.append(copy) }
+            return wanted
+        }
+        guard kept, sum > 0 else { return }  // all zeros: open, but it hears nothing yet
+        let level = Double((sum / Float(sound.frameLength)).squareRoot())
+        DispatchQueue.main.async { if self.isWanted { self.onSound?(level) } }
+    }
+
+    // MARK: The words
+
+    private func recognize() {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        request.taskHint = .dictation
+        lock.withLock { self.request = request }
+        task = recognizer?.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async { self?.told(result, error, by: request) }
+        }
+    }
+
+    private func told(_ result: SFSpeechRecognitionResult?, _ error: Error?, by request: SFSpeechAudioBufferRecognitionRequest) {
+        guard !over, request === lock.withLock({ self.request }) else { return }
+        if let result { said.hear(result.bestTranscription.formattedString, ends: result.isFinal || result.speechRecognitionMetadata != nil) }
+        let silence = (error as NSError?).map { [203, 1110].contains($0.code) } ?? false  // it heard no word
+        if let error, !silence, said.text.isEmpty {
+            Trace.log("DERRIÈRE reconnaissance : \((error as NSError).domain) \((error as NSError).code)")
+            return end(.cannot)
+        }
+        guard error != nil || result?.isFinal == true else { return }
+        guard isWanted else { return end(.words(said.text)) }
+        said.pause()  // it stopped at a silence, and the key is still down
+        recognize()
+    }
+
+    /// In the language Talaria speaks, and only if this Mac can do it alone.
+    private static func recognizer() -> SFSpeechRecognizer? {
+        let wanted = Kept["language"] ?? Locale.preferredLanguages.first ?? "en"
+        guard let name = language(wanted, among: SFSpeechRecognizer.supportedLocales().map(\.identifier)),
+              let found = SFSpeechRecognizer(locale: Locale(identifier: name)), found.supportsOnDeviceRecognition else { return nil }
+        return found
+    }
+
+    /// « fr » is « fr-FR » for the recogniser, « de-AT » stays Austrian when it has it.
+    static func language(_ wanted: String, among known: [String]) -> String? {
+        let tidy: (String) -> String = { $0.replacingOccurrences(of: "_", with: "-").lowercased() }
+        let short = tidy(wanted).prefix { $0 != "-" }
+        return [tidy(wanted), short == "en" ? "en-us" : "\(short)-\(short)"].lazy.compactMap { name in known.first { tidy($0) == name } }.first
+            ?? known.sorted().first { tidy($0).hasPrefix("\(short)-") }
+    }
+}
+
+/// The recogniser may start again from nothing after a silence, or go on from the beginning: either way, all that was said
+/// is there once.
+struct Said {
+    private var before = "", now = "", ended = false
+
+    var text: String { [before, now].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    mutating func hear(_ words: String, ends: Bool) {
+        let letters: (String) -> String = { fold($0).filter { $0.isLetter || $0.isNumber } }
+        let known = letters(now)
+        if ended, !words.isEmpty, !letters(words).hasPrefix(known.prefix(known.count * 4 / 5)) { before = text; now = "" }
+        if !words.isEmpty { now = words }
+        ended = ends
+    }
+
+    mutating func pause() { ended = true }
+}

@@ -41,7 +41,7 @@ function draw (node, at = '') {
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)) }
 const plain = words => words.replace(/\u2060/g, '').replace(/[\s\u00a0]+/g, ' ').trim()
-const list = node => (Array.isArray(node) ? node : [node])
+const list = node => (Array.isArray(node) ? node.flat(Infinity) : [node])
 const all = (node, wanted, found = []) => {
   for (const one of list(node)) {
     if (!one || typeof one !== 'object') continue
@@ -651,4 +651,26 @@ test('the agent does not answer: why, and a way to try again', async () => {
   page.state(null)
   assert.equal(page.text(), '')
   assert.match(await shown({ ...CLOSED, supported: false }), /Pas sur ce système/)
+})
+
+test('two presses and a place for the capsule: on a Mac whose app says where it is, and one click moves it', async () => {
+  for (const language of LANGUAGES) {
+    const page = await open({ ...RUNNING, place: 'top' }, { language })
+    const words = page.words
+    for (const name of ['pressShort', 'keyShort', 'pressLong', 'keyLong', 'place', 'placeText', 'placeFree', 'placeTop']) assert.ok(page.text().includes(plain(words[name])), `${language} : ${name}`)
+    const now = label => page.button(label).props['aria-pressed']
+    assert.deepEqual([now(words.placeFree), now(words.placeTop)], [false, true])
+    await page.press(words.placeTop)
+    assert.deepEqual(page.sent, [], 'already there')
+    await page.press(words.placeFree)
+    assert.deepEqual(page.sent, [{ cmd: 'place', which: 'free' }])
+    // A shortcut that does not work is not explained; Windows, Linux and an older Mac app have one press and no such place.
+    page.state({ ...RUNNING, place: 'top', shortcut: null })
+    assert.ok(!page.text().includes(plain(words.keyLong)) && page.row(words.place))
+    for (const old of [RUNNING, PC, { ...PC, place: 'top' }]) {
+      page.state(old)
+      assert.ok(!page.row(words.place) && !page.text().includes(plain(words.keyLong)) && page.text().includes(plain(words.keyAgain)), language)
+    }
+  }
+  assert.match(fs.readFileSync(path.join(HERE, 'dashboard', 'plugin_api.py'), 'utf8').match(/COMMANDS = frozenset\(\{([^}]+)\}/)[1], /"place"/)
 })

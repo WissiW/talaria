@@ -182,7 +182,7 @@ enum Snapper {
     }
 
     private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
-                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
+                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXSubroleAttribute] as CFArray
 
     /// Self-test: an invented window, read instead of the screen; a page's address is its value.
     static var testTree: [AXUIElement: Values]?
@@ -190,13 +190,22 @@ enum Snapper {
     static func attributes(of element: AXUIElement) -> Values {
         if let testTree { return testTree[element] ?? Values() }
         var raw: CFArray?
-        var values = Values()
         guard AXUIElementCopyMultipleAttributeValues(element, fetched, AXCopyMultipleAttributeOptions(), &raw) == .success,
-              let list = raw as? [AnyObject], list.count == 7 else { return values }
+              let list = raw as? [AnyObject] else { return Values() }
+        return read(list)
+    }
+
+    /// What macOS answers for `fetched`, in its order.
+    static func read(_ list: [AnyObject]) -> Values {
+        var values = Values()
+        guard list.count == 8 else { return values }
         values.role = (list[0] as? String) ?? ""
-        let texts = [list[1], list[2], list[3]].compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let secret = (list[7] as? String) == kAXSecureTextFieldSubrole   // a password: neither read nor counted, only that there is one
+        let texts = ([list[1], list[2]] + (secret ? [] : [list[3]])).compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         values.name = texts.first(where: { !$0.isEmpty && $0.count <= 120 }) ?? ""
-        if let held = list[3] as? String {
+        if secret {
+            values.value = (list[3] as? String ?? "").isEmpty ? "" : "••••"
+        } else if let held = list[3] as? String {
             let text = held.trimmingCharacters(in: .whitespacesAndNewlines)
             if text != values.name { values.value = String(text.prefix(80)) }
         } else if let state = list[3] as? NSNumber, Inspector.toggleRoles.contains(values.role) {

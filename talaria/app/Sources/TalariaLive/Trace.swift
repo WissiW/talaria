@@ -16,6 +16,7 @@ enum Trace {
     static var testSink: ((String) -> Void)?   // self-test: the lines come here, none is written
 
     static func log(_ text: String) {
+        let text = covered(text)
         if let testSink { testSink(text); return }
         guard enabled else { return }
         let now = Date()
@@ -38,6 +39,15 @@ enum Trace {
             try? handle.write(contentsOf: Data(line.utf8))
         }
     }
+
+    /// No card, IBAN, key or password: before any cut, which would leave half a number that no rule knows. In a log a cover too many
+    /// costs nothing: any long run of figures goes, and whatever begins as an IBAN or a key.
+    static func covered(_ text: String) -> String {
+        let text = Mask.cover(text)
+        return blunt.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: Mask.mark)
+    }
+    private static let blunt = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9])(?:[A-Z]{2}\\d{2}(?:[\\s.\\u2010-\\u2013-]{0,3}[A-Z0-9]){8,}|\\d(?:[\\s.\\u2010-\\u2013-]{0,3}\\d){13,}"
+        + "|(?:sk[-_]|rk_|gh[a-z]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|hf_|npm_|pypi-|gsk_|GOCSPX|shpat_|whsec_)(?=\\S*\\d)\\S{8,})")
 
     /// What is typed, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }

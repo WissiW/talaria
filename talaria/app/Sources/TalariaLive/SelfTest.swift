@@ -2970,6 +2970,125 @@ enum SelfTest {
         ElementMap.testWindow = nil
     }
 
+    /// What leaves this Mac for a model or a voice, and the trace: no card, IBAN, key nor password (tests/secrets.json, the Python tests' own table).
+    private static func maskTrial() {
+        line("")
+        line("Ce qui quitte le Mac")
+        let kept = Settings.shared.data, traced = Trace.enabled, lock = NSLock()
+        Trace.enabled = false
+        func all(_ name: String, _ wrong: [String]) { check(name, wrong.isEmpty, wrong.prefix(12).joined(separator: " | ")) }
+        func whole(_ text: Any?) -> String { (text as? [String])?.joined() ?? text as? String ?? "" }   // some are in pieces
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../tests/secrets.json").standardizedFileURL
+        guard let table = (try? Data(contentsOf: file)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
+              let cover = table["cover"] as? [[Any]], let leave = table["leave"] as? [[Any]], let cut = table["cut"] as? [[Any]], let lists = table["lists"] as? [[Any]], cover.count >= 80 else {
+            return check("Le tableau des secrets se lit", false, file.path)
+        }
+        all("Une carte, un IBAN, une clé ou un mot de passe est masqué dans un texte", cover.filter { Mask.cover(whole($0[1])) != whole($0[2]) }.map { "\($0[0]) : \(Mask.cover(whole($0[1])))" })
+        all("Et rien d'autre", leave.filter { Mask.cover(whole($0[1])) != whole($0[1]) }.map { "\($0[0]) : \(Mask.cover(whole($0[1])))" })
+        all("Ce qui a été coupé au milieu d'un numéro aussi", cut.filter { Mask.cover(whole($0[1]), cut: $0[2] as? Int ?? 0) != whole($0[3]) }.map { "\($0[0]) : \(Mask.cover(whole($0[1]), cut: $0[2] as? Int ?? 0))" })
+        all("Un numéro écrit dans plusieurs contrôles, et pas une feuille de calcul", lists.compactMap { row in
+            let names = (row[2] as? [[Any]] ?? []).map { one -> (text: String, box: CGRect?, cut: Int) in
+                let box = (one[1] as? [NSNumber])?.map(\.doubleValue)
+                return (whole(one[0]), box.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) }, row[1] as? Int ?? 0)
+            }
+            let got = Mask.coverAll(names)
+            return got == (row[3] as? [Any] ?? []).map(whole) ? nil : "\(row[0]) : \(got)"
+        })
+
+        // The list.
+        let mine = "FR76 3000 6000 0112 3456 7890 189", other = "FR14 2004 1010 0505 0001 3M02 606", secret = "Exemple 2026 !"
+        func control(_ id: Int, _ role: String, _ label: String, _ value: String = "", x: Double = 60, y: Double? = nil, wide: Double = 60) -> ScreenControl {
+            ScreenControl(id: id, role: role, label: label, frame: CGRect(x: x, y: y ?? Double(id) * 100, width: wide, height: 24), value: value)
+        }
+        func listed(_ controls: [ScreenControl]) -> String { ElementMap.describe(controls) { _ in (500, 500) } }
+        let form = listed([control(1, "AXTextField", "IBAN", mine), control(2, "AXTextField", "Mot de passe", secret), control(3, "AXTextField", "Mot de passe", "•••••"), control(4, "AXLink", "Compte \(mine)"),
+                           control(5, "AXStaticText", String("Merci de régler l'atelier Exemple sur \(mine)".prefix(48))), control(6, "AXButton", "Masquer 12 comptes"), control(7, "AXCheckBox", "Afficher le mot de passe", "off")])
+        check("La liste part sans numéro ni mot de passe, et garde le reste", form.components(separatedBy: "\n").dropFirst() == ["1 champ «IBAN» = «[masqué]» 500,500", "2 champ «Mot de passe» = «[masqué]» 500,500",
+            "3 champ «Mot de passe» = «•••••» 500,500", "4 lien «Compte [masqué]» 500,500", "5 texte «Merci de régler l'atelier Exemple sur [masqué] » 500,500", "6 bouton «Masquer 12 comptes» 500,500", "7 case «Afficher le mot de passe» = «off» 500,500"], form)
+        let boxes = listed((0..<4).map { control($0 + 1, "AXTextField", "(champ)", "4242", x: 60 + Double($0) * 80, y: 100, wide: 64) })
+        check("Une carte tapée dans quatre cases aussi", !boxes.contains("4242") && boxes.components(separatedBy: "= «[masqué]»").count == 5, boxes)
+        ElementMap.testWindow = { [control(1, "AXButton", "Compte \(mine)"), control(2, "AXButton", "Fermer")] }
+        let behind = ElementMap.names(of: .current)
+        check("Et les noms d'une fenêtre derrière", behind == ["Compte [masqué]", "Fermer"], "\(behind)")
+
+        // A password's own field, as macOS describes it.
+        var origin = CGPoint(x: 10, y: 10), size = CGSize(width: 200, height: 24)
+        func field(_ kind: String, _ title: String) -> Snapper.Values {
+            Snapper.read(["AXTextField" as NSString, title as NSString, "" as NSString, "MirabelleExemple" as NSString, AXValueCreate(.cgPoint, &origin)!, AXValueCreate(.cgSize, &size)!, [] as NSArray, kind as NSString])
+        }
+        let hidden = [field("AXSecureTextField", ""), field("AXSecureTextField", "Code")], plain = field("AXUnknown", "Nom")
+        check("Ce que contient un champ de mot de passe n'est jamais lu", hidden.allSatisfy { !"\($0.name) \($0.value)".contains("Mirabelle") } && hidden[1].name == "Code" && !hidden[1].value.isEmpty && plain.value == "MirabelleExemple" && plain.frame != nil,
+              "\(hidden.map { "\($0.name) = \($0.value)" }), \(plain.value)")
+
+        // A covered name, as the model gives it back.
+        let accounts = [control(1, "AXButton", "Compte \(mine)"), control(2, "AXButton", "Compte \(other)"), control(3, "AXButton", "Masquer"), control(4, "AXButton", "Carte 4242 4242 4242 4242"), control(5, "AXButton", "Canal (masqué)")]
+        ElementMap.testWindow = { accounts }
+        let map = ElementMap()
+        map.capture()
+        _ = map.describe { _ in (0, 0) }
+        func meant(_ label: String, _ number: Int?) -> String {
+            let out = map.uncovered((number.map { ["element": $0] } ?? [:]).merging(["label": label]) { $1 })
+            return "\(out["element"] as? Int ?? 0) \(out["label"] as? String ?? "")" + (map.isHidden(out["label"] as? String ?? "") ? " ?" : "")
+        }
+        all("Un nom masqué désigne le contrôle de son numéro, sinon le seul de ce nom, sinon aucun", ([("le deuxième", meant("Compte [masqué]", 2), "2 Compte \(other)"), ("le premier", meant("Compte [masqué]", 1), "1 Compte \(mine)"),
+            ("deux possibles", meant("Compte [masqué]", nil), "0 Compte [masqué] ?"), ("deux, et un autre numéro", meant("compte [masque]", 3), "3 compte [masque] ?"), ("le seul", meant("Carte [masqué]", 1), "4 Carte 4242 4242 4242 4242"),
+            ("inconnu", meant("[masqué]", 3), "3 [masqué] ?"), ("ordinaires", meant("Masquer", 3) + meant("Canal (masqué)", 5), "3 Masquer5 Canal (masqué)")] as [(String, String, String)]).filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+        check("Attendu par son nom, il ne se confond pas avec « Masquer »", map.wait(for: "[masqué]", timeout: 0.1) { false } == nil && map.wait(for: "Carte [masqué]", timeout: 0.1) { false }?.id == 4, "")
+
+        // The two voices.
+        let ordinary = "Lis « \(mine) »"
+        var sent: [String] = []
+        func json(_ message: [String: Any]) -> String { (try? JSONSerialization.data(withJSONObject: message, options: .withoutEscapingSlashes)).flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+        func leaving(_ act: () -> Void) -> String { lock.lock(); sent = []; lock.unlock(); act(); lock.lock(); defer { lock.unlock() }; return sent.joined(separator: "\n") }
+        let live = GeminiLive(), voice = GPTLive(), long = String(repeating: "Un texte ordinaire. ", count: 44) + "Compte \(mine)"
+        live.testSent = { message in lock.lock(); sent.append(json(message)); lock.unlock() }
+        voice.testSent = { message in lock.lock(); sent.append(json(message)); lock.unlock() }
+        let number = "sk-" + "Exemple4242424242424242"   // a call's own number may look like a key
+        let said = leaving { live.sendNote(ordinary); live.sendToolResponses([["id": number, "name": "read", "response": ["ok": true, "value": mine, "changed": ["Solde", ordinary]]]]) }
+        check("Rien n'en part vers Gemini, dont les appels gardent leur numéro", !said.contains("3000 6000") && said.components(separatedBy: "[masqué]").count == 4 && said.contains(number), said)
+        check("Les mots de la personne partent tels quels", leaving { live.sendText(ordinary) }.contains(mine), "")
+        let spoken = leaving { voice.speak(ordinary, delegation: nil); voice.note(ordinary, delegation: nil); voice.speak(long, delegation: nil); voice.note(long, delegation: nil) }
+        check("Ni vers GPT-Live, même coupé", !spoken.contains("3000 6000") && !spoken.contains("FR76") && spoken.components(separatedBy: "[masqué]").count >= 4, spoken)
+        check("Ni dans une phrase à dire telle quelle", SessionController.exactly("Je clique sur « Compte \(mine) » ?").hasSuffix("Je clique sur « Compte [masqué] » ?"), "")
+
+        // The trace.
+        var lines: [String] = []
+        Trace.testSink = { lines.append($0) }
+        let still = ["JOURNAL 1766500000000 : pas de réponse", "MODÈLE t1 : 1er mot 1234 ms, fin 2345 ms (12345 jetons)", "DÉLÉGATION dlg_01J8ZK3V5T9Q2W", "CERVEAU t1 : click element=12 x=512 y=300", "DEMANDE t1 : « appelle le 06 12 34 56 78 avant 14:35 le 22/12/2026 » (12 contrôles, Notes)"]
+        for text in cover.map({ whole($0[1]) }) + still { Trace.log(text) }
+        Trace.testSink = nil
+        all("La trace n'en garde rien", zip(cover, lines).filter { !$1.contains("[masqué]") || ["4242", "3000", "7890", "Exemple2026", "ExempleInvente"].contains(where: $1.contains) }.map { "\($0[0]) : \($1)" })
+        check("Et se lit toujours", Array(lines.suffix(still.count)) == still, "\(lines.suffix(still.count))")
+
+        // By the hands, asked by Gemini: the question shows the whole name, what goes back does not.
+        let room = Room()
+        defer { room.close(); (Trace.enabled, Trace.testSink) = (traced, nil); Settings.shared.testData(kept) }
+        Settings.shared.testData(quick(kept))
+        room.session.testGemini { message in guard message["toolResponse"] != nil else { return }; lock.lock(); sent.append(json(message)); lock.unlock() }
+        func gemini(_ name: String, _ args: [String: Any] = [:], then more: [String: Any]? = nil) -> (shown: String, back: String, clicks: Int) {
+            _ = leaving {}
+            room.ask([])
+            room.session.testToolCalls(([args] + (more.map { [$0] } ?? [])).map { ["id": "g", "name": name, "args": $0.merging(["_mouse": true]) { $1 }] })
+            let limit = Date().addingTimeInterval(12)
+            while Date() < limit { lock.lock(); let done = !sent.isEmpty; lock.unlock(); if done { break }; usleep(20_000) }
+            lock.lock(); defer { lock.unlock() }
+            return (room.seen, sent.joined(), room.count)
+        }
+        room.front(["Banque Exemple"], [("AXButton", "Supprimer \(mine)"), ("AXButton", "Supprimer \(other)"), ("AXButton", "Nouveau")])
+        let list = gemini("read")
+        check("La liste rendue après un geste est masquée", list.back.contains("2 bouton «Supprimer [masqué]»") && !list.back.contains("3000 6000"), list.back)
+        let second = gemini("click", ["element": 2, "label": "Supprimer [masqué]", "intent": "delete"])
+        check("La question montre le vrai numéro du bon bouton, la réponse au modèle non", second.shown.contains(other.prefix(25)) && second.clicks == 1 && second.back.contains("\"clicked\":\"Supprimer [masqué]\"") && !second.back.contains("2004 1010"), "\(second)")
+        let unclear = gemini("click", ["label": "Supprimer [masqué]"])
+        check("Sans numéro, aucun des deux n'est touché", unclear.clicks == 0 && unclear.shown.isEmpty && unclear.back.contains("\"ok\":false"), "\(unclear)")
+        room.clicked = { room.front(["Banque Exemple"], [("AXButton", "Supprimer \(mine)"), ("AXButton", "Compte \(mine)"), ("AXButton", "Nouveau")]) }
+        room.front(["Banque Exemple"], [("AXButton", "Supprimer \(mine)"), ("AXButton", "Compte \(other)"), ("AXButton", "Nouveau")])
+        _ = gemini("read")
+        let gone = gemini("click", ["element": 3, "label": "Nouveau"], then: ["element": 2, "label": "Compte [masqué]"])
+        check("Ni celui qui a pris sa place", gone.clicks == 1 && gone.back.contains("\"ok\":false"), "\(gone)")
+        room.clicked = {}
+    }
+
     /// A Mac that is only a window: what Talaria shows before each step, and what its hands send. Nothing reaches this one.
     private final class Room {
         let session: SessionController, field = FakeField()
@@ -3045,6 +3164,7 @@ enum SelfTest {
         }
 
         var seen: String { lock.lock(); defer { lock.unlock() }; return shown.joined(separator: " ; ") }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return clicks }
     }
 
     /// The gestures, by the hands themselves: a command, a paste, a stranger, an address, an order for the agent.
@@ -3590,6 +3710,7 @@ enum SelfTest {
         accessTrial()
         rulesTrial()
         gesturesTrial()
+        maskTrial()
         line("")
         line("Raccourci déjà pris")
         let held = { (on: Bool) in [[kHISymbolicHotKeyCode as String: 49, kHISymbolicHotKeyModifiers as String: controlKey, kHISymbolicHotKeyEnabled as String: on]] }

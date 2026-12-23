@@ -799,6 +799,7 @@ final class SessionController {
 
     private func noteStep(_ id: String, _ name: String, _ args: [String: Any], _ result: [String: Any]) {
         let failed = (result["ok"] as? Bool) == false
+        let result = elements.covered(result) as? [String: Any] ?? [:]   // read by the agent's model
         let step = Activity.describe(name, args, result) + (failed ? " (\(result["error"] as? String ?? "failed"))" : "")
         talk.lock()
         if errands[id] != nil { errands[id]!.steps.append(step) }
@@ -815,7 +816,7 @@ final class SessionController {
         guard let delegation else { return }
         progressToldAt = Date()
         let done = (result["ok"] as? Bool) == false ? "a échoué" : "fait"
-        voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, result)).",
+        voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, elements.covered(result) as? [String: Any] ?? [:])).",
                    delegation: delegation)
     }
 
@@ -1110,7 +1111,7 @@ final class SessionController {
     private func voiceOpened(_ message: [String: Any]) {
         let release = message["release_id"] as? String
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
-            if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(detail.prefix(300))") }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(Trace.covered(detail).prefix(300))") }
             voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)
             return
         }
@@ -1952,7 +1953,7 @@ final class SessionController {
 
     /// What is in front, so the brain need not read it off the screenshot (left out when protected).
     private func contextLine() -> String {
-        let app = Inspector.frontApp()?.localizedName, title = Inspector.frontWindowTitle()   // read first: then what is checked is as recent
+        let app = Inspector.frontApp()?.localizedName, title = Mask.cover(Inspector.frontWindowTitle())   // read first: then what is checked is as recent
         if safety.frontIsProtected() != nil { return "Une app ou un site protégé est au premier plan (écran masqué)." }
         var parts: [String] = []
         if let app { parts.append("App au premier plan : \(app)") }
@@ -2033,7 +2034,7 @@ final class SessionController {
             Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" { agent(true) }
-            Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
+            Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \(Trace.covered(message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
@@ -2069,7 +2070,7 @@ final class SessionController {
             finishBrainTurn(id: id, quick: (message["quick"] as? Bool) == true)
         case "done", "error":
             guard isActive(id) else { return }
-            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
@@ -2203,7 +2204,7 @@ final class SessionController {
     private var clicked: (task: String, counts: [String: Int]) = ("", [:])
 
     private func clickKey(_ args: [String: Any]) -> String? {
-        let label = (args["label"] as? String) ?? number(args["element"]).flatMap { elements.control(Int($0)) }?.label ?? ""
+        let label = (elements.uncovered(args)["label"] as? String) ?? number(args["element"]).flatMap { elements.control(Int($0)) }?.label ?? ""
         guard !label.isEmpty else { return nil }
         return Snapper.normalize(label).isEmpty ? label : Snapper.normalize(label)
     }
@@ -2261,7 +2262,7 @@ final class SessionController {
         actions.async {
             guard self.turnID == id else { return }
             self.turnID = ""
-            let results = self.turnResults
+            let results = self.turnResults.map { one in one.merging(one["result"].map { ["result": self.elements.covered($0)] } ?? [:]) { $1 } }
             let interrupted = self.turnInterrupted
             self.turnInterrupted = false
             if results.contains(where: { ($0["result"] as? [String: Any])?["ended"] != nil }) {  // said as it is: nobody looks at the screen
@@ -2412,7 +2413,7 @@ final class SessionController {
                     self.turnActed = true
                     if name == "open_app" || name == "open_url" { slow = true }
                 }
-                responses.append(["id": id, "name": name, "response": response])
+                responses.append(["id": id, "name": name, "response": self.elements.covered(response)])
             }
             if self.stopRequested { return }
             if acted {
@@ -2440,7 +2441,7 @@ final class SessionController {
     }
 
     private func run(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
-        let began = Date()
+        let began = Date(), args = elements.uncovered(args)
         if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
         let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
         if aims { pill.letThrough(true) }  // what it aims at may be under the capsule
@@ -2766,8 +2767,11 @@ final class SessionController {
         // The target: a listed control by number (exact), a control by name (waited for), or x,y.
         var snapped: Snapper.Hit?
         var target: ScreenControl?
-        let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", hidden = elements.isHidden(label)
         if ["click", "type_text", "scroll"].contains(name) {
+            if hidden, args["element"] != nil {   // covered, and still nothing says which it is: never the one beside
+                return ["ok": false, "error": "Not done: no single control is «\(label)». Look at the new list, and give its element number."]
+            }
             if let id = number(args["element"]).map({ Int($0) }) {
                 guard let control = elements.control(id) else {
                     return ["ok": false, "error": "No control number \(id) in the latest list. Use the new list."]
@@ -2778,8 +2782,11 @@ final class SessionController {
                 }
                 if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.label) » mais nom « \(label) » : je suis le nom") }
                 // Earlier actions of this turn may have moved things: aim where the control is now.
-                target = turnActed ? (elements.relocate(meant) ?? meant) : meant
-            } else if point == nil, !label.isEmpty {
+                target = turnActed ? elements.relocate(meant) ?? (elements.covered(meant.label) as? String == meant.label ? meant : nil) : meant
+                if target == nil {   // the model cannot tell one account from another: never the one that took its place
+                    return ["ok": false, "error": "Not done: number \(id) is not there any more. Look at the new list of controls."]
+                }
+            } else if point == nil || hidden, !label.isEmpty {
                 let patience = min((args["_wait"] as? Double) ?? data.labelWaitSeconds, data.labelWaitSeconds)
                 target = elements.wait(for: label, timeout: patience) {
                     self.currentGeneration != started || self.stopRequested
@@ -2823,7 +2830,7 @@ final class SessionController {
         if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
             let there = Inspector.label(at: aim)
             if Snapper.opposed(label, there) {
-                return ["ok": false, "error": "Not clicked: «\(there.prefix(80))» is there, the opposite of «\(label)». "
+                return ["ok": false, "error": "Not clicked: «\(Mask.cover(there).prefix(80))» is there, the opposite of «\(label)». "
                                                + "Look at the new screenshot and list of controls."]
             }
         }
@@ -3017,7 +3024,7 @@ final class SessionController {
             }
             // Not found by name: say what was really under the cursor so the model can correct itself.
             let under = Inspector.label(at: point)
-            return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(under.prefix(80))]
+            return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(Mask.cover(under).prefix(80))]
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
@@ -3209,7 +3216,7 @@ final class SessionController {
     }
 
     /// What Gemini has to say word for word, on Talaria's behalf.
-    private static func exactly(_ text: String) -> String { "(Talaria, not the user) Say exactly this, nothing else: \(text)" }
+    static func exactly(_ text: String) -> String { "(Talaria, not the user) Say exactly this, nothing else: \(Mask.cover(text))" }
 
     /// Asks for one step, then makes sure that what the user said yes to is still there (`same`, told what their hand did
     /// meanwhile). Nil when the step may be done, else why it is not.
@@ -3280,7 +3287,7 @@ final class SessionController {
         guard !quiet, !written else { return }
         talk.lock()
         guard var open = question, open.number == number else { talk.unlock(); return }
-        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : open.text
+        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : Mask.cover(open.text)
         open.asked = Date(); open.readAt = nil; open.voiced = ""; open.early = nil; open.tooEarly = ""
         question = open
         talk.unlock()

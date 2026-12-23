@@ -7,7 +7,7 @@ const path = require('path')
 const MOST = 1_000_000
 const WITH_ITS_TEXTS = /^\S+ \S+ (?:CERVEAU|GEMINI) .* : (?:\w+ )?\{"/m   // the arguments whole, as 0.17 and before wrote them
 
-// Cards, IBANs, keys and passwords: blunter than safety.cover, and the same as in the Mac's Trace.swift. A cover too many costs nothing in a log.
+// Cards, IBANs, keys and passwords: blunter than safety.cover. A cover too many costs nothing in a log.
 const GAP = '[\\s.\\u2010-\\u2013-]{0,3}'
 const HIDE = [
   new RegExp(`(?:(?<![A-Za-z0-9])|(?<=IBAN))[A-Z]{2}\\d{2}(?:${GAP}[A-Z0-9]){8,}|(?<![A-Za-z0-9])(?:\\d(?:${GAP}\\d){13,}|4\\d{12}(?!\\d))`, 'g'),

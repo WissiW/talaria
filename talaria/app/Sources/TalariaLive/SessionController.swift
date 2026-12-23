@@ -76,7 +76,9 @@ final class SessionController {
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
     // Actions queue only: the last words typed for this request and not sent yet, and where: what a send sends.
-    private var wrote = (app: "", text: "", field: "")
+    private struct Wrote { var app = "", text = "", field = "", window = "" }
+    private var wrote = Wrote()
+    private var windowName: String { safety.frontIsMail ? "mail" : Consent.still(safety.title) }   // a mail's title follows its subject
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
     private var typed: (text: String, before: String?, seen: Bool)?
@@ -611,7 +613,7 @@ final class SessionController {
         live.onUserText = { [weak self] text in
             guard let self else { return }
             self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.saidToGemini += text; self.talk.unlock()
-            self.actions.async { self.wrote = ("", "", "") }
+            self.actions.async { self.wrote = Wrote() }
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
@@ -757,7 +759,7 @@ final class SessionController {
         if useGPT { typed(text); return }
         if asking { cancelAll() }
         talk.lock(); saidToGemini += " " + text; talk.unlock()
-        actions.async { self.wrote = ("", "", "") }
+        actions.async { self.wrote = Wrote() }
         live.sendText(text)
     }
 
@@ -1575,6 +1577,13 @@ final class SessionController {
     func testScreen(_ screen: TopScreen) { pill.mainScreen = { screen }; pill.allScreens = { [screen] } }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
+    /// A request that waits for the voice to confirm it, with the hands busy for a moment; nil: it is over.
+    func testWaiting(_ id: String?) -> Gate {
+        let gate = Gate()
+        talk.lock(); activeTask = id; gates = id.map { [$0: gate] } ?? [:]; talk.unlock()
+        if id != nil { actions.async { usleep(300_000) } }
+        return gate
+    }
     /// The voice says this; it was heard until now.
     func testVoice(_ words: String) { talk.lock(); voiceUntil = Date(); talk.unlock(); voiceSaid(words) }
     var testAsking: (number: Int, text: String)? { talk.lock(); defer { talk.unlock() }; return question.flatMap { $0.answer == nil ? ($0.number, $0.text) : nil } }
@@ -2055,7 +2064,7 @@ final class SessionController {
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         readBaseline = nil
         typedThisPlan = []
-        wrote = ("", "", "")  // sent, changed or dropped by the user since
+        wrote = Wrote()  // sent, changed or dropped by the user since
         guard isActive(id), !stopRequested else { return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
@@ -2273,11 +2282,20 @@ final class SessionController {
     }
 
     /// The plan of this request changes, once it is confirmed as one. Looked at again on the main thread: a stop may have come first.
+    /// One that waits is never passed by the next, which may come once the request is confirmed.
     private func follows(_ id: String, _ change: @escaping (Activity) -> Void) {
         let show = { Activity.main { if self.isActive(id) { change($0) } } }
-        talk.lock(); let waiting = gates[id]?.isWaiting == true; talk.unlock()
-        if waiting { actions.async { if self.confirmed(id) { show() } } } else { show() }
+        talk.lock()
+        let waiting = gates[id]?.isWaiting == true || following[id] != nil
+        if waiting { following[id, default: 0] += 1 }
+        talk.unlock()
+        guard waiting else { return show() }
+        actions.async {
+            if self.confirmed(id) { show() }
+            self.talk.lock(); self.following[id] = self.following[id].flatMap { $0 > 1 ? $0 - 1 : nil }; self.talk.unlock()
+        }
     }
+    private var following: [String: Int] = [:]   // under `talk`: the changes of its plan that wait on the actions queue
 
     /// Hermes's approval mode, as it was last given.
     private var approvals: String { talk.lock(); defer { talk.unlock() }; return brainInfo?["approvals"] as? String ?? "manual" }
@@ -3119,9 +3137,11 @@ final class SessionController {
             if sends, name != "type_text", let wait = unsent() { return wait }
             let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label)
             let sending = leaves && !own.verdict.shows   // a command or an order to the agent is shown as it is
-            let words: (app: String, text: String, field: String) = name == "type_text" ? (app, written, field) : wrote.app == app ? wrote : ("", "", "")
-            let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
-                                                             app: app, field: words.field, addressed: elements.addressed()) ?? said
+            // What was typed earlier speaks only for the window it was typed in; the box that has the keyboard, for itself.
+            let words = name == "type_text" ? Wrote(text: written, field: field) : wrote.app == app && wrote.window == windowName ? wrote : Wrote()
+            let keyboard = name == "type_text" ? nil : Inspector.focus(), writes = ElementMap.kind(keyboard?.roles.first ?? "") == "champ" && !(keyboard?.name ?? "").isEmpty
+            let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: safety.title,
+                                                             app: app, field: writes ? keyboard!.name : words.field, addressed: elements.addressed()) ?? said
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
@@ -3142,7 +3162,7 @@ final class SessionController {
                     return ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
                 }
             }
-            if leaves, name != "type_text" { wrote = ("", "", "") }
+            if leaves, name != "type_text" { wrote = Wrote() }
         case .ask(let text, _, _):
             if sends, name != "type_text", let wait = unsent() { return wait }  // the text it goes with is not there
             if approvals == "off" {
@@ -3264,7 +3284,7 @@ final class SessionController {
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
             if !["objet", "subject", "asunto", "betreff"].contains(fold(field).prefix { $0.isLetter }) {  // a subject is not the message
-                wrote = (Inspector.frontApp()?.localizedName ?? "", written, field)
+                wrote = Wrote(app: Inspector.frontApp()?.localizedName ?? "", text: written, field: field, window: windowName)
             }
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
@@ -3300,7 +3320,7 @@ final class SessionController {
                 if !seen, let no = meets() { return no }
                 _ = actuator.press("return")
                 typed = nil  // validated in its field: nothing left to send
-                wrote = ("", "", "")
+                wrote = Wrote()
             }
             return ["ok": true, "landed": seen]
         case "press_keys":
@@ -3310,7 +3330,7 @@ final class SessionController {
                 actuator.settleClipboard { late() != nil }
                 if let gone = late() { return gone }
             }
-            if ["return", "enter"].contains(keys.lowercased()) { wrote = ("", "", "") }
+            if ["return", "enter"].contains(keys.lowercased()) { wrote = Wrote() }
             if let error = actuator.press(keys) { return ["ok": false, "error": error] }
             return ["ok": true]
         case "scroll":

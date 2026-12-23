@@ -5215,6 +5215,29 @@ enum SelfTest {
         check("Sans dossier où l'écrire, elle s'ouvre quand même", Settings.hold(URL(fileURLWithPath: "/dev/null/x.lock")) != nil, "")
     }
 
+    /// The countdown of a send speaks of the box that has the keyboard, not of the window's title nor of the one typed in before.
+    private static func addresseeTrial() {
+        let room = Room(); defer { room.close() }
+        func open(_ title: String, _ box: String, on button: Bool = false) {
+            room.front(["Slack"], title: title, chat: true, [("AXTextArea", box)], focus: button ? ("Envoyer", ["AXButton"]) : (box, ["AXTextArea"]))
+        }
+        let send = ("press_keys", ["keys": "return", "intent": "send", "to": "Paul Martin"] as [String: Any])
+        func type(_ text: String) -> (String, [String: Any]) { ("type_text", ["text": text]) }
+        open("Paul Martin", "Message à Paul Martin")
+        let right = room.ask([type("Bonjour Paul"), send]).shown
+        check("La case de la bonne personne est dite avec son nom", right == "J'envoie à Paul Martin : « Bonjour Paul »", right)
+        open("Paul Martin", "Message à Marie Durand")
+        let beside = room.ask([send]).shown
+        check("Le clavier est dans la case d'une autre personne : c'est elle qui est dite", beside.contains("Marie Durand") && !beside.contains("Paul"), beside)
+        for button in [false, true] {
+            open("Paul Martin", "Message à Paul Martin")
+            room.typed = { open("Marie Durand", "Message à Marie Durand", on: button) }   // another conversation comes in front
+            let after = room.ask([type("Bonjour Paul"), send]).shown
+            room.typed = {}
+            check("Une autre conversation s'est ouverte depuis\(button ? ", le clavier sur le bouton" : "") : ni le nom ni les mots d'avant", after.contains("Marie Durand") && !after.contains("Paul"), after)
+        }
+    }
+
     private static func routing() {
         let ok = "ok pour demain", paul = "Paul Martin"
         let sent = [(ok, paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin : « ok pour demain »"),
@@ -5224,7 +5247,12 @@ enum SelfTest {
                     (ok, "", "Boîte de réception (12) - Mozilla Firefox", "Mail", "", "J'envoie dans « Boîte de réception (12)… » : « ok pour demain »"),
                     (ok, paul, "Paul Martin, Marie Durand, Direction - Slack", "Slack", "Message", "J'envoie dans « Paul Martin, Marie… » : « ok pour demain »"),
                     (ok, paul, "Équipe - Slack", "Slack", "Répondre à Paul Martin", "J'envoie dans « Équipe » : « ok pour demain »"),
-                    (ok, paul, "Équipe - Slack", "Slack", "Message #paul-martin", "J'envoie dans « Équipe » : « ok pour demain »"),
+                    (ok, paul, "Équipe - Slack", "Slack", "Message #paul-martin", "J'envoie dans « Message #paul-martin » : « ok pour demain »"),
+                    (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Message à Marie Durand", "J'envoie dans « Message à Marie Durand » : « ok pour demain »"),
+                    (ok, "", "Paul Martin (DM) - Slack", "Slack", "Message à Marie Durand", "J'envoie dans « Message à Marie Durand » : « ok pour demain »"),
+                    (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Répondre à Marie Durand", "J'envoie dans « Paul Martin (DM) » : « ok pour demain »"),
+                    (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Écrivez un message ici…", "J'envoie à Paul Martin : « ok pour demain »"),
+                    (ok, paul, "Paul Martin (DM) - Slack", "Slack", "Nachricht eingeben", "J'envoie à Paul Martin : « ok pour demain »"),
                     ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin"),
                     ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
                     ("", "Pau", "Re: Paul", "Mail", "", "J'envoie : « Re: Paul »"), ("", "Pau", "Mail", "Mail", "", ""),
@@ -5252,6 +5280,7 @@ enum SelfTest {
                   && !guardian.sends("click", [:], label: "Supprimer") && !guardian.sends("press_keys", ["keys": "cmd+delete"], label: "", messaging: true),
               "")
         planCases()
+        addresseeTrial()
         accessTrial()
         rulesTrial()
         gesturesTrial()

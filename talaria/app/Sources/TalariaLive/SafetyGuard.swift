@@ -712,6 +712,16 @@ final class SafetyGuard {
         return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
     }
 
+    /// A mail is in front, in its app or its page. The same names as in driver.py.
+    var frontIsMail: Bool {
+        let here = here, words = { (text: String) in Set(Snapper.normalize(text).split(separator: " ").map(String.init)) }
+        return here.app.contains { !words($0).isDisjoint(with: ["outlook", "olk", "thunderbird", "mail", "geary", "evolution"]) }
+            || here.web && !words(here.title).isDisjoint(with: ["gmail", "outlook"])
+    }
+
+    /// The title of the window in front.
+    var title: String { testHere?.title ?? Inspector.frontWindowTitle() }
+
     /// What is in front, by the names the rules know: the app's, and for a browser its page's.
     struct Here { var app: [String]; var web = false; var url: String?; var title = "" }
     var testHere: Here?
@@ -916,14 +926,19 @@ final class SafetyGuard {
         + "mensaje nachricht eine dm direct prive private privado chat conversation conversacion avec with con mit web microsoft "
         + "whatsapp slack teams discord telegram signal messenger").split(separator: " ").map(String.init)).union(ElementMap.addressWords)
 
-    /// Whether a field or a title names that person, and whether it says anything that may be somebody else.
-    private static func named(_ place: String, _ person: String) -> (Bool, others: Bool) {
+    /// Whether a field or a title names that person, and whether it says anything that may be somebody else, `known` words aside.
+    private static func named(_ place: String, _ person: String, known: Set<String> = plainWords) -> (Bool, others: Bool) {
         // Their address after their name is them.
         let text = Snapper.normalize(place.replacingOccurrences(of: "[<(][^<>()\\s]+@[^<>()\\s]+[>)]", with: "", options: .regularExpression))
         let name = "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: Snapper.normalize(person)))(?![a-z0-9])"
-        let rest = text.replacingOccurrences(of: name, with: " ", options: .regularExpression)
-        return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { plainWords.contains(String($0)) })
+        let rest = person.isEmpty ? text : text.replacingOccurrences(of: name, with: " ", options: .regularExpression)
+        return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { known.contains(String($0)) })
     }
+
+    /// What a message's own box says beside `plainWords`: that names no conversation.
+    private static let boxWords = plainWords.union(("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
+        + "ecrivez envoyez ici here start aqui tu su eingeben verfassen deine ihre hier dans in en im").split(separator: " ").map(String.init))
+    private static let replies: Set<String> = ["repondre", "repondez", "reply", "responder", "antworten"]
 
     /// The text typed, as it may be shown: a password's field hides it.
     static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {
@@ -933,14 +948,20 @@ final class SafetyGuard {
 
     /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
     /// only when the place they go to says so (the window's title, the field, a mail's addresses), and nobody else: the
-    /// same name in a list beside it proves nothing. Nil: nothing to add.
+    /// same name in a list beside it proves nothing. A box that names somebody else is right, whatever the title says. Nil: nothing to add.
     static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40)
+        let nobody = Snapper.normalize(to).isEmpty, first = Snapper.normalize(field).split(separator: " ").first.map(String.init) ?? ""
+        let box = boxWords.contains(first), another = addressed.isEmpty && (box || !nobody && replies.contains(first))
+            && named(field, nobody ? "" : to, known: boxWords.union(replies)).others
         // A mail: its fields say who gets it, all of them; its title is its subject.
-        let sure = Snapper.normalize(to).isEmpty || addressed.contains { named($0, to).others } ? []
+        let sure = nobody || another || addressed.contains { named($0, to).others } ? []
             : (addressed.isEmpty ? [place, field] : addressed).filter { named($0, to) == (true, false) }
+        if another, box {   // not cut before the name
+            place = field.count <= 24 ? field : field.split(separator: " ").drop { boxWords.contains(Snapper.normalize(String($0))) }.joined(separator: " ")
+        }
         let what = short(!text.isEmpty ? text : sure.contains(place) ? "" : place, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
         if !sure.isEmpty { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
         if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it

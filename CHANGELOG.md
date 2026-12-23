@@ -49,6 +49,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   that failed, was stopped or was not proven is never ticked: one Talaria could not check reads "not checked".
 - Before a message leaves, the countdown says what leaves, and to whom when the screen confirms the name: "I'm sending
   Paul Martin: 'ok for tomorrow'". It names one person only when nobody else gets it.
+  A box that names somebody else than the window's title is believed, and words typed in another conversation are not said.
 - Correcting a message during its countdown stops it or makes it wait, and words that only repeat the message ("Yes,
   Tuesday") hold it too.
 - A password Talaria types is shown as dots, never in clear.

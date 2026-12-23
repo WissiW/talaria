@@ -11,6 +11,7 @@ by itself when it works in this folder) and for the person who runs it. [CONTRIB
 | What needs a yes, what is refused | `talaria/safety.py`, and `SafetyGuard.swift` on the Mac |
 | The hands on Windows and Linux | `talaria/driver.py` |
 | Everyday gestures without a model | `talaria/gestures.py`, `talaria/sound.py` |
+| The user's calendar: the plain questions, the times, the sentences, and where another calendar plugs in | `talaria/agenda.py`, and `Agenda.swift` on the Mac |
 | The capsule on Windows and Linux (Electron) | `talaria/companion/` |
 | The Mac app (Swift) | `talaria/app/Sources/TalariaLive/` |
 | The page in Hermes Desktop | `talaria/desktop/plugin.js` |

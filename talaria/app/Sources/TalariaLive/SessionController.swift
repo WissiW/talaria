@@ -24,6 +24,7 @@ final class SessionController {
     // GPT-Live engine (the default, on the Hermes subscription): the voice, and Hermes's brain process.
     private let voice = GPTLive()
     private let brain = BrainProcess()
+    var agenda = Agenda()   // the self-test gives it a stand-in calendar
     private var engine = "gemini"
     private var releaseID: String?
     private let talk = NSLock()
@@ -53,7 +54,7 @@ final class SessionController {
     private var endpointTicket = 0
     private var localCount = 0
     private var takeoverAt = Date.distantPast          // the user last took the mouse or keyboard mid-request
-    private var lastOutcome = (text: "", at: Date.distantPast)
+    private var lastOutcome: (text: String, kept: String?, at: Date) = ("", nil, .distantPast)
     private var specWords: [String: String] = [:]      // what a request started on the words was started with
     private var acknowledgedAt = Date.distantPast      // the user last just said "ok", "ouais"…
     private var latestFrame: Data?
@@ -1329,7 +1330,7 @@ final class SessionController {
             }
             if words.isEmpty {  // nothing left to do: the words were already handled (or not heard)
                 let recent = Date().timeIntervalSince(outcome.at) < 8
-                self.finish(id, text: recent ? outcome.text : Self.unheard)
+                self.finish(id, text: recent ? outcome.text : Self.unheard, kept: recent ? outcome.kept : nil)
                 return
             }
             if FastPath.stopsAgent(words), self.agentWorks || FastPath.parse(words) == .stop {
@@ -1669,10 +1670,11 @@ final class SessionController {
         return id  // started by the delegation itself
     }
 
-    /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
-    private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
-        Trace.log("FIN \(id) : « \(text) »")
-        Activity.main { $0.worked(id); $0.finishPlan(id) }
+    /// A request ended: the voice says the result, or keeps it until the voice delegates that request. `kept`: what is written
+    /// in its place, when it holds titles of the user's calendar.
+    private func finish(_ id: String, text: String, kept: String? = nil, choices raw: [[String: Any]] = []) {
+        Trace.log("FIN \(id) : « \(kept ?? text) »")
+        Activity.main { if let kept { $0.dated(id, kept) }; $0.worked(id); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
@@ -1687,7 +1689,7 @@ final class SessionController {
         if errand { closeQuietSoon() }
         talk.lock()
         if activeTask == id { activeTask = nil }
-        lastOutcome = (text, Date())
+        lastOutcome = (text, kept, Date())
         let waitsForVoice = claims.contains(id) && voiceFor[id] == nil
         if waitsForVoice { heldResult[id] = text } else { gates[id] = nil }  // still unconfirmed: small talk, maybe
         talk.unlock()
@@ -1910,7 +1912,8 @@ final class SessionController {
         _ = behindRead.wait(timeout: .now() + 0.6)
         let behind = behindBox.value
         // "marks": these hands show what the brain marks, and start no order for the agent before it is agreed to.
-        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true]
+        // "agenda": the user's calendar can be read here, but not for an errand, whose answer goes back to a model.
+        var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true, "agenda": !errand]
         if errand {
             task["errand"] = true
             if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
@@ -2038,7 +2041,7 @@ final class SessionController {
         brain.send(["type": "cancel", "id": current])
         if let say {
             if let target = voiceTarget(current) { self.say(say, delegation: target) } else { pill.appendTalaria(say + " ") }
-            talk.lock(); lastOutcome = (L("D'accord."), Date()); talk.unlock()  // a later bare delegation of the stop
+            talk.lock(); lastOutcome = (L("D'accord."), nil, Date()); talk.unlock()  // a later bare delegation of the stop
         }
         talk.lock(); claims.removeAll { $0 == current }; let gate = gates.removeValue(forKey: current); talk.unlock()
         gate?.close()
@@ -2092,6 +2095,8 @@ final class SessionController {
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" { agent(true) }
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") « \((message["about"] as? String ?? "").prefix(120)) » → \(message["chars"] as? Int ?? 0) car.")
+        case "agenda":  // what is in the user's calendar between two times
+            agenda.answer(message, wanted: { self.isActive(id) }) { found in Activity.main { $0.read(found) }; self.brain.send(found) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)
             let text = message["text"] as? String ?? ""
             let failed = (message["failed"] as? Bool) == true
@@ -2132,7 +2137,7 @@ final class SessionController {
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
             if message["ended"] as? Bool == true { talk.lock(); errands[id]?.ended = true; talk.unlock() }
-            finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
+            finish(id, text: text, kept: message["kept"] as? String, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
         default:
             break
         }

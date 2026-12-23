@@ -146,7 +146,6 @@ test('nothing on the page that this version does not do', async () => {
       const told = await shown(state, language)
       assert.doesNotMatch(told, /consigne|your instructions|instrucciones|anweisung/i, 'how it speaks to you is not offered yet')
       assert.doesNotMatch(told, /encoche|notch|muesca|appui long|long press|pulsación larga|langer druck/i)
-      assert.doesNotMatch(told, /donner un accès|giving access|dar acceso|zugriff geben/i, 'it does not ask before that yet')
       assert.doesNotMatch(told, /undefined|null|NaN|\[|\{/, told.match(/.{30}(undefined|null|NaN|\[|\{).{30}/)?.[0])
     }
   }

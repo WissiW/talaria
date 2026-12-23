@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import brain, link, live, live_rtc, safety
+from .companion_setup import own_environment
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -414,7 +415,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return 1
     if sys.platform != "darwin" and runner is None:
         return install_companion(open_after=open_after, out=out)
-    run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
+    run = runner or (lambda argv: subprocess.run(argv, check=False, env=own_environment()).returncode)   # the app gets that of `open`
     hermes = shutil.which("hermes") or sys.argv[0] or ""
     # macOS may tell one build of an app from the next and keep both among those it opens at login: once it has compiled,
     # the script asks the app it replaces to leave that list; the new one takes its place when it opens.

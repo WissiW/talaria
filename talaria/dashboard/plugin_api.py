@@ -186,14 +186,14 @@ def _build() -> None:
         return
     try:
         done = subprocess.run(["/bin/bash", str(script), str(APPS[0].parent), cli],
-                              check=False, capture_output=True, text=True, timeout=900)
+                              check=False, capture_output=True, text=True, timeout=900, env=companion.own_environment())
     except (OSError, subprocess.TimeoutExpired) as exc:
         INSTALL["error"] = str(exc)[:300]
         return
     if done.returncode != 0:
         INSTALL["error"] = failure(done.stderr) or "build failed"
         return
-    subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False)
+    subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False, env=companion.own_environment())
 
 
 def failure(*said: str) -> str:
@@ -255,7 +255,7 @@ async def launch() -> bool:
     if app is None:
         return False
     if sys.platform == "darwin":
-        process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app))
+        process = await asyncio.create_subprocess_exec("/usr/bin/open", "-g", str(app), env=companion.own_environment())   # the app gets that of `open`
         await process.wait()
     else:
         companion.launch()

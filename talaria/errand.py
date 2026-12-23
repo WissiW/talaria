@@ -32,7 +32,7 @@ def wake(ask: Ask, sleep: Callable[[float], None], platform: str = sys.platform)
         app = next((path for path in APPS if path.exists()), None)
         if app is None:
             return False
-        subprocess.run(["/usr/bin/open", "-g", str(app)], check=False)
+        subprocess.run(["/usr/bin/open", "-g", str(app)], check=False, env=companion_setup.own_environment())   # the app gets that of `open`
     elif not companion_setup.launch(platform):
         return False
     for _ in range(60):

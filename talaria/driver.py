@@ -29,6 +29,7 @@ from itertools import dropwhile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .companion_setup import own_environment
 from .i18n import short, tr
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, off_limits, on_web, only_addresses, pays_here,
@@ -204,7 +205,7 @@ def _copy(text: str) -> bool:
         extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     else:
         commands = [c for c in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(c[0])]
-        extra = {}
+        extra = {"env": own_environment()}   # they stay, for as long as the text can be pasted
     for command in commands:
         try:
             done = subprocess.run(command, input=text.encode("utf-8"), timeout=5,
@@ -545,14 +546,25 @@ def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platfor
     return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 
 
+def open_address(url: str, *, platform: str = sys.platform) -> None:
+    """In the user's browser. Python starts it with this whole environment: elsewhere than on Windows, where the system does,
+    from a process of its own."""
+    if platform == "win32":
+        webbrowser.open(url)
+        return
+    subprocess.Popen([sys.executable, "-I", "-m", "webbrowser", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, env=own_environment())
+
+
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
              call: Optional[Callable[[dict[str, Any]], Any]] = None, sleep: Callable[[float], None] = time.sleep,
              apps: Optional[Callable[[], dict[str, str]]] = None,
              which: Callable[[str], Optional[str]] = shutil.which,
              refuse: Optional[Callable[[str], bool]] = None) -> dict[str, Any]:
     """Start the app, or bring it to the front when it runs, the way the system's own launcher does."""
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": own_environment()}
     if platform == "darwin":
-        run(["open", "-a", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run(["open", "-a", name], **quiet)
         sleep(1.0)
         return {"ok": True, "opened": name}
     if platform.startswith("linux") or platform == "win32":
@@ -573,12 +585,12 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             return {"ok": False, "refused": True, "error": _RUN_BOX}
         if platform == "win32":
             argv = ["explorer.exe", "shell:AppsFolder\\" + found]
-            run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            run(argv, **quiet)
         else:
             launcher = which("gtk-launch") or which("dex")
             if launcher is None:
                 return {"ok": False, "error": "gtk-launch is missing (package libgtk-3-bin): it opens applications."}
-            run([launcher, found], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            run([launcher, found], start_new_session=True, **quiet)
         return {"ok": True, "opened": found, "name": name}   # the driver watches for the window (Driver._app_in_front)
     return {"ok": False, "error": "Opening applications is not supported here."}
 
@@ -781,7 +793,7 @@ class Driver:
 
     def __init__(self, call: Callable[[dict[str, Any]], Any], policy: Policy, *, approvals: str = "manual",
                  show: Optional[Callable[[dict[str, Any]], None]] = None, platform: str = sys.platform,
-                 sleep: Callable[[float], None] = time.sleep, browser: Callable[[str], Any] = webbrowser.open,
+                 sleep: Callable[[float], None] = time.sleep, browser: Callable[[str], Any] = open_address,
                  launch: Optional[Callable[..., dict[str, Any]]] = None, clock: Callable[[], float] = time.monotonic,
                  snap: Optional[Callable[[], Optional[dict[str, Any]]]] = None):
         self.raw_call = call

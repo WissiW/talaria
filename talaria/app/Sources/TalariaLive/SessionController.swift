@@ -1837,9 +1837,11 @@ final class SessionController {
     }
 
     /// A request ended: the voice says the result, or keeps it until the voice delegates that request.
-    private func finish(_ id: String, text: String, choices raw: [[String: Any]] = []) {
+    /// `silent`: the model set the sound and nothing else was asked. It is shown, a question that waits still waits, and
+    /// « non » or « encore » just after speak of it as of a gesture.
+    private func finish(_ id: String, text: String, choices raw: [[String: Any]] = [], silent: Bool = false) {
         Trace.log("FIN \(id) : « \(text) »")
-        Activity.main { $0.worked(id); $0.finishPlan(id) }
+        Activity.main { $0.worked(id, answering: !silent); $0.finishPlan(id) }
         let choices = Choices.make(raw)
         let listed = choices.map { "\($0.id). \($0.title)" + ($0.detail.isEmpty ? "" : " — \($0.detail)") }.joined(separator: "\n")
         if !choices.isEmpty {
@@ -1852,6 +1854,19 @@ final class SessionController {
         if errand { errands[id]!.done = true; errands[id]!.text = listed.isEmpty ? text : text + "\n" + listed }
         talk.unlock()
         if errand { closeQuietSoon() }
+        if silent {
+            let target = voiceTarget(id)
+            talk.lock()
+            if activeTask == id { activeTask = nil }
+            gesture = Gesture(id: id, n: 0, words: taskWords, order: "", heardAt: lastUserWords, voiceEnd: micLoudAt, voice: false, typed: false,
+                              delegation: voiceFor.removeValue(forKey: id) ?? target, answered: true)
+            if !claims.contains(id) { gates[id] = nil }   // else the voice has yet to hand it over
+            talk.unlock()
+            pill.note(text, seconds: 3)
+            rest()
+            told()
+            return
+        }
         talk.lock()
         if activeTask == id { activeTask = nil }
         lastOutcome = (text, Date())
@@ -2312,7 +2327,7 @@ final class SessionController {
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
             if message["ended"] as? Bool == true { talk.lock(); errands[id]?.ended = true; talk.unlock() }
-            finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [])
+            finish(id, text: text, choices: kind == "done" ? message["choices"] as? [[String: Any]] ?? [] : [], silent: message["quiet"] as? Bool == true)
         default:
             break
         }

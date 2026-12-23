@@ -25,7 +25,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "marques": what the request came with; "statut": a harmless command, that the user did not say;
 - "projet": a plan of three stages, an action for each of the first two;
 - "combien de gestes": how many times the app asked what words mean;
-- "bloque le haut-parleur", "débranche le volume": it no longer moves, has none;
+- "comme hier": the sound set by the model, and nothing else; "bloque le haut-parleur", "débranche le volume": it no longer moves, has none;
 - anything else: one action, then "Fait".
 With `--gestures`, it does the everyday gestures as the real one does, with the plugin's own code, on a volume that is not the Mac's.
 """
@@ -116,6 +116,13 @@ def start(task):
         send({"type": "approvals", "mode": "manual"})
     if "combien de gestes" in text:
         later(0.2, task_id, {"type": "done", "id": task_id, "text": f"gestes={asked}"})
+    elif "comme hier" in text:
+        def set_sound():
+            time.sleep(0.3)
+            show = direct.tool({"to": 20}, task)["sound"]
+            direct.alone()
+            send({"type": "done", "id": task_id, "text": show, "quiet": True})
+        threading.Thread(target=set_sound, daemon=True).start()
     elif "loque le haut-parleur" in text or "ébranche le volume" in text:
         speakers.stuck, speakers.points = "loque" in text, speakers.points if "loque" in text else None
         later(0.1, task_id, {"type": "done", "id": task_id, "text": "Fait"})

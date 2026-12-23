@@ -5199,7 +5199,20 @@ enum SelfTest {
         session.locked = { false }
         check("Mac verrouillé : rien", moves().isEmpty && asks().isEmpty, state())
 
-        // 6. It did not move, or this output has no volume: said, and never handed to the model.
+        // 6. The model set the sound itself.
+        pause(2.6)
+        fresh()
+        session.testHear("Règle le volume comme hier")
+        pause(0.9)
+        hands()
+        _ = until(2) { shown() == "Son : 20 %" }
+        let quiet = shown()
+        pause(0.3)
+        session.testHear("Annule")
+        pause(0.6)
+        check("Le son réglé par le modèle se montre sans un mot, et « annule » le remet", quiet == "Son : 20 %" && moves() == ["undo 20->50 done"] && said().isEmpty, "« \(quiet) », " + state())
+
+        // 7. It did not move, or this output has no volume: said, and never handed to the model.
         for (cause, spoken) in [("Bloque le haut-parleur", "Le son n'a pas bougé."), ("Débranche le volume", "Je ne peux pas régler le son ici. Utilise les boutons de l'écran ou du casque.")] {
             pause(3)
             main { session.ask(cause) }
@@ -5213,7 +5226,7 @@ enum SelfTest {
         }
         session.testEnd()
 
-        // 7. An older brain is never asked.
+        // 8. An older brain is never asked.
         guard session.testGoLive(brain: ["/usr/bin/python3", fakeBrain]) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
         fresh()
         session.testHear("Baisse le son")

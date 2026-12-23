@@ -860,6 +860,10 @@ final class SafetyGuard {
                 let (text, control) = Consent.question("delete", under: [], keys: Activity.keys(combo), about: about, front: front(), web: Inspector.frontIsBrowser())
                 return .ask(text, control: control, kind: "delete")
             }
+            if combo.hasSuffix("cmd+shift+delete"), here.app.contains("Finder") {   // a browser opens a window that asks by itself
+                _ = front()   // what they say yes to
+                return .ask(L("Je vide la corbeille ?"), control: Activity.keys(combo), kind: "delete")
+            }
             let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }

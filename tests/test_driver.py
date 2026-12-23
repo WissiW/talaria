@@ -668,7 +668,7 @@ def test_look_after_reuses_fresh_open_app_ax_scan_until_another_action_or_target
     obs = d.look_after()
     assert sum(1 for c in hands.calls if c["action"] == "capture") == captures_after_open
     assert snaps == 2 and obs["image"] == "AA==" and "Écrire" in obs["elements"]
-    assert d.shown == d.screen.labels()
+    assert d.shown is d.screen
 
     # Second look_after without another open_app must capture fresh AX controls.
     d.look_after()

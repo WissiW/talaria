@@ -611,6 +611,16 @@ def test_with_nobody_there_for_two_minutes_silence_is_a_no(step, question):
     assert agreed.done and agreed.says[0] in ("C'est fait.", "Voilà.")
 
 
+@pytest.mark.parametrize("keys, pressed", [("ctrl+delete", "ctrl+delete"), ("cmd+backspace", "ctrl+backspace")])
+def test_keys_that_delete_are_not_said_to_send(keys, pressed):
+    page = dict(app="Chrome", title="Brouillon - Google Chrome", controls=[("Edit", "Message")])
+    room = errand(("press_keys", {"keys": keys}), idle=130, **page)
+    assert [(m["text"], m.get("kind")) for m in room.shown if m.get("ask")] == [(f"J'appuie sur {pressed} pour supprimer ?", "delete")] and not room.waits and not room.done
+    assert errand(("press_keys", {"keys": keys}), idle=130, answer="yes", **page).done == [("key", pressed)]
+    there = errand(("press_keys", {"keys": keys}), idle=5, **page)
+    assert there.waits == [pressed] and not there.questions and there.done == [("key", pressed)]
+
+
 def test_the_two_minutes_go_on_during_the_errand_and_talaria_s_own_gestures_are_not_the_user_s():
     slow = [("wait", {"seconds": 5})] * 5
     assert errand(*slow, HELLO, idle=110).questions and not errand(*slow, HELLO, idle=10).questions

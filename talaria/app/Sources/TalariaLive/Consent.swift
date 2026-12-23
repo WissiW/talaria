@@ -480,6 +480,32 @@ enum Consent {
         return front.controls.filter { abs($0.center.y - control.center.y) <= reach }.map(\.label).sorted()
     }
 
+    /// Something with a name is elsewhere by now, or the line at this height no longer holds what it did: what was aimed at by its
+    /// place may be another row. What comes, goes or counts beside it is no move.
+    static func shifted(_ before: [ScreenControl], _ now: [ScreenControl], at y: CGFloat) -> Bool {
+        let places = { (list: [ScreenControl]) in   // names are cut in the list the brain was sent
+            Dictionary(grouping: list) { $0.label == ElementMap.unnamed ? "" : still(String($0.label.prefix(48))) }.mapValues { $0.map(\.frame) }
+        }
+        let was = places(before), there = places(now)
+        func gone(_ frame: CGRect, _ places: [CGRect]) -> Bool { !places.contains { abs($0.minX - frame.minX) <= 8 && abs($0.minY - frame.minY) <= 8 } }
+        return was.contains { name, frames in
+            let here = there[name] ?? []
+            return frames.contains { gone($0, here) && ($0.minY <= y && y <= $0.maxY || !name.isEmpty && here.contains { gone($0, frames) }) }
+        }
+    }
+
+    /// The question would name one row and its yes take another: things moved since the brain aimed at this place of its list, or at this
+    /// one of several « Supprimer »; or it only gave their name. Then the one whose line holds what the question names is meant.
+    static func meant(_ target: ScreenControl?, from aim: CGPoint?, in list: [ScreenControl], now: Front, about: String) -> (yes: Bool, control: ScreenControl?) {
+        let moved = aim.map { shifted(list, now.controls, at: $0.y) }
+        guard let target else { return (moved != true, nil) }
+        let several = { (controls: [ScreenControl]) in controls.filter { $0.role == target.role && $0.label.prefix(48) == target.label.prefix(48) } }
+        if moved == false || max(several(list).count, several(now.controls).count) < 2 { return (true, target) }
+        let wanted = things(about)
+        let told = several(now.controls).filter { !wanted.isEmpty && wanted.isSubset(of: things(beside($0, in: now).joined(separator: " "))) }
+        return (told.count == 1, told.first)
+    }
+
     /// What the user's hand did while the question was up: nothing, scrolled to see, or clicked or typed somewhere.
     enum Hand { case away, scrolled, used }
 
@@ -493,6 +519,7 @@ enum Consent {
             let reach = max(8, target.frame.height / 2)
             let near = named[1].filter { abs($0.center.x - target.center.x) <= reach && abs($0.center.y - target.center.y) <= reach }
             guard named[0].count == named[1].count, near.count == 1, beside(target, in: before) == beside(near[0], in: now) else { return (false, nil) }
+            if named[1].count > 1, shifted(before.controls, now.controls, at: target.center.y) { return (false, nil) }
             here = near[0]
         }
         // Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. An access too, whatever its button says.

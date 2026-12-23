@@ -362,7 +362,7 @@ DELETE_KEYS: frozenset[str] = CONFIRM_KEYS - {"cmd+return", "cmd+shift+d", "ctrl
 TEXT_KEYS: frozenset[str] = frozenset({"cmd+delete", "cmd+backspace", "ctrl+delete", "ctrl+d"})
 
 _KEY_ALIASES = {"control": "ctrl", "command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "option": "alt",
-                "opt": "alt", "enter": "return", "del": "delete", "esc": "escape"}
+                "opt": "alt", "enter": "return", "del": "delete", "forwarddelete": "delete", "esc": "escape"}
 
 
 _MODIFIERS = frozenset({"cmd", "ctrl", "alt", "shift", "fn"})
@@ -374,7 +374,7 @@ def canon_keys(keys: str) -> str:
     parts = [_KEY_ALIASES.get(p, p) for p in parts]
     if not parts:
         return ""
-    mods = sorted({p for p in parts if p in _MODIFIERS})
+    mods = sorted({p for p in parts if p in _MODIFIERS} - {"fn"})   # it changes nothing of what a key sent does
     return "+".join(mods + [p for p in parts if p not in _MODIFIERS])
 
 def ends_line(keys: str) -> bool:

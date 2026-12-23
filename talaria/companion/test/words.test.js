@@ -221,7 +221,7 @@ test('a stop stops everything, « annule » only what is being asked, and the ag
 test('no sentence Talaria says itself around a question holds a yes', () => {
   const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
   const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_allow', 'ask_allow_in', 'ask_click', 'ask_keys', 'no_yes', 'moved', 'agent_stopped',
-    'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent', 'ask_send', 'ask_send_keys', 'ask_site', 'ask_return']
+    'ask_run', 'ask_type', 'ask_paste', 'ask_paste_any', 'ask_agent', 'ask_send', 'ask_send_keys', 'ask_delete_keys', 'ask_site', 'ask_return']
   const texts = Object.values(WORDS).map(w => w.look)
   for (const key of wanted) {
     const row = new RegExp(`"${key}": \\{([^]*?)\\},?\\n`).exec(spoken)

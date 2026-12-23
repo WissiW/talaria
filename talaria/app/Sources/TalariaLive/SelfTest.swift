@@ -287,8 +287,14 @@ enum SelfTest {
                   && { if case .confirm = guardian.check(tool: "press_keys", args: ["keys": "Control-Enter"], at: nil) { return true }; return false }(),
               "type_text sur Envoyer, Control-Enter")
         let empties = ["cmd+shift+delete", "Command-Shift-Backspace", "alt+cmd+shift+delete", "shift+option+cmd+backspace"]
-        check("Garde-fous : vider la corbeille au clavier est confirmé", empties.allSatisfy {
-            if case .confirm = guardian.check(tool: "press_keys", args: ["keys": $0], at: nil) { return true }; return false }, empties.joined(separator: ", "))
+        func verdicts(_ app: String) -> [String] {
+            guardian.testHere = .init(app: [app])
+            defer { guardian.testHere = nil }
+            return empties.map { Self.shown(guardian.check(tool: "press_keys", args: ["keys": $0], at: nil)) }
+        }
+        let bin = verdicts("Finder"), elsewhere = verdicts("Safari")
+        check("Garde-fous : vider la corbeille au clavier demande un oui dans le Finder", zip(empties, bin).allSatisfy { $1 == "? " + L("Je vide la corbeille ?") + " — " + Activity.keys(SafetyGuard.normalizedCombo($0)) + " [delete]" }, bin.joined(separator: ", "))
+        check("Garde-fous : ailleurs, ces touches comptent trois secondes", zip(empties, elsewhere).allSatisfy { $1 == L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(SafetyGuard.normalizedCombo($0))) }, elsewhere.joined(separator: ", "))
         check("Identifiant étranger refusé", DispatchQueue.main.sync { History.read("../settings") } == nil, "« ../settings »")
         set { _ in History.forget(id) }
         check("Conversation supprimée", !DispatchQueue.main.sync { History.list() }.contains { $0["id"] as? String == id }, id)
@@ -2979,6 +2985,7 @@ enum SelfTest {
         let session: SessionController, field = FakeField()
         private let lock = NSLock()
         private var shown: [String] = [], clicks = 0, opened: [String] = []
+        private(set) var last = CGPoint.zero         // where the last click went
         var yes = true, meanwhile: () -> Void = {}   // the answer to what is shown, and what happens before it
         var opens: (String) -> Void = { _ in }       // an app or a page comes in front
         var clicked: () -> Void = {}                 // a click brings another window in front
@@ -2996,7 +3003,7 @@ enum SelfTest {
             field.reset(late: 0, taken: nil)
             session.testHands(field.board) { [weak self] event in
                 guard let self else { return }
-                if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); self.clicks += 1; self.lock.unlock(); self.clicked() }
+                if [.leftMouseUp, .rightMouseUp].contains(event.type) { self.lock.lock(); (self.clicks, self.last) = (self.clicks + 1, event.location); self.lock.unlock(); self.clicked() }
                 self.field.key(event)
             }
             session.testShown = { [weak self] asks, text, kind in
@@ -3410,9 +3417,64 @@ enum SelfTest {
         all("Une adresse collée là où quelqu'un reçoit se montre", [("collée", pasted, adds), ("demandée", wantedPaste, ""), ("par le menu", item, adds), ("objet", room.ask([press("cmd+v")]).shown, "")])
         room.front(["Finder"], focus: ("", ["AXOutline", "AXWindow"]))
         Inspector.testWriting = false
-        let alone = room.ask([press("delete")]), bin = room.ask([press("cmd+delete")])
+        let alone = room.ask([press("delete")]), bin = room.ask([press("cmd+delete")]), emptied = room.ask([press("cmd+shift+delete")])
+        room.yes = false
+        let silent = room.ask([press("alt+cmd+shift+delete")])
+        room.yes = true
         Inspector.testWriting = nil
+        check("Dans le Finder, la corbeille n'est vidée qu'après un oui", emptied.shown == "? " + L("Je vide la corbeille ?") + " — ⌘⇧⌫ [delete]" && emptied.out["ok"] as? Bool == true
+              && silent.shown == "? " + L("Je vide la corbeille ?") + " — ⌥⌘⇧⌫ [delete]" && silent.out["ended"] != nil, "\(emptied), \(silent)")
         check("Dans le Finder, Suppr seule ne fait rien : le cerveau l'apprend, sans question", alone.shown.isEmpty && (alone.out["error"] as? String ?? "").contains("cmd+delete") && bin.shown.hasPrefix("? "), "\(alone), \(bin.shown)")
+
+        // A list with a button on each line, that a deletion or a new mail moves: what goes is what the question names, or nothing.
+        room.front(["Mail"])
+        let screen = CGDisplayBounds(CGMainDisplayID()), inbox = ["Devis de Paul", "Menu du midi", "Relance Vega", "Agenda"]
+        /// The one at `line`, deleted by its number, by its place (0-1000) or by the button's name alone.
+        func delete(_ about: String, _ how: [String: Any], _ label: String = "Supprimer") -> Step { ("click", ["label": label, "intent": "delete", "about": about].merging(how) { $1 }) }
+        func number(_ line: Int) -> [String: Any] { ["element": line * 2 + 2] }
+        func place(_ line: Int) -> [String: Any] { ["x": 800, "y": 300 + line * 60] }
+        /// What went of `names`: the brain looks, `then` they are these, `during` the question these.
+        func thrown(_ names: [String], then: [String]? = nil, during: [String]? = nil, notice: Bool = false, called button: @escaping (String) -> String = { _ in "Supprimer" }, _ steps: Step...) -> (gone: [String], asked: Int, out: [String: Any]) {
+            var left = names, gone: [String] = [], told = 9
+            func spot(_ id: Int, _ role: String, _ label: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat) -> ScreenControl {
+                ScreenControl(id: id, role: role, label: label, frame: CGRect(x: screen.minX + screen.width * x / 1000 - width / 2, y: screen.minY + screen.height * y / 1000 - 10, width: width, height: 20))
+            }
+            ElementMap.testWindow = {
+                left.enumerated().flatMap { line, name -> [ScreenControl] in
+                    let y = CGFloat(300 + line * 60)
+                    return [spot(line * 2 + 1, "AXStaticText", name, 200, y, 200), spot(line * 2 + 2, "AXButton", button(name), 800, y, 30)]
+                } + [spot(90, "AXStaticText", "Réception (\(told))", 500, 100, told > 9 ? 88 : 80)] + (told > 9 && notice ? [spot(91, "AXStaticText", "Nouveau message", 500, 900, 200), spot(92, "AXButton", "Annuler", 700, 900, 60)] : [])
+            }
+            Inspector.testUnder = { _ in ([("bouton", button(names[0]))], ["AXButton", "AXWindow"]) }
+            room.session.testSeen()
+            left = then ?? names
+            room.meanwhile = { left = during ?? left; if notice { told = 10 } }
+            room.clicked = {
+                let line = Int(((room.last.y - screen.minY) / screen.height * 1000 - 300) / 60 + 0.5)
+                if left.indices.contains(line) { gone.append(left.remove(at: line)) }
+            }
+            defer { (room.meanwhile, room.clicked, Inspector.testUnder) = ({}, {}, { _ in ([], []) }) }
+            let out = room.ask(steps)
+            return (gone, out.shown.isEmpty ? 0 : out.shown.components(separatedBy: " ; ").count, out.out)
+        }
+        func went(_ got: (gone: [String], asked: Int, out: [String: Any])) -> String {
+            let why = got.out["error"] as? String ?? ""
+            return "\(got.asked) \(got.gone.joined(separator: ", "))" + (got.out["ended"] != nil ? " ; rien" : why.contains("since you looked") ? " ; à revoir" : why)
+        }
+        let naming = { (row: String) in "Supprimer \(row)" }, twins = ["Budget.xlsx", "Rapport.pdf", "Rapport.pdf", "Notes.txt"], scrolledTwins = ["Rapport.pdf", "Rapport.pdf", "Notes.txt", "Photo.png"]
+        all("Une suppression prend ce que la question nomme, ou rien", [
+            ("deux mails d'un coup, par numéro", went(thrown(inbox, delete("Devis de Paul", number(0)), delete("Menu du midi", number(1)))), "2 Devis de Paul, Menu du midi"),
+            ("deux mails d'un coup, par leur place", went(thrown(inbox, delete("Devis de Paul", place(0)), delete("Menu du midi", place(1)))), "1 Devis de Paul ; à revoir"),
+            ("un mail est arrivé avant, par numéro", went(thrown(inbox, then: ["Facture"] + inbox, delete("Devis de Paul", number(0)))), "1 Devis de Paul"),
+            ("un mail est arrivé avant, par sa place", went(thrown(inbox, then: ["Facture"] + inbox, delete("Devis de Paul", place(0)))), "0  ; à revoir"),
+            ("par le nom du bouton", went(thrown(inbox, delete("Relance Vega", [:]))), "1 Relance Vega"),
+            ("par le nom du bouton, rien ne dit lequel", went(thrown(inbox, delete("la facture", [:]))), "0  ; à revoir"),
+            ("deux fichiers du même nom, par numéro", went(thrown(twins, during: scrolledTwins, called: naming, delete("Rapport.pdf", number(1), "Supprimer Rapport.pdf"))), "1  ; rien"),
+            ("rangés autrement, à un point", went(thrown(inbox, during: inbox.reversed(), delete("Devis de Paul", place(0)))), "1  ; rien")])
+        all("Un avis, ou un compteur, n'empêche pas une suppression", [
+            ("par numéro", went(thrown(inbox, notice: true, delete("Menu du midi", number(1)))), "1 Menu du midi"), ("à un point", went(thrown(inbox, notice: true, delete("Menu du midi", place(1)))), "1 Menu du midi"),
+            ("deux fichiers du même nom", went(thrown(twins, notice: true, called: naming, delete("Rapport.pdf", number(1), "Supprimer Rapport.pdf"))), "1 Rapport.pdf"),
+            ("le premier d'une liste, dit autrement", went(thrown(inbox, delete("le premier", number(0)))), "1 Devis de Paul")])
 
         // 19. The person's own hand on a line that waits, and a button that its app will not press.
         shell()

@@ -337,6 +337,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I delete “%@”?", "¿Borro «%@»?", "Soll ich „%@“ löschen?"),
     "Je paie « %@ » ?":
         ("Shall I pay “%@”?", "¿Pago «%@»?", "Soll ich „%@“ bezahlen?"),
+    "%@ J'autorise ?":
+        ("%@ Shall I allow this?", "%@ ¿Lo autorizo?", "%@ Soll ich das erlauben?"),
+    "« %@ » : j'autorise ?":
+        ("“%@”: shall I allow this?", "«%@»: ¿lo autorizo?", "„%@“: Soll ich das erlauben?"),
     "Je lance le paiement ?":
         ("Shall I make the payment?", "¿Hago el pago?", "Soll ich die Zahlung auslösen?"),
     "Je clique sur « %@ » ?":

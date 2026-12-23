@@ -59,7 +59,7 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
         assert here[name] == set(words) - form, name
     # The questions are the ones the brain asks on Windows and Linux.
     table = rows()
-    for key, french in (("ask_delete", "Je supprime « %@ » ?"), ("ask_pay", "Je paie « %@ » ?"), ("ask_pay_any", "Je lance le paiement ?"), ("ask_click", "Je clique sur « %@ » ?"),
+    for key, french in (("ask_allow", "%@ J'autorise ?"), ("ask_allow_in", "« %@ » : j'autorise ?"), ("ask_delete", "Je supprime « %@ » ?"), ("ask_pay", "Je paie « %@ » ?"), ("ask_pay_any", "Je lance le paiement ?"), ("ask_click", "Je clique sur « %@ » ?"),
                         ("ask_keys", "Je supprime ce qui est sélectionné ?"), ("no_yes", "Je n'ai pas eu ton accord, alors je ne l'ai pas fait. Tu veux toujours que je le fasse ?"),
                         ("moved", "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in brain.SPOKEN[key].items()}

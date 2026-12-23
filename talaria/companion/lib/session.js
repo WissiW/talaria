@@ -507,7 +507,7 @@ class Session {
     this.changed()
   }
 
-  // ── A payment or a deletion waits for a yes ───────────────────────────────
+  // ── A payment, a deletion or an access waits for a yes ───────────────────────────────
 
   /** Said during the three seconds before a send, and nothing against it. */
   letsGo (c) { return isAcknowledgement(c.said) || isYes(c.said, c.about) }

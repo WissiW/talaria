@@ -194,6 +194,7 @@ const NOT_REFUSALS = ['pas de probleme', 'pas de souci', 'pourquoi pas', 'no pro
 /** What may stand around a refusal without asking for anything else (« ne l'envoie pas », « don't send it »). */
 const AROUND_REFUSAL = new Set([...STOP_FILLER, 'ne', 'n', 'l', 'le', 'la', 'les', 'un', 'une', 'surtout', 'encore', 'tomber', 'du',
   'envoie', 'envoies', 'envoyer', 'paie', 'paye', 'payer', 'supprime', 'supprimer', 'efface', 'effacer', 'publie', 'publier', 'fais', 'faire',
+  'autorise', 'autorises', 'autoriser', 'allow', 'authorize', 'permitas', 'permitir', 'autorices', 'autorizar', 'erlaube', 'erlauben', 'zulassen',
   'it', 'that', 'this', 'a', 'on', 'yet', 'mind', 'do', 'please', 'send', 'pay', 'delete', 'publish', 'post',
   'lo', 'los', 'las', 'eso', 'esto', 'envies', 'enviar', 'pagues', 'pagar', 'borres', 'borrar', 'publiques', 'publicar', 'hagas', 'por', 'favor',
   'es', 'das', 'noch', 'mal', 'bitte', 'einen', 'senden', 'sende', 'bezahlen', 'loschen', 'veroffentlichen', 'machen', 'mach'])
@@ -220,7 +221,7 @@ function stopsAll (words) { return isStop(words) && fold(words).split(' ').some(
 /** « Arrête l'agent », « stop my agent »: said while one runs. */
 function stopsAgent (words) { return stopsAll(fold(words).split(' ').filter(w => !AGENT.has(w)).join(' ')) }
 
-/** What says yes to a payment or a deletion, and lets a send go on. The Mac app holds the same lists. */
+/** What says yes to a payment, a deletion or an access, and lets a send go on. The Mac app holds the same lists. */
 const YES = ['oui', 'ouais', 'mais oui', 'ok', 'okay', 'd accord', 'daccord', 'vas y', 'allez y', 'go', 'confirme', 'je confirme', 'valide', 'je valide',
   'bien sur', 'mais bien sur', 'absolument', 'tout a fait', 'fais le', 'tu peux', 'tu peux y aller', 'c est ca', 'je veux bien',
   'yes', 'yeah', 'yep', 'sure', 'of course', 'absolutely', 'all right', 'alright', 'go ahead', 'go for it', 'do it', 'confirm', 'i confirm', 'confirmed',
@@ -233,8 +234,8 @@ const HESITATIONS = ['euh', 'heu', 'hum', 'hmm', 'mmh', 'ben', 'bah', 'ah', 'oh'
 /** What may stand beside a yes, and is none by itself. */
 const BESIDE_YES = ['merci', 's il te plait', 'stp', 'please', 'thanks', 'thank you', 'por favor', 'gracias', 'bitte', 'danke', 'talaria', 'bon', 'alors',
   'c est bon', 'le', 'la', 'les', 'l', 'y', 'it', 'that', 'the', 'lo', 'el', 'es', 'das', 'den', 'die', 'fichier', 'file', 'datei', 'archivo', 'mail', 'message']
-/** « Supprime-le » is a yes to a deletion, never to a payment, and « paie-le » the reverse. The bare verb is in the question
- * itself: heard alone, it may be the voice's. */
+/** « Supprime-le » is a yes to a deletion only, « paie-le » to a payment, « autorise-le » to an access. The bare verb is in the
+ * question itself: heard alone, it may be the voice's. */
 const DELETE_YES = ['supprime le', 'supprime la', 'supprime les', 'efface le', 'efface la', 'efface les', 'delete it', 'delete them', 'borralo', 'borrala',
   'eliminalo', 'eliminala', 'losch es', 'losche es']
 const BESIDE_DELETE = ['supprime', 'supprimer', 'efface', 'effacer', 'delete', 'erase', 'remove', 'borra', 'borrar', 'borrarlo', 'elimina', 'eliminar', 'eliminarlo',
@@ -242,7 +243,10 @@ const BESIDE_DELETE = ['supprime', 'supprimer', 'efface', 'effacer', 'delete', '
 const PAY_YES = ['paie le', 'paie la', 'paye le', 'paye la', 'pay it', 'pagalo', 'bezahl es', 'bezahle es']
 const BESIDE_PAY = ['paie', 'paye', 'payer', 'achete', 'acheter', 'pay', 'buy', 'paga', 'pagar', 'pagarlo', 'compra', 'comprar', 'bezahl', 'bezahle', 'bezahlen',
   'kauf', 'kaufe', 'kaufen']
-const KINDS = { delete: [DELETE_YES, BESIDE_DELETE, PAY_YES, BESIDE_PAY], pay: [PAY_YES, BESIDE_PAY, DELETE_YES, BESIDE_DELETE] }
+const ALLOW_YES = ['autorise le', 'autorise la', 'autorise les', 'allow it', 'allow them', 'permitelo', 'permitela', 'autorizalo', 'autorizala', 'erlaub es', 'erlaube es']
+const BESIDE_ALLOW = ['autorise', 'autoriser', 'allow', 'authorize', 'permite', 'permitir', 'permitirlo', 'autoriza', 'autorizar', 'autorizarlo', 'erlaub', 'erlaube',
+  'erlauben', 'zulassen']
+const KINDS = { delete: [DELETE_YES, BESIDE_DELETE], pay: [PAY_YES, BESIDE_PAY], allow: [ALLOW_YES, BESIDE_ALLOW] }
 
 /** The words without these phrases, the longest first; null when none was there. « Si » is a yes in Spanish only. */
 function without (text, phrases) {
@@ -261,13 +265,13 @@ function onlyThese (text, phrases, question) {
   return (without(text, phrases) || text).split(' ').every(w => !w || w === '|' || about.has(w))
 }
 
-/** They speak of paying when the question is about deleting, or the reverse. */
+/** They speak of paying when the question is about deleting, or of any other kind than its own. */
 function speaksOfTheOther (words, kind) {
-  const [, , yes, beside] = KINDS[kind] || [[], [], [], []]
-  return without(fold(words), [...yes, ...beside]) !== null
+  if (!KINDS[kind]) return false
+  return without(fold(words), Object.keys(KINDS).filter(other => other !== kind).flatMap(other => KINDS[other].flat())) !== null
 }
 
-/** A real yes to `question`, about a payment (`kind` "pay") or a deletion ("delete"): short and whole, nothing else in it
+/** A real yes to `question`, about a payment (`kind` "pay"), a deletion ("delete") or an access ("allow"): short and whole, nothing else in it
  * but a politeness, a hum or the question's own words. */
 function isYes (words, question = '', kind = '') {
   if (isRefusal(words) || isQuestion(words) || speaksOfTheOther(words, kind)) return false
@@ -277,7 +281,7 @@ function isYes (words, question = '', kind = '') {
 }
 
 /** One of those is somewhere in the sentence: said by the voice, the microphone could take it for the user's. */
-function holdsYes (text) { return without(fold(text), [...YES, ...DELETE_YES, ...PAY_YES]) !== null }
+function holdsYes (text) { return without(fold(text), [...YES, ...Object.values(KINDS).flatMap(([yes]) => yes)]) !== null }
 
 /** « Oui, et envoie-le à Paul »: a yes with something else behind it. Not one, and not a no either. */
 function opensWithYes (words) {

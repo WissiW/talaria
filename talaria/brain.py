@@ -969,11 +969,14 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "Your agent could not finish. Ask me again and I will start it over.",
                      "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
                      "de": "Dein Agent konnte nicht fertig werden. Frag mich noch einmal, dann starte ich ihn neu."},
-    # The question before a payment or a deletion. No sentence here holds a word that counts as a yes (companion/lib/words.js):
+    # The question before a payment, a deletion or an access. No sentence here holds a word that counts as a yes (companion/lib/words.js):
     # the voice says them while the microphone listens.
     "ask_delete": {"fr": "Je supprime « {name} » ?", "en": "Shall I delete “{name}”?", "es": "¿Borro «{name}»?", "de": "Soll ich „{name}“ löschen?"},
     "ask_pay": {"fr": "Je paie « {name} » ?", "en": "Shall I pay “{name}”?", "es": "¿Pago «{name}»?", "de": "Soll ich „{name}“ bezahlen?"},
     "ask_pay_any": {"fr": "Je lance le paiement ?", "en": "Shall I make the payment?", "es": "¿Hago el pago?", "de": "Soll ich die Zahlung auslösen?"},
+    # {name}: the sentence of the window that asks for the access; then the same when it is a question, or the window's title.
+    "ask_allow": {"fr": "{name} J'autorise ?", "en": "{name} Shall I allow this?", "es": "{name} ¿Lo autorizo?", "de": "{name} Soll ich das erlauben?"},
+    "ask_allow_in": {"fr": "« {name} » : j'autorise ?", "en": "“{name}”: shall I allow this?", "es": "«{name}»: ¿lo autorizo?", "de": "„{name}“: Soll ich das erlauben?"},
     "ask_click": {"fr": "Je clique sur « {name} » ?", "en": "Shall I click “{name}”?", "es": "¿Hago clic en «{name}»?", "de": "Soll ich auf „{name}“ klicken?"},
     "ask_keys": {"fr": "Je supprime ce qui est sélectionné ?", "en": "Shall I delete what is selected?", "es": "¿Borro lo seleccionado?",
                  "de": "Soll ich die Auswahl löschen?"},

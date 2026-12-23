@@ -4156,6 +4156,7 @@ enum SelfTest {
         check("Une demande écartée ne part pas", !closed.wait(until: Date().addingTimeInterval(1)), "refusée")
         report["routing"] = ["cases": cases.count, "fast": fast]
         consentTrial()
+        grantsTrial()
     }
 
     /// What waits for a yes, what counts as one, and what has to be the same after it.
@@ -4180,15 +4181,29 @@ enum SelfTest {
                    "Yes but wait", "Don't", "Ja, aber nicht jetzt", "Oui mais", "Mais"].filter { FastPath.isYes($0, to: deletion, kind: "delete", language: "fr") }
         check("Rien d'autre n'est un oui", not.isEmpty, not.joined(separator: " | "))
         let payment = "Je paie « 45 € » ?"
-        for (code, deletes, pays) in [
-            ("fr", ["Supprime-le", "Efface-le", "OK supprime", "Oui, supprime-le", "Supprime"], ["Paie-le", "Paye-la", "OK paie", "Oui, tu peux payer", "Achète-le"]),
-            ("en", ["Delete it", "Yes, delete it", "Delete them"], ["Pay it", "Yes, pay", "Buy it"]), ("es", ["Bórralo", "Sí, elimínalo"], ["Págalo", "Sí, paga"]),
-            ("de", ["Lösch es", "Ja, lösche es"], ["Bezahl es", "Ja, bezahlen"])] {
-            let crossed = (deletes.map { ($0, payment, "pay") } + pays.map { ($0, deletion, "delete") }).filter { words, question, kind in
-                FastPath.isYes(words, to: question, kind: kind, language: code) || FastPath.leavesQuestion(words, to: question, kind: kind, language: code) }.map(\.0)
-            let own = FastPath.isYes(deletes[0], to: deletion, kind: "delete", language: code) && FastPath.isYes(pays[0], to: payment, kind: "pay", language: code)
-            check("« Supprime-le » n'est pas un oui à un paiement, ni l'inverse (\(code))", crossed.isEmpty && own, crossed.joined(separator: " | "))
+        let access = "« Zoom » souhaite utiliser votre micro. J'autorise ?", asked = [(deletion, "delete"), (payment, "pay"), (access, "allow")]
+        let verbs: [(String, [[String]])] = [
+            ("fr", [["Supprime-le", "Efface-le", "OK supprime", "Oui, supprime-le", "Supprime"], ["Paie-le", "Paye-la", "OK paie", "Oui, tu peux payer", "Achète-le"],
+                    ["Autorise-le", "Autorise-les", "OK autorise", "Oui, tu peux autoriser", "Autorise"]]),
+            ("en", [["Delete it", "Yes, delete it", "Delete them"], ["Pay it", "Yes, pay", "Buy it"], ["Allow it", "Yes, allow it", "Allow"]]),
+            ("es", [["Bórralo", "Sí, elimínalo"], ["Págalo", "Sí, paga"], ["Permítelo", "Autorízalo", "Sí, puedes permitirlo"]]),
+            ("de", [["Lösch es", "Ja, lösche es"], ["Bezahl es", "Ja, bezahlen"], ["Erlaub es", "Ja, erlaube es", "Zulassen"]])]
+        for (code, said) in verbs {
+            var crossed: [String] = []
+            for (own, list) in said.enumerated() {
+                for (other, (question, kind)) in asked.enumerated() {
+                    if own == other { crossed += FastPath.isYes(list[0], to: question, kind: kind, language: code) ? [] : ["\(list[0]) n'est pas un oui"]; continue }
+                    crossed += list.filter { FastPath.isYes($0, to: question, kind: kind, language: code) || FastPath.leavesQuestion($0, to: question, kind: kind, language: code) }.map { "\($0) (\(kind))" }
+                }
+            }
+            check("« Supprime-le », « paie-le » et « autorise-le » ne sont un oui qu'à leur question (\(code))", crossed.isEmpty, crossed.joined(separator: " | "))
         }
+        let granted = ["Oui", "Vas-y", "Oui, autorise", "Oui, autorise Zoom", "D'accord, tu peux l'autoriser"].filter { !FastPath.isYes($0, to: access, kind: "allow", language: "fr") }
+            + ["N'autorise pas", "Oui, autorise aussi la caméra"].filter { FastPath.isYes($0, to: access, kind: "allow", language: "fr") }
+            + ["Autorise", "J'autorise", "Autoriser", "Zoom"].filter { FastPath.isYes($0, to: access, kind: "allow", language: "fr") || !FastPath.leavesQuestion($0, to: access, kind: "allow", language: "fr") }
+            + ["N'autorise pas", "Non, ne l'autorise pas", "Don't allow it", "Nicht erlauben"].filter { !FastPath.isBareRefusal($0) }
+            + ["Autorise-le", "You can allow it in the settings."].filter { !FastPath.holdsYes($0, language: "fr") } + (FastPath.holdsYes(access, language: "fr") ? [access] : [])
+        check("Un oui à un accès : le oui général aussi, le verbe de la question seul non", granted.isEmpty, granted.joined(separator: " | "))
         let lost = [("Supprime", deletion, "delete"), ("C'est bon", deletion, "delete"), ("Supprime Rapport.pdf", deletion, "delete"), ("Oui mais", deletion, "delete"), ("Delete", deletion, "delete"),
                     ("Lösche", deletion, "delete"), ("Paie", payment, "pay"), ("Pay", payment, "pay"), ("Lance le paiement", "Je lance le paiement ?", "pay"), ("Enfin oui", payment, "pay"), ("Euh", payment, "pay")]
             .filter { FastPath.isYes($0, to: $1, kind: $2, language: "fr") || !FastPath.leavesQuestion($0, to: $1, kind: $2, language: "fr") }.map(\.0)
@@ -4374,6 +4389,177 @@ enum SelfTest {
         check("Un bouton sans nom d'une barre d'outils attend, pas un point d'une page",
               Consent.namelessButton(["AXButton", "AXGroup", "AXToolbar", "AXWindow"]) && Consent.namelessButton(["AXImage", "AXSheet"]) && !Consent.namelessButton(["AXButton", "AXWebArea", "AXToolbar"])
               && !Consent.namelessButton(["AXGroup", "AXToolbar"]) && !Consent.namelessButton(["AXButton", "AXGroup", "AXWindow"]), "")
+    }
+
+    /// What gives an access, and what sends money: the dialogs of tests/ring_cases.json, judged by the plugin's rules, then the gestures themselves.
+    private static func grantsTrial() {
+        line("")
+        line("Un oui avant de donner un accès, ou d'envoyer de l'argent")
+        let table = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../tests/ring_cases.json").standardizedFileURL
+        guard let lists = plugin(), let read = (try? Data(contentsOf: table)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let cases = read["cases"] as? [[String: Any]]
+        else { check("Les règles de Hermes et la table des cas se lisent", false, table.path); return }
+        let kept = Settings.shared.data, traced = Trace.enabled, room = Room(), guardian = SafetyGuard()
+        Trace.enabled = false
+        defer { room.close(); (Trace.enabled, Trace.testSink, Inspector.testToggle, Inspector.testTitle) = (traced, nil, nil, nil); Settings.shared.testData(kept) }
+        Settings.shared.testData(quick(kept))
+        Settings.shared.applyGuard(lists)
+        let rules = Settings.shared.rules.consent, unread = rules.filter { $0.value.unread }.map(\.key)
+        check("Les règles d'un accès se lisent toutes sur le Mac", rules.count == (lists["consent"] as? [String: String])?.count && rules.count > 10 && unread.isEmpty, "\(rules.count) règles \(unread)")
+
+        typealias Named = Consent.Named
+        let roles = ["bouton": "AXButton", "lien": "AXLink", "menu": "AXMenuItem", "champ": "AXTextField", "case": "AXCheckBox", "onglet": "AXTab", "ligne": "AXRow", "texte": "AXStaticText", "image": "AXImage"]
+        func front(_ window: [Named], _ title: String = "") -> Front {
+            Front(app: 1, title: title, controls: window.enumerated().map { ScreenControl(id: $0, role: roles[$1.kind] ?? "AXGroup", label: $1.name, frame: CGRect(x: 0, y: $0 * 40, width: 80, height: 20)) })
+        }
+        func needs(_ names: [Named], _ window: [Named], title: String = "", web: Bool = false, keys: String = "") -> String {
+            Consent.needs(names, waits: names.contains { guardian.confirmWord(in: $0.name) != nil }, keys: keys, front: { front(window, title) }, web: web)
+        }
+        var wrong: [String] = [], money: [String] = [], keyed: [String] = [], counts = (allow: 0, money: 0)
+        let gives = cases.filter { $0["does"] as? String == "allow" }.map { ($0["window"] as? [[String]] ?? []).map { (kind: $0[0], name: $0[1]) } }
+        for one in cases {
+            let does = one["does"] as? String ?? "", why = one["why"] as? String ?? "", kind = one["kind"] as? String ?? "", name = one["name"] as? String ?? "", title = one["title"] as? String ?? ""
+            let window = (one["window"] as? [[String]] ?? []).map { (kind: $0[0], name: $0[1]) }, web = ["Google Chrome", "Firefox", "Safari"].contains(one["app"] as? String ?? "")
+            let got = needs([(kind, name)], window, title: title, web: web), told = "\(one["lang"] ?? "") \(kind) « \(name) » : « \(got) » (\(why))"
+            if (got == "allow") != (does == "allow") { wrong.append(told) }
+            if does == "allow" { counts.allow += 1 }
+            if does == "send", !got.isEmpty { money.append(told) }
+            if does == "pay", ["money", "transfer", "who gets it", "to whom", "its button only agrees"].contains(where: { why.contains($0) }) {
+                counts.money += 1
+                if got != "pay" { money.append(told) }
+            }
+            if does != "allow", !window.isEmpty, !gives.contains(where: { $0.elementsEqual(window, by: ==) }), needs([], window, title: title, web: web, keys: "return") == "allow" { keyed.append("rien à donner, \(told)") }
+            if does == "allow", kind == "bouton", !window.isEmpty {
+                keyed += ["return", "space"].filter { needs([], window, title: title, web: web, keys: $0) != "allow" }.map { "\($0), \(told)" }
+            }
+        }
+        check("Ce qui donne un accès attend un oui, et rien d'autre", wrong.isEmpty && counts.allow > 50, "\(cases.count) cas, \(counts.allow) accès \(wrong.prefix(6).joined(separator: " | "))")
+        check("Entrée ou Espace sur le bouton de cette fenêtre aussi", keyed.isEmpty, keyed.prefix(6).joined(separator: " | "))
+        check("Envoyer de l'argent est un paiement, envoyer un message non", money.isEmpty && counts.money >= 16, "\(counts.money) envois d'argent \(money.prefix(6).joined(separator: " | "))")
+        func all(_ name: String, _ cases: [(what: String, got: String, wanted: String)]) {
+            let wrong = cases.filter { $0.got != $0.wanted }
+            check(name, wrong.isEmpty, wrong.isEmpty ? "\(cases.count) cas" : wrong.map { "\($0.what) : « \($0.got) » au lieu de « \($0.wanted) »" }.joined(separator: " | "))
+        }
+        let form: [Named] = [("texte", "Montant"), ("champ", "50,00 €"), ("texte", "Destinataire"), ("champ", "Paul Martin"), ("bouton", "Envoyer")]
+        all("Entrée sur une page qui envoie de l'argent pourrait être ce bouton", [("un formulaire", Consent.paysHere(form, title: "Transfert") ?? "", "Envoyer"),
+            ("dans le bouton", Consent.paysHere([("bouton", "Envoyer 50 €")], title: "Transfert") ?? "", "Envoyer 50 €"),
+            ("un message", Consent.paysHere([("texte", "Je te dois 50 €"), ("bouton", "Envoyer")], title: "Paul") ?? "", "")])
+
+        let zoom = "« Zoom » souhaite utiliser votre micro.", no: Named = ("bouton", "Ne pas autoriser"), yes: Named = ("bouton", "Autoriser")
+        // Whatever presses the button of that dialog, and whatever the button is called.
+        let bin: [Named] = [("texte", "Voulez-vous supprimer ce fichier ?"), ("bouton", "Annuler"), ("bouton", "OK")]
+        all("Toutes les touches qui pressent un bouton attendent le oui", ["return", "shift+return", "cmd+enter", "ctrl+m", "ctrl+return", "space", "shift+space"].flatMap { keys in
+            [(keys, needs([], [("texte", zoom), no, yes], keys: SafetyGuard.normalizedCombo(keys)), "allow"), (keys + ", suppression", needs([], bin, keys: SafetyGuard.normalizedCombo(keys)), "delete")]
+        } + [("tab", needs([], [("texte", zoom), no, yes], keys: "tab"), "")])
+        all("Le bouton qui dit oui, quel que soit son nom", ["Partager", "Associer", "Activer", "J'accepte", "Zustimmen", "Installer", "Suivant", "Bouton bleu", ""].map { name in
+            (name, needs([("bouton", name)], [("texte", zoom), ("bouton", "Refuser"), ("bouton", "Aide")] + (name.isEmpty ? [] : [("bouton", name)])), "allow")
+        } + ["Refuser", "Aide"].map { ($0, needs([("bouton", $0)], [("texte", zoom), ("bouton", "Refuser"), ("bouton", "Aide")]), "") })
+        let banner: [Named] = [("texte", "Nous utilisons des cookies pour mesurer l'audience."), ("bouton", "Refuser"), ("bouton", "✓ Tout autoriser")]
+        all("Le bandeau d'un site ne demande rien, comment que le modèle appelle son bouton", ["✓ Tout autoriser", "Tout autoriser", "tout autoriser"].map { ($0, needs([banner[2], ("bouton", $0)], banner, title: "Actualités", web: true), "") })
+
+        // Any click on a button could be that one: the window is read whole for it only where a button refuses.
+        var reads = 0
+        func clicks(_ glance: [Named]) -> String {
+            Consent.needs([("bouton", "Bouton bleu")], waits: false, front: { reads += 1; return front([("texte", zoom), no, ("bouton", "Bouton bleu")]) }, glance: { front(glance) })
+        }
+        let cut = clicks([no, ("bouton", "Bouton bleu")]), once = reads, none = clicks([("bouton", "Bouton bleu"), ("texte", "Paris")])
+        check("Un coup d'œil suffit là où rien ne se refuse", cut == "allow" && once == 1 && none.isEmpty && reads == 1, "\(cut), \(once) ; \(none), \(reads)")
+
+        // The question: who asks, and for what, in the window's own words.
+        func question(_ under: [Named], _ window: [Named], title: String = "", keys: String = "", about: String = "", web: Bool = false, over: Bool = false) -> String {
+            var seen = front(window, title)
+            seen.over = over
+            let (text, control) = Consent.question("allow", under: under, keys: keys, about: about, front: seen, web: web)
+            return text + (control.isEmpty ? "" : " — " + control)
+        }
+        let asks = L("%@ J'autorise ?", zoom) + " — Autoriser"
+        all("La question dit qui demande, et quoi", [
+            ("la phrase", question([yes], [("texte", zoom), no, yes]), asks), ("jamais les mots du modèle", question([yes], [("texte", zoom), no, yes], about: "les cookies"), asks),
+            ("Entrée", question([], [("texte", zoom), no, yes], keys: "⏎"), L("%@ J'autorise ?", zoom) + " — ⏎"),
+            ("une question", question([("bouton", "OK")], [("texte", "Autoriser « Zoom » à accéder au micro ?"), no, ("bouton", "OK")]), L("« %@ » : j'autorise ?", "Autoriser \"Zoom\" à accéder au micro") + " — OK"),
+            ("la première phrase", question([("bouton", "OK")], [("texte", "“Studio” wants access to control “Finder”. Allowing control will provide access to documents."), ("bouton", "Don’t Allow"), ("bouton", "OK")]),
+             L("%@ J'autorise ?", "“Studio” wants access to control “Finder”.") + " — OK"),
+            ("en deux textes", question([yes], [("texte", "meet.example.com souhaite"), ("texte", "Utiliser votre micro"), yes], web: true), L("%@ J'autorise ?", "meet.example.com souhaite utiliser votre micro.") + " — Autoriser"),
+            ("la plus proche", question([yes], [("texte", "« Météo » souhaite utiliser votre position."), ("ligne", "Ville"), ("ligne", "Ville"), ("texte", zoom), no, yes]), asks),
+            ("un dialogue par-dessus un navigateur", question([yes], [("texte", "« Navigateur » souhaite accéder au micro."), no, yes], web: true, over: true), L("%@ J'autorise ?", "« Navigateur » souhaite accéder au micro.") + " — Autoriser"),
+            ("le titre", question([yes], [yes], title: "Connexion à Studio"), L("« %@ » : j'autorise ?", "Connexion à Studio") + " — Autoriser"), ("rien", question([yes], [yes]), L("Je clique sur « %@ » ?", "Autoriser")),
+            ("un interrupteur", question([("case", "Zoom")], [("texte", "Autoriser les applications ci-dessous à accéder à votre micro."), ("case", "Zoom")], title: "Micro"), L("Je clique sur « %@ » ?", "Zoom") + " — Micro")])
+
+        // macOS's own sentence before an app records the screen, as accessibility gives it: too long for a name.
+        let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }, stood = ElementMap.testWindow
+        let long = "L'app « Studio de l'atelier » vous demande l'autorisation de contourner le sélecteur de fenêtre privée du système et d'accéder directement à votre écran et à votre système audio."
+        let screen = CGRect(x: 20, y: 40, width: 400, height: 200)
+        Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: "", frame: screen, children: [node(2), node(3)]),
+                            node(2): Snapper.Values(role: "AXStaticText", value: Snapper.value(of: long, in: "AXStaticText"), frame: CGRect(x: 30, y: 50, width: 300, height: 40)),
+                            node(3): Snapper.Values(role: "AXButton", name: "Autoriser", frame: CGRect(x: 30, y: 120, width: 90, height: 30))]
+        (ElementMap.testWindow, ElementMap.testRoot) = (nil, node(1))
+        let seen = ElementMap().front(), listed = ElementMap().capture()
+        (ElementMap.testWindow, ElementMap.testRoot, Snapper.testTree) = (stood, nil, nil)
+        if AXIsProcessTrusted() {
+            let asked = Consent.question("allow", under: [yes], front: seen).text
+            check("Une longue phrase du système est lue en entier", seen.window.first?.name == long && asked.hasPrefix("L'app « Studio de l'atelier » vous demande") && listed.allSatisfy { $0.value.count <= 80 }, "\(asked) ; \(listed.map(\.value))")
+        }
+
+        // The yes was for that access.
+        let window = front([("texte", zoom), no, ("bouton", "Autoriser « Zoom »")]), button = window.controls[2]
+        func still(_ target: ScreenControl?, about: String = "", _ change: (inout Front) -> Void) -> Bool {
+            var now = window; change(&now)
+            return Consent.same(target, before: window, now: now, about: about, kind: "allow").yes
+        }
+        var moved: [String] = []
+        for target in [button, nil] as [ScreenControl?] {
+            for about in ["", "Zoom, micro"] {
+                for text in ["« Zoom » souhaite contrôler cet ordinateur.", "« Atelier » souhaite utiliser votre micro."]
+                where still(target, about: about, { $0.controls[0] = ScreenControl(id: 0, role: "AXStaticText", label: text, frame: $0.controls[0].frame) }) { moved.append(text) }
+                if still(target, about: about, { $0.title = "Réglages" }) { moved.append("un autre titre") }
+            }
+        }
+        check("Le oui ne vaut que pour cet accès, dans cette fenêtre", moved.isEmpty && still(button) { _ in } && still(nil) { _ in }, moved.joined(separator: " | "))
+
+        // The gestures themselves.
+        let dialog: [(role: String, name: String)] = [("AXStaticText", zoom), ("AXButton", "Ne pas autoriser"), ("AXButton", "Autoriser")]
+        let click = { (label: String) in (name: "click", args: ["label": label] as [String: Any]) }, press = { (keys: String) in (name: "press_keys", args: ["keys": keys] as [String: Any]) }
+        Inspector.testTitle = ""
+        room.front(["Alerte"], dialog)
+        let given = room.ask([click("Autoriser")]), refused = room.ask([click("Ne pas autoriser")]), entered = room.ask([press("return")]).shown
+        room.front(["Alerte"], dialog, focus: ("Autoriser", ["AXButton", "AXWindow"]))
+        let spaced = room.ask([press("space")]).shown
+        room.front(["Alerte"], [dialog[0], dialog[1], ("AXButton", "")])
+        Inspector.testUnder = { _ in ([("bouton", "")], ["AXButton", "AXWindow"]) }
+        let blank = ["Bouton bleu", ""].map { room.ask([("click", ["x": 500, "y": 500, "label": $0])]).shown }
+        Inspector.testUnder = { _ in ([], []) }
+        room.front(["Alerte"], [("AXStaticText", "Choisissez un format."), dialog[1], ("AXButton", "Partager")])
+        let ordinary = room.ask([click("Partager")]).shown
+        check("Un bouton sans nom de cette fenêtre attend le oui, celui d'une autre non", blank.allSatisfy { $0.hasPrefix("? " + L("%@ J'autorise ?", zoom)) } && ordinary.isEmpty, "\(blank) ; \(ordinary)")
+        room.front(["Alerte"], dialog)
+        room.yes = false
+        let silent = room.ask([click("Autoriser")])
+        (room.yes, room.meanwhile) = (true, { room.front(["Alerte"], [("AXStaticText", "« Zoom » souhaite contrôler cet ordinateur."), dialog[1], dialog[2]]) })
+        let changed = room.ask([click("Autoriser")])
+        room.meanwhile = {}
+        let wanted = "? " + asks + " [allow]"
+        check("« Autoriser » attend le oui, « Ne pas autoriser » part tout de suite", given.shown == wanted && given.clicks == 1 && refused.shown.isEmpty && refused.clicks == 1, "\(given.shown), \(given.clicks) ; \(refused.shown), \(refused.clicks)")
+        check("Sans oui, ou si la fenêtre a changé, aucun accès n'est donné", silent.clicks == 0 && silent.out["ended"] != nil && changed.shown == wanted && changed.clicks == 0, "\(silent.clicks) ; \(changed.shown), \(changed.clicks)")
+        check("Au clavier aussi", entered.hasPrefix("? " + L("%@ J'autorise ?", zoom)) && spaced == wanted, "\(entered) ; \(spaced)")
+        let pane: [(role: String, name: String)] = [("AXStaticText", "Autoriser les applications ci-dessous à accéder à votre micro."), ("AXStaticText", "Zoom"), ("AXCheckBox", "Interrupteur Zoom"), ("AXButton", "Aide")]
+        room.front(["Réglages Système"], pane)
+        Inspector.testToggle = false
+        let turnedOn = room.ask([click("Interrupteur Zoom")]).shown, looked = room.ask([click("Aide")]).shown
+        Inspector.testUnder = { _ in ([("case", "")], ["AXCheckBox", "AXSwitch", "AXWindow"]) }   // as some panes have it: no name of its own
+        let nameless = room.ask([("click", ["x": 500, "y": 500, "label": "Zoom"])]).shown
+        Inspector.testUnder = { _ in ([], []) }
+        Inspector.testToggle = true
+        let turnedOff = room.ask([click("Interrupteur Zoom")]).shown
+        check("Allumer l'interrupteur d'une app dans Confidentialité attend le oui, l'éteindre ou regarder non", turnedOn == "? " + L("Je clique sur « %@ » ?", "Interrupteur Zoom") + " [allow]"
+              && nameless == "? " + L("Je clique sur « %@ » ?", "Zoom") + " [allow]" && looked.isEmpty && turnedOff.isEmpty, "\(turnedOn) ; \(nameless) ; \(looked) ; \(turnedOff)")
+        room.front(["Messages"], [("AXStaticText", "Je te dois 50 €"), ("AXTextField", "Message"), ("AXButton", "Envoyer")])
+        let message = room.ask([click("Envoyer")]).shown
+        room.front(["Banque"], [("AXLink", "Envoyer 50 €")])
+        let transfer = room.ask([click("Envoyer 50 €")]).shown
+        check("« Envoyer 50 € » attend le oui, un message qui parle d'argent ses trois secondes", transfer == "? " + L("Je clique sur « %@ » ?", "Envoyer 50 €") + " [pay]" && !message.isEmpty && !message.hasPrefix("?"), "\(transfer) ; \(message)")
+        // Last, as what is typed there is never found back. Nothing tells what has the keyboard: it may be that button.
+        room.front(["Alerte"], dialog)
+        let typed = [" ", "\n", "Bonjour\n"].map { room.ask([(name: "type_text", args: ["text": $0])]).shown }
+        check("Un texte tapé qui presse ce bouton attend le oui", typed.allSatisfy { $0.hasPrefix("? " + L("%@ J'autorise ?", zoom)) }, "\(typed)")
     }
 
     /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any, Iterable, Optional
 from urllib.parse import unquote
 
@@ -217,6 +218,127 @@ HARMLESS = (
     r"|(?<!\bthe )(?<!\bto )(?<!\bempty )(?<!\brecycle )(?<!\bin )(?<!\byour )\bbin\b(?:(?=.*[^\W\d])|(?<=\w bin))"
 )
 
+# Giving an access, and sending money. Read on plain words (no accent, no sign), the money on folded ones; the Mac app gets
+# these with the others (commands._guard) and holds no copy. A name first: « Autoriser », « Toujours autoriser », "Allow Once",
+# « Zugriff erlauben »; in German the verb comes last, and « nicht » before it says no.
+_NO_DE = r"(?!nicht |nie |niemals |kein)"
+_OR = r"(?! (?:ou|or|o|oder)\b)"   # « Autoriser ou bloquer les notifications » is the title of a help page
+ALLOWS = (r"^(?:(?:oui|yes|si|ja|ok|okay|toujours|always|siempre|immer|tout|i|je|j|l|\w+ (?:\w+ )?(?:et|and|y|und)) ){0,3}"
+          r"(?:(?:autoriser|autorisez|(?<=j )autorise|(?:accorder|donner|activer) (?:\w+ ){0,3}?acces|(?:accorder|donner) (?:\w+ ){0,3}?(?:autorisations?|permissions?|controle)|accorder$"
+          r"|laisser (?:\w+ ){1,8}?(?:acceder|controler)|allow|authori[sz]e|(?:grant|give|enable) (?:\w+ ){0,4}?access|(?:grant|give) (?:\w+ ){0,4}?(?:permissions?|consent|control)|grant$"
+          r"|let (?!us |me |s )(?:\w+ ){1,8}?(?:access|control)|permitir(?:l[eo]s?|las?)?|permito|autorizar(?:l[eo]s?|las?)?|autorizo"
+          rf"|(?:conceder|dar|otorgar|habilitar) (?:\w+ ){{0,3}}?(?:acceso|permisos?|autorizacion|control)|(?:conceder|otorgar)$)\b{_OR}|(?:se fier|faire confiance|fais confiance|confiar|confio)\b)"
+          r"|^(?:(?:oui|yes|ok|okay|always|i|\w+ and (?=trust (?:this|the|all))) ){0,3}trust\b"
+          r"(?! (?:us|me|and|or|in|wallet|safety|cent(?:er|re)|score|bank|funds?|portal|report|hub|index|issues)\b)"
+          rf"|^(?:{_NO_DE}\w+ ){{0,9}}(?:(?:erlauben|zulassen|gestatten|autorisieren)\b{_OR}|(?:zugriff|zugang|berechtigung(?:en)?|erlaubnis) (?:gewahren|erteilen|geben|genehmigen)\b|zugriff aktivieren\b)"
+          r"|^gewahren$|^steuerung (?:\w+ ){0,3}?ubergeben$|^(?:ja )?ich vertraue\b(?!.* nicht\b)|^(?:(?:immer|ja|diesem|dem|der|den|dieser|allen|autoren|ordner|arbeitsbereich) (?:\w+ ){0,3})?vertrauen$")
+# What lets nobody in: a sound, the comments, a word cut at the end of a line. Never with « et le micro » behind.
+ORDINARY = (r"^(?:(?:toujours|always|siempre) )?(?:autoriser|allow|permitir) (?:notifications to|les notifications a|que las notificaciones"
+            r"|(?:le |les |la |l |el |los |las )?(?:son|sons|sounds?|sonidos?|commentaires|comments?|comentarios|reponses|replies|respuestas|cesure|hyphenation|division de palabras|lecture automatique|autoplay|reproduccion automatica"
+            r"|(?:fenetres |ventanas )?(?:pop ?ups?|contextuelles|surgissantes|emergentes))(?:$| (?:on|in|for|sur|dans|en|de|des|du|pour|para)\b(?!.* (?:et|and|y)\b)))"
+            r"|^(?:ton|tone|sounds?|kommentare|antworten|silbentrennung|pop ?ups?|automatische wiedergabe)(?: (?:im|in|auf|bei|fur|von)(?: \w+){1,4})? (?:zulassen|erlauben)$")
+# A link, a row or a text only when it is that and nothing more: the rest speaks of it (« Autoriser les fenêtres pop-up »).
+ALLOWS_ALONE = (r"^(?:(?:toujours|always|siempre|immer) )?(?:autoriser|allow|authori[sz]e|permitir|autorizar|erlauben|zulassen|autorisieren)"
+                r"(?: (?:l |the |el )?(?:acces|access|acceso)| siempre| once| une fois| una vez)?$"
+                r"|^(?:accorder l |grant |conceder (?:el )?)(?:acces|access|acceso)$|^(?:den )?zugriff (?:erlauben|zulassen|gewahren|gestatten)$")
+# A switch has to say what it opens: « Autoriser la mise en veille » is not one of these.
+OPENS = (r"\b(?:acced\w+|acces|access|acceso|controle|control|controlar|remote|a distance|remoto|zugriff|zugreifen|fern(?:zugriff|steuer)\w*|micro|microphone|microfono|mikrofon|camera|camara|kamera"
+         r"|position|localisation|location|ubicacion|standort)\b")
+# Then the words of a dialog: « « Studio » souhaite accéder au micro », "Allow “Studio” to use Bluetooth?". What is done says it is an
+# access; or what is seen, changed or shared is the user's own (« lire vos messages », never « voir ton devis »).
+_DO_FR = (r"acced(?:er|e|ent)|acces|utiliser|controler|administrer|surveiller|capturer|filmer|enregistrer (?:le contenu|l|le son|du son|votre|vos|ton|ta|tes)|notifications?"
+          r"|des (?:modifications|changements)|installer|s associer|autorisation|permission")
+_SEE_FR = r"modifier|gerer|lire|voir|consulter|connaitre|ajouter|partager|determiner|suivre|rechercher|detecter|trouver|connecter|communiquer|enregistrer|obtenir"
+_DO_EN = r"access|use|control|record|administer|monitor|capture|install|pair|notifications?|make changes|authorization|permission"
+_SEE_EN = r"modify|change|edit|manage|read|see|view|know|add|share|determine|track|find|connect|communicate|save|get"
+_DO_ES = (r"acced\w+|acceso|us(?:ar|e|en)|utili(?:zar|ce|cen)|controlar|controle|gra(?:bar|be)|administrar|administre|supervisar|capturar?|instalar|instale|emparejar\w*|notificaciones|cambios"
+          r"|permiso|autorizacion")
+_SEE_ES = (r"modifi(?:car|que)|cambi(?:ar|e)|gestionar|gestione|leer|lea|ver|vea|conocer|conozca|saber|anad(?:ir|a)|compartir|comparta|determinar|encontrar|encuentre|buscar|busque|conectar\w*|conecte"
+           r"|comunicarse|guardar|guarde|obtener")
+_DO_DE = (r"zugriff\w*|zugreifen|verwenden|benutzen|nutzen|steuern|aufnehmen|aufzeichnen|uberwachen|installieren|kopplung|anderungen|mitteilungen|benachrichtigungen|erlaubnis|berechtigung")
+_SEE_DE = r"verwalten|andern|bearbeiten|lesen|sehen|kennen|wissen|hinzufugen|teilen|bestimmen|finden|suchen|verbinden|verbindung|kommunizieren|speichern|abrufen"
+_OWN = (r"positions?|localisation|ecran|fichiers|dossiers|contacts|comptes?(?! rendu)|ordinateur|mac|pc|appareils?|peripheriques?|apps?|applications?|micro|microphone|camera|webcam|photos?|phototheque|messages"
+        r"|e mails|emails|mails|(?:adresse|address) (?:e mail|email)|email address|courriels|calendriers?|agenda|rappels|donnees|profil|presse papiers?|reseau|mots? de passe|historique|favoris|onglets?|reglages"
+        r"|parametres|audio|port (?:de )?serie|location|screen|files|folders|accounts?|computer|devices?|library|calendars?|reminders|data|profile|clipboard|network|passwords?|history|bookmarks|tabs?|settings"
+        r"|serial port|ubicacion|pantalla|archivos|carpetas|contactos|cuentas?|ordenador|dispositivos?|aplicacion(?:es)?|microfono|camara|fotos?|fototeca|mensajes|correos|calendarios?|recordatorios|datos|perfil"
+        r"|portapapeles|red|contrasenas?|historial|marcadores|pestanas?|ajustes|configuracion|puerto serie|standort|ort|bildschirm\w*|dateien|ordner|kontakte|konto|konten|gerate?n?|anwendung(?:en)?"
+        r"|mikrofon|kamera|mediathek|fotomediathek|nachrichten|kalendern?|erinnerungen|daten|zwischenablage|netzwerk\w*|passworter|verlauf|lesezeichen|einstellungen|seriellen port")
+_ANY = rf"(?:{_DO_FR}|{_DO_EN}|{_DO_ES}|{_DO_DE})"
+_TO_FR, _TO_EN, _TO_ES, _TO_DE = (rf"(?:{do}|{see})" for do, see in ((_DO_FR, _SEE_FR), (_DO_EN, _SEE_EN), (_DO_ES, _SEE_ES), (_DO_DE, _SEE_DE)))
+WANTS = (r"(?:(?<!\bje )(?<!\bon )(?:souhaite(?:nt)?|veut|veulent|voudrai(?:t|ent)|aimerai(?:t|ent)|tente(?:nt)? de)"
+         r"|(?<!\bvotre )(?<!\bta )(?<!\bla )(?<!\bune )(?<!\bcette )demande(?:nt)? (?:a|l acces|l autorisation|la permission)"
+         r"|(?:wants|(?<!\byou )(?<!\bwe )(?<!\bi )would like)(?: access| permission)?(?: to)?|(?:is|are) (?:requesting|asking for)(?: \w+)?(?: to)?|requests (?:access|permission) to|needs (?:access|permission) to"
+         r"|(?<=\w )(?<!\bque )(?<!\bsi )(?<!\busted )(?<!\brealmente )(?:quieren?|desean?|solicitan?|necesitan? (?:permiso|acceso))|mochten?(?! sie\b))")
+_WISH = r"(?:voulez vous|souhaitez vous|veux tu|souhaites tu|acceptez vous)"
+GRANTS = "|".join((
+    rf"\b{WANTS} (?:\w+ ){{0,14}}?{_ANY}\b",
+    rf"\b{WANTS} (?=(?:\w+ ){{0,18}}?(?:{_OWN})\b)(?:\w+ ){{0,18}}?(?:{_SEE_FR}|{_SEE_EN}|{_SEE_ES}|{_SEE_DE})\b",
+    r"\b(?:wants|requests|requesting) (?:access|permission)\b|\bwill (?:\w+ ){1,8}zugreifen\b|\b(?:demande|has requested|ha solicitado|hat) (?:\w+ ){0,3}?(?:autorisations|permissions|permisos|berechtigungen)\b",
+    rf"^(?:{_WISH} )?(?:autoriser|accorder a|permettre a) (?:\w+ ){{0,14}}?(?:{_TO_FR}|mettre en contact|enregistrement|capture|diffusion)\b",
+    rf"^{_WISH} (?:vraiment )?(?:autoriser|faire confiance|vous fier|te fier)\b|^{_WISH} que (?:\w+ ){{1,10}}?(?:acced(?:e|ent)|sache|puisse {_TO_FR})\b|^(?:faire confiance|se fier) a\b|^(?:faites vous|fais tu) confiance\b",
+    rf"^(?:(?:do|would) you (?:want|like) to )?(?:(?:allow|authori[sz]e) (?:\w+ ){{0,14}}?(?:{_TO_EN}|recording|broadcast)|let (?!us |me |s )(?:\w+ ){{1,8}}?(?:access|control|record|use)|(?:give|grant) (?:\w+ ){{0,14}}?(?:access|permission))\b",
+    r"^(?:do|would) you (?:really )?(?:want|like|wish) to (?:allow|trust|authori[sz]e|grant)\b|^(?:do you )?trust (?:this|the)\b",
+    rf"^(?:(?:quieres|quiere|deseas?) )?(?:(?:permitir|autorizar) (?:\w+ ){{0,14}}?(?:{_TO_ES}|captura|grabacion|retransmision)|dar (?:\w+ ){{0,3}}?(?:acceso|permiso))\b",
+    r"^(?:quieres|quiere|deseas?) (?:permitir|autorizar|confiar)\b|^confi(?:ar|as?) en\b",
+    rf"^(?:darf|durfen) (?:\w+ ){{0,24}}?{_TO_DE}\b|^(?:vertrauen sie|vertraust du)\b|^bildschirm\w* (?:\w+ ){{0,14}}?(?:erlauben|zulassen)$",
+    r"^(?:mochten sie|mochtest du|wollen sie|willst du) (?:\w+ ){0,24}?(?:zulassen|erlauben|gestatten|vertrauen|zugriff (?:\w+ ){0,8}(?:geben|gewahren|erteilen))\b",
+    r"^(?:mochten sie|mochtest du) dass (?:\w+ ){1,10}?(?:sehen|lesen|wissen|zugreifen|steuern) kann\b|\b(?:avec|with|con|mit) siri(?: benutzen)?$",
+    r"^(?:activer l extension|turn on (?:\w+ ){1,8}?extension|activar la extension)\b|^erweiterung (?:\w+ ){1,14}?aktivieren$"))
+# Chrome writes who asks in one text, and for what in the next; for an extension, only what it can do.
+WANTS_WHAT = rf"\b{WANTS}$|^(?:(?:elle|cette extension(?: chrome)?) peut(?: desormais)?|it can(?: now)?|(?:ahora )?puede|(?:aktualisierte )?berechtigungen)$"
+# On a page, or in an app's own window, only what is the user's own: an article tells of a government that wants to read messages.
+YOURS = (r"\b(?:votre|vos|vous|ton|ta|tes|te|t|your|you|tu|tus|su|sus|dein\w*|dich|dir|ihr\w*"
+         r"|s associer|to pair|emparejarse|kopplung|port de serie|serial port|puerto serie|seriellen port|hid|autorisations supplementaires|additional permissions|permisos adicionales|zusatzliche berechtigungen)\b")
+# The way out beside it; what only closes or explains; and what else says yes there (the words of a cookie banner, which has its own rule).
+REFUSES = (r"^(?:(?:je )?ne|n autoris\w+ pas|non|no|nein|not|(?:i )?don t|do not|never|nunca|nicht|nie|niemals|kein\w*|jamais) .*|^(?:non|no|nein|jamais|never|nunca|pas maintenant|plus tard|(?:maybe )?later|ahora no|mas tarde|spater|jetzt nicht)$"
+           r"|^(?:annuler|cancel|cancelar|abbrechen|quitter|quit|salir|beenden|ignorer|ignore|ignorar|ignorieren|skip|omitir)$"
+           r"|^(?:(?:je|i|toujours|always|siempre|immer) )?(?:refuser?|bloquer|interdire|deny|decline|reject|block|denegar|rechazar|bloquear|ablehnen|verweigern|blockieren)\b.*|^(?:\w+ ){1,4}(?:verweigern|ablehnen|blockieren|nicht \w+|nicht)$")
+CLOSES = r"^(?:fermer|close|cerrar|schliessen)$"
+ASIDE = (r"^(?:en savoir plus|learn more|more info(?:rmation)?|mas informacion|(?:mehr|weitere) (?:erfahren|infos?|informationen)|aide|help|ayuda|hilfe|(?:afficher |show |mostrar )?(?:les )?(?:details|detalles)|details anzeigen"
+         r"|ouvrir (?:les )?(?:reglages|preferences) systeme|open system (?:settings|preferences)|abrir (?:ajustes|preferencias) del sistema|systemeinstellungen offnen"
+         r"|retour|back|atras|zuruck|reduire|agrandir|minimi[sz]e|maximi[sz]e|restore|minimizar|maximizar|minimieren|maximieren)$")
+ACCEPTS = (r"^(?:(?:j |i |ich )?(?:accepter?|accept|agree|akzeptieren?|acepto|approuver|approve|aprobar|genehmigen|stimme zu|zustimmen)|only|seulement|uniquement|solo|nur|al usar(?:se)?|while using|pendant l utilisation"
+           r"|partager|share|compartir|teilen|associer|pair|emparejar|koppeln|connecter|connexion|connect|conectar|verbinden|activer|turn on|enable|activar|aktivieren|installer|install|instalar|installieren"
+           r"|deverrouiller|unlock|desbloquear|entsperren|suivant|next|siguiente)\b"
+           r"|\b(?:add only|ajout uniquement|solo anadir|nur hinzufugen)$")
+# A page's banner: its words; its buttons, that name nothing else (« Authorize Cookie Jar » names an app); and a request that is only for them.
+_THEM = r"(?:cookies|traceurs|trackers)"
+COOKIES = (rf"\b{_THEM}\b|\bcookie (?:policy|settings|preferences|notice|consent|banner|richtlinien?|einstellungen|hinweise?)\b"
+           r"|\binform\w+ (?:\w+ ){0,5}?(?:sur un appareil|on a device|en un dispositivo|auf einem (?:end)?gerat)\b")
+BANNER = (r"^(?:(?:oui|yes|si|ja|ok|i|j|tout|tous|toutes|all|alle|alles|todo|todos|todas|les|the|las|los|la|l|die|autoriser|autorise|allow|permitir|permito|zulassen|erlauben|accepter|accept|et|and|y|und"
+          r"|fermer|close|cerrar|schliessen|continuer|continue|continuar|weiter|selection|seleccion|auswahl|selected|choix|choices|uniquement|only|solo|nur|cookies?|traceurs|trackers|tiers|third|party|de|terceros|drittanbieter"
+          r"|essentiels|necessaires|essential|necessary|necesarias|notwendige|optional|optionnels|facultatifs|opcionales|optionale)(?: |$))+$")
+ASKS_COOKIES = (rf"\b{WANTS} (?:\w+ ){{0,2}}?(?:(?:utiliser|deposer|placer|stocker|enregistrer|use|set|store|place|save|usar|utilizar|guardar) (?:\w+ ){{0,3}}?{_THEM}\b|{_THEM} (?:\w+ ){{0,3}}?(?:verwenden|setzen|speichern|nutzen)\b)"
+                rf"|^(?:nos|our|nuestros|unsere) (?:\d+ )?(?:partenaires|partners|socios|partner) {WANTS} .*\b(?:{_THEM}|sur un appareil|on a device|en un dispositivo|auf einem gerat)\b")
+# What a page holds back until it is allowed: « YouTube est désactivé ».
+HELD = r"\b(?:est|sont|is|are|esta|estan|ist|sind) (?:desactivee?s?|bloquee?s?|disabled|blocked|desactivad[oa]s?|bloquead[oa]s?|deaktiviert|blockiert)$"
+# Its switches give an access to one app each, in a privacy page of the Mac's settings.
+PANES = (r"^(?:autorise[rz] les (?:applications|apps) (?:ci dessous|suivantes|et services suivants)|allow the (?:applications|apps) (?:and services )?below"
+         r"|permite (?:a|que) las (?:aplicaciones|apps) (?:siguientes|y los servicios siguientes)|erlaube (?:den )?(?:apps unten|unten stehenden apps)"
+         r"|les apps disposant de ce type d acces|apps with this access can|las apps con este acceso pueden|apps mit diesem zugriff konnen"
+         r"|les apps affichees ici ont demande l acces|apps that appear here have requested access|las apps que aparecen aqui han solicitado acceso|apps die hier angezeigt werden haben zugriff)\b")
+_MONEY = r"(?:€|(?:(?<![a-z])(?:us|ca|au|nz|hk|mx|a|c|r|s))?\$|£|¥|₹|(?<![a-z])(?:eur|usd|gbp|chf|cad|aud|mxn|brl|inr|sek|nok|dkk|pln|kr|zł|euros?|dollars?)(?![a-z]))"
+_SUM = rf"(?:{_MONEY}\s?\d[\d\s.,']*|\d[\d\s.,']*{_MONEY})"
+# « Envoyer 50 € », "50 € an Paul senden", « Vous allez envoyer 50 € à Paul »; never « Envoyer « je te dois 50 € » ».
+SENDS_MONEY = (r"^\W*(?:(?!how )\w+ (?:et|and|y|to) |\w+: )?(?:(?:voulez|souhaitez)[- ]vous (?:vraiment )?|vous allez |veux[- ]tu (?:vraiment )?|tu vas |(?:do|are) you (?:really |sure you )?want to |you(?:'re| are) (?:about to )?"
+               r"|quieres |quiere |vas a |va a |estas |oui, ?|yes, ?|si, ?)?(?:envoye[rz]|envoies|virer|send|sending|enviar|enviando|envias?|senden|sendest|sende|schicken?)"
+               rf" (?:(?:maintenant|now|ahora|jetzt|les|la somme de|un montant de|the|the amount of|los|la cantidad de) )*(?:(?:a|to) \w+ (?:\w+ )?)?{_SUM}"
+               rf"|^\W*(?:(?:mochten sie|mochtest du|wollen sie|ja,?|jetzt|sie|du|die) )*{_SUM}\s?(?:jetzt )?(?:an .{{1,60}}? )?(?:jetzt )?(?:senden|absenden|abschicken|schicken|verschicken|versenden)\b")
+SENDS_ONLY_MONEY = rf"^(?:envoyer|send|enviar) (?:(?:maintenant|now|ahora) )?{_SUM}$|^(?:jetzt )?{_SUM}\s?(?:jetzt )?senden$"   # and nothing more: a row, a text
+SENDS = (r"^(?:envoyer|send|enviar|(?:jetzt |das geld |geld )?(?:senden|absenden|abschicken|schicken|verschicken|versenden))"
+         r"(?: (?:maintenant|now|ahora|de l argent|l argent|(?:the )?money|(?:el )?dinero))?$"
+         r"|^(?:envoyer|send|enviar) (?:a|to) \w+(?: \w+){0,3}$|^an \w+(?: \w+){0,3} senden$")
+# The labels of a transfer's form. A mail about one has a subject, or a place for its message, and « À » is its own field too.
+HOW_MUCH = r"^(?:montant|amount|importe|cantidad|betrag|you send|vous envoyez|envias|sie senden)\b"
+TO_WHOM = r"^(?:destinataire|beneficiaire|recipient|payee|beneficiary|destinatario|beneficiario|empfanger(?:in)?)\b"
+TO = r"^(?:to|pour|a|an|para)$"
+SUBJECT = r"^(?:objet|subject|asunto|betreff)$"
+WRITES = r"\b(?:message|mensaje|nachricht\w*)\b"
+CONSENT = {"allows": ALLOWS, "ordinary": ORDINARY, "allows_alone": ALLOWS_ALONE, "opens": OPENS, "grants": GRANTS, "wants_what": WANTS_WHAT, "yours": YOURS, "own": rf"\b(?:{_OWN})\b",
+           "refuses": REFUSES, "closes": CLOSES, "aside": ASIDE, "accepts": ACCEPTS, "cookies": COOKIES, "banner": BANNER, "asks_cookies": ASKS_COOKIES, "held": HELD, "panes": PANES,
+           "sends_money": SENDS_MONEY, "sends_only_money": SENDS_ONLY_MONEY, "sends": SENDS, "how_much": HOW_MUCH, "to_whom": TO_WHOM, "to": TO, "subject": SUBJECT, "writes": WRITES}
+_CONSENT = {name: re.compile(pattern) for name, pattern in CONSENT.items()}
+
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
 CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger")
 
@@ -259,6 +381,22 @@ def ends_line(keys: str) -> bool:
     """These keys are a Return, whatever is held with it: in a terminal, the line runs."""
     *held, key = canon_keys(keys).split("+")
     return key.replace("_", "") in ("return", "kpenter", "numenter", "numpadenter") or "ctrl" in held and key in ("j", "m")
+
+
+def presses(keys: str, dialog: bool = False) -> bool:
+    """These keys press the button that has the keyboard; in a ``dialog``, a letter presses the one that has it underlined."""
+    combo = canon_keys(keys)
+    return ends_line(keys) or combo in ("space", "shift+space") or dialog and re.fullmatch(r"(?:alt\+)?[a-z]", combo) is not None
+
+
+def typed_keys(text: str) -> str:
+    """What typing ``text`` presses when no field takes it: a line break is a Return, blanks alone a space."""
+    return "return" if re.search(r"[\r\n]", text) else "space" if text and not text.strip() else ""
+
+
+def pressed_keys(args: dict[str, Any]) -> str:
+    """The keys of one call of computer_use; "" for the mouse."""
+    return {"key": str(args.get("keys") or ""), "type": typed_keys(str(args.get("text") or ""))}.get(str(args.get("action")), "")
 
 
 def may_run(keys: str) -> bool:
@@ -757,7 +895,7 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
     return {}
 
 
-# ── A payment or a deletion: the user says yes first ─────────────────────────
+# ── A payment, a deletion or an access: the user says yes first ─────────────────────────
 
 # What a sentence, or a model's own word for what it does, says of deleting or paying, in the four languages.
 _DELETES_RE = re.compile(r"(?<![a-z])(?:delet|remov|eras|trash|recycle bin|supprim|effac|corbeille|poubelle|elimin|borr(?!ador|ow)|suprim"
@@ -770,7 +908,6 @@ _SURE_RE = re.compile(r"etes[- ]vous (?:bien )?(?:sur|certain)|es[- ]tu (?:bien 
 # Nothing brings it back.
 _FOR_GOOD_RE = re.compile(r"definitivement|irreversible|permanent|(?:can ?not|can't) be undone|definitivamente|no se puede deshacer"
                           r"|endgultig|unwiderruflich|nicht (?:mehr )?ruckgangig")
-_MONEY = r"(?:€|\$|£|¥|(?<![a-z])(?:eur|usd|gbp|chf|euros?|dollars?)(?![a-z]))"
 _AMOUNT_RE = re.compile(rf"{_MONEY}\s?(\d[\d\s.,']*)|(\d[\d\s.,']*){_MONEY}")
 _NUMBER_RE = re.compile(r"\d[\d\s.,']*")
 # What tells one thing from the next in a button's name: a file with its extension, a name in quotes.
@@ -779,6 +916,8 @@ _ALL_RE = re.compile(r"\b(?:tout|tous|toutes|all|everything|todos?|todas|alles?)
 _PRESSED = frozenset({"bouton", "menu", "image", "contrôle", ""})   # "": a control with no name of its own
 _SMALL_WINDOW = 20   # controls: a dialog, not the app's own window
 _DIALOG_REACH = 6    # controls: how far a dialog's buttons stand from its words
+_ACCESS_REACH = 20   # the same, for a page that first lists all that the access is for
+_TEXTS = ("texte", "contrôle", "image")
 
 
 def declared(word: str) -> str:
@@ -854,23 +993,164 @@ def is_bin(name: str) -> bool:
     return re.split(r"\s*[,(\[–—]|\s+-\s|\s+\d", _fold(name))[0] in _BINS
 
 
-def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "") -> tuple[str, str]:
-    """What the dialog in front asks to agree to: ("delete" or "pay", its words), or ("", "")."""
+@lru_cache(maxsize=4096)
+def _says(rule: str, label: str) -> bool:
+    return _CONSENT[rule].search(_plain(label)) is not None
+
+
+def _allows(kind: str, label: str) -> bool:
+    """A control of this kind, called so, gives an access. A question in a text only asks for it."""
+    if kind in _PRESSED or kind == "case":
+        return not label.rstrip().endswith("?") and (kind in ("bouton", "menu", "case") or label.count(" ") < 8) and _says("allows", label) \
+            and not _says("ordinary", label) and (kind != "case" or _says("opens", label))
+    return kind in ("lien", "ligne", "texte") and _says("allows_alone", label)
+
+
+def _about_cookies(name: tuple[str, str], window: list[tuple[str, str]], title: str, app: str) -> bool:
+    """« Tout autoriser », in the banner of a page: its name says nothing else, and the last words before it are about cookies. Or « Autoriser » under a video held back."""
+    if not _says("banner", name[1]):
+        return False
+    if _says("cookies", name[1]):
+        return True
+    asked = dict(_accesses(window, title, app)) if on_web(app, title) else {-1: ""}
+    if name not in window or -1 in asked or _named_so(window, asked):
+        return False
+    speaks = lambda i: window[i][0] in _TEXTS and _says("cookies", window[i][1])  # noqa: E731
+
+    def in_banner(at: int) -> bool:
+        before = range(at - 1, max(-1, at - 1 - _ACCESS_REACH), -1)
+        if (said := next((i for i in before if i in asked or speaks(i)), None)) is not None:
+            return said not in asked
+        beside = window[max(0, at - 2):at]
+        return any(_says("held", text) for _, text in beside) and not any(_says("own", text) or _says("yours", text) for _, text in beside) \
+            or not asked and any(map(speaks, range(at + 1, min(len(window), at + 1 + _DIALOG_REACH))))
+    return all(in_banner(at) for at, control in enumerate(window) if control == name)
+
+
+def _named_so(window: list[tuple[str, str]], asked: dict[int, str]) -> bool:
+    """Who asks has a name that speaks of cookies: no word on them can be trusted then."""
+    return any(re.search(r"\b(?:cookie|traceur|tracker)", _plain(f"{window[i - 1][1] if i > 0 else ''} {said}")) for i, said in asked.items())
+
+
+def _accesses(window: list[tuple[str, str]], title: str, app: str) -> list[tuple[int, str]]:
+    """The sentences in front that say who asks for an access, and for what, each with its place."""
+    web, found = on_web(app, title), []
+    strict = web or len(window) > _SMALL_WINDOW
+    for i, (kind, text) in enumerate([("texte", title), *window], -1):
+        if kind not in _TEXTS:
+            continue
+        if (halves := _says("wants_what", text) and i + 1 < len(window) and window[i + 1][0] in _TEXTS):
+            then = window[i + 1][1]
+            text = f"{text} {then[:1].lower()}{then[1:]}"
+        for said in re.split(r"(?<=[.!?])\s+", text):
+            if (halves and web or _says("grants", said) and (not strict or _says("yours", said))) and not _says("panes", said) \
+                    and not (web and _says("asks_cookies", said)) and not (declared(said) == "pay" and amounts(said)):
+                found.append((i, said))
+                break
+    return found
+
+
+def access_asked(window: Iterable[tuple[str, str]], title: str = "", app: str = "", name: Optional[tuple[str, str]] = None) -> str:
+    """The sentence this button (else the first that says yes) answers, the nearest one; "" when the window has none."""
     window = list(window)
+    at = next((i for i, control in enumerate(window) if (control == name if name in window else _allows(*control) or _agrees(*control))), 0)
+    near = _ACCESS_REACH if on_web(app, title) else len(window) + 1
+    return min(((abs(i - at), said) for i, said in _accesses(window, title, app) if abs(i - at) <= near), default=(0, ""))[1]
+
+
+def _access_dialog(window: list[tuple[str, str]], title: str, app: str, names: Optional[list[tuple[str, str]]] = None) -> str:
+    """The sentence of the dialog in front whose button gives an access. ``names``: the control pressed, that has to be one that says yes there: by its
+    name, or, beside a button that refuses, any other (« Partager », « Associer », an icon)."""
+    small = not on_web(app, title) and len(window) <= _SMALL_WINDOW
+    asked = _accesses(window, title, app)
+    named_so = _named_so(window, dict(asked))
+    for i, said in asked:
+        near = window if small else window[i + 1:i + 1 + _ACCESS_REACH] if i >= 0 else []
+        if not small and not named_so:   # what follows a cookie banner is its own
+            near = near[:next((n for n, (kind, text) in enumerate(near) if kind in _TEXTS and _says("cookies", text)), None)]
+        ways_out = [n for n, (kind, label) in enumerate(near) if _pressable(kind) and (_says("refuses", label) or not small and _says("closes", label))]
+
+        def says_yes(kind: str, label: str, place: Optional[int] = None) -> bool:
+            if any(_says(rule, label) for rule in ("refuses", "closes", "aside")):
+                return False
+            if _agrees(kind, label) or _says("allows", label) or _says("accepts", label):
+                return True
+            return bool(ways_out) and kind in _PRESSED and kind != "menu" and (small or place is None or min(abs(place - n) for n in ways_out) <= 2)
+        yes = {label for n, (kind, label) in enumerate(near) if _pressable(kind) and says_yes(kind, label, n)}
+        if not ways_out and not (small and yes):
+            continue
+        if names is None:   # nothing to give where the only way on is to the settings
+            if yes or small and not any(_says("aside", label) for _, label in near):
+                return said
+        elif any(label in yes and kind != "champ" if (kind, label) in window else _pressable(kind) and says_yes(kind, label)
+                 for kind, label in [name for name in names if name in window] or names):
+            return said
+    return ""
+
+
+def _pressable(kind: str) -> bool:
+    """Not a bubble of a chat, that says « Non » or « Ok » too."""
+    return kind in _PRESSED or kind == "lien"
+
+
+def _allow_button(window: list[tuple[str, str]], title: str, app: str) -> bool:
+    """A button that gives an access, in a dialog or with its way out beside it: the one that Return, or a space, may press."""
+    small = not on_web(app, title) and len(window) <= _SMALL_WINDOW
+    return any(kind in _PRESSED and kind != "menu" and _allows(kind, label) and (small or any(
+        _pressable(other) and (_says("refuses", beside) or _says("closes", beside)) for other, beside in window[max(0, i - _DIALOG_REACH):i + _DIALOG_REACH + 1]))
+               and not _about_cookies((kind, label), window, title, app) for i, (kind, label) in enumerate(window))
+
+
+def _sends_money(kind: str, label: str) -> bool:
+    """« Envoyer 50 € »: not a message, a payment."""
+    if kind in _PRESSED or kind == "lien":
+        return _CONSENT["sends_money"].search(_fold(label)) is not None
+    return kind in ("ligne", "texte") and _CONSENT["sends_only_money"].search(_fold(label)) is not None
+
+
+def _transfer(window: list[tuple[str, str]]) -> bool:
+    """A form with an amount, and who gets it; a mail about one has a subject, or a place for its message and none for the amount."""
+    labels = [(kind, label) for kind, label in window if kind in (*_TEXTS, "champ", "")]
+    has = lambda rule, *kinds: any(_says(rule, label) for kind, label in labels if not kinds or kind in kinds)  # noqa: E731
+    if not has("how_much") or has("subject"):
+        return False
+    if has("how_much", "champ") or any(kind == "champ" and amounts(label) for kind, label in labels):
+        return has("to_whom") or has("to")
+    return has("to_whom") and not has("writes", "champ") and any(amounts(label) for _, label in labels)
+
+
+def dialog_asks(window: Iterable[tuple[str, str]], title: str = "", app: str = "") -> tuple[str, str]:
+    """What the dialog in front asks to agree to: ("delete", "pay" or "allow", its words), or ("", "")."""
+    window = list(window)
+    # First: what it lists of an access may speak of deleting (« Voir, modifier et supprimer vos fichiers »).
+    if (said := _access_dialog(window, title, app)):
+        return "allow", said
+    return _other_dialog(window, title, app)
+
+
+def _other_dialog(window: list[tuple[str, str]], title: str, app: str) -> tuple[str, str]:
+    """The same, for a deletion or a payment."""
     refuses = lambda label: _plain(label) in NO_WORDS  # noqa: E731
-    texts = ("texte", "contrôle", "image")
+    texts = _TEXTS
     if not on_web(app, title) and len(window) <= _SMALL_WINDOW:
         way_out = any(refuses(label) for _, label in window)
         for text in [title, *(label for kind, label in window if kind in texts)]:
             kind = declared(text)
             if (kind == "delete" or kind == "pay" and amounts(text)) and (way_out or _SURE_RE.search(_fold(text))):
                 return kind, text
-        return "", ""
+            if way_out and _CONSENT["sends_money"].search(_fold(text)):
+                return "pay", text
+        return ("pay", "") if _transfer(window) else ("", "")
     # A page, or an app's own window, mostly speaks of deleting: only a question, or a warning, with its two buttons beside it.
     for i, (kind, text) in enumerate(window):
-        if kind not in texts or declared(text) != "delete":
+        if kind not in texts:
             continue
         near = window[max(0, i - _DIALOG_REACH):i + _DIALOG_REACH + 1]
+        if _CONSENT["sends_money"].search(_fold(text)) and any(refuses(label) for _, label in near) and any(
+                _agrees(kind, label) or _says("sends", label) for kind, label in near):
+            return "pay", text
+        if declared(text) != "delete":
+            continue
         if (text.rstrip().endswith("?") or any(_FOR_GOOD_RE.search(_fold(label)) for _, label in near)) \
                 and any(refuses(label) for _, label in near) \
                 and any(_agrees(kind, label) or kind in _PRESSED and _does(kind, label, DELETE_WORDS) for kind, label in near if label != text):
@@ -884,17 +1164,32 @@ def _agrees(kind: str, label: str) -> bool:
 
 def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
             window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "", writing: bool = True) -> str:
-    """"pay" or "delete" when the user has to say yes first, "" when it runs or its few seconds are enough.
+    """"pay", "delete" or "allow" when the user has to say yes first, "" when it runs or its few seconds are enough.
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
     ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
-    names, window, combo = list(names), list(window), canon_keys(keys)
+    names, window, combo, web = list(names), list(window), canon_keys(keys), on_web(app, title)
     if any(_orders(kind, label) for kind, label in names):   # whatever else the page asks
         return "pay"
-    if (combo in ("return", "space") or any(_agrees(kind, label) for kind, label in names)) and (asked := dialog_asks(window, title, app)[0]):
+    pressed = presses(keys, not web and len(window) <= _SMALL_WINDOW)
+    if names and _access_dialog(window, title, app, names):
+        return "allow"
+    if (asked := dialog_asks(window, title, app)[0] if pressed else _other_dialog(window, title, app)[0] if any(_agrees(kind, label) for kind, label in names) else ""):
         return asked
+    given = [(kind, label) for kind, label in names if _allows(kind, label) and not (kind == "case" and web)]
+    # The banner's button by its real name: the model's word for it is not judged apart.
+    if given and not any(_about_cookies(name, window, title, app) for name in ([name for name in given if name in window] or given)):
+        return "pay" if any(_does(kind, label, PAY_WORDS) for kind, label in given) else "allow"
+    if pressed and _allow_button(window, title, app):
+        return "allow"
+    if any(kind == "case" for kind, _ in names) and not web and any(_says("panes", text) for _, text in window):
+        return "allow"
     if combo == "delete" and not writing and any(kind in ("ligne", "image") for kind, _ in window) and any(
             _ERASES_RE.search(_fold(place)) for place in (_page_title(app, title) or [app])[-2:]):
         return "delete"
+    if any(_sends_money(kind, label) for kind, label in names):
+        return "pay"
+    if any(kind in _PRESSED and _says("sends", label) for kind, label in names) and (_transfer(window) or dialog_asks(window, title, app)[0] == "pay"):
+        return "pay"
     if not waits:
         return ""
     if combo in DELETE_KEYS and not (combo in TEXT_KEYS and on_web(app, title)):
@@ -910,6 +1205,12 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     return intent if intent in ("pay", "delete") else ""
 
 
+def gives_access(label: Optional[str], window: Iterable[str], app: str = "", keys: str = "") -> bool:
+    """The same, for who knows the names in front and not what kind of controls they are."""
+    kind = "contrôle"
+    return yes_for([] if keys else [(kind, label or "")], waits=False, keys=keys, window=[(kind, text) for text in window], app=app) == "allow"
+
+
 def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
     """The button of the page in front that pays an amount, "" when there is none: Return in a field could be that button."""
     if not on_web(app, title):
@@ -917,7 +1218,8 @@ def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
     window = list(window)
     texts = [title, *(label for _, label in window)]
     total = any(amounts(text) for text in texts) and any(_match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS)
-    return next((label for kind, label in window if kind == "bouton" and (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS + ORDER_WORDS)), "")
+    return next((label for kind, label in window if kind == "bouton" and (
+        (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS + ORDER_WORDS) or _sends_money(kind, label) or _says("sends", label) and _transfer(window))), "")
 
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
@@ -1061,11 +1363,12 @@ class Policy:
 
     # ── decisions ───────────────────────────────────────────────────────────
     def check_computer_use(self, args: dict[str, Any], *, target_app: Optional[str] = None,
-                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None) -> Verdict:
+                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None, window: Optional[Iterable[str]] = None) -> Verdict:
         """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands),
         ``target_title`` its window's title;
         ``label_for(index)`` returns that capture's label for an element index, or None;
-        ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there."""
+        ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there;
+        ``window``: all the labels of that capture, to ask for what gives an access too. Talaria's own hands do it with yes_for."""
         action = str(args.get("action") or "").strip().lower()
         named_app = args.get("app") if isinstance(args.get("app"), str) else None
         if named_app and self.app_blocked(named_app):
@@ -1091,6 +1394,9 @@ class Policy:
                 and self.in_chat(target_app, target_title):
             return ("approve", f"Talaria: Return sends the message in {target_app or target_title}. "
                                "Confirm before it runs.")
+        # What presses the button of a dialog: Return, a space, or either typed.
+        if window is not None and (pressed := pressed_keys(args)) and gives_access(None, window, target_app or "", pressed):
+            return ("approve", "Talaria: the dialog in front asks for an access, and this may give it. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is not None and callable(label_for):
             try:
                 label = label_for(int(args["element"]))
@@ -1099,6 +1405,8 @@ class Policy:
             if (word := self.confirm_word_in(label)) is not None:
                 return ("approve", f"Talaria: “{label}” looks like a send, payment or deletion "
                                    f"(matched “{word}”). Confirm before it runs.")
+            if window is not None and gives_access(label, window, target_app or ""):
+                return ("approve", f"Talaria: “{label}” gives an access. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is None and args.get("coordinate") is not None:
             under = labels_at(args["coordinate"]) if callable(labels_at) else None
             if under is None:
@@ -1108,6 +1416,8 @@ class Policy:
                 if (word := self.confirm_word_in(label)) is not None:
                     return ("approve", f"Talaria: the click lands on “{label}”, which looks like a send, payment or "
                                        f"deletion (matched “{word}”). Confirm before it runs.")
+                if window is not None and gives_access(label, window, target_app or ""):
+                    return ("approve", f"Talaria: the click lands on “{label}”, which gives an access. Confirm before it runs.")
         if action == "key":
             if canon_keys(str(args.get("keys") or "")) in {canon_keys(c) for c in CONFIRM_KEYS}:
                 return ("approve", f"Talaria: the shortcut {args.get('keys')} usually sends or deletes. "

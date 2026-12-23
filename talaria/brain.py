@@ -1900,10 +1900,11 @@ class Direct:
 
     def _read(self, text: str, near: float = gestures.NEAR) -> tuple[str, Optional[dict[str, Any]]]:
         """What these words do to the last gesture, and the gesture to do now."""
-        if not self.kinds or not gestures.fold(text):
-            return "", None
         language, last = os.environ.get("TALARIA_LANG") or "en", self.last
         since = time.monotonic() - last.at if last else 0.0
+        opened = last is not None and last.gesture["do"] == "open"
+        if not self.kinds or not gestures.fold(text):   # only the full stop of what the Mac opens has come
+            return ("nothing" if opened and since <= near else ""), None
         if last is None or since > gestures.AGAIN:
             then, gesture = "", gestures.parse(text, language)
         else:
@@ -1911,6 +1912,8 @@ class Direct:
             more = text.strip()[len(last.said):] if text.strip().startswith(last.said) else ""
             if gesture and not self.handed and since <= near and more and not re.search(r"\w", more):   # only its full stop has come
                 return "nothing", None
+            if opened and then == "undo":   # nothing to put back: a plain « annule », for the app
+                return "", None
         return (then, gesture) if gesture is None or gesture["do"] in self.kinds else ("", None)
 
     def _begin(self, n: str, text: str, then: str, gesture: dict[str, Any]) -> tuple[_Done, Optional[_Done]]:
@@ -1998,8 +2001,9 @@ class Direct:
         elif gesture and kind in ("begun", "done", "same"):
             if mine:
                 mine.at = time.monotonic()
-            else:
+            elif then != "begun":   # else another gesture came meanwhile, and stays the last
                 self._begin(n, text, then, gesture)
+                self.asked[n] = (text, "begun", gesture)
             if kind != "begun":
                 self.keep(text, str(message.get("show") or kind))
 

@@ -415,6 +415,30 @@ def test_what_the_mac_could_not_open_is_not_the_last_one(app, monkeypatch):
     assert "ouvre les réglages" not in [m["content"] for m in mac.seen[0]]
 
 
+def test_what_is_opened_has_no_undo(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50))
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    mac.ask(2, "ouvre Notes")
+    mac.send("gesture_done", n=2, kind="begun")
+    assert mac.ask(3, "annule") == {"type": "gesture", "n": 3, "gesture": None, "then": ""}   # and the sound before it is left alone
+    assert mac.ask(4, ".")["then"] == "nothing"   # its full stop, that comes after it
+
+
+def test_an_app_that_shows_up_late_does_not_take_the_place_of_the_sound(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre Notes")
+    mac.send("gesture_done", n=1, kind="begun")
+    mac.ask(2, "baisse le son")
+    mac.do(2)
+    mac.send("gesture_done", n=1, kind="done", show="Notes est ouvert.")
+    assert mac.ask(3, "non")["then"] == "undo"
+    mac.task("t1", "et maintenant ?")
+    assert "ouvre Notes" in [m["content"] for m in mac.seen[0]]
+
+
 def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
     monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
     mac = app(Device(50))

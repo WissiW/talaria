@@ -1616,6 +1616,12 @@ final class SessionController {
     var testShown: ((_ asks: Bool, _ text: String) -> Bool)?
     /// The app or the address that would be opened.
     var testOpens: ((String) -> Void)?
+    /// Stands for macOS when something opens: what it answers, the app in front and whether it has a window.
+    struct Mac {
+        var open: (URL) -> Error? = { _ in nil }
+        var front: () -> (app: URL, window: Bool)? = { nil }
+    }
+    var testMac: Mac?
     func testHere(_ here: SafetyGuard.Here?, chat: Bool? = nil) { safety.testHere = here; safety.testChat = chat }
     func testGoesLive() { goLive() }
     func testGemini() { engine = "gemini"; phase = .live }
@@ -2446,10 +2452,10 @@ final class SessionController {
             return (result["took_over"] as? Bool) == true || (result["cancelled"] as? Bool) == true || result["ended"] != nil
                 || result["skipped"] != nil || args["_try"] != nil ? nil : false
         }
-        // A switch that did not change, something else than the control it named, or nothing found to read: not proven,
-        // so no tick yet.
+        // A switch that did not change, something else than the control it named, nothing found to read, or an app asked for and not
+        // there yet: not proven, so no tick yet.
         let missed = result["under_cursor"] != nil && !((args["label"] as? String) ?? "").isEmpty
-        return result["unchanged"] != nil || missed || (result["found"] as? Bool) == false ? nil : true
+        return result["unchanged"] != nil || missed || (result["found"] as? Bool) == false || (result["seen"] as? Bool) == false ? nil : true
     }
 
     /// A model that is lost clicks the same thing again and again. A switch is clicked once per request, anything
@@ -2490,7 +2496,7 @@ final class SessionController {
             guard let r = entry["result"] as? [String: Any] else { return false }
             if let value = r["value"], looksLikeResult("\(value)") { proven = true }
             guard (r["ok"] as? Bool) == true, r["under_cursor"] == nil, r["skipped"] == nil, r["refused"] == nil,
-                  r["unchanged"] == nil, (r["found"] as? Bool) != false, (r["landed"] as? Bool) != false || proven
+                  r["unchanged"] == nil, (r["found"] as? Bool) != false, (r["seen"] as? Bool) != false, (r["landed"] as? Bool) != false || proven
             else { return false }
         }
         return !results.isEmpty
@@ -3325,7 +3331,7 @@ final class SessionController {
             actuator.drag(from: point, to: end)
             return ["ok": true]
         case "open_app":
-            let out = openApp((args["name"] as? String) ?? "")
+            let out = openApp((args["name"] as? String) ?? "", direct: args["_try"] != nil)
             openedHere = openedHere || (out["ok"] as? Bool) == true
             return out
         case "read":
@@ -3354,9 +3360,9 @@ final class SessionController {
             if let testOpens { testOpens(raw); return ["ok": true] }
             if settingsLink {
                 let settingsApp = NSWorkspace.shared.urlForApplication(toOpen: url)
-                DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
-                if let settingsApp { _ = waitInFront(settingsApp, seconds: 3) }  // its controls are then waited for by label
-                return ["ok": true, "opened": raw]
+                launch(url)
+                guard let settingsApp else { return ["ok": true, "opened": raw] }
+                return opened(["ok": true, "opened": raw], seen: waitInFront(settingsApp, seconds: 3, still: false) && windowFrame != nil)  // its controls are then waited for by label
             }
             // In the browser the user named (« dans Safari »), else the default one; the result says which app took it.
             let before = Inspector.frontApp()
@@ -3373,16 +3379,16 @@ final class SessionController {
                 how.activates = true
                 DispatchQueue.main.sync { NSWorkspace.shared.open([url], withApplicationAt: found.url, configuration: how) }
             } else {
-                DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+                launch(url)
             }
-            waitOpened(browser, before: before, seconds: 3)
+            let seen = waitOpened(browser, before: before, seconds: 3)
             // The page loads after the browser is in front: wait for it to change and settle, so the next look (or
             // the next step) sees the page, not a blank one; a screen that does not move at all is ready already.
             let started = currentGeneration
             _ = screen.waitForChange(maxWait: 3, quietAfter: 1.0) { self.currentGeneration != started || self.stopRequested }
             let name = Inspector.frontApp()?.localizedName
                 ?? browser.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
-            return name.map { ["ok": true, "in": $0] } ?? ["ok": true]
+            return opened(name.map { ["ok": true, "in": $0] } ?? ["ok": true], seen: seen)
         default:
             return ["ok": false, "error": "Unknown tool \(name)."]
         }
@@ -3658,27 +3664,43 @@ final class SessionController {
         return true
     }
 
+    private func launch(_ url: URL) {
+        if let testMac { _ = testMac.open(url); return }
+        DispatchQueue.main.sync { _ = NSWorkspace.shared.open(url) }
+    }
+
+    /// The app at `url` is in front; the frame of the window in front, nil when there is none.
+    private func inFront(_ url: URL) -> Bool { testMac.map { $0.front()?.app == url } ?? AppFinder.same(Inspector.frontApp(), url) }
+    private var windowFrame: CGRect? {
+        guard let testMac else { return Inspector.frontWindowFrame() }
+        return testMac.front()?.window == true ? .zero : nil
+    }
+
+    /// What an opening says: with "seen", whether it came in front with a window; without it when that cannot be known.
+    private func opened(_ result: [String: Any], seen: Bool) -> [String: Any] {
+        testMac != nil || AXIsProcessTrusted() ? result.merging(["seen": seen]) { $1 } : result
+    }
+
     /// After a link is opened: waits for the app that takes it. The browser once it is in front; or, at once, any
     /// other app that came forward instead (a link a native app handles): waiting for the browser then only costs
     /// seconds, and pushing it forward would hide the app that has the link. The browser is pushed only while
-    /// nothing at all has come forward.
-    private func waitOpened(_ expected: URL?, before: NSRunningApplication?, seconds: TimeInterval) {
+    /// nothing at all has come forward. True when one is there with a window.
+    private func waitOpened(_ expected: URL?, before: NSRunningApplication?, seconds: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         let started = Date()
         let me = ProcessInfo.processInfo.processIdentifier
         var nextPush = Date().addingTimeInterval(1.0)
         while Date() < deadline && !stopRequested {
-            if let app = Inspector.frontApp() {
-                if let expected, AppFinder.same(app, expected) {
-                    _ = waitInFront(expected, seconds: max(0.2, deadline.timeIntervalSinceNow))
-                    return
-                }
+            if let expected, inFront(expected) {
+                return waitInFront(expected, seconds: max(0.2, deadline.timeIntervalSinceNow)) && windowFrame != nil
+            }
+            if testMac == nil, let app = Inspector.frontApp() {
                 // Another app took it (a map link opens Maps). A system prompt (« Open with? ») is not an app: wait on.
                 if app.processIdentifier != before?.processIdentifier, app.processIdentifier != me,
                    app.activationPolicy == .regular,
-                   Inspector.frontWindowFrame() != nil || Date().timeIntervalSince(started) > 1.5 { return }
+                   Inspector.frontWindowFrame() != nil || Date().timeIntervalSince(started) > 1.5 { return Inspector.frontWindowFrame() != nil }
             }
-            if let expected, Date() >= nextPush, Inspector.frontApp()?.processIdentifier == before?.processIdentifier {
+            if testMac == nil, let expected, Date() >= nextPush, Inspector.frontApp()?.processIdentifier == before?.processIdentifier {
                 nextPush = Date().addingTimeInterval(0.7)
                 for app in NSWorkspace.shared.runningApplications where AppFinder.same(app, expected) && !app.isTerminated {
                     AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
@@ -3687,6 +3709,7 @@ final class SessionController {
             }
             usleep(50_000)
         }
+        return false
     }
 
     private var openedAt = Date.distantPast   // the last open_app: its window may still be settling
@@ -3717,19 +3740,19 @@ final class SessionController {
         let wanted = url
         let deadline = Date().addingTimeInterval(seconds)
         // Already in front with a window: nothing to wait for.
-        if AppFinder.same(Inspector.frontApp(), wanted), Inspector.frontWindowFrame() != nil { return true }
+        if inFront(wanted), windowFrame != nil { return true }
         var frontSince: Date?
         var ready: (frame: CGRect, since: Date)?
         var nextPush = Date().addingTimeInterval(0.35)
         while Date() < deadline && !stopRequested {
-            if let app = Inspector.frontApp(), AppFinder.same(app, wanted) {
+            if inFront(wanted) {
                 // macOS says "in front" a little before the window takes clicks: the first one was lost (12 × 7 typed
                 // as 2 × 7). Wait for the window to be there, and still, for a moment; but an app that has been in
                 // front 1.5 s is ready enough, even if a window still moves (Safari restoring its tabs): failing it
                 // there cost a whole trip to the model.
                 if frontSince == nil { frontSince = Date() }
                 if Date().timeIntervalSince(frontSince!) > 1.5 { return true }
-                if let frame = Inspector.frontWindowFrame() {
+                if let frame = windowFrame {
                     if !still { return true }
                     if ready?.frame != frame { ready = (frame, Date()) }
                     if Date().timeIntervalSince(ready!.since) >= 0.35 { return true }
@@ -3739,7 +3762,7 @@ final class SessionController {
                 ready = nil
                 // Should macOS not bring it forward (it may decline a background app's request), ask the app itself,
                 // through accessibility.
-                if Date() >= nextPush {
+                if testMac == nil, Date() >= nextPush {
                     nextPush = Date().addingTimeInterval(0.7)
                     for app in NSWorkspace.shared.runningApplications
                     where AppFinder.same(app, wanted) && !app.isTerminated {
@@ -3750,10 +3773,11 @@ final class SessionController {
             }
             usleep(50_000)
         }
-        return !stopRequested && AppFinder.same(Inspector.frontApp(), wanted)  // in front at the end
+        return !stopRequested && inFront(wanted)  // in front at the end
     }
 
-    private func openApp(_ name: String) -> [String: Any] {
+    /// `direct`: a simple command, 3 s at most; an app still not there is on its way, not a failure.
+    private func openApp(_ name: String, direct: Bool = false) -> [String: Any] {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ["ok": false, "error": "name is required."] }
         if let testOpens { testOpens(trimmed); return ["ok": true] }
@@ -3785,12 +3809,14 @@ final class SessionController {
                 opened = found.name
             }
             if let location {
-                wasInFront = AppFinder.same(Inspector.frontApp(), location) && Inspector.frontWindowFrame() != nil
-                let how = NSWorkspace.OpenConfiguration()
-                how.activates = true
-                workspace.openApplication(at: location, configuration: how) { _, error in
+                wasInFront = inFront(location) && windowFrame != nil
+                let told: (Error?) -> Void = { error in
                     if let error { Trace.log("OUVERTURE refusée par macOS : \(error.localizedDescription) (\((error as NSError).code))") }
                 }
+                if let testMac { return told(testMac.open(location)) }
+                let how = NSWorkspace.OpenConfiguration()
+                how.activates = true
+                workspace.openApplication(at: location, configuration: how) { _, error in told(error) }
             }
         }
         guard let opened else {
@@ -3800,11 +3826,12 @@ final class SessionController {
         // The rest of the plan is for this app: never let it land in the one that was in front before.
         // In front with a window is enough: a click by name waits for its control, and keys typed blind wait for the
         // window to stand still (settleIfJustOpened).
-        if let location, !waitInFront(location, seconds: 6, still: false) {
-            return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."]
-        }
+        let limit = Date().addingTimeInterval(direct ? 3 : 6)
+        let there = location.map { waitInFront($0, seconds: direct ? 3 : 6, still: false) } ?? true
+        if !there, !direct { return ["ok": false, "error": "\(opened) was asked to open but is not in front yet. Look at the new screenshot."] }
+        while direct, there, windowFrame == nil, Date() < limit, !stopRequested { usleep(50_000) }
         if !wasInFront { openedAt = Date() }   // already in front with its window: nothing is settling
-        return opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened]
+        return self.opened(opened == trimmed ? ["ok": true] : ["ok": true, "opened": opened], seen: there && windowFrame != nil)
     }
 }
 

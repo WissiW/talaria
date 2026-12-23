@@ -46,9 +46,11 @@ enum AppFinder {
     private static let identifiers = Locked<[String: String?]>([:])
 
     private static var cache: (Date, [(String, URL)])?
+    static var testInstalled: [(String, URL)]?   // self-test: the apps of an invented Mac
 
     /// Every app in the usual folders, by display (localized) name and file name.
     static func installed() -> [(String, URL)] {
+        if let testInstalled { return testInstalled }
         if let cache, Date().timeIntervalSince(cache.0) < 60 { return cache.1 }
         let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
                        NSHomeDirectory() + "/Applications", "/System/Library/CoreServices/Applications"]

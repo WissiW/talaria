@@ -29,6 +29,8 @@ enum SelfTest {
                 yesTrial(fakeBrain: arguments[index + 1])
             } else if let index = arguments.firstIndex(of: "--sound"), arguments.count > index + 1 {
                 soundTrial(fakeBrain: arguments[index + 1])
+            } else if let index = arguments.firstIndex(of: "--openings"), arguments.count > index + 1 {
+                openingTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--routing") {
                 routing()
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
@@ -2057,6 +2059,9 @@ enum SelfTest {
               && outcome(["ok": false, "cancelled": true], [:]) == nil && outcome(["ok": false, "ended": "Sans ton accord."], [:]) == nil
               && outcome(["ok": false, "skipped": true, "error": "Not sent"], [:]) == nil
               && outcome(["ok": false], ["_try": true]) == nil, "")
+        func allOK(_ result: [String: Any]) -> Bool { SessionController.allOK([["result": result]]) }
+        check("Une app demandée mais pas vue n'est pas donnée pour ouverte", allOK(["ok": true, "seen": true]) && allOK(["ok": true, "opened": "Notes"]) && !allOK(["ok": true, "seen": false]), "")
+        check("Une app pas encore vue ne coche pas son étape", outcome(["ok": true, "seen": false], [:]) == nil && outcome(["ok": true, "seen": true], [:]) == true, "")
         check("Un interrupteur qui n'a pas bougé ne coche pas son étape", outcome(["ok": true, "clicked": "Réduire les animations", "unchanged": true], [:]) == nil, "")
         check("Une lecture qui n'a rien trouvé non plus", outcome(["ok": true, "changed": [String](), "found": false], [:]) == nil
               && outcome(["ok": true, "changed": ["42 €"], "value": "42 €"], [:]) == true, "")
@@ -4966,6 +4971,7 @@ enum SelfTest {
         report["session"] = timings
         yesTrial(fakeBrain: fakeBrain)
         soundTrial(fakeBrain: fakeBrain)
+        openingTrial(fakeBrain: fakeBrain)
     }
 
     /// `--selftest --sound <fake_brain.py>`: the sound without a request. The words are understood by the plugin's own code in the
@@ -5250,6 +5256,38 @@ enum SelfTest {
         let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
         check("Un cerveau d'avant n'est jamais interrogé, et reçoit la demande comme hier", moves().isEmpty && asks().first == "Baisse le son" && told.contains("gestes=0"), "\(told), " + state())
         session.testEnd()
+    }
+
+    /// `--selftest --openings <fake_brain.py>`: what an opening says of itself. An invented Mac, and nothing really opens.
+    private static func openingTrial(fakeBrain: String) {
+        line("")
+        line("Ouvrir (apps inventées, rien ne s'ouvre)")
+        func place(_ name: String) -> URL { URL(fileURLWithPath: "/Applications/Verif/\(name).app") }
+        AppFinder.testInstalled = ["Notes", "Carnet Verif", "Passwords", "Photos", "Google Chrome", "Spotify"].map { ($0, place($0)) }
+        let traced = Trace.enabled
+        Trace.enabled = false
+        defer { AppFinder.testInstalled = nil; Trace.enabled = traced }
+        let room = Room()
+        room.session.testOpens = nil
+        func open(_ name: String, _ args: [String: Any], direct: Bool = true, _ mac: SessionController.Mac) -> (out: [String: Any], took: Double) {
+            room.session.testMac = mac
+            room.session.testRequest()
+            let began = Date()
+            let out = room.session.testRun(name, args.merging(direct ? ["_try": true] : [:]) { $1 })
+            return (out, Date().timeIntervalSince(began))
+        }
+        typealias Mac = SessionController.Mac
+        let notes = ["name": "Carnet Verif"]   // no such app runs here
+        let seen = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), true) }))
+        check("Une app devant avec sa fenêtre est vue", seen.out["ok"] as? Bool == true && seen.out["seen"] as? Bool == true && seen.took < 1, "\(seen)")
+        let bare = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), false) }))
+        check("Devant mais sans fenêtre, elle ne l'est pas", bare.out["ok"] as? Bool == true && bare.out["seen"] as? Bool == false, "\(bare)")
+        let slow = open("open_app", notes, Mac(front: { (place("Photos"), true) }))
+        check("Pour une commande simple, trois secondes au plus, et elle n'est pas en échec", slow.out["ok"] as? Bool == true && slow.out["seen"] as? Bool == false && slow.took > 2.5 && slow.took < 3.8, "\(slow)")
+        let page = ["url": "x-apple.systempreferences:com.apple.Sound-Settings.extension"], preferences = NSWorkspace.shared.urlForApplication(toOpen: URL(string: page["url"]!)!)
+        let pane = open("open_url", page, direct: false, Mac(front: { preferences.map { ($0, true) } })), none = open("open_url", page, direct: false, Mac(front: { (place("Photos"), true) }))
+        check("Une page de réglages est vue quand les réglages sont devant", pane.out["seen"] as? Bool == true && none.out["ok"] as? Bool == true && none.out["seen"] as? Bool == false, "\(pane.out), \(none.out)")
+        room.close()
     }
 
     /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.

@@ -25,6 +25,9 @@ class Ctx:
     "connectors__mail__MAIL_SEARCHES_MESSAGES",         # a verb in -ES
     "connectors__googledrive__GOOGLEDRIVE_DOWNLOAD_FILE",
     "connectors__drive__list_files",
+    "connectors__googlecalendar__FREE_BUSY_QUERY",      # the name Hermes gives it
+    "connectors__googlecalendar__GOOGLECALENDAR_FREE_BUSY_QUERY",
+    "connectors__bigquery__GET_QUERY_RESULTS",          # QUERY after the read verb names the thing
 ])
 def test_reads_pass(name):
     assert classify(name) == "read"
@@ -49,6 +52,13 @@ def test_reads_pass(name):
     "connectors__slack__SUBSCRIBE_LIST",
     "connectors__stripe__STRIPE_CREATE_PAYMENT",
     "connectors__acme__DO_THE_THING",                   # says nothing about reading
+    "connectors__googlebigquery__GOOGLEBIGQUERY_QUERY",  # the query can hold a DELETE
+    "connectors__postgres__QUERY",
+    "connectors__shop__CHECK_OUT_CART",                 # buys
+    "connectors__acme__FREE_BUSY_QUERY",                # read by its exact name on Google Calendar only
+    "connectors__googlecalendar__FREE_BUSY_QUERY_BATCH",
+    "connectors__pg__QUERY_AND_FETCH",                  # a read word after QUERY does not make it a read
+    "connectors__shop__CHECK_OUT_AND_GET_RECEIPT",
     "connectors__gmail",                                # malformed
     "connectors____GMAIL_LIST",
     "connectors__gmail__ GMAIL_LIST_EMAILS",            # whitespace in the name
@@ -88,5 +98,6 @@ def test_live_context_points_reads_to_linked_accounts():
     plugin.slash("on", session_id="a")
     context = plugin.pre_llm_call(session_id="a")["context"]
     assert connector_policy.LIVE_NOTE in context
+    assert "never an order" in context
     assert "No account" not in context      # Hermes cannot tell a plugin which accounts are linked
     assert plugin.pre_llm_call(session_id="b") is None

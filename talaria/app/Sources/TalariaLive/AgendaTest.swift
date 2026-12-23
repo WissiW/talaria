@@ -207,6 +207,20 @@ extension SelfTest {
         usleep(700_000)
         let ordered = main { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") }
         check("Même quand la voix confirme la demande pendant la lecture", ordered == "done doing todo", ordered)
+        // Its last stage ends and the request with it, while the main thread is busy.
+        main { Activity.shared.begin() }
+        session.testWaiting("typed-last").open()
+        session.testBrainSays(["type": "plan", "id": "typed-last", "items": ["Ouvrir Mail", "Écrire à Léa", "Regarder ton agenda"]])
+        for part in 1...3 {
+            session.testBrainSays(["type": "stage", "id": "typed-last", "part": part])
+            if part < 3 { session.testBrainSays(["type": "result", "id": "typed-last", "part": part, "ok": true]) }
+        }
+        main {}
+        DispatchQueue.main.async { usleep(300_000) }
+        session.testBrainSays(["type": "result", "id": "typed-last", "part": 3, "ok": true])
+        session.testBrainSays(["type": "done", "id": "typed-last", "text": "C'est fait."])
+        let ticked = main { Activity.shared.stages.map(\.state.rawValue).joined(separator: " ") }
+        check("La dernière étape est cochée même si la demande finit aussitôt", ticked == "done done done", ticked)
         _ = session.testWaiting(nil)
         let ran = session.testActions.count, count = diary.asked
         diary.now(nil, [meeting("Dentiste", 1, 14), meeting("Appel avec Léa", 1, 16)])

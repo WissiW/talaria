@@ -2709,11 +2709,11 @@ final class SessionController {
             if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
             let why = message["why"] as? String ?? ""
             Trace.log("PLAN \(id) : \(items.count) étapes")
-            follows(id) { $0.planned(id, items, why: why) }
+            follows(id) { if self.isActive(id) { $0.planned(id, items, why: why) } }   // a stop may have come first
         case "stage":   // of the plan, that the brain does itself: the calendar
-            if let part = (message["part"] as? NSNumber)?.intValue { follows(id) { $0.stageBegins(part, of: id) } }
+            if isActive(id), let part = (message["part"] as? NSNumber)?.intValue { follows(id) { $0.stageBegins(part, of: id) } }
         case "result":
-            if message["part"] != nil { let ok = message["ok"] as? Bool; follows(id) { $0.stageEnded(ok, of: id) } }
+            if isActive(id), message["part"] != nil { let ok = message["ok"] as? Bool; follows(id) { $0.stageEnded(ok, of: id) } }
         case "action":  // one action, as soon as the brain has written it
             guard isActive(id), let call = message["call"] as? [String: Any] else { return }
             let args = (call["args"] as? [String: Any]) ?? [:]
@@ -2739,10 +2739,10 @@ final class SessionController {
         }
     }
 
-    /// The plan of this request changes, once it is confirmed as one. Looked at again on the main thread: a stop may have come first.
+    /// The plan of this request changes, once it is confirmed as one. A stage is ticked even when the request ended meanwhile.
     /// One that waits is never passed by the next, which may come once the request is confirmed.
     private func follows(_ id: String, _ change: @escaping (Activity) -> Void) {
-        let show = { Activity.main { if self.isActive(id) { change($0) } } }
+        let show = { Activity.main(change) }
         talk.lock()
         let waiting = gates[id]?.isWaiting == true || following[id] != nil
         if waiting { following[id, default: 0] += 1 }

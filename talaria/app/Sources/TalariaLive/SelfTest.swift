@@ -3582,6 +3582,16 @@ enum SelfTest {
             ("une ouverture n'attend pas la souris", false, 0.3, 60.0, false), ("une ouverture attend la fin de la frappe", false, 0.3, 0.3, true)] {
             check(what, InputMonitor.holds(needsMouse: needs, input: input, typing: typing) == expected, "")
         }
+        let hand = InputMonitor()
+        hand.own(0)
+        let typing = hand.holds(needsMouse: false)
+        hand.sent()
+        check("Une demande écrite dans la capsule n'est plus une frappe à attendre une fois envoyée", typing && !hand.holds(needsMouse: false), "")
+        hand.own(0)
+        if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "a",
+                                      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0) { hand.testPressed(key) }
+        hand.sent()
+        check("Mais une touche tapée ensuite dans une autre app l'est toujours", hand.holds(needsMouse: false), "")
         for (what, changed, counting, already, expected) in [
             ("bouger la souris arrête un compte à rebours", false, true, false, true),
             ("même juste après une première reprise", false, true, true, true),

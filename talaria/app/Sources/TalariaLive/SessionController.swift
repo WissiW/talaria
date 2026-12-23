@@ -688,6 +688,7 @@ final class SessionController {
 
     /// Words typed in the capsule; `asked`: the question on screen when they were begun, the only one they can say yes to.
     private func submitted(_ text: String, _ asked: Int) {
+        monitor.sent()
         let open = asking
         if answers(text, asked) { return }
         if open { pill.typed(text) }

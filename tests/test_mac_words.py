@@ -69,7 +69,7 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
 def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
     from talaria.brain import SPOKEN
     table = rows()
-    for key, french in (("ask_send", "J'envoie « %@ » ?"), ("ask_send_keys", "J'appuie sur %@ pour envoyer ?"),
+    for key, french in (("ask_send", "J'envoie « %@ » ?"), ("ask_send_keys", "J'appuie sur %@ pour envoyer ?"), ("ask_delete_keys", "J'appuie sur %@ pour supprimer ?"),
                         ("ask_return", "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?"), ("open_site", "J'ouvre %@"), ("ask_site", "J'ouvre « %@ » ?"),
                         ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
                         ("ask_paste_any", "Je colle dans le terminal ce qui a été copié ?"), ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),

@@ -41,6 +41,9 @@ final class ElementMap {
         return sent.first { $0.id == id }
     }
 
+    /// The list the brain was sent: what its numbers and its places mean.
+    var asSent: [ScreenControl] { lock.lock(); defer { lock.unlock() }; return sent }
+
     /// The control of the list the brain was sent that carries this name, if any.
     func sentNamed(_ label: String) -> ScreenControl? {
         lock.lock(); let list = sent; lock.unlock()

@@ -432,16 +432,19 @@ def test_the_agent_starts_after_the_gestures_before_it_and_not_when_one_failed()
     assert room.done == [("app", "Notes")] and len(room.agent) == 1 and room.says == ["Voilà."]
 
 
-def test_hands_that_know_no_mark_keep_the_agent_as_it_was_with_the_user_s_own_words_too():
-    given, sent = [], []
-    replies = [agent(ORDER), "C'est parti."]
+def test_hands_that_cannot_show_the_order_never_start_the_agent():
+    """The Mac app of 0.17.0, still open after the plugin's update, tells nothing of what it hands over."""
+    given, sent, heard = [], [], []
+    replies = [agent(ORDER), "Mets Talaria Live à jour."]
 
     def complete(messages, tools, *_):
+        heard.append(messages)
         reply = replies.pop(0)
         return NS(content=reply, tool_calls=None) if isinstance(reply, str) else NS(content=None, tool_calls=[reply])
     talks = brain.Brain(complete, hermes_tools=[brain.ASK_AGENT], run_tool=lambda name, args: given.append(args["task"]) or {"ok": True, "started": True})
     talks.run({"id": "t", "text": "Range mes factures"}, sent.append, lambda task_id: None)
-    assert [m["type"] for m in sent if m["type"] != "timing"] == ["tool", "done"] and "Range mes factures" in given[0] and ORDER in given[0]
+    assert not given and [m["type"] for m in sent if m["type"] != "timing"] == ["done"]
+    assert "update" in next(m["content"] for m in heard[1] if m["role"] == "tool")
 
 
 # ── 4. An address, judged on its site ────────────────────────────────────────

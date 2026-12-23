@@ -8,7 +8,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
 
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "agenda"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
-                  "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none
+                  "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none,
+                  and its orders for the user's agent are not started
                   "agenda": this app can read the user's calendar. One that does not say so is never asked
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
@@ -1911,6 +1912,9 @@ class Brain:
     def _hermes(self, call: dict[str, Any]) -> str:
         """Runs one Hermes tool here; its result goes back to the model as text."""
         args = call["args"]
+        if call["name"] == "ask_agent" and not self.marks:   # an app from before 0.17.1 neither shows the order nor asks for a yes
+            return json.dumps({"ok": False, "error": "Not handed over: this version of Talaria Live cannot show the request to the user first. "
+                                                     "Tell them to update Talaria Live on its page in Hermes, then to ask again."})
         if call["name"] == "ask_agent":   # the signs nobody sees are not shown: they are not handed over either
             args = {**args, "task": safety.UNSEEN.sub("", str(args.get("task") or ""))}
         if call["name"] == "ask_agent" and args.get("task") and self.said:   # an errand has no words of the user

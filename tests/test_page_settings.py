@@ -354,7 +354,8 @@ def hand_over(kept, order, **hands):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(brain, "agent_runner", runner)
         patch.setattr(brain, "hermes_tool_schemas", lambda: [])
-        out = serve(kept, {"type": "task", "id": "t1", "text": "Télécharge mon relevé"}, complete=complete, dispatch=lambda name, args: "{}", **hands)
+        out = serve(kept, {"type": "task", "id": "t1", "text": "Télécharge mon relevé", "marks": True},
+                    *([] if hands else [{"type": "results", "id": "t1", "results": [{"call_id": "c1", "result": {"ok": True}}]}]), complete=complete, dispatch=lambda name, args: "{}", **hands)
     return given, answered, out
 
 

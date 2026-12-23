@@ -189,7 +189,8 @@ def served(monkeypatch, runner, complete, dispatch=lambda name, args: "{}"):
     app, out = Pipe(), io.StringIO()
     threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True,
                      kwargs={"stdin": app, "stdout": out, "complete": complete, "dispatch": dispatch}).start()
-    app.say({"type": "task", "id": "a", "text": "cherche puis demande à mon agent", "image": "AAAA"})
+    app.say({"type": "task", "id": "a", "text": "cherche puis demande à mon agent", "image": "AAAA", "marks": True},
+            {"type": "results", "id": "a", "results": [{"call_id": f"c{i}", "result": {"ok": True}} for i in range(2)]})   # shown, not stopped
     return app, lambda: [json.loads(line) for line in out.getvalue().splitlines()]
 
 

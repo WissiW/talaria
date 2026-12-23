@@ -2936,7 +2936,7 @@ final class SessionController {
         let left = name == "click" && (args["button"] as? String) != "right", kind = aimed.map { ElementMap.kind($0.role) } ?? under?.names.first?.kind ?? ""
         var place = Judge.place(app, page: here.web)
         if place != .none, ["type_text", "press_keys"].contains(name) { place = Judge.place(app, page: here.web, field: field) }
-        if place == .editor, safety.frontIsMessaging { place = .none }
+        if place == .editor, safety.frontIsMessaging() { place = .none }
         if name == "type_text", !mark.to.isEmpty {
             for into in [field.name] + (under == nil ? [] : [called]) {
                 out.verdict = out.verdict.over(Judge.person(mark.to, typing: (args["text"] as? String) ?? "", into: into, fields: fields, free: free))
@@ -3253,7 +3253,7 @@ final class SessionController {
             return ["ok": false, "blocked": true, "error": reason]
         case .confirm(let said):
             if sends, name != "type_text", let wait = unsent() { return wait }
-            let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label)
+            let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label, aimed: name == "type_text" ? aimed : nil)
             let sending = leaves && !own.verdict.shows   // a command or an order to the agent is shown as it is
             let words: (app: String, text: String, field: String) = name == "type_text" ? (app, written, field) : wrote.app == app ? wrote : ("", "", "")
             let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),

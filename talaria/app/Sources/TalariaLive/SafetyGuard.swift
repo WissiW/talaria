@@ -682,14 +682,23 @@ final class SafetyGuard {
     }
 
     /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. Same names as safety.py.
-    static func chats(app: String, url: String?, title: String?) -> Bool {
-        let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"]
-        if names.contains(where: squeeze(app).contains) { return true }
-        if let url {
-            return has(url.lowercased(), "^https?://((www\\.)?(web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
-                       + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft))(?![a-z0-9.-])")
-        }
-        return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
+    /// `field`: what has the keyboard, read only where Return sends from some fields and not from others.
+    static func chats(app: String, url: String?, title: String?, field: () -> (name: String, roles: [String])? = { nil }) -> Bool {
+        let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"], parts = titleParts(title ?? "")
+        if (names + ["googlechat"]).contains(where: squeeze(app).contains) { return true }   // that one, when a browser made an app of its page
+        // A page whose address cannot be read signs its title.
+        let page = url?.lowercased() ?? ["instagram", "linkedin"].first(where: parts.contains).map { "https://\($0).com" } ?? ""
+        func on(_ sites: String) -> Bool { has(page, "^https?://(www\\.)?(\(sites))(?![a-z0-9.-])") }
+        if url == nil, parts.contains(where: { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }) { return true }
+        if on("web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
+              + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft") { return true }
+        guard on("chat\\.google\\.com|mail\\.google\\.com|instagram\\.com|linkedin\\.com") else { return false }
+        let field = field(), role = field?.roles.first ?? "", name = field?.name ?? ""
+        if ["bouton", "lien", "menu", "case", "onglet"].contains(ElementMap.kind(role)) || Judge.searches(role, name) { return false }
+        // On Instagram a comment leaves too.
+        if on("chat\\.google\\.com|mail\\.google\\.com/(chat|mail/\\S*#chat)|instagram\\.com|linkedin\\.com/messaging") { return true }
+        // A chat open beside the page. In a mail, a comment or a post, Return starts a new line.
+        return name.isEmpty ? on("linkedin\\.com") : Judge.messageBox(name) && !has(fold(name), "^message body")
     }
 
     /// What is in front, by the names the rules know: the app's, and for a browser its page's.
@@ -736,12 +745,15 @@ final class SafetyGuard {
     /// Return sends a message in these apps. In a mail it starts a new line, whatever an older version kept in the settings.
     func sendsOnReturn(_ app: String) -> Bool { settings.messagingApps.contains(app) && !["com.apple.mail", "com.microsoft.Outlook"].contains(app) }
 
-    var frontIsMessaging: Bool {
+    /// `field`: where Return is pressed, when it is not what has the keyboard now.
+    func frontIsMessaging(in field: (name: String, roles: [String])? = nil) -> Bool {
         if let testChat { return testChat }
+        let field = { field ?? Inspector.focus() }
+        if let testHere { return Self.chats(app: testHere.app.first ?? "", url: testHere.url, title: testHere.web ? testHere.title : nil, field: field) }
         guard let app = Inspector.frontApp() else { return false }
         if sendsOnReturn(app.bundleIdentifier ?? "") { return true }
         let page = currentPage(of: app)
-        return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil)
+        return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil, field: field)
     }
 
     /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
@@ -817,11 +829,13 @@ final class SafetyGuard {
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
             let under = landed(), submit = (args["submit"] as? Bool) == true
+            // What is there, not what the model calls it.
+            let place = own == nil && point == nil ? nil : own.map { ($0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)
             if own == nil, point == nil {
                 let focus = Inspector.focus(), blank = text.allSatisfy(\.isWhitespace)
                 if text.contains(where: \.isWhitespace), focus != nil || blank, let pressed = pressed(focus, space: true) { return pressed }
                 if submit, let pressed = pressed(focus, space: false) { return pressed }
-            } else if submit, let held = held(in: own.map { ($0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)) {   // what is there, not what the model calls it
+            } else if submit, let held = held(in: place) {
                 return held
             }
             if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : Self.shown(text, in: "\(own?.name ?? "") \(called)", at: point)) { return ask }
@@ -831,7 +845,7 @@ final class SafetyGuard {
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
             // Looking for someone in a chat: Return opens the conversation, it sends nothing.
             let search = field && Judge.searches(own?.role ?? "", own?.name ?? "")
-            if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            if (args["submit"] as? Bool) == true && !search && frontIsMessaging(in: place) { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
             let space = ["space", "shift+space"].contains(combo)
@@ -841,11 +855,11 @@ final class SafetyGuard {
                 // An amount of the model's own is not said.
                 return .ask(about.isEmpty || !Consent.amounts(about).isEmpty ? L("Je supprime ce qui est sélectionné ?") : L("Je supprime « %@ » ?", Consent.short(about)), control: "", kind: "delete")
             }
-            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
+            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging()
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }
             if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
-            if combo == "return" && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            if combo == "return" && frontIsMessaging() { return .confirm(L("J'envoie le message")) }
         case "drag":
             if let into = bin(from: point, to: to, in: page()) {
                 let seen = front(), size = { (control: ScreenControl) in control.frame.width * control.frame.height }
@@ -875,13 +889,14 @@ final class SafetyGuard {
 
     /// This confirmed action sends: the model says so, or its button does, or its shortcut in a messaging app
     /// (elsewhere it is a page break, a new line). A button with a sum on it keeps its own words, the sum in sight.
-    func sends(_ tool: String, _ args: [String: Any], label: String, messaging: Bool? = nil) -> Bool {
+    func sends(_ tool: String, _ args: [String: Any], label: String, aimed: (role: String, name: String)? = nil, messaging: Bool? = nil) -> Bool {
         if tool == "click", !Consent.amounts(label).isEmpty { return false }
         let intent = Self.intent(args)
         if intent != "none" { return intent == "send" }
         if tool == "click" { return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter }) }
-        guard messaging ?? frontIsMessaging else { return false }
-        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(Self.normalizedCombo((args["keys"] as? String) ?? "")) }
+        let combo = tool == "press_keys" ? Self.normalizedCombo((args["keys"] as? String) ?? "") : "return"
+        guard messaging ?? frontIsMessaging(in: aimed.map { ($0.name, [$0.role]) }) else { return false }
+        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(combo) }
         return tool == "type_text" && (args["submit"] as? Bool) == true
     }
 

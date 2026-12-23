@@ -240,7 +240,7 @@ enum SelfTest {
             ("Google Chrome", "https://web.whatsapp.com/", ""), ("Safari", "https://app.slack.com/client/T01/C01", ""), ("Safari", "https://www.messenger.com/t/12", ""),
             ("Arc", "https://discord.com/channels/1/2", ""), ("Safari", "https://web.telegram.org/k/", ""), ("Safari", "https://teams.microsoft.com/v2/", ""),
             ("Firefox", nil, "(3) WhatsApp"), ("Firefox", nil, "general (Canal) - Atelier - Slack"), ("Firefox", nil, "Telegram Web — Navigation privée"),
-            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil)]
+            ("Firefox", nil, "Chat | Paul | Microsoft Teams"), ("Signal", nil, nil), ("Messenger", nil, nil), ("\u{200E}WhatsApp", nil, nil), ("Google Chat", nil, nil)]
         let noChats: [(String, String?, String?)] = [
             ("Google Chrome", "https://www.google.com/search?q=web.whatsapp.com", "whatsapp - Recherche Google"), ("Firefox", nil, "Agenda"), ("Notes", nil, nil),
             ("Firefox", nil, "WhatsApp change ses conditions - Le Journal"), ("Safari", "https://example.com/?to=https://web.whatsapp.com/", "Exemple")]
@@ -256,6 +256,37 @@ enum SelfTest {
                   && waits("type_text", ["text": "ok", "submit": true], "AXTextArea", "Écrire dans #recherche")
                   && waits("type_text", ["text": "ok", "submit": true, "label": "Rechercher"]), "")
         guardian.testChat = nil
+        // Return in a page: what its address and the field that has the keyboard say of it.
+        let area = ["AXTextArea", "AXWebArea", "AXWindow"], line = ["AXTextField", "AXWebArea", "AXWindow"]
+        typealias Page = (url: String?, title: String, field: (name: String, roles: [String])?)
+        func enters(_ page: Page, _ keys: String = "return") -> Bool {
+            guardian.testHere = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: page.url, title: page.title)
+            Inspector.testFocus = { page.field }
+            defer { guardian.testHere = nil; Inspector.testFocus = nil }
+            return waits("press_keys", ["keys": keys])
+        }
+        let leaves: [Page] = [
+            ("https://web.whatsapp.com/", "WhatsApp", ("Entrez un message", area)), ("https://app.slack.com/client/T01/C01", "Slack", ("Message à Paul", area)),
+            ("https://chat.google.com/u/0/app/chat/AAA", "Chat", ("L'historique est activé", area)), ("https://mail.google.com/chat/u/0/#chat/dm/AAA", "Chat", ("L'historique est activé", area)),
+            ("https://mail.google.com/mail/u/0/#chat/space/AAA", "Chat - Gmail", ("L'historique est activé", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Message Paul Martin", area)),
+            ("https://www.instagram.com/direct/t/12/", "Instagram", ("Votre message…", area)), ("https://www.instagram.com/p/AAA/", "Instagram", ("Ajouter un commentaire…", area)),
+            ("https://www.instagram.com/direct/t/12/", "Instagram", nil), (nil, "Instagram • Messages", ("Message", area)),
+            ("https://www.linkedin.com/messaging/thread/2-A/", "Messagerie | LinkedIn", ("Rédigez un message…", area)), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Write a message…", area)),
+            ("https://www.linkedin.com/messaging/thread/2-A/", "Messagerie | LinkedIn", ("", area)), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", nil), (nil, "(2) Fil | LinkedIn", ("Escribe un mensaje…", area))]
+        let stays: [Page] = [
+            ("https://mail.google.com/mail/u/0/#inbox?compose=new", "Gmail", ("Corps du message", area)), ("https://mail.google.com/mail/u/0/#inbox", "Gmail", ("Message Body", area)),
+            ("https://mail.google.com/mail/u/0/#inbox", "Gmail", nil), ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Ajouter un commentaire…", area)),
+            ("https://www.linkedin.com/feed/", "Fil | LinkedIn", ("Recherche", line)), ("https://www.linkedin.com/messaging/", "Messagerie | LinkedIn", ("Rechercher des messages", line)),
+            ("https://www.instagram.com/", "Instagram", ("Rechercher", line)), ("https://www.instagram.com/", "Instagram", ("Suivre", ["AXButton", "AXWebArea", "AXWindow"])),
+            ("https://example.com/?to=https://chat.google.com/", "Exemple", ("Message", area)), ("https://www.instagram.com.example.com/", "Exemple", ("Message", area)), ("https://example.com/", "Mon avis | Forum", ("Votre message", area))]
+        func called(_ page: Page) -> String { "\(page.url ?? page.title) « \(page.field?.name ?? "?") »" }
+        check("Garde-fous : Entrée attend partout où elle envoie, même sur un site", leaves.allSatisfy { enters($0) }, leaves.filter { !enters($0) }.map(called).joined(separator: ", "))
+        check("Garde-fous : là où elle va à la ligne ou cherche, elle reste libre", !stays.contains { enters($0) } && !(leaves + stays).contains { enters($0, "shift+return") },
+              stays.filter { enters($0) }.map(called).joined(separator: ", "))
+        guardian.testHere = SafetyGuard.Here(app: ["Google Chrome"], web: true, url: "https://www.linkedin.com/feed/", title: "Fil | LinkedIn")
+        let into2 = { (name: String) in waits("type_text", ["text": "ok", "submit": true], "AXTextArea", name) }
+        check("Garde-fous : le champ visé compte, avant qu'on y clique", into2("Rédigez un message…") && !into2("Ajouter un commentaire…"), "")
+        guardian.testHere = nil
         let refused = { (field: String, text: String) -> Bool in
             if case .block = guardian.check(tool: "type_text", args: ["label": field, "text": text], at: nil) { return true }; return false }
         check("Garde-fous : carte, IBAN et site protégé refusés quel que soit le nom du champ",

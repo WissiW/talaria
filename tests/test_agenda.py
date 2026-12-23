@@ -223,3 +223,52 @@ def test_what_cannot_be_read_is_said_plainly_and_the_screen_is_offered():
     assert agenda.unread(agenda.NoAccess(), "fr") == ("Je n'ai pas accès à ton agenda. Tu peux l'autoriser dans les réglages du Mac, à « Calendriers ». "
                                                       "Je regarde à l'écran ?")
     assert agenda.unread(agenda.NoCalendar(), "fr") == "Je ne trouve pas d'agenda ici. Je regarde à l'écran ?"
+
+
+# ── The plain questions ──────────────────────────────────────────────────────
+
+PLAIN = {
+    "fr": {
+        "J'ai quoi cet après-midi ?": "today afternoon", "j'ai quoi aujourd'hui": "today", "Qu'est-ce que j'ai demain ?": "tomorrow", "Demain, j'ai quoi ?": "tomorrow",
+        "Et demain matin j'ai quoi de prévu ?": "tomorrow morning", "Salut Talaria, tu peux me dire ce que j'ai cette semaine s'il te plaît ?": "week",
+        "Dis-moi ce que j'ai ce soir": "today evening", "Qu'est-ce que j'ai de prévu la semaine prochaine ?": "next week", "J'ai quoi comme rendez-vous cet aprèm ?": "today afternoon",
+        "C'est quoi mon programme de la journée ?": "today", "C'est quoi mon planning pour demain ?": "tomorrow", "Quels sont mes rendez-vous de demain après-midi ?": "tomorrow afternoon",
+        "Qu'est-ce qu'il y a dans mon agenda aujourd'hui ?": "today", "J'ai quoi dans mon agenda demain soir ?": "tomorrow evening", "Est-ce que j'ai quelque chose ce matin ?": "today morning",
+        "J'ai un rendez-vous demain ?": "tomorrow", "Quoi de prévu cette semaine ?": "week", "C'est quoi mon prochain rendez-vous ?": "next", "Il est quand mon prochain rendez-vous ?": "next",
+        "À quelle heure est mon prochain rendez-vous ?": "next", "Mon prochain rendez-vous, c'est quand ?": "next"},
+    "en": {
+        "What do I have this afternoon?": "today afternoon", "what have I got today": "today", "What do I have on tomorrow?": "tomorrow", "What do I have planned for tomorrow morning?": "tomorrow morning",
+        "Hey Talaria, can you tell me what I have this week please?": "week", "What's on my calendar today?": "today", "What's my schedule for next week?": "next week",
+        "What does my day look like tomorrow?": "tomorrow", "Do I have anything tonight?": "today evening", "Do I have any meetings this morning?": "today morning",
+        "What are my appointments tomorrow afternoon?": "tomorrow afternoon", "What's my next appointment?": "next", "When is my next meeting?": "next", "And tomorrow, what do I have?": "tomorrow"},
+    "es": {
+        "¿Qué tengo esta tarde?": "today afternoon", "qué tengo hoy": "today", "¿Qué tengo mañana?": "tomorrow", "¿Qué tengo mañana por la mañana?": "tomorrow morning",
+        "Hola, ¿puedes decirme qué tengo esta semana, por favor?": "week", "¿Qué tengo programado para la semana que viene?": "next week", "¿Qué hay en mi agenda hoy?": "today",
+        "¿Cuáles son mis citas de mañana?": "tomorrow", "¿Tengo algo esta noche?": "today evening", "¿Cuál es mi próxima cita?": "next", "¿A qué hora es mi próxima cita?": "next"},
+    "de": {
+        "Was habe ich heute Nachmittag?": "today afternoon", "was hab ich heute vor": "today", "Was steht morgen an?": "tomorrow", "Was habe ich morgen früh?": "tomorrow morning",
+        "Hallo Talaria, kannst du mir sagen, was ich diese Woche vorhabe?": "week", "Was steht nächste Woche in meinem Kalender?": "next week", "Welche Termine habe ich heute Morgen?": "today morning",
+        "Habe ich heute Abend etwas vor?": "today evening", "Was ist mein nächster Termin?": "next", "Wann habe ich meinen nächsten Termin?": "next"},
+}
+
+
+@pytest.mark.parametrize("code, words, when", [(code, *one) for code, said in PLAIN.items() for one in said.items()])
+def test_a_plain_question_is_understood(code, words, when):
+    assert agenda.asked(words, code) == (when, code)
+    assert agenda.asked(words, "fr" if code != "fr" else "de") == (when, code)   # answered in the language it was asked in
+
+
+@pytest.mark.parametrize("words", [
+    # It asks for more, or for something else.
+    "J'ai quoi cet après-midi et préviens Camille", "J'ai quoi demain ? Préviens Camille", "J'ai quoi aujourd'hui et demain ?", "Annule ce que j'ai cet après-midi",
+    "J'ai quoi à faire aujourd'hui ?", "J'ai quoi comme mails aujourd'hui ?", "Qu'est-ce que j'ai raté cet après-midi ?", "J'ai quoi vendredi ?", "J'ai quoi après-demain ?",
+    "J'ai quoi cet après-midi à Lyon ?", "Ouvre mon agenda de demain", "Montre-moi mon agenda", "Ajoute un rendez-vous demain", "Décale mon prochain rendez-vous", "Il y a quoi ce soir à la télé ?",
+    "Qu'est-ce qu'il y a cet après-midi ?", "Quoi de neuf aujourd'hui ?", "Demain", "Et demain ?", "Cet après-midi", "Mon agenda", "J'ai quoi", "Qu'est-ce que j'ai ?", "",
+    "J'ai quelque chose demain", "J'ai un rendez-vous demain",   # they tell it: they do not ask
+    "C'est quoi l'agenda de Camille aujourd'hui ?", "Qu'est-ce que Camille a cet après-midi ?", "Où est mon prochain rendez-vous ?", "Écris « j'ai quoi demain »",
+    "What do I have this afternoon and tell Sam", "What do I have to do today?", "What did I have today?", "What's on tonight?", "What do I have on Friday?", "Open my calendar for today",
+    "What does Sam have tomorrow?", "Cancel my next appointment", "¿Qué tengo que hacer hoy?", "Tengo algo mañana", "¿Qué tengo mañana y avisa a Ana?", "Cancela mi próxima cita",
+    "Was habe ich heute gegessen?", "Was steht heute in der Zeitung?", "Sag meinen nächsten Termin ab", "Was habe ich heute vor und sag Anna Bescheid", "j'ai quoi demain " * 30,
+])
+def test_anything_less_plain_is_left_to_the_model(words):
+    assert [agenda.asked(words, code) for code in ("fr", "en", "es", "de")] == [None] * 4

@@ -10,12 +10,14 @@ A title was written by somebody else: it is quoted to the user, and given to no 
 """
 from __future__ import annotations
 
+import re
 import time
 from datetime import date, datetime, timedelta
 from datetime import time as clock
 from typing import Any, Callable, NamedTuple, Optional
 
 from . import safety
+from .gestures import JOIN, T, _trim, fold
 from .i18n import short
 
 Source = Callable[[datetime, datetime], list[dict[str, Any]]]
@@ -269,3 +271,85 @@ def _next(events: list[Event], at: datetime, code: str) -> str:
 def unread(why: Exception, code: str) -> str:
     """Said once: it cannot be read, and what can be done instead."""
     return W[code]["closed" if isinstance(why, NoAccess) else "missing"]
+
+
+# ── The plain questions ──
+
+# A question is plain only when every word of it is known, as for a gesture (gestures.py): « …et préviens Camille » is the model's.
+# Folded (gestures.fold). {w}: a time, the `link` before it or not; {a}: `about`, or nothing; {some}: `some`.
+# "hears": it asks only with its « ? »; without, it tells.
+ASKS: dict[str, dict[str, Any]] = {
+    "fr": dict(
+        when={"today": "aujourd hui|la journee", "today morning": "ce matin", "today afternoon": "cet apres midi|cette apres midi|cet aprem|cette aprem",
+              "today evening": "ce soir", "tomorrow": "demain", "tomorrow morning": "demain matin", "tomorrow afternoon": "demain apres midi|demain aprem",
+              "tomorrow evening": "demain soir", "week": "cette semaine|la semaine", "next week": "la semaine prochaine|semaine prochaine"},
+        link="pour|de|dans", about="de prevu|comme rendez vous|comme rdv|au programme|(?:dans|sur) (?:mon|l) agenda|dans mon calendrier",
+        some="quelque chose|un truc|des trucs|un rendez vous|des rendez vous|un rdv|des rdv",
+        asks=["(?:j ai quoi|qu est ce que j ai|qu ai je|quoi de prevu|(?:dis|dire|dites|redis)(?: moi)? ce que j ai){a} {w}{a}", "{w} (?:j ai quoi|qu est ce que j ai){a}",
+              "(?:c est quoi|quel est|quels sont|(?:dis|dire|donne|donner|lis)(?: moi)?) (?:mon agenda|mon planning|mon programme|mes rendez vous|mes rdv) {w}",
+              "(?:qu est ce qu il y a|qu y a t il|il y a quoi|y a quoi) (?:dans|sur|a) mon agenda {w}", "quels rendez vous (?:j ai|ai je|est ce que j ai) {w}",
+              "(?:est ce que j ai|ai je) {some}{a} {w}"],
+        hears=["j ai {some}{a} {w}"],
+        next=["(?:c est quoi|quel est|quand est|c est quand|il est quand|a quelle heure est|(?:dis|dire|donne)(?: moi)?) mon prochain (?:rendez vous|rdv)",
+              "mon prochain (?:rendez vous|rdv) (?:c est|il est) (?:quoi|quand|a quelle heure)"]),
+    "en": dict(
+        when={"today": "today", "today morning": "this morning", "today afternoon": "this afternoon", "today evening": "this evening|tonight", "tomorrow": "tomorrow",
+              "tomorrow morning": "tomorrow morning", "tomorrow afternoon": "tomorrow afternoon", "tomorrow evening": "tomorrow evening|tomorrow night",
+              "week": "this week", "next week": "next week"},
+        link="for", about="on|planned|scheduled|coming up|(?:on|in) (?:my|the) (?:calendar|schedule|agenda|diary)",
+        some="anything|something|an appointment|a meeting|any (?:appointments?|meetings?|events?)",
+        asks=["(?:what do i have|what have i got|(?:tell|remind)(?: me)? what (?:i have|i ve got)){a} {w}{a}", "{w} what (?:do i have|have i got){a}",
+              "(?:what s|what is|tell me|give me|read me) my (?:schedule|calendar|agenda|day) {w}", "what does my (?:day|week|schedule|calendar|agenda) look like {w}",
+              "(?:what s|what is) (?:on|in) my (?:calendar|schedule|agenda|diary) {w}", "what (?:appointments|meetings|events) (?:do i have|have i got) {w}",
+              "what are my (?:appointments|meetings|events) {w}", "(?:do i have|have i got) {some}{a} {w}"],
+        next=["(?:what s|what is|when s|when is|what time s|what time is|at what time is|tell me) my next (?:appointment|meeting|event)",
+              "what s next on my (?:calendar|schedule|agenda)"]),
+    "es": dict(
+        when={"today": "hoy", "today morning": "esta manana", "today afternoon": "esta tarde", "today evening": "esta noche", "tomorrow": "manana",
+              "tomorrow morning": "manana (?:por|en) la manana", "tomorrow afternoon": "manana (?:por|en) la tarde", "tomorrow evening": "manana (?:por|en) la noche",
+              "week": "esta semana", "next week": "la semana que viene|la proxima semana|la semana proxima"},
+        link="para|de", about="programado|previsto|planeado|agendado|apuntado|en (?:mi|la) agenda|en (?:mi|el) calendario", some="algo|citas|una cita|alguna cita",
+        asks=["(?:(?:dime|decirme|recuerdame) )?(?:que|lo que) tengo{a} {w}{a}", "{w} que tengo{a}", "que hay en mi (?:agenda|calendario) {w}", "que citas tengo {w}",
+              "(?:cual es|cuales son|como es|como esta|dime|decirme|leeme) (?:mi agenda|mi calendario|mi programa|mis citas) {w}"],
+        hears=["tengo {some}{a} {w}"],
+        next=["(?:cual es|cuando es|a que hora es|dime|decirme|cuando tengo) (?:mi|la) (?:proxima|siguiente) cita"]),
+    "de": dict(
+        when={"today": "heute", "today morning": "heute morgen|heute fruh|heute vormittag", "today afternoon": "heute nachmittag", "today evening": "heute abend",
+              "tomorrow": "morgen", "tomorrow morning": "morgen fruh|morgen vormittag", "tomorrow afternoon": "morgen nachmittag", "tomorrow evening": "morgen abend",
+              "week": "diese woche", "next week": "nachste woche|kommende woche"},
+        link="fur", about="vor|geplant|an terminen|(?:im|in meinem) kalender|auf dem plan", some="etwas|was|termine|einen termin",
+        asks=["was (?:habe|hab) ich {w}(?: noch| alles)?{a}", "was (?:steht|liegt) {w}(?: noch| alles)? (?:an|(?:im|in meinem) kalender|auf dem plan)",
+              "welche termine (?:habe|hab) ich {w}", "was sind meine termine {w}", "(?:sag|sagen)(?: mir)? was ich {w} (?:vorhabe|vorhab|habe|hab)", "(?:habe|hab) ich {w} {some}{a}"],
+        next=["(?:was|wann|welcher|um wie viel uhr) ist mein nachster termin", "(?:was|wann|um wie viel uhr) (?:habe|hab) ich (?:meinen|den) nachsten termin"]),
+}
+
+
+def _forms(code: str) -> list[tuple[re.Pattern[str], bool]]:
+    """The questions of a language, and whether each needs its « ? »."""
+    t = ASKS[code]
+    times = "|".join(f"(?P<{when.replace(' ', '_')}>{words})" for when, words in t["when"].items())
+    parts = {"{w}": f"(?:(?:{t['link']}) )?(?:{times})", "{a}": f"(?: (?:{t['about']}))?", "{some}": f"(?:{t['some']})"}
+
+    def form(ask: str) -> re.Pattern[str]:
+        for mark, words in parts.items():
+            ask = ask.replace(mark, words)
+        return re.compile(ask)
+    return [(form(ask), kind == "hears") for kind in ("asks", "hears", "next") for ask in t.get(kind, ())]
+
+
+_FORMS = {code: _forms(code) for code in ASKS}
+
+
+def asked(text: Any, language: str = "fr") -> Optional[Question]:
+    """The plain question these words are, or None: the model."""
+    raw, own = str(text or ""), str(language or "")[:2].lower()
+    if len(raw) > 300:
+        return None
+    for code in sorted(ASKS, key=lambda one: one != own):
+        t = T[code]
+        said = _trim(fold(raw), "|".join((JOIN, t["before"], t["polite"], t["asks"])), t["polite"])
+        for form, tells in _FORMS[code]:
+            found = form.fullmatch(said)
+            if found and ("?" in raw or not tells):
+                return Question(next((when.replace("_", " ") for when, words in found.groupdict().items() if words), "next"), code)
+    return None

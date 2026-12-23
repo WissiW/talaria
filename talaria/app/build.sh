@@ -85,16 +85,30 @@ cat > "$APP/Contents/Resources/de.lproj/InfoPlist.strings" <<'STRINGS'
 "NSSpeechRecognitionUsageDescription" = "Talaria Live schreibt auf, was du sagst, während du ihr Tastenkürzel hältst. Das geschieht auf diesem Mac: Deine Stimme verlässt ihn nicht.";
 STRINGS
 
+# The hardened runtime: no other program can load its code in this one (DYLD_INSERT_LIBRARIES), and use what it was allowed. It
+# has to name what it uses: the microphone, the browsers' address, the calendar.
+RIGHTS="$WORK/rights.plist"
+cat > "$RIGHTS" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.automation.apple-events</key><true/>
+  <key>com.apple.security.personal-information.calendars</key><true/>
+</dict>
+</plist>
+PLIST
 # macOS ties the permissions to the signature. The default, ad-hoc, ties them to this exact build: they are granted
 # again after each update, and no other program can pass itself off as Talaria to inherit them. A certificate named
 # below, made by hand on a developer's Mac, keeps them across builds; it is never made for users, because anything
 # running as the user could sign itself with it and inherit Screen Recording and Accessibility.
 IDENTITY="Talaria Live Local Signing"
-if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force --sign "$IDENTITY" "$APP"; then
+if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force --options runtime --entitlements "$RIGHTS" --sign "$IDENTITY" "$APP"; then
   say "→ Signée avec le certificat local : les autorisations macOS sont conservées d'une version à l'autre." \
       "→ Signed with the local certificate: macOS permissions are kept from one version to the next."
 else
-  codesign --force --sign - "$APP"
+  codesign --force --options runtime --entitlements "$RIGHTS" --sign - "$APP"
   say "→ Signée pour ce Mac seulement : après une mise à jour, retire Talaria Live des listes d'autorisations avec −, puis remets-la. La petite fenêtre te guide." \
       "→ Signed for this Mac only: after an update, remove Talaria Live from the permission lists with −, then add it again. The small card guides you."
 fi

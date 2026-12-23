@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 import platform as _platform
+import re
 import shutil
 import subprocess
 import sys
@@ -88,12 +89,32 @@ def command(platform: str = sys.platform) -> list[str]:
     return [str(executable(platform)), *(["--no-sandbox"] if no_sandbox(platform) else []), str(home(platform) / "app")]
 
 
+# What a program needs here, and what finds this Hermes; the Windows names are compared in capitals.
+_PASSED = frozenset("""
+    HOME PATH USER LOGNAME SHELL LANG LANGUAGE TZ TMPDIR TEMP TMP PYTHONUTF8 PYTHONIOENCODING BROWSER DEVELOPER_DIR
+    DISPLAY WAYLAND_DISPLAY XAUTHORITY XMODIFIERS DESKTOP_SESSION DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS SSH_AUTH_SOCK
+    ELECTRON_OZONE_PLATFORM_HINT LD_LIBRARY_PATH NIX_LD NIX_LD_LIBRARY_PATH
+    SYSTEMROOT WINDIR SYSTEMDRIVE COMSPEC PATHEXT PSMODULEPATH OS APPDATA LOCALAPPDATA USERPROFILE USERNAME USERDOMAIN HOMEDRIVE HOMEPATH
+    COMPUTERNAME PUBLIC PROGRAMDATA ALLUSERSPROFILE PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86)
+    COMMONPROGRAMW6432 NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE
+    HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS HERMES_CA_BUNDLE
+    HERMES_HOME HERMES_DATA_DIR_SUFFIX TALARIA_HOME TALARIA_LANG TALARIA_CAPTURE_MODE TALARIA_DEBUG
+""".split())
+_PASSED_KINDS = ("LC_", "XDG_", "GTK_", "GDK_", "QT_", "KDE_", "PULSE_", "PIPEWIRE_")
+_SECRET = re.compile("KEY|TOKEN|SECRET|PASS|CREDENTIAL")
+
+
+def mac_app_runs() -> list[str]:
+    """The command that succeeds while this person's app runs on the Mac: on a shared one, someone else's is open too."""
+    mine = str(getattr(os, "getuid", int)())  # none on Windows, where only the tests come here
+    return ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+
+
 def own_environment() -> dict[str, str]:
-    """This environment, without what Hermes granted or noted for the one conversation that started us: an agent
-    started later would inherit a yes to everything. Nor the mark of the agent Talaria hands work to."""
-    ours = ("HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS", "HERMES_SESSION_SOURCE", "HERMES_SESSION_SOURCE_EXPLICIT",
-            "HERMES_SINGLE_QUERY_SESSION", "HERMES_CRON_SESSION", "TALARIA_AGENT")
-    return {name: value for name, value in os.environ.items() if name not in ours}
+    """What the programs we start get of this environment. Hermes loads all its profile's keys into it, and notes there what it
+    granted for one conversation: neither goes on. A Hermes started from there reads its profile's keys itself."""
+    return {name: value for name, value in os.environ.items()
+            if (known := name.upper()) in _PASSED or known.startswith(_PASSED_KINDS) and not _SECRET.search(known)}
 
 
 def launch(platform: str = sys.platform, popen: Callable[..., Any] = subprocess.Popen) -> bool:

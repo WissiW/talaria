@@ -1,5 +1,7 @@
 """Talaria adds to Hermes and stays out of the way when it is off."""
 import json
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,77 @@ def test_the_agent_called_with_the_key_held_has_no_hands_on_the_screen(monkeypat
     assert [(plugin.pre_tool_call(tool, args, session_id="b") or {}).get("action") for tool, args in hands] == ["approve", None, None]
     plugin.pre_llm_call(session_id="a", user_message="Vas-y, clique")   # they came to that conversation, and ask it there
     assert plugin.pre_tool_call("talaria_do", {"task": "Clique sur Envoyer"}, session_id="a")["action"] == "approve"
+
+
+def hermes(monkeypatch, *, finite=False, **bound):
+    """What a turn of Hermes says of itself, bound to it and not in the environment."""
+    session = types.ModuleType("gateway.session_context")
+    session.get_session_env = lambda name, default="": bound.get(name, default)
+    turn = types.ModuleType("gateway.session_finite")
+    turn.is_finite_turn = lambda: finite
+    for name, module in (("gateway", types.ModuleType("gateway")), ("gateway.session_context", session), ("gateway.session_finite", turn)):
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+def asks(**accessors):
+    ctx = Ctx()
+    for name, value in accessors.items():
+        setattr(ctx, name, value if callable(value) else lambda value=value: value)
+    return ctx
+
+
+def lost(*_):
+    raise RuntimeError("no session here")
+
+
+ERRAND = {"task": "Dans Mail, réponds à Paul : oui"}
+NOBODY = {
+    "a cron job": (dict(HERMES_CRON_SESSION="1"), {}, {}),
+    "a cron job, by the plugin's own way": ({}, {}, dict(current_cron_execution=object())),
+    "hermes chat -q": ({}, dict(HERMES_SINGLE_QUERY_SESSION="1"), {}),
+    "hermes chat -q, taken in by a gateway": (dict(finite=True), {}, {}),
+    "a webhook": ({}, {}, dict(session_surface="webhook")),
+    "a program's call": ({}, {}, dict(session_surface="api_server")),
+    "a turn Hermes starts by itself": ({}, {}, dict(turn_origin="kanban_wake")),
+    "a helper of another agent": ({}, {}, dict(in_delegated_child=True)),
+    "a detached fork": ({}, {}, dict(fork_origin="background_review")),
+    "nobody knows": ({}, {}, dict(session_surface=lost)),
+}
+
+
+@pytest.mark.parametrize("bound, environment, accessors", NOBODY.values(), ids=NOBODY.keys())
+def test_an_errand_never_starts_where_nobody_can_say_yes(monkeypatch, bound, environment, accessors):
+    """Whatever Hermes's approvals are set to there: off, or `cron_mode: approve`, Hermes would say yes to its own question."""
+    started = []
+    monkeypatch.setattr(talaria, "run_errand", lambda task, **_: started.append(task) or "{}")
+    if bound:
+        hermes(monkeypatch, **bound)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    plugin = Talaria(asks(**accessors))
+    verdict = plugin.pre_tool_call("talaria_do", ERRAND, session_id="a")
+    assert verdict["action"] == "block" and "nobody" in verdict["message"].lower()
+    refused = json.loads(plugin.errand_handler(ERRAND))   # reached without the hook
+    assert refused == {"ok": False, "error": verdict["message"]} and not started
+
+
+def test_in_the_isolated_host_the_question_goes_through_the_plugin_s_own_way_only(monkeypatch):
+    """There, this process belongs to no turn: what it finds in itself says nothing."""
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_host_child", types.ModuleType("hermes_cli.plugin_host_child"))
+    hermes(monkeypatch, HERMES_CRON_SESSION="1")
+    assert Talaria(asks(session_source="desktop")).pre_tool_call("talaria_do", ERRAND)["action"] == "approve"
+    for source in ("oneshot", "tool"):   # a script's `hermes chat -q`, or one that another program starts
+        assert Talaria(asks(session_source=source)).pre_tool_call("talaria_do", ERRAND)["action"] == "block", source
+
+
+def test_an_errand_of_a_person_in_a_conversation_still_goes_to_hermes_s_approval(monkeypatch):
+    started = []
+    monkeypatch.setattr(talaria, "run_errand", lambda task, **_: started.append(task) or "{}")
+    hermes(monkeypatch)
+    plugin = Talaria(asks(current_cron_execution=None, session_surface="desktop", turn_origin=None, in_delegated_child=False, fork_origin="", session_source="oneshot"))
+    assert plugin.pre_tool_call("talaria_do", ERRAND)["action"] == "approve"
+    plugin.errand_handler(ERRAND)
+    assert started == [ERRAND["task"]]
 
 
 def test_other_conversations_are_untouched():
@@ -102,6 +175,15 @@ def test_one_yes_to_an_access_never_covers_another_access():
     for click in ({"element": 3}, {"coordinate": [50, 130]}, {"action": "key", "keys": "return"}, {"action": "key", "keys": "space"}, {"action": "type", "text": "\n"}):
         micro = key("« Zoom » souhaite utiliser le micro.", **click)
         assert micro == key("« Zoom » souhaite utiliser le micro.", **click) != key("« Zoom » souhaite contrôler cet ordinateur.", **click)
+
+
+def test_what_the_catalogue_says_is_what_happens():
+    """Inside Hermes its approvals decide; in the app a yes is always waited for. And a first install turns two of Hermes's tools on."""
+    said = " ".join(yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["description"].split())
+    for text in (said, " ".join(talaria.__doc__.split())):
+        assert "deletions confirmed" not in text and "Hermes's approvals" in text
+    assert "waits for your yes, and no answer means no, whatever Hermes's approvals are set to" in said
+    assert "changes none of Hermes's own settings" not in said and "turns on Hermes's computer_use and browser tools" in said
 
 
 def test_versions_agree():

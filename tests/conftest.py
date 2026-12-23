@@ -16,3 +16,5 @@ def _never_the_real_app(monkeypatch):
     monkeypatch.setattr(companion_setup, "_run_value", lambda path: None)   # nor this Windows's settings
     monkeypatch.setattr(live_rtc, "_online", lambda: True)
     monkeypatch.setattr(sound, "find", lambda platform=sys.platform: None)
+    for name in ("HERMES_CRON_SESSION", "HERMES_SINGLE_QUERY_SESSION"):   # the tests may run in an agent's own terminal
+        monkeypatch.delenv(name, raising=False)

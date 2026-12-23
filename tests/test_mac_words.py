@@ -72,7 +72,7 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
     for key, french in (("ask_send_keys", "J'appuie sur %@ pour envoyer ?"), ("ask_delete_keys", "J'appuie sur %@ pour supprimer ?"),
                         ("ask_return", "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?"), ("open_site", "J'ouvre %@"), ("ask_site", "J'ouvre « %@ » ?"),
                         ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
-                        ("ask_paste_any", "Je colle dans le terminal ce qui a été copié ?"), ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
+                        ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
                         ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsent", SPOKEN["unsent"]["fr"]), ("add_person", "J'ajoute %@"),
                         ("ask_agent", "Je confie ça à ton agent ?"),
                         ("ask_paste_selected", "Je colle dans le terminal ce qui est sélectionné ?"), ("ask_run_any", "Je lance ce qui est écrit à l'écran ?")):
@@ -80,8 +80,8 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
         assert said["fr"] == french, key
         if key != "open_site":   # the capsule's own words for an address, there before
             assert (said["en"], said["es"], said["de"]) == table[french], key
-    for where, french in ((SPOKEN["in_terminal"], "Je colle dans le terminal « %@ »%@ ?"), (dict.fromkeys(("fr", "en", "es", "de"), ""), "Je colle « %@ »%@ ?")):
-        said = [SPOKEN["ask_paste"][code].format(name="%@", lines="%@", place=where[code]) for code in ("fr", "en", "es", "de")]
+    for where, french in ((SPOKEN["in_terminal"], "Je colle dans le terminal ce qui a été copié ?"), (dict.fromkeys(("fr", "en", "es", "de"), ""), "Je colle ce qui a été copié ?")):
+        said = [SPOKEN["ask_paste"][code].format(place=where[code]) for code in ("fr", "en", "es", "de")]
         assert said == [french, *table[french]]
 
 
@@ -96,3 +96,5 @@ def test_what_leaves_is_never_in_the_trace():
     """trace.log goes with bug reports. The countdown's sentence holds the message itself; the step's own words do not."""
     session = (SOURCES / "SessionController.swift").read_text(encoding="utf-8")
     assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:what|written|wrote\.\w+|words\.text)\)", line)] == []
+    # Nor what Talaria answers, offers or plans, which can quote it.
+    assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:kept \?\? text|text|said|why|items\.joined.*|\$?\w+\.title)\)", line)] == []

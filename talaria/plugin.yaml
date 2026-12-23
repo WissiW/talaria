@@ -7,10 +7,11 @@ description: >-
   Talaria Live (installed from its page in Hermes) gives you a capsule, a shortcut and a live voice from any app;
   its brain runs on your Hermes access and acts on the screen (on Windows and Linux through Hermes computer_use).
   Inside Hermes, for any model, Talaria adds a fast multi-step action tool, a way to hand on-screen errands to the
-  app, a live-control mode, a guided "show me" mode and safety rails: banking and password apps are blocked, and
-  sending, publishing, paying, deleting, giving an access or starting your Hermes agent waits for your yes (no answer
-  means no), whatever Hermes's approvals are set to.
-  Adds only: it changes none of Hermes's own settings or behaviour.
+  app, a live-control mode, a guided "show me" mode and safety rails (banking and password apps blocked;
+  sends, publications, payments and deletions put to Hermes's approvals). In the app, sending, publishing, paying,
+  deleting, giving an access or starting your Hermes agent waits for your yes, and no answer means no, whatever
+  Hermes's approvals are set to. A first install turns on Hermes's computer_use and browser tools (and installs its
+  desktop driver on Windows and Linux when it is missing); it changes no other Hermes setting.
 author: Otsoa Dubief
 license: AGPL-3.0-only
 requires_hermes: ">=1.0.7"
@@ -109,7 +110,7 @@ config_schema:
     choices: [talaria, everywhere]
     default: talaria
     label: "Where the safety rails apply"
-    description: "talaria = only Talaria's own work (batches and live conversations); everywhere = every Hermes conversation."
+    description: "talaria = only Talaria's own work (batches, live conversations, and Hermes runs started with --source tool, as the agent it hands work to); everywhere = every Hermes conversation."
   batch_max_steps:
     type: int
     default: 12

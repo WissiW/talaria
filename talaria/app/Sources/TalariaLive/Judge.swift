@@ -341,11 +341,12 @@ enum Judge {
         if !dangers.isEmpty || read || lost || !whose.isDisjoint(with: [.paste, .danger]) || alone && (whose.contains(.shown) || place == .terminal && runs && whose != [.user]) {
             guard let pasted else {
                 let name = start(line, dangers)
+                if whose.contains(.paste) { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: name, kind: "") }   // it holds what was copied, that the voice does not read
                 return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "", kind: "")
             }
+            // What was copied goes beside the question, on the screen only: the voice reads the question before any answer.
             let name = start(pasted, risky(pasted)), count = lineCount(pasted), lines = count > 1 ? L(" (%@ lignes)", String(count)) : ""
-            if name.isEmpty { return .ask(L("Je colle dans le terminal ce qui a été copié ?"), control: "", kind: "") }
-            return .ask(place == .terminal ? L("Je colle dans le terminal « %@ »%@ ?", name, lines) : L("Je colle « %@ »%@ ?", name, lines), control: "", kind: "")
+            return .ask(place == .terminal ? L("Je colle dans le terminal ce qui a été copié ?") : L("Je colle ce qui a été copié ?"), control: name + lines, kind: "")
         }
         if pasted != nil, place != .terminal || whose == [.user] || !runs { return .allow }   // judged when the line runs
         if place == .terminal, whose != [.user] {

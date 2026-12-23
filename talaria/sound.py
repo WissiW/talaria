@@ -8,7 +8,6 @@ Windows wants to be told of each one.
 from __future__ import annotations
 
 import ctypes
-import os
 import re
 import shutil
 import subprocess
@@ -17,6 +16,8 @@ import threading
 import time
 import uuid
 from typing import Any, Callable, NamedTuple, Optional
+
+from .companion_setup import own_environment
 
 RAISE = 25        # points above what is heard now: where a raise stops until the voice has handed over that very sentence
 OWN = 30.0        # « remets le son » when none was ever heard here (a guess)
@@ -260,7 +261,7 @@ class Linux:
     def _wpctl(self, verb: str, *value: str) -> str:
         # stdin closed: the brain's own is the app's channel.
         done = self.run(["wpctl", verb, "@DEFAULT_AUDIO_SINK@", *value], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1,
-                        env={**os.environ, "LC_ALL": "C"})
+                        env={**own_environment(), "LC_ALL": "C"})
         if done.returncode:
             raise OSError(f"wpctl: {done.stderr.strip()[:200]}")
         return done.stdout

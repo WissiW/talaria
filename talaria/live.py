@@ -309,10 +309,7 @@ def resolve_api_key() -> tuple[str, str]:
                 return value, name
     except Exception:
         pass
-    for name in KEY_NAMES:
-        if os.environ.get(name):
-            return os.environ[name], name
-    return "", ""
+    return "", ""   # not in the environment: with several profiles in one Hermes, that key can be another one's
 
 
 def _scrub(text: Any) -> str:
@@ -323,10 +320,24 @@ def _iso(ts: _dt.datetime) -> str:
     return ts.astimezone(_dt.UTC).isoformat().replace("+00:00", "Z")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: Any, **__: Any) -> None:
+        return None
+
+
+def open_with_key(request: urllib.request.Request, *, timeout: float) -> Any:
+    """A key, in whatever header, never goes on to another address the service would send us to."""
+    try:
+        from hermes_cli.urllib_security import open_credentialed_url  # noqa: PLC0415
+    except Exception:   # a Hermes without it: no redirect at all
+        return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
+    return open_credentialed_url(request, timeout=timeout)
+
+
 def _post(url: str, api_key: str, body: dict[str, Any]) -> dict[str, Any]:
     request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                      headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 - fixed https Google endpoint
+    with open_with_key(request, timeout=20) as response:
         return json.loads(response.read().decode("utf-8"))
 
 

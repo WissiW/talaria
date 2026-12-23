@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import brain, link, live, live_rtc, safety
+from .companion_setup import mac_app_runs, own_environment
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -415,7 +416,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return 1
     if sys.platform != "darwin" and runner is None:
         return install_companion(open_after=open_after, out=out)
-    run = runner or (lambda argv: subprocess.run(argv, check=False).returncode)
+    run = runner or (lambda argv: subprocess.run(argv, check=False, env=own_environment()).returncode)   # the app gets that of `open`
     hermes = shutil.which("hermes") or sys.argv[0] or ""
     # macOS may tell one build of an app from the next and keep both among those it opens at login: once it has compiled,
     # the script asks the app it replaces to leave that list; the new one takes its place when it opens.
@@ -429,9 +430,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return code
     # An app left open keeps running the old version (and its brain) until it quits: an update would not show.
     # Quit it cleanly and open the new one.
-    # Only this person's: on a shared Mac, someone else's is open too.
-    mine = str(getattr(os, "getuid", int)())  # none on Windows, where only the tests come here
-    running = ["/usr/bin/pgrep", "-U", mine, "-f", "Talaria Live.app/Contents/MacOS/TalariaLive"]
+    running = mac_app_runs()
     was_open = run(running) == 0
     if was_open:
         told = False

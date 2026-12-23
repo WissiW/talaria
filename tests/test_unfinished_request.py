@@ -104,7 +104,7 @@ def test_a_long_request_leaves_a_short_memory():
 @pytest.mark.parametrize("name", ["web_search", "ask_agent"])
 def test_a_hermes_tool_already_run_is_kept_too(monkeypatch, name):
     b, asked = session([(name, {"query": "TVA billet"} if name == "web_search" else {"task": "Range mes factures"}), ValueError("bad"), FINISH],
-                       hermes_tools=[{"type": "function", "function": {"name": name}}], run_tool=lambda n, a: '{"ok": true}')
+                       hermes_tools=[{"type": "function", "function": {"name": name}}], run_tool=lambda n, a: {"ok": True})
     sent = []
     b.run({"id": "t1", "text": "Fais-le", "marks": True}, sent.append, lambda i: ok(sent))
     b.run({"id": "t2", "text": "continue"}, lambda m: None, lambda i: None)

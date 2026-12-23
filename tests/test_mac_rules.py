@@ -75,5 +75,5 @@ def test_what_is_shown_of_a_line_before_it_runs(monkeypatch, app, text, whose, p
             driver._write(text, whose, driver._runs(), lambda: False, ends=True)
     except Ended:
         pass
-    asked = [("? " if m.get("ask") else "") + m["text"] for m in said if m["type"] == "countdown"]
+    asked = [("? " if m.get("ask") else "") + m["text"] + (f" — {m['control']}" if m.get("ask") and m.get("control") else "") for m in said if m["type"] == "countdown"]
     assert (asked or [""]) == [shown]

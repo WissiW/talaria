@@ -11,7 +11,10 @@ struct ScreenControl {
     let label: String
     let frame: CGRect   // global screen points
     var value = ""      // what it holds, when that is not its name
+    var typed = false   // its name is what a field holds, for want of a title: kept out of the trace and the history
     var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+    /// Its name for the trace.
+    var told: String { typed ? ElementMap.unnamed : label }
 }
 
 final class ElementMap {
@@ -317,15 +320,15 @@ final class ElementMap {
             return box.union(CGRect(x: s.frame.minX, y: primary - s.frame.maxY, width: s.frame.width, height: s.frame.height))
         }
         let deadline = Date().addingTimeInterval(budget)
-        var found: [(Snapper.Values, CGRect, String)] = []
-        var texts: [(Snapper.Values, CGRect, String)] = []
-        var queue: [(AXUIElement, Int, CGRect?, inPage: Bool)] = starts.map { ($0, 0, nil, false) }
+        var found: [(Snapper.Values, CGRect, String, typed: Bool)] = []
+        var texts: [(Snapper.Values, CGRect, String, typed: Bool)] = []
+        var queue: [(AXUIElement, Int, CGRect?, inPage: Bool, inField: Bool)] = starts.map { ($0, 0, nil, false, false) }
         var visited = 0, asking = false
         var title = "", page = Veil.Page()   // of the window, as this list is read: it may have changed since it was last checked
         while !queue.isEmpty, visited < 2500, Date() < deadline, found.count < limit * 2 {
-            let (node, depth, clip, inPage) = queue.removeFirst()
+            let (node, depth, clip, inPage, inField) = queue.removeFirst()
             visited += 1
-            let values = Snapper.attributes(of: node)
+            let values = Snapper.attributes(of: node), field = kind(values.role) == "champ"
             if depth == 0, values.role == "AXWindow" { title = values.name }
             if !inPage, page.typed.isEmpty { page.typed = Veil.typed(in: values) }
             if !inPage, values.role == "AXWebArea" { page.meet(node, named: values.name, until: deadline) }
@@ -344,7 +347,7 @@ final class ElementMap {
                 let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(!whole ? 48 : values.role == "AXStaticText" ? Snapper.longText + 1 : 120))
                 if isOwn(label) { continue }
                 if !label.isEmpty || ["AXTextField", "AXTextArea", "AXSearchField"].contains(values.role) {
-                    let entry = (values, frame, label.isEmpty ? "(champ)" : label)
+                    let entry = (values, frame, label.isEmpty ? "(champ)" : label, typed: inField || field && !label.isEmpty && (values.held || values.name.isEmpty))
                     if values.role == "AXStaticText" { texts.append(entry) } else { found.append(entry) }
                 }
             }
@@ -356,7 +359,7 @@ final class ElementMap {
                 descend = (selected as? Bool) == true
             }
             if descend {
-                for child in values.children { queue.append((child, depth + 1, visible, inPage || values.role == "AXWebArea")) }
+                for child in values.children { queue.append((child, depth + 1, visible, inPage || values.role == "AXWebArea", inField || field)) }
             }
         }
         if Veil.reason(title: title, browser: Veil.browses(app), page: page) != nil { return [] }
@@ -369,6 +372,7 @@ final class ElementMap {
         left?.pointee = found.count + extra.count - chosen.count
         return chosen.enumerated().map { ScreenControl(id: $0.offset + 1, role: $0.element.0.role, label: $0.element.2,
                                                        frame: $0.element.1,
-                                                       value: $0.element.0.value.prefix(80).replacingOccurrences(of: "\n", with: " ")) }
+                                                       value: $0.element.0.value.prefix(80).replacingOccurrences(of: "\n", with: " "),
+                                                       typed: $0.element.typed) }
     }
 }

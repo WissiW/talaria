@@ -8,7 +8,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
 
     app → brain   {"type": "task", "id", "text", "image", "elements"?, "context"?, "session"?, "said"?, "marks"?, "errand"?, "idle"?, "agenda"?}
                   "said": what the user was heard saying, when "text" is a voice model's wording of it
-                  "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none
+                  "marks": these hands know the marks of a gesture (safety.mark). An app that does not say so gets none,
+                  and its orders for the user's agent are not started
                   "agenda": this app can read the user's calendar. One that does not say so is never asked
     brain → app   {"type": "plan", "id", "items": [3 to 6 sentences], "why"?}  before the actions it covers, when there is one
     brain → app   {"type": "action", "id", "call": {"call_id", "name", "args", "part"?}}  each, as soon as it is written,
@@ -1047,12 +1048,11 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_run": {"fr": "Je lance « {name} » ?", "en": "Shall I run “{name}”?", "es": "¿Ejecuto «{name}»?", "de": "Soll ich „{name}“ ausführen?"},
     "ask_type": {"fr": "Je tape « {name} » et j'appuie sur Entrée ?", "en": "Shall I type “{name}” and press Enter?",
                  "es": "¿Escribo «{name}» y pulso Intro?", "de": "Soll ich „{name}“ eintippen und Enter drücken?"},
-    "ask_paste": {"fr": "Je colle{place} « {name} »{lines} ?", "en": "Shall I paste “{name}”{lines}{place}?",
-                  "es": "¿Pego «{name}»{lines}{place}?", "de": "Soll ich „{name}“{lines}{place} einfügen?"},
+    # What was copied goes beside the question, on the screen only: the voice reads the question before any answer.
+    "ask_paste": {"fr": "Je colle{place} ce qui a été copié ?", "en": "Shall I paste what was copied{place}?",
+                  "es": "¿Pego{place} lo que se ha copiado?", "de": "Soll ich das Kopierte{place} einfügen?"},
     "in_terminal": {"fr": " dans le terminal", "en": " into the terminal", "es": " en el terminal", "de": " ins Terminal"},
     "lines": {"fr": " ({n} lignes)", "en": " ({n} lines)", "es": " ({n} líneas)", "de": " ({n} Zeilen)"},
-    "ask_paste_any": {"fr": "Je colle dans le terminal ce qui a été copié ?", "en": "Shall I paste what was copied into the terminal?",
-                      "es": "¿Pego en el terminal lo que se ha copiado?", "de": "Soll ich das Kopierte ins Terminal einfügen?"},
     "ask_paste_selected": {"fr": "Je colle dans le terminal ce qui est sélectionné ?", "en": "Shall I paste what is selected into the terminal?",
                            "es": "¿Pego en el terminal lo que está seleccionado?", "de": "Soll ich das Ausgewählte ins Terminal einfügen?"},
     # The line is not known any more: it was changed, or it is another tab's.
@@ -1966,11 +1966,11 @@ class Brain:
     def _hermes(self, call: dict[str, Any], task_id: str = "") -> str:
         """Runs one Hermes tool here; its result goes back to the model as text."""
         args = call["args"]
+        if call["name"] == "ask_agent" and not self.marks:   # such an app neither shows the order nor asks for a yes
+            return json.dumps({"ok": False, "error": "Not handed over: this version of Talaria Live cannot show the request to the user first. "
+                                                     "Tell them to update Talaria Live on its page in Hermes, then to ask again."})
         if call["name"] == "ask_agent":   # the signs nobody sees are not shown: they are not handed over either
             args = {**args, "task": safety.UNSEEN.sub("", str(args.get("task") or ""))}
-            if not self.marks:   # hands that show no order: nobody would have said yes to it
-                return json.dumps({"ok": False, "error": "Not started: their agent never starts without their yes, and this version of Talaria Live cannot ask for "
-                                                         "it. Tell them to update Talaria Live, from its page in Hermes."})
         if call["name"] == "ask_agent" and args.get("task") and self.said:   # an errand has no words of the user
             # No quotes but ours: with its own, an order read on a page could pass for the user's sentence.
             args = {"task": spoken("to_agent", said=self.said.translate(_QUOTES), name=str(args["task"]).translate(_QUOTES))}
@@ -2768,7 +2768,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
                 if agent["stopped"]:
                     raise RuntimeError("stopped")
                 child = agent["child"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                                          env={**own_environment(), "TALARIA_AGENT": "1"})   # Talaria.handed
+                                                          env=own_environment())
             try:
                 child.wait(timeout=AGENT_TIMEOUT_S)
             except subprocess.TimeoutExpired:
@@ -2783,8 +2783,8 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
 
     def work(task: str) -> None:
         try:
-            # Default source: the conversation shows in Hermes like any other (the gateway refuses unknown sources).
-            done = run([hermes, "chat", "-q", task, "-Q"])
+            # Hermes's label for a run another program starts: the only thing of it that reaches the plugin's hooks (Talaria.handed).
+            done = run([hermes, "chat", "--source", "tool", "-q", task, "-Q"])
             lines = [l for l in (done.stdout or "").strip().splitlines() if not l.startswith("session_id:")]
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:

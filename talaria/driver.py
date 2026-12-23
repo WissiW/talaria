@@ -445,21 +445,23 @@ def _whole_names(path: Any) -> dict[int, tuple[str, Any]]:
         return {}
 
 
-def painted(screen: Screen, image: str, left: float = 0, top: float = 0) -> Optional[str]:
-    """The picture (base64) with a grey box over each control that holds a number. ``left``, ``top``: where its corner is, in element
-    coordinates. None when one of them has no known place, or the picture cannot be painted: it then stays here."""
+def painted(screen: Screen, image: str, corner: Optional[tuple[float, float]] = None) -> Optional[str]:
+    """The picture (base64) with a grey box over each control that holds a number. ``corner``: where its top left is, in element
+    coordinates; not known for Hermes's own, which shows one window. None when one of them has no known place in it, or the picture
+    cannot be painted: it then stays here."""
     boxes, area = screen.covered(), screen.area()
     if cover(screen.title) != screen.title:   # drawn at the top of its window, with no frame of its own
         return None
     if not boxes:
         return image
-    if area is None or not area[0] or not area[1] or any(not box or box[2] <= 0 or box[3] <= 0 for box in boxes):
+    if corner is None or area is None or not area[0] or not area[1] or any(not box or box[2] <= 0 or box[3] <= 0 for box in boxes):
         return None
     try:
         from PIL import Image, ImageDraw  # noqa: PLC0415 - comes with Hermes
         with Image.open(io.BytesIO(base64.b64decode(image))) as shot:
             picture, written = shot.convert("RGB"), shot.format
         wide, high, draw = picture.width / area[0], picture.height / area[1], ImageDraw.Draw(picture)
+        left, top = corner
         for x, y, width, height in boxes:
             draw.rectangle(((x - left) * wide - 2, (y - top) * high - 2, (x - left + width) * wide + 2, (y - top + height) * high + 2), fill=(128, 128, 128))
         out = io.BytesIO()
@@ -1085,7 +1087,7 @@ class Driver:
                 self.screen.extent = extent_for(self.screen, self._last_shot, platform=self.platform)
                 points = self.screen.extent[0] / float(shot["width"]) if self.screen.extent else 1.0
                 unseen = unseen or self._unseen()   # one may have come up while it was taken
-                image = None if unseen else painted(self.screen, str(shot["image"]), float(shot.get("x") or 0) * points, float(shot.get("y") or 0) * points)
+                image = None if unseen else painted(self.screen, str(shot["image"]), (float(shot.get("x") or 0) * points, float(shot.get("y") or 0) * points))
                 if image is None:
                     note = f"{note} {unseen or UNCHECKED}".strip()
                 else:

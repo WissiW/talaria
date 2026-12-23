@@ -350,7 +350,7 @@ def contains_payment_secret(text: str) -> Optional[str]:
 # Covered at the exits only (a model, a voice, a journal, a trace); inside, a name stays whole. The same rules as Mask.swift,
 # held together by tests/secrets.json. Nothing to do with contains_payment_secret, which stops what is typed.
 MARK = "[masqué]"
-_GAP = "[ \\t\\n.\\-\u00a0\u2007\u2009\u200a\u202f\u2010\u2011\u2012\u2013]"   # up to three of them between two groups
+_GAP = "[ \\t\\r\\n.\\-\u00a0\u2000-\u200b\u200e\u202f\u2060\u2010-\u2013]"   # up to three of them between two groups
 _NEXT_RE, _FIGURES_RE = re.compile(_GAP + "{1,3}"), re.compile(r"\d+")
 _COUNTRY_RE = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=(?i:iban)))(?=([A-Za-z]{{2}}{_GAP}?\d{{2}}(?:{_GAP}{{0,3}}[A-Za-z0-9]){{11,30}}))")
 _IBAN_SIZES = "AD24AE23AL28AT20AZ28BA20BE16BG22BH22BR29BY28CH21CR22CY28CZ24DE22DK18DO28EE20EG29ES24FI18FO18FR27GB22GE22GI23GL18GR27GT28HR21HU28IE22IL23IQ23" \
@@ -364,9 +364,9 @@ _KEYS_RE = re.compile("(?<![A-Za-z0-9])(?:" + "|".join((
     r"xox[abeprs]-[A-Za-z0-9\-]{10,}", r"(?:AKIA|ASIA)[A-Z0-9]{16}", rf"AIza{_W}{{30,}}", r"AQ\.[\w\-.]{16,}", rf"ya29\.{_W}{{20,}}", r"eyJ[\w\-]{10,}\.[\w\-.]{10,}",
     rf"SG\.{_W}{{16,}}\.{_W}{{16,}}", r"hf_[A-Za-z0-9]{30,}", r"npm_[A-Za-z0-9]{30,}", rf"pypi-{_W}{{40,}}", r"xkeysib-[A-Za-z0-9\-]{40,}", r"whsec_[A-Za-z0-9+/=]{20,}",
     r"gsk_[A-Za-z0-9]{20,}", rf"GOCSPX-{_W}{{16,}}", r"shp(?:at|ca|ss|pa)_[a-fA-F0-9]{24,}", rf"\d{{8,10}}:AA{_W}{{30,}}")) + ")"
-    r"|(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com/services/)[^\s\"'«»]{20,}")
+    r"|(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )(?![A-Z]?[a-z]+(?:/[A-Z]?[a-z]+)*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com/services/)[^\s\"'«»]{20,}")
 # What is written after a name that says key or password, in a text or in a line of the list (« champ «Mot de passe» = «…» »).
-_NAMED_RE = re.compile(r"(?i)(?:secret|token|api[ _\-]?key|cl[ée] api|clave api|api-schl[üu]ssel|account_?key|access_?key(?:_id)?)[\"'»]?\s*[:=]\s*[\"'«]?([^\s\"'«»]{16,})")
+_NAMED_RE = re.compile(r"(?i)(?:secret|token|api[ _\-]?key|cl[ée] api|clave api|api-schl[üu]ssel|(?:secret|private|encryption|signing|account|access|master)[ _\-]?key(?:_id|_base)?)[\"'»]?\s*[:=]\s*[\"'«]?([^\s\"'«»]{16,})")
 _PASSWORD_RE = re.compile(r"(?i)(?:mot de passe|\bmdp|pass(?:word|wd|phrase|wort)|(?:\b|_)pass(?=\s*=)|\bpwd|contrase[ñn]a|kennwort)[^:=\n]{0,20}[:=]\s*[\"'«]?([^\s\"'«»]{4,})")
 _ODD_RE = re.compile(r"\d|[^\w\-'’.,…•●*]")   # else a word: « obligatoire », « contactez-nous », or the dots of a password's field
 _TANGLE_RE = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/=_\-]{40,}")
@@ -402,13 +402,16 @@ def _cards(text: str) -> list[tuple[int, int]]:
     linked = [i > 0 and _NEXT_RE.fullmatch(text, groups[i - 1][1], groups[i][0]) is not None for i in range(len(groups))]
     four = [b - a == 4 for a, b in groups]
 
-    def fours(at: int) -> int:   # how many groups of four stand together around this one: more than five is a table's row
-        low = high = at
-        while low > 0 and linked[low] and four[low - 1]:
+    def broken(a: int, b: int) -> bool:   # these two are not on the same line
+        return re.search(r"[\r\n]", text[groups[a][0]:groups[b][1]]) is not None
+
+    def row(a: int, b: int) -> tuple[int, int]:   # the groups of four that stand together around these, on their line if they have one
+        low, high, over = a, b, broken(a, b)
+        while low > 0 and linked[low] and four[low - 1] and (over or not broken(low - 1, low)):
             low -= 1
-        while high + 1 < len(groups) and linked[high + 1] and four[high + 1]:
+        while high + 1 < len(groups) and linked[high + 1] and four[high + 1] and (over or not broken(high, high + 1)):
             high += 1
-        return high - low + 1
+        return low, high
     found, table, a = [], [], 0
     while a < len(groups):
         digits, sizes, end = "", [], None
@@ -419,7 +422,7 @@ def _cards(text: str) -> list[tuple[int, int]]:
             if len(digits) > 19:
                 break
             alone = len(sizes) == 1
-            shaped = alone or tuple(sizes) in _CARD_GROUPS or sizes == [8, 8] and "\n" not in text[groups[a][0]:groups[b][1]] or len(sizes) > 3 and set(sizes) == {1}
+            shaped = alone or tuple(sizes) in _CARD_GROUPS or sizes == [8, 8] and not broken(a, b) or len(sizes) > 3 and set(sizes) == {1}
             if len(digits) < 13 or not shaped or not _issuer(digits) or not _luhn_ok(digits):
                 continue
             if len(digits) == 14 and alone and not _CARD_WORD_RE.search(text[max(0, groups[a][0] - 30):groups[a][0]]):
@@ -429,9 +432,14 @@ def _cards(text: str) -> list[tuple[int, int]]:
         if end is None:
             a += 1
             continue
-        (table if set(sizes) == {4} and fours(a) > 5 else found).append((groups[a][0], groups[end][1]))
+        low, high = row(a, end)
+        if set(sizes) == {4} and high - low > 4:
+            table.append((a, end, low, high))
+        else:
+            found.append((groups[a][0], groups[end][1]))
         a = end + 1
-    return found + (table if len(table) * 4 == sum(four) else [])   # a long row of fours: only cards end to end count
+    # More than five groups of four together: a table's row, where one in ten looks like a card, unless cards make half of it.
+    return found + [(groups[a][0], groups[b][1]) for a, b, low, high in table if 8 * sum(low <= c and d <= high for c, d, *_ in table) > high - low]
 
 
 def _hidden(text: str) -> list[tuple[int, int]]:
@@ -460,8 +468,14 @@ def _cut_open(text: str, start: int, end: int) -> list[tuple[int, int]]:
         return []
     run = m.group()
     signs = "".join(ch for ch in run if ch.isalnum())
-    if signs[0].isdigit():
-        return [m.span()] if signs[0] in "23456" else []
+    if signs[0].isdigit():   # from one of its groups on, as a card begins: by fours, or eight figures and more in one block
+        groups = [g.span() for g in _FIGURES_RE.finditer(text, m.start(), m.end())]
+        for i, (a, b) in enumerate(groups):
+            sizes, digits = [d - c for c, d in groups[i:]], re.sub(r"\D", "", text[a:m.end()])
+            shaped = sizes[0] == 4 and len(digits) > 5 and (set(sizes[1:-1]) <= {4} or sizes[1] == 6) or len(sizes) == 1 and len(digits) > 7
+            if shaped and text[a - 1:a] != "+" and any(_issuer(digits[:4].ljust(n, "0")) for n in (14, 15, 16)):
+                return [(a, m.end())]
+        return []
     if signs[:2].isalpha() and signs[2:4].isdigit() and "_" not in run[:5] and "-" not in run[:3]:   # a country, or a few words and an amount
         return [m.span()] if signs[:2].upper() in _IBAN_SIZE and sum(ch.isdigit() for ch in signs) * 2 >= len(signs) else []
     return [m.span()]

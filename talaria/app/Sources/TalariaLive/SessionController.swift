@@ -1441,6 +1441,7 @@ final class SessionController {
     /// The screen of the self-test, looked at with this reader.
     func testWatch(_ reader: ScreenReader) { screen.reader = reader; watchScreen() }
     func testUnwatch() { screen.stop() }
+    func testLook() { screen.captureNowAndWait() }
     func testWatched() -> Bool { safety.frontIsProtected() == nil }
     /// A request as the brain gets it, and what it is sent.
     func testTask(_ id: String, _ text: String, sent: @escaping ([String: Any]) -> Void) {
@@ -1906,6 +1907,8 @@ final class SessionController {
     /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
     private func picture(since: Date) -> (jpeg: Data, covered: Bool)? {
         func fresh() -> (jpeg: Data, covered: Bool)? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame.map { ($0, latestFrameCovered) } : nil }
+        if let frame = fresh() { return frame }
+        screen.waitUntilIdle()   // the one taken while the user spoke may still be read
         if let frame = fresh() { return frame }
         screen.captureNowAndWait()
         return fresh()

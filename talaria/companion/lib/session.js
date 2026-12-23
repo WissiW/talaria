@@ -5,7 +5,6 @@
 
 const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 const { Plan } = require('./plan')
-const { covered } = require('./trace')
 
 const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
@@ -41,10 +40,8 @@ const stepText = item => item.text + (item.ok === false ? ' (failed)' : item.end
 class Session {
   constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '', folds = process.platform !== 'linux' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
-    // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(), speak(text, delegation),
-    //   note(text, delegation), mute(bool) }. A voice is a model elsewhere: no card's number goes to it.
-    this.voice = { ...voice, speak: (text, ...rest) => voice.speak(covered(text), ...rest), note: (text, ...rest) => voice.note(covered(text), ...rest),
-      respond: (id, name, text) => voice.respond(id, name, covered(text)) }
+    this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
+                             //   speak(text, delegation), note(text, delegation), mute(bool) }
     this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
     this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
@@ -787,10 +784,12 @@ class Session {
     this.finish(id, L('stopped'), { silent: true, said })
   }
 
-  /** `mute`: a gesture whose effect is heard or seen. Its text is written and never said; a question that waited still waits. */
-  finish (id, text, { silent = false, said = false, mute = false, choices = [] } = {}) {
+  /** `mute`: a gesture whose effect is heard or seen. Its text is written and never said; a question that waited still waits.
+   *  `reads`: what the voice is given of it, a card's number covered by the brain: a voice is a model elsewhere. */
+  finish (id, text, { silent = false, said = false, mute = false, choices = [], reads = text } = {}) {
     const turn = this.taskTurn[id] !== undefined ? this.taskTurn[id] : this.turn
-    const listed = choices.map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`).join('\n')
+    const list = name => choices.map((c, i) => `${i + 1}. ${name(c)}`).join('\n'), whole = c => c.title + (c.detail ? ' — ' + c.detail : '')
+    const listed = list(whole)
     if (choices.length) { this.choices = choices; this.question = clean(text); this.plan.clear() }
     if (this.plan.stages.length) {
       this.plan.finish()
@@ -807,12 +806,12 @@ class Session {
     const call = this.calls[id]
     // The voice's own words come back as its transcript; what it does not say is written here.
     if (!said && (!delegation || mute || this.quiet || this.writing || (silent && !call))) this.add('talaria', clean(text), turn).written = text
-    if (call) { delete this.calls[id]; this.voice.respond(id, call, mute ? 'Done. Say nothing.' : text) }  // Gemini says it in its own words
+    if (call) { delete this.calls[id]; this.voice.respond(id, call, mute ? 'Done. Say nothing.' : reads) }  // Gemini says it in its own words
     else if (!silent && !this.quiet && !this.writing) {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
-      if (listed) this.voice.note(`Choices shown on screen, not said:\n${listed}\nThe user's answer is a request.`, delegation || null)
+      if (listed) this.voice.note(`Choices shown on screen, not said:\n${list(c => c.reads || whole(c))}\nThe user's answer is a request.`, delegation || null)
       if (mute) this.voice.note('Done. Say nothing.', delegation || null)
-      else this.voice.speak(text, delegation || null)
+      else this.voice.speak(reads, delegation || null)
     }
     if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
     if (this.quiet && this.phase === 'live') {
@@ -943,7 +942,7 @@ class Session {
         this.agentRuns = false
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
-        if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(text, null)
+        if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(String(message.reads || text), null)
         this.changed()
         break
       }
@@ -956,7 +955,7 @@ class Session {
         }
         if (message.ended && this.errands[id]) this.errands[id].unanswered = true
         this.finish(id, kind === 'done' ? String(message.text || L('done')) : this.problem,
-          { mute: kind === 'done' && message.quiet === true, choices: kind === 'done' ? cleanChoices(message.choices) : [] })
+          { mute: kind === 'done' && message.quiet === true, reads: message.reads, choices: kind === 'done' ? cleanChoices(message.choices) : [] })
         break
       case 'fatal':
         this.brainInfo = null

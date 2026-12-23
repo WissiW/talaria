@@ -5,7 +5,7 @@ import Vision
 /// changed since the last picture are read again.
 final class ScreenReader {
     static let shared = ScreenReader()
-    /// Past this, a look has no picture. Its reading goes on, and the next look finds it done.
+    /// Past this, a look has no picture: that long for its turn, then that long for its own reading, which goes on; the next look finds it done.
     static let limit = 2.5
 
     /// What macOS reads in a picture, each line with its best guesses; nil: it could not. The self-test puts its own.
@@ -16,9 +16,11 @@ final class ScreenReader {
         var box: CGRect, slanted: Bool   // in points, from the top left
         var part: (Range<String.Index>) -> CGRect?
     }
+    /// A row of signs, seen before anything is read. `even`: all of one height, as figures are.
+    private struct Row { var box: CGRect, signs: [CGFloat], even: Bool }
     private let recognize: Recognize
     private let queue = DispatchQueue(label: "talaria.reader", qos: .userInitiated)
-    private var known: [Int: [Line]] = [:]                      // the pieces of the last picture, by their pixels
+    private var known: [Int: (lines: [Line], unread: [Row])] = [:]   // the pieces of the last picture, by their pixels
     private var last: (marks: [Int], places: [CGRect])?         // on `queue`, both
     private let lock = NSLock()
     private var preparing: Date?
@@ -66,17 +68,21 @@ final class ScreenReader {
     /// refused, it is still being prepared, or it took too long. Waits: never on the main thread.
     func places(in image: CGImage, of size: CGSize) -> [CGRect]? {
         warm()
-        let from = lock.withLock { preparing } ?? Date()   // while it is prepared, only the first looks wait for it
-        let done = DispatchSemaphore(value: 0)
+        while let from = lock.withLock({ preparing }) {   // only the first looks wait for it, and no picture is kept meanwhile
+            if -from.timeIntervalSinceNow > Self.limit { return nil }
+            usleep(20_000)
+        }
+        let begun = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
         var found: [CGRect]?, late = false
         queue.async {
             guard !self.lock.withLock({ late }) else { return }
+            begun.signal()
             let places = self.read(image, size)
             self.lock.withLock { found = places }
             done.signal()
         }
-        let waited = done.wait(timeout: .now() + max(0, from.addingTimeInterval(Self.limit).timeIntervalSinceNow))
-        return lock.withLock { late = true; return waited == .success ? found : nil }
+        let read = begun.wait(timeout: .now() + Self.limit) == .success && done.wait(timeout: .now() + Self.limit) == .success
+        return lock.withLock { late = true; return read ? found : nil }
     }
 
     // MARK: Reading
@@ -95,7 +101,7 @@ final class ScreenReader {
             if columns.count == 1, rows.count == 1 { break }
             scale /= 2
         }
-        var found = [[Line]?](repeating: nil, count: pieces.count), marks = [Int](repeating: 0, count: pieces.count)
+        var found = [(lines: [Line], unread: [Row])?](repeating: nil, count: pieces.count), marks = [Int](repeating: 0, count: pieces.count)
         let pixels = image.dataProvider?.data, start = pixels.flatMap { CFDataGetBytePtr($0) }, known = self.known, some = NSLock()
         DispatchQueue.concurrentPerform(iterations: pieces.count) { i in
             let at = pieces[i].at
@@ -112,16 +118,30 @@ final class ScreenReader {
             guard let piece = image.cropping(to: cut),
                   let scaled = Self.scaled(piece, to: CGSize(width: (at.width * pieces[i].scale).rounded(), height: (at.height * pieces[i].scale).rounded())),
                   let seen = recognize(scaled, pieces[i].least) else { return }
-            let lines = seen.compactMap { Self.line($0, $1, in: at) }
-            some.withLock { found[i] = lines; readings += 1 }
+            var lines = seen.compactMap { Self.line($0, $1, in: at) }, unread: [Row] = []
+            if pieces[i].scale == 2 {   // what is larger is read in the next sizes too
+                guard let written = Self.written(scaled, in: at) else { return }
+                unread = written.filter { Self.missing($0, lines) > 0 }
+                if !unread.isEmpty {   // a bare list of numbers can come back empty, or with holes, and no error: read on its own, it does not
+                    let part = unread.reduce(CGRect.null) { $0.union($1.box) }.insetBy(dx: -12, dy: -8).intersection(at)
+                    let pixels = CGRect(x: (part.minX - at.minX) * 2, y: (part.minY - at.minY) * 2, width: part.width * 2, height: part.height * 2).integral
+                    guard let cut = scaled.cropping(to: pixels), let more = recognize(cut, 0) else { return }
+                    let real = CGRect(x: at.minX + pixels.minX / 2, y: at.minY + pixels.minY / 2, width: CGFloat(cut.width) / 2, height: CGFloat(cut.height) / 2)
+                    lines += more.compactMap { Self.line($0, $1, in: real) }
+                }
+            }
+            some.withLock { found[i] = (lines, unread); readings += 1 }
         }
         guard !found.contains(where: { $0 == nil }) else { return nil }
         if start != nil, let last, last.marks == marks { return last.places }
-        let places = Self.places(found.flatMap { $0 ?? [] })
+        let lines = found.flatMap { $0?.lines ?? [] }, unread = found.flatMap { $0?.unread ?? [] }
+        guard !lines.isEmpty || unread.isEmpty else { return nil }   // it read nothing at all of what is written there
+        // Still unread, and as even as figures: covered. Another writing (Arabic, Chinese) is left as it is.
+        let places = Self.places(lines) + unread.filter { $0.even && Self.missing($0, lines) > 3 }.map(\.box)
         self.known = [:]
         last = nil
         if start != nil {
-            for (mark, lines) in zip(marks, found) { self.known[mark] = lines }
+            for (mark, piece) in zip(marks, found) { self.known[mark] = piece }
             last = (marks, places)
         }
         return places
@@ -145,6 +165,29 @@ final class ScreenReader {
                     slanted: slope > tall * 0.5 || seen.topRight.x < seen.topLeft.x) { range in
             (try? best.boundingBox(for: range)).map { place([$0.topLeft, $0.topRight, $0.bottomLeft, $0.bottomRight]) }
         }
+    }
+
+    /// Where rows of signs are written, whatever they say: ten or more, as close as in a word, not a toolbar's icons nor a bar code.
+    private static func written(_ image: CGImage, in piece: CGRect) -> [Row]? {
+        let request = VNDetectTextRectanglesRequest()
+        request.reportCharacterBoxes = true
+        do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { return nil }
+        func place(_ box: CGRect) -> CGRect { CGRect(x: piece.minX + box.minX * piece.width, y: piece.minY + (1 - box.maxY) * piece.height, width: box.width * piece.width, height: box.height * piece.height) }
+        func middle(_ sizes: [CGFloat]) -> CGFloat { sizes.sorted()[sizes.count / 2] }
+        return (request.results ?? []).compactMap { row in
+            let box = place(row.boundingBox), signs = (row.characterBoxes ?? []).map { place($0.boundingBox) }.sorted { $0.minX < $1.minX }
+            guard signs.count >= 10 else { return nil }
+            let step = middle(zip(signs, signs.dropFirst()).map { $1.midX - $0.midX }), wide = middle(signs.map(\.width)), tall = middle(signs.map(\.height))
+            guard step < box.height * 1.3, wide > box.height * 0.2 else { return nil }
+            return Row(box: box, signs: signs.map(\.midX), even: wide > box.height * 0.45 && signs.filter { abs($0.height - tall) <= max(0.6, tall * 0.08) }.count * 20 >= signs.count * 17)
+        }
+    }
+
+    /// How many of its signs no line covers; in a row of figures one is enough, a few in another are its brackets and dots.
+    private static func missing(_ row: Row, _ lines: [Line]) -> Int {
+        let on = lines.filter { min($0.box.maxY, row.box.maxY) - max($0.box.minY, row.box.minY) > min($0.box.height, row.box.height) / 2 && $0.box.minX < row.box.maxX && $0.box.maxX > row.box.minX }
+        let count = row.signs.filter { x in !on.contains { $0.box.minX - 1 <= x && x <= $0.box.maxX + 1 } }.count
+        return count > 3 || on.reduce(0, { $0 + $1.text.filter(\.isNumber).count }) >= 6 ? count : 0
     }
 
     // MARK: Finding
@@ -191,6 +234,10 @@ final class ScreenReader {
                 if abs(a.midY - b.midY) < min(a.height, b.height) * 0.5, b.minX > a.midX, b.minX >= a.maxX - a.height { next[i] = j; led.insert(j); break }
             }
         }
+        for (i, j) in next where some[j].line.box.minX - some[i].line.box.maxX < some[i].line.box.height * 1.5 {
+            guard let parts = Mask.torn(some[i].line.text, some[j].line.text) else { continue }
+            out += [some[i].line.part(parts.0) ?? some[i].line.box, some[j].line.part(parts.1) ?? some[j].line.box]
+        }
         for i in some.indices where !led.contains(i) && next[i] != nil {
             var row = [some[i].line], at = i
             while let after = next[at], row.count < 40 { row.append(some[after].line); at = after }
@@ -219,11 +266,7 @@ final class ScreenReader {
             }
         }
         for a in lines where Mask.isPasswordLabel(a.text) {   // shown, under its label or beside it
-            for b in lines where Mask.maybePassword(b.text) {
-                let below = b.box.minY >= a.box.maxY - 2 && b.box.minY - a.box.maxY < a.box.height * 2 && abs(b.box.minX - a.box.minX) < 40
-                let beside = abs(a.box.midY - b.box.midY) < a.box.height * 0.6 && b.box.minX >= a.box.maxX && b.box.minX - a.box.maxX < a.box.height * 15
-                if below || beside { out.append(b.box) }
-            }
+            out += lines.filter { Mask.maybePassword($0.text) && Mask.isTitled($0.box, by: a.box) }.map(\.box)
         }
         return out
     }

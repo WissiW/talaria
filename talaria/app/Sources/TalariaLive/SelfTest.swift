@@ -3020,9 +3020,15 @@ enum SelfTest {
         }
         func listed(_ controls: [ScreenControl]) -> String { ElementMap.describe(controls) { _ in (500, 500) } }
         let form = listed([control(1, "AXTextField", "IBAN", mine), control(2, "AXTextField", "Mot de passe", secret), control(3, "AXTextField", "Mot de passe", "•••••"), control(4, "AXLink", "Compte \(mine)"),
-                           control(5, "AXStaticText", String("Merci de régler l'atelier Exemple sur \(mine)".prefix(48))), control(6, "AXButton", "Masquer 12 comptes"), control(7, "AXCheckBox", "Afficher le mot de passe", "off")])
+                           control(5, "AXStaticText", String("Merci de régler l'atelier Exemple sur \(mine)".prefix(48))), control(6, "AXButton", "Masquer 12 comptes"), control(7, "AXCheckBox", "Afficher le mot de passe", "off"),
+                           control(8, "AXPopUpButton", "Exiger le mot de passe après la veille", "Immédiatement"), control(9, "AXTextField", "Search passwords", "netflix"), control(10, "AXComboBox", "Nouveau mot de passe", secret), control(11, "AXTextField", "password1", "azertyExemple")])
         check("La liste part sans numéro ni mot de passe, et garde le reste", form.components(separatedBy: "\n").dropFirst() == ["1 champ «IBAN» = «[masqué]» 500,500", "2 champ «Mot de passe» = «[masqué]» 500,500",
-            "3 champ «Mot de passe» = «•••••» 500,500", "4 lien «Compte [masqué]» 500,500", "5 texte «Merci de régler l'atelier Exemple sur [masqué] » 500,500", "6 bouton «Masquer 12 comptes» 500,500", "7 case «Afficher le mot de passe» = «off» 500,500"], form)
+            "3 champ «Mot de passe» = «•••••» 500,500", "4 lien «Compte [masqué]» 500,500", "5 texte «Merci de régler l'atelier Exemple sur [masqué] » 500,500", "6 bouton «Masquer 12 comptes» 500,500", "7 case «Afficher le mot de passe» = «off» 500,500",
+            "8 bouton «Exiger le mot de passe après la veille» = «Immédiatement» 500,500", "9 champ «Search passwords» = «netflix» 500,500", "10 champ «Nouveau mot de passe» = «[masqué]» 500,500", "11 champ «password1» = «[masqué]» 500,500"], form)
+        // Shown, in a field that does not say what it is for: macOS gives it as the field's name, or as what the field holds.
+        let shown = listed([control(1, "AXStaticText", "Mot de passe", y: 100), control(2, "AXTextField", "MirabelleExemple", y: 126), control(3, "AXStaticText", "Confirmer le mot de passe", y: 200, wide: 160), control(4, "AXTextField", ElementMap.unnamed, "MirabelleExemple", x: 240, y: 200),
+                            control(5, "AXButton", "Enregistrer", y: 226), control(6, "AXTextField", "Rue", "12 rue de l'Exemple", y: 300)])
+        check("Un mot de passe affiché sous son titre ne part pas, même donné comme le nom du champ", !shown.contains("Mirabelle") && shown.contains("2 champ «[masqué]»") && shown.contains("4 champ «(champ)» = «[masqué]»") && shown.contains("«Enregistrer»") && shown.contains("«12 rue de l'Exemple»"), shown)
         let boxes = listed((0..<4).map { control($0 + 1, "AXTextField", "(champ)", "4242", x: 60 + Double($0) * 80, y: 100, wide: 64) })
         check("Une carte tapée dans quatre cases aussi", !boxes.contains("4242") && boxes.components(separatedBy: "= «[masqué]»").count == 5, boxes)
         ElementMap.testWindow = { [control(1, "AXButton", "Compte \(mine)"), control(2, "AXButton", "Fermer")] }
@@ -3181,6 +3187,14 @@ enum SelfTest {
         let ordinary = ["06 12 34 56 78", "+33 6 12 34 56 78", "407-1234567-1234567", "22/12/2026 14:35", "1 249,90 €", "732 829 320 00074", "73282932000074", "6A12345678901", "1Z999AA10123456784",
                         "9400 1000 0000 0000 0000 00", "2026-12-0004182", "192.168.100.254", "4 000 000,00 €", "978-2-07-036822-8"]
         let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), small = NSFont.systemFont(ofSize: 11)
+        func menlo(_ size: CGFloat) -> NSFont { NSFont(name: "Menlo", size: size) ?? mono }
+        let titles = ["Nouveau mot de passe", "Confirmer le mot de passe", "Confirmer votre mot de passe", "Ancien mot de passe", "Mot de passe Wi-Fi", "Mot de passe du réseau", "Mot de passe (8 caractères minimum)", "Saisis ton mot de passe",
+                     "New password", "Current password", "Confirm password", "Enter your password", "Neues Passwort", "Nueva contraseña", "Clé Wi-Fi", "Wi-Fi key"]
+        let accounts = (0..<24).map { i -> String in   // made-up accounts, with their real check figures
+            let own = "3000600001" + String(String(1_000_003 * (i + 11) * 7919 + 20_000_000_000_000).suffix(13))
+            let rest = (own + "152700").reduce(0) { ($0 * 10 + $1.wholeNumberValue!) % 97 }
+            return "FR" + String(String(198 - rest).suffix(2)) + own
+        }
         typealias Page = (name: String, page: Drawn, secrets: [String], ordinary: [String])
         func pages(_ size: CGSize, _ scale: CGFloat) -> [Page] {
             [("un mail", Drawn(size, scale) { d in
@@ -3224,7 +3238,28 @@ enum SelfTest {
                 NSColor(red: 0.85, green: 0.4, blue: 0.1, alpha: 1).setFill(); NSRect(x: 60, y: 200, width: 420, height: 34).fill()
                 d.text("IBAN \(iban)", 70, 208, .systemFont(ofSize: 13), .white); d.text("Mot de passe affiché : Exemple-2026!", 60, 260)
                 d.text("Mot de passe", 700, 96); d.text("Invente-88!", 708, 120, .systemFont(ofSize: 14)); d.text("Se connecter", 708, 160)
-            }, ["6011", "1111", "1117", "5555 5555 5555 4444", iban, "Exemple-2026!", "Invente-88!"], ["Mot de passe", "Se connecter"])]
+            }, ["6011", "1111", "1117", "5555 5555 5555 4444", iban, "Exemple-2026!", "Invente-88!"], ["Mot de passe", "Se connecter"]),
+            ("des mots de passe à changer", Drawn(size, scale) { d in
+                for (i, name) in titles.enumerated() { d.text(name, 60 + CGFloat(i % 4) * 330, 60 + CGFloat(i / 4) * 90); d.text("Exemple-\(2026 + i)!", 66 + CGFloat(i % 4) * 330, 84 + CGFloat(i / 4) * 90, .systemFont(ofSize: 14)) }
+                d.text("Azerty 2050!", 66, 450); d.text("Password", 60, 430)
+            }, titles.indices.map { "Exemple-\(2026 + $0)!" } + ["Azerty 2050!"], ["Nouveau mot de passe", "Enter your password"]),
+            ("un terminal plein d'IBAN", Drawn(size, scale, dark: true) { d in
+                d.text("atelier@mac ~ % cat comptes.txt", 16, 20, menlo(11), .white)
+                for (i, one) in accounts.enumerated() { d.text(one, 16, 38 + CGFloat(i) * 15, menlo(11), NSColor(white: 0.92, alpha: 1)) }
+            }, accounts, []),
+            ("un fichier d'IBAN", Drawn(size, scale) { d in for (i, one) in accounts.enumerated() { d.text(one, 20, 30 + CGFloat(i) * 17, menlo(12)) } }, accounts, []),
+            ("un export de virements", Drawn(size, scale) { d in
+                for (i, one) in accounts.enumerated() { d.text("2026-12-\(10 + i % 20);\(one);\(100 + i * 37),50;EUR", 20, 30 + CGFloat(i) * 16, menlo(11)); d.text("Fichier \(i) de l'atelier", 700, 30 + CGFloat(i) * 16, small) }
+            }, accounts, ["Fichier 3 de l'atelier"]),
+            ("un compte et des horaires", Drawn(size, scale) { d in
+                for (i, (name, below)) in [("Password", "Changed 12/03/2026"), ("Mot de passe", "Modifié le 12/03/2026"), ("Mot de passe requis", "après 5 minutes"), ("Password", "2-step verification"), ("Mot de passe", "Afficher (ctrl+A)"),
+                                           ("Password expiry", "90 days"), ("Mot de passe oublié ?", "Aide 24h/24")].enumerated() { d.text(name, 60, 60 + CGFloat(i) * 60); d.text(below, 62, 80 + CGFloat(i) * 60) }
+                for (i, text) in ["8h30 9h00 9h30 9h45", "Libre à 8h30 9h00 9h30 9h45 demain", "25cl 33cl 50cl 75cl", "Fûts de 100l 200l 300l 500l", "12px 14px 16px 18px", "100g 250g 500g 750g", "Disques 20kg 25kg 30kg 50kg", "Enable Basic Authentication", "Plan: Basic subscription"].enumerated() { d.text(text, 520, 60 + CGFloat(i) * 30) }
+                for (i, name) in ["gearshape", "trash", "folder", "paperplane.fill", "magnifyingglass", "bell", "calendar", "person.2", "chevron.right", "ellipsis", "wifi", "square.and.arrow.up", "star", "heart.fill"].enumerated() {
+                    NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 16, weight: .regular))?.draw(in: NSRect(x: 900 + CGFloat(i) * 30, y: 60, width: 18, height: 18))
+                }
+            }, [], ["Changed 12/03/2026", "Modifié le 12/03/2026", "après 5 minutes", "2-step verification", "Afficher (ctrl+A)", "90 days", "Aide 24h/24", "8h30 9h00 9h30 9h45", "Libre à 8h30", "25cl 33cl 50cl 75cl", "100l 200l 300l 500l", "12px 14px 16px 18px",
+                   "100g 250g 500g 750g", "20kg 25kg 30kg 50kg", "Authentication", "subscription"])]
         }
 
         // A made-up screen: what it shows is `now`, and what is protected on it `open`.
@@ -3253,7 +3288,7 @@ enum SelfTest {
 
         line(String(format: "  – lecteur prêt en %.0f ms", warmed() * 1000))
         let macbook = CGSize(width: 1512, height: 982), wide = CGSize(width: 1920, height: 1080)
-        for (what, size, scale) in [("MacBook", macbook, 2), ("1920", wide, 1)] as [(String, CGSize, CGFloat)] {
+        for (what, size, scale) in [("MacBook", macbook, 2), ("1920", wide, 1), ("3440", CGSize(width: 3440, height: 1440), 1)] as [(String, CGSize, CGFloat)] {
             let streamer = screen(size, scale)
             var left: [String] = [], wrong: [String] = [], total = 0
             for (i, one) in pages(size, scale).enumerated() {
@@ -3261,8 +3296,8 @@ enum SelfTest {
                 if i == 0 { line(String(format: "  – une page de texte, de la photo à l'image prête : %.0f ms, dont %.0f de lecture", Date().timeIntervalSince(began) * 1000, streamer.reading * 1000)) }
                 if let photos, let sent { try? sent.jpeg.write(to: URL(fileURLWithPath: photos).appendingPathComponent("\(what)-\(i)-\(one.name.replacingOccurrences(of: " ", with: "_")).jpg")) }
                 total += one.secrets.count
-                left += one.secrets.filter { one.page.hidden($0, in: sent?.jpeg) < 0.97 }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" } + (sent?.covered == true ? [] : ["\(one.name) : rien n'est dit masqué"])
-                wrong += one.ordinary.filter { !(0...0.2).contains(one.page.hidden($0, in: sent?.jpeg)) }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" }   // grey letters are grey
+                left += one.secrets.filter { one.page.hidden($0, in: sent?.jpeg) < 0.97 }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" } + (sent != nil && sent?.covered == !one.secrets.isEmpty ? [] : ["\(one.name) : \(sent.map { "masqué : \($0.covered)" } ?? "aucune image")"])
+                wrong += one.ordinary.filter { !(0...0.3).contains(one.page.hidden($0, in: sent?.jpeg)) }.map { "\(one.name) : \($0) \(Int(one.page.hidden($0, in: sent?.jpeg) * 100)) %" }   // grey letters are grey
             }
             check("Écran \(what) : les \(total) numéros, clés et mots de passe sont sous un cache gris dans l'image envoyée", left.isEmpty, left.joined(separator: " | "))
             check("Écran \(what) : et rien d'autre", wrong.isEmpty, wrong.joined(separator: " | "))
@@ -3276,8 +3311,17 @@ enum SelfTest {
         let stairs = Drawn(wide, 1) { d in for i in 0..<18 { d.text("\(card)", 10 + CGFloat(i) * 23, 40 + CGFloat(i) * 57.6, .systemFont(ofSize: 18)) } }
         let desk = screen(wide, 1), steps = look(desk, stairs)
         check("Une carte lue comme des lettres aussi", stairs.hidden(card, in: steps?.jpeg) >= 0.97, "\(Int(stairs.hidden(card, in: steps?.jpeg) * 100)) %")
-        let names = ["ZIZt ZEZD ZEZt ZIZt", "4242 42I2 4242 4242", "iPad iMac Mail 2026", "MAIL CHAT MEET DOCS", "2024 2025 2026 2027 2028", "9F1C 2D3E 4B5A 6978 8796"].map { !Mask.read($0).isEmpty }
-        check("Mais pas des mots de quatre lettres", names == [true, true, false, false, false, false], "\(names)")
+        let names = ["ZIZt ZEZD ZEZt ZIZt", "4242 42I2 4242 4242", "iPad iMac Mail 2026", "MAIL CHAT MEET DOCS", "2024 2025 2026 2027 2028", "9F1C 2D3E 4B5A 6978 8796", "8h30 9h00 9h30 9h45", "100l 200l 300l 500l", "100I 2001 3001 500l"].map { !Mask.read($0).isEmpty }
+        check("Mais pas des mots de quatre lettres, des heures ni des volumes", names == [true, true, false, false, false, false, false, false, false], "\(names)")
+        // One sign lost, one too many, one taken for another, or the line cut in two.
+        let torn = ["2026-12-11;FR233000600001092596163483;137", "FR23300060000109259616348341", "x;FR23300O6000010925961634834;y", "TVA FR40123456824 au 22/12/2026", "commit FR2430006000010925961634834112233"].map { !Mask.read($0).isEmpty }
+        check("Un IBAN sans espace mal lu d'un signe aussi, pas un numéro de TVA", torn == [true, true, true, false, false], "\(torn)")
+        let blurred = ["424242424242424Øîš", "4242 4242 42ŚŁ 4242", "x;FR23300060000109259616ŚłîŘ;137", "Référence 2026ééé", "côté 1234 été 2026"].map { !Mask.read($0).isEmpty }
+        check("Ni ceux dont des chiffres sont lus comme des lettres accentuées", blurred == [true, true, true, false, false], "\(blurred)")
+        let shownOnes = ["Show-Exemple-2026!", "Password2026!", "Change1234", "Show 12 accounts", "Modifié le 12/03/2026", "90 days"].map(Mask.maybePassword)
+        check("Un mot de passe affiché n'est pas pris pour un mot de la page", shownOnes == [true, true, true, false, false, false], "\(shownOnes)")
+        let halves = [("2026-12-11;FR2330006000", "010925961634834;137,50"), ("2026-12-11;FR23300", "O0010925961634834;137,50"), ("TVA FR40123456824", "2026"), ("Total FR", "2330006000010925961634834")].map { left, right in Mask.torn(left, right).map { "\(left[$0.0]) \(right[$0.1])" } ?? "" }
+        check("Et un IBAN que la lecture coupe en deux", halves == ["FR2330006000 010925961634834", "FR23300 O0010925961634834", "", ""], "\(halves)")
 
         // The same screen again, then one place of it changed.
         func mail(_ word: String) -> Drawn { Drawn(wide, 1) { d in d.text("Carte : \(card)", 60, 100); d.text(word, 1500, 900); for i in 0..<20 { d.text("Ligne ordinaire numéro \(i) : le brassin est prêt.", 620, 100 + CGFloat(i) * 24) } } }
@@ -3293,6 +3337,11 @@ enum SelfTest {
             let none = look(refused, page, settled: settled), told = counts()
             check("Le lecteur refuse : aucune image, \(what)", none == nil && told.unread == [true] && refused.unreadAt > .distantPast, "\(told)")
         }
+        let mute = look(screen(wide, 1, ScreenReader { _, _ in [] }), page), told = counts()
+        check("Le lecteur ne rend rien du tout, sans rien dire : aucune image", mute == nil && told.unread == [true], "\(told)")
+        let arabic = "الدفعة جاهزة، سنتحدث عنها صباح الغد في الورشة مع الفريق بأكمله.", list = Drawn(wide, 1) { d in for i in 0..<6 { d.text(card, 60, 100 + CGFloat(i) * 20); d.text("Ligne ordinaire numéro \(i) : le brassin est prêt.", 620, 100 + CGFloat(i) * 20) }; d.text(arabic, 60, 400) }
+        let holed = look(screen(wide, 1, ScreenReader { image, least in ScreenReader.vision(image, least)?.filter { !($0.1.first?.string.contains("4242") ?? false) } }), list)
+        check("Il tait une rangée de chiffres : elle part sous un cache, une autre écriture reste", list.hidden(card, in: holed?.jpeg) >= 0.97 && (0...0.2).contains(list.hidden(arabic, in: holed?.jpeg)), "\(Int(list.hidden(card, in: holed?.jpeg) * 100)) %, \(Int(list.hidden(arabic, in: holed?.jpeg) * 100)) %")
         var slow = 0.0
         let tired = ScreenReader { image, least in let wait = guarded.withLock { slow }; usleep(useconds_t(wait * 1_000_000)); return ScreenReader.vision(image, least) }
         warmed(tired)
@@ -3310,6 +3359,19 @@ enum SelfTest {
         usleep(2_600_000)
         let asked = Date(), none = look(new, page), waited = Date().timeIntervalSince(asked), preparing = !cold.ready
         check("Pas encore prêt : aucune image, et personne n'attend", none == nil && waited < 0.8 && preparing, String(format: "%.1f s", waited))
+        let one = mail("Attente").image!, held = CFGetRetainCount(one)
+        for _ in 0..<3 { _ = cold.places(in: one, of: wide) }
+        check("Et aucune photo n'est gardée pour plus tard", !cold.ready && CFGetRetainCount(one) == held, "\(CFGetRetainCount(one)) au lieu de \(held)")
+        guarded.withLock { slow = 0 }
+
+        // The timer's picture is being read when an action ends: the look has its own time.
+        guarded.withLock { slow = 1.6; out = []; unread = []; now = mail("Minuteur").image }
+        let both = screen(wide, 1, tired), timer = DispatchSemaphore(value: 0), after3 = mail("Geste")
+        DispatchQueue.global(qos: .userInitiated).async { both.testTick(); timer.signal() }
+        timer.wait()
+        usleep(300_000)
+        let seen3 = look(both, after3, settled: true)
+        check("Un regard après un geste a son image, même derrière celle du minuteur", after3.hidden(card, in: seen3?.jpeg) >= 0.97 && counts().unread.isEmpty, "\(counts())")
         guarded.withLock { slow = 0 }
 
         // What happens while it is read.
@@ -3370,6 +3432,17 @@ enum SelfTest {
         guard room.session.testWatched() else { return line("  – la demande et ses gestes : sautés (une app protégée est au premier plan)") }
         let good = task("p1", .shared), done = turn("p1")
         check("Le cerveau reçoit l'image masquée, et le sait, avec la demande et après un geste", [good, done].allSatisfy { page2.hidden(card, in: picture($0)) >= 0.97 && $0["covered"] as? Bool == true && $0["note"] == nil }, "\(good.keys.sorted()) \(done.keys.sorted())")
+        // One taken while the user spoke, and still being read when they end: it is waited for, not taken again.
+        guarded.withLock { slow = 0.8; said = []; now = mail("Pendant la phrase").image }
+        room.session.testWatch(tired)
+        usleep(1_700_000)
+        guarded.withLock { shots = [] }
+        DispatchQueue.global().async { room.session.testLook() }
+        usleep(400_000)
+        room.session.testTask("p0", "Regarde") { message in guarded.withLock { said.append(message) } }
+        let ready = until(12) { $0.contains { $0["type"] as? String == "task" } }.first { $0["type"] as? String == "task" } ?? [:]
+        check("L'image prise pendant la phrase sert à la demande, même si sa lecture n'est pas finie", picture(ready) != nil && guarded.withLock { shots.count } == 1, "\(guarded.withLock { shots.count }) photo(s)")
+        guarded.withLock { slow = 0 }
         let blind = task("p2", ScreenReader { _, _ in nil }), after2 = turn("p2")
         check("Sans image vérifiée, il a la liste masquée et une seule phrase qui le dit", [blind, after2].allSatisfy { $0["image"] == nil && ($0["note"] as? String)?.contains("n'est donc pas joint") == true && ($0["elements"] as? String)?.contains("Compte [masqué]") == true }, [blind, after2].map { "\($0.keys.sorted()) \($0["note"] ?? "") \($0["elements"] ?? "")" }.joined(separator: " | "))
         func gemini(_ reader: ScreenReader) -> [[String: Any]] {

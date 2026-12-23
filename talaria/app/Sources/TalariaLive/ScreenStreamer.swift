@@ -157,18 +157,22 @@ final class ScreenStreamer {
         reader.forget()
     }
 
+    /// Until the picture under way, if any, has left.
+    func waitUntilIdle() {
+        let limit = Date().addingTimeInterval(1.5 + ScreenReader.limit)
+        while queue.sync(execute: { busy || starting }), Date() < limit { usleep(10_000) }
+    }
+
     /// A frame now, sent even if unchanged; waits for it (up to a second, and its reading) so the model's next decision
     /// sees the result of the action it just took.
     func captureNowAndWait() {
-        // One already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead.
-        let limit = Date().addingTimeInterval(1.5 + ScreenReader.limit)
-        while queue.sync(execute: { busy || starting }), Date() < limit { usleep(10_000) }
+        waitUntilIdle()   // one already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead
         let done = DispatchSemaphore(value: 0)
         queue.async { [weak self] in
             guard let self else { done.signal(); return }
             self.capture(force: true) { done.signal() }
         }
-        _ = done.wait(timeout: .now() + 1.0 + ScreenReader.limit)
+        _ = done.wait(timeout: .now() + 1.0 + 2 * ScreenReader.limit)
     }
 
     /// Self-test: a picture of the timer's.

@@ -205,8 +205,13 @@ final class ElementMap {
     /// The names and values of a list as they leave: a card can be written in four boxes, an IBAN over two lines.
     static func covered(_ list: [ScreenControl]) -> [(label: String, value: String)] {
         let texts = Mask.coverAll(list.map { $0.value.isEmpty ? ($0.label, $0.frame, 48) : ($0.value, $0.frame, 80) })   // as long as read() leaves them
+        let titles = list.filter { $0.role == "AXStaticText" && Mask.isPasswordLabel($0.label) }
         return zip(list, texts).map { control, text in
-            control.value.isEmpty ? (text, "") : (Mask.cover(control.label, cut: 48), ["on", "off"].contains(text) ? text : Mask.value(text, of: control.label))   // « Afficher le mot de passe » is a box
+            let typed = ["AXTextField", "AXTextArea", "AXComboBox"].contains(control.role) && !Judge.looksFor(control.label)   // not a menu nor a box that tells of passwords
+            if typed, titles.contains(where: { Mask.isTitled(control.frame, by: $0.frame) }) {   // shown, it may be given as the field's name
+                return (control.label == unnamed || Mask.isPasswordLabel(control.label) ? control.label : Mask.password(control.label), Mask.password(control.value))
+            }
+            return control.value.isEmpty ? (text, "") : (Mask.cover(control.label, cut: 48), typed ? Mask.value(text, of: control.label) : text)
         }
     }
 

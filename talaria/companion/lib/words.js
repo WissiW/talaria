@@ -423,7 +423,7 @@ function cleanChoices (raw) {
   const out = []
   for (const item of Array.isArray(raw) ? raw.slice(0, 6) : []) {
     const title = String((item && item.title) || '').trim()
-    if (title) out.push({ title: title.slice(0, 60), detail: String((item && item.detail) || '').trim().slice(0, 90) })
+    if (title) out.push({ title: title.slice(0, 60), detail: String((item && item.detail) || '').trim().slice(0, 90), ...(item.reads ? { reads: String(item.reads) } : {}) })
   }
   return out.length >= 2 ? out : []
 }

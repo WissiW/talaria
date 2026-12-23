@@ -1308,6 +1308,17 @@ def test_no_picture_when_the_number_cannot_be_covered_in_it():
         assert seen["image"] == "" and "n'est donc pas joint" in seen["note"] and "Carte [masqué]" in seen["elements"]
 
 
+def test_no_picture_of_hermes_own_with_a_number_in_it():
+    """It shows the window alone, and the places are the screen's: nothing says where its corner is."""
+    for label, left in ((f"Carte {CARD}", False), ("Facture", True)):
+        text = f"capture mode=som 500x250 app=Notes\n  #1 AXButton '{label}' @ (100, 100, 200, 40)\n"
+        part = {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{shot()}"}}
+        d = Driver(lambda a: {"_multimodal": True, "content": [{"type": "text", "text": text}, part], "text_summary": text, "meta": {}}, POLICY,
+                   platform="linux", sleep=lambda s: None)
+        seen = d.look()
+        assert bool(seen["image"]) is left and ("n'est donc pas joint" in seen.get("note", "")) is not left, label
+
+
 def test_no_picture_when_a_windows_title_holds_the_number():
     hands = Hands(paper(("Facture", at(1))))
     hands.windows = [{"window_id": 1, "app_name": "Notes", "title": f"Compte {IBAN}"}]

@@ -131,18 +131,13 @@ def test_no_picture_at_the_end_when_the_windows_title_holds_a_number():
     assert [part["type"] for part in out["content"]] == ["text", "text"] and "n'est donc pas joint" in out["content"][1]["text"]
 
 
-def test_a_picture_with_a_covered_control_is_painted():
-    Image = pytest.importorskip("PIL.Image")
+def test_no_picture_at_the_end_when_a_control_holds_a_number():
+    """Its place is the screen's, the picture is the window's, and nothing says where its corner is: a box would fall beside the number."""
     out = batch(envelope(CAPTURE.replace(IBAN, "courant"), picture()))
-    seen = Image.open(io.BytesIO(base64.b64decode(out["content"][1]["image_url"]["url"].split(",", 1)[1])))
-    assert all(abs(v - 128) < 12 for v in seen.getpixel((350, 160))[:3]) and min(seen.getpixel((50, 100))[:3]) > 240
+    assert [part["type"] for part in out["content"]] == ["text", "text"] and "n'est donc pas joint" in out["content"][1]["text"]
+    assert "Carte [masqué]" in out["content"][0]["text"], "the list still leaves"
     same = envelope(CAPTURE.replace(IBAN, "courant").replace(CARD, "bleue"), picture())
     assert batch(same)["content"][1] == same["content"][1], "nothing to cover: the picture is Hermes's own"
-
-
-def test_no_picture_at_the_end_when_a_number_has_no_place():
-    out = batch(envelope(CAPTURE.replace(IBAN, "courant").replace("@ (300, 150, 100, 20)", "@ bounds-unknown (click by element index)"), "AAAA"))
-    assert [part["type"] for part in out["content"]] == ["text", "text"] and "n'est donc pas joint" in out["content"][1]["text"]
 
 
 def test_a_step_that_failed_is_covered_before_its_message_is_cut():

@@ -1,10 +1,11 @@
 """The brain runs Hermes tools itself (no trip to the Mac) and still hands screen actions to the app."""
+import io
 import json
 from types import SimpleNamespace as NS
 
 import pytest
 
-from talaria.brain import Brain
+from talaria.brain import Brain, aloud, serve
 
 WEB = {"type": "function", "function": {"name": "web_search", "description": "search", "parameters": {"type": "object"}}}
 
@@ -876,3 +877,29 @@ def test_what_was_done_before_goes_covered_in_the_next_request():
     brain.remember("Ouvre le compte", f"J'ai cliqué sur « Compte {IBAN} ».")
     brain.run({"id": "t", "text": "Continue"}, lambda m: None, lambda i: None)
     assert "« Compte [masqué] »" in told(complete) and "3000 6000" not in told(complete)
+
+
+def test_what_the_users_agent_answered_goes_covered_in_the_next_request():
+    complete = model(NS(content="Oui.", tool_calls=[]))
+    brain = Brain(complete, stream=None)
+    brain.answers.put({"type": "announce", "task": "Trouve l'IBAN", "text": f"L'IBAN de l'atelier est {IBAN}, la carte {CARD}."})
+    brain.agent_said()
+    brain.run({"id": "t", "text": "Merci, et maintenant ouvre Notes"}, lambda m: None, lambda i: None)
+    assert "L'IBAN de l'atelier est [masqué], la carte [masqué]." in told(complete) and "Asked: Trouve l'IBAN" in told(complete)
+    assert "3000 6000" not in told(complete) and "4242" not in told(complete)
+
+
+def test_a_text_that_holds_a_number_says_beside_it_what_a_voice_may_read():
+    """The person sees it whole; a voice is a model elsewhere."""
+    complete = model(NS(content=f"Ton IBAN est {IBAN}.", tool_calls=[]))
+    out = io.StringIO()
+    lines = [{"type": "task", "id": "t1", "text": "Lis"}]
+    serve(lambda key, default: default, stdin=io.StringIO("".join(json.dumps(m) + "\n" for m in lines)), stdout=out, complete=complete)
+    done = next(m for m in map(json.loads, out.getvalue().splitlines()) if m["type"] == "done")
+    assert done["text"] == f"Ton IBAN est {IBAN}." and done["reads"] == "Ton IBAN est [masqué]."
+    assert aloud({"type": "announce", "text": f"Trouvé : {CARD}"})["reads"] == "Trouvé : [masqué]"
+    several = aloud({"type": "done", "text": "Laquelle ?", "choices": [{"title": f"Carte {CARD}", "detail": "bleue"}, {"title": "Aucune"}]})
+    assert several["choices"] == [{"title": f"Carte {CARD}", "detail": "bleue", "reads": "Carte [masqué] — bleue"}, {"title": "Aucune"}] and "reads" not in several
+    for text in ("Le SIRET de l'atelier est 552 100 554 00013.", "Ton colis LA123456789FR arrive demain."):
+        assert aloud({"type": "done", "text": text}) == {"type": "done", "text": text}
+    assert "reads" not in aloud({"type": "countdown", "text": f"Je clique sur {CARD}"}), "a question has its own"

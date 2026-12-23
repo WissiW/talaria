@@ -407,6 +407,75 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 2.5 + 4.2)
         check("Une question suivie d'une action ne tient plus la capsule ouverte", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.begin(); $0.phase = .idle }
+        gapTrial()
+    }
+
+    /// The computer loses its network while the voice, opened before, goes on: the brain waits for it, and says so.
+    private static func gapTrial() {
+        line("\nLe réseau qui coupe pendant une demande")
+        let session = DispatchQueue.main.sync { SessionController() }
+        (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+        let lock = NSLock()
+        var spoken: [(String, String?)] = []
+        session.testSpoken = { text, delegation in lock.lock(); spoken.append((text, delegation)); lock.unlock() }
+        func said() -> [String] { lock.lock(); defer { lock.unlock(); spoken = [] }; return spoken.map { "\($0.0)|\($0.1 ?? "")" } }
+        func words() -> String { DispatchQueue.main.sync { Activity.shared.words.text } }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(20_000) }
+            return true
+        }
+        let brain = ["/usr/bin/python3", "-c", """
+            import json, sys, time
+            def say(**m): print(json.dumps(m), flush=True)
+            say(type="ready", engine="gpt-live", approvals="off")
+            for line in sys.stdin:
+                m = json.loads(line); i = m.get("id")
+                if m["type"] != "task": continue
+                time.sleep(.3); say(type="wait", id=i, text="Le réseau a coupé…")
+                time.sleep(3); say(type="wait", id=i, text="Le réseau a coupé…", say="J'attends le réseau.")
+                time.sleep(1); say(type="wait", id=i, text="")
+                time.sleep(1); say(type="done", id=i, text="C'est ouvert.")
+            """]
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, ""); return }
+        session.testHear("Cherche la facture de novembre")
+        usleep(900_000)
+        session.testDelegate("g1")
+        let shown = until(2) { words() == "Le réseau a coupé…" }
+        let page = DispatchQueue.main.sync { Activity.shared.snapshot()["status"] as? String }
+        check("Le réseau coupe pendant une demande : la capsule le dit, la voix se tait", shown && page == "Le réseau a coupé…" && said().isEmpty, "\(words()), page : \(page ?? "")")
+        let long = until(4) { lock.lock(); defer { lock.unlock() }; return !spoken.isEmpty }
+        check("Ça dure : elle le dit une fois, dans la demande", long && said() == ["J'attends le réseau.|g1"], "")
+        let gone = until(2) { words() != "Le réseau a coupé…" }
+        check("Il revient : les mots s'en vont avant la réponse", gone && said().isEmpty, words())
+        check("… et la réponse est dite", until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }, "")
+        _ = said()
+
+        // While they speak, it is only shown.
+        session.testHear("Cherche la facture de décembre")
+        usleep(900_000)
+        session.testDelegate("g2")
+        for _ in 0..<8 { usleep(400_000); session.testVoice("oui") }
+        _ = until(3) { lock.lock(); defer { lock.unlock() }; return spoken.last?.0 == "C'est ouvert." }
+        check("Pendant que quelqu'un parle, c'est écrit, jamais dit par-dessus", said() == ["C'est ouvert.|g2"], "")
+
+        // Stopped, or another request: nothing of it stays.
+        session.testHear("Cherche la facture de janvier")
+        usleep(900_000)
+        session.testDelegate("g3")
+        _ = until(2) { words() == "Le réseau a coupé…" }
+        DispatchQueue.main.sync { session.testPressStop() }
+        check("Arrêtée : les mots s'en vont aussitôt", until(0.5) { words() != "Le réseau a coupé…" }, words())
+        session.testEnd()
+        guard session.testGoLive(brain: brain) else { check("Cerveau factice prêt", false, "ne redémarre pas"); return }
+
+        // Handed over by Hermes: its three minutes do not run while the network is gone.
+        let id = DispatchQueue.main.sync { session.errand("Range la facture")["id"] as? String ?? "" }
+        let holds = until(3) { DispatchQueue.main.sync { session.errandResult(id)["asking"] as? Bool == true } }
+        let goes = until(6) { DispatchQueue.main.sync { session.errandResult(id)["asking"] == nil } }
+        check("Une tâche confiée par Hermes attend sans que ses trois minutes courent", holds && goes, "\(holds), \(goes)")
+        session.testEnd()
+        DispatchQueue.main.sync { Activity.shared.begin(); Activity.shared.phase = .idle }
     }
 
     /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,
@@ -1328,6 +1397,7 @@ enum SelfTest {
         elif "fiche" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Valider"}}})
         elif "devis" in text: say({**done, "text": "", "needs": "agent", "order": text}) if not m.get("agent_busy") else say({**done, "text": "", "agent": "busy"})
         elif "fenêtre" in text: later(1, {"type": "look", "id": i})
+        elif "réseau" in text: say({"type": "wait", "id": i, "text": "Le réseau a coupé…"}); later(1.5, {"type": "wait", "id": i, "text": ""}); later(2.5, done)
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
         elif "musée" in text or "Musée" in text: later(0.3, {**done, "text": "Le musée ouvre à 10 h demain."})
@@ -1727,6 +1797,11 @@ enum SelfTest {
         check("Elle regarde la fenêtre seulement si la demande en parle, et le dit", looking && picture["title"] as? String == "Projet Alba" && picture["image"] != nil && sent("results").count == 1, "\(picture.keys.sorted())")
         click()
         check("… puis sa réponse attend un clic", text() == "C'est un mail sur Projet Alba", text())
+        fresh()
+        ask("Le musée du réseau, il ouvre quand ?", reads: false)
+        let cut = until { text() == "Le réseau a coupé…" && mode() == .behind }
+        let back = until(1.4) { false } || until(0.8) { text() != "Le réseau a coupé…" && text() != "Fait." }
+        check("Le réseau coupe : c'est écrit tant que ça dure, puis la réponse vient", cut && back && until { text() == "Fait." }, "\(cut), \(back), \(text())")
         fresh()
         ask("Lis mes mails")
         check("Ce qu'elle n'atteint pas d'ici : elle le dit et propose l'écran", until { text() == L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?") } && mode() == .confirm, text())

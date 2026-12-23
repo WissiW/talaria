@@ -100,6 +100,7 @@ class Session {
     this.question = ''
     this.problem = ''        // the brain could not do the request: kept in view until the next one
     this.reconnecting = false  // the voice dropped and is coming back
+    this.cut = ''              // what is shown while the brain waits for this computer's network
     this.writing = false       // the voice cannot be there: requests are typed, answers read
     this.voiceTrying = false   // from the call until the voice is there, or given up
     this.shownAt = 0         // when the last words shown changed, or what held the capsule open went away
@@ -693,6 +694,7 @@ class Session {
     this.quietAt = -Infinity  // « annule » is for this request now
     this.unsent = false
     this.active = id
+    this.cut = ''
     this.problem = ''  // even one told while this request was being said
     if (typed) {
       this.turn += 1
@@ -774,7 +776,7 @@ class Session {
     const errand = this.errands[id]
     if (!errand) return { ok: false, error: 'unknown_errand' }
     const out = { ok: true, done: errand.done, steps: errand.steps.filter(item => item.started && this.items.includes(item)).map(stepText) }
-    if (this.active === id && this.countdown && this.countdown.ask) out.asking = true
+    if (this.active === id && (this.cut || this.countdown && this.countdown.ask)) out.asking = true  // its clock stops
     if (errand.done) {
       out.text = errand.text
       if (errand.failed) out.failed = true
@@ -972,6 +974,16 @@ class Session {
         this.changed()
         break
       }
+      case 'wait': {  // this computer has no network: the question to the model is asked again until it passes
+        if (id !== this.active) break
+        const aloud = this.voiceFor[id] && !this.calls[id] && !this.quiet && !this.writing ? this.voiceFor[id] : null
+        if (aloud && message.text && !this.cut) this.voice.note('[Talaria] The computer\'s network dropped: this request waits and is tried again. The screen says so. Say nothing about it unless asked.', aloud)
+        this.cut = String(message.text || '')
+        const now = this.clock()
+        if (aloud && message.say && now - this.lastWords > HOLD_MS && now > this.speakingUntil) this.voice.speak(String(message.say), aloud)
+        this.changed()
+        break
+      }
       case 'notice':  // the driver, once: it works without a picture of the screen
         if (!this.active || message.what !== 'unseen') break
         Object.assign(this.add('action', L('unseen')), { started: true, ended: true })
@@ -1118,11 +1130,12 @@ class Session {
     const said = this.last('talaria', this.turn)
     const actions = this.items.filter(item => item.turn === this.turn && item.kind === 'action')
     const action = actions.findLast(item => item.started) || actions[0]
+    const cut = this.active ? this.cut : ''
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : this.status, mic: this.mic && !this.writing,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
-      form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
+      form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
       problem: this.problem, hello: this.hello, keys: this.keys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
       plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),

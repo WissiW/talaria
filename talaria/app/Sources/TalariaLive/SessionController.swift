@@ -50,6 +50,7 @@ final class SessionController {
     private var lateFlush = 0
     private var lastLate = (text: "", at: Date.distantPast)
     private var activeTask: String?
+    private var offline: String?   // the request that waits for this computer's network (under talk)
     private var typedCount = 0
     // A request starts on the user's words, not on GPT-Live's decision (~0.4 s earlier), and simple
     // commands run with no model at all. GPT-Live's delegation, when it comes, is matched to the request
@@ -954,7 +955,7 @@ final class SessionController {
         talk.lock(); defer { talk.unlock() }
         guard let errand = errands[id] else { return ["ok": false, "error": "unknown_errand"] }
         var out: [String: Any] = ["ok": true, "done": errand.done, "steps": errand.steps]
-        if !errand.done, activeTask == id, question != nil { out["asking"] = true }
+        if !errand.done, activeTask == id, question != nil || offline == id { out["asking"] = true }
         if errand.done {
             out["text"] = errand.text
             if errand.failed { out["failed"] = true }
@@ -2689,6 +2690,19 @@ final class SessionController {
             }
             let about = message["about"] as? String ?? ""
             Trace.log("OUTIL \(message["id"] as? String ?? "") : \(message["name"] as? String ?? "") \(about.hasPrefix("http") && !about.contains(" ") ? about : Trace.size(about)) → \(message["chars"] as? Int ?? 0) car.")
+        case "wait":  // this computer has no network: the question to the model is asked again until it passes
+            guard isActive(id) else { return }
+            let text = message["text"] as? String ?? "", target = written || quiet ? nil : voiceTarget(id)
+            talk.lock()
+            let began = offline != id && !text.isEmpty
+            let still = Date().timeIntervalSince(max(lastUserWords, voiceUntil)) > 1.5
+            offline = text.isEmpty ? nil : id
+            talk.unlock()
+            Activity.main { $0.waits(id, text) }
+            if began || text.isEmpty { Trace.log("RÉSEAU \(id) : \(began ? "coupé, la demande attend" : "l'attente est finie")") }
+            guard let target else { return }
+            if began { voice.note("[Talaria] The computer's network dropped: this request waits and is tried again. The screen says so. Say nothing about it unless asked.", delegation: target) }
+            if let words = message["say"] as? String, still { say(words, delegation: target) }
         case "agenda":  // what is in the user's calendar between two times
             agenda.answer(message, wanted: { self.isActive(id) }) { found in Activity.main { $0.read(found) }; self.brain.send(found) }
         case "announce":  // the Hermes agent finished a request handed to it (ask_agent)

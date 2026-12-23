@@ -35,6 +35,7 @@ enum Veil {
     struct Cover {
         var apps: Set<pid_t> = [], windows: Set<CGWindowID> = []
         var why: [CGWindowID: String] = [:]   // each window concerned: the app or the site
+        var late: Set<CGWindowID> = []        // those whose page did not answer in time: nothing says that it is protected
     }
 
     static let rules = SafetyGuard()
@@ -62,10 +63,11 @@ enum Veil {
             let page = window.browser ? page(window) : Page()
             if page.ordinary { plain.insert(window.id) }
             // The page in front is checked on its own (frontIsProtected); beside, one that could not be read is left out.
-            if let why = reason(title: window.title, browser: window.browser, page: page)
-                ?? (page.late && window.id != front ? window.names.first : nil) {
+            let known = reason(title: window.title, browser: window.browser, page: page)
+            if let why = known ?? (page.late && window.id != front ? window.names.first : nil) {
                 cover.windows.insert(window.id)
                 cover.why[window.id] = why
+                if known == nil { cover.late.insert(window.id) }
             } else if !page.ordinary {
                 over.append(place)
             }
@@ -76,6 +78,7 @@ enum Veil {
             guard let under, let why = cover.why[under.id] else { continue }
             cover.windows.insert(window.id)
             cover.why[window.id] = why
+            if cover.late.contains(under.id) { cover.late.insert(window.id) }
         }
         return cover
     }

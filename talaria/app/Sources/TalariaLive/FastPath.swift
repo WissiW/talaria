@@ -14,6 +14,14 @@ enum FastCommand: Equatable {
     case back                       // the page or view before (a Back button, else ⌘← in a browser)
     case forward
     case stop
+
+    /// Whatever is in front, it opens something else.
+    var opens: Bool {
+        switch self {
+        case .open, .site, .settings: true
+        default: false
+        }
+    }
 }
 
 enum FastPath {

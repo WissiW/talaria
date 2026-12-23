@@ -21,7 +21,7 @@ def reply(content="", *calls):
 class App:
     """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order."""
 
-    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, setting=lambda key, default: default):
+    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default):
         self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), io.StringIO(), [], [], []
         turns = list(turns)
 
@@ -29,6 +29,7 @@ class App:
             self.asked.append((json.loads(json.dumps(messages)), sorted(t["function"]["name"] for t in tools)))
             turn = turns.pop(0) if turns else reply("Voilà.")
             return turn() if callable(turn) else turn
+        complete.stream = stream
 
         def run(name, args):
             self.ran.append(name)
@@ -122,6 +123,17 @@ def test_the_picture_leaves_only_when_the_request_is_about_the_screen(monkeypatc
     assert "QUJD" in sent(app, 1) and "Devis" in sent(app, 1)
 
 
+def test_only_what_shows_of_a_page_is_in_the_picture_and_the_model_is_told(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("web_extract", {"urls": ["https://blog.example/article"]})), reply("Du début, je vois une brasserie."))
+    app.ask("Résume cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Article")
+    app.wait("done")
+    told, refused = [m["content"] for m in app.asked[2][0] if m["role"] == "tool"]
+    assert "the rest of the page is not in the picture" in told.partition("</untrusted_tool_result>")[2]   # ours, not something read
+    assert not app.ran and refused.startswith('{"ok": false') and "Not read" in refused and "open_url" not in refused   # it has no such tool
+
+
 def test_a_window_it_may_not_see_is_said_to_be_hidden(monkeypatch):
     app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
     app.ask("C'est quoi, cette fenêtre ?")
@@ -129,6 +141,25 @@ def test_a_window_it_may_not_see_is_said_to_be_hidden(monkeypatch):
     app.say(type="results", id="behind-1", hidden=True)
     done = app.wait("done")
     assert "image_url" not in sent(app, 1) and "personal" not in done   # nothing of theirs in it
+
+
+def test_a_picture_that_was_only_missed_asks_for_the_screen(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
+    app.ask("Résume cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", hidden=True, why="missed")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"} and len(app.asked) == 1
+
+
+@pytest.mark.parametrize("why, true, false", [("protected", "protected app or site", "Screen Recording"), ("access", "Accessibility and Screen Recording", "protected"), (None, "protected app or site, or", "Screen Recording")])
+def test_a_window_it_may_not_see_is_told_with_its_true_reason(monkeypatch, why, true, false):
+    app = App(monkeypatch, reply("", ("look", {})), reply("Je ne peux pas la voir."))
+    app.ask("C'est quoi, cette fenêtre ?")
+    app.wait("look")
+    app.say(type="results", id="behind-1", hidden=True, **({"why": why} if why else {}))
+    assert "needs" not in app.wait("done")   # a protected window is never asked for another way
+    told = [m["content"] for m in app.asked[1][0] if m["role"] == "tool"][0]
+    assert true in told and false not in told and ("or Talaria may not" in told) is (why is None)
 
 
 @pytest.mark.parametrize("told, waits", [({"personal": False}, False), ({"personal": True}, True), ({}, True)])
@@ -302,6 +333,73 @@ def test_a_cancelled_search_does_not_hold_up_the_next_request(monkeypatch, behin
         go.set()
     time.sleep(0.1)
     assert "trop tard" not in sent(app, 1)
+
+
+def test_an_answer_that_ends_with_a_question_is_kept(monkeypatch):
+    tweet = "Une bière sans alcool peut avoir du goût. Vous en pensez quoi ?"
+    app = App(monkeypatch, reply("", ("look", {})), reply(tweet), reply("", ("use_screen", {"reach": ""})))
+    app.ask("Écris-moi un tweet sur cette page")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="QUJD", app="Navigateur", title="Article", personal=False)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": tweet} and len(app.asked) == 2
+
+
+@pytest.mark.parametrize("ideas", [
+    ["L'eau, l'ingrédient que l'on oublie toujours de compter dans une recette", "Brasser : le guide", "Le malt en trois gestes"],   # a title of more than 60 characters
+    ["Brasser : le guide de ceux qui n'ont qu'une casserole, une cuillère en bois, un samedi de libre et beaucoup de patience", "Le malt"],
+    [f"Idée {n}" for n in range(1, 11)]], ids=["a long title", "a long end", "ten of them"])
+def test_ideas_they_asked_for_are_never_cut_into_choices(monkeypatch, ideas):
+    said = "Voici des idées, laquelle te plaît ?\n" + "\n".join(f"{n}. {idea}" for n, idea in enumerate(ideas, 1))
+    app = App(monkeypatch, reply(said))
+    app.ask("Donne-moi des idées de titre")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": said}
+
+
+def test_a_short_list_to_pick_from_still_makes_choices(monkeypatch):
+    app = App(monkeypatch, reply("Lequel ?\n1. Orsay - rive gauche\n2. Louvre"))
+    app.ask("À quelle heure ouvre le musée ?")
+    done = app.wait("done")
+    assert done["text"] == "Lequel ?" and done["choices"] == [{"title": "Orsay", "detail": "rive gauche"}, {"title": "Louvre"}]
+
+
+def hung(*_):
+    raise TimeoutError("Request timed out.")
+    yield  # pragma: no cover
+
+
+@pytest.mark.parametrize("behind", [True, False])
+@pytest.mark.parametrize("stream", [hung, None])
+def test_a_cancelled_request_does_not_hold_up_the_next_when_the_model_hangs(monkeypatch, behind, stream):
+    go, asking = threading.Event(), threading.Event()
+
+    def late():
+        asking.set()
+        go.wait(20)
+        return reply("Trop tard.")
+    app = App(monkeypatch, late, reply("Voilà."), stream=stream)
+    app.say(type="task", id="a", text="Raconte-moi l'histoire du houblon", **({"behind": True} if behind else {}))
+    assert asking.wait(5)
+    app.say(type="cancel", id="a")
+    app.say(type="task", id="b", text="Quelle heure ?", **({"behind": True} if behind else {}))
+    try:
+        assert app.wait("done", task_id="b", seconds=1)["text"] == "Voilà."
+    finally:
+        go.set()
+    time.sleep(0.1)
+    assert not [m for m in app.told if m["type"] in ("done", "error") and m["id"] == "a"] and "Trop tard" not in sent(app, 1)
+
+
+@pytest.mark.parametrize("error, asked", [(TimeoutError("Request timed out."), [True, False]), (ConnectionError("reset by peer"), [True, False, False])])
+def test_a_model_that_hangs_is_asked_once_more_and_no_longer(error, asked):
+    tries = []
+
+    def create(**kw):
+        tries.append(bool(kw.get("stream")))
+        raise error
+    made = NS(chat=NS(completions=NS(create=create)))
+    told = []
+    brain.Brain(brain.hermes_complete("m", resolve=lambda *a, **k: (made, "m"))).run({"id": "t1", "text": "Salut"}, told.append, lambda i: None)
+    assert told[-1]["type"] == "error" and tries == asked   # each try that hangs costs 45 s
 
 
 def test_what_the_agent_answered_can_be_recalled(monkeypatch):

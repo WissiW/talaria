@@ -68,7 +68,7 @@ final class Behind {
         pill = Pill(activity: activity, second: true, edge: edge)
         key.tell = { [weak self] step in self?.follow(step) }
         pill.onStop = { [weak self] in self?.stop() }
-        pill.onClose = { [weak self] in self?.tuck() }
+        pill.onClose = { [weak self] in self?.tuck(); self?.pill.releaseKeys() }  // a sphere that waits may take its place
         pill.onOpen = { [weak self] in self?.opened() }
         pill.onYes = { [weak self] _ in self?.reply(.yes) }
         pill.onCancel = { [weak self] in self?.reply(.no) }
@@ -259,10 +259,10 @@ final class Behind {
         later(Self.reading(text), leave)
     }
 
-    /// As long as in front. A text longer than its glass is read here from its first words, and no voice says it: all the time it takes.
-    static func reading(_ text: String) -> Double {
+    /// No voice says it here: all the time it takes. In front, twelve seconds at most, unless it is longer than its glass.
+    static func reading(_ text: String, front: Bool = false) -> Double {
         let needed = max(4, Double(text.count) / 14)
-        return Words.height(Words.tied(text)) > Words.limit ? needed : min(12, needed)
+        return front && Words.height(Words.tied(text)) <= Words.limit ? min(12, needed) : needed
     }
 
     private func leave() {
@@ -305,6 +305,7 @@ final class Behind {
         ears = [:]
         out = nil
         note(stops?() ?? L("C'est arrêté."))
+        pill.releaseKeys()
     }
 
     private func later(_ seconds: Double, _ work: @escaping () -> Void) {
@@ -323,6 +324,9 @@ final class Behind {
         var choices: [Choice] = []
         /// Not for whoever passes: a neutral line first, its text after a click.
         var personal = false
+        /// An answer shown as it is, that asks nothing: only the last one waits for a click.
+        var plain = false
+        var shown = false  // its text has been at the top
         /// It took too long to show itself, or it was put off: its sphere alone, until a click.
         var folded = false
         var stops: (() -> String)?
@@ -403,6 +407,7 @@ final class Behind {
         presented = Date()
         since = presented
         if open {
+            out?.slip.shown = true
             write(slip.line, slip.choices, stops: slip.stops)
             if slip.goes != nil { later(max(Settings.shared.data.confirmSeconds, Self.reading(slip.line.text)), go) }
             else { later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire) }
@@ -417,11 +422,13 @@ final class Behind {
     private var presented = Date()
     private var since = Date()  // when this one took the place of what was there
 
-    /// It has been there long enough. A question, a line nobody clicked, or a text nobody was there to read: its sphere stays.
+    /// It has been there long enough. A question, a line nobody clicked, or a text that was not read: its sphere stays.
     private func expire() {
         if pill.isUnderMouse { return later(1, expire) }
         guard let (slip, open) = out else { return }
-        if slip.stops != nil || open && slip.answer == nil && touched() < Date().timeIntervalSince(presented) { tuck() } else { putOff(slip); tuck() }
+        // Nobody touched the Mac: nobody was there. Still typing or clicking elsewhere, they may not have seen it either.
+        let idle = touched(), read = presented == .distantPast || idle >= 2 * pace && idle < Date().timeIntervalSince(presented)
+        if slip.stops != nil || open && slip.answer == nil && read { tuck() } else { putOff(slip); tuck() }
     }
 
     private func go() {
@@ -436,28 +443,32 @@ final class Behind {
         var slip = slip
         slip.folded = true
         out = nil
+        if slip.plain, slip.shown { waiting.removeAll { $0.plain && $0.shown } }
         waiting.append(slip)
     }
 
-    /// Something else takes its place: a text they had in front of them is over, the rest waits.
+    /// Something else takes its place: a text they had in front of them is over, unless it is an answer that has just come. The
+    /// rest waits.
     private func putBack() {
         guard let (slip, open) = out else { return }
-        if slip.goes != nil { out = nil; waiting.append(slip) } else if open, slip.answer == nil { out = nil } else { putOff(slip) }
+        let unread = slip.plain && Date().timeIntervalSince(presented) < Self.reading(slip.line.text) * pace
+        if slip.goes != nil { out = nil; waiting.append(slip) } else if open, slip.answer == nil, !unread { out = nil } else { putOff(slip) }
     }
 
     /// A click on the glass, not on its buttons.
     private func opened() {
         if let out {
-            guard !out.open else { return }
-            present(open: true)
+            if !out.open { present(open: true) }
             presented = .distantPast  // they are here: it will have been read
         } else if activity.line?.half == true { tellStatus() }
+        if activity.line?.field != true { pill.releaseKeys() }  // they go on typing where they were
     }
 
     private func reply(_ reply: Reply) {
         guard let (slip, open) = out, open, let answer = slip.answer else { return }
         if reply == .yes, Date().timeIntervalSince(since) < 0.5 { return }  // meant for what was there before
         out = nil  // answered once
+        pill.releaseKeys()
         own = true
         shown += 1
         var picked = 0.0
@@ -474,6 +485,7 @@ final class Behind {
         if out == nil, !own, fullScreen(), !waiting.isEmpty {
             waiting[waiting.count - 1].folded = false
             come(waiting.count - 1)
+            if out?.open == true { presented = .distantPast }  // they asked for it: it will have been read
             return true
         }
         return tellStatus()

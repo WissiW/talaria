@@ -1285,9 +1285,9 @@ enum SelfTest {
 
     /// The window they had in front, made up.
     private final class FakeSpot: Spot {
-        var there = true, backs = 0
+        var there = true, backs = 0, page = false
         func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba"] }
-        func comeBack(_ done: @escaping (Bool) -> Void) { backs += 1; done(there) }
+        func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(there) }
     }
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
@@ -1299,6 +1299,7 @@ enum SelfTest {
     if "slow" in sys.argv:
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
+    if "mute" in sys.argv: time.sleep(30)
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
@@ -1312,6 +1313,7 @@ enum SelfTest {
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
         elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
+        elif "valide" in text.lower(): say({**done, "text": "", "needs": "screen"})
         elif "bouton" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Envoyer"}}})
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
         elif "mails" in text: say({**done, "text": "", "needs": "screen", "reach": "mail"})
@@ -1321,6 +1323,7 @@ enum SelfTest {
         elif "adresse" in text: say({**done, "text": "12 rue des Lilas, à Nantes.", "personal": True})
         elif "musées" in text: say({**done, "text": "Il y a deux musées à ce nom. Lequel ?", "choices": [{"title": "Musée des Arts"}, {"title": "Musée de la Mer"}]})
         elif "musée" in text or "Musée" in text: later(0.3, {**done, "text": "Le musée ouvre à 10 h demain."})
+        elif "train" in text: say({**done, "text": "Le train part à 8 h."})
         elif "raté" in text: say({"type": "error", "id": i, "error": "le site ne répond pas"})
         elif "meurs" in text: sys.exit(3)
     """
@@ -1405,9 +1408,26 @@ enum SelfTest {
         look { spot.there = false }
         yes(); wait(0.4)
         check("Sa fenêtre n'est plus là : elle le dit, et ne fait rien", session.testActions.count == before && look { session.phase == .idle } && text() == L("Je ne retrouve plus la fenêtre dont tu parlais."), text())
+        let strict = look { spot.page }
         fresh()
+        for (words, card) in [("ouvre Notes", screen), ("Lis mes mails", L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"))] {
+            ask(words); _ = until { text() == card }
+            before = session.testActions.count
+            let known = sent("task").count
+            look { spot.there = false }
+            yes()
+            let done = until { session.testActions.count > before || sent("task").count > known }
+            check("« \(words) » : sa fenêtre fermée depuis, elle le fait quand même", done && text() != L("Je ne retrouve plus la fenêtre dont tu parlais.") && look { !spot.page }, "\(session.testActions.suffix(from: before)), \(text())")
+            look { session.stop(reason: "") }; wait(0.4); fresh()
+        }
+        check("Une commande faite d'un coup veut la page dont ils parlaient", strict, "")
+        before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
-        yes(); yes()
+        look { behind.pill.testKeys = true }
+        yes()
+        check("« Vas-y » : le clavier est rendu avant le geste", !look { behind.pill.testHasKeys() }, "")
+        look { behind.pill.testKeys = nil }
+        yes()
         _ = until { session.testActions.count > before }
         wait(0.3)
         check("« Vas-y » : sa fenêtre revient, puis le geste se fait devant, une fois", session.testActions.count == before + 1 && look { spot.backs == 1 && session.phase == .live && Activity.shared.given }, "\(session.testActions.suffix(from: before))")
@@ -1567,9 +1587,81 @@ enum SelfTest {
         let ends = traces.filter { $0.contains("réponse montrée") }
         check("Le journal dit qu'une réponse s'est montrée, sa longueur et son temps, jamais ses mots", ends.count == 1 && ends[0].contains("29 signes") && !traces.contains { $0.contains("musée") }, "\(traces)")
         noted.unlock()
+        look { idle = 0.6 }  // their hands stopped while it was there
         wait(1.2)
         check("Lue, elle s'en va", gone(), text())
         fresh()
+        let museum = "Le musée ouvre à 10 h demain.", train = "Le train part à 8 h."
+        do {
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { text() == museum }
+            wait(1.2)
+            let stays = sphere()
+            click()
+            check("Ils tapaient ailleurs pendant qu'elle était là : sa sphère grise reste, et un clic la rend", stays && text() == museum, "\(stays), \(text())")
+            wait(1.2)
+            check("… ouverte d'un clic, elle s'en va pour de bon", gone(), text())
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false); ask("Quand part le train ?", reads: false)
+            let second = until { text() == train }
+            _ = until(3) { sphere() }
+            click()
+            check("Deux demandes de suite : la première réponse, pas lue, n'efface pas la seconde qui attend derrière", second && text() == train, "\(second), \(text())")
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false)
+            look { away = 40 }; _ = until { sphere() }
+            look { away = 0 }
+            ask("Quand part le train ?"); _ = until { text() == train }; _ = until(3) { sphere() }
+            look { behind.tuck() }; wait(0.5)
+            click()
+            check("… ni celle qui, arrivée trop tard, ne s'est jamais montrée", text() == museum, text())
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { sphere() }
+            ask("C'est quoi mon adresse ?"); _ = until { text() == L("J'ai ta réponse. Clique pour la lire.") }
+            look { behind.pill.testKeys = true }
+            square()
+            let crossed = until(2) { sphere() } && !look { behind.pill.testHasKeys() }
+            fresh()
+            look { behind.note(String(repeating: "un mot ", count: 24)); behind.pill.testKeys = true }; wait(0.5)
+            click()
+            check("La croix, ou un clic sur une phrase : le clavier n'est jamais gardé, même si une sphère reste", crossed && !look { behind.pill.testHasKeys() }, "\(crossed)")
+            look { behind.pill.testKeys = nil }
+            fresh()
+            look { full = true }
+            ask("À quelle heure ouvre le musée demain ?"); _ = until { text() == museum }
+            wait(1.2)
+            let missed = gone()
+            press(0.1); wait(0.2)
+            let given = text() == museum
+            wait(1.2)
+            let read = gone()
+            press(0.1); wait(0.2)
+            check("En plein écran, l'appui court rend la réponse manquée, une fois ; le suivant ouvre la capsule", missed && given && read && look { presses == 1 }, "\(missed), \(given), \(read), \(presses)")
+            fresh()
+            ask("C'est quoi mon adresse ?"); _ = until { sphere() }
+            for (words, answer) in [("À quelle heure ouvre le musée demain ?", museum), ("Quand part le train ?", train)] { ask(words); _ = until { text() == answer }; _ = until(3) { sphere() } }
+            click()
+            let newest = text()
+            look { behind.tuck() }; wait(0.5)
+            let kept = sphere()
+            click()
+            let unopened = text()
+            look { behind.tuck() }; wait(0.5)
+            check("Une seule réponse déjà montrée attend, la dernière ; celle qu'ils n'ont jamais ouverte reste", newest == train && kept && unopened == "12 rue des Lilas, à Nantes." && gone(), "\(newest), \(kept), \(unopened), \(text())")
+            fresh()
+            ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == museum }
+            ask("Une demande lente")
+            let back = until(2) { sphere() }
+            click()
+            check("À peine montrée, la touche est tenue de nouveau : la réponse n'est pas perdue", back && text() == museum, "\(back), \(text())")
+            look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
+            ask("Un essai raté", reads: false); _ = until { mode() == .error }
+            ask("Une demande lente")
+            check("… un échec, lui, ne revient pas", gone(), "\(mode()), \(text())")
+            look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
+            let short = String(repeating: "un mot ", count: 24), long = String(repeating: "un mot ", count: 40), longer = String(repeating: "un mot ", count: 70)
+            check("En haut, une réponse reste le temps de la lire ; devant, une courte s'en va comme avant", Behind.reading(long) >= 20 && Behind.reading(short) < Behind.reading(long) && Behind.reading(long) < Behind.reading(longer) && Behind.reading(long, front: true) == 12,
+                  "\(Behind.reading(short)), \(Behind.reading(long)), \(Behind.reading(longer)), \(Behind.reading(long, front: true))")
+        }
         look { idle = 999 }
         ask("À quelle heure ouvre le musée demain ?"); _ = until { !text().isEmpty }
         check("Personne n'a touché au Mac : la sphère grise reste", until { sphere() } && mode() == .muted, "\(mode())")
@@ -1604,8 +1696,11 @@ enum SelfTest {
         ask("C'est quoi mon adresse ?")
         let neutral = L("J'ai ta réponse. Clique pour la lire.")
         let first = until { text() == neutral }
+        look { behind.pill.testKeys = true }
         click()
         check("Une réponse personnelle attend un clic", first && text() == "12 rue des Lilas, à Nantes.", text())
+        check("… et rend le clavier à l'app où ils écrivent", !look { behind.pill.testHasKeys() } && look { behind.pill.testVisible() }, "")
+        look { behind.pill.testKeys = nil }
         fresh()
         ask("Que dit cette fenêtre ?")
         let looking = until { text() == L("Je regarde ta fenêtre…") } || !sent("results").isEmpty
@@ -1797,7 +1892,39 @@ enum SelfTest {
                   "\(nothing), \(session.testActions.suffix(from: before)), \(sent("early").count)")
             look { session.stop(reason: "") }; wait(0.6); fresh()
         }
+        wait(4.6)
+        look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+        let inFront = session.frontPID
+        var ahead: pid_t = 1
+        look { session.frontPID = { ahead } }
+        before = session.testActions.count
+        ask("ferme la fenêtre", reads: false); _ = until { text() == screen }; yes()
+        wait(0.8)
+        look { ahead = 2 }
+        wait(3)
+        check("… et s'ils sont passés à une autre app pendant ce temps, le geste ne s'y fait pas", session.testActions.count == before, "\(session.testActions.suffix(from: before))")
+        look { session.frontPID = inFront; session.stop(reason: "") }; wait(0.6); fresh()
         look { session.testStopBrain(); session.testBrain(command) }
+
+        // The capsule is already open: the picture it has shows what they had before the window came back.
+        _ = session.testGoLive(brain: command)
+        look { session.testPicture(0.5) }
+        let sentBefore = sent("task").count
+        look { _ = session.inFront("Que dit cette page ?") }
+        let went = until { sent("task").count > sentBefore }
+        check("La capsule est déjà ouverte : l'image d'avant le retour de la fenêtre ne part pas", went && sent("task").last?["image"] == nil, "\(went), \(sent("task").last?.keys.sorted() ?? [])")
+        look { session.testPicture(-600); session.stop(reason: "") }; wait(0.4); fresh()
+
+        // Two in a row, the first capsule closed by hand: its six seconds are not those of the second.
+        for pause in [4, 2.5] {
+            before = session.testActions.count
+            look { _ = session.inFront("descends") }
+            _ = until { session.testActions.count > before }
+            if pause == 4 { look { session.stop(reason: "") } }
+            wait(pause)
+        }
+        check("Le temps de lire la réponse d'avant ne ferme pas la capsule de celle-ci", look { session.phase == .live }, "\(look { session.phase })")
+        look { session.stop(reason: "") }; wait(0.4); fresh()
 
         // The long answer of the agent.
         ask("Compare longuement les devis"); _ = until { text().hasPrefix(card) }
@@ -1880,6 +2007,16 @@ enum SelfTest {
         check("Il meurt pendant que tu parles : le micro se ferme", open && until { look { ears.last?.isOpen == false && ears.last?.dropped == true } }, "")
         look { down = false; behind.key(down: false, at: clock) }; wait(0.3)
         fresh()
+        look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }; wait(0.5)
+        look { old = ["mute"]; behind.work?.readyWithin = 1.5; behind.tuck() }
+        ask("À quelle heure ouvre le musée demain ?")
+        check("Un cerveau qui ne dit rien : elle finit par le dire", until { mode() == .error && text() == SessionController.refusal(L("Le cerveau de Talaria ne répond pas. Réessaie dans un instant.")) }, text())
+        look { old = []; behind.work?.readyWithin = 60 }
+        fresh()
+        ask("À quelle heure ouvre le musée demain ?")
+        check("… et la demande suivante en a un autre", until { text() == museum }, text())
+        look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]) }; wait(0.5)
+        fresh()
         look { old = ["old"] }
         ask("À quelle heure ouvre le musée demain ?")
         check("Un plugin d'avant : elle le dit au lieu d'agir", until { text() == L("Je n'y arrive pas : %@.", L("mets le plugin Talaria à jour")) } && session.testActions.count >= before, text())
@@ -1902,7 +2039,7 @@ enum SelfTest {
         Veil.testWindows = [window(1, "Notes"), window(2, "Mail")]
         let foremost = MacSpot.inFront(77, frame)?.id == 1
         Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
-        check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.inFront(77, frame) == nil, "\(foremost)")
+        check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.hidden(window(1, "Notes")) == .protected && MacSpot.hidden(window(2, "Mail")) == nil, "\(foremost)")
         // They went to another window before the picture left: their browser, behind it now, does not answer in time.
         Veil.testNow = nil
         Snapper.testTree = [:]
@@ -1913,11 +2050,63 @@ enum SelfTest {
         let read = leaves(article), unread = leaves(.init(late: true)), guarded = leaves(.init(address: "https://www.paypal.com/"))
         check("Ils passent à autre chose avant la réponse : l'image de la page lue part quand même, pas celle d'une page protégée ou jamais lue", behindIt && read && !unread && !guarded, "\(behindIt), \(read), \(unread), \(guarded)")
         let unanswered = Veil.Page(late: true)
+        do {
+            // Its picture is taken, and they have already gone on to something else.
+            let shop = window(1, "Navigateur"), another = Veil.Page(address: "https://journal.example/autre"), bank = Veil.Page(address: "https://www.paypal.com/")
+            let found = MacSpot.again(shop)?.id == 1
+            Veil.testWindows = [work]
+            let absent = MacSpot.again(shop) == nil
+            Veil.testWindows = [work, shop]
+            func refused(_ page: Veil.Page, _ after: Veil.Window?, _ now: Veil.Page, _ there: Veil.Window? = nil) -> String { MacSpot.refused(there ?? shop, page, after: after, now)?.rawValue ?? "gardée" }
+            let lost = [refused(article, shop, unanswered), refused(article, nil, article), refused(.init(), nil, .init(), window(4, "Notes")), refused(article, nil, unanswered), refused(unanswered, nil, article), refused(article, nil, another), refused(article, nil, bank)]
+            check("Ils passent à autre chose pendant l'image : elle est gardée, sauf si rien ne dit plus que c'est la même page", found && absent && lost == ["gardée", "gardée", "gardée", "missed", "missed", "missed", "protected"], "\(found), \(absent), \(lost)")
+            let moved = [refused(article, shop, another), refused(article, window(1, "Navigateur", "Autre titre"), another), refused(article, shop, bank), refused(bank, shop, article), refused(unanswered, window(1, "Navigateur", "Autre titre"), article)]
+            check("Un lien suivi juste après : l'image de la page d'avant reste bonne, jamais près d'une page protégée", moved == ["gardée", "missed", "protected", "protected", "missed"], "\(moved)")
+            let both = [another, .init(address: "https://mail.google.com/mail/u/0/#inbox"), bank].map { MacSpot(shot: (Data([1]), shop, article), then: $0).seen()["personal"] as? Bool }
+            check("… et si la suivante est un courrier, la réponse attend un clic", both == [false, true, nil], "\(both)")
+            // Why there is no picture.
+            noted.lock(); traces = []; noted.unlock()
+            Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
+            let whys = [MacSpot(shot: nil), MacSpot(shot: (Data([1]), shop, bank)), MacSpot(shot: (Data([1]), shop, article), then: bank), MacSpot(shot: (Data([1]), shop, unanswered))].map { $0.seen()["why"] as? String }
+            Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
+            let banked = MacSpot(shot: (Data([1]), shop, unanswered)).seen()["why"] as? String
+            let sure = MacSpot.hidden(shop, article) == .protected
+            Veil.testNow = nil
+            Trace.testSink = nil
+            let sheet = Veil.cover([work, window(5, "Navigateur", "Une feuille"), shop]) { $0.id == 5 ? .init(ordinary: false) : unanswered }.late
+            check("Sans image, elle dit pourquoi : protégée n'est jamais « ratée »", whys == ["missed", "protected", "protected", "missed"] && banked == "protected" && sheet == [1, 5], "\(whys), \(banked ?? "rien"), \(sheet)")
+            noted.lock()
+            check("… et le journal aussi, sans la page", traces.count == 5 && traces.allSatisfy { !$0.contains("example") && !$0.contains("Boutique") } && traces.filter { $0.contains("missed") }.count == 2, "\(traces)")
+            noted.unlock()
+            // They had already gone on to something else before the picture.
+            let late = [MacSpot.hidden(shop, article), MacSpot.hidden(shop, unanswered), MacSpot.hidden(shop, .init(address: article.address, late: true))]
+            check("Ils sont déjà ailleurs avant l'image : la page déjà lue suffit, une page protégée jamais", sure && late == [nil, .missed, .missed], "\(sure), \(late)")
+            Veil.testWindows = [work]
+            let left = [article, unanswered].map { MacSpot(shot: (Data([1]), shop, $0)).seen()["why"] as? String }
+            Veil.testWindows = [work, shop]
+            check("Sa fenêtre est dans un autre bureau : l'image d'une page jamais lue ne part pas", left == [nil, "missed"], "\(left)")
+            // Its address is asked by AppleScript only when accessibility could not tell.
+            var scripts = 0
+            let word = fold(Settings.shared.data.blockedTitleWords.first ?? "")
+            func asks(_ page: Veil.Page, _ title: String = "Boutique", browser: Bool = true) -> String? { MacSpot.guarded(title, page, browser: browser) { scripts += 1; return nil } }
+            let plainly = asks(article) == nil && scripts == 0, banks = asks(bank) == "paypal.com" && asks(article, "Mon \(word)") == word && scripts == 0
+            let slow = [Veil.Page(), unanswered, .init(address: "https://journal.example/article", late: true), .init(address: "chrome-extension://abcd/panel.html")]
+            slow.forEach { _ = asks($0) }
+            _ = asks(.init(), browser: false)
+            check("Le navigateur a déjà dit sa page : pas d'AppleScript ; sinon, comme avant", plainly && banks && scripts == 5, "\(plainly), \(banks), \(scripts)")
+            // « Vas-y » is for their window, and for a command on the page, their page.
+            let one = AXUIElementCreateApplication(1), two = AXUIElementCreateApplication(2)
+            func isBack(_ page: Veil.Page?, _ now: AXUIElement?, _ pageNow: Veil.Page, _ titleNow: String = "Boutique") -> Bool { MacSpot.isBack(one, page, "Boutique", now: now, pageNow, titleNow) }
+            let returned = [isBack(nil, one, another), isBack(article, AXUIElementCreateApplication(1), article), isBack(unanswered, one, article), isBack(nil, two, article), isBack(nil, nil, article), isBack(article, one, another), isBack(article, one, unanswered, "Banque")]
+            check("« Vas-y » : une autre fenêtre ou un autre onglet de la même app n'est pas le leur", returned == [true, true, true, false, false, false, false], "\(returned)")
+        }
         check("Un navigateur lent à répondre ne fait pas perdre l'image ; une autre page, si",
               MacSpot.same(article, "Boutique", unanswered, "Boutique") && MacSpot.same(unanswered, "Boutique", article, "Boutique") && !MacSpot.same(article, "Boutique", unanswered, "Banque")
                   && !MacSpot.same(article, "Boutique", .init(address: "https://journal.example/autre"), "Boutique"), "")
         func waits(_ name: String, _ bundle: String = "", _ title: String = "Accueil", _ address: String? = nil, browser: Bool = true) -> Bool? {
-            MacSpot(shot: (Data([1]), Veil.Window(id: 3, pid: 77, names: [name, bundle], title: title, frame: frame, browser: browser), Veil.Page(address: address))).seen()["personal"] as? Bool
+            let window = Veil.Window(id: 3, pid: 77, names: [name, bundle], title: title, frame: frame, browser: browser)
+            Veil.testWindows = [window]
+            return MacSpot(shot: (Data([1]), window, Veil.Page(address: address))).seen()["personal"] as? Bool
         }
         let pages = [waits("Navigateur", "", "Un article", "https://journal.example/article"), waits("Navigateur", "", "Camille sur X", "https://x.com/camille/status/1"), waits("Aperçu", "com.apple.Preview", "Facture.pdf", browser: false),
                       waits("Navigateur", "", "Mailing : tarifs", "https://mailing.example/tarifs")]

@@ -497,6 +497,7 @@ enum Consent {
     /// The question would name one row and its yes take another: things moved since the brain aimed at this place of its list, or at this
     /// one of several « Supprimer »; or it only gave their name. Then the one whose line holds what the question names is meant.
     static func meant(_ target: ScreenControl?, from aim: CGPoint?, in list: [ScreenControl], now: Front, about: String) -> (yes: Bool, control: ScreenControl?) {
+        if now.over { return (true, target) }   // another app's dialog: the brain's list is not of that window
         let moved = aim.map { shifted(list, now.controls, at: $0.y) }
         guard let target else { return (moved != true, nil) }
         let several = { (controls: [ScreenControl]) in controls.filter { $0.role == target.role && $0.label.prefix(48) == target.label.prefix(48) } }

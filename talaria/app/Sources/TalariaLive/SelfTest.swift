@@ -918,9 +918,9 @@ enum SelfTest {
     private final class FakeEar: Ear {
         var onSound: ((Double) -> Void)?
         var onEnd: ((Heard) -> Void)?
-        var isOpen = false, finished = false, dropped = false
+        var isOpen = false, finished = false, dropped = false, brief = false, words = ""
         func open() { isOpen = true }
-        func finish() { isOpen = false; finished = true }
+        func finish(brief: Bool) { isOpen = false; finished = true; self.brief = brief }
         func drop() { isOpen = false; dropped = true }
     }
 
@@ -982,7 +982,7 @@ enum SelfTest {
             ("Ni lue ni relâchée : l'appui suivant jette le premier", [.pressed, .hold, .dropped, .pressed], steps { $0.down(0); $1(0.05, 2, false); $0.down(5) }),
             ("Une minute : personne ne la tient", [.pressed, .hold, .stuck], steps { $0.down(0); $1(0.05, 61, true); $0.down(61); $1(61, 70, true); $0.up(70) }),
             ("Après une minute, relâchée, elle remarche", [.pressed, .hold, .stuck, .pressed, .short], steps { $0.down(0); $1(0.05, 61, true); $1(61, 61.3, false); $0.down(62); $0.up(62.2) }),
-            ("Plus personne : jeté, et la touche encore tenue ne relance rien", [.pressed, .hold, .dropped], steps { $0.down(0); $1(0.05, 2, true); $0.drop(); $1(2, 3, true); $0.up(3) }),
+            ("Plus personne : jeté, et la touche encore tenue ne relance rien", [.pressed, .hold, .dropped], steps { $0.down(0); $1(0.05, 2, true); $0.drop(2); $1(2, 3, true); $0.up(3) }),
         ]
         for (name, wanted, told) in cases { check(name, told == wanted, "\(told)") }
 
@@ -1213,19 +1213,19 @@ enum SelfTest {
         letGo()
 
         fresh()
-        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("")) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("")) }; wait(0.1)
         check("Rien entendu : elle dit comment faire", look { taken.isEmpty } && text().replacingOccurrences(of: "\u{a0}", with: " ") == L("Je n'ai rien entendu. Tiens ⌃ Espace pendant que tu parles."), text())
         fresh()
-        press(); hold(0.6); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
+        press(); hold(1); look { ear.onEnd?(.noMicrophone(L("Micro indisponible : %@", L("aucun micro trouvé")))) }; wait(0.1); letGo()
         check("Pas de micro : elle le dit, avec un champ pour écrire", mode() == .error && look { taken.isEmpty && !ear.finished && fields == 1 && behind.activity.line?.field == true }, text())
         fresh()
-        press(); hold(0.6); look { ear.onEnd?(.cannot) }; wait(0.1)
+        press(); hold(1); look { ear.onEnd?(.cannot) }; wait(0.1)
         let early = look { fields }
         letGo()
         check("Elle ne sait pas écouter dans cette langue : un champ pour écrire, une fois la touche relâchée", early == 0 && look { fields == 1 && behind.activity.line?.field == true } && text() == L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), text())
         fresh()
         let off = MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 201))
-        press(); hold(0.6); letGo(); look { ear.onEnd?(off) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(off) }; wait(0.1)
         check("La Dictée est éteinte : elle dit où l'allumer, avec le champ", look { fields == 1 && behind.activity.line?.field == true } && text() == L("La Dictée est éteinte sur ton Mac. Allume-la dans Réglages Système → Clavier, ou écris ta demande.")
               && MacEar.cause(NSError(domain: "kLSRErrorDomain", code: 300)) == .cannot && MacEar.cause(NSError(domain: "autre", code: 201)) == .cannot, text())
         look { behind.pill.testSubmit("Cherche un train pour Lyon") }; wait(0.1)
@@ -1237,7 +1237,7 @@ enum SelfTest {
         check("macOS pose sa question : elle laisse la place ; refusé, le champ", hidden && look { fields == 1 }, text())
 
         fresh()
-        press(); hold(0.6); letGo(); wait(0.5)
+        press(); hold(1); letGo(); wait(0.5)
         look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.3)
         look { ear.onEnd?(.words("trop tard")) }; wait(0.1)
         check("Le carré arrête : ce qui s'écrivait ne part pas", look { taken.isEmpty && ear.dropped && cancelled == 0 } && text() == L("C'est arrêté."), text())
@@ -1245,10 +1245,62 @@ enum SelfTest {
         look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: 29, by: .zero) }; wait(0.4)
         check("La croix ferme", !look { behind.pill.testVisible() }, text())
 
+        // Held a little too long, and not a word: a short press all the same.
+        let noted = NSLock()
+        var lines: [String] = []
+        func fates() -> [String] { noted.lock(); defer { noted.unlock() }; return lines.filter { $0.hasPrefix("DERRIÈRE touche tenue") } }
+        Trace.testSink = { line in noted.lock(); lines.append(line); noted.unlock() }
+        func quick(_ level: Double, _ seconds: Double = 0.61) { fresh(); noted.lock(); lines = []; noted.unlock(); press(); hold(seconds); look { if let last = ears.last { last.onSound?(level) } } }
+        quick(0.001); letGo()
+        let atOnce = look { presses == 1 && ear.dropped && !ear.finished && taken.isEmpty && hush.last == "écoute" }
+        wait(0.4)
+        check("Relâchée à 0,7 s sans un son de voix : l'appui court, tout de suite", atOnce && !look { behind.pill.testVisible() } && abs(pressed - 0.7) < 0.1, "\(presses), \(look { hush }), \(pressed), \(text())")
+        check("… et le journal le dit, avec sa durée", fates().count == 1 && fates()[0].hasPrefix("DERRIÈRE touche tenue 0.70 s : compté comme un appui court"), "\(fates())")
+        quick(0.05); letGo(); wait(0.5)
+        let still = look { presses == 0 && ear.finished && ear.brief && behind.pill.testVisible() } && text().isEmpty
+        look { ear.onEnd?(.words("stop")) }; wait(0.1)
+        check("« Stop » dit très vite reste un mot, et rien de faux ne s'écrit en l'attendant", still && look { taken.map { $0.lowercased() } == ["stop"] && presses == 0 }, "\(still), \(look { taken }), \(presses)")
+        check("… le journal garde sa longueur, jamais le mot", fates().count == 1 && fates()[0].contains("0.70 s : demande partie") && fates()[0].contains("<4 car.>") && !lines.contains { $0.lowercased().contains("stop") }, "\(fates())")
+        quick(0.05); letGo(); wait(0.1); look { ear.onEnd?(.words("")) }
+        let noise = look { presses }
+        wait(0.4)
+        check("Un bruit, et pas un mot : l'appui court", noise == 1 && look { taken.isEmpty && !behind.pill.testVisible() && hush.last == "écoute" } && fates().count == 1, "\(noise), \(text()), \(fates())")
+        quick(0.001); look { ear.words = "stop" }; letGo(); wait(0.5)
+        let written = text()
+        look { ear.onEnd?(.words("stop")) }; wait(0.1)
+        check("Un mot soufflé, déjà écrit au relâchement, reste un mot", written == L("J'écris ce que tu as dit…") && look { taken.count == 1 && presses == 0 && !ear.brief }, "\(written), \(look { taken })")
+        quick(0.05); letGo(); press(); letGo(); wait(0.1)
+        look { ear.onEnd?(.words("")) }; wait(0.4)
+        check("Ils appuient de nouveau sans attendre : un seul appui compte", look { presses == 1 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(text()), \(fates())")
+        for (what, why) in [("pas de micro", Heard.noMicrophone("x")), ("pas de reconnaissance", .cannot)] {
+            quick(0.001); look { ear.onEnd?(why) }; letGo(); wait(0.4)
+            check("Relâchée à 0,7 s, \(what) : l'appui court aussi", look { presses == 1 && fields == 0 && !behind.pill.testVisible() } && fates().count == 1, "\(presses), \(fields), \(text()), \(fates())")
+        }
+        // One line for the end of each hold, whatever it is.
+        let whole: [(String, () -> Void)] = [
+            ("rien entendu", { letGo(); look { ear.onEnd?(.words("")) } }), ("demande partie", { letGo(); look { ear.onEnd?(.words("Cherche un train")) } }),
+            ("arrêté", { letGo(); look { behind.pill.onStop?() } }), ("abandonné", { look { behind.drop() }; letGo() }), ("abandonné", { hold(61); letGo() }),
+            ("micro", { look { ear.onEnd?(.noMicrophone("x")) }; letGo() }), ("reconnaissance", { look { ear.onEnd?(.needs("x")) }; letGo() }), ("reconnaissance", { letGo(); look { ear.onEnd?(.cannot) } }),
+            ("macOS", { look { ear.onEnd?(.asks) }; letGo(); look { ear.onEnd?(.words("")) } }),
+        ]
+        for (name, end) in whole {
+            quick(0.05, 1); end(); wait(0.1)
+            look { ear.onEnd?(.words("trop tard")) }; wait(0.1)
+            check("Touche tenue, une ligne sur sa fin : \(name)", fates().count == 1 && fates()[0].contains(" s : ") && fates()[0].contains(name) && !fates()[0].contains("train") && look { presses == 0 }, "\(fates()), \(presses)")
+        }
+        Trace.testSink = nil
+        // The Mac's own ear, its microphone never opened: it does not make them wait.
+        let real = look { MacEar() }, asked = Date()
+        var came: (Heard, Double)?
+        look { real.onEnd = { came = ($0, Date().timeIntervalSince(asked)) }; real.finish(brief: true) }
+        wait(1.4)
+        check("Pas un mot une seconde après un appui un peu long : elle n'attend plus", look { came?.0 == .words("") && (came?.1 ?? 9) < 1.3 }, "\(String(describing: look { came }))")
+        look { real.drop() }
+
         // Kept at the top, the open conversation leaves its place, and hears again only once it has it back.
         fresh()
         look { Activity.shared.atTop = true }
-        press(); hold(0.6); letGo(); look { ear.onEnd?(.words("Cherche un train")) }; wait(0.1)
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("Cherche un train")) }; wait(0.1)
         let deaf = look { hush.last }
         wait(1)
         check("Deux verres en haut : la conversation réentend quand sa capsule revient", deaf == "coupé" && look { hush.last } == "écoute", "\(look { hush })")
@@ -1380,7 +1432,7 @@ enum SelfTest {
         func mode() -> Activity.Mode { look { behind.activity.mode } }
         func press(_ seconds: Double) { look { down = true; behind.key(down: true, at: clock); for _ in 0..<Int(seconds / 0.05) { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) } }
         /// Held, said, let go.
-        func ask(_ words: String, reads: Bool = true) { press(0.6); look { ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
+        func ask(_ words: String, reads: Bool = true) { press(1.1); look { ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
         func until(_ seconds: Double = 5, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; wait(0.05) }; return done() }
         func sent(_ kind: String) -> [[String: Any]] {
             ((try? String(contentsOfFile: folder + "/sent", encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["type"] as? String == kind }
@@ -1460,7 +1512,7 @@ enum SelfTest {
         _ = session.testGoLive(brain: command)
         look { session.testGoesLive(); session.testPill().show() }; wait(1)
         before = session.testActions.count
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }
         look { session.testType("Remplis la fiche") }
         wait(4.5)
         let unseen = front(), unsent = session.testActions.count == before
@@ -1513,7 +1565,7 @@ enum SelfTest {
             before = session.testActions.count
             look { session.testType("Remplis la fiche") }
             _ = until { look { Activity.shared.countdown != nil } }; wait(1.5)
-            look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }; wait(2.2)
+            look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() } }; wait(2.2)
             let holding = session.testActions.count == before
             look { down = false; behind.key(down: false, at: clock) }; wait(3.5)
             let writing = session.testActions.count == before
@@ -1591,6 +1643,38 @@ enum SelfTest {
         check("« Prends l'écran et… » : pas de question", until { session.testActions.count > before || !sent("task").filter { ($0["text"] as? String ?? "").lowercased().hasPrefix("prends") && $0["behind"] == nil }.isEmpty } && text() != screen, "")
         look { session.stop(reason: "") }; wait(0.4)
         fresh()
+
+        // Held a little too long without a word while a question is in front: the short press, which stops. It is never a yes.
+        for noise in [0.001, 0.05] {
+            look { session.setPlace("free") }
+            _ = session.testGoLive(brain: command)
+            look { session.testGoesLive(); session.testPill().show() }; wait(1)
+            look { behind.press = { presses += 1; session.toggle(pressed: $0) }; session.testType("Cherche la commande à payer") }
+            _ = until { session.testAsking != nil }; wait(1)
+            before = session.testActions.count
+            let asking = session.testAsking != nil
+            look { down = true; behind.key(down: true, at: clock); for _ in 0..<13 { clock += 0.05; behind.tick() }; ears.last?.onSound?(noise); down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("")) }
+            wait(1)
+            check("Une question devant, la touche un peu longue et pas un mot (\(noise)) : la séance s'arrête, rien ne se fait", asking && look { presses == 1 && session.phase == .idle } && session.testActions.count == before && session.testAsking == nil,
+                  "\(asking), \(presses), \(session.testActions.suffix(from: before))")
+            look { behind.press = { _ in presses += 1 }; if session.phase != .idle { session.stop(reason: "") } }; wait(0.4); fresh()
+        }
+
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<13 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.05); down = false; behind.key(down: false, at: clock) }
+        let seeks = look { behind.pill.testVisible() && ears.last?.finished == true }
+        look { session.onNobody() }; wait(0.5)
+        let cleared = gone()
+        look { ears.last?.onEnd?(.words("")) }; wait(0.3)
+        check("Plus personne pendant qu'elle cherche le mot : rien ne s'ouvre", seeks && cleared && gone() && look { presses == 0 && ears.last?.dropped == true }, "\(seeks), \(cleared), \(presses), \(text())")
+        fresh()
+        ask("Une demande lente")
+        look { behind.tuck() }; press(0.1); wait(0.2)
+        let short = text()
+        look { behind.tuck() }; press(0.7); wait(0.2)
+        let same = text(), opened = presses
+        press(0.7); wait(0.2)
+        check("Au travail, l'appui un peu long dit où ça en est, et le suivant ouvre la capsule", !short.isEmpty && same == short && opened == 0 && presses == 1, "\(short), \(same), \(opened), \(presses)")
+        look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
 
         // An answer, and what left the Mac for it.
         let noted = NSLock()
@@ -1943,9 +2027,9 @@ enum SelfTest {
         check("Le tableau et la liste d'un agent se lisent", Work.unmarked(marked) == "Prix\nDevis · Prix\nA · 990 €\n• un lien\n• ls | wc\n-12 °C, 3 * 4 * 5, mon_fichier_a", Work.unmarked(marked))
 
         // « Stop », heard late, while the key is held again.
-        press(0.6)
+        press(1.1)
         let older = look { ears[ears.count - 1] }
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.2); older.onEnd?(.words("stop")) }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.2); older.onEnd?(.words("stop")) }
         var listens = true
         for _ in 0..<12 {
             wait(0.1)
@@ -1958,17 +2042,17 @@ enum SelfTest {
 
         // Each request speaks of the window that was there when its key went down.
         let before1 = spot, after1 = FakeSpot()
-        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<22 { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock) }
         let late = look { ears[ears.count - 1] }
         look { spot = after1 }
-        press(0.6)
+        press(1.1)
         look { late.onEnd?(.words("ferme la fenêtre")); ears.last?.onEnd?(.words("")) }
         _ = until { text() == screen }
         look { before1.there = false }
         yes(); wait(0.3)
         check("Dits en retard, les mots parlent encore de leur fenêtre", look { before1.backs == 1 && after1.backs == 0 }, "\(before1.backs), \(after1.backs)")
         fresh()
-        press(0.6); look { ears.last?.onEnd?(.cannot); behind.pill.testSubmit("ferme la fenêtre") }
+        press(1.1); look { ears.last?.onEnd?(.cannot); behind.pill.testSubmit("ferme la fenêtre") }
         _ = until { text() == screen }
         look { spot.there = false }
         yes(); wait(0.3)

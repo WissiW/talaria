@@ -57,6 +57,15 @@ final class Behind {
     private(set) var spot: Spot?          // the one of the words handed over
     private var listening: Ear?           // the one whose microphone is open: only while the key is down
     private var soundAt: TimeInterval = 0
+    private var loudest = 0.0             // what it heard at most
+    /// Louder than this, it may be a word. Low on purpose, a third of what counts as a voice in a conversation: a noise taken for a
+    /// word costs a second at most, a « stop » taken for silence would be lost.
+    private static let voice = 0.005
+    /// The last hold was let go so soon that it is a short press, unless a word comes of what was heard.
+    private var brief = false
+    private var before = (told: false, own: false)  // what a short press would have found, had it not been held
+    private var holds: [Int: Double] = [:]  // those whose end is not in the trace yet: how long, 0 while the key is down
+    private var early: String?            // it was over before the key came up
     private var turn = 0                  // the last hold: what an older one still says is not shown
     private var shown = 0                 // what is written now; a wait for older words does nothing
     private var stops: (() -> String)?    // what the square beside it stops, and what is said then
@@ -124,49 +133,87 @@ final class Behind {
 
     /// Nobody is there (screen locked, Mac asleep), or nothing is left to do what would be asked: the microphone closes and
     /// the sound is thrown away.
-    func drop() { key.drop() }
+    func drop() { key.drop(now()) }
     var isHeld: Bool { key.holding }
 
     /// Nobody is there: a yes that was not given is a no.
     private func nobody() {
         drop()
+        if brief {
+            brief = false
+            ears[turn]?.drop()
+            ears[turn] = nil
+            ended(turn, "abandonné")
+            tuck()
+        }
         waiting.removeAll(where: \.consent)
         if out?.slip.consent == true { tuck() }
     }
 
     private func follow(_ step: HeldKey.Step) {
+        if ![.pressed, .hold].contains(step), holds[turn] == 0 { holds[turn] = key.lasted }
         switch step {
         case .pressed:
+            if brief { brief = false; turn += 1 }  // pressed again without waiting: one press, not two
             pill.hangsOn = pill.mainScreen()  // the screen of the window in use when the key goes down
             hush(true, false)
-        case .short:
-            if !glance() {
-                if own || Activity.shared.atTop { putBack(); putAway() }
-                press(Date(timeIntervalSinceNow: key.began - now()))
-                poll()
-            }
-            hush(false, true)
+        case .short: shortPress(clears: own || Activity.shared.atTop)
         case .hold: listen()
         case .released:
-            if let ear = listening {
-                listening = nil
-                activity.mic(0)
+            let ear = listening, soon = key.lasted < HeldKey.brief
+            listening = nil
+            activity.mic(0)
+            if let ear, !soon || loudest >= Self.voice || !ear.words.isEmpty {
+                brief = soon && ear.words.isEmpty
                 say(.init(mode: .behind, button: .stop))
-                later(1) { [weak self] in self?.say(.init(mode: .behind, text: L("J'écris ce que tu as dit…"), button: .stop)) }
-                ear.finish()
-            } else if activity.line?.field == true {
-                openField()
+                later(1) { [weak self, weak ear] in
+                    guard let self, !self.brief || ear?.words.isEmpty == false else { return }  // no word yet: nothing is being written
+                    self.say(.init(mode: .behind, text: L("J'écris ce que tu as dit…"), button: .stop))
+                }
+                ear.finish(brief: brief)
+            } else if soon, ear != nil || ears[turn] == nil {
+                ear?.drop()
+                ears[turn] = nil
+                return wasShort()
+            } else {
+                ended(turn, early ?? "rien entendu")
+                if activity.line?.field == true { openField() }
             }
             if !Activity.shared.atTop { hush(false, true) }
         case .stuck:
+            ended(turn, early ?? "abandonné, une minute")
             deafen()
             note(L("La touche est restée enfoncée. Je n'ai rien gardé."))
             if !Activity.shared.atTop { hush(false, true) }
         case .dropped:
+            ended(turn, early ?? "abandonné")
             deafen()
             tuck()
             hush(false, true)
         }
+    }
+
+    /// The short press. `clears`: something of ours is where the capsule comes.
+    private func shortPress(clears: Bool) {
+        if !glance() {
+            if clears { putBack(); putAway() }
+            press(Date(timeIntervalSinceNow: key.began - now()))
+            poll()
+        }
+        hush(false, true)
+    }
+
+    private func wasShort() {
+        ended(turn, "compté comme un appui court (son \(String(format: "%.4f", loudest)))")
+        (toldStatus, own) = before
+        shortPress(clears: true)
+    }
+
+    /// One line for each hold, once the key is up: how long, how it ended and how many letters came of it, never which.
+    private func ended(_ hold: Int, _ how: String) {
+        if holds[hold] == 0 { early = how; return }
+        guard let seconds = holds.removeValue(forKey: hold) else { return }
+        Trace.log("DERRIÈRE touche tenue \(String(format: "%.2f", seconds)) s : \(how)")
     }
 
     private func deafen() {
@@ -182,11 +229,14 @@ final class Behind {
         let mine = turn, ear = makeEar()
         ears[mine] = ear
         listening = ear
+        holds[mine] = 0
+        (loudest, early, before) = (0, nil, (toldStatus, own || out != nil))
         hush(true, true)
         say(.init(mode: .idle, text: L("Relâche quand tu as fini.")))  // grey until the microphone really hears
         ear.onSound = { [weak self, weak ear] level in
             guard let self, let ear, self.listening === ear else { return }
             self.soundAt = self.now()
+            self.loudest = max(self.loudest, level)
             self.activity.mic(level)
             if self.activity.line?.mode != .listening { self.activity.line?.mode = .listening }
         }
@@ -201,9 +251,15 @@ final class Behind {
         if listening === ear { listening = nil }  // it said why before the key came up
         if heard != .asks { ears[hold] = nil }
         let current = hold == turn && listening == nil
+        var words = ""
+        if case .words(let raw) = heard { words = Activity.tidy(raw) }
+        if brief, current {
+            brief = false
+            if words.isEmpty { return wasShort() }
+        }
+        ended(hold, Self.outcome(heard, words))
         switch heard {
-        case .words(let raw):
-            let words = Activity.tidy(raw)
+        case .words:
             if !words.isEmpty { understood(words, of: hold, shows: current) }
             else if current { note(L("Je n'ai rien entendu. Tiens %@ pendant que tu parles.", HotKey.words ?? L("le raccourci"))) }
         case .asks: if current { tuck() }  // macOS's own question is on the screen
@@ -219,6 +275,16 @@ final class Behind {
             guard current else { return }
             say(.init(mode: .error, text: why, button: .close, field: true))
             if !key.holding { openField() }
+        }
+    }
+
+    private static func outcome(_ heard: Heard, _ words: String) -> String {
+        switch heard {
+        case .words: return words.isEmpty ? "rien entendu" : "demande partie, \(Trace.size(words))"
+        case .asks: return "macOS demande l'accès"
+        case .cannot: return "pas de reconnaissance vocale ici"
+        case .needs: return "reconnaissance vocale éteinte ou refusée"
+        case .noMicrophone: return "micro refusé ou absent"
         }
     }
 
@@ -301,8 +367,10 @@ final class Behind {
 
     /// The square: stops what is written beside it.
     private func stop() {
+        ears.keys.sorted().forEach { ended($0, "arrêté") }
         ears.values.forEach { $0.drop() }
         ears = [:]
+        brief = false
         out = nil
         note(stops?() ?? L("C'est arrêté."))
         pill.releaseKeys()

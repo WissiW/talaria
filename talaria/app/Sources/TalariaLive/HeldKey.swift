@@ -12,12 +12,17 @@ final class HeldKey {
     }
 
     static let short = 0.4, longest = 60.0
+    /// Let go before this and not a word: a short press, held a little long. The microphone opens at 0.4 s and hears a tenth or two
+    /// later, and a word takes a third of a second: who has something to say is still holding it.
+    static let brief = 1.0
     var tell: (Step) -> Void = { _ in }
 
     private var since: TimeInterval?
     /// When it last went down.
     private(set) var began: TimeInterval = 0
     private(set) var holding = false
+    /// How long the last press was, once it is over.
+    private(set) var lasted: TimeInterval = 0
     private var seen = false                // read down at least once: what is read of it can be trusted
     private var upSince: TimeInterval?      // read up, and nobody said it was let go
     private var spent = false               // over, and still down: it starts nothing until it comes up
@@ -28,7 +33,7 @@ final class HeldKey {
     func down(_ now: TimeInterval) {
         if since != nil || spent {
             if seen { return }  // the same press, said again
-            if since != nil { end(.dropped) }  // it came up without a word: what was heard since is nobody's
+            if since != nil { end(.dropped, now) }  // it came up without a word: what was heard since is nobody's
         }
         (since, began) = (now, now)
         (holding, seen, upSince, spent) = (false, false, nil, false)
@@ -38,9 +43,9 @@ final class HeldKey {
     func up(_ now: TimeInterval) {
         spent = false
         guard let since else { return }
-        if now - since < HeldKey.short { return end(.short) }
+        if now - since < HeldKey.short { return end(.short, now) }
         if !holding { holding = true; tell(.hold) }
-        end(.released)
+        end(.released, now)
     }
 
     /// Several times a second while `active`. `isDown`: the key itself, read on the keyboard: its release can go untold.
@@ -51,18 +56,19 @@ final class HeldKey {
             if now - first >= 0.1 { return up(first) }
         }
         guard let since else { return }
-        if holding, now - since >= HeldKey.longest { spent = true; return end(.stuck) }
+        if holding, now - since >= HeldKey.longest { spent = true; return end(.stuck, now) }
         if !holding, upSince == nil, now - since >= HeldKey.short { holding = true; tell(.hold) }
     }
 
     /// The screen is locked, the Mac sleeps, or nobody is left to do what would be asked.
-    func drop() {
+    func drop(_ now: TimeInterval) {
         guard since != nil else { return }
         spent = true
-        end(.dropped)
+        end(.dropped, now)
     }
 
-    private func end(_ step: Step) {
+    private func end(_ step: Step, _ now: TimeInterval) {
+        lasted = now - (since ?? now)
         since = nil
         holding = false
         upSince = nil

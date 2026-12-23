@@ -1,12 +1,12 @@
 <!doctype html><html lang="fr"><meta charset="utf-8"><title>Ailleurs</title>
 <!-- What the person has in front meanwhile, in the same browser (HandTest.swift): what they write, and how long it was away. -->
-<style>body{font:15px sans-serif;max-width:640px;margin:16px auto}textarea{width:95%;height:120px}#journal{font:11px monospace;color:#666}</style>
-<label>Ton texte <textarea id="mine"></textarea></label>
+<style>body{font:15px sans-serif;max-width:640px;margin:16px auto}#mine{border:1px solid #888;min-height:90px;padding:8px}#journal{font:11px monospace;color:#666}</style>
+<div id="mine" role="textbox" aria-label="Ton texte" aria-multiline="true" contenteditable="true"><p>Ce que j'écris.</p></div>
 <p id="journal"></p>
 <script>
 const diary = { text: "", stray: [], away: [], caret: false };
 let left = 0;
-function tell() { diary.text = mine.value; diary.caret = document.activeElement === mine; journal.textContent = JSON.stringify(diary); }
+function tell() { diary.text = mine.textContent; diary.caret = document.activeElement === mine; journal.textContent = JSON.stringify(diary); }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) left = performance.now(); else if (left) { diary.away.push(Math.round(performance.now() - left)); left = 0; }
   tell();

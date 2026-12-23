@@ -40,14 +40,18 @@ protocol Paper: AnyObject {
     func gone(_ place: Int) -> Bool
     /// The boxes that hold a text, where nothing is searched: -1 for one that is not among the places.
     func filled() -> Set<Int>
-    /// In one piece.
-    func type(_ text: String)
+    /// In one piece. False: its app did not take the keyboard for this box, and not a letter left.
+    func type(_ text: String) -> Bool
     /// The button is there by the same name, and can be pressed.
     func lit(_ place: Int) -> Bool
+    /// It says itself that it can be pressed. One that is off, or not there yet, may say nothing: another button then speaks for its app.
+    func pressable(_ place: Int) -> Bool
     func press(_ place: Int)
+    /// Asks its app for all it can say, then puts that back as it was.
+    func full(_ on: Bool)
     /// One control, and one alone, is called so now: it is kept under this id.
     func find(_ place: Place) -> Bool
-    /// The tab they had is shown again, unless they chose another one meanwhile.
+    /// The tab they had is shown again, and the keyboard is back where they left it, unless they chose another place meanwhile.
     func giveBack()
 }
 
@@ -62,6 +66,7 @@ enum Hand {
         case astray      // the text was typed, and the box is still empty
         case mixed       // the box holds something else
         case stuck       // the button stays off
+        case deaf        // it never says that it can be pressed: asked to press it, its app would answer yes and do nothing
         case missing     // what was to appear did not, or not alone
         case refused     // nothing this hand may do: no yes on these very steps, a card number, a line break, a box that was not shown
         case stopped, locked, protected
@@ -160,13 +165,16 @@ enum Hand {
     private enum End: Error { case why(Why), unsure }
 
     private final class Gesture {
-        private let paper: Paper, agreed: Bool, touched: () -> Bool, stopped: () -> Bool, clock: Clock, limit: TimeInterval
+        private let paper: Paper, agreed: Bool, touched: () -> Bool, stopped: () -> Bool, clock: Clock
+        private let inFront: Bool                             // they were in its app when it began
+        private var limit: TimeInterval
         private var held: [(box: Place, text: String)] = []   // read in its box, since the last button
         private var shown: Set<Int> = []                      // every box whose text they agreed to
-        private var begun = 0, pressed: Int?, given = false
+        private var begun = 0, pressed: Int?, given = false, asked = false
 
         init(_ paper: Paper, agreed: Bool, _ touched: @escaping () -> Bool, _ stopped: @escaping () -> Bool, _ clock: Clock) {
             (self.paper, self.agreed, self.touched, self.stopped, self.clock) = (paper, agreed, touched, stopped, clock)
+            inFront = paper.front
             limit = clock.now() + Hand.most
         }
 
@@ -178,6 +186,10 @@ enum Hand {
             }
             do {
                 try clear()
+                defer { if asked { paper.full(false) } }   // last: a browser may then forget the controls that were kept
+                try ready(for: steps)
+                if asked { trace("tout demandé") }
+                limit = clock.now() + Hand.most   // nothing of theirs has moved until now
                 defer { giveBack() }
                 if let why = paper.show() { throw End.why(why) }
                 trace("montrée")
@@ -212,18 +224,37 @@ enum Hand {
         private func clear() throws {
             if let why = paper.stop() { throw End.why(why) }
             if stopped() { throw End.why(.stopped) }
-            if paper.front, touched() { throw End.why(.away) }
+            if paper.front, !inFront || touched() { throw End.why(.away) }
+        }
+
+        /// Known before a letter is written: what does not say that it can be pressed answers yes, and does nothing. Some browsers say it
+        /// only once asked for all they can say, two seconds later.
+        private func ready(for steps: [Step]) throws {
+            let presses = steps.compactMap { step -> Int? in if case .press(let place, _) = step { return place.id } else { return nil } }
+            guard !presses.allSatisfy(paper.pressable) else { return }
+            asked = true
+            paper.full(true)
+            let end = clock.now() + 6
+            while clock.now() < end {
+                clock.sleep(0.05)
+                try clear()
+                if presses.allSatisfy(paper.pressable) { return }
+            }
+            throw End.why(.deaf)
         }
 
         /// Asked again every 50 ms until there is nothing against it, for a second. Each time after an aim: until then a covered page
-        /// repeats its old answers. `aims`: 2 when an old answer could be the good one.
-        private func look(at place: Place, aims: Int = 1, _ against: () -> Why?) throws {
-            let end = min(clock.now() + 1, limit)
-            var why = Why.away, aimed = 0
-            while clock.now() < end {
+        /// repeats its old answers. `aims`: 2 when an old answer could be the good one. `typed`: a text is on its way to it. Whatever they
+        /// do, nothing is given back before it is there, or for a second: it goes where the keyboard is.
+        private func look(at place: Place, aims: Int = 1, typed: Bool = false, _ against: () -> Why?) throws {
+            let second = clock.now() + 1, end = min(second, limit)
+            var why = Why.away, aimed = 0, flying = typed
+            while clock.now() < (flying ? second : end) {
                 paper.aim(place.id)
                 aimed += 1
                 clock.sleep(0.05)
+                if flying, same(paper.text(place.id) ?? "", "") { why = against() ?? .astray; continue }
+                flying = false
                 try clear()
                 let now = against() ?? (clock.now() < limit ? nil : .away)   // an answer that comes too late is none
                 guard aimed >= aims else { continue }
@@ -244,9 +275,9 @@ enum Hand {
                 // Last: from here to the first letter there is nothing else.
                 return !same(now, "") ? .taken : paper.has(box.id) ? nil : .away
             }
+            guard paper.type(text) else { throw End.why(.away) }   // once: a second time, it could be there twice
             begun += 1
-            paper.type(text)   // once: a second time, it could be there twice
-            try look(at: box) { against(box, text) }
+            try look(at: box, typed: true) { against(box, text) }
             held.append((box, text))
         }
 
@@ -258,7 +289,10 @@ enum Hand {
         private func tick(_ place: Place, _ on: Bool) throws {
             let wanted = on ? "on" : "off"
             var now: String?
-            try look(at: place, aims: 2) { now = paper.text(place.id); return now == nil ? .gone : nil }
+            try look(at: place, aims: 2) {
+                now = paper.text(place.id)
+                return now == nil ? .gone : now == wanted || paper.pressable(place.id) ? nil : .deaf
+            }
             guard now != wanted else { return }
             try push(place)
             try see(place, for: 1, steady: 0) { paper.text(place.id) == wanted }
@@ -271,7 +305,7 @@ enum Hand {
             try look(at: sent.last ?? place, aims: sent.isEmpty ? 2 : 1) {
                 for (box, text) in held { if let why = against(box, text) { return why } }
                 if !own, !paper.filled().isSubset(of: shown) { return .refused }
-                return paper.lit(place.id) ? nil : .stuck
+                return !paper.lit(place.id) ? .stuck : paper.pressable(place.id) ? nil : .deaf
             }
             try push(place)
             held = []
@@ -370,7 +404,15 @@ class WindowPaper: Paper {
 
     // MARK: Is it still theirs
 
-    var front: Bool { Self.ask(root, kAXFrontmostAttribute).value as? Bool ?? true }
+    /// Asked of the system: an app that was told it is active believes it for a moment.
+    var front: Bool { holds || NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier }
+
+    /// It has the keyboard of the Mac.
+    fileprivate var holds: Bool {
+        guard let holder = Self.element(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute) else { return false }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(holder, &pid) == .success && pid == app.processIdentifier
+    }
 
     /// They have it before them.
     fileprivate var looked: Bool { front }
@@ -395,16 +437,54 @@ class WindowPaper: Paper {
         return Consent.still(now) == Consent.still(name) ? nil : .gone
     }
 
-    func show() -> Hand.Why? { nil }
-    func giveBack() {}
+    func show() -> Hand.Why? {
+        keep()
+        return nil
+    }
+
+    func giveBack() { back() }
+
+    // MARK: Their place in its app
+
+    fileprivate var place: (box: AXUIElement, text: String?, caret: CFTypeRef?)?
+    fileprivate var named: AXUIElement?   // the box the app last said that the keys go to
+    private var behind = false   // they were in another app when it began
+
+    fileprivate var focused: AXUIElement? { Self.element(root, kAXFocusedUIElementAttribute) }
+
+    fileprivate func keep() {
+        behind = !front
+        place = focused.map { ($0, Self.text($0, kAXValueAttribute), Self.control($0)?.kind == .box ? Self.ask($0, kAXSelectedTextRangeAttribute).value : nil) }
+    }
+
+    fileprivate func back() {
+        behind = false
+        guard let place else { return }
+        defer { self.place = nil }
+        let limit = Date().addingTimeInterval(0.3)
+        var given = false
+        while Date() < limit {
+            let now = focused
+            if let now, CFEqual(now, place.box) {
+                // Given the keyboard again, some boxes put the caret at the start, or take all of their text.
+                if given, let caret = place.caret, Self.text(now, kAXValueAttribute) == place.text { AXUIElementSetAttributeValue(now, kAXSelectedTextRangeAttribute as CFString, caret) }
+                return
+            }
+            if let now, front, !kept.values.contains(where: { CFEqual($0, now) }) { return }   // they are back, and chose another
+            Self.focus(place.box)
+            given = true
+            usleep(5000)
+        }
+    }
 
     // MARK: Read
 
     func has(_ place: Int) -> Bool {
         // In a chat, the same box by another name writes to somebody else.
         guard let node = kept[place], Self.control(node)?.name == places.first(where: { $0.id == place })?.name,
-              let holder = Self.ask(root, kAXFocusedUIElementAttribute).value else { return false }
-        return CFEqual(holder, node)
+              let holder = focused, CFEqual(holder, node) else { return false }
+        named = holder
+        return true
     }
 
     func text(_ place: Int) -> String? { kept[place].flatMap(Self.control)?.text }
@@ -453,9 +533,8 @@ class WindowPaper: Paper {
     // MARK: Do
 
     func aim(_ place: Int) {
-        guard let node = kept[place] else { return }
-        AXUIElementSetMessagingTimeout(node, 0.3)
-        AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard let node = kept[place], !(behind && front) else { return }   // they came back to it: the keyboard is theirs
+        Self.focus(node)
     }
 
     func nudge(_ place: Int) {
@@ -464,7 +543,8 @@ class WindowPaper: Paper {
         AXUIElementPerformAction(node, "AXScrollToVisible" as CFString)
     }
 
-    func type(_ text: String) {
+    @discardableResult
+    func type(_ text: String) -> Bool {
         let source = CGEventSource(stateID: .privateState), units = Array(text.utf16)
         source?.localEventsSuppressionInterval = 0   // their own keys go on meanwhile
         for down in [true, false] {
@@ -474,9 +554,27 @@ class WindowPaper: Paper {
             event.setIntegerValueField(.eventSourceUserData, value: talariaEventTag)
             event.postToPid(app.processIdentifier)
         }
+        return true
+    }
+
+    func pressable(_ place: Int) -> Bool {
+        if let node = kept[place] {
+            if Self.says(node) { return true }
+            if Self.control(node)?.lit == true { return false }   // a page may have made it again since: that one is no longer there
+        }
+        return places.contains { $0.kind == .button && kept[$0.id].map(Self.says) ?? false }
     }
 
     func press(_ place: Int) { kept[place].map(Self.press) }
+
+    func full(_ on: Bool) {
+        if on { was = was ?? (Self.ask(root, Self.mode).value as? Bool ?? false) }
+        guard let was else { return }
+        AXUIElementSetAttributeValue(root, Self.mode as CFString, (on || was) as CFBoolean)   // it answers no, and does it
+        if !on { self.was = nil }
+    }
+    private static let mode = "AXEnhancedUserInterface"
+    private var was: Bool?
 
     // MARK: Accessibility
 
@@ -511,6 +609,15 @@ class WindowPaper: Paper {
         return (value, error)
     }
 
+    fileprivate static func element(_ node: AXUIElement, _ attribute: String) -> AXUIElement? {
+        ask(node, attribute).value.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? unsafeBitCast($0, to: AXUIElement.self) : nil }
+    }
+
+    private static func focus(_ node: AXUIElement) {
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        AXUIElementSetAttributeValue(node, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    }
+
     fileprivate static func text(_ node: AXUIElement, _ attribute: String) -> String? {
         let value = ask(node, attribute).value
         return (value as? URL)?.absoluteString ?? value as? String
@@ -520,6 +627,12 @@ class WindowPaper: Paper {
     fileprivate static func look(_ node: AXUIElement) -> (role: String, children: [AXUIElement], late: Bool) {
         let role = ask(node, kAXRoleAttribute), children = ask(node, kAXChildrenAttribute)
         return (role.value as? String ?? "", children.value as? [AXUIElement] ?? [], [role.error, children.error].contains(.cannotComplete))
+    }
+
+    private static func says(_ node: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(node, 0.3)
+        var actions: CFArray?
+        return AXUIElementCopyActionNames(node, &actions) == .success && (actions as? [String])?.contains(kAXPressAction) == true
     }
 
     fileprivate static func press(_ node: AXUIElement) {
@@ -625,8 +738,19 @@ final class PagePaper: WindowPaper {
 
     override func stop() -> Hand.Why? {
         if let why = still() { return why }
-        return shown && !isShown ? .away : nil   // they chose another tab meanwhile
+        return (shown ? isShown : free) ? nil : .away   // they chose another tab meanwhile
     }
+
+    /// Before anything moves: its browser would give the keyboard to this window, and says where they were in it. Not when they used another
+    /// of its windows last, nor when they were in the address: it could not be given back.
+    private var free: Bool {
+        guard hasKeys, focused != nil else { return false }
+        // Only those of the desktop shown are listed: when ours is not one of them, another that is there would get the keyboard.
+        let here = Self.ask(root, kAXWindowsAttribute).value as? [AXUIElement] ?? []
+        return here.isEmpty || here.contains { CFEqual($0, window) }
+    }
+
+    private var hasKeys: Bool { Self.element(root, kAXFocusedWindowAttribute).map { CFEqual($0, window) } ?? false }
 
     fileprivate override func same() -> Hand.Why? {
         let now = Self.ask(page, kAXURLAttribute)
@@ -635,7 +759,36 @@ final class PagePaper: WindowPaper {
         return Veil.reason(title: "", browser: true, page: Veil.Page(address: address, name: Self.text(page, kAXTitleAttribute) ?? "")) == nil ? nil : .protected
     }
 
+    /// A page takes a text only while its browser believes that it is the active app. It is told so, alone, for as long as the text takes.
+    override func type(_ text: String) -> Bool {
+        let ready = { [self] in named.map { box in hasKeys && focused.map { CFEqual($0, box) } ?? false } ?? false }
+        // On its way to the front, or out of it: neither way is sure.
+        guard !front else { return holds && ready() && super.type(text) }
+        told = true
+        tell(.applicationActivated)
+        defer {
+            tell(.applicationDeactivated)
+            if front { tell(.applicationActivated) }   // they came back meanwhile
+        }
+        let limit = Date().addingTimeInterval(0.2)
+        while Date() < limit, !front {
+            if Self.ask(root, kAXFrontmostAttribute).value as? Bool == true, ready() { return super.type(text) }
+            usleep(2000)
+        }
+        return false
+    }
+
+    private var told = false
+
+    /// The window number has to be 0.
+    private func tell(_ what: NSEvent.EventSubtype) {
+        NSEvent.otherEvent(with: .appKitDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
+                           context: nil, subtype: what.rawValue, data1: 0, data2: 0)?.cgEvent?.postToPid(app.processIdentifier)
+    }
+
     override func show() -> Hand.Why? {
+        guard free else { return .away }
+        keep()
         let there = Self.shown(in: window)
         if there.pages.contains(where: { CFEqual($0, page) }) { shown = true; return nil }
         let seen = there.pages.map { Veil.Page(address: Self.text($0, kAXURLAttribute), name: Self.text($0, kAXTitleAttribute) ?? "") }
@@ -653,12 +806,15 @@ final class PagePaper: WindowPaper {
     }
 
     override func giveBack() {
-        defer { (theirs, shown) = (nil, false) }
-        guard let theirs, let tab else { return }
-        // Late to come, it is still to be sent back; but not when they went to a third one.
+        defer {
+            if told, front { tell(.applicationActivated) }   // the last thing it hears is the truth
+            (theirs, shown, told, place) = (nil, false, false, nil)
+        }
+        // Late to come, theirs is still to be sent back; but nothing is when they went to a third one.
         let now = Self.shown(in: window).tabs.first { $0.on }?.node
-        if let now, !CFEqual(now, tab), !CFEqual(now, theirs) { return }
-        Self.press(theirs)
+        if let now, let tab, !CFEqual(now, tab), theirs.map({ CFEqual(now, $0) }) != true { return }
+        if let theirs, tab != nil { Self.press(theirs) }
+        back()
     }
 
     fileprivate override func controls(after box: AXUIElement? = nil, boxes: Bool = false) -> (list: [Control], whole: Bool) {

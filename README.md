@@ -162,6 +162,10 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
   your voice stays on your Mac; your request goes to the model you chose, the picture of the window in front only if the
   request is about it, and what your agent knows about you only if it is needed. Nothing comes to us.
+- **Your numbers and passwords are covered first:** the card numbers, IBANs, keys and passwords Talaria recognises, in what
+  it reads on your screen, on a page or in your agent's notes. On a Mac, the picture is read on the Mac and covered too;
+  very small text may be missed. On Windows and Linux, it is covered only where the app declares its text. What you say
+  or type to Talaria goes as it is, and what your Hermes agent reads by itself is not covered.
 
 ### What Talaria installs and runs
 

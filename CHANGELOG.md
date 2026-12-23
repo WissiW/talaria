@@ -211,6 +211,11 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Safer**
 
+- The card numbers, IBANs, keys and passwords Talaria recognises are covered in what goes to a model or a voice: the picture,
+  the names on the screen, the pages it reads, your agent's notes. They are covered in the conversation kept in Hermes too.
+  You still see them whole, in a question as well. What you say or type to Talaria goes to the model as it is.
+- On a Mac the picture is read on the Mac: very small text may be missed, and a picture that could not be read does not
+  leave. On Windows and Linux, the picture is covered only where the app declares its text.
 - The websites of password managers are protected, like the apps. A request that names a protected site is not handed
   to your Hermes agent. The agent Talaria starts is refused a screen action on a protected app and a browser call that names
   a protected site; your own conversations are not held by that. Its runs are labelled `tool` in Hermes.

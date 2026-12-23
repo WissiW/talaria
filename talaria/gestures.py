@@ -117,7 +117,7 @@ word|microsoft word;excel|microsoft excel;powerpoint|microsoft powerpoint;outloo
 photos|fotos;messages|mensajes|nachrichten;mail|courrier|correo;app store;terminal;facetime"""
 # The settings pages worth a direct way.
 PAGES = {"sound": "son|sound|sonido|ton|volume|volumen", "wifi": "wifi|wi fi|wlan", "bluetooth": "bluetooth",
-         "display": "ecran|affichage|display|displays|screen|pantalla|bildschirm|anzeige"}
+         "display": "ecran|ecrans|moniteurs|affichage|display|displays|screen|pantalla|pantallas|bildschirm|anzeige"}
 SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com", "netflix": "https://www.netflix.com",
          "google maps": "https://www.google.com/maps", "google agenda": "https://calendar.google.com", "google calendar": "https://calendar.google.com",
          "google drive": "https://drive.google.com", "wikipedia": "https://www.wikipedia.org", "linkedin": "https://www.linkedin.com", "instagram": "https://www.instagram.com",

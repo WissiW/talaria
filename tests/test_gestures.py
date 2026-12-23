@@ -267,6 +267,11 @@ def test_what_only_looks_like_a_gesture(lang):
     assert not [(said, parse(said, lang)) for said in sentences(NEVER) + sentences(NEVER_FOR.get(lang, "")) if does(parse(said, lang))]
 
 
+def test_a_settings_page_by_the_name_macos_gives_it():
+    for lang, said in (("fr", "ouvre les réglages des moniteurs"), ("fr", "ouvre les réglages des écrans"), ("en", "open the displays settings"), ("es", "abre los ajustes de pantallas")):
+        assert parse(said, lang) == {"do": "open", "settings": "display"}, said
+
+
 def test_a_language_without_a_table_and_strange_texts():
     assert parse("baisse le son", "fr-FR") == DOWN
     assert parse("turn the volume down", "pt") == DOWN and parse("louder", "pt") is None

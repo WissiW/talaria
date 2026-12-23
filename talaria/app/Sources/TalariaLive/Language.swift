@@ -72,6 +72,22 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("There you go.", "Listo.", "Bitte schön."),
     "%@ est ouvert.":
         ("%@ is open.", "%@ está abierto.", "%@ ist geöffnet."),
+    "%@ s'ouvre.":
+        ("%@ is opening.", "%@ se está abriendo.", "%@ wird geöffnet."),
+    "J'ouvre les réglages":
+        ("I'm opening the settings", "Abro los ajustes", "Ich öffne die Einstellungen"),
+    "Les réglages s'ouvrent.":
+        ("The settings are opening.", "Los ajustes se están abriendo.", "Die Einstellungen werden geöffnet."),
+    "Les réglages sont ouverts.":
+        ("The settings are open.", "Los ajustes están abiertos.", "Die Einstellungen sind offen."),
+    "Voilà les réglages du son.":
+        ("Here are the sound settings.", "Aquí tienes los ajustes de sonido.", "Hier sind die Einstellungen für den Ton."),
+    "Voilà les réglages du Wi-Fi.":
+        ("Here are the Wi-Fi settings.", "Aquí tienes los ajustes del Wi-Fi.", "Hier sind die WLAN-Einstellungen."),
+    "Voilà les réglages du Bluetooth.":
+        ("Here are the Bluetooth settings.", "Aquí tienes los ajustes de Bluetooth.", "Hier sind die Bluetooth-Einstellungen."),
+    "Voilà les réglages de l'écran.":
+        ("Here are the display settings.", "Aquí tienes los ajustes de la pantalla.", "Hier sind die Einstellungen für den Bildschirm."),
     "D'accord.":
         ("Okay.", "Vale.", "Okay."),
     "Le moteur audio s'est arrêté.":
@@ -298,8 +314,14 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
     "J'affiche un message":
         ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
-    "J'envoie à %@":
-        ("I'm sending to %@", "Envío a %@", "Ich sende an %@"),
+    "J'envoie à %@, mais je n'arrive pas à lire le texte":
+        ("I'm sending to %@, but I can't read the text", "Envío a %@, pero no consigo leer el texto", "Ich sende an %@, kann den Text aber nicht lesen"),
+    "J'envoie dans « %@ », mais je n'arrive pas à lire le texte":
+        ("I'm sending in “%@”, but I can't read the text", "Envío en «%@», pero no consigo leer el texto", "Ich sende in „%@“, kann den Text aber nicht lesen"),
+    "J'envoie, mais je ne vois pas à qui : « %@ »":
+        ("I'm sending, but I can't see who to: “%@”", "Envío, pero no veo a quién: «%@»", "Ich sende, sehe aber nicht, an wen: „%@“"),
+    "J'envoie, mais je ne vois ni le texte, ni à qui":
+        ("I'm sending, but I can't see the text or who it goes to", "Envío, pero no veo ni el texto ni a quién", "Ich sende, sehe aber weder den Text noch, an wen"),
     "J'envoie à %@ : « %@ »":
         ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
     "J'envoie dans « %@ » : « %@ »":
@@ -364,6 +386,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Look at the screen: shall I?", "Mira la pantalla: ¿lo hago?", "Schau auf den Bildschirm: Soll ich das machen?"),
     "J'envoie « %@ » ?":
         ("Shall I send “%@”?", "¿Envío «%@»?", "Soll ich „%@“ senden?"),
+    "%@. Je le fais ?":
+        ("%@. Shall I?", "%@. ¿Lo hago?", "%@. Soll ich?"),
     "J'appuie sur %@ pour envoyer ?":
         ("Shall I press %@ to send?", "¿Pulso %@ para enviar?", "Soll ich zum Senden %@ drücken?"),
     "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?":

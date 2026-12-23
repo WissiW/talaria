@@ -50,11 +50,11 @@ enum Trace {
     /// What is typed, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }
 
-    /// An action's arguments, without what it types or hands to the agent, where it browses in full, nor what the brain adds for itself (_…).
+    /// An action's arguments, without what it types or hands to the agent, who it writes to, where it browses in full, nor what the brain adds for itself (_…).
     static func describe(_ args: [String: Any]) -> String {
         args.filter { !$0.key.hasPrefix("_") }.sorted { $0.key < $1.key }.map { key, value in
             switch key {
-            case "text", "task": return "\(key)=" + size((value as? String) ?? "")
+            case "text", "task", "to": return "\(key)=" + size((value as? String) ?? "")
             case "url": return "url=\(URL(string: (value as? String) ?? "")?.host ?? "?")"
             default: return "\(key)=\(value)"
             }

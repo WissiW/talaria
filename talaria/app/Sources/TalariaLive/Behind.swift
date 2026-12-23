@@ -16,7 +16,8 @@ final class Behind {
     var status: () -> (text: String, stop: () -> String)? = { nil }
 
     // What the capsule in front does meanwhile.
-    var press: () -> Void = {}
+    /// `pressed`: when the key went down.
+    var press: (_ pressed: Date) -> Void = { _ in }
     /// The open conversation hears nothing of what is said to the top; `shown`: its capsule says so.
     var hush: (_ on: Bool, _ shown: Bool) -> Void = { _, _ in }
     /// They are speaking to the top, or their words are being written: they may be « stop ».
@@ -82,7 +83,7 @@ final class Behind {
 
     convenience init(_ session: SessionController, edge: NotchEdge = .shared) {
         self.init(edge: edge)
-        press = { [weak session] in session?.toggle() }
+        press = { [weak session] in session?.toggle(pressed: $0) }
         hush = { [weak session] on, shown in session?.hush(on, shown: shown) }
         listens = { [weak session] on in session?.behindListens = on }
         aside = { [weak session] on in session?.stepAside(on) }
@@ -106,7 +107,7 @@ final class Behind {
 
     /// Main thread, for the shortcut.
     func key(down: Bool, at: TimeInterval) {
-        guard take != nil else { if down { press() }; return }
+        guard take != nil else { if down { press(Date(timeIntervalSinceNow: at - now())) }; return }
         if down { key.down(at) } else { key.up(at) }
         guard key.active, timer == nil else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
@@ -141,7 +142,7 @@ final class Behind {
         case .short:
             if !glance() {
                 if own || Activity.shared.atTop { putBack(); putAway() }
-                press()
+                press(Date(timeIntervalSinceNow: key.began - now()))
                 poll()
             }
             hush(false, true)

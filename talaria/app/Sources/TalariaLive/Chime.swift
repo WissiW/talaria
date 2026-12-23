@@ -25,5 +25,10 @@ enum Chime {
 
     private static let sound = NSSound(data: wav)
 
-    static func play() { sound?.stop(); sound?.play() }
+    static var testPlay: (() -> Void)?   // self-test: played, without a sound
+
+    static func play() {
+        if let testPlay { return testPlay() }
+        sound?.stop(); sound?.play()
+    }
 }

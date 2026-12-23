@@ -42,14 +42,16 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
 Everyday gestures, done without the model (gestures.py: the words; sound.py: the volume). The Mac app asks as the words come, and decides
 when; a task that runs goes on. "n" is the app's own number for the words it asks about:
     app → brain   {"type": "gesture", "n", "text"}             what these words ask for; nothing is done yet
-    brain → app   {"type": "gesture", "n", "gesture", "then"}  at once. "gesture": gestures.parse, or null; "then": what they do to
-                  the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since)
+    brain → app   {"type": "gesture", "n", "gesture", "then", "more"?}  at once. "gesture": gestures.parse, or null; "then": what they
+                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since);
+                  "more": a known site's name begins with this one (« Google », « Google Maps »): the rest may still come
     app → brain   {"type": "gesture_do", "n", "free"?}         do it. Not "free", a raise stops 25 points higher; the same again with
                   "free", once the voice has handed over that sentence, finishes it. With "undo": put the last one back
     brain → app   {"type": "gesture_said", "n", "kind", "show", "say", "from"?, "to"?, "cut"?}  "kind": done, same, cannot, failed;
                   "from", "to": the level heard, before (for « un peu », before the gesture it corrects) and after;
                   "cut": the raise stopped on its way, "free" can still finish it. One answer for each order, within 3 s
-    app → brain   {"type": "gesture_done", "n", "kind", "show"?}  one the Mac did itself (an app opened)
+    app → brain   {"type": "gesture_done", "n", "kind", "show"?}  one the Mac does itself (an app to open): "begun", then "done" with
+                  what was shown, or "failed"
     On Windows and Linux the words come as a task, once handed over, with "own": true when they are clearly another request.
     brain → app   a "done" with "quiet": true: shown, never said
 
@@ -956,6 +958,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                "en": "Hermes has lost access to the model (reconnect it in Hermes, then ask again)",
                "es": "Hermes ya no tiene acceso al modelo (vuelve a conectarlo en Hermes y pídemelo otra vez)",
                "de": "Hermes hat keinen Zugriff mehr auf das Modell (verbinde es in Hermes neu und frag noch einmal)"},
+    "claude_code": {"fr": "Claude Code n'est pas connecté sur cet ordinateur : reconnecte-le, ou choisis un autre modèle sur la page Talaria",
+                    "en": "Claude Code is not signed in on this computer: sign in again, or pick another model on the Talaria page",
+                    "es": "Claude Code no ha iniciado sesión en este ordenador: vuelve a iniciarla o elige otro modelo en la página de Talaria",
+                    "de": "Claude Code ist auf diesem Computer nicht angemeldet: Melde dich neu an oder wähle auf der Talaria-Seite ein anderes Modell"},
     "no_access": {"fr": "Hermes n'a pas accès au modèle {model} : connecte son compte dans Hermes, ou choisis un autre modèle sur la page Talaria",
                   "en": "Hermes has no access to the model {model}: connect its account in Hermes, or pick another model on the Talaria page",
                   "es": "Hermes no tiene acceso al modelo {model}: conecta su cuenta en Hermes, o elige otro modelo en la página de Talaria",
@@ -1129,7 +1135,7 @@ def _plain_error(exc: BaseException) -> str:
     if status != 401 and _wrong_model(exc):  # before 403: also how a model outside the plan is refused
         return spoken("wrong_model")
     if status in (401, 403):
-        return spoken("access")
+        return spoken("claude_code" if "claude code isn't signed in" in str(exc).lower() else "access")
     if _transient(exc):
         return live_rtc._no_internet("")["error"] if _cut_off(exc) else spoken("busy")
     return spoken("refused")
@@ -2240,9 +2246,9 @@ class Direct:
         return self.sound.back(last.moved) if last and last.moved else self._still()  # type: ignore[union-attr]
 
     def _finish(self, last: _Done, free: bool) -> volume.Moved:
-        """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » changes
-        nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
-        if not free or not last.moved or not gestures.only_please(last.said, last.after):
+        """The same order again: nothing is done twice, only a raise that was cut goes to its end. « S'il te plaît » and « pour
+        cent » change nothing to it; any other word since (« ça suffit », « stop ») leaves the sound where it is."""
+        if not free or not last.moved or not gestures.only_please(last.said, last.after, os.environ.get("TALARIA_LANG") or "en"):
             return self._still()
         moved = self.sound.finish(last.moved)  # type: ignore[union-attr]
         if moved.kind == "done":
@@ -2253,10 +2259,11 @@ class Direct:
 
     def _read(self, text: str, near: float = gestures.NEAR) -> tuple[str, Optional[dict[str, Any]]]:
         """What these words do to the last gesture, and the gesture to do now."""
-        if not self.kinds or not gestures.fold(text):
-            return "", None
         language, last = os.environ.get("TALARIA_LANG") or "en", self.last
         since = time.monotonic() - last.at if last else 0.0
+        opened = last is not None and last.gesture["do"] == "open"
+        if not self.kinds or not gestures.fold(text):   # only the full stop of what the Mac opens has come
+            return ("nothing" if opened and since <= near else ""), None
         if last is None or since > gestures.AGAIN:
             then, gesture = "", gestures.parse(text, language)
         else:
@@ -2264,6 +2271,8 @@ class Direct:
             more = text.strip()[len(last.said):] if text.strip().startswith(last.said) else ""
             if gesture and not self.handed and since <= near and more and not re.search(r"\w", more):   # only its full stop has come
                 return "nothing", None
+            if opened and then == "undo":   # nothing to put back: a plain « annule », for the app
+                return "", None
         return (then, gesture) if gesture is None or gesture["do"] in self.kinds else ("", None)
 
     def _begin(self, n: str, text: str, then: str, gesture: dict[str, Any]) -> tuple[_Done, Optional[_Done]]:
@@ -2306,7 +2315,9 @@ class Direct:
         self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
-        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
+        name = (gesture.get("names") or [""])[0] if gesture else ""
+        more = bool(name) and any(site.startswith(name + " ") for site in gestures.SITES)
+        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then, **({"more": True} if more else {})})
 
     def order(self, message: dict[str, Any]) -> None:
         """Do it, finish it, or put the last one back. Answered once the sound was read again."""
@@ -2339,11 +2350,21 @@ class Direct:
             self._soon(self._still, tell)
 
     def did(self, message: dict[str, Any]) -> None:
-        """The Mac did that one itself."""
-        text, then, gesture = self.asked.get(str(message.get("n")), ("", "", None))
-        if gesture and message.get("kind") in ("done", "same"):
-            self._begin(str(message.get("n")), text, then, gesture)
-            self.keep(text, str(message.get("show") or message["kind"]))
+        """The Mac does that one itself: the last one from its beginning on, and remembered once it is done."""
+        n, kind = str(message.get("n")), message.get("kind")
+        text, then, gesture = self.asked.get(n, ("", "", None))
+        mine = self.last if self.last and self.last.n == n else None
+        if kind == "failed":
+            if mine:
+                self._forget()
+        elif gesture and kind in ("begun", "done", "same"):
+            if mine:
+                mine.at = time.monotonic()
+            elif then != "begun":   # else another gesture came meanwhile, and stays the last
+                self._begin(n, text, then, gesture)
+                self.asked[n] = (text, "begun", gesture)
+            if kind != "begun":
+                self.keep(text, str(message.get("show") or kind))
 
     # ── On the thread of the requests ──
 

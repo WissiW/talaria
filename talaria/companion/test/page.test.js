@@ -21,6 +21,7 @@ const sdk = {
   DropdownMenu: 'menu', DropdownMenuTrigger: 'trigger', DropdownMenuContent: 'content', DropdownMenuItem: 'item', ConfirmDialog: 'dialog',
   ModelCatalogMenu: 'catalog', ModelMenuCloseContext: { Provider: 'provider' }, STATUSBAR_AREAS: {}
 }
+kit.sdk = sdk
 globalThis.document = { body: {}, activeElement: {}, querySelector: () => null, getElementById: () => null }
 globalThis.requestAnimationFrame = run => setImmediate(run)
 globalThis.cancelAnimationFrame = () => {}
@@ -57,19 +58,21 @@ const has = (node, name) => (node.props.className || '').split(' ').includes(nam
 
 let count = 0
 /** The page open on this state. `answers`: what the app answers to each command, else "done" with the state as it is. */
-async function open (state, { language = 'fr', answers = {} } = {}) {
+async function open (state, { language = 'fr', answers = {}, host = null, screen = null, sent: told = () => {}, socket = () => {} } = {}) {
   const module = await import('data:text/javascript,' + encodeURIComponent(KIT + SOURCE.replace(/^import .*$/gm, '') + `\nexport { Page, $state, LOCALES }\n//${count++}`))
   const kit = globalThis.pageKit
   kit.language = language
   const sent = []
   const rest = async (path, options) => {
-    if (!options) return module.$state.get()
+    if (!options) return screen ? screen() : module.$state.get()
     sent.push(options.body)
+    told(options.body)
     const answer = answers[options.body.cmd]
     return typeof answer === 'function' ? answer(options.body) : answer || { ok: true }
   }
+  Object.assign(kit.sdk.host, host || {})
   module.$state.set(state)
-  module.default.register({ rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket () {}, setInterval () {} })
+  module.default.register({ rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket, setInterval () {} })
   await settle()
   const view = () => {
     let tree
@@ -101,6 +104,30 @@ async function open (state, { language = 'fr', answers = {} } = {}) {
   return page
 }
 const shown = async (state, language) => (await open(state, { language })).text()
+/** The same page, in a Hermes that may show another computer's agent. `linked`: the connection on screen ("local": this computer). `screen`: Talaria
+ *  as that agent says it; `mine`: as this computer's own agent does, null when Hermes does not answer here. `asked`: what went where. */
+const between = async ({ linked, screen, mine = null, language = 'fr', refuses = '' }) => {
+  const asked = []
+  let heard, moved = () => {}
+  const link = { get: () => linked, listen: run => { moved = run } }
+  const page = await open(null, { language, screen: () => { asked.push('screen /state'); return screen }, sent: body => {
+    asked.push(`screen ${body.cmd}`)
+    if (refuses) throw new Error(refuses)
+  }, socket: (path, run) => { heard = run }, host: {
+    state: linked === undefined ? {} : { connectionId: link },
+    profileRoutes: async () => [{ mode: 'remote', primary: true, targetProfile: 'default' }, { mode: 'local', targetProfile: 'default' }],
+    requestProfile: async (route, method, body) => {
+      const talaria = route.mode === 'local' ? mine : screen
+      if (!talaria) throw new Error('no answer')
+      if (method.endsWith('.state')) return talaria
+      asked.push(`${route.mode} ${body.cmd}`)
+      if (refuses) throw new Error(refuses)
+      return { ok: true, state: talaria }
+    }
+  } })
+  return { ...page, asked, push: async state => { heard(state); await settle(); return page.view() }, goes: async (to, state) => { linked = to; screen = state; moved(); await settle(); return page.view() },
+    where: () => page.find(node => has(node, 'tal-where')).map(text) }
+}
 
 const LANGUAGES = ['en', 'fr', 'es', 'de']
 const BRAIN = { engine: 'gpt-live', provider: 'nous', model: 'openai/gpt-5.4-mini', effort: 'low', journal: true, journal_one: false, color: '', approvals: 'manual', gemini_key: true,
@@ -148,6 +175,55 @@ test('nothing on the page that this version does not do', async () => {
       assert.doesNotMatch(told, /encoche|notch|muesca|appui long|long press|pulsación larga|langer druck/i)
       assert.doesNotMatch(told, /undefined|null|NaN|\[|\{/, told.match(/.{30}(undefined|null|NaN|\[|\{).{30}/)?.[0])
     }
+  }
+})
+
+const MINI = { ...RUNNING, computer: 'Mac mini', hello: false }, AIR = { ...RUNNING, computer: 'Air' }
+
+test('another computer\'s agent on screen, Talaria on both: the page is this computer\'s, and so are its buttons', async () => {
+  const page = await between({ linked: 'conn-1', screen: MINI, mine: AIR })
+  assert.equal(page.now().computer, 'Air')
+  assert.deepEqual(page.where(), [])
+  await page.push({ ...MINI, note: 'from there' })
+  assert.equal(page.now().computer, 'Air', 'what the other one says as it goes is not shown either')
+  await page.press(page.words.helloNo)
+  assert.deepEqual(page.asked.filter(one => !one.endsWith('/state')), ['local hello'])
+})
+
+test('Talaria only on the other computer: the page shows that one and says so first, open or closed', async () => {
+  for (const language of LANGUAGES) {
+    for (const state of [RUNNING, CLOSED, LIVE, { ...RUNNING, permissions: { ...RUNNING.permissions, screen: false } }]) {
+      for (const mine of [null, { ...CLOSED, installed: false }]) {
+        const page = await between({ linked: 'conn-1', screen: { ...state, computer: 'Mac mini' }, mine, language })
+        const [line, ...more] = page.where()
+        assert.match(line, /Mac mini/)
+        assert.equal(more.length, 0)
+        assert.ok(page.text().startsWith(line), 'before anything one could press')
+      }
+      const [old] = (await between({ linked: 'conn-1', screen: state, language })).where()   // a Talaria from before does not name its computer
+      assert.ok(old.length > 20 && !/undefined|\[|«\s*»|“”/.test(old), old)
+      for (const linked of ['local', null, undefined]) assert.deepEqual((await between({ linked, screen: { ...state, computer: 'Air' }, language })).where(), [], String(linked))
+    }
+  }
+})
+
+test('from one agent to another: the page follows at once, and a button never goes to the computer that was on screen before', async () => {
+  const page = await between({ linked: 'local', screen: AIR, mine: AIR })
+  await page.goes('conn-1', MINI)
+  assert.equal(page.now().computer, 'Air')
+  await page.press(page.words.helloNo)
+  assert.deepEqual(page.asked.filter(one => !one.endsWith('/state')), ['local hello'])
+  await page.goes('local', AIR)
+  await page.push({ ...AIR, hello: false })
+  assert.equal(page.now().hello, false, 'its own live link again')
+})
+
+test('Hermes still runs the Talaria from before an update: the row says what to do, and « try again » is not it', async () => {
+  for (const linked of ['local', 'conn-1']) {
+    const page = await between({ linked, screen: AIR, mine: AIR, refuses: 'plugin_rpc_failed detail=HTTPException: 400: unknown command' })
+    await page.press(page.words.helloNo)
+    assert.ok(text(page.row(page.words.hello)).includes('hermes gateway restart'))
+    assert.ok(!page.text().includes(page.words.failed))
   }
 })
 

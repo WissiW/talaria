@@ -15,6 +15,8 @@ final class HeldKey {
     var tell: (Step) -> Void = { _ in }
 
     private var since: TimeInterval?
+    /// When it last went down.
+    private(set) var began: TimeInterval = 0
     private(set) var holding = false
     private var seen = false                // read down at least once: what is read of it can be trusted
     private var upSince: TimeInterval?      // read up, and nobody said it was let go
@@ -28,7 +30,7 @@ final class HeldKey {
             if seen { return }  // the same press, said again
             if since != nil { end(.dropped) }  // it came up without a word: what was heard since is nobody's
         }
-        since = now
+        (since, began) = (now, now)
         (holding, seen, upSince, spent) = (false, false, nil, false)
         tell(.pressed)
     }

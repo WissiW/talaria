@@ -351,6 +351,12 @@ enum Inspector {
         return string(element, kAXValueAttribute)
     }
 
+    /// What the field at this point holds.
+    static func value(at point: CGPoint) -> String? {
+        guard testUnder == nil, !hidesText(at: point), let field = element(at: point), ElementMap.kind(string(field, kAXRoleAttribute) ?? "") == "champ" else { return nil }
+        return string(field, kAXValueAttribute)
+    }
+
     /// Whether the text just typed is in the focused field: compared without case, spaces or punctuation that apps
     /// change on the fly (smart quotes, a capital after a full stop), on its last 40 letters.
     static func landed(_ typed: String, in field: String?, before: String? = nil) -> Bool {
@@ -513,14 +519,24 @@ final class SafetyGuard {
     static func squeeze(_ text: String) -> String { String(fold(text).filter { $0.isLetter || $0.isNumber }) }
     private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
 
-    /// The parts of a page's title (« Résumé », « PayPal »), folded, without the browser's own name nor the « (3) » of unread messages.
-    private static func titleParts(_ title: String) -> [String] {
-        let parts = fold(title).replacingOccurrences(of: "\\s+[-–—·•]\\s+|\\s*\\|\\s*|\\s*:\\s+", with: "\n", options: .regularExpression)
-            .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "^\\(\\d+\\)\\s*", with: "", options: .regularExpression) }.filter { !$0.isEmpty }
-        // Firefox writes « — Navigation privée » there; Chrome its name, then the profile's.
+    private static let between = "\\s+[-–—·•]\\s+|\\s*\\|\\s*|\\s*:\\s+"
+
+    /// A page's title without what its browser adds: its own name, then the profile's in Chrome; « — Navigation privée » in Firefox.
+    private static func pageTitle(_ title: String) -> String {
         let browser = "^(google chrome( for testing)?|chromium|(mozilla )?firefox|safari|vivaldi|microsoft\\W+edge|brave|opera|arc"
             + "|navigation privee|private browsing|navegacion privada|privater modus)$"
-        return Array(parts[..<(parts.indices.dropFirst().last { has(parts[$0], browser) } ?? parts.count)])
+        var end = title.endIndex, gap = title.range(of: between, options: .regularExpression)
+        while let here = gap {
+            gap = title.range(of: between, options: .regularExpression, range: here.upperBound..<title.endIndex)
+            if here.lowerBound > title.startIndex, has(fold(String(title[here.upperBound..<(gap?.lowerBound ?? title.endIndex)])), browser) { end = here.lowerBound }
+        }
+        return String(title[..<end])
+    }
+
+    /// The parts of a page's title (« Résumé », « PayPal »), folded, without the browser's own name nor the « (3) » of unread messages.
+    private static func titleParts(_ title: String) -> [String] {
+        fold(pageTitle(title)).replacingOccurrences(of: between, with: "\n", options: .regularExpression)
+            .components(separatedBy: "\n").map { $0.replacingOccurrences(of: "^\\(\\d+\\)\\s*", with: "", options: .regularExpression) }.filter { !$0.isEmpty }
     }
 
     /// The protected site that a browser's title names, for a page whose address cannot be read: the rule of safety.py. A site signs
@@ -702,14 +718,25 @@ final class SafetyGuard {
     }
 
     /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. Same names as safety.py.
-    static func chats(app: String, url: String?, title: String?) -> Bool {
-        let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"]
-        if names.contains(where: squeeze(app).contains) { return true }
-        if let url {
-            return has(url.lowercased(), "^https?://((www\\.)?(web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
-                       + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft))(?![a-z0-9.-])")
+    /// `field`: what has the keyboard, read only where Return sends from some fields and not from others.
+    static func chats(app: String, url: String?, title: String?, field: () -> (name: String, roles: [String])? = { nil }) -> Bool {
+        let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"], parts = titleParts(title ?? "")
+        if (names + ["googlechat"]).contains(where: squeeze(app).contains) { return true }   // that one, when a browser made an app of its page
+        func on(_ sites: String) -> Bool { page(url, title ?? "", on: sites) }
+        if url == nil, parts.contains(where: { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }) { return true }
+        if on("web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
+              + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft") { return true }
+        guard on("chat\\.google\\.com|mail\\.google\\.com|instagram\\.com|linkedin\\.com") else { return false }
+        let field = field(), role = field?.roles.first ?? "", name = field?.name ?? ""
+        if ["bouton", "lien", "menu", "case", "onglet"].contains(ElementMap.kind(role)) || Judge.searches(role, name) { return false }
+        if on("\(conversations)|linkedin\\.com/messaging") { return true }
+        // On Instagram a comment leaves too; a post's text does not.
+        if on("instagram\\.com") { return name.isEmpty || has(fold(name), "\\b(message|mensaje|nachricht|comment|kommentar|repond|reply|respond|antwort)|\\bcomentario") }
+        // A chat open beside the page. In a mail, a comment or a post, Return starts a new line. In Gmail its box may have any name (« L'historique est activé »).
+        if on("mail\\.google\\.com") {
+            return (role == "AXTextArea" || Judge.messageBox(name)) && !has(fold(name), "^(message body|corps du message|cuerpo del mensaje|nachrichten(text|inhalt)|text der nachricht)")
         }
-        return titleParts(title ?? "").contains { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }
+        return name.isEmpty || Judge.messageBox(name)
     }
 
     /// A mail is in front, in its app or its page.
@@ -729,6 +756,29 @@ final class SafetyGuard {
         return mails(app: [], title: title) || chats(app: "", url: address, title: nil)
             || has(address.lowercased(), "^https?://([a-z0-9-]+\\.)*((web)?mail|outlook|messages|chat)\\.[a-z0-9.-]+(?![a-z0-9.-])"
                    + "|^https?://([a-z0-9-]+\\.)*(x|twitter|linkedin|instagram|icloud|facebook)\\.com/(i/chat|messages|messaging|direct|mail)(?![a-z0-9-])")
+    }
+
+    /// Pages that are one conversation, in sites that have others.
+    private static let conversations = "chat\\.google\\.com|mail\\.google\\.com/(chat|mail/\\S*#chat)|instagram\\.com/direct"
+
+    /// Whether a page is one of these. One whose address cannot be read signs its title.
+    private static func page(_ url: String?, _ title: String, on sites: String) -> Bool {
+        let parts = titleParts(title), signed = [("instagram", "instagram.com"), ("linkedin", "linkedin.com"), ("gmail", "mail.google.com")].first { parts.contains($0.0) }?.1
+        let page = url?.lowercased() ?? (["chat", "google chat"].contains(parts.last ?? "") ? "https://chat.google.com"
+            : signed.map { "https://\($0)" + ($0 == "instagram.com" && parts.contains { ["messages", "direct"].contains($0) } ? "/direct" : "") } ?? "")
+        return has(page, "^https?://(www\\.)?(\(sites))(?![a-z0-9.-])")
+    }
+
+    /// What says where a message goes: the window's title and its box's name, each left out where it speaks of something else. A mail's
+    /// title is its subject, or the inbox; and with a chat beside a page, the title is the page's.
+    /// `addresses`: the fields « À », « Cc » are this message's.
+    func conversation(in field: (name: String, roles: [String])) -> (title: String, field: String, addresses: Bool) {
+        let here = here, mail = frontIsMail
+        if mail, field.name.isEmpty || !frontIsMessaging(in: field) { return ("", "", true) }
+        guard here.web else { return (here.title, field.name, !mail) }
+        func on(_ sites: String) -> Bool { Self.page(here.url, here.title, on: sites) }
+        let beside = !on(Self.conversations) && (on("linkedin\\.com|mail\\.google\\.com") || on("instagram\\.com") && Judge.messageBox(field.name))
+        return (beside ? "" : Self.pageTitle(here.title), field.name, !mail)
     }
 
     /// The title of the window in front.
@@ -778,12 +828,15 @@ final class SafetyGuard {
     /// Return sends a message in these apps. In a mail it starts a new line, whatever an older version kept in the settings.
     func sendsOnReturn(_ app: String) -> Bool { settings.messagingApps.contains(app) && !["com.apple.mail", "com.microsoft.Outlook"].contains(app) }
 
-    var frontIsMessaging: Bool {
+    /// `field`: where Return is pressed, when it is not what has the keyboard now.
+    func frontIsMessaging(in field: (name: String, roles: [String])? = nil) -> Bool {
         if let testChat { return testChat }
+        let field = { field ?? Inspector.focus() }
+        if let testHere { return Self.chats(app: testHere.app.first ?? "", url: testHere.url, title: testHere.web ? testHere.title : nil, field: field) }
         guard let app = Inspector.frontApp() else { return false }
         if sendsOnReturn(app.bundleIdentifier ?? "") { return true }
         let page = currentPage(of: app)
-        return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil)
+        return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil, field: field)
     }
 
     /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
@@ -855,13 +908,15 @@ final class SafetyGuard {
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
             let under = landed(), submit = (args["submit"] as? Bool) == true
+            // What is there, not what the model calls it.
+            let place = own == nil && point == nil ? nil : own.map { ($0.name == ElementMap.unnamed ? "" : $0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)
             if own == nil, point == nil {
                 let focus = Inspector.focus(), blank = text.allSatisfy(\.isWhitespace)
                 if text.contains(where: \.isWhitespace), focus != nil || blank, let pressed = pressed(focus, space: true) { return pressed }
                 if submit, let pressed = pressed(focus, space: false) { return pressed }
                 // Nothing tells what has the keyboard: a line break or a blank may press the button of the dialog in front.
                 if focus == nil, !text.isEmpty, blank || text.contains(where: \.isNewline), let ask = asked([], waits: false, keys: text.contains(where: \.isNewline) ? "return" : "space") { return ask }
-            } else if submit, let held = held(in: own.map { ($0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)) {   // what is there, not what the model calls it
+            } else if submit, let held = held(in: place) {
                 return held
             }
             if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : Self.shown(text, in: "\(own?.name ?? "") \(called)", at: point)) { return ask }
@@ -871,7 +926,7 @@ final class SafetyGuard {
             if let declared { return .confirm(L(declared, L("le texte saisi"))) }
             // Looking for someone in a chat: Return opens the conversation, it sends nothing.
             let search = field && Judge.searches(own?.role ?? "", own?.name ?? "")
-            if (args["submit"] as? Bool) == true && !search && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            if (args["submit"] as? Bool) == true && !search && frontIsMessaging(in: place) { return .confirm(L("J'envoie le message")) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
             let space = ["space", "shift+space"].contains(combo)
@@ -884,11 +939,11 @@ final class SafetyGuard {
                 _ = front()   // what they say yes to
                 return .ask(L("Je vide la corbeille ?"), control: Activity.keys(combo), kind: "delete")
             }
-            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging
+            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging()
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
             if let declared { return .confirm(L(declared, Activity.keys(combo))) }
             if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
-            if combo == "return" && frontIsMessaging { return .confirm(L("J'envoie le message")) }
+            if combo == "return" && frontIsMessaging() { return .confirm(L("J'envoie le message")) }
         case "drag":
             if let into = bin(from: point, to: to, in: page()) {
                 let thing = front().taken(from: point).name
@@ -922,13 +977,17 @@ final class SafetyGuard {
 
     /// This confirmed action sends: the model says so, or its button does, or its shortcut in a messaging app
     /// (elsewhere it is a page break, a new line). A button with a sum on it keeps its own words, the sum in sight.
-    func sends(_ tool: String, _ args: [String: Any], label: String, messaging: Bool? = nil) -> Bool {
-        if tool == "click", !Consent.amounts(label).isEmpty { return false }
+    /// `buttons`: the names read on what is pressed, whatever the model calls it.
+    func sends(_ tool: String, _ args: [String: Any], label: String, buttons: [String] = [], aimed: (role: String, name: String)? = nil, messaging: Bool? = nil) -> Bool {
+        let names = buttons + (tool == "click" ? [label] : [])
+        if names.contains(where: { !Consent.amounts($0).isEmpty }) { return false }
         let intent = Self.intent(args)
         if intent != "none" { return intent == "send" }
-        if tool == "click" { return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter }) }
-        guard messaging ?? frontIsMessaging else { return false }
-        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(Self.normalizedCombo((args["keys"] as? String) ?? "")) }
+        if names.contains(where: { ["envoyer", "send", "enviar", "senden"].contains(fold($0).prefix { $0.isLetter }) }) { return true }
+        if tool == "click" { return false }
+        let combo = tool == "press_keys" ? Self.normalizedCombo((args["keys"] as? String) ?? "") : "return"
+        guard messaging ?? (frontIsMessaging(in: aimed.map { ($0.name, [$0.role]) }) || combo != "return" && frontIsMail) else { return false }
+        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(combo) }
         return tool == "type_text" && (args["submit"] as? Bool) == true
     }
 
@@ -947,37 +1006,52 @@ final class SafetyGuard {
         return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { known.contains(String($0)) })
     }
 
-    /// What a message's own box says beside `plainWords`: that names no conversation.
-    private static let boxWords = plainWords.union(("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
-        + "ecrivez envoyez ici here start aqui tu su eingeben verfassen deine ihre hier dans in en im").split(separator: " ").map(String.init))
-    private static let replies: Set<String> = ["repondre", "repondez", "reply", "responder", "antworten"]
-
     /// The text typed, as it may be shown: a password's field hides it.
     static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {
         let secret = "\\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\\b"
         return !text.isEmpty && (has(Snapper.normalize(field), secret) || Inspector.hidesText(at: point)) ? "••••" : text
     }
 
-    /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
-    /// only when the place they go to says so (the window's title, the field, a mail's addresses), and nobody else: the
-    /// same name in a list beside it proves nothing. A box that names somebody else is right, whatever the title says. Nil: nothing to add.
-    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
+    /// What a message's own box or a site's title says beside `plainWords`: that names no conversation.
+    private static let boxWords = Set(("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
+        + "ecrivez envoyez ici here start aqui tu su eingeben verfassen deine ihre hier dans in en im "
+        + "l historique est active desactive history is on off el historial esta activado desactivado verlauf ist aktiviert deaktiviert "   // Google Chat's
+        + "instagram linkedin gmail google messagerie messaging").split(separator: " ").map(String.init))
+    private static let replies: Set<String> = ["repondre", "repondez", "reply", "responder", "antworten"]
+
+    /// What is written there is no message: who gets it, its subject, or a search.
+    static func aside(_ role: String, _ field: String) -> Bool {
+        let first = String(fold(field).prefix { $0.isLetter })
+        return ["objet", "subject", "asunto", "betreff"].contains(first) || ElementMap.addressWords.contains(first) && !Judge.messageBox(field) || Judge.searches(role, field)
+    }
+
+    /// The countdown of a send: what leaves and to whom, and which of the two could not be read. The person the model names,
+    /// only when the place it goes to says so (the window's title, the field, a mail's addresses), and nobody else: the
+    /// same name in a list beside it proves nothing. A box that names somebody else is right, whatever the title says.
+    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40)
-        let nobody = Snapper.normalize(to).isEmpty, first = Snapper.normalize(field).split(separator: " ").first.map(String.init) ?? ""
-        let box = boxWords.contains(first), another = addressed.isEmpty && (box || !nobody && replies.contains(first))
-            && named(field, nobody ? "" : to, known: boxWords.union(replies)).others
+        let nobody = Snapper.normalize(to).isEmpty, own = plainWords.union(boxWords), first = Snapper.normalize(field).split(separator: " ").first.map(String.init) ?? ""
+        let box = own.contains(first), another = (box || !nobody && replies.contains(first)) && named(field, nobody ? "" : to, known: own.union(replies)).others
         // A mail: its fields say who gets it, all of them; its title is its subject.
-        let sure = nobody || another || addressed.contains { named($0, to).others } ? []
+        let sure = nobody || addressed.contains { named($0, to).others } || addressed.isEmpty && another ? []
             : (addressed.isEmpty ? [place, field] : addressed).filter { named($0, to) == (true, false) }
-        if another, box {   // not cut before the name
-            place = field.count <= 24 ? field : field.split(separator: " ").drop { boxWords.contains(Snapper.normalize(String($0))) }.joined(separator: " ")
+        let everyone = addressed.map { $0.replacingOccurrences(of: "^\\S+\\s*:?\\s*(recipients?\\b\\s*)?", with: "", options: .regularExpression) }.filter { $0.contains { $0.isLetter || $0.isNumber } }
+        let who = sure.isEmpty ? short(everyone.joined(separator: ", "), 40) : to
+        func says(_ place: String) -> Bool { !Snapper.normalize(place).split(separator: " ").map(String.init).allSatisfy { plainWords.union(boxWords).contains($0) || $0.allSatisfy(\.isNumber) } }
+        let unread = !addressed.isEmpty && everyone.isEmpty   // its subject, or the inbox, is nobody
+        var spot = unread ? "" : another && box ? field : [place, field].first(where: says) ?? ""
+        // Short: the message must fit after it. But not without the name.
+        if spot == field, box, spot.count > 24 { spot = spot.split(separator: " ").drop { own.contains(Snapper.normalize(String($0))) }.joined(separator: " ") }
+        spot = short(spot, 24)
+        let what = short(text, 60)
+        if what.isEmpty {
+            if !who.isEmpty { return L("J'envoie à %@, mais je n'arrive pas à lire le texte", who) }
+            return spot.isEmpty ? L("J'envoie, mais je ne vois ni le texte, ni à qui") : L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", spot)
         }
-        let what = short(!text.isEmpty ? text : sure.contains(place) ? "" : place, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
-        if !sure.isEmpty { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
-        if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it
-        return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
+        if !who.isEmpty { return L("J'envoie à %@ : « %@ »", who, what) }
+        return spot.isEmpty ? L("J'envoie, mais je ne vois pas à qui : « %@ »", what) : L("J'envoie dans « %@ » : « %@ »", spot, what)
     }
 
     /// On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »).

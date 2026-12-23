@@ -177,6 +177,8 @@ def test_a_raise_that_was_cut_is_finished_when_the_voice_hands_over_that_sentenc
 @pytest.mark.parametrize("lang,first,after,finished", [
     ("fr", "mets le son à fond", "s'il te plaît", True), ("fr", "mets le son à fond", "s'il vous plaît.", True), ("en", "turn the volume to max", "please", True),
     ("es", "pon el volumen al máximo", "por favor", True), ("de", "stell den Ton auf Maximum", "bitte", True),
+    ("fr", "mets le son à 100", "pour cent", True), ("fr", "mets le son à 100", "pour cent, s'il te plaît", True), ("fr", "mets le son à fond", "sur le Mac", True), ("en", "set the volume to 100", "percent", True),
+    ("es", "pon el volumen al 100", "por ciento", True), ("de", "stell den Ton auf 100", "Prozent", True), ("fr", "mets le son à 100", "là", False), ("fr", "mets le son à 100", "pour cent, ça suffit", False),
     ("fr", "mets le son à fond", "ça suffit", False), ("fr", "mets le son à fond", "stop", False), ("fr", "mets le son à fond", "c'est bon", False),
     ("fr", "mets le son à fond", "c'est bon, s'il te plaît", False), ("fr", "mets le son à fond", "merci", False)])
 def test_a_please_does_not_leave_a_raise_half_way_and_enough_does(app, monkeypatch, lang, first, after, finished, whole):
@@ -388,6 +390,88 @@ def test_what_the_mac_opens_itself_is_remembered_the_same_way(app, monkeypatch):
     assert mac.do(2, undo=True)["kind"] == "same"   # nothing of the sound to put back
     mac.task("t1", "et maintenant ?")
     assert "ouvre les réglages" in [m["content"] for m in mac.seen[0]]
+
+
+def test_words_said_while_the_mac_opens_it_already_speak_of_it(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre les réglages")
+    mac.send("gesture_done", n=1, kind="begun")
+    assert mac.ask(2, "s'il te plaît")["then"] == "nothing"
+    assert mac.ask(3, "du son") == {"type": "gesture", "n": 3, "gesture": {"do": "open", "settings": "sound"}, "then": "new"}
+    mac.send("gesture_done", n=1, kind="done", show="Les réglages sont ouverts.")
+    mac.task("t1", "et maintenant ?")
+    heard = [m["content"] for m in mac.seen[0]]
+    assert heard.count("ouvre les réglages") == 1 and "Les réglages sont ouverts." in heard
+
+
+def test_what_the_mac_could_not_open_is_not_the_last_one(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre les réglages")
+    mac.send("gesture_done", n=1, kind="begun")
+    assert mac.ask(2, "du son")["then"] == "new"
+    mac.send("gesture_done", n=1, kind="failed")
+    assert mac.ask(3, "du son") == {"type": "gesture", "n": 3, "gesture": None, "then": ""}
+    mac.task("t1", "et maintenant ?")
+    assert "ouvre les réglages" not in [m["content"] for m in mac.seen[0]]
+
+
+def test_what_is_opened_has_no_undo(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50))
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    mac.ask(2, "ouvre Notes")
+    mac.send("gesture_done", n=2, kind="begun")
+    assert mac.ask(3, "annule") == {"type": "gesture", "n": 3, "gesture": None, "then": ""}   # and the sound before it is left alone
+    assert mac.ask(4, ".")["then"] == "nothing"   # its full stop, that comes after it
+
+
+def test_an_app_that_shows_up_late_does_not_take_the_place_of_the_sound(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre Notes")
+    mac.send("gesture_done", n=1, kind="begun")
+    mac.ask(2, "baisse le son")
+    mac.do(2)
+    mac.send("gesture_done", n=1, kind="done", show="Notes est ouvert.")
+    assert mac.ask(3, "non")["then"] == "undo"
+    mac.task("t1", "et maintenant ?")
+    assert "ouvre Notes" in [m["content"] for m in mac.seen[0]]
+
+
+def test_an_app_that_did_not_open_leaves_the_sound_set_meanwhile_the_last_one(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50))
+    mac.ask(1, "ouvre Notes")
+    mac.send("gesture_done", n=1, kind="begun")
+    mac.ask(2, "baisse le son")
+    mac.do(2)
+    mac.send("gesture_done", n=1, kind="failed")
+    assert mac.ask(3, "non")["then"] == "undo"
+
+
+def test_the_seconds_after_an_opening_count_from_the_moment_it_is_there(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    real, late = time.monotonic, [0.0]
+    monkeypatch.setattr(brain.time, "monotonic", lambda: real() + late[0])
+    mac = app(Device(50))
+    mac.ask(1, "ouvre les réglages")
+    mac.send("gesture_done", n=1, kind="begun")
+    mac.ask(2, "")
+    late[0] += gestures.AGAIN + 1   # slow to open
+    mac.send("gesture_done", n=1, kind="done", show="Les réglages sont ouverts.")
+    assert mac.ask(3, "du son")["then"] == "new" and mac.ask(4, ".")["then"] == "nothing"
+    late[0] += gestures.NEAR + 1
+    assert mac.ask(5, ".")["then"] == ""   # not its full stop any more
+
+
+def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50))
+    assert mac.ask(1, "ouvre Google")["more"] is True   # Google Maps, Google Drive
+    assert all("more" not in mac.ask(n, words) for n, words in enumerate(("ouvre YouTube", "ouvre Google Maps", "ouvre les réglages", "baisse le son"), 2))
 
 
 # ── An app from before, and the model's own tool ─────────────────────────────

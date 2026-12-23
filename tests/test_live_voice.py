@@ -37,3 +37,9 @@ def test_the_mac_app_gets_hermes_s_approvals_with_each_session(monkeypatch):
     for engine in ("gemini", "gpt-live"):
         payload = commands.token_payload(lambda k, d: engine if k == "live_engine" else d, mint=lambda **kw: {"ok": True, "token": "t"})
         assert payload["approvals"] == "manual", engine
+
+
+def test_the_mac_s_voice_says_nothing_of_the_sound_it_hands_over():
+    from talaria import live_rtc
+    said = live_rtc.build_session()["instructions"]
+    assert "For the sound or the music: hand it over and say nothing at all, unless the backend gives you a sentence." in said

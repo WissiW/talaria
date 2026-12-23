@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import platform
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -60,7 +62,24 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"],
-            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **keys(), **updates(), **approvals()}
+            "mode": "idle", "phase": "idle", "items": [], **named_computer(), **opens_with(), **keys(), **updates(), **approvals()}
+
+
+NAME: dict[str, str] = {}
+
+
+def named_computer() -> dict[str, str]:
+    """`computer`: the name its owner gave it. Hermes may be linked to another computer: the page says whose Talaria it shows.
+    Asked of the system once. No key: it has none."""
+    if "computer" not in NAME:
+        found = ""
+        if sys.platform == "darwin":
+            try:
+                found = subprocess.run(["/usr/sbin/scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=2, check=False).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
+        NAME["computer"] = found or platform.node()
+    return {"computer": NAME["computer"]} if NAME["computer"] else {}
 
 
 def opens_with() -> dict[str, str]:
@@ -140,7 +159,7 @@ def approvals() -> dict[str, str]:
 
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
-    return {**state, **opens_with(), **updates(state), **approvals(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
+    return {**state, **named_computer(), **opens_with(), **updates(state), **approvals(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
 
 
 async def install() -> dict[str, Any]:
@@ -159,7 +178,6 @@ async def install() -> dict[str, Any]:
 def _build() -> None:
     """This file is loaded on its own by Hermes: it runs the steps and the build script itself rather than
     importing the plugin's commands."""
-    import subprocess  # noqa: PLC0415
     cli = steps.hermes()
     INSTALL["step"] = "hermes"
     if not steps.enable_tools(cli):  # the app works without them; Hermes conversations need them
@@ -216,7 +234,6 @@ async def update() -> dict[str, Any]:
 
 
 def _update() -> None:
-    import subprocess  # noqa: PLC0415
     try:
         # --open: the page says it opens again, and it may have been closed when the button was pressed.
         done = subprocess.run([steps.hermes(), "talaria", "app", "--open"], check=False, capture_output=True, stdin=subprocess.DEVNULL, text=True,

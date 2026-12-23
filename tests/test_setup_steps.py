@@ -133,6 +133,7 @@ def page_backend(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.companion.autostart_state = lambda *a: ""   # not this computer's own setting
+    module.NAME["computer"] = ""   # nor its name
     return module
 
 

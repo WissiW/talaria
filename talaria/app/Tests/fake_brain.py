@@ -24,16 +24,24 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said; "cette adresse": a site to open;
 - "marques": what the request came with; "statut": a harmless command, that the user did not say;
 - "projet": a plan of three stages, an action for each of the first two;
+- "combien de gestes": how many times the app asked what words mean;
+- "comme hier": the sound set by the model, and nothing else; "bloque le haut-parleur", "débranche le volume": it no longer moves, has none;
 - anything else: one action, then "Fait".
+With `--gestures`, it does the everyday gestures as the real one does, with the plugin's own code, on a volume that is not the Mac's;
+with `--openings` too, it understands what the Mac opens itself.
 """
 import base64
 import json
+import os
 import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 lock = threading.Lock()
+asked = 0
+direct = None
 remembered = []
 notes = []
 cancelled = set()
@@ -45,6 +53,28 @@ def send(message):
     with lock:
         sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
         sys.stdout.flush()
+
+
+class Speakers:
+    points, muted, stuck = 50.0, False, False
+
+    def read(self):
+        return sound.Level(self.points, self.muted, "test")
+
+    def set(self, points):
+        self.points = self.points if self.stuck else points
+
+    def mute(self, on):
+        self.muted = self.muted if self.stuck else on
+
+
+if "--gestures" in sys.argv:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    from talaria import brain, gestures, sound
+    gestures.PROVEN[sys.platform] = ("sound", "open") if "--openings" in sys.argv else ("sound",)
+    os.environ["TALARIA_LANG"] = "fr"   # as the words of the self-test
+    speakers = Speakers()
+    direct = brain.Direct(sound.Sound(speakers), send, keep=lambda text, show: remembered.append(text))
 
 
 def later(seconds, task_id, message):
@@ -85,7 +115,19 @@ def start(task):
         plans[task_id] += f" | photo={'oui' if task.get('image') else 'non'}, mot={'oui' if task.get('note') else 'non'}"
     if "juin" in text:   # the approvals were turned back on in Hermes meanwhile
         send({"type": "approvals", "mode": "manual"})
-    if text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
+    if "combien de gestes" in text:
+        later(0.2, task_id, {"type": "done", "id": task_id, "text": f"gestes={asked}"})
+    elif "comme hier" in text:
+        def set_sound():
+            time.sleep(0.3)
+            show = direct.tool({"to": 20}, task)["sound"]
+            direct.alone()
+            send({"type": "done", "id": task_id, "text": show, "quiet": True})
+        threading.Thread(target=set_sound, daemon=True).start()
+    elif "loque le haut-parleur" in text or "ébranche le volume" in text:
+        speakers.stuck, speakers.points = "loque" in text, speakers.points if "loque" in text else None
+        later(0.1, task_id, {"type": "done", "id": task_id, "text": "Fait"})
+    elif text.startswith("Montre le Mont"):   # two places fit: the brain asks which, with choices
         later(0.4, task_id, {"type": "done", "id": task_id, "text": "Il y a deux Mont-Saint-Michel. Lequel ?", "choices": [
             {"title": "Le Mont-Saint-Michel", "detail": "L'île et son abbaye, dans la Manche"},
             {"title": "Mont Saint-Michel de Brasparts", "detail": "La chapelle des monts d'Arrée, dans le Finistère"}]})
@@ -240,7 +282,8 @@ def finish(results):
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 
 
-send({"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {}})
+send({"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {},
+      **({"gestures": list(direct.kinds)} if direct else {})})
 for raw in sys.stdin:
     try:
         message = json.loads(raw)
@@ -257,6 +300,14 @@ for raw in sys.stdin:
         remembered.append(str(message.get("text")))
     elif kind == "more":
         plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
+    elif kind == "gesture":
+        asked += 1
+        if direct:
+            direct.hear(message)
+    elif kind == "gesture_do" and direct:
+        direct.order(message)
+    elif kind == "gesture_done" and direct:
+        direct.did(message)
     elif kind == "note":
         notes.append(str(message.get("text")))
     elif kind == "stop_agent" and handed:   # says nothing with no agent to stop, as the real one

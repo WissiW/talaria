@@ -4,8 +4,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ## 0.17.1 — not published yet
 
-- Opening a session plays a soft sound at once, before the voice is connected, then Talaria says hello. You can talk
-  over it. An errand handed by Hermes stays silent.
+- Opening a session plays a soft sound, then Talaria says hello. You can talk over it. An errand handed by Hermes stays
+  silent. On the Mac the sound comes when Talaria is really listening, so that your first word is not lost, and there is no
+  hello over somebody who is already talking.
 - No voice, no problem: on a network that lets no call through (a train, an office), without a microphone, or when the
   voice drops, the session goes on in writing instead of ending on an error. Talaria says so within 10 seconds, opens
   its field and writes its answers; the microphone button tries the voice again. Same on Windows and Linux,
@@ -42,6 +43,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Windows and Linux: an update no longer puts Talaria back among the apps that open with the computer when you had
   removed it.
 - If the voice you chose is refused, Talaria opens with Cedar and tells you.
+- With Talaria on two computers, the page shows and sets the one you are at, whatever agent is on screen in Hermes. When Talaria
+  is only on the other one, the page says so first, with that computer's name.
+- When Hermes still runs the Talaria from before an update, a setting it does not know says what to do.
 
 **You see what it does**
 
@@ -50,8 +54,12 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Before a message leaves, the countdown says what leaves, and to whom when the screen confirms the name: "I'm sending
   Paul Martin: 'ok for tomorrow'". It names one person only when nobody else gets it.
   A box that names somebody else than the window's title is believed, and words typed in another conversation are not said.
+- Mac: what the countdown of a message shows is read on the screen, draft included. When Talaria cannot read who gets it, or
+  the text, it says so. If either changes during the three seconds, nothing leaves.
+- Mac: when Hermes hands over a message to send and nobody is at the Mac, the question also says who and what.
 - Correcting a message during its countdown stops it or makes it wait, and words that only repeat the message ("Yes,
   Tuesday") hold it too.
+- When the model changes the sound's volume for you, the new level is shown and no longer said.
 - A password Talaria types is shown as dots, never in clear.
 - Mac: the stop button no longer slides away when the mouse comes on it. The keyboard and microphone buttons appear
   past it.
@@ -204,6 +212,9 @@ What changes for the person using Talaria, version by version. Dates are when th
   (Revolut, PayPal, Wise...) are off limits, not only their sites.
 - Mac: if another window or app comes in front during the three seconds, nothing is done and Talaria looks again. Moving the
   mouse no longer cancels a command being shown; it still stops a message about to leave.
+- Mac: Return also waits in Google Chat, Instagram and LinkedIn messages. It stays free where it only starts a new line or
+  a search.
+- Mac: "submit" or "cut" said alone no longer presses Return or cuts what is selected: Talaria looks at the screen first.
 - Mac: a shortcut that sends or deletes waits however it is written. In Mail and Outlook, Return only starts a new line and
   no longer counts as a send.
 - Asked for "Save", Talaria never takes "Don't Save", nor "Unlock" for "Lock" or "Stop Sharing" for "Share". When the button
@@ -238,6 +249,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 - With a ChatGPT or Claude subscription, the first request of a session no longer pays for two full replies, and one
   passing error no longer slows down the rest of the session.
 - Windows and Linux: each step is done as soon as it is written, and each look at the screen is shorter.
+- Mac: a request typed in the capsule starts right away. When macOS refuses to open an app, Talaria says so at once, and it
+  says an app is open only once its window is in front.
+- Mac: a remark to somebody else during a task no longer stops it, and words said while Talaria is reading the screen are no
+  longer lost.
 - After a click that opens something, Talaria waits for the new screen and aims at its controls, no longer at the old ones.
 
 **It says what is wrong**

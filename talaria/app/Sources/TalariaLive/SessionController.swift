@@ -129,7 +129,7 @@ final class SessionController {
     private var countdownHeld = Date.distantPast    // last words, not a yes, said during it: it waits for them (under talk)
     private var countdownText = ""                  // what it is about (under talk)
     private var refusedAt = Date.distantPast        // words stopped a send (under talk)
-    /// A payment or a deletion waits for the user's yes.
+    /// A payment, a deletion or an access waits for the user's yes.
     private struct Question {
         let number: Int
         let text: String
@@ -2552,7 +2552,11 @@ final class SessionController {
                 (out.verdict, out.whole) = (Judge.order(line, spoken: mark.agent, free: free).over(out.verdict), true)
                 return
             }
-            out.verdict = Judge.line(line, in: place, ran: lines.ran, alone: alone, free: free, programAsks: { !Consent.dialogAsks(self.elements.known().window, title: here.title).kind.isEmpty }).over(out.verdict)
+            out.verdict = Judge.line(line, in: place, ran: lines.ran, alone: alone, free: free, programAsks: {
+                var seen = self.elements.known()
+                seen.title = here.title
+                return !Consent.dialogAsks(seen).kind.isEmpty
+            }).over(out.verdict)
         }
         func paste(selection: Bool) {
             if place == .terminal, selection {   // nobody can read it from here
@@ -2697,7 +2701,7 @@ final class SessionController {
                 let before = testFront, target = before.controls.first { $0.label == shown }
                 let about = args["about"] as? String ?? "", (text, control) = Consent.question(needs, under: under, about: about)
                 if let no = consent(text, control: control, kind: needs, needsMouse: false,
-                                    same: { Consent.same(target, before: before, now: self.testFront, hand: $0, about: about).yes }) { return no }
+                                    same: { Consent.same(target, before: before, now: self.testFront, hand: $0, about: about, kind: needs).yes }) { return no }
             }
             if shown == "Envoyer", !countdown("Envoyer", generation: started) { return ["ok": false, "cancelled": true] }
             let what = name + ((args["label"] as? String).map { " «\($0)»" } ?? "")
@@ -2800,16 +2804,16 @@ final class SessionController {
         // For a question to the user: what is in front when it is asked, and whether that is still there after the yes.
         var before: Front?
         func front() -> Front {
-            var front = elements.front()
+            var front = elements.front(at: point)
             front.under = point.map { Inspector.names(at: $0).names } ?? []
             return front
         }
         var known: ScreenControl?  // the target, its name whole
-        var agreed = false, handMeanwhile = Consent.Hand.away
+        var agreed = false, agreedTo = "", handMeanwhile = Consent.Hand.away
         func same(_ hand: Consent.Hand) -> Bool {
             handMeanwhile = hand
             guard let before, safety.frontIsProtected() == nil else { return false }
-            let (yes, control) = Consent.same(known, before: before, now: front(), hand: hand, about: (args["about"] as? String) ?? "")
+            let (yes, control) = Consent.same(known, before: before, now: front(), hand: hand, about: (args["about"] as? String) ?? "", kind: agreedTo)
             if yes, let control { target = control; point = control.center }
             return yes
         }
@@ -2867,6 +2871,7 @@ final class SessionController {
             known = target.flatMap { aimed in
                 before?.controls.first { $0.role == aimed.role && $0.label.hasPrefix(aimed.label) && hypot($0.center.x - aimed.center.x, $0.center.y - aimed.center.y) < 8 }
             }
+            agreedTo = kind
             // An address opens whatever is in front.
             if let no = consent(text, control: control, kind: kind, needsMouse: !plain && !Self.opens(name), same: { Self.opens(name) || same($0) }) { return no }
             if name == "drag", safety.bin(from: point, to: end, in: elements.known()) == nil { return Self.moved() }  // the yes was for the bin
@@ -3131,7 +3136,7 @@ final class SessionController {
         cancelTask(say: nil)
     }
 
-    // MARK: A payment or a deletion waits for a yes
+    // MARK: A payment, a deletion or an access waits for a yes
 
     private var asking: Bool { talk.lock(); defer { talk.unlock() }; return question.map { $0.answer == nil } ?? false }
 

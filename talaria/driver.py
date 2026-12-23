@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
+from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
                      plain_address, receives, risky, says_enough, site_in_front, things, yes_for)
 
@@ -46,6 +46,7 @@ ABSENT = 120.0            # seconds without a touch of the user's: during an err
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
 SHOWN_COMMAND = 80        # characters of a command
+SHOWN_SENTENCE = 160      # characters of the sentence that asks for an access
 APP_WAIT = 3.3            # seconds an app just opened is watched for its window (Windows, Linux)
 APP_BEHIND = 1.0          # of them, for a window that shows but stays behind another
 APP_THERE = 0.3           # and for a second window, when the first was in front already
@@ -610,9 +611,12 @@ class Ended(Exception):
     """A step that waited for a yes ends without it: the sentence of brain.SPOKEN that tells the user why."""
 
 
-def _short(text: str) -> str:
-    text = _shown(text)
-    return text if len(text) <= SHOWN_NAME else text[:SHOWN_NAME - 1].rstrip() + "…"
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def _short(text: str, most: int = SHOWN_NAME) -> str:
+    return _cut(_shown(text), most)
 
 
 def _start(command: str, dangers: list[str]) -> str:
@@ -699,6 +703,7 @@ class Driver:
         self._questions = 0          # a yes answers the question of that number only
         self._yes = 0
         self._about = ""             # what this step deletes or pays, in the model's words
+        self._access = False         # what this step was asked about gives an access
         self._cancelled: Callable[[], bool] = lambda: False
         self._allowed: Optional[bool] = None   # the user's yes to Hermes's question for this session; None: Hermes asks elsewhere
         self._unasked: set[str] = set()   # kinds of action Hermes lets go without a question
@@ -1243,7 +1248,9 @@ class Driver:
         if (refused := self._refused(cu)):
             return refused
         before, under = self.screen, self._under(cu)
-        self._ask(*self._question(needs, cu, under, what, called), cancelled, needs)
+        self._access = needs == "allow"
+        text, control = self._question(needs, cu, under, what, called)
+        self._ask(text, control, cancelled, needs, len(text) > 2 * SHOWN_NAME)
         self._find_again(before, under, cu, cancelled)
         return None
 
@@ -1301,12 +1308,14 @@ class Driver:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
-        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows.
-        return any(identifies(c.label) for c in under) or _same_window(before, now, self._about)
+        # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. An access too, whatever its button says.
+        return not self._access and any(identifies(c.label) for c in under) or _same_window(before, now, "" if self._access else self._about)
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""
         keys = str(cu.get("keys") or "")
+        if needs == "allow":
+            return self._question_of_access(keys, under, called)
         words = DELETE_WORDS if needs == "delete" else PAY_WORDS
         target = next((c for c in under if yes_for([(_role(c), c.label)], waits=True) == needs), under[0] if under else None)
         real = target.label if target is not None else ""
@@ -1325,6 +1334,19 @@ class Driver:
         if needs == "pay":
             return _say("ask_pay_any"), dialog or name
         return (_say("ask_keys"), dialog or name) if keys else (_say("ask_click", name=name or "?"), dialog)
+
+    def _question_of_access(self, keys: str, under: list[Control], called: str) -> tuple[str, str]:
+        """Who asks, and for what: in the window's own words, never the model's; its title when it has none."""
+        title, real = _short(self.screen.title), under[0].label if under else ""
+        name = _short("return" if keys == "return" else keys or real or called)
+        if any(_role(c) == "case" for c in under):   # nothing tells here whether it is on: turned off, it gives nothing
+            return _say("ask_click", name=name or "?"), title
+        said = " ".join(UNSEEN.sub("", access_asked(self._window(), self.screen.title, self.screen.app, (_role(under[0]), real) if under else None)).split())
+        if said.endswith("?"):
+            return _say("ask_allow_in", name=_short(re.sub(r"«\s*|\s*»", '"', said.strip("¿? ")), SHOWN_SENTENCE)), name
+        if said:
+            return _say("ask_allow", name=_cut(said if said[-1] in ".!…" else said + ".", SHOWN_SENTENCE)), name
+        return (_say("ask_allow_in", name=title), name) if title else (_say("ask_click", name=name or "?"), "")
 
     def _not_there(self, cancelled: Callable[[], bool], asked: bool = False, key: str = "Return") -> Optional[dict[str, Any]]:
         """On a page with a button that pays an amount, Return could be that button: only when they ask for it, and say yes."""
@@ -1577,7 +1599,7 @@ class Driver:
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
-        self._asked, self._about = "", str(args.get("about") or "")
+        self._asked, self._access, self._about = "", False, str(args.get("about") or "")
         if name not in ("open_app", "open_url") and (left := self._page_at - self.clock()) > 0:
             self.sleep(left)   # the window of a page is there before the page, with buttons of the browser's own
             if cancelled():

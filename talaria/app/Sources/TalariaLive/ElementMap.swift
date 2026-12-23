@@ -57,9 +57,11 @@ final class ElementMap {
     }
 
     /// The whole of what is in front, names uncut, for a question to the user: before it is asked, and after the yes. The
-    /// lists the brain was given stay as they are.
-    func front(budget: TimeInterval = 0.8) -> Front {
-        look(budget: budget, limit: 400, whole: true)
+    /// lists the brain was given stay as they are. `point`: where a click goes, for a dialog that is no window of the app in front.
+    func front(at point: CGPoint? = nil, budget: TimeInterval = 0.8) -> Front {
+        guard let over = point.flatMap(Inspector.windowOver) else { return look(budget: budget, limit: 400, whole: true) }
+        return Front(app: over.app.processIdentifier, title: over.title,
+                     controls: ElementMap.read(budget: budget, limit: 400, webEnabled: &webEnabled, app: over.app, menus: false, whole: true, window: over.window), over: true)
     }
 
     /// Reads the window, and keeps what was read for `known`.
@@ -268,7 +270,7 @@ final class ElementMap {
     static var testRoot: AXUIElement?
 
     private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
-                             app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false,
+                             app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false, window: AXUIElement? = nil,
                              left: UnsafeMutablePointer<Int>? = nil) -> [ScreenControl] {
         if let testWindow { return testWindow() }
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
@@ -282,7 +284,7 @@ final class ElementMap {
             webEnabled.insert(pid)  // Chrome-family and Electron apps build their page tree on request
             AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         }
-        var starts: [AXUIElement] = testRoot.map { [$0] } ?? []
+        var starts: [AXUIElement] = (testRoot ?? window).map { [$0] } ?? []
         var value: CFTypeRef?
         if starts.isEmpty, AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &value) == .success, let value,
            CFGetTypeID(value) == AXUIElementGetTypeID() {
@@ -322,7 +324,7 @@ final class ElementMap {
             }
             if let frame = values.frame, clickable.contains(values.role), frame.width > 2, frame.height > 2 {
                 // A long text has no name, only the start of what it says.
-                let name = !values.name.isEmpty ? values.name : values.role != "AXStaticText" ? Snapper.childText(of: node) : whole ? values.value : ""
+                let name = !values.name.isEmpty ? values.name : values.role != "AXStaticText" ? Snapper.childText(of: node) : whole ? values.value + (values.value.count == 80 ? "…" : "") : ""
                 let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(whole ? 120 : 48))
                 if isOwn(label) { continue }
                 if !label.isEmpty || ["AXTextField", "AXTextArea", "AXSearchField"].contains(values.role) {

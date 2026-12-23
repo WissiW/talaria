@@ -86,6 +86,7 @@ enum Inspector {
     /// A box, a switch or a choice under the point and whether it is on (its value, 1 or 0); nil for any other control.
     /// Walks up from a label or an image inside it.
     static func toggle(at point: CGPoint) -> (role: String, on: Bool)? {
+        if let testToggle { return ("AXCheckBox", testToggle) }
         guard var node = element(at: point) else { return nil }
         for _ in 0..<3 {
             let role = string(node, kAXRoleAttribute) ?? ""
@@ -190,7 +191,7 @@ enum Inspector {
                 let own = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] + (kind == "texte" ? [kAXValueAttribute] : [])
                 let name = own.compactMap { string(node, $0) }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     ?? (kind == "bouton" || kind == "lien" ? Snapper.childText(of: node) : "")
-                if !name.isEmpty || depth == 0 && kind == "champ" { names.append((kind, String(name.prefix(200)))) }
+                if !name.isEmpty || depth == 0 && ["champ", "case"].contains(kind) { names.append((kind, String(name.prefix(200)))) }
             }
             var parent: CFTypeRef?
             guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success, let parent,
@@ -198,6 +199,18 @@ enum Inspector {
             node = unsafeBitCast(parent, to: AXUIElement.self)
         }
         return (names, roles)
+    }
+
+    /// The window at this point, when it is another app's than the one in front: a system dialog (« « Zoom » souhaite utiliser le micro »)
+    /// takes no app's place.
+    static func windowOver(_ point: CGPoint) -> (app: NSRunningApplication, window: AXUIElement, title: String)? {
+        guard ElementMap.testWindow == nil, let pid = pidUnder(point), pid != frontApp()?.processIdentifier,
+              let app = NSRunningApplication(processIdentifier: pid), let node = element(at: point) else { return nil }
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node, kAXWindowAttribute as CFString, &window) == .success, let window,
+              CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        let own = unsafeBitCast(window, to: AXUIElement.self)
+        return (app, own, string(own, kAXTitleAttribute) ?? "")
     }
 
     private static func texts(of element: AXUIElement) -> [String] {
@@ -260,6 +273,7 @@ enum Inspector {
     static var testUnder: ((CGPoint) -> (names: [Consent.Named], roles: [String]))?   // what is at a point, and whose window it is
     static var testAppUnder: ((CGPoint) -> [String]?)?
     static var testTitle: String?
+    static var testToggle: Bool?   // whether the switch at a point is on
     static var testPress: (() -> Press)?   // what an app answers when it is asked to press its button
 
     private static func focused() -> AXUIElement? {
@@ -455,7 +469,7 @@ enum Verdict {
 }
 
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
-/// cancel with Esc; a payment or a deletion waits for their yes.
+/// cancel with Esc; a payment, a deletion or an access waits for their yes.
 final class SafetyGuard {
     private var cachedPage: (at: Date, pid: Int32, title: String, url: String?, browser: Bool)?
 
@@ -755,17 +769,18 @@ final class SafetyGuard {
         /// The question to ask first, when this one needs a yes.
         func asked(_ under: [Consent.Named], waits: Bool, called: String = "", keys: String = "", typed: String = "", typing: Bool = false) -> Verdict? {
             // The model's own word for it. A control with no name is the icon it says it is.
-            let place = under.first.map { $0.name.isEmpty && $0.kind != "champ" ? "" : $0.kind } ?? ""
+            let place = under.first.map { $0.name.isEmpty && $0.kind != "champ" ? "" : $0.kind } ?? "", switches = under.filter { $0.kind == "case" }
             let under = under.filter { !$0.name.isEmpty }, names = under + (called.isEmpty ? [] : [(place, called)])
             var seen: Front?
             func look() -> Front {
                 if seen == nil { seen = front() }
                 return seen!
             }
-            let web = Inspector.frontIsBrowser()
-            let needs = Consent.needs(names, waits: waits, intent: intent, keys: keys, front: look, web: web, typing: typing)
-            guard !needs.isEmpty else { return nil }
-            let (text, control) = Consent.question(needs, under: under, called: called, keys: keys.isEmpty ? "" : Activity.keys(keys), typed: typed,
+            let web = testHere?.web ?? Inspector.frontIsBrowser()
+            let needs = Consent.needs(names + switches, waits: waits, intent: intent, keys: keys, front: look, web: web, typing: typing)
+            // A switch that is on already gives nothing: it is being turned off.
+            guard !needs.isEmpty, !(needs == "allow" && !switches.isEmpty && point.flatMap(Inspector.toggle(at:))?.on == true) else { return nil }
+            let (text, control) = Consent.question(needs, under: needs == "allow" ? under + switches : under, called: called, keys: keys.isEmpty ? "" : Activity.keys(keys), typed: typed,
                                                    about: about, front: look(), web: web)
             return .ask(text, control: control, kind: needs)
         }
@@ -781,7 +796,7 @@ final class SafetyGuard {
         func pressed(_ focus: (name: String, roles: [String])?, space: Bool) -> Verdict? {
             let kind = focus.map { ElementMap.kind($0.roles.first ?? "") } ?? ""
             if let focus, !["bouton", "lien", "menu", "case", "onglet"].contains(kind) || !space && !focus.roles.contains("AXWebArea") { return space ? nil : held(in: focus) }
-            guard let name = focus?.name, !name.isEmpty else { return space ? paid(in: focus, page).map { .hold($0) } : held(in: focus) }
+            guard let name = focus?.name, !name.isEmpty || kind == "case" && focus?.roles.contains("AXWebArea") == false else { return space ? paid(in: focus, page).map { .hold($0) } : held(in: focus) }
             let word = confirmWord(in: name)
             return asked([(kind, name)], waits: word != nil) ?? word.map { _ in .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) }
         }

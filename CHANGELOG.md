@@ -51,35 +51,32 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - For a request that takes several stages, the capsule shows them and ticks each one as it is really done. A stage
   that failed, was stopped or was not proven is never ticked: one Talaria could not check reads "not checked".
-- Before a message leaves, the countdown says what leaves, and to whom when the screen confirms the name: "I'm sending
-  Paul Martin: 'ok for tomorrow'". It names one person only when nobody else gets it.
+- Before a message leaves, the question says what leaves, and to whom when the screen confirms the name: "Shall I send this
+  to Paul Martin: 'ok for tomorrow'?". It names one person only when nobody else gets it.
   A box that names somebody else than the window's title is believed, and words typed in another conversation are not said.
-- Mac: what the countdown of a message shows is read on the screen, draft included. When Talaria cannot read who gets it, or
-  the text, it says so. If either changes during the three seconds, nothing leaves.
-- Mac: when Hermes hands over a message to send and nobody is at the Mac, the question also says who and what.
-- Correcting a message during its countdown stops it or makes it wait, and words that only repeat the message ("Yes,
-  Tuesday") hold it too.
+- Mac: what the question of a message shows is read on the screen, draft included. When Talaria cannot read who gets it, or
+  the text, it says so. If either changes before your yes, nothing leaves.
+- Correcting a message while its question is up does not send it, and words that only repeat the message ("Yes, Tuesday")
+  do not either.
 - When the model changes the sound's volume for you, the new level is shown and no longer said.
 - A password Talaria types is shown as dots, never in clear.
 - Mac: the stop button no longer slides away when the mouse comes on it. The keyboard and microphone buttons appear
   past it.
-- Windows and Linux: the countdown of a send is shown whole, and an amount is never cut in the middle.
+- Windows and Linux: the question of a send is shown whole, and an amount is never cut in the middle.
 
 **Hold the key and talk, on a Mac**
 
 - Hold the shortcut, say what you want, let go. Talaria does it in the background: the answer is written at the top of
   your screen and nothing is said aloud. It touches neither your mouse, nor your keyboard, nor your windows. A short press
   opens the capsule as before.
-- When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions and the same
-  seconds as any request.
+- When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions as any request.
 - "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
   kind, and never when the window shows a protected app or site.
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
   Recognition the first time, and Dictation must be on: Talaria says where to turn it on. If your Mac cannot do it in
   your language, you type the request instead.
 - A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes.
-  When you asked for your agent yourself, it shows the order a few seconds, then hands it over. A short press says where
-  the job stands, with a button to stop it.
+  A short press says where the job stands, with a button to stop it.
 - An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
   sees your screen. These requests are kept neither in Hermes nor in the history on
   your Mac; a job given to your agent shows in Hermes, like any other.
@@ -113,9 +110,12 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **A real yes**
 
-- Before paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said or typed after the
-  question. No answer in a minute means no. Sending and publishing keep their three seconds, and "yes, go ahead" no longer
-  holds them back.
+- Before sending, publishing, paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said
+  or typed after the question. No answer in a minute means no: nothing leaves, and your text stays where it was typed.
+- One yes is for one message, as shown. If the person, the text or the conversation changes, Talaria asks again.
+- "Reply", "Post" or "Tweet" asks too when it sends what is written. Opening a reply asks nothing.
+- With approvals off in Hermes, sending, publishing, paying, deleting, giving an access and starting your Hermes agent still
+  wait for your yes. Off removes the three seconds and the questions about commands.
 - Giving an access waits for your yes too: "Allow", "Always allow", "Trust", or the OK of a window that asks for one,
   with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
   to access the microphone. Shall I allow it?"), and your yes holds for that window only.
@@ -124,8 +124,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes.
 - On the Mac, switching an app on in a privacy page is asked too; switching it off is not. Refusing, a cookie banner,
   a blocked video or an ordinary question asks nothing.
-- Sending money is a payment: "Send $50", or "Send" in a transfer form, waits for your yes instead of three seconds. A
-  message that only mentions a price keeps its three seconds.
+- Sending money is a payment: "Send $50", or "Send" in a transfer form, is asked as a payment.
 - The question names the right thing, and your yes holds for that thing only: a yes to deleting one photo can no longer
   delete the next, "delete it" never pays, "pay it" never deletes, and an amount that is not the total is never said.
 - Talaria deletes the line its question names, or nothing. If a list moves before or after your yes, if several
@@ -140,10 +139,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A command you dictate runs at once, and one Talaria wrote itself is shown for three seconds. One that erases, sends a
   file out, runs something downloaded, or was only read on the screen waits for your yes. So does a line that was edited,
   recalled from the history or left in another tab, whichever key or button runs it.
-- A paste you did not ask for in a terminal shows what is copied and waits for your yes. If you copy something else
-  meanwhile, nothing is pasted.
-- Before anything goes to your Hermes agent, the capsule shows the whole order, even when Talaria writes it in your agent's
-  own window. If you never spoke of your agent, it waits for your yes.
+- A paste you did not ask for in a terminal shows what is copied and waits for your yes. What is copied is only shown, never
+  read aloud. If you copy something else meanwhile, nothing is pasted.
+- Your Hermes agent never starts without your yes, even when you asked for it: the capsule shows the whole order, also when
+  Talaria writes it in your agent's own window. An app too old to show it starts no agent, and says to update it.
 - Windows and Linux: when Hermes wants your approval for the mouse and keyboard, the capsule asks you, once a session.
   Talaria no longer answers for you.
 - "Stop" (said, typed, the button or Esc) also stops the Hermes agent working in the background, even one that was just
@@ -153,10 +152,12 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The last button of an order ("Place your order", "Order now"...) waits for your yes, as a payment, even when the page
   also offers to remove an item. On a page with a button that pays, Talaria no longer presses Return in a field; on the
   Mac, a space or Return on a button counts as a click on it.
-- "Don't save" and "Anyone with the link" wait three seconds.
+- "Don't save" waits three seconds. "Anyone with the link" waits for your yes, as a publication.
 - A task handed by your Hermes agent asks for Hermes's own approval, and "always" covers that task only. When it needed your
-  yes and did not get it, it comes back as not done. If nobody has touched the computer for two minutes, what it wants to
-  send waits for a yes too.
+  yes and did not get it, it comes back as not done. If nobody has touched the computer for two minutes, what is usually
+  shown for three seconds waits for a yes too.
+- A task handed by Hermes is refused where nobody can say yes, whatever Hermes's approvals are set to: a scheduled job,
+  `hermes chat -q`, a webhook or an API call, a helper of another agent.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
 
@@ -198,14 +199,25 @@ What changes for the person using Talaria, version by version. Dates are when th
   only what you really said counts as your words.
 - More banks, payment and tax sites are off limits, and an arena or a song named after a bank no longer is. The apps, sites
   and words you add in the settings add to the built-in lists instead of replacing them.
-- Mac: `trace.log` keeps only the length of a question or of an order for your agent, never its words.
-- Windows and Linux: `trace.log` no longer holds the texts typed nor whole addresses. Only you can read it, it stops at
-  1 MB with one previous file, and an old one that holds typed texts is deleted.
+- `trace.log` holds only the length of what is typed, searched, asked or answered, and of an order for your agent. An address
+  is cut to its site and keys are taken out. On the Mac, what you say aloud is still there, and the text of a field with no
+  title no longer shows there nor in the history.
+- Windows and Linux: only you can read `trace.log`, it stops at 1 MB with one previous file, and an old one that holds typed
+  texts is deleted.
 
 **Safer**
 
 - The websites of password managers are protected, like the apps. A request that names a protected site is not handed
-  to your Hermes agent, and the agent Talaria starts keeps the same protections on the screen and in the browser.
+  to your Hermes agent. The agent Talaria starts is refused a screen action on a protected app and a browser call that names
+  a protected site; your own conversations are not held by that. Its runs are labelled `tool` in Hermes.
+- Your Gemini key comes from Talaria's own file or from Hermes, never from another profile, and it does not follow a redirect
+  to another address.
+- What Talaria starts (the companion, the Mac app, your agent, your apps) no longer receives the keys in Hermes's environment.
+- Mac: Talaria Live is signed with macOS's hardened runtime, so that no other program loads its code into it and uses its
+  permissions.
+- Mac: a text Talaria pastes for you is marked as temporary and for this Mac only, for clipboard managers and your other
+  devices to leave alone.
+- Mac: Hermes no longer opens again an app that is already running, which could open the microphone or end your session.
 - Talaria's log no longer holds the value of a setting, only its name.
 - Mac: a microphone you cut stays cut when you close Talaria and open it again. The capsule showed it cut while the new
   session was listening.
@@ -214,14 +226,14 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Windows and Linux: when a password app, or a page recognised as a bank, payment or tax site, is in front, Talaria
   neither shows it to the model nor acts in it.
 - Windows and Linux: a message of several lines goes into a chat as one text, a line break no longer sends it in pieces;
-  Enter in a chat app and a send button drawn as a plain icon wait for the countdown, which shows the message about to leave.
+  Enter in a chat app and a send button drawn as a plain icon wait for your yes, with the message about to leave shown.
 - Mac: a message of several lines stays one message there too. A reply whose text is not found in its field is not sent:
-  Talaria looks at the screen first. In a web chat (WhatsApp, Slack, Messenger...), Return waits for the countdown.
+  Talaria looks at the screen first. In a web chat (WhatsApp, Slack, Messenger...), Return waits for your yes.
 - Mac: a bank, payment or tax site is recognised in Firefox and the other browsers too, by its address or its title. A
   card number or an IBAN is refused whatever the field is called. Emptying the Trash with the keyboard waits. Bank apps
   (Revolut, PayPal, Wise...) are off limits, not only their sites.
 - Mac: if another window or app comes in front during the three seconds, nothing is done and Talaria looks again. Moving the
-  mouse no longer cancels a command being shown; it still stops a message about to leave.
+  mouse no longer cancels a command being shown.
 - Mac: Return also waits in Google Chat, Instagram and LinkedIn messages. It stays free where it only starts a new line or
   a search.
 - Mac: "submit" or "cut" said alone no longer presses Return or cuts what is selected: Talaria looks at the screen first.
@@ -267,6 +279,14 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **It says what is wrong**
 
+- The GPT-Live voice now goes only through functions Hermes gives its plugins. On your Nous account, Hermes opens the call
+  itself, with the voice chosen in Hermes. If Hermes would use another account, Talaria opens nothing and says which setting
+  to change. The call is closed when the voice drops, when the session ends or when the app quits, which can take up to
+  25 seconds; without a network, it is closed once the network is back. Update the app too (`hermes talaria app`): on Nous,
+  the voice does not start with an older one.
+- An OpenAI key for the voice is read where Hermes keeps its keys: save it with
+  `hermes config set VOICE_TOOLS_OPENAI_KEY <your key>`. One written only in `config.yaml` is no longer used, and Talaria
+  says so.
 - The thinking effort could not be changed from Talaria's page any more. It has its own line in the settings.
 - With the Claude subscription plugin of Hermes, every request was refused ("the model turned the request down"). Talaria now
   speaks to it its own way.

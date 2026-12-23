@@ -199,8 +199,8 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
 
 
 def approvals_mode() -> str:
-    """Hermes's own approval mode (manual, smart, off): Talaria asks for a yes only when
-    Hermes would. Its three fixed refusals (password apps, bank and tax sites, card numbers) hold whatever it is."""
+    """Hermes's own approval mode (manual, smart, off). Off takes away Talaria's three seconds and its questions about commands.
+    Its yes before a send, a payment, a deletion, an access or an agent, and its fixed refusals, hold whatever it is."""
     try:
         from hermes_cli.config import load_config  # noqa: PLC0415 - no public reader for core settings yet (#3)
         mode = str(((load_config() or {}).get("approvals") or {}).get("mode") or "manual")

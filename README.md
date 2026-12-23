@@ -34,8 +34,8 @@ session into your Hermes history.
 - **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
-- **Asks before it matters.** Sends wait a few seconds so you can stop them; payments, deletions, giving an app
-  or a site access and dangerous commands wait for your yes; banking and password apps are off limits.
+- **Asks before it matters.** Sending, publishing, paying, deleting, giving an app or a site access, starting your Hermes
+  agent and dangerous commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Three ways in.** Call it from any app with the shortcut, hold the shortcut and talk to have it done in the background (Mac), or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
@@ -66,7 +66,8 @@ hermes plugins update talaria
 hermes talaria app
 ```
 
-Both are needed: the first brings the new version, the second puts it in the app. Restart Hermes to refresh its Talaria
+Both are needed: the first brings the new version, the second puts it in the app. With the GPT-Live voice on your Nous
+account, an app older than its plugin starts without the voice until you update it too. Restart Hermes to refresh its Talaria
 page. Hermes does not announce new versions of a plugin installed from GitHub yet, so look at the
 [changelog](CHANGELOG.md) from time to time. After an update on a Mac, macOS may ask for the permissions again: remove
 Talaria Live from the list with −, then add it back with +.
@@ -115,8 +116,11 @@ included usage. The brain can run on any other model your Hermes reaches: an API
 
 The voice is yours to pick too, on every system:
 
-- **GPT-Live** runs on Nous credits. To run it on an OpenAI API key set up in Hermes instead (a ChatGPT
-  subscription does not include it): `hermes config set plugins.entries.talaria.settings.rtc_auth auto`.
+- **GPT-Live** runs on your Nous account, with the voice chosen in Hermes. If Hermes is also signed in to ChatGPT or has
+  an OpenAI key, run `hermes config set voice.gpt_live.auth nous` so that the call goes on Nous (it also applies to
+  Hermes's own calls). To run it on an OpenAI API key instead (a ChatGPT subscription does not include it), save the key with
+  `hermes config set VOICE_TOOLS_OPENAI_KEY <your key>`, then run
+  `hermes config set plugins.entries.talaria.settings.rtc_auth api_key`.
 - **Gemini Live** runs on a Gemini API key: create one at aistudio.google.com, run
   `hermes config set GEMINI_API_KEY <your key>`, then pick Gemini Live on the Talaria page.
 
@@ -124,7 +128,7 @@ The voice is yours to pick too, on every system:
 
 Pick the colour of the sphere and the capsule, or let it follow your theme.
 
-On Talaria's page in Hermes you also choose the voice you hear, whether it greets you, the keys that call it (under
+On Talaria's page in Hermes you also choose the voice you hear (with an OpenAI key or Gemini Live), whether it greets you, the keys that call it (under
 Wayland your desktop decides), opening with the computer, and what is kept in Hermes. You can protect your own
 sites and apps there, on top of the built-in ones: added at any time, removed only when no session is open. The
 history kept on this computer can be read and erased there.
@@ -133,10 +137,14 @@ history kept on this computer can be read and erased there.
 
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
-- **Your approvals rule.** Payments, deletions, giving an access and dangerous commands wait for your yes: a click, or a yes said or typed
-  after the question. Sends and publications are shown for three seconds, for you to stop them. A command Talaria wrote
-  itself, an order to your agent and a site you did not name are shown first too. Turn approvals off in Hermes and none
-  of this is asked, except for an order to your agent given with the shortcut held down.
+- **It waits for your yes.** Sending, publishing, paying, deleting, giving an access, starting your Hermes agent and
+  dangerous commands wait for your yes: a click, or a yes said or typed after the question. No answer in a minute is a
+  no. A form, a command Talaria wrote itself, a site you did not name and somebody you did not name are shown for three
+  seconds, for you to stop them. Turn approvals off in Hermes and only those three seconds and the questions about
+  commands go away. What your Hermes agent does itself in live mode, without Talaria Live, goes through Hermes's own
+  approvals.
+- **Nobody there, nothing done.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or
+  another agent's helper is refused, whatever Hermes's approvals are set to.
 - **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard: the capsule
   shows you that question once a session, and your answer is the one Hermes gets. On the Mac, Talaria uses its own hands.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
@@ -162,11 +170,12 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
+| **Keys** | The Gemini key comes from Talaria's own file or from Hermes, and does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, your apps) does not receive the keys in Hermes's environment. | Hermes and Talaria's folder |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
-| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug; never the texts typed into your apps, only their length. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
-| **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
+| **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug. What is typed, searched or answered is there by its length only, an address by its site, and keys are taken out. It never leaves your computer unless you send it. On a Mac, a text Talaria pastes for you passes through the clipboard for about two seconds, marked as temporary and for this Mac only; then what you had copied is back. | `~/Library/Application Support/Talaria` (macOS) |
+| **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes to your agent's memory what you ask it to remember. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
-| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, and keeps protected sites and apps out of reach of the screen and browser tools of the agent Talaria hands work to (in every conversation only if you set `guard_scope: everywhere`), and keeps the screen tools from an agent called with the shortcut held down; `transform_tool_result` keeps from the agent Talaria hands work to a `computer_use` screenshot that shows a protected site or app; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises that agent by the last line of its order; `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
+| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, refuses an on-screen errand where nobody can say yes, refuses to the agent Talaria hands work to a screen action on a protected app and a browser call that names a protected site (in every conversation only if you set `guard_scope: everywhere`), and keeps the screen tools from an agent called with the shortcut held down; `transform_tool_result` keeps from the agent Talaria hands work to a `computer_use` screenshot that shows a protected site or app; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises an agent called with the shortcut held down by the last line of its order; `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
 | **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. Speech Recognition, asked the first time you hold the shortcut: it is done on your Mac. Calendars, read only, asked with GPT-Live at your first question about your calendar. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
 
 ## Develop
@@ -195,10 +204,6 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Found a secur
 
 <br>
 
-Hermes's plugin API does not cover everything Talaria needs yet. Where it falls short, Talaria imports a Hermes
-module directly. Each import is loaded only when used and has a fallback, so a Hermes update can turn a feature off
-but never stop the plugin from loading.
-
 Hermes's plugin API does not cover everything Talaria needs yet. Where it falls short, Talaria imports a Hermes module
 directly. Each import is loaded only when used and has a fallback, so a Hermes update can turn a feature off but never
 stop the plugin from loading. `hermes plugins validate` lists them as private imports.
@@ -209,9 +214,13 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 | `model_tools.get_tool_definitions` | Schemas of web search and memory, so the brain can call them (`ctx.inventory()` gives names only) | The brain works without those tools |
 | `tools.calls.handle_function_call` | Batches go through Hermes's full tool path (hooks, approvals) | Falls back to the public `ctx.dispatch_tool` |
 | `tools.context.is_interrupted` | Stop pressed in Hermes stops a batch | Stop from the capsule still works |
-| `hermes_cli.config.load_config` | Reads Hermes's approval mode, which Talaria follows | Talaria asks before sensitive gestures |
+| `hermes_cli.config.load_config`, `reload_env` | Hermes's approval mode and its voice settings | Talaria asks as if approvals were on; no GPT-Live voice |
 | `agent.models_dev.get_model_capabilities` | Offers only models that see images | Every model is offered |
-| `speech.voice.live`, `speech.voice.gemini_live`, `agent.account_usage_nous`, `hermes_cli.urllib_security` | Live voice on the user's own Hermes accounts and quota | Live voice is unavailable; typing still works |
+| `speech.voice.live` (`gpt_live_status`, `GPT_LIVE_VOICES`), `speech.voice.live_engines` (`create_live_session`, `release_live_session`), `speech.voice.gemini_live` (`GEMINI_LIVE_VOICES`, `resolve_gemini_live_api_key`), `agent.secret_scope.get_secret`, `hermes_cli.urllib_security.open_credentialed_url` | Live voice on the user's own Hermes accounts | Live voice is unavailable; typing still works |
+| `hermes_cli.plugin_provider_requests.credentialed_provider_request` | The hour the Nous quota comes back (declared with `requires_auth: [nous]`) | The message gives no hour |
+| `agent.nous_rate_guard.nous_rate_limit_remaining` | Tells a used-up Nous quota from a missing access | The message speaks of the access |
+| `tools.computer_use.tool.set_approval_callback`, `tools.approval` (`get_current_session_key`, `clear_session`) | On Windows and Linux, Hermes's question about the mouse and the keyboard, once a session in the capsule | The capsule cannot show that question |
+| `gateway.session_context.get_session_env`, `gateway.session_finite.is_finite_turn` | Whether somebody is there to say yes to an on-screen errand | The process's own environment is read instead |
 | `persistence_assembly`, `persistence.conversation.*` | Writes the session into a Hermes conversation | The session is not journaled |
 
 </details>

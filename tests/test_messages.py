@@ -146,6 +146,7 @@ def test_a_model_that_cannot_do_it_is_changed_not_asked_again(status, text):
     (400, "{'error': {'message': 'Your request was flagged by our safety system'}}", "refused"),
     (400, "{'error': {'message': 'image exceeds 5 MB maximum'}}", "refused"),
     (401, "{'error': {'message': 'invalid api key'}}", "access"),
+    (401, "Claude Code isn't signed in where Hermes runs it. Sign in with `/Users/x/.local/bin/claude auth login`, then send your message again.", "claude_code"),
     (502, "{'error': {'message': 'Bad gateway'}}", "busy"),
 ])
 def test_the_other_refusals_keep_their_own_sentence(status, text, key):

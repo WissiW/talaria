@@ -957,6 +957,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                "en": "Hermes has lost access to the model (reconnect it in Hermes, then ask again)",
                "es": "Hermes ya no tiene acceso al modelo (vuelve a conectarlo en Hermes y pídemelo otra vez)",
                "de": "Hermes hat keinen Zugriff mehr auf das Modell (verbinde es in Hermes neu und frag noch einmal)"},
+    "claude_code": {"fr": "Claude Code n'est pas connecté sur cet ordinateur : reconnecte-le, ou choisis un autre modèle sur la page Talaria",
+                    "en": "Claude Code is not signed in on this computer: sign in again, or pick another model on the Talaria page",
+                    "es": "Claude Code no ha iniciado sesión en este ordenador: vuelve a iniciarla o elige otro modelo en la página de Talaria",
+                    "de": "Claude Code ist auf diesem Computer nicht angemeldet: Melde dich neu an oder wähle auf der Talaria-Seite ein anderes Modell"},
     "no_access": {"fr": "Hermes n'a pas accès au modèle {model} : connecte son compte dans Hermes, ou choisis un autre modèle sur la page Talaria",
                   "en": "Hermes has no access to the model {model}: connect its account in Hermes, or pick another model on the Talaria page",
                   "es": "Hermes no tiene acceso al modelo {model}: conecta su cuenta en Hermes, o elige otro modelo en la página de Talaria",
@@ -1125,7 +1129,7 @@ def _plain_error(exc: BaseException) -> str:
     if status != 401 and _wrong_model(exc):  # before 403: also how a model outside the plan is refused
         return spoken("wrong_model")
     if status in (401, 403):
-        return spoken("access")
+        return spoken("claude_code" if "claude code isn't signed in" in str(exc).lower() else "access")
     if _transient(exc):
         return live_rtc._no_internet("")["error"] if _cut_off(exc) else spoken("busy")
     return spoken("refused")

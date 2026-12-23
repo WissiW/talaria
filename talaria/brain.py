@@ -2088,7 +2088,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
                 if agent["stopped"]:
                     raise RuntimeError("stopped")
                 child = agent["child"] = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                                          env=own_environment())
+                                                          env={**own_environment(), "TALARIA_AGENT": "1"})   # Talaria.handed
             try:
                 child.wait(timeout=AGENT_TIMEOUT_S)
             except subprocess.TimeoutExpired:
@@ -2205,7 +2205,10 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             def run_tool(name: str, args: dict[str, Any]) -> Any:
                 if name != "ask_agent":
                     return dispatch(name, args)
-                started = to_agent(str(args.get("task") or ""))
+                order = str(args.get("task") or "")
+                if (refused := safety.Policy.from_settings(setting).check_order(order)):
+                    return refused
+                started = to_agent(order)
                 if started.get("ok") and current.get("id") in cancelled:   # stopped at that very moment
                     to_agent.stop()
                 return started

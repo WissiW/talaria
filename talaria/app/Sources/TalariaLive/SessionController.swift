@@ -901,10 +901,10 @@ final class SessionController {
         }
         // A protection is added at any time, and nothing that holds during a session is taken away in the middle of it.
         if phase != .idle, ["unprotect", "rules"].contains(which) { return "in_session" }
-        guard which == "color" || !Activity.shared.choosing else { return "busy" }
+        if which == "color" { pickColor(value); return nil }
+        guard !Activity.shared.choosing else { return "busy" }
         Activity.shared.choice = which
         Activity.shared.choiceError = ""
-        if which == "color" { pickColor(value); return nil }
         Activity.shared.choosing = true
         var fields: [String: String] = which == "brain" ? ["provider": parts[0], "model": parts[1]] : [which: value]
         if which == "protect" { fields["app"] = AppFinder.called(value) }
@@ -930,7 +930,7 @@ final class SessionController {
 
     /// A setting was kept: what the page shows of the brain, and what the app knows of it.
     private func kept(_ answer: [String: Any]) {
-        let about = answer.filter { $0.key != "ok" }
+        let about = answer.filter { $0.key != "ok" && !(colorSaving && $0.key == "color") }  // the colour just picked is not in it yet
         Activity.shared.brain.merge(about.filter { $0.key != "guard" }) { $1 }
         // The running brain already works with it: what the app knows of it follows. A protection counts at once.
         talk.lock(); brainInfo?.merge(about) { $1 }; talk.unlock()
@@ -972,7 +972,10 @@ final class SessionController {
     /// picked winning when several come quickly. Main thread.
     private var colorWanted: String?
     private var colorSaving = false
+    private var colorKept: Any?
     private func pickColor(_ value: String) {
+        if !colorSaving { colorKept = Activity.shared.brain["color"] }
+        Activity.shared.colorError = ""
         Activity.shared.brain["color"] = value == "theme" ? "" : value
         colorWanted = value
         saveColor()
@@ -984,9 +987,11 @@ final class SessionController {
         saveChoice(["color": value], ["--color", value]) { answer in
             self.colorSaving = false
             if (answer?["ok"] as? Bool) == true {
+                self.colorKept = value == "theme" ? "" : value
                 Trace.log("CHOIX color")
-            } else {
-                Activity.shared.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+            } else if self.colorWanted == nil {
+                Activity.shared.colorError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                Activity.shared.brain["color"] = self.colorKept
             }
             self.saveColor()
         }

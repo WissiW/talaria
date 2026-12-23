@@ -202,6 +202,35 @@ def test_what_is_covered_already_is_said_so(monkeypatch, typed):
     assert kept.choose(protect=typed) == {"ok": False, "error": "Déjà protégé."} and kept["blocked_domains"] == ["mabanque.fr"]
 
 
+@pytest.mark.parametrize("typed, site", [
+    ("https://www.banquedulac.fr/mots-de-passe/oublie", "banquedulac.fr"), ("https://espace.banquedulac.fr/account/passwords", "banquedulac.fr"),
+    ("https://bitwarden.exemple.fr/#/login", "exemple.fr"), ("vault.bitwarden.app", "bitwarden.app")])
+def test_an_address_that_only_speaks_of_passwords_is_added(typed, site):
+    kept = Kept()
+    assert kept.choose(protect=typed)["ok"] and kept["blocked_domains"] == [site]
+
+
+@pytest.mark.parametrize("typed", ["https://vault.bitwarden.com/#/login", "vault.bitwarden.eu", "my.1password.com", "app.dashlane.com", "lastpass.com", "enpass.io",
+                                   "passwords.google.com", "pass.proton.me"])
+def test_a_password_vault_open_in_a_browser_is_protected_as_the_app_is(monkeypatch, typed):
+    """« Ouvrir ou regarder ton gestionnaire de mots de passe », among what she never does."""
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    assert Kept().choose(protect=typed) == {"ok": False, "error": "Déjà protégé."}
+    computer, opened = Hands(), []
+    hands = driver.Driver(computer, safety.Policy(), sleep=lambda s: None, platform="linux", browser=opened.append)
+    done = hands.run([{"call_id": "c1", "name": "open_url", "args": {"url": typed if "://" in typed else f"https://{typed}/"}}], lambda: False)
+    assert done[0]["result"]["refused"] and opened == []
+
+
+@pytest.mark.parametrize("title, vault", [
+    ("Vaults | Bitwarden Web vault", True), ("Dashlane", True), ("LastPass", True), ("Proton Pass", True), ("Google Password Manager", True),
+    ("Gestionnaire de mots de passe", True), ("Notre test complet de Bitwarden - Le Journal", False), ("Proton Pass : notre test - Le Journal", False),
+    ("Quel gestionnaire de mots de passe choisir ? - Le Journal", False), ("Boîte de réception - Proton Mail", False)])
+def test_a_vault_is_known_by_its_windows_title_too(title, vault):
+    """Windows and Linux: computer_use does not give the address."""
+    assert bool(safety.Policy().page_blocked("Google Chrome", f"{title} - Google Chrome")) is vault
+
+
 def test_an_installed_app_is_protected_under_its_own_name(monkeypatch):
     kept = Kept()
     assert kept.choose(protect="notes.app", app="Notes")["protected"] == [{"kind": "app", "name": "Notes"}]   # found by the Mac app
@@ -216,6 +245,35 @@ def test_an_installed_app_is_protected_under_its_own_name(monkeypatch):
     monkeypatch.setattr(driver, "_cached_apps", lambda platform: {"bloc-notes": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "fichiers": ""})
     policy = driver.their_policy(Kept(blocked_apps=["Bloc-notes"]).read, "win32")   # nothing says there that it runs as « Notepad »
     assert policy.page_blocked("Notepad", "Sans titre – Bloc-notes") and not policy.page_blocked("gedit", "Bloc-notes – gedit")
+
+
+@pytest.mark.parametrize("typed, app_id, front, title", [
+    ("Outlook (classic)", "Microsoft.Office.OUTLOOK.EXE.15", "OUTLOOK.EXE", "Boîte de réception - camille@exemple.fr - Outlook"),
+    ("Telegram Desktop", "Telegram.TelegramDesktop", "Telegram.exe", "Telegram (2)"),
+    ("WhatsApp", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", "WhatsApp.exe", "WhatsApp"),
+    ("Musique", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify.exe", "Un titre"),
+    ("Invite de commandes", "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe", "cmd.exe", "Sans nom"),
+    ("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "WindowsTerminal.exe", "camille")])
+def test_on_windows_a_protected_app_is_known_when_its_window_is_in_front(monkeypatch, typed, app_id, front, title):
+    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {safety._fold(typed): app_id})
+    policy = driver.their_policy(Kept(blocked_apps=[typed]).read, "win32")
+    assert policy.app_blocked(front, running=True) and policy.app_blocked(front[:-4], running=True)
+    for other in ("App", "Microsoft.Photos", "GitHubDesktop.exe", "Docker Desktop.exe", "EXCEL.EXE", "chrome.exe"):
+        assert not policy.app_blocked(other, running=True), other
+    assert title not in ("Boîte de réception - camille@exemple.fr - Outlook",) or policy.page_blocked(front, title)
+
+
+@pytest.mark.parametrize("typed, app_id, front", [
+    ("Telegram", "org.telegram.desktop", ("org.telegram.desktop", "telegram-desktop", "Telegram")), ("Spotify", "com.spotify.Client", ("com.spotify.Client", "spotify")),
+    ("Musique", "com.spotify.Client", ("com.spotify.Client", "Spotify")), ("Fichiers", "org.gnome.Nautilus", ("org.gnome.Nautilus", "nautilus")),
+    ("Messages", "signal-desktop", ("signal-desktop", "signal"))])
+def test_on_linux_a_protected_app_does_not_close_the_others(monkeypatch, typed, app_id, front):
+    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {safety._fold(typed): app_id})
+    policy = driver.their_policy(Kept(blocked_apps=[typed]).read, "linux")
+    for name in front:
+        assert policy.app_blocked(name, running=True), name
+    for other in {"signal-desktop", "Signal", "GitHub Desktop", "github-desktop", "Docker Desktop", "Remote Client", "client"} - {typed, *front, *(n.capitalize() for n in front)}:
+        assert not policy.app_blocked(other, running=True), other
 
 
 def test_an_address_written_by_hand_in_hermes_protects_its_site_and_can_go():
@@ -279,6 +337,68 @@ def test_protecting_counts_at_once_and_on_the_running_hands():
     assert hands.policy.host_blocked("www.mabanque.fr")
 
 
+# ── The agent Talaria hands work to ────────────────────────────────────────
+def hand_over(kept, order, **hands):
+    """What the model was answered, and what the agent was given."""
+    given, answered = [], []
+
+    def runner(send):
+        start = lambda task: given.append(task) or {"ok": True}  # noqa: E731
+        start.stop = lambda: None
+        return start
+
+    def complete(messages, tools):
+        answered[:] = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
+        call = types.SimpleNamespace(id="c1", function=types.SimpleNamespace(name="ask_agent", arguments=json.dumps({"task": order})))
+        return types.SimpleNamespace(content="Je ne peux pas." if answered else "", tool_calls=[] if answered else [call])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(brain, "agent_runner", runner)
+        patch.setattr(brain, "hermes_tool_schemas", lambda: [])
+        out = serve(kept, {"type": "task", "id": "t1", "text": "Télécharge mon relevé"}, complete=complete, dispatch=lambda name, args: "{}", **hands)
+    return given, answered, out
+
+
+@pytest.mark.parametrize("hands", [False, True])
+def test_a_protected_site_is_not_handed_to_the_agent_either(hands):
+    def ours():
+        shown = []
+        return ({"drive": True, "driver": driver.Driver(Hands(), safety.Policy(), sleep=lambda s: None, platform="linux", browser=lambda u: None, show=shown.append)}
+                if hands else {}), shown
+    kept = Kept(blocked_domains=["mabanque.fr"])
+    fields, shown = ours()
+    given, answered, _ = hand_over(kept, "Va sur mabanque.fr et télécharge le relevé de décembre", **fields)
+    assert given == [] and answered[0]["refused"] and "mabanque.fr" in answered[0]["error"]
+    assert not [m for m in shown if m["type"] == "countdown"]   # no yes is asked for what will not be done
+    if not hands:
+        given, _, _ = hand_over(kept, "Range mes factures de décembre, et réponds à service@mabanque.fr")
+        assert len(given) == 1
+
+
+def test_the_agent_talaria_starts_is_held_by_the_rails(monkeypatch, tmp_path):
+    from talaria import Talaria, companion_setup
+    from tests.test_plugin import Ctx
+    told, sent = threading.Event(), []
+    hermes = tmp_path / "hermes"
+    hermes.write_text(f"#!{sys.executable}\nimport os\nprint(os.environ.get('TALARIA_AGENT'))\n", encoding="utf-8")
+    hermes.chmod(0o755)
+    if sys.platform != "win32":
+        brain.agent_runner(lambda m: (sent.append(m), told.set()), hermes=str(hermes))("Range mes factures")
+        assert told.wait(10) and sent[0]["text"] == "1"
+    plugin = Talaria(Ctx(blocked_domains=["mabanque.fr"]))
+    visit, send = {"code": "goto('https://mabanque.fr/virement')"}, {"action": "key", "keys": "cmd+return"}
+    monkeypatch.delenv("TALARIA_AGENT", raising=False)
+    assert plugin.pre_tool_call("browser_exec", visit, session_id="a") is None
+    monkeypatch.setenv("TALARIA_AGENT", "1")
+    assert plugin.pre_tool_call("browser_exec", visit, session_id="a")["action"] == "block"
+    assert plugin.pre_tool_call("computer_use", {"action": "focus_app", "app": "1Password"}, session_id="a")["action"] == "block"
+    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {"fichiers": "org.gnome.Nautilus"})
+    monkeypatch.setattr(driver.their_policy, "__defaults__", ("linux",))
+    assert Talaria(Ctx(blocked_apps=["Fichiers"])).pre_tool_call("computer_use", {"action": "focus_app", "app": "nautilus"}, session_id="a")["action"] == "block"
+    assert plugin.pre_tool_call("browser_exec", {"code": "goto('https://exemple.fr')"}, session_id="a") is None
+    assert plugin.pre_tool_call("computer_use", send, session_id="a") is None   # nobody is there to say yes: Hermes's own rules decide
+    assert "TALARIA_AGENT" not in companion_setup.own_environment()   # nor does what that agent opens keep it
+
+
 # ── The text comes on the input, never among the arguments ─────────────────
 def test_the_terminal_command_reads_the_choice_on_its_input():
     import argparse
@@ -338,9 +458,59 @@ def test_closed_the_page_still_names_the_keys_that_were_chosen(page, monkeypatch
     if kept is not None:
         (tmp_path / file).parent.mkdir(exist_ok=True)
         (tmp_path / file).write_text(json.dumps(kept), "utf-8")
-    assert page.closed_state()["keys"] == keys
+    for name in ("XDG_SESSION_TYPE", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    assert page.closed_state()["keys"] == keys and "shortcuts" not in page.closed_state()
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")   # there, the desktop gives the keys: none to promise, open or closed
+    assert page.closed_state().get("shortcuts") == ([] if system == "linux" else None)
     page.installed = lambda: None
     assert "keys" not in page.closed_state()
+
+
+@pytest.mark.parametrize("kept, mode", [("off", "off"), ("manual", "manual"), ("smart", "smart"), (None, "manual"), (False, "manual"), ("x", "manual")])
+def test_hermess_approvals_are_read_now_the_app_open_or_closed(page, monkeypatch, kept, mode):
+    """The app says them when a request comes: closed, or since then, the page would promise a yes nobody asks for."""
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: {"approvals": {"mode": kept}}
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    page.app["brain"] = {"approvals": "manual" if mode == "off" else "off"}
+    assert asyncio.run(page.state())["approvals"] == mode == commands.approvals_mode()
+    assert press(page, "hello", "off")["state"]["approvals"] == mode
+    page.app = None
+    assert asyncio.run(page.state())["approvals"] == mode
+    config.load_config = lambda: 1 / 0
+    assert "approvals" not in asyncio.run(page.state())
+
+
+@pytest.mark.parametrize("cmd", ["choose", "start", "mic", "hello"])
+def test_what_the_app_was_told_is_never_told_twice(monkeypatch, tmp_path, cmd):
+    """It answers late (on Windows the list of apps takes seconds): the same protection used to be sent again, and shown as refused."""
+    page = page_backend(monkeypatch)
+    page.installed, page.companion.launch = lambda: Path("/x"), lambda: True
+    heard, ask = [], page.ask
+
+    async def main():
+        async def late(reader, writer):
+            heard.append(json.loads(await reader.readline())["cmd"])
+            if heard[-1] == "state":
+                writer.write(b'{"ok": true, "state": {}}\n')
+                await writer.drain()
+            else:
+                await asyncio.sleep(0.6)
+            writer.close()
+        server = await asyncio.start_server(late, "127.0.0.1", 0)
+
+        async def connect(timeout):
+            return (*await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1]), {})
+        page.link = types.SimpleNamespace(connect=connect)
+        page.ask = lambda request, timeout=4.0: ask(request, min(timeout, 0.2))
+        try:
+            return await page.command(types.SimpleNamespace(cmd=cmd, which="protect", text="Notes"))
+        finally:
+            server.close()
+    done = asyncio.run(main())
+    assert heard.count(cmd) == 1 and done["error"] == "no_answer"
 
 
 def test_once_told_to_quit_the_app_is_shown_closed(page):
@@ -356,13 +526,13 @@ def test_an_app_older_than_the_plugin_has_a_new_version_waiting(page, monkeypatc
         assert asyncio.run(page.state()).get("update", "") == waiting, its
 
 
-def update(page, monkeypatch, code=0, said="", meanwhile=lambda: None):
+def update(page, monkeypatch, code=0, said="", wrong="", meanwhile=lambda: None):
     ran, twice = [], threading.Event()
 
     def run(argv, **k):
         ran.append(list(argv))
         assert twice.wait(5)
-        return types.SimpleNamespace(returncode=code, stdout=said, stderr="")
+        return types.SimpleNamespace(returncode=code, stdout=said, stderr=wrong)
     monkeypatch.setattr("subprocess.run", run)
 
     async def press_and_wait():
@@ -379,7 +549,7 @@ def test_update_runs_the_terminals_own_command_once_and_leaves_hermes_alone(page
     page.app["version"] = "0.9.0"
     monkeypatch.setattr(page, "_build", lambda: pytest.fail("an install turns Hermes's tools on again"))
     ran, (first, again, after) = update(page, monkeypatch)
-    assert ran == [["/bin/hermes", "talaria", "app"]] and first["ok"] and first["state"]["updating"] is True
+    assert ran == [["/bin/hermes", "talaria", "app", "--open"]] and first["ok"] and first["state"]["updating"] is True
     assert "updating" not in after and "update_error" not in after and page.opened == 0
 
 
@@ -389,12 +559,29 @@ def test_while_it_updates_the_closed_app_is_not_shown_as_only_closed(page, monke
     assert seen == [True] and "updating" not in page.closed_state()
 
 
-@pytest.mark.parametrize("said, error", [("xcrun: error: invalid active developer path", "no_tools"), ("Échec : le disque est plein.\n", "Échec : le disque est plein."),
-                                         ("", "failed")])
-def test_an_update_that_fails_is_said_as_an_install_is(page, monkeypatch, said, error):
-    page.app["version"] = "0.9.0"
-    _, (_, _, after) = update(page, monkeypatch, code=1, said=said)
+LAST = "La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : xcode-select --install\n"
+
+
+@pytest.mark.parametrize("system, tools, wrong, said, error", [
+    ("darwin", False, "xcrun: error: invalid active developer path\n", LAST, "no_tools"),
+    ("darwin", True, "error: No space left on device\n", LAST, "error: No space left on device"),
+    ("darwin", True, "A.swift:3:1: error: cannot find 'x' in scope\n 3 | x\n   | ^\n", LAST, "A.swift:3:1: error: cannot find 'x' in scope"),
+    ("darwin", True, "", LAST, "failed"), ("win32", False, "a warning of Hermes's\n", "Échec : le disque est plein.\n", "Échec : le disque est plein."), ("linux", False, "", "", "failed")])
+def test_an_update_that_fails_says_why_and_blames_apples_tools_only_when_they_are_missing(page, monkeypatch, system, tools, wrong, said, error):
+    monkeypatch.setattr(page.sys, "platform", system)
+    page.app["version"], page.steps.apple_tools_ready = "0.9.0", lambda: tools
+    _, (_, _, after) = update(page, monkeypatch, code=1, said=said, wrong=wrong)
     assert after["update_error"] == error and after["update"] == brain.plugin_version() and "updating" not in after
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_in_a_terminal_too_apples_tools_are_blamed_only_when_they_are_missing(monkeypatch, tmp_path, there):
+    from talaria import setup_steps
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    monkeypatch.setattr(setup_steps, "apple_tools_ready", lambda: there)
+    said = []
+    assert commands.build_app(str(tmp_path), open_after=False, runner=lambda argv: 1, out=said.append) == 1
+    assert ("xcode-select --install" in said[-1]) is not there
 
 
 def test_nothing_is_updated_where_nothing_is_installed(page, monkeypatch):

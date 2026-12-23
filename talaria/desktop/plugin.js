@@ -44,6 +44,9 @@ const LOCALES = {
     updateTextPc: "A new version is waiting. Talaria closes, updates and opens again.",
     updateButton: "Update",
     updateBusy: "Updating…",
+    updatingText: "Allow one to two minutes. Talaria opens again by itself, then your Mac asks for the permissions again.",
+    updatingTextPc: "Talaria opens again by itself when it is done.",
+    noToolsUpdate: "Apple's developer tools are missing. Run this in a terminal, then try again:",
     updateFailed: "The update did not finish.",
     accessTitle: "One permission is missing",
     accessTitleTwo: "Two permissions are missing",
@@ -58,6 +61,7 @@ const LOCALES = {
     quotaButton: "Pick another model",
     quotaNote: "With another model, it does not speak: write to it.",
     quotaNoteVoice: "To talk to it, pick Gemini Live under “Voice”.",
+    writesText: "With this model, it does not speak: write to it.",
     offText: "It no longer asks you anything, even to pay, delete or send. Approvals are off in Hermes.",
     offLink: "Turn them back on in Hermes",
     waiting: "I'm listening",
@@ -73,6 +77,7 @@ const LOCALES = {
     type: "Or type",
     typeMicOff: "Mic off: type to it",
     send: "Send",
+    sendLater: "It goes as soon as Talaria is ready.",
     close: "Close Talaria",
     micOn: "Mic on",
     micOff: "Mic off",
@@ -96,7 +101,7 @@ const LOCALES = {
     waysTitle: "Write to it, or go through Hermes",
     wayWrite: "Write to it",
     wayWriteText: "Move the mouse over the capsule, then click the keyboard.",
-    wayWriteTextPc: "Click “Talk to it” at the top of this page, then type.",
+    wayWriteTextPc: "Call it, then type in the field on this page.",
     wayHermes: "In a Hermes conversation",
     wayHermesText: "Ask your Hermes agent to do something on the screen. Talaria does it, and the answer stays in the conversation.",
     wayLong: "For a long job",
@@ -119,7 +124,7 @@ const LOCALES = {
     never3: "Type a card number or an IBAN",
     addTitle: "Protect a site or an app",
     addText: "Large banks already are. Not sure about yours? Open its site and paste its address here.",
-    addField: "mybank.com, or the name of an app",
+    addField: "mybank.com or an app",
     addButton: "Add",
     addSite: "Site",
     addApp: "App",
@@ -162,7 +167,7 @@ const LOCALES = {
     keepOffName: "No",
     keepEachName: "Separate",
     keepOneName: "In a row",
-    keepOff: "Nothing in Hermes. A history stays on your computer.",
+    keepOff: "Nothing in Hermes, except what it hands to your agent. A history stays on your computer.",
     keepEach: "One conversation each time you call it.",
     keepOne: "All in a row, in a single “Talaria” conversation.",
     past: "See or erase the conversations kept on this computer",
@@ -253,6 +258,9 @@ const LOCALES = {
     updateTextPc: "Une nouvelle version t'attend. Talaria se ferme, se met à jour et se rouvre.",
     updateButton: "Mettre à jour",
     updateBusy: "Mise à jour…",
+    updatingText: "Compte une à deux minutes. Talaria se rouvre toute seule, puis ton Mac te redemande les accès.",
+    updatingTextPc: "Talaria se rouvre toute seule dès que c'est fini.",
+    noToolsUpdate: "Il manque les outils de développement d'Apple. Lance ceci dans un terminal, puis réessaie :",
     updateFailed: "La mise à jour n'a pas abouti.",
     accessTitle: "Il manque un accès",
     accessTitleTwo: "Il manque deux accès",
@@ -267,6 +275,7 @@ const LOCALES = {
     quotaButton: "Choisir un autre modèle",
     quotaNote: "Avec un autre modèle, elle ne parle pas : écris-lui.",
     quotaNoteVoice: "Pour lui parler, prends Gemini Live dans « Voix ».",
+    writesText: "Avec ce modèle, elle ne parle pas : écris-lui.",
     offText: "Elle ne te demande plus rien, même pour payer, supprimer ou envoyer. Les validations sont coupées dans Hermes.",
     offLink: "Les remettre dans Hermes",
     waiting: "Je t'écoute",
@@ -282,6 +291,7 @@ const LOCALES = {
     type: "Ou écris-lui",
     typeMicOff: "Micro coupé : écris-lui",
     send: "Envoyer",
+    sendLater: "Ça part dès que Talaria est prête.",
     close: "Fermer Talaria",
     micOn: "Micro ouvert",
     micOff: "Micro coupé",
@@ -305,7 +315,7 @@ const LOCALES = {
     waysTitle: "Lui écrire, ou passer par Hermes",
     wayWrite: "Lui écrire",
     wayWriteText: "Passe la souris sur la capsule, puis clique sur le clavier.",
-    wayWriteTextPc: "Clique sur « Lui parler » en haut de cette page, puis écris.",
+    wayWriteTextPc: "Appelle-la, puis écris dans le champ de cette page.",
     wayHermes: "Dans une discussion Hermes",
     wayHermesText: "Demande à ton agent Hermes de faire quelque chose à l'écran. Talaria le fait, et la réponse reste dans la discussion.",
     wayLong: "Pour un long travail",
@@ -328,7 +338,7 @@ const LOCALES = {
     never3: "Taper un numéro de carte ou un IBAN",
     addTitle: "Protéger un site ou une app",
     addText: "Les grandes banques le sont déjà. Un doute sur la tienne ? Ouvre son site et colle son adresse ici.",
-    addField: "mabanque.fr, ou le nom d'une app",
+    addField: "mabanque.fr ou une app",
     addButton: "Ajouter",
     addSite: "Site",
     addApp: "App",
@@ -371,7 +381,7 @@ const LOCALES = {
     keepOffName: "Non",
     keepEachName: "Séparés",
     keepOneName: "À la suite",
-    keepOff: "Rien dans Hermes. Un historique reste sur ton ordinateur.",
+    keepOff: "Rien dans Hermes, sauf ce qu'elle confie à ton agent. Un historique reste sur ton ordinateur.",
     keepEach: "Une discussion à chaque fois que tu l'appelles.",
     keepOne: "Tout à la suite, dans une seule discussion « Talaria ».",
     past: "Voir ou effacer les échanges gardés sur cet ordinateur",
@@ -462,6 +472,9 @@ const LOCALES = {
     updateTextPc: "Hay una nueva versión. Talaria se cierra, se actualiza y se vuelve a abrir.",
     updateButton: "Actualizar",
     updateBusy: "Actualizando…",
+    updatingText: "Calcula uno o dos minutos. Talaria se vuelve a abrir sola y tu Mac vuelve a pedirte los permisos.",
+    updatingTextPc: "Talaria se vuelve a abrir sola en cuanto termina.",
+    noToolsUpdate: "Faltan las herramientas de desarrollo de Apple. Ejecuta esto en un terminal y vuelve a intentarlo:",
     updateFailed: "La actualización no ha terminado.",
     accessTitle: "Falta un permiso",
     accessTitleTwo: "Faltan dos permisos",
@@ -476,6 +489,7 @@ const LOCALES = {
     quotaButton: "Elegir otro modelo",
     quotaNote: "Con otro modelo, no habla: escríbele.",
     quotaNoteVoice: "Para hablarle, elige Gemini Live en «Voz».",
+    writesText: "Con este modelo, no habla: escríbele.",
     offText: "Ya no te pregunta nada, ni para pagar, eliminar o enviar. Las validaciones están desactivadas en Hermes.",
     offLink: "Volver a activarlas en Hermes",
     waiting: "Te escucho",
@@ -491,6 +505,7 @@ const LOCALES = {
     type: "O escríbele",
     typeMicOff: "Micrófono apagado: escríbele",
     send: "Enviar",
+    sendLater: "Se envía en cuanto Talaria esté lista.",
     close: "Cerrar Talaria",
     micOn: "Micrófono encendido",
     micOff: "Micrófono apagado",
@@ -514,7 +529,7 @@ const LOCALES = {
     waysTitle: "Escribirle, o pasar por Hermes",
     wayWrite: "Escribirle",
     wayWriteText: "Pasa el ratón por la cápsula y haz clic en el teclado.",
-    wayWriteTextPc: "Haz clic en «Hablarle», arriba en esta página, y escribe.",
+    wayWriteTextPc: "Llámala y escribe en el campo de esta página.",
     wayHermes: "En una conversación de Hermes",
     wayHermesText: "Pide a tu agente Hermes que haga algo en la pantalla. Talaria lo hace, y la respuesta queda en la conversación.",
     wayLong: "Para un trabajo largo",
@@ -537,7 +552,7 @@ const LOCALES = {
     never3: "Escribir un número de tarjeta o un IBAN",
     addTitle: "Proteger un sitio o una app",
     addText: "Los grandes bancos ya lo están. ¿Dudas del tuyo? Abre su sitio y pega aquí su dirección.",
-    addField: "mibanco.es, o el nombre de una app",
+    addField: "mibanco.es o una app",
     addButton: "Añadir",
     addSite: "Sitio",
     addApp: "App",
@@ -580,7 +595,7 @@ const LOCALES = {
     keepOffName: "No",
     keepEachName: "Separadas",
     keepOneName: "Seguidas",
-    keepOff: "Nada en Hermes. Queda un historial en tu ordenador.",
+    keepOff: "Nada en Hermes, salvo lo que le confía a tu agente. Queda un historial en tu ordenador.",
     keepEach: "Una conversación cada vez que la llamas.",
     keepOne: "Todo seguido, en una sola conversación «Talaria».",
     past: "Ver o borrar las conversaciones guardadas en este ordenador",
@@ -671,6 +686,9 @@ const LOCALES = {
     updateTextPc: "Eine neue Version ist da. Talaria schließt sich, aktualisiert sich und öffnet sich wieder.",
     updateButton: "Aktualisieren",
     updateBusy: "Wird aktualisiert…",
+    updatingText: "Rechne mit ein bis zwei Minuten. Talaria öffnet sich von selbst wieder, dann fragt dein Mac erneut nach den Zugriffen.",
+    updatingTextPc: "Talaria öffnet sich von selbst wieder, sobald es fertig ist.",
+    noToolsUpdate: "Die Entwicklerwerkzeuge von Apple fehlen. Führe dies im Terminal aus und versuch es dann noch einmal:",
     updateFailed: "Die Aktualisierung wurde nicht abgeschlossen.",
     accessTitle: "Ein Zugriff fehlt",
     accessTitleTwo: "Zwei Zugriffe fehlen",
@@ -685,6 +703,7 @@ const LOCALES = {
     quotaButton: "Anderes Modell wählen",
     quotaNote: "Mit einem anderen Modell spricht sie nicht: Schreib ihr.",
     quotaNoteVoice: "Um mit ihr zu sprechen, nimm Gemini Live unter „Stimme“.",
+    writesText: "Mit diesem Modell spricht sie nicht: Schreib ihr.",
     offText: "Sie fragt dich nichts mehr, auch nicht vor dem Bezahlen, Löschen oder Senden. Die Freigaben sind in Hermes ausgeschaltet.",
     offLink: "In Hermes wieder einschalten",
     waiting: "Ich höre zu",
@@ -700,6 +719,7 @@ const LOCALES = {
     type: "Oder schreib ihr",
     typeMicOff: "Mikrofon aus: Schreib ihr",
     send: "Senden",
+    sendLater: "Das geht raus, sobald Talaria bereit ist.",
     close: "Talaria schließen",
     micOn: "Mikrofon an",
     micOff: "Mikrofon aus",
@@ -723,7 +743,7 @@ const LOCALES = {
     waysTitle: "Ihr schreiben oder über Hermes gehen",
     wayWrite: "Ihr schreiben",
     wayWriteText: "Fahr mit der Maus über die Kapsel und klick auf die Tastatur.",
-    wayWriteTextPc: "Klick oben auf dieser Seite auf „Mit ihr sprechen“ und schreib.",
+    wayWriteTextPc: "Ruf sie, dann schreib in das Feld auf dieser Seite.",
     wayHermes: "In einem Hermes-Gespräch",
     wayHermesText: "Bitte deinen Hermes-Agenten, etwas auf dem Bildschirm zu tun. Talaria macht es, und die Antwort bleibt im Gespräch.",
     wayLong: "Für eine lange Arbeit",
@@ -746,7 +766,7 @@ const LOCALES = {
     never3: "Eine Kartennummer oder IBAN eingeben",
     addTitle: "Eine Website oder App schützen",
     addText: "Die großen Banken sind es schon. Nicht sicher bei deiner? Öffne ihre Website und füge die Adresse hier ein.",
-    addField: "meinebank.de oder ein App-Name",
+    addField: "meinebank.de oder App",
     addButton: "Hinzufügen",
     addSite: "Website",
     addApp: "App",
@@ -789,7 +809,7 @@ const LOCALES = {
     keepOffName: "Nein",
     keepEachName: "Getrennt",
     keepOneName: "Fortlaufend",
-    keepOff: "Nichts in Hermes. Ein Verlauf bleibt auf deinem Computer.",
+    keepOff: "Nichts in Hermes, außer dem, was sie deinem Agenten gibt. Ein Verlauf bleibt auf deinem Computer.",
     keepEach: "Ein Gespräch jedes Mal, wenn du sie rufst.",
     keepOne: "Alles nacheinander, in einem einzigen Gespräch „Talaria“.",
     past: "Gespräche auf diesem Computer ansehen oder löschen",
@@ -835,7 +855,7 @@ const LOCALES = {
     unreachableSub: "Prüfe in den Plugin-Einstellungen, ob das Talaria-Plugin aktiviert ist, und versuche es erneut.",
     open: "Talaria öffnen",
     start: "Talaria starten",
-    stop: "Talaria beenden",
+    stop: "Talaria stoppen",
     toggle: "Talaria: Zuhören starten oder beenden",
     idle: "Talaria",
     connecting: "Verbinden…",
@@ -889,7 +909,7 @@ const CSS = `
 .tal-link .codicon{transition:transform .15s}.tal-link[aria-expanded=false] .codicon{transform:rotate(-90deg)}
 .tal .tal-jump{position:absolute;z-index:1;top:14px;right:14px}
 
-.tal main[data-live]{min-height:27rem;padding:20px 0 0}
+.tal main[data-live]{min-height:27rem;padding:20px 0 24px}
 .tal .tal-you{color:var(--tal-mute);max-width:36rem;text-wrap:balance;overflow-wrap:anywhere}
 .tal .tal-big{margin-top:10px;font-size:1.9rem;line-height:1.28;font-weight:300;letter-spacing:-.012em;max-width:19em;text-wrap:balance;white-space:pre-line;overflow-wrap:anywhere}
 .tal .tal-big[data-long]{font-size:1.12rem;line-height:1.6;font-weight:400;letter-spacing:0;text-align:left;max-width:36rem;text-wrap:pretty}
@@ -908,7 +928,7 @@ const CSS = `
 
 .tal-about{width:min(100%,44rem);margin:0 auto;display:grid;gap:40px}
 .tal-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px 44px}
-.tal .tal-about h2{font-size:1.125rem;line-height:1.4;font-weight:500;margin-bottom:12px}
+.tal .tal-about h2{font-size:1.125rem;line-height:1.4;font-weight:500;margin-bottom:12px}.tal h2:focus{outline:none}
 .tal h3{font-size:.875rem;font-weight:600}
 .tal-note{font-size:var(--tal-small);line-height:1.5;color:var(--tal-mute);text-wrap:pretty}.tal-told{color:var(--tal-ink)}
 .tal .tal-glass+.tal-note{margin-top:9px}
@@ -956,12 +976,13 @@ const CSS = `
 .tal-menu [role=menuitemradio]{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:34px;padding:4px 10px;border-radius:4px;font-size:.875rem;text-align:left;cursor:pointer}.tal-menu [role=menuitemradio]:is(:hover,:focus){background:var(--tal-hover);outline:none}.tal-menu [role=menuitemradio][data-disabled]{opacity:.45}
 .tal-menu small{font-size:var(--tal-small);font-weight:400;color:var(--tal-faint)}.tal-menu p{margin:0;padding:0 10px 6px;font-size:var(--tal-small);font-weight:400;line-height:1.45;color:var(--tal-mute);text-wrap:pretty}
 
-@property --tal-turn{syntax:"<angle>";inherits:true;initial-value:0deg}@keyframes tal-turn{to{--tal-turn:360deg}}
+@keyframes tal-turn{to{transform:rotate(1turn)}}
 .tal-glass{position:relative;width:max-content;max-width:100%;border-radius:29px;padding:6px;color:rgba(255,255,255,.96);font:14px/20px -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:linear-gradient(rgba(13,13,31,.72),rgba(13,13,31,.72)),linear-gradient(rgba(10,10,23,.5),rgba(10,10,23,.5));box-shadow:0 5px 18px rgba(0,0,0,.2)}
-.tal-rim{position:absolute;inset:0;border-radius:29px;overflow:hidden;pointer-events:none;animation:tal-turn 12s linear infinite;--paint:conic-gradient(from var(--tal-turn),#ff7399,#ffb86b,#faed85,#73edad,#61c7ff,#ad8cff,#ff7399)}
+.tal-rim{position:absolute;inset:0;border-radius:29px;overflow:hidden;pointer-events:none}
 .tal-rim i{position:absolute;inset:0;filter:blur(3px);opacity:.55}
-.tal-rim i::before,.tal-rim::after{content:"";position:absolute;inset:0;border-radius:29px;background:var(--paint);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
-.tal-rim i::before{padding:4px}.tal-rim::after{padding:1.5px;opacity:.9}
+.tal-rim b{position:absolute;inset:0;border-radius:29px;overflow:hidden;-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.tal-rim i b{padding:4px}.tal-rim>b{padding:1.5px;opacity:.9}
+.tal-rim b::before{content:"";position:absolute;left:-10%;top:50%;width:120%;aspect-ratio:1;margin-top:-60%;background:conic-gradient(#ff7399,#ffb86b,#faed85,#73edad,#61c7ff,#ad8cff,#ff7399);animation:tal-turn 12s linear infinite}
 .tal-cap{display:flex;align-items:center;gap:10px;min-height:46px}.tal-cap .tal-orb{width:51px;margin:-2.5px}.tal-cap>span{color:rgba(255,255,255,.8)}
 .tal-cap>i{width:34px;height:34px;margin:0 6px 0 4px;border-radius:50%;display:grid;place-items:center;flex:none;background:rgba(255,255,255,.13)}.tal-cap>i::before{content:"";width:10px;height:10px;border-radius:2px;background:rgba(255,255,255,.92)}
 
@@ -1367,8 +1388,11 @@ function when(at, language) {
 }
 
 const chevron = jsx(Codicon, { name: 'chevron-down', size: '0.875rem' })
-/** The keyboard follows: what one has just pressed is gone from the page. */
-const focusOn = what => requestAnimationFrame(() => document.querySelector(what)?.focus({ preventScroll: true }))
+/** What one has just pressed is gone from the page: back to the top, and the keyboard follows. */
+const backToTop = () => requestAnimationFrame(() => {
+  document.querySelector('.tal')?.scrollTo({ top: 0 })
+  document.querySelector('.tal-go')?.focus({ preventScroll: true })
+})
 
 // ── During a session ──
 
@@ -1432,33 +1456,39 @@ function Dock({ state, t, settings }) {
   const draft = useValue($draft)
   const field = useRef(null)
   const [open, setOpen] = useState(false)
+  const [later, setLater] = useState(false) // sent while it was still connecting
   const ready = state.phase === 'live'
   const held = state.mode === 'confirm' // an answer is waited for: nothing else to press
   const long = scene(state, t).big.length > LONG
   useEffect(() => {
     if (!held && document.activeElement === document.body) field.current?.focus({ preventScroll: true })
   }, [held])
-  const submit = async event => {
-    event.preventDefault()
-    const text = draft.trim()
-    if (!text || !ready) return
+  const say = async () => {
+    const text = $draft.get().trim()
+    if (!text) return
     const answer = await command('say', { text })
     if (answer?.ok) $draft.set('')
     else host.notify({ kind: 'error', message: t('failed') })
   }
+  useEffect(() => {
+    if (!ready || !later) return
+    setLater(false)
+    void say()
+  }, [ready, later])
   const mic = t(state.mic ? 'micOn' : 'micOff')
   const type = t(state.mic ? 'type' : 'typeMicOff')
   return jsxs('div', {
     className: 'tal-dock', 'data-hold': held ? '' : undefined, 'data-long': long && !open ? '' : undefined,
     children: [
-      jsxs('form', { className: 'tal-bar', onSubmit: submit, children: [
+      jsxs('form', { className: 'tal-bar', onSubmit: event => { event.preventDefault(); if (ready) void say(); else setLater(Boolean(draft.trim())) }, children: [
         jsx('button', { type: 'button', className: 'tal-ico', disabled: !ready, 'aria-pressed': !state.mic, 'aria-label': mic, title: mic, onClick: () => void command('mic'), children: jsx(Codicon, { name: 'mic', size: '1.125rem' }) }),
-        jsx('input', { ref: field, value: draft, onChange: event => $draft.set(event.target.value), placeholder: type, 'aria-label': type, autoComplete: 'off', maxLength: 4000 }),
+        jsx('input', { ref: field, value: draft, onChange: event => { setLater(false); $draft.set(event.target.value) }, placeholder: type, 'aria-label': type, autoComplete: 'off', maxLength: 4000 }),
         draft.trim() ? jsx('button', { type: 'submit', className: 'tal-send', children: t('send') }) : null
       ] }),
+      jsx('div', { role: 'status', children: later ? jsx('p', { className: 'tal-soft', children: t('sendLater') }) : null }),
       jsxs('div', { className: 'tal-under', children: [
         jsxs('button', { type: 'button', className: 'tal-link', 'aria-expanded': open, onClick: () => setOpen(!open), children: [chevron, t('settings')] }),
-        jsx('button', { type: 'button', className: 'tal-link', onClick: () => void command('stop').then(() => focusOn('.tal-go')), children: t('close') })
+        jsx('button', { type: 'button', className: 'tal-link', onClick: () => void command('stop').then(backToTop), children: t('close') })
       ] }),
       open ? jsxs(Fragment, { children: [alone(state) ? null : jsx('p', { className: 'tal-soft', children: t('liveNote') }), jsx('div', { className: 'tal-rows', children: settings })] }) : null
     ]
@@ -1476,6 +1506,12 @@ const INSTALL_ERRORS = {
 
 /** On a Mac, Gemini Live looks and acts by itself: the model only serves what comes from a Hermes conversation. */
 const alone = state => onMac(state) && state.brain?.engine === 'gemini'
+
+/** Hermes's approvals: 'off', 'on', or '' as long as nobody knows. The page's own server reads them now; the app says them when a request comes. */
+const approvals = state => {
+  const mode = state.approvals || state.brain?.approvals
+  return mode === 'off' ? 'off' : mode ? 'on' : ''
+}
 
 const accesses = state => ['accessibility', 'screen'].filter(name => state.permissions && !state.permissions[name])
 const deaf = state => Boolean(state.permissions) && !state.permissions.microphone
@@ -1504,9 +1540,11 @@ function approvalsHref() {
 const code = (text, key) => jsx('code', { children: text }, key)
 const soft = (text, key) => jsx('p', { className: 'tal-soft', children: text }, key)
 
+/** Wayland: the desktop gives the keys itself, none is offered here. */
+const noKeys = state => state.shortcuts?.length === 0
+
 /** What a failed install or update says: its sentence, then what to run or what was answered. */
-function failure(error, otherwise, t) {
-  const known = INSTALL_ERRORS[error]
+function failure(error, otherwise, t, known = INSTALL_ERRORS[error]) {
   return [t(known?.text || otherwise), known ? code(known.code, 'code') : error === 'failed' ? null : soft(error, 'error')]
 }
 
@@ -1517,11 +1555,11 @@ function Home({ state, t, models, onShortcut }) {
   const keys = state.keys ?? 'ctrl+space'
   const go = (label, run, extra) => jsx('button', { type: 'button', className: 'tal-go', onClick: run, ...extra, children: label }, 'go')
   const microphone = () => void command('permissions', { which: 'microphone' })
-  const talk = go(sending === 'start' ? t('starting') : t(now === 'closed' ? 'closedButton' : 'readyButton'), () => void start())
+  const talk = go(sending === 'start' ? t('starting') : t({ closed: 'closedButton', writes: 'wayWrite' }[now] || 'readyButton'), () => void start())
   const top = (title, text, ...rest) => jsxs('div', { className: 'tal-head', children: [
     jsx('h1', { children: title }),
-    now === 'error' || now === 'quota' ? jsx('p', { className: 'tal-lead', role: 'alert', children: text }) : jsx('p', { className: 'tal-lead', children: jsx(Rich, { text, keys, t, onLink: onShortcut }) }),
-    state.brain?.approvals === 'off' ? jsxs('div', { className: 'tal-alarm', children: [
+    now === 'error' || now === 'quota' ? jsx('p', { className: 'tal-lead', role: 'alert', children: text }) : text && jsx('p', { className: 'tal-lead', children: jsx(Rich, { text, keys, t, onLink: onShortcut }) }),
+    approvals(state) === 'off' ? jsxs('div', { className: 'tal-alarm', children: [
       jsx(Codicon, { name: 'warning' }), jsx('p', { children: t('offText') }),
       jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t('offLink') })
     ] }, 'off') : null,
@@ -1531,7 +1569,8 @@ function Home({ state, t, models, onShortcut }) {
     ...(state.update && now !== 'install' ? news() : [])
   ] })
   const news = () => {
-    const [text, more] = state.update_error && !state.updating ? failure(state.update_error, 'updateFailed', t) : [t('updateText'), null]
+    const [text, more] = state.updating ? [t('updatingText')] : !state.update_error ? [t('updateText')]
+      : failure(state.update_error, 'updateFailed', t, state.update_error === 'no_tools' ? { ...INSTALL_ERRORS.no_tools, text: 'noToolsUpdate' } : undefined)
     return [soft(text, 'news'), more, jsx('button', { type: 'button', className: 'tal-quiet', 'aria-disabled': state.updating || undefined, onClick: () => !state.updating && void quiet('update'), children: t(state.updating ? 'updateBusy' : 'updateButton') }, 'update')]
   }
   switch (now) {
@@ -1540,8 +1579,8 @@ function Home({ state, t, models, onShortcut }) {
       const [text, more] = state.install_error ? failure(state.install_error, 'installFailed', t) : [t('installText')]
       return top(t('installTitle'), text, more, go(t(more === undefined ? 'installButton' : 'retry'), () => void command('install')), more === undefined ? soft(t('installNote'), 'note') : null)
     }
-    case 'updating': return top(t('updateBusy'), t('updateText'))
-    case 'closed': return top(t('closedTitle'), t('closedText'), talk)
+    case 'updating': return top(t('updateBusy'), t('updatingText'))
+    case 'closed': return top(t('closedTitle'), noKeys(state) ? null : t('closedText'), talk)
     case 'access': {
       const lacks = accesses(state)
       return top(t(lacks[1] ? 'accessTitleTwo' : 'accessTitle'), t(lacks[1] ? 'accessTwo' : lacks[0] === 'screen' ? 'accessSee' : 'accessAct'),
@@ -1552,7 +1591,7 @@ function Home({ state, t, models, onShortcut }) {
     case 'quota': return top(t('quotaTitle'), state.status, jsx(Fragment, { children: models(true) }, 'models'),
       state.brain?.engine === 'gemini' ? null : soft(t('quotaNote') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), 'note'),
       jsx('button', { type: 'button', className: 'tal-link', onClick: () => void start(), children: t('retry') }, 'retry'))
-    case 'writes': return top(t('readyTitle'), t('quotaNote') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), talk)
+    case 'writes': return top(t('readyTitle'), t('writesText') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), talk)
     case 'taken': return top(t('readyTitle'), t(state.shortcuts?.length ? 'takenText' : 'takenAlone'), talk, deaf(state) ? jsx('button', { type: 'button', className: 'tal-link', onClick: microphone, children: t('micButton') }, 'mic') : null)
     default: return top(t('readyTitle'), t('readyText'), talk)
   }
@@ -1570,15 +1609,14 @@ const BLUE = { mac: '#2156db', pc: '#3b82f6' } // the capsule's own when the per
 function Talk({ state, t }) {
   const mac = onMac(state)
   const keys = state.keys ?? 'ctrl+space'
-  const off = state.brain?.approvals === 'off'
   // The Mac app does not show yet what it hands to the agent.
-  const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t(mac || off ? 'wayLongTextOff' : 'wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
-  const list = [[t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(state.shortcut === null ? [] : [['[KEY]', t('keyAgain')]]), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
+  const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t(mac || approvals(state) !== 'on' ? 'wayLongTextOff' : 'wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
+  const list = [[t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(state.shortcut === null || !state.running && noKeys(state) ? [] : [['[KEY]', t('keyAgain')]]), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),
     jsxs('div', { className: 'tal-glass', role: 'img', 'aria-label': t('capsuleLabel'), children: [
       jsxs('div', { className: 'tal-cap', children: [jsx(Orb, { mode: 'listening', tone: 'on', color: state.brain?.color || BLUE[mac ? 'mac' : 'pc'], pixels: 128 }), jsx('span', { children: t('capsuleSay') }), jsx('i', {})] }),
-      jsx('div', { className: 'tal-rim', children: jsx('i', {}) })
+      jsxs('div', { className: 'tal-rim', children: [jsx('i', { children: jsx('b', {}) }), jsx('b', {})] })
     ] }),
     jsx('p', { className: 'tal-note', children: t('capsuleText') }),
     jsxs('div', { className: 'tal-say', children: [jsx('h3', { children: t('sayTitle') }), jsxs('ul', { children: [jsx('li', { children: t('sayShare') }), jsx('li', { children: t('sayClick') })] })] }),
@@ -1590,14 +1628,14 @@ function Talk({ state, t }) {
 const note = (text, key) => jsx('p', { className: 'tal-note', children: text }, key)
 
 function Guard({ state, t }) {
-  const off = state.brain?.approvals === 'off'
+  const asks = approvals(state)
   const order = jsx('p', { children: t('guardOrder') }, 'order')
   const part = (title, body) => jsxs('div', { children: [title ? jsx('h3', { children: title }) : null, body] }, title || 'never')
   const never = jsx('ul', { className: 'tal-note tal-never', children: ['never1', 'never2', 'never3'].map(key => jsx('li', { children: t(key) }, key)) })
   return jsxs('section', { children: [
-    jsx('h2', { children: t(off ? 'neverTitleOff' : 'guardTitle') }),
+    jsx('h2', { children: t(asks === 'off' ? 'neverTitleOff' : 'guardTitle') }),
     jsxs('div', { className: 'tal-guard', children: [
-      ...(off ? [part('', never), order] : [order, part(t('yesTitle'), note(t('yesText'))), part(t('secondsTitle'), note(t('secondsText'))), part(t('neverTitle'), never)]),
+      ...(asks === 'off' ? [part('', never), order] : [order, ...(asks ? [part(t('yesTitle'), note(t('yesText'))), part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never)]),
       state.running && state.brain?.protected ? jsx(Protect, { state, t }, 'add') : null
     ] }),
     jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')]] })
@@ -1616,8 +1654,9 @@ function Protect({ state, t }) {
   const [asked, setAsked] = useState(null) // on its way to Hermes
   const { choosing, choice, choice_error: error } = state
   useEffect(() => {
-    if (!asked || choosing || choice !== asked.which) return
+    if (!asked || choosing) return
     setAsked(null)
+    if (choice !== asked.which) return // another choice has come since: the list alone says whether this one was kept
     setTold(error || '')
     if (!error && asked.which === 'protect' && $site.get().trim() === asked.text) $site.set('')
     if (!error && document.activeElement === document.body) field.current?.focus({ preventScroll: true })
@@ -1707,7 +1746,7 @@ function useChoices(state, t) {
     const answer = await quiet('choose', { which, text })
     if (!answer?.ok) setRefused({ [which]: why(answer, t) })
   }
-  const error = (...rows) => rows.map(which => refused[which] || (state.choice === which && !state.choosing && state.choice_error) || '').find(Boolean)
+  const error = (...rows) => rows.map(which => refused[which] || (which === 'color' ? state.color_error : state.choice === which && !state.choosing && state.choice_error) || '').find(Boolean)
   return { choose, error, busy: Boolean(state.choosing) }
 }
 
@@ -1866,12 +1905,12 @@ function Extra({ state, t, open, onOpen, shortcut }) {
   const [ask, refused] = useApp(t)
   const opens = state.autostart
   return jsxs('details', { className: 'tal-more tal-extra', open, onToggle: event => onOpen(event.currentTarget.open), children: [
-    jsxs('summary', { children: [chevron, jsxs('span', { children: [t('moreTitle'), ' ', jsx('small', { children: t('moreList') })] })] }),
+    jsxs('summary', { children: [chevron, jsxs('span', { children: [t('moreTitle'), ' ', noKeys(state) ? null : jsx('small', { children: t('moreList') })] })] }),
     jsxs('div', { className: 'tal-rows', children: [
       state.shortcuts?.length ? jsx(ShortcutRow, { state, t, at: shortcut }) : null,
       onMac(state) ? jsx(Row, { title: t('slow'), sub: t('slowText'), error: refused.guided, children: jsx(Switch, { title: t('slow'), on: Boolean(state.guided), onClick: () => void ask('guided') }) }) : null,
       opens ? jsx(Row, { title: t('login'), sub: t(opens === 'refused' ? 'loginRefused' : 'loginText'), told: opens === 'refused', error: refused.autostart || refused.quit,
-        link: jsx('button', { type: 'button', className: 'tal-inline', onClick: () => void ask('quit').then(done => done && focusOn('.tal-go')), children: t('quit') }),
+        link: jsx('button', { type: 'button', className: 'tal-inline', onClick: () => void ask('quit').then(done => done && backToTop()), children: t('quit') }),
         children: jsx(Switch, { title: t('login'), on: opens === 'on', onClick: () => void ask('autostart', opens === 'on' ? 'off' : 'on') }) }) : null
     ] })
   ] })
@@ -1887,6 +1926,7 @@ function Page() {
   const [fold, setFold] = useState(false)
   const [aim, setAim] = useState(0) // « choisis un autre raccourci » was pressed
   const settings = useRef(null)
+  const title = useRef(null) // of the settings
   const shortcut = useRef(null)
   useEffect(() => {
     void refresh()
@@ -1900,7 +1940,9 @@ function Page() {
     jsx('style', { children: CSS }),
     jsxs('div', { className: 'tal-in', children: [body, more] })
   ] })
-  const plain = (title, text, more) => frame('off', 'idle', jsxs('main', { children: [jsx(Orb, { mode: 'idle', tone: 'off' }), jsxs('div', { className: 'tal-head', children: [jsx('h1', { children: title }), jsx('p', { className: 'tal-lead', children: text }), more] })] }))
+  // The sphere always has the same place in the tree: from rest to session and back, it is one and the same.
+  const sphere = (orb, words, { live, jump = null } = {}) => jsxs(Fragment, { children: [jump, jsxs('main', { 'data-live': live ? '' : undefined, children: [orb, words] })] })
+  const plain = (title, text, more) => frame('off', 'idle', sphere(jsx(Orb, { mode: 'idle', tone: 'off' }), jsxs('div', { className: 'tal-head', children: [jsx('h1', { children: title }), jsx('p', { className: 'tal-lead', children: text }), more] })))
   if (down) return plain(t('unreachable'), t('unreachableSub'), jsxs(Fragment, { children: [
     jsx('button', { type: 'button', className: 'tal-go', onClick: () => void refresh(), children: t('retry') }), soft([host.state?.profile?.get?.(), down].filter(Boolean).join(' : '))] }))
   if (!state) return frame('off', 'idle', null)
@@ -1914,18 +1956,21 @@ function Page() {
     : now === 'quota' || now === 'error' ? 'warn' : out || now === 'access' ? 'off' : 'on'
   const orb = jsx(Orb, { mode: live ? mode : 'idle', tone, part: mode === 'confirm' && countdown?.total ? countdown.left / countdown.total : null })
   const brain = short => [jsx(BrainRows, { state, t, short }, 'brain'), jsx(ColourRow, { state, t }, 'colour')]
-  if (live) return frame(tone, mode, jsxs('main', { 'data-live': '', children: [orb, jsx(Stage, { state, t })] }), jsx(Dock, { state, t, settings: brain(true) }))
+  if (live) return frame(tone, mode, sphere(orb, jsx(Stage, { state, t }), { live }), jsx(Dock, { state, t, settings: brain(true) }))
 
   const kept = state.brain || {}
   const [model, colour] = brain(false)
-  return frame(tone, 'idle', jsxs(Fragment, { children: [
-    out ? null : jsxs('button', { type: 'button', className: 'tal-link tal-jump', onClick: () => settings.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }), children: [t('settings'), chevron] }),
-    jsxs('main', { children: [orb, jsx(Home, { state, t, models: go => jsx(Models, { state, t, go }), onShortcut: () => { setFold(true); setAim(aim + 1) } })] })
-  ] }), jsxs('div', { className: 'tal-about', children: [
+  const toSettings = () => {
+    settings.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' })
+    title.current?.focus({ preventScroll: true })
+  }
+  const jump = out ? null : jsxs('button', { type: 'button', className: 'tal-link tal-jump', onClick: toSettings, children: [t('settings'), chevron] })
+  const home = jsx(Home, { state, t, models: go => jsx(Models, { state, t, go }), onShortcut: () => { setFold(true); setAim(aim + 1) } })
+  return frame(tone, 'idle', sphere(orb, home, { jump }), jsxs('div', { className: 'tal-about', children: [
     jsxs('div', { className: 'tal-two', children: [jsx(Talk, { state, t }), jsx(Guard, { state, t })] }),
     jsxs('section', { ref: settings, children: [
       out ? note(t('closedSettings')) : jsxs(Fragment, { children: [
-        jsx('h2', { children: t('settings') }),
+        jsx('h2', { ref: title, tabIndex: -1, children: t('settings') }),
         jsxs('div', { className: 'tal-rows', children: [
           kept.engine ? jsx(VoiceRow, { state, t }) : null,
           model,

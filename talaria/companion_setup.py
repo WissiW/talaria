@@ -90,9 +90,9 @@ def command(platform: str = sys.platform) -> list[str]:
 
 def own_environment() -> dict[str, str]:
     """This environment, without what Hermes granted or noted for the one conversation that started us: an agent
-    started later would inherit a yes to everything."""
+    started later would inherit a yes to everything. Nor the mark of the agent Talaria hands work to."""
     ours = ("HERMES_YOLO_MODE", "HERMES_ACCEPT_HOOKS", "HERMES_SESSION_SOURCE", "HERMES_SESSION_SOURCE_EXPLICIT",
-            "HERMES_SINGLE_QUERY_SESSION", "HERMES_CRON_SESSION")
+            "HERMES_SINGLE_QUERY_SESSION", "HERMES_CRON_SESSION", "TALARIA_AGENT")
     return {name: value for name, value in os.environ.items() if name not in ours}
 
 

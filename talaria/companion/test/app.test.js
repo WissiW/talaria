@@ -291,6 +291,22 @@ test('a choice this computer cannot keep is not said to be kept', async t => {
   assert.deepEqual([hello.ok, hello.error, hello.state.hello], [false, 'not_kept', true])
 })
 
+test('a choice is answered at once, and the state says what became of it: Hermes may take longer than the page waits', async t => {
+  const app = await launch(t, { platform: 'win32', config: { hermes: 'h' } })
+  app.brain.tell({ type: 'ready', model: 'm', color: '', protected: [] })
+  let done = null
+  app.link.ask('choose', { which: 'protect', text: 'Notes' }).then(answer => { done = answer })
+  await settled(); await settled()
+  assert.ok(done && done.ok && done.state.choosing, 'not after the work')
+  assert.equal((await app.link.ask('choose', { which: 'effort', text: 'low' })).error, 'busy')
+  const { ref } = app.brain.sent.find(m => m.type === 'choose')
+  app.brain.tell({ type: 'chosen', ref, ok: true, protected: [{ kind: 'app', name: 'Notes' }] })
+  await settled()
+  const { choosing, brain } = await app.state()
+  assert.deepEqual([choosing, brain.protected.length], [false, 1])
+  assert.equal((await app.link.ask('choose', { which: 'nothing', text: 'x' })).error, 'unknown_choice')
+})
+
 test('under Wayland no shortcut is offered: the desktop decides there', async t => {
   const before = process.env.XDG_SESSION_TYPE
   process.env.XDG_SESSION_TYPE = 'wayland'

@@ -17,6 +17,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import os
 import re
 import unicodedata
 import uuid
@@ -92,7 +93,8 @@ class Talaria:
             return 12
 
     def policy(self) -> Policy:
-        return Policy.from_settings(self.setting)
+        from .driver import their_policy  # noqa: PLC0415 - an app the person protected runs under another name than its menu's
+        return their_policy(self.setting)
 
     def live_for(self, key: str) -> bool:
         state = self.tracker.get(key)
@@ -102,6 +104,11 @@ class Talaria:
         """Talaria's rails cover its own work: its batches and conversations in live mode. Elsewhere Hermes's own
         rules alone decide, unless the user widened the scope to every conversation."""
         return _IN_BATCH.get() or self.live_for(key) or str(self.setting("guard_scope", "talaria")) == "everywhere"
+
+    @staticmethod
+    def handed() -> bool:
+        """This Hermes was started by Talaria for a request it handed over: what is protected stays so there."""
+        return os.environ.get("TALARIA_AGENT") == "1"
 
     # ── tool ────────────────────────────────────────────────────────────────
     def batch_handler(self, args: dict[str, Any], **kwargs: Any) -> Any:
@@ -154,7 +161,8 @@ class Talaria:
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
         key = session_key({"task_id": task_id, **kwargs})
-        if not self.guards_apply(key):
+        whole = self.guards_apply(key)
+        if not whole and not self.handed():
             return None
         args = args if isinstance(args, dict) else {}
         state = self.tracker.get(key)
@@ -167,6 +175,8 @@ class Talaria:
             return None
         kind, message = verdict
         if kind == "approve":
+            if not whole:   # nobody is in front of that agent to say yes: Hermes's own rules decide, as before
+                return None
             return {"action": "approve", "message": message, "rule_key": self._confirm_key(args, state)}
         return {"action": "block", "message": message}
 

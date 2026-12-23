@@ -299,8 +299,9 @@ def _protect(setting: Callable[[str, Any], Any], save: Callable[[str, Any], None
     from .driver import app_called  # noqa: PLC0415 - Windows, Linux
     policy = Policy.from_settings(setting)
     app = app or app_called(text, sys.platform)
-    site = "" if app else safety.site_of(text)
-    if policy.app_blocked(app or text, running=True) or site and policy.host_blocked(site):
+    # « bitwarden.app » is the app's file, not a site; an address is only compared with addresses.
+    site = "" if app or re.fullmatch(r"(?i)[^./]+\.(?:app|exe)", text.strip()) and policy.app_blocked(text, running=True) else safety.site_of(text)
+    if policy.host_blocked(safety.bare_domain(text)) if site else policy.app_blocked(app or text, running=True):
         return {"ok": False, "error": tr("Déjà protégé.", "Already protected.", "Ya está protegido.", "Schon geschützt.")}
     if not app and not site:
         return {"ok": False, "error": tr("Pour un site, colle son adresse, par exemple mabanque.fr.", "For a site, paste its address, for example mybank.com.",
@@ -417,8 +418,10 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     leave = {"cmd": "autostart", "which": "update", "app": str(Path(dest).resolve() / "Talaria Live.app")}
     code = run(["/bin/bash", str(script), dest, hermes, sys.executable, "-I", link.__file__, json.dumps(leave)])
     if code != 0:
-        out(tr("La compilation a échoué. Le détail est juste au-dessus ; sans les outils de développement d'Apple : ",
-               "The build failed. Details are just above; without Apple's developer tools: ") + "xcode-select --install")
+        from . import setup_steps  # noqa: PLC0415
+        out(tr("La compilation a échoué. Le détail est juste au-dessus.", "The build failed. Details are just above.") + (
+            "" if setup_steps.apple_tools_ready() else
+            tr(" Il manque les outils de développement d'Apple : ", " Apple's developer tools are missing: ") + "xcode-select --install"))
         return code
     # An app left open keeps running the old version (and its brain) until it quits: an update would not show.
     # Quit it cleanly and open the new one.

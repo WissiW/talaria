@@ -261,7 +261,8 @@ function start () {
         break
       }
       case 'choose': {
-        const refused = await session.choose(String(request.which || ''), String(request.text || ''))
+        // A refusal is known at once. The rest may take longer than the page waits: the state says what became of it.
+        const refused = await Promise.race([session.choose(String(request.which || ''), String(request.text || '')), new Promise(resolve => setImmediate(resolve))])
         if (refused) return { ok: false, error: refused, state: session.snapshot() }
         break
       }

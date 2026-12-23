@@ -76,6 +76,7 @@ final class Activity: ObservableObject {
     var onColor: (() -> Void)?
     @Published var choosing = false
     @Published var choiceError = ""
+    @Published var colorError = ""  // apart: a colour is picked at any time, even while another choice is being kept
     @Published var choice = ""  // the last one asked: its error goes beside it
     /// The brain asked which one: its question, and the choices shown numbered under it until the user answers.
     @Published private(set) var choices: [Choice] = []
@@ -459,7 +460,7 @@ final class Activity: ObservableObject {
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             "update": update, "permissions": Permissions.state(),
             "items": items.suffix(120).map(Self.plain),
-            "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError,
+            "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError, "color_error": colorError,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,
             "hello": Settings.shared.data.hello, "keys": HotKey.id, "shortcuts": HotKey.offered.map(\.id),
         ]

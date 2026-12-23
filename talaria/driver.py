@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_code_editor,
-                     is_editor, is_terminal, may_say, names_a_thing, on_web, only_addresses, pays_here, receives, risky, says_enough,
+                     is_editor, is_terminal, may_say, names_a_thing, on_web, only_addresses, pays_here, program, receives, risky, says_enough,
                      site_in_front, things, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
@@ -482,6 +482,26 @@ def app_called(name: str, platform: str) -> str:
     return name if platform != "darwin" and name and fold(name) in _cached_apps(platform) else ""
 
 
+_ANY_APP = frozenset({"app", "application", "browser", "client", "desktop", "exe", "gui", "launcher", "main", "ui"})   # says nothing of which one
+
+
+def _programs(app_id: str) -> set[str]:
+    """The names an app may run under, read in its id: C:\\…\\Foo.exe, Microsoft.Office.OUTLOOK.EXE.15, Vendor.FooDesktop_hash!App,
+    org.gnome.Nautilus, org.telegram.desktop."""
+    found = {app_id}
+    for name in re.split(r"[\\/]", app_id)[-1].split("!"):
+        parts = re.sub(r"(?i)\.exe(?:\.\d+)?$|_[a-z0-9]{13}$", "", name).split(".")
+        while len(parts) > 1 and parts[-1].lower() in _ANY_APP:
+            parts.pop()
+        found |= {parts[-1], _of_an_app(parts[-1])}
+    return {name for name in map(program, found) if len(name) > 2 and name not in _ANY_APP}
+
+
+def _of_an_app(name: str) -> str:
+    """« Outlook (classic) » and « Telegram Desktop » run, and sign their windows, as Outlook and Telegram."""
+    return re.sub(r"(?i)\s*\([^)]*\)$|(?<=\w)[\s-]*desktop$", "", name).strip() or name
+
+
 def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platform) -> Policy:
     """The rails, with the person's lists as they are now. An app is in front under its own name (nautilus), not always the menu's
     (« Fichiers ») they gave: its id says it, or the end of its windows' titles."""
@@ -489,11 +509,9 @@ def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platfor
     own = policy.blocked_apps[len(DEFAULT_BLOCKED_APPS):]
     if platform == "darwin" or not own:
         return policy
-    names = []
-    for name in own:
-        file = re.split(r"[\\/]", _cached_apps(platform).get(fold(name), "").split("!")[0])[-1]   # C:\\…\\Foo.exe, org.gnome.Nautilus, Vendor.App_hash!App
-        names += [part for part in (file, re.sub(r"\.exe$|_\w+$", "", file, flags=re.I).split(".")[-1]) if len(part) > 2]
-    return replace(policy, blocked_apps=policy.blocked_apps + tuple(names), signed=frozenset(own))
+    signed = {*own, *map(_of_an_app, own)}
+    programs = {*map(program, signed)}.union(*(_programs(_cached_apps(platform).get(fold(name), "")) for name in own))
+    return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 
 
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
@@ -1594,6 +1612,8 @@ class Driver:
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "ask_agent":   # shown here, started by the brain
             order, mark = " ".join(_UNSEEN_RE.sub("", str(args.get("task") or "")).split()), _mark(args)
+            if (refused := self.policy.check_order(order)):
+                return refused
             if self.approvals == "off":
                 if mark.get("from") == "screen" and not mark.get("asked"):
                     raise Ended("unsaid_order")

@@ -130,6 +130,16 @@ test('four languages with the same words, none that the page no longer says', as
   for (const [, key] of code.matchAll(/\bt\('(\w+)'\)/g)) assert.ok(key in LOCALES.en, key)
 })
 
+test('words that would say the wrong thing', async () => {
+  const { LOCALES } = await import('data:text/javascript,' + encodeURIComponent(KIT + SOURCE.replace(/^import .*$/gm, '') + '\nexport { LOCALES }'))
+  for (const language of LANGUAGES) {
+    const words = LOCALES[language]
+    assert.notEqual(words.stop, words.quit, `${language}: ending a session is not quitting the app`)
+    assert.match(words.keepOff, /agent/i, 'what is handed to the agent is a conversation of Hermes')
+    assert.ok(!words.wayWriteTextPc.includes(words.readyButton), 'that button is not always there')
+  }
+})
+
 test('nothing on the page that this version does not do', async () => {
   for (const language of LANGUAGES) {
     for (const state of [RUNNING, PC, { ...RUNNING, brain: { ...BRAIN, engine: 'gemini', rules: 'Réponds court' } }, CLOSED]) {
@@ -191,6 +201,11 @@ test('keys that something else holds: the sentence leads to the row that changes
     const wayland = await open({ ...PC, platform: 'linux', shortcut: null, shortcuts: [] }, { language })
     assert.ok(!wayland.text().includes(plain(link)) && !wayland.row(words.shortcut))
     assert.ok(wayland.text().includes(plain(words.takenAlone.replace('[KEY] ', ''))))
+    assert.ok(!wayland.text().includes(plain(words.moreListPc)), 'the fold does not name a shortcut it does not have')
+    assert.ok((await shown(PC, language)).includes(plain(words.moreListPc)))
+    const closed = await open({ ...CLOSED, platform: 'linux', shortcuts: [] }, { language })
+    assert.ok(closed.text().startsWith(plain(`${words.closedTitle} ${words.closedButton}`)), closed.text().slice(0, 200))
+    assert.ok(!closed.text().includes(plain(words.keyAgain)))
   }
 })
 
@@ -221,6 +236,60 @@ test('what is being typed is still there if the session ends meanwhile', async (
   assert.equal(page.field().props.value, 'A long request')
   page.state({ ...LIVE, mode: 'confirm', countdown: { ask: 1, left: 9, total: 60, text: 'Je supprime ?' } })
   assert.equal(page.field().props.value, 'A long request')
+})
+
+test('a request typed while it connects goes by itself once it is ready, unless one goes on writing', async () => {
+  for (const language of LANGUAGES) {
+    const connecting = { ...LIVE, mode: 'connecting', phase: 'connecting' }
+    const page = await open(connecting, { language })
+    const words = page.words
+    const form = () => page.find(node => has(node, 'tal-bar'))[0]
+    const goes = async state => { page.state(state); await settle(); page.view() }
+    await page.type('Ouvre Notes')
+    assert.ok(!page.text().includes(plain(words.sendLater)))
+    await page.submit(form())
+    assert.deepEqual([page.sent, page.field().props.value], [[], 'Ouvre Notes'])
+    assert.ok(page.text().includes(plain(words.sendLater)), page.text())
+    await goes(LIVE)
+    assert.deepEqual([page.sent, page.field().props.value], [[{ cmd: 'say', text: 'Ouvre Notes' }], ''])
+    await goes({ ...LIVE, mode: 'speaking' })
+    assert.equal(page.sent.length, 1, 'once')
+    await goes(connecting)
+    await page.type('Ouvre')
+    await page.submit(form())
+    await page.type('Ouvre Mail')
+    await goes(LIVE)
+    assert.deepEqual([page.sent.length, page.field().props.value], [1, 'Ouvre Mail'])
+  }
+})
+
+test('the sphere is one and the same from rest to session and back', async () => {
+  const page = await open(RUNNING)
+  const place = (node, at = '') => {   // React keeps what stays at the same place in the tree
+    if (Array.isArray(node)) return node.map((one, i) => place(one, `${at}[${one?.key ?? i}]`)).find(Boolean)
+    if (!node || typeof node !== 'object') return ''
+    return node.type === 'canvas' ? at : place(node.props.children, `${at}/${node.type}`)
+  }
+  const rest = place(page.view())
+  assert.ok(rest)
+  for (const state of [{ ...LIVE, mode: 'connecting', phase: 'connecting' }, LIVE, CLOSED, RUNNING]) assert.equal(place(page.state(state)), rest, state.mode)
+})
+
+test('« Réglages » takes the keyboard there too, and « Quitter » brings back to the top', async () => {
+  const page = await open(RUNNING, { answers: { quit: { ok: true, state: CLOSED } } })
+  const went = []
+  page.find(node => node.type === 'section' && node.props.ref)[0].props.ref.current = { scrollIntoView: () => went.push('there') }
+  const title = page.find(node => node.type === 'h2' && node.props.ref)[0]
+  assert.ok(title, 'the title of the settings takes the focus')
+  assert.deepEqual([text(title), title.props.tabIndex], ['Réglages', -1])
+  title.props.ref.current = { focus: how => went.push(how) }
+  globalThis.matchMedia = () => ({ matches: false })
+  try { await page.press('Réglages') } finally { delete globalThis.matchMedia }
+  assert.deepEqual(went, ['there', { preventScroll: true }])
+  const { querySelector } = globalThis.document
+  globalThis.document.querySelector = what => ({ scrollTo: where => went.push([what, where.top]), focus: () => went.push([what, 'focus']) })
+  try { await page.press('Quitter Talaria') } finally { globalThis.document.querySelector = querySelector }
+  assert.deepEqual(went.slice(2), [['.tal', 0], ['.tal-go', 'focus']])
 })
 
 test('Hermes tools left off by the install: the page says so and what to run, whether the app runs or not', async () => {
@@ -341,6 +410,23 @@ test('a site one protects shows once Hermes has kept it; what was typed stays un
     assert.equal(typed(), 'banquedulac', error)
     assert.ok(text(add()).includes(plain({ busy: page.words.busy, in_session: page.words.inSession, not_running: page.words.failed }[error])), error)
   }
+  answers.choose = () => ({ ok: false, error: 'no_answer' })   // asked, answered too late: it comes without a state
+  await page.submit(form())
+  assert.equal(typed(), 'banquedulac')
+  assert.ok(text(add()).includes(plain(page.words.failed)) && /Site · mabanque\.fr/.test(text(add())))
+  // A colour picked meanwhile, or another choice seen first: the wait ends, and nothing is said to be kept that is not known to be.
+  answers.choose = () => ({ ok: true, state: { ...kept, choosing: true } })
+  await page.submit(form())
+  page.state({ ...kept, choice: 'effort' })
+  assert.equal(typed(), 'banquedulac')
+  page.sent.length = 0
+  answers.choose = () => ({ ok: true, state: { ...kept, choosing: true, color_error: '' } })
+  await page.submit(form())
+  assert.equal(page.sent.length, 1, 'it can be asked again')
+  page.state({ ...kept, choice_error: 'Colle son adresse.', color_error: 'Couleur refusée.' })
+  assert.match(text(add()), /Colle son adresse\./)
+  assert.match(text(page.row('Couleur de la sphère')), /Couleur refusée\./)
+  assert.doesNotMatch(text(page.row('Couleur de la sphère')), /Colle son adresse/)
   // Taken away: only what the state no longer has is gone.
   page.sent.length = 0
   answers.choose = () => ({ ok: false, error: 'in_session', state: kept })
@@ -395,7 +481,7 @@ test('each system reads what is true on it', async () => {
   const mac = await shown(RUNNING), pc = await shown(PC)
   for (const [words, there] of [[/La souris Prends-la/, 'mac'], [/Curseur lent/, 'mac'], [/Ouvrir avec le Mac/, 'mac'], [/puis clique sur le clavier/, 'mac'], [/Jamais quand tu lui écris/, 'mac'],
     [/Avant d'envoyer ou de publier\./, 'mac'], [/Elle le confie à ton agent/, 'mac'], [/Si une autre app s'ouvre aussi/, 'mac'],
-    [/Ouvrir avec l'ordinateur/, 'pc'], [/en haut de cette page, puis écris/, 'pc'], [/un site que tu n'as pas nommé/, 'pc'], [/Elle te montre la demande/, 'pc']]) {
+    [/Ouvrir avec l'ordinateur/, 'pc'], [/Appelle-la, puis écris dans le champ de cette page/, 'pc'], [/un site que tu n'as pas nommé/, 'pc'], [/Elle te montre la demande/, 'pc']]) {
     assert.equal(words.test(mac), there === 'mac', `Mac ${words}`)
     assert.equal(words.test(pc), there === 'pc', `Windows ${words}`)
   }
@@ -487,10 +573,14 @@ test('a new version: one button, and nothing more to press while it works', asyn
     page.state({ ...news, updating: true })
     await page.press(words.updateBusy)
     assert.equal(page.sent.length, 1)
+    assert.ok(page.text().includes(plain(words.updatingText)) && !page.text().includes(plain(words.updateText)), 'it is no longer waiting')
     page.state({ ...CLOSED, updating: true })
-    assert.ok(page.text().startsWith(plain(words.updateBusy)) && !page.text().includes(plain(words.closedTitle)), 'closed for that only')
+    assert.ok(page.text().startsWith(plain(`${words.updateBusy} ${words.updatingText}`)) && !page.text().includes(plain(words.closedTitle)), 'closed for that only')
+    page.state({ ...CLOSED, platform: 'win32', updating: true })
+    assert.ok(page.text().startsWith(plain(`${words.updateBusy} ${words.updatingTextPc}`)))
     page.state({ ...news, update_error: 'no_tools' })
-    assert.ok(page.text().includes('xcode-select --install') && page.button(words.updateButton))
+    assert.ok(page.text().includes(plain(words.noToolsUpdate)) && page.text().includes('xcode-select --install') && page.button(words.updateButton))
+    assert.ok(!page.text().includes(plain(words.noTools)), 'an update opens no window of Apple')
     page.state({ ...news, update_error: 'failed' })
     assert.ok(page.text().includes(plain(words.updateFailed)))
     assert.ok((await shown({ ...PC, update: '0.18.0' }, language)).includes(plain(words.updateTextPc)))
@@ -511,8 +601,8 @@ test('an empty Hermes quota: what was answered, and the way out', async () => {
       assert.ok(page.text().includes(plain(`${words.quotaNote} ${words.quotaNoteVoice}`)))
       // Another model: it can go on, in writing. With Gemini Live a Mac does not need Hermes's; elsewhere the model still does.
       page.state({ ...out, brain: { ...BRAIN, provider: 'openai-codex', gemini_key: false } })
-      assert.ok(page.text().startsWith(plain(`${words.settings} ${words.readyTitle} ${words.quotaNote}`)), page.text().slice(0, 200))
-      assert.ok(page.button(words.readyButton))
+      assert.ok(page.text().startsWith(plain(`${words.settings} ${words.readyTitle} ${words.writesText}`)), page.text().slice(0, 200))
+      assert.equal(text(page.find(node => has(node, 'tal-go'))[0]), plain(words.wayWrite), 'not « talk to it », which it cannot do')
       page.state({ ...out, brain: { ...BRAIN, engine: 'gemini' } })
       assert.ok(page.text().includes(plain(words.readyTitle)))
       page.state({ ...PC, mode: 'error', status, brain: { ...BRAIN, engine: 'gemini' } })
@@ -533,6 +623,25 @@ test('approvals off in Hermes: said at the top, with the way back, and no promis
       for (const gone of ['yesTitle', 'secondsTitle', 'wayLongText']) assert.ok(!told.includes(plain(words[gone])), gone)
       await page.press(words.offLink)
       assert.deepEqual(page.kit.went, ['/settings?panel=settings&tab=config%3Asafety'])
+    }
+  }
+})
+
+test('a yes is promised only when Hermes is known to ask for one, the app open or closed', async () => {
+  const { approvals: _approvals, ...unsaid } = BRAIN
+  for (const language of LANGUAGES) {
+    for (const [state, asks, alarm] of [
+      [{ ...CLOSED, approvals: 'manual' }, true, false], [{ ...CLOSED, platform: 'linux', approvals: 'smart' }, true, false], [{ ...CLOSED, approvals: 'off' }, false, true],
+      [{ ...CLOSED, installed: false, approvals: 'off' }, false, true], [CLOSED, false, false], [{ ...RUNNING, brain: unsaid }, false, false], [{ ...PC, brain: unsaid }, false, false],
+      [{ ...RUNNING, approvals: 'off' }, false, true], [{ ...RUNNING, approvals: 'manual', brain: { ...BRAIN, approvals: 'off' } }, true, false]]) {
+      const page = await open(state, { language })
+      const words = page.words
+      const told = page.text()
+      for (const promise of ['yesTitle', 'yesText', 'secondsTitle', (state.platform || 'darwin') !== 'darwin' ? 'secondsTextPc' : 'secondsText']) assert.equal(told.includes(plain(words[promise])), asks, `${language} ${promise} ${JSON.stringify(state).slice(0, 80)}`)
+      if (!asks) assert.ok(!told.includes(plain(words.wayLongText)))
+      assert.equal(told.includes(plain(words.offText)), alarm)
+      assert.equal(told.includes(plain(words.neverTitleOff)), alarm)
+      assert.ok(told.includes(plain(words.never1)) && told.includes(plain(words.guardOrder)))
     }
   }
 })

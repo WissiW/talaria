@@ -1883,7 +1883,7 @@ enum SelfTest {
             shared.testFolder = nil
             shared.load()
             shared.applyGuard(["blocked_apps": apps, "blocked_domains": sites, "confirm_words": words])
-            DispatchQueue.main.sync { Activity.shared.brain = before; Activity.shared.ended(); Activity.shared.choiceError = "" }
+            DispatchQueue.main.sync { Activity.shared.brain = before; Activity.shared.ended(); Activity.shared.choiceError = ""; Activity.shared.colorError = "" }
             try? FileManager.default.removeItem(at: folder)
         }
         final class Held {
@@ -2009,6 +2009,27 @@ enum SelfTest {
         settle()
         check("Un choix à la fois : le second est prévenu", one == true && two["ok"] as? Bool == false && two["error"] as? String == "busy" && asked.count == 1, "\(two["error"] ?? "–")")
         check("Un choix inconnu est refusé", ask("choose", "nothing", "x")["error"] as? String == "unknown_choice", "")
+
+        // A colour is picked while another choice is being kept.
+        func colour() -> [String] { let now = state(); return [shown(now, "color") as? String ?? "–", now["color_error"] as? String ?? "–", now["choice"] as? String ?? "–", now["choice_error"] as? String ?? "–"] }
+        func meanwhile(_ which: String, _ text: String, _ picked: String, _ said: [String: Any]) -> [[String]] {
+            waits = true
+            answer = said
+            ask("choose", which, text); usleep(100_000)
+            ask("choose", "color", picked); usleep(100_000)
+            hold.signal(); settle()
+            let first = colour()
+            waits = false
+            hold.signal(); usleep(200_000)
+            return [first, colour()]
+        }
+        _ = choose("color", "#a1b2c3", ["ok": true])
+        usleep(200_000)
+        let both = meanwhile("effort", "low", "#8b5cf6", ["ok": true, "color": "#a1b2c3"])
+        check("La couleur choisie pendant un autre choix reste la dernière", both == [["#8b5cf6", "", "effort", ""], ["#8b5cf6", "", "effort", ""]], "\(both)")
+        let neither = meanwhile("protect", "banque", "#ff0080", ["ok": false, "error": "Colle son adresse."])
+        check("Chaque refus à sa place, et la couleur gardée revient",
+              neither == [["#ff0080", "", "protect", "Colle son adresse."], ["#8b5cf6", "Colle son adresse.", "protect", "Colle son adresse."]], "\(neither)")
 
         // During a session.
         DispatchQueue.main.sync { app.session.testConnecting() }

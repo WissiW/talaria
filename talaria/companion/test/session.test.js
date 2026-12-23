@@ -2302,6 +2302,29 @@ test('one choice at a time: the second is told so, and is not lost in silence', 
   assert.equal(await r.session.choose('nothing', 'x'), 'unknown_choice')
 })
 
+test('a colour chosen meanwhile leaves the other choice its answer, and a colour refused gives way to the one kept', async () => {
+  const r = ready()
+  const asked = () => r.sent.filter(m => m.type === 'choose')
+  const answer = (one, said) => { r.session.onBrain({ type: 'chosen', ref: one.ref, ...said }); return new Promise(resolve => setImmediate(resolve)) }
+  const now = () => { const { choosing, choice, choice_error, color_error, brain } = r.session.snapshot(); return [choosing, choice, choice_error, color_error, brain.color] }
+  r.session.choose('protect', 'banquedulac')
+  r.session.choose('color', '#8b5cf6')
+  assert.deepEqual(now(), [true, 'protect', '', '', '#8b5cf6'])
+  await answer(asked()[0], { ok: false, error: 'Pour un site, colle son adresse.' })
+  assert.deepEqual(now(), [false, 'protect', 'Pour un site, colle son adresse.', '', '#8b5cf6'])
+  await answer(asked()[1], { ok: true, color: '#8b5cf6' })
+  r.session.choose('journal', 'off')
+  await answer(asked()[2], { ok: true, journal: false })
+  r.session.choose('color', '#ff0080')
+  await answer(asked()[3], { ok: false })
+  assert.deepEqual(now(), [false, 'journal', '', L('choiceLost'), '#8b5cf6'])
+  assert.deepEqual(r.ui.overlays.at(-1), ['color', { value: '#8b5cf6' }])
+  r.session.choose('effort', 'low')
+  r.session.choose('color', '#1fa971')
+  await answer(asked()[4], { ok: true, effort: 'low', color: '#8b5cf6' })   // read before the new colour was kept
+  assert.deepEqual(now().slice(3), ['', '#1fa971'])
+})
+
 test('during a session a protection can be added, not removed, and the instructions stay as they are', async () => {
   const r = ready()
   live(r)

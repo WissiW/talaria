@@ -79,6 +79,7 @@ class Session {
     this.choosing = false
     this.choice = ''         // the last one asked on the page: its error goes beside it
     this.choiceError = ''
+    this.colorError = ''     // the colour's own: it is picked while another choice is being kept
     this.hello = true        // the sound and the hello when it is called
     this.keys = 'ctrl+space'
     this.shortcuts = []      // the ones offered on this computer
@@ -980,10 +981,10 @@ class Session {
     if (!args) return 'unknown_choice'
     // A protection is added at any time, and nothing that holds during a session is taken away in the middle of it.
     if (this.phase !== 'idle' && (which === 'unprotect' || which === 'rules')) return 'in_session'
-    if (which !== 'color' && this.choosing) return 'busy'
+    if (which === 'color') return this.pickColor(value)
+    if (this.choosing) return 'busy'
     this.choice = which
     this.choiceError = ''
-    if (which === 'color') return this.pickColor(value)
     this.choosing = true
     this.changed()
     const fields = which === 'brain' ? { provider: parts[0], model: parts[1] } : { [which]: value }
@@ -993,7 +994,7 @@ class Session {
       this.choiceError = (answer && answer.error) || L('choiceLost')
     } else {
       const { ok, guard, ...chosen } = answer  // the rails whole are the Mac app's
-      this.about = { ...this.about, ...chosen }
+      this.about = { ...this.about, ...chosen, ...(this.colorSaving ? { color: this.about.color } : {}) }   // the one just picked
       // The running brain takes a new model or effort itself; only the voice needs a fresh one.
       if (this.phase === 'idle' && which === 'voice') {
         this.brainInfo = null
@@ -1020,22 +1021,31 @@ class Session {
     return answer === undefined ? viaHermes() : answer
   }
 
-  /** A colour shows at once; Hermes keeps it in the background, the last one picked winning. */
+  /** A colour shows at once; Hermes keeps it in the background, the last one picked winning. Refused, the one kept comes back. */
   async pickColor (value) {
-    this.about = { ...this.about, color: value === 'theme' ? '' : value }
-    this.ui.overlay('color', { value: this.about.color })
-    this.changed()
+    let kept = this.about.color || 'theme'
+    this.colorError = ''
+    this.showColor(value)
     this.colorWanted = value
     if (this.colorSaving) return
     this.colorSaving = true
     while (this.colorWanted) {
       const next = this.colorWanted
       this.colorWanted = null
-      let answer = null
-      answer = await this.saveChoice({ color: next }, ['--color', next])
-      if (!answer || !answer.ok) { this.choiceError = (answer && answer.error) || L('choiceLost'); this.changed() }
+      const answer = await this.saveChoice({ color: next }, ['--color', next])
+      if (answer && answer.ok) kept = next
+      else if (!this.colorWanted) {
+        this.colorError = (answer && answer.error) || L('choiceLost')
+        this.showColor(kept)
+      }
     }
     this.colorSaving = false
+  }
+
+  showColor (value) {
+    this.about = { ...this.about, color: value === 'theme' ? '' : value }
+    this.ui.overlay('color', { value: this.about.color })
+    this.changed()
   }
 
   // ── State for the page and the capsule ───────────────────────────────────
@@ -1051,7 +1061,7 @@ class Session {
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting,
       problem: this.problem, hello: this.hello, keys: this.keys, shortcuts: this.shortcuts,
-      items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError,
+      items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: this.shownCountdown() } : {})

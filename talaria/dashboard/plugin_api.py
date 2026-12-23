@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -59,7 +60,7 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"],
-            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **keys(), **updates()}
+            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **keys(), **updates(), **approvals()}
 
 
 def opens_with() -> dict[str, str]:
@@ -74,11 +75,18 @@ KEYS = {(49, 4096): "ctrl+space", (49, 2048): "option+space", (49, 4608): "ctrl+
         "Control+Space": "ctrl+space", "Control+Alt+Space": "ctrl+alt+space", "Control+Shift+Space": "ctrl+shift+space"}
 
 
-def keys() -> dict[str, str]:
-    """The keys that call it: closed, the app cannot say them. "" for others, written by hand in its settings."""
+def keys() -> dict[str, Any]:
+    """The keys that call it: closed, the app cannot say them. "" for others, written by hand in its settings. `shortcuts`, empty:
+    the desktop gives the keys itself (Wayland, as companion/main.js reads it), and none is sure to work."""
     if installed() is None:
         return {}
     mac = sys.platform == "darwin"
+    if sys.platform == "linux" and (os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")):
+        return {**named(mac), "shortcuts": []}
+    return named(mac)
+
+
+def named(mac: bool) -> dict[str, str]:
     try:
         kept = json.loads((link.support_dir(sys.platform) / ("settings.json" if mac else "companion/companion.json")).read_text(encoding="utf-8"))
         chosen = (kept.get("hotKeyCode", 49), kept.get("hotKeyModifiers", 4096)) if mac else kept.get("hotkey") or "Control+Space"
@@ -119,9 +127,20 @@ def tools_on() -> bool:
         return False
 
 
+def approvals() -> dict[str, str]:
+    """Hermes's approval mode as it is now, read as commands.approvals_mode does: the app closed does not say it, and open, only
+    when a request comes. No key: not known, and the page promises nothing."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415
+        mode = ((load_config() or {}).get("approvals") or {}).get("mode") or "manual"
+    except Exception:
+        return {}
+    return {"approvals": mode if mode in ("manual", "smart", "off") else "manual"}
+
+
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
-    return {**state, **opens_with(), **updates(state), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
+    return {**state, **opens_with(), **updates(state), **approvals(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
 
 
 async def install() -> dict[str, Any]:
@@ -172,10 +191,17 @@ def _build() -> None:
         INSTALL["error"] = str(exc)[:300]
         return
     if done.returncode != 0:
-        tools = "xcrun" in done.stderr or "xcode-select" in done.stderr or "swiftc" in done.stderr
-        INSTALL["error"] = "no_tools" if tools else (done.stderr.strip()[-300:] or "build failed")
+        INSTALL["error"] = failure(done.stderr) or "build failed"
         return
     subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False)
+
+
+def failure(*said: str) -> str:
+    """Why a build failed: Apple's tools when they are missing, else its own words, the line that names the error first."""
+    if sys.platform == "darwin" and not steps.apple_tools_ready():
+        return "no_tools"
+    lines = next(([line.strip() for line in text.splitlines() if line.strip()] for text in said if text.strip()), [""])
+    return next((line for line in reversed(lines) if "error:" in line), lines[-1])[-300:]
 
 
 async def update() -> dict[str, Any]:
@@ -192,24 +218,29 @@ async def update() -> dict[str, Any]:
 def _update() -> None:
     import subprocess  # noqa: PLC0415
     try:
-        done = subprocess.run([steps.hermes(), "talaria", "app"], check=False, capture_output=True, stdin=subprocess.DEVNULL, text=True,
+        # --open: the page says it opens again, and it may have been closed when the button was pressed.
+        done = subprocess.run([steps.hermes(), "talaria", "app", "--open"], check=False, capture_output=True, stdin=subprocess.DEVNULL, text=True,
                               encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as exc:
         UPDATE["error"] = str(exc)[:300]
         return
     if done.returncode != 0:
-        said = f"{done.stderr}\n{done.stdout}".strip()
-        UPDATE["error"] = "no_tools" if any(word in said for word in ("xcrun", "xcode-select", "swiftc")) else said.split("\n")[-1].strip()[-300:] or "failed"
+        # The Mac's compiler speaks on stderr, and what the command says after it is no reason; elsewhere the reason is that command's.
+        UPDATE["error"] = failure(*([done.stderr] if sys.platform == "darwin" else [done.stdout, done.stderr])) or "failed"
 
 
 async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[str, Any]]:
-    """One command, one answer; None when the app is not running."""
+    """One command, one answer; None when the app is not running. Told, it may answer too late: « no_answer », and what it was
+    told is never told again."""
     writer = None
     try:
         reader, writer, extra = await link.connect(timeout)
         writer.write(json.dumps({**request, **extra}).encode() + b"\n")
         await writer.drain()
-        line = await asyncio.wait_for(reader.readline(), timeout)
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "no_answer"}
         return json.loads(line) if line else None
     except (OSError, asyncio.TimeoutError, ValueError):
         return None
@@ -229,7 +260,7 @@ async def launch() -> bool:
     else:
         companion.launch()
     for _ in range(60):
-        if await ask({"cmd": "state"}, timeout=1.0):
+        if (answer := await ask({"cmd": "state"}, timeout=1.0)) and answer.get("ok"):
             return True
         await asyncio.sleep(0.25)
     return False

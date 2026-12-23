@@ -32,6 +32,8 @@ struct SettingsData {
         "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
         "boursorama.com", "fortuneo.fr", "hellobank.fr", "monabanq.com", "qonto.com", "shine.fr", "paypal.com",
         "revolut.com", "n26.com", "wise.com", "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
+        "1password.com", "1password.eu", "1password.ca", "bitwarden.com", "bitwarden.eu", "dashlane.com", "lastpass.com", "lastpass.eu",
+        "enpass.io", "pass.proton.me", "passwords.google.com", "keepersecurity.com", "keepersecurity.eu", "nordpass.com", "roboform.com",
     ]
     var blockedTitleWords: [String] = [
         "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",

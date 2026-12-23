@@ -21,7 +21,7 @@ Gesture = dict[str, Any]
 Tag = tuple[str, Any, str]   # what a phrase is, what it says, the phrase
 
 # The kinds a tester has seen work on a real machine, by sys.platform. One that is not here is never offered.
-# The sound: after one `python -m talaria.sound --try`.
+# The sound: after one `python -m talaria.sound --try`. "open": what the Mac app opens itself, by its exact name.
 PROVEN: dict[str, tuple[str, ...]] = {"darwin": (), "win32": (), "linux": ()}
 STEP = {"small": 6, "": 12, "big": 25}   # points out of 100
 NEAR, AGAIN = 2.5, 10.0                  # seconds during which later words, or « encore », still speak of the last gesture

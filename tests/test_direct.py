@@ -390,6 +390,38 @@ def test_what_the_mac_opens_itself_is_remembered_the_same_way(app, monkeypatch):
     assert "ouvre les réglages" in [m["content"] for m in mac.seen[0]]
 
 
+def test_words_said_while_the_mac_opens_it_already_speak_of_it(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre les réglages")
+    mac.send("gesture_done", n=1, kind="begun")
+    assert mac.ask(2, "s'il te plaît")["then"] == "nothing"
+    assert mac.ask(3, "du son") == {"type": "gesture", "n": 3, "gesture": {"do": "open", "settings": "sound"}, "then": "new"}
+    mac.send("gesture_done", n=1, kind="done", show="Les réglages sont ouverts.")
+    mac.task("t1", "et maintenant ?")
+    heard = [m["content"] for m in mac.seen[0]]
+    assert heard.count("ouvre les réglages") == 1 and "Les réglages sont ouverts." in heard
+
+
+def test_what_the_mac_could_not_open_is_not_the_last_one(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50), [reply("D'accord.")])
+    mac.ask(1, "ouvre les réglages")
+    mac.send("gesture_done", n=1, kind="begun")
+    assert mac.ask(2, "du son")["then"] == "new"
+    mac.send("gesture_done", n=1, kind="failed")
+    assert mac.ask(3, "du son") == {"type": "gesture", "n": 3, "gesture": None, "then": ""}
+    mac.task("t1", "et maintenant ?")
+    assert "ouvre les réglages" not in [m["content"] for m in mac.seen[0]]
+
+
+def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
+    mac = app(Device(50))
+    assert mac.ask(1, "ouvre Google")["more"] is True   # Google Maps, Google Drive
+    assert all("more" not in mac.ask(n, words) for n, words in enumerate(("ouvre YouTube", "ouvre Google Maps", "ouvre les réglages", "baisse le son"), 2))
+
+
 # ── An app from before, and the model's own tool ─────────────────────────────
 
 def test_an_app_that_never_asks_sees_no_change(app, monkeypatch):

@@ -36,14 +36,16 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
 Everyday gestures, done without the model (gestures.py: the words; sound.py: the volume). The Mac app asks as the words come, and decides
 when; a task that runs goes on. "n" is the app's own number for the words it asks about:
     app → brain   {"type": "gesture", "n", "text"}             what these words ask for; nothing is done yet
-    brain → app   {"type": "gesture", "n", "gesture", "then"}  at once. "gesture": gestures.parse, or null; "then": what they do to
-                  the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since)
+    brain → app   {"type": "gesture", "n", "gesture", "then", "more"?}  at once. "gesture": gestures.parse, or null; "then": what they
+                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since);
+                  "more": a known site's name begins with this one (« Google », « Google Maps »): the rest may still come
     app → brain   {"type": "gesture_do", "n", "free"?}         do it. Not "free", a raise stops 25 points higher; the same again with
                   "free", once the voice has handed over that sentence, finishes it. With "undo": put the last one back
     brain → app   {"type": "gesture_said", "n", "kind", "show", "say", "from"?, "to"?, "cut"?}  "kind": done, same, cannot, failed;
                   "from", "to": the level heard, before (for « un peu », before the gesture it corrects) and after;
                   "cut": the raise stopped on its way, "free" can still finish it. One answer for each order, within 3 s
-    app → brain   {"type": "gesture_done", "n", "kind", "show"?}  one the Mac did itself (an app opened)
+    app → brain   {"type": "gesture_done", "n", "kind", "show"?}  one the Mac does itself (an app to open): "begun", then "done" with
+                  what was shown, or "failed"
     On Windows and Linux the words come as a task, once handed over, with "own": true when they are clearly another request.
     brain → app   a "done" with "quiet": true: shown, never said
 
@@ -1951,7 +1953,9 @@ class Direct:
         self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
-        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
+        name = (gesture.get("names") or [""])[0] if gesture else ""
+        more = bool(name) and any(site.startswith(name + " ") for site in gestures.SITES)
+        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then, **({"more": True} if more else {})})
 
     def order(self, message: dict[str, Any]) -> None:
         """Do it, finish it, or put the last one back. Answered once the sound was read again."""
@@ -1984,11 +1988,20 @@ class Direct:
             self._soon(self._still, tell)
 
     def did(self, message: dict[str, Any]) -> None:
-        """The Mac did that one itself."""
-        text, then, gesture = self.asked.get(str(message.get("n")), ("", "", None))
-        if gesture and message.get("kind") in ("done", "same"):
-            self._begin(str(message.get("n")), text, then, gesture)
-            self.keep(text, str(message.get("show") or message["kind"]))
+        """The Mac does that one itself: the last one from its beginning on, and remembered once it is done."""
+        n, kind = str(message.get("n")), message.get("kind")
+        text, then, gesture = self.asked.get(n, ("", "", None))
+        mine = self.last if self.last and self.last.n == n else None
+        if kind == "failed":
+            if mine:
+                self._forget()
+        elif gesture and kind in ("begun", "done", "same"):
+            if mine:
+                mine.at = time.monotonic()
+            else:
+                self._begin(n, text, then, gesture)
+            if kind != "begun":
+                self.keep(text, str(message.get("show") or kind))
 
     # ── On the thread of the requests ──
 

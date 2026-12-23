@@ -4,7 +4,7 @@
 const WORDS = {
   fr: {
     ready: 'Je t’écoute', hello: 'Bonjour !',
-    stages: { todo: 'à venir', doing: 'en cours', done: 'fait', skipped: 'sauté', failed: 'raté' }, connecting: 'Connexion…', working: 'Je m’en occupe…', done: 'C’est fait.',
+    stages: { todo: 'à venir', doing: 'en cours', done: 'fait', skipped: 'sauté', unsure: 'pas vérifié', failed: 'raté' }, connecting: 'Connexion…', working: 'Je m’en occupe…', done: 'C’est fait.',
     stopped: 'Arrêté.', okay: 'D’accord.', unheard: 'Je n’ai pas bien entendu, tu peux répéter ?',
     noRoute: 'Pas de connexion Internet pour la voix. Vérifie-la, puis réessaie.', voiceNoWay: 'La voix ne passe pas sur ce réseau.', writeMe: 'En attendant, écris-moi ta demande.', noMic: 'Je n’ai pas accès au micro : autorise-le dans les réglages de ton ordinateur.', choiceLost: 'Hermes n’a pas gardé ce choix. Réessaie.',
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', agentTold: 'Je confie ça à ton agent', brainError: 'Le cerveau de Talaria : %s',
@@ -18,7 +18,7 @@ const WORDS = {
   },
   en: {
     ready: 'Listening', hello: 'Hello!',
-    stages: { todo: 'to come', doing: 'under way', done: 'done', skipped: 'skipped', failed: 'failed' }, connecting: 'Connecting…', working: 'On it…', done: 'Done.',
+    stages: { todo: 'to come', doing: 'under way', done: 'done', skipped: 'skipped', unsure: 'not checked', failed: 'failed' }, connecting: 'Connecting…', working: 'On it…', done: 'Done.',
     stopped: 'Stopped.', okay: 'Okay.', unheard: 'I didn’t catch that, can you say it again?',
     noRoute: 'No Internet connection for the voice. Check it, then try again.', voiceNoWay: 'The voice cannot get through on this network.', writeMe: 'Meanwhile, type your request.', noMic: 'I cannot use the microphone: allow it in your computer’s settings.', choiceLost: 'Hermes did not keep that choice. Try again.',
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', agentTold: 'Handing this to your agent', brainError: 'Talaria’s brain: %s',
@@ -32,7 +32,7 @@ const WORDS = {
   },
   es: {
     ready: 'Te escucho', hello: '¡Hola!',
-    stages: { todo: 'pendiente', doing: 'en curso', done: 'hecho', skipped: 'omitido', failed: 'fallido' }, connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
+    stages: { todo: 'pendiente', doing: 'en curso', done: 'hecho', skipped: 'omitido', unsure: 'sin comprobar', failed: 'fallido' }, connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
     stopped: 'Detenido.', okay: 'De acuerdo.', unheard: 'No te he oído bien, ¿puedes repetir?',
     noRoute: 'Sin conexión a Internet para la voz. Compruébala y vuelve a intentarlo.', voiceNoWay: 'La voz no pasa por esta red.', writeMe: 'Mientras tanto, escríbeme lo que necesitas.', noMic: 'No tengo acceso al micrófono: permítelo en los ajustes de tu ordenador.', choiceLost: 'Hermes no ha guardado esa elección. Vuelve a intentarlo.',
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', agentTold: 'Se lo encargo a tu agente', brainError: 'El cerebro de Talaria: %s',
@@ -46,7 +46,7 @@ const WORDS = {
   },
   de: {
     ready: 'Ich höre zu', hello: 'Hallo!',
-    stages: { todo: 'steht an', doing: 'läuft', done: 'erledigt', skipped: 'übersprungen', failed: 'fehlgeschlagen' }, connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
+    stages: { todo: 'steht an', doing: 'läuft', done: 'erledigt', skipped: 'übersprungen', unsure: 'nicht geprüft', failed: 'fehlgeschlagen' }, connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
     stopped: 'Gestoppt.', okay: 'Okay.', unheard: 'Ich habe dich nicht verstanden, kannst du es wiederholen?',
     noRoute: 'Keine Internetverbindung für die Stimme. Prüfe sie und versuch es noch einmal.', voiceNoWay: 'Die Stimme kommt in diesem Netz nicht durch.', writeMe: 'Schreib mir so lange deine Anfrage.', noMic: 'Ich habe keinen Zugriff auf das Mikrofon: Erlaube es in den Einstellungen deines Computers.', choiceLost: 'Hermes hat diese Auswahl nicht gespeichert. Versuch es noch einmal.',
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', agentTold: 'Ich gebe das deinem Agenten', brainError: 'Talarias Gehirn: %s',

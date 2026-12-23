@@ -1733,9 +1733,21 @@ enum SelfTest {
               "\(failed) / \(states(p))")
         p = Plan(); p.update("a", abc); p.begins(2); p.ended(true); p.finish()
         check("Une étape sautée porte son propre signe", states(p) == "skipped done todo", states(p))
-        p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(nil)
-        p.update("a", abc); p.begins(3); p.ended(true); p.finish()
-        check("Une étape faite sans preuve n'est ni cochée ni sautée", states(p) == "done todo done", states(p))
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(nil, went: true)
+        let looking = states(p)
+        p.update("a", abc); p.begins(3); p.ended(nil, went: true)
+        let behind = states(p)
+        p.finish()
+        let over = states(p)
+        p.begins(2); p.ended(true); p.finish()
+        check("Une étape faite sans preuve n'est ni cochée ni sautée : en cours jusqu'à la suivante, puis dite comme telle",
+              looking == "done doing todo" && behind == "done unsure doing" && over == "done unsure unsure" && states(p) == "done done unsure",
+              "\(looking) / \(behind) / \(over) / \(states(p))")
+        p = Plan(); p.update("a", abc); p.begins(1); p.ended(nil)
+        p.update("a", abc); p.begins(2); p.ended(true); p.finish()
+        check("Une étape coupée puis laissée derrière ne reste pas à venir", states(p) == "unsure done todo", states(p))
+        let unsure = StageList.spoken(p.stages[0], why: "")
+        check("VoiceOver la dit pas vérifiée", unsure == "Ouvrir Mail, pas vérifié", unsure)
         p = Plan(); p.update("a", abc); p.begins(1); p.ended(true); p.begins(2); p.ended(true)
         p.update("a", ["Mail est ouvert", " trouver  le BILLET ", "Ouvrir Numbers", "Noter le prix"])
         let reworded = p.stages.map(\.text) == ["Ouvrir Mail", "Trouver le billet", "Ouvrir Numbers", "Noter le prix"] && states(p) == "done doing todo todo"
@@ -1813,19 +1825,28 @@ enum SelfTest {
                     (ok, paul, "WhatsApp", "WhatsApp", "Écrire à Famille", "J'envoie dans « Écrire à Famille » : « ok pour demain »"),
                     (ok, paul, "WhatsApp", "WhatsApp", "Écrire à Paul Martin", "J'envoie à Paul Martin : « ok pour demain »"),
                     (ok, "", "Boîte de réception (12) - Mozilla Firefox", "Mail", "", "J'envoie dans « Boîte de réception (12)… » : « ok pour demain »"),
+                    (ok, paul, "Paul Martin, Marie Durand, Direction - Slack", "Slack", "Message", "J'envoie dans « Paul Martin, Marie… » : « ok pour demain »"),
+                    (ok, paul, "Équipe - Slack", "Slack", "Répondre à Paul Martin", "J'envoie dans « Équipe » : « ok pour demain »"),
+                    (ok, paul, "Équipe - Slack", "Slack", "Message #paul-martin", "J'envoie dans « Équipe » : « ok pour demain »"),
+                    ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin"),
+                    ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
                     ("", "Pau", "Re: Paul", "Mail", "", "J'envoie : « Re: Paul »"), ("", "Pau", "Mail", "Mail", "", ""),
                     ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
         let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) ?? "" }
         check("Un envoi dit quoi et à qui", told == sent.map { $0.5 }, told.joined(separator: " / "))
-        let asked = "J'envoie à Paul Martin : « On se voit lundi ou mardi ? »", over = SafetyGuard.about(asked)
-        check("Les mots du message ne sont pas un oui à son envoi", !FastPath.isYes("Oui, mardi", to: over) && FastPath.isYes("Oui, envoie", to: over)
-                  && FastPath.isYes("Oui, à Paul", to: over) && SafetyGuard.about("Je clique sur « Envoyer »") == "Je clique sur « Envoyer »", over)
         let beside = [("AXRow", "Paul Martin, hier, à demain", ""), ("AXRow", "À : Paul Martin", ""), ("AXTextField", "Rechercher", paul),
                       ("AXTextField", "À :", paul)].map { ScreenControl(id: 1, role: $0.0, label: $0.1, frame: .zero, value: $0.2) }
         let addressed = ElementMap.addressed(beside)
         check("Un nom à côté n'est pas le destinataire", addressed == ["À : Paul Martin"]
                   && SafetyGuard.leaving(ok, to: paul, title: "Re: Billet", app: "Mail", field: "Message", addressed: addressed) == "J'envoie à Paul Martin : « ok pour demain »",
               "\(addressed)")
+        func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) ?? "" }
+        let alone = [mail("À : Paul Martin", "Cc : "), mail("À : Paul Martin <paul@exemple.fr>"), mail("À : Paul Martin", "Cc : Paul Martin")]
+        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : ")]
+        check("Un mail à plusieurs ne dit pas qu'il part à une seule personne", alone.allSatisfy { $0.hasPrefix("J'envoie à Paul Martin : ") }
+                  && several.allSatisfy { $0.hasPrefix("J'envoie dans ") }, (alone + several).joined(separator: " / "))
+        let copies = ElementMap.addressed([("À :", paul), ("Cc :", "Toute la société"), ("Objet :", "Billet")].map { ScreenControl(id: 1, role: "AXTextField", label: $0.0, frame: .zero, value: $0.1) })
+        check("Les copies d'un mail sont lues aussi", copies == ["À : Paul Martin", "Cc : Toute la société"], "\(copies)")
         let guardian = SafetyGuard(), send = ["keys": "Control-Enter"]
         check("Ce qui est un envoi",
               guardian.sends("click", ["intent": "send"], label: "OK") && guardian.sends("click", [:], label: "Envoyer (⌘↩)")
@@ -3000,6 +3021,34 @@ enum SelfTest {
         session.testKept(["approvals": "manual"])
         let during = plan("Réponds à Paul que c'est d'accord", "d27j", taken: 0.6)
         check("Ni quand cet autre champ arrive pendant le compte à rebours", during.sent.isEmpty && during.said.contains("actions=ok,non"), "\(during)")
+
+        // 27k. What its countdown says, and which of its words a yes may repeat.
+        func leaving(_ request: String, _ delegation: String) -> (text: String, about: String, sent: [String]) {
+            field.reset(late: 0, taken: nil)
+            session.testHear(request)
+            pause(0.9)
+            session.testDelegate(delegation)
+            let limit = Date().addingTimeInterval(4)
+            while !session.testCounting(), Date() < limit { usleep(20_000) }
+            pause(0.3)
+            let text = DispatchQueue.main.sync { Activity.shared.countdown?.text ?? "" }, about = session.testCountdownAbout
+            _ = waitFor(delegation, 12)
+            let sent = field.sent
+            pause(4.5)
+            return (text, about, sent)
+        }
+        let combo = "J'envoie : « \(Activity.keys("cmd+return")) »"
+        _ = plan("Écris un brouillon à Paul", "d27k")
+        let later = leaving("Envoie la suite à Paul", "d27l")
+        check("Les mots d'une demande d'avant ne sont pas ce qui part", later.text.hasPrefix("J'envoie") && !later.text.contains("d'accord"), "")   // no detail: a real window's title
+        check("Ni les mots du message, ni le titre, ni le nom ne sont un oui à son envoi", later.about == "\(combo) J'envoie le message"
+                && FastPath.isYes("Oui, envoie", to: later.about) && !FastPath.isYes("Oui, mardi", to: later.about) && !FastPath.isYes("Ok, Paul", to: later.about), "")
+        Inspector.testHides = true
+        let secret = leaving("Tape le mot de passe et valide", "d27m")
+        Inspector.testHides = false
+        check("Un mot de passe n'est jamais montré", secret.text.contains("« •••• »") && !secret.text.contains("Tournesol") && secret.sent == ["Tournesol!72"], "")
+        check("Un champ qui s'appelle mot de passe non plus", ["Mot de passe", "Password", "Contraseña", "Passwort"].allSatisfy { SafetyGuard.shown("Tournesol!72", in: $0, at: .zero) == "••••" }
+                && SafetyGuard.shown("ok", in: "Message Paul Martin", at: .zero) == "ok", "")
         Inspector.testField = nil
         session.dryRun = true  // the keys stay caught to the end
         DispatchQueue.main.sync { session.testPressStop() }

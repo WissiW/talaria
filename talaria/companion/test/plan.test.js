@@ -41,13 +41,27 @@ test('a stage jumped over at the start of a turn is skipped, never ticked', () =
   assert.equal(states(p), 'skipped done todo', 'what was never started is not ticked either')
 })
 
-test('a stage acted on without proof is neither ticked nor skipped', () => {
+test('a stage acted on without proof is neither ticked nor skipped: under way until the next one, then said as it is', () => {
   const p = new Plan()
   p.update('a', ABC)
-  p.begins(1); p.ended(true); p.begins(2); p.ended(null)
+  p.begins(1); p.ended(true); p.begins(2); p.ended(null, true)
+  assert.equal(states(p), 'done doing todo')
   p.update('a', ABC)
-  p.begins(3); p.ended(true); p.finish()
-  assert.equal(states(p), 'done todo done')
+  p.begins(3); p.ended(null, true)
+  assert.equal(states(p), 'done unsure doing')
+  p.finish()
+  assert.equal(states(p), 'done unsure unsure', 'the last one too: the request is over')
+  p.begins(2); p.ended(true); p.finish()
+  assert.equal(states(p), 'done done unsure', 'a later action proves it')
+})
+
+test('a stage the user cut short, and that the request then leaves behind, is not left to come', () => {
+  const p = new Plan()
+  p.update('a', ABC)
+  p.begins(1); p.ended(null)
+  p.update('a', ABC)
+  p.begins(2); p.ended(true); p.finish()
+  assert.equal(states(p), 'unsure done todo')
 })
 
 test('a new plan for the same request: done stages stay, reworded or left out', () => {

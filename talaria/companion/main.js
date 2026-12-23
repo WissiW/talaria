@@ -45,7 +45,7 @@ let quitting = false
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
   const width = 480
-  const height = 170
+  const height = 180  // room for the four lines of a countdown
   return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + area.height - height - 24), width, height }
 }
 

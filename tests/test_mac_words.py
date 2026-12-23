@@ -63,3 +63,9 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
                         ("moved", "Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?")):
         said = {code: re.sub(r"\{\w+\}", "%@", text) for code, text in brain.SPOKEN[key].items()}
         assert (said["fr"], said["en"], said["es"], said["de"]) == (french, *table[french]), key
+
+
+def test_what_leaves_is_never_in_the_trace():
+    """trace.log goes with bug reports. The countdown's sentence holds the message itself; the step's own words do not."""
+    session = (SOURCES / "SessionController.swift").read_text(encoding="utf-8")
+    assert [line.strip() for line in session.splitlines() if "Trace.log(" in line and re.search(r"\\\((?:what|written|wrote\.\w+|words\.text)\)", line)] == []

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from talaria import safety
+from talaria import driver, safety
 
 MAC = Path(__file__).resolve().parents[1] / "talaria" / "app" / "Sources" / "TalariaLive"
 
@@ -21,6 +21,15 @@ def test_the_words_that_wait_are_the_same_on_the_mac():
     mac = set(swift("Settings.swift", "var confirmWords: [String] = [", "\n    ]"))
     assert len(mac) > 100
     assert mac == set(safety.DEFAULT_CONFIRM_WORDS)
+
+
+def test_what_tells_one_person_from_several_and_a_password_is_the_same_on_the_mac():
+    words = lambda name, start: set(" ".join(swift(name, start, ".split(")).split())  # noqa: E731
+    assert words("ElementMap.swift", "static let addressWords") == driver.ADDRESSED | driver.COPIED
+    assert words("SafetyGuard.swift", "static let plainWords") == driver.PLAIN
+    assert set(swift("SessionController.swift", "if ![\"objet\"", "].contains")) | {"objet"} == driver.SUBJECT
+    mac = (MAC / "SafetyGuard.swift").read_text(encoding="utf-8").split('let secret = "', 1)[1].split('"\n', 1)[0]
+    assert mac.replace("\\\\", "\\") == driver._SECRET_RE.pattern
 
 
 def test_what_only_looks_like_such_a_button_is_the_same_on_the_mac():

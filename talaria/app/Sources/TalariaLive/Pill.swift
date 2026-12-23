@@ -661,9 +661,9 @@ struct Words: View {
     /// The same with or without the buttons the mouse brings: the words never move under it.
     static let width: CGFloat = 320
 
-    /// A number keeps its unit, and a French sign its word: « 16 h », « Lequel ? » are never cut between two lines.
+    /// A number keeps its thousands and its unit, and a French sign its word: « 16 h », « Lequel ? » are never cut between two lines.
     static func tied(_ text: String) -> String {
-        text.replacingOccurrences(of: "(?<=\\d) (?=(?:h|min|s|€|%|km|m|cm|kg|g|°C|Go|Mo|ko)\\b|[€%])|(?<=«) | (?=[?!:;»])", with: "\u{a0}", options: .regularExpression)
+        text.replacingOccurrences(of: "(?<=\\d) (?=\\d{3}\\b|(?:h|min|s|€|%|km|m|cm|kg|g|°C|Go|Mo|ko)\\b|[€%])|(?<=«) | (?=[?!:;»])", with: "\u{a0}", options: .regularExpression)
     }
 
     /// The end of what is being said, whole words, on two lines at most.
@@ -753,6 +753,7 @@ struct StageList: View {
         case .doing: return L("en cours")
         case .done: return L("fait")
         case .skipped: return L("sauté")
+        case .unsure: return L("pas vérifié")
         case .failed: return L("raté")
         }
     }
@@ -771,7 +772,7 @@ private struct StageSign: View {
                     .rotationEffect(.degrees(still ? 0 : (time.date.timeIntervalSinceReferenceDate / 1.1).truncatingRemainder(dividingBy: 1) * 360))
             }
         case .done: sign("checkmark", Color(red: 0.45, green: 0.93, blue: 0.68))
-        case .skipped: sign("minus", .white.opacity(0.5))
+        case .skipped, .unsure: sign("minus", .white.opacity(0.5))
         case .failed: sign("xmark", Color(red: 1, green: 0.63, blue: 0.43))
         }
     }

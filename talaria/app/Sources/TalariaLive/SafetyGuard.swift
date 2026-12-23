@@ -234,6 +234,19 @@ enum Inspector {
     }
 
     static var testField: (() -> String?)?  // self-test: what the field that has the keyboard holds
+    static var testHides = false            // self-test: it is one for a password
+
+    /// The control under the point, or the one that has the keyboard, is a password's field.
+    static func hidesText(at point: CGPoint?) -> Bool {
+        if testHides { return true }
+        if let point { return element(at: point).flatMap { string($0, kAXSubroleAttribute) } == "AXSecureTextField" }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
+        return string(unsafeBitCast(value, to: AXUIElement.self), kAXSubroleAttribute) == "AXSecureTextField"
+    }
 
     /// The text in the control that has the keyboard (a field, a text area), or nil when it cannot be read
     /// (a password field, an app that does not say).
@@ -644,7 +657,7 @@ final class SafetyGuard {
             }
             // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
-            if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : text) { return ask }
+            if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : Self.shown(text, in: "\(own?.name ?? "") \(called)", at: point)) { return ask }
             if point != nil || !called.isEmpty, let ask = asked(landed().names, waits: word != nil, called: called) { return ask }
             if (args["submit"] as? Bool) == true, let ask = asked([], waits: false, keys: "return") { return ask }
             if declared == nil, let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
@@ -691,31 +704,51 @@ final class SafetyGuard {
         return tool == "type_text" && (args["submit"] as? Bool) == true
     }
 
+    /// What a field or a title says beside the name of the one person it is for, folded. Any other word may be somebody else.
+    /// The same as in driver.py.
+    static let plainWords = Set(("envoyer envoie ecrire ecris send write enviar escribir escribe senden schreiben schreibe un une new nouveau message messages "
+        + "mensaje nachricht eine dm direct prive private privado chat conversation conversacion avec with con mit web microsoft "
+        + "whatsapp slack teams discord telegram signal messenger").split(separator: " ").map(String.init)).union(ElementMap.addressWords)
+
+    /// Whether a field or a title names that person, and whether it says anything that may be somebody else.
+    private static func named(_ place: String, _ person: String) -> (Bool, others: Bool) {
+        // Their address after their name is them.
+        let text = Snapper.normalize(place.replacingOccurrences(of: "[<(][^<>()\\s]+@[^<>()\\s]+[>)]", with: "", options: .regularExpression))
+        let name = "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: Snapper.normalize(person)))(?![a-z0-9])"
+        let rest = text.replacingOccurrences(of: name, with: " ", options: .regularExpression)
+        return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { plainWords.contains(String($0)) })
+    }
+
+    /// The text typed, as it may be shown: a password's field hides it.
+    static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {
+        let secret = "\\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\\b"
+        return !text.isEmpty && (has(Snapper.normalize(field), secret) || Inspector.hidesText(at: point)) ? "••••" : text
+    }
+
     /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
-    /// only when the place they go to says so (the window's title, the field, a mail's address): the same name in a
-    /// list beside it proves nothing. Nil: nothing to add.
+    /// only when the place they go to says so (the window's title, the field, a mail's addresses), and nobody else: the
+    /// same name in a list beside it proves nothing. Nil: nothing to add.
     static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
-        let to = short(person, 40), name = "(?<![a-z0-9])\(NSRegularExpression.escapedPattern(for: fold(to)))(?![a-z0-9])"
-        let known = !to.isEmpty && ([place, field] + addressed).contains { fold($0).range(of: name, options: .regularExpression) != nil }
-        let what = short(text.isEmpty ? place : text, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
-        if known { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
+        let to = short(person, 40)
+        // A mail: its fields say who gets it, all of them; its title is its subject.
+        let sure = Snapper.normalize(to).isEmpty || addressed.contains { named($0, to).others } ? []
+            : (addressed.isEmpty ? [place, field] : addressed).filter { named($0, to) == (true, false) }
+        let what = short(!text.isEmpty ? text : sure.contains(place) ? "" : place, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
+        if !sure.isEmpty { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
         if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it
         return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
     }
 
-    /// That sentence without the words that leave: « Oui, mardi » is not a yes to them, it corrects them.
-    static func about(_ sentence: String) -> String {
-        sentence.range(of: " ?: ?[«“„]", options: .regularExpression).map { String(sentence[..<$0.lowerBound]) } ?? sentence
-    }
-
-    /// On one line, and at most that long: cut after a whole word, with « … ».
+    /// On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »).
     private static func short(_ text: String, _ limit: Int) -> String {
         let line = String(text.map { "«»".contains($0) ? "\"" : $0 }).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard line.count > limit else { return line }
         let head = line.prefix(limit)
-        return (head.lastIndex(of: " ").map { String(head[..<$0]) } ?? String(head.dropLast())) + "…"
+        let cut = head.lastIndex(of: " ").map { String(head[..<$0]) } ?? String(head.dropLast())
+        let whole = cut.replacingOccurrences(of: "\\s[^\\s\\w]*\\d[\\d\\s.,]*$", with: "", options: .regularExpression)
+        return (whole.isEmpty ? cut : whole) + "…"
     }
 
     private func shortLabel(_ args: [String: Any], fallback: String = "") -> String {

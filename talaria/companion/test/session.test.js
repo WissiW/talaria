@@ -297,14 +297,34 @@ test('a countdown shows and counts down; Esc cancels the request', () => {
   assert.equal(r.session.snapshot().countdown, undefined)
 })
 
-test('the words of a message about to leave are not a yes to it: « Oui, mardi » corrects them', () => {
-  for (const [words, held] of [['Oui, mardi', true], ['Oui, envoie', false], ['Oui, à Paul', false]]) {
+/** A message to Paul about to leave: « about » is all of its countdown that a yes may repeat. */
+function leaving (r, text = "J'envoie à Paul : « On se voit lundi ou mardi ? »") {
+  working(r, 'Demande à Paul quand on se voit')
+  r.session.onBrain({ type: 'countdown', seconds: 3, text, about: "Envoyer J'envoie" })
+}
+
+test('the words of a message about to leave, its title or its name are not a yes to it: « Oui, mardi » corrects them', () => {
+  const titled = "J'envoie dans « Réunion de mardi » : « Je te dis tout ce soir »"
+  const pair = "J'envoie dans « Paul, Marie » : « Je te dis tout ce soir »"
+  for (const [words, held, text] of [['Oui, mardi', true], ['Ok, Paul', true], ['Oui, mardi', true, titled], ['Ok, Marie', true, pair], ['Oui, envoie', false], ['Ok, vas-y', false]]) {
     const r = rig()
     live(r)
-    working(r, 'Demande à Paul quand on se voit')
-    r.session.onBrain({ type: 'countdown', seconds: 3, text: "J'envoie à Paul : « On se voit lundi ou mardi ? »" })
+    leaving(r, text)
     r.session.onUserText(words)
-    assert.equal(r.sent.at(-1).type === 'hold', held, words)
+    assert.equal(r.sent.at(-1).type === 'hold', held, `${words} / ${text}`)
+  }
+})
+
+test('a correction typed in the capsule stops the send, even with words of the message', () => {
+  for (const [words, stops] of [['mardi', true], ['lundi', true], ['à Paul', true], ['oui', false], ['envoie', false], ['oui, envoie', false]]) {
+    const r = rig()
+    live(r)
+    leaving(r)
+    const id = r.session.active
+    r.sent.length = 0
+    assert.equal(r.session.ask(words, { mine: true }), true)
+    assert.deepEqual(r.sent.map(m => m.type), stops ? ['cancel', 'task'] : [], words)
+    assert.equal(r.session.active === id, !stops, words)
   }
 })
 
@@ -1134,6 +1154,9 @@ test('the plan of a request: shown while it runs, ticked, then folded away', () 
   assert.deepEqual(states(), ['done', 'doing', 'todo'])
   end(2, { ok: false, proved: false })
   assert.deepEqual(states(), ['done', 'todo', 'todo'], 'stopped, or no yes: neither done nor failed')
+  start(2)
+  end(2, { proved: false })
+  assert.deepEqual(states(), ['done', 'doing', 'todo'], 'nothing found to read: the brain looks at the screen')
   start(2)
   end(2, { ok: false })
   assert.deepEqual(states(), ['done', 'failed', 'todo'])

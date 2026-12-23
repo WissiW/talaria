@@ -68,7 +68,8 @@ final class SessionController {
     private let actuator = Actuator()
     private let elements = ElementMap()
     private var readBaseline: [String]?   // what the window showed before the plan, when an app was opened in it
-    private var wrote = (app: "", text: "", field: "")   // the last words typed and not sent yet, and where: what a send sends
+    // Actions queue only: the last words typed for this request and not sent yet, and where: what a send sends.
+    private var wrote = (app: "", text: "", field: "")
     private var typedThisPlan: [String] = []  // what the plan typed: its echo on screen is not a result to read
     // Actions queue only: the last text of this turn, until the plan leaves its field; and whether one was never seen in its own.
     private var typed: (text: String, before: String?, seen: Bool)?
@@ -531,6 +532,7 @@ final class SessionController {
         live.onUserText = { [weak self] text in
             guard let self else { return }
             self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.talk.unlock()
+            self.actions.async { self.wrote = ("", "", "") }
             self.pill.appendYou(text)
             if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
@@ -657,6 +659,7 @@ final class SessionController {
     private func request(_ text: String) {
         if useGPT { typed(text); return }
         if asking { cancelAll() }
+        actions.async { self.wrote = ("", "", "") }
         live.sendText(text)
     }
 
@@ -1390,6 +1393,7 @@ final class SessionController {
     func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
+    var testCountdownAbout: String { talk.lock(); defer { talk.unlock() }; return countdownText }
     func testSound(_ level: Double) { voice.onLevels?(level, 0) }
     func testTakeover(changed: Bool = true, scrolled: Bool = false) { takeover(changed: changed, scrolled: scrolled) }
     func testInput() { monitor.testInput() }
@@ -1788,6 +1792,7 @@ final class SessionController {
         talk.lock(); taskWords = text; lateWords = ""; lateUntil = Date().addingTimeInterval(2.5); talk.unlock()
         readBaseline = nil
         typedThisPlan = []
+        wrote = ("", "", "")  // sent, changed or dropped by the user since
         guard isActive(id), !stopRequested else { return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
@@ -2088,7 +2093,7 @@ final class SessionController {
             }
             if part != nil {
                 let outcome = Self.stageOutcome(result, args)
-                Activity.main { $0.stageEnded(outcome, of: id) }
+                Activity.main { $0.stageEnded(outcome, went: (result["ok"] as? Bool) == true, of: id) }
             }
             self.noteStep(id, name, args, result)
             self.tellVoiceProgress(id, name, args, result)
@@ -2577,6 +2582,7 @@ final class SessionController {
 
         var sends = false
         let field = target.map { $0.label == ElementMap.unnamed ? "" : $0.label } ?? ""   // where words are typed, by its name
+        let written = name == "type_text" ? SafetyGuard.shown((args["text"] as? String) ?? "", in: "\(field) \(label)", at: point) : ""
         let aimed = target.map { ($0.role, $0.label) } ?? snapped.map { ($0.role, $0.label) }
         // For a question to the user: what is in front when it is asked, and whether that is still there after the yes.
         var before: Front?
@@ -2603,16 +2609,17 @@ final class SessionController {
             sends = true
             if name != "type_text", let wait = unsent() { return wait }
             let app = Inspector.frontApp()?.localizedName ?? "", sending = safety.sends(name, args, label: target?.label ?? label)
-            let words: (app: String, text: String, field: String) = name == "type_text" ? (app, (args["text"] as? String) ?? "", field) : wrote.app == app ? wrote : ("", "", "")
+            let words: (app: String, text: String, field: String) = name == "type_text" ? (app, written, field) : wrote.app == app ? wrote : ("", "", "")
             let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
                                                              app: app, field: words.field, addressed: elements.addressed()) ?? said
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
-                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(what)")
+                Trace.log("SANS CONFIRMATION (validations Hermes coupées) : \(said)")
             } else if plain, monitor.holds(needsMouse: true) {
                 return withMouse()  // moving the mouse cancels a countdown: it starts once the user is still, and can see it
-            } else if !countdown(what, about: sending ? SafetyGuard.about(what) : said, generation: started) {
+                // A yes repeats neither the message nor who gets it: « Oui, mardi » corrects them.
+            } else if !countdown(what, about: sending ? "\(said) \(L("J'envoie le message"))" : said, generation: started) {
                 return ["ok": false, "cancelled": true, "error": "The user cancelled this action (Esc). Do not retry it unless they ask."]
             } else if name != "type_text", let wait = unsent() {
                 return wait  // another field took the keyboard during those seconds
@@ -2696,7 +2703,9 @@ final class SessionController {
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
-            wrote = (Inspector.frontApp()?.localizedName ?? "", text, field)
+            if !["objet", "subject", "asunto", "betreff"].contains(fold(field).prefix { $0.isLetter }) {  // a subject is not the message
+                wrote = (Inspector.frontApp()?.localizedName ?? "", written, field)
+            }
             if point == nil { settleIfJustOpened() }
             let app = Inspector.frontApp()
             // A field given by number or name: click into it first.

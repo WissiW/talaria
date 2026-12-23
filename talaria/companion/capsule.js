@@ -36,8 +36,8 @@ const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   level: typeof Voice !== 'undefined' && Voice.level ? Voice.level() : 0
 }))
 
-// A number keeps its unit, and a French sign its word: never cut between two lines (as on the Mac).
-const tied = text => text.replace(/(\d) (?=(?:h|min|s|km|m|cm|kg|g|°C|Go|Mo|ko)(?![\p{L}\d])|[€%])/gu, '$1\u00a0')
+// A number keeps its thousands and its unit, and a French sign its word: never cut between two lines (as on the Mac).
+const tied = text => text.replace(/(\d) (?=\d{3}(?!\d)|(?:h|min|s|km|m|cm|kg|g|°C|Go|Mo|ko)(?![\p{L}\d])|[€%])/gu, '$1\u00a0')
   .replace(/« /g, '«\u00a0').replace(/ (?=[?!:;»])/g, '\u00a0')
 
 function show (text, kind) {
@@ -96,7 +96,7 @@ function renderChoices (choices) {
   hint.textContent = state.choice_hint || ''
 }
 
-const SIGNS = { todo: 'M12 3a9 9 0 1 0 .01 0', doing: 'M12 3a9 9 0 1 1-8.5 6', done: 'M4 13l5 5L20 6', skipped: 'M5 12h14', failed: 'M6 6l12 12M18 6 6 18' }
+const SIGNS = { todo: 'M12 3a9 9 0 1 0 .01 0', doing: 'M12 3a9 9 0 1 1-8.5 6', done: 'M4 13l5 5L20 6', skipped: 'M5 12h14', unsure: 'M5 12h14', failed: 'M6 6l12 12M18 6 6 18' }
 let shownPlan = ''
 
 function renderPlan (stages, why) {
@@ -144,7 +144,7 @@ function render () {
     const { ask, control, text, long } = state.countdown
     confirmBox.toggleAttribute('data-long', Boolean(long))
     confirmBox.hidden = false
-    document.getElementById('confirm-text').textContent = control ? `${text} — ${control}` : text
+    document.getElementById('confirm-text').textContent = tied(control ? `${text} — ${control}` : text)
     document.getElementById('confirm-hint').hidden = Boolean(ask)
     for (const answer of ['yes', 'no']) {
       const button = document.getElementById('confirm-' + answer)

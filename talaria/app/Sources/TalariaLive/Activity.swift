@@ -225,7 +225,7 @@ final class Activity: ObservableObject {
 
     func planned(_ id: String, _ items: [String], why: String) { plan.update(id, items, why: why) }
     func stageBegins(_ part: Int, of id: String) { if plan.request == id { plan.begins(part) } }
-    func stageEnded(_ ok: Bool?, of id: String) { if plan.request == id { plan.ended(ok) } }
+    func stageEnded(_ ok: Bool?, went: Bool = false, of id: String) { if plan.request == id { plan.ended(ok, went: went) } }
     func dropPlan() { plan = Plan() }
 
     /// The request is done: the ticks stay in view a moment, then the list folds.

@@ -131,6 +131,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("done", "hecho", "erledigt"),
     "sauté":
         ("skipped", "omitido", "übersprungen"),
+    "pas vérifié":
+        ("not checked", "sin comprobar", "nicht geprüft"),
     "raté":
         ("failed", "fallido", "fehlgeschlagen"),
     "La voix ne passe pas sur ce réseau.":

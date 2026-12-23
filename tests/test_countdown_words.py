@@ -1,5 +1,6 @@
 """Before a send, the countdown says what leaves and to whom: what was typed, and what the screen shows."""
 import json
+import re
 
 import pytest
 
@@ -25,19 +26,23 @@ GMAIL = SLACK.replace("app=Slack window='Paul Martin (DM) - Slack'",
 TEAM = SLACK.replace("Paul Martin (DM)", "Équipe").replace("Message Paul Martin", "Message Équipe")
 
 
-def sends(summary, *steps, lang="fr", monkeypatch=None, looks=False):
-    """The countdowns shown while these steps run, a turn each when `looks`."""
+def sends(summary, *steps, lang="fr", monkeypatch=None, looks=False, whole=False, **kw):
+    """The countdowns shown while these steps run, a turn each when `looks`. A step None: another request, ten minutes later."""
     shown, clock = [], {"t": 0.0}
     monkeypatch.setenv("TALARIA_LANG", lang)
     d = Driver(lambda a: summary if a["action"] == "capture" else json.dumps({"ok": True}), Policy.from_settings(lambda k, v: v),
                show=shown.append, sleep=lambda s: clock.__setitem__("t", clock["t"] + s), clock=lambda: clock["t"], platform="linux",
-               browser=lambda u: None)
+               browser=lambda u: None, **kw)
     d.look()
     for step in steps:
+        if step is None:
+            clock["t"] += 600
+            d.person(None, errand=False)
+            continue
         d.run([{"call_id": "c", "name": step[0], "args": step[1]}], lambda: False)
         if looks:
             d.look()
-    return [m["text"] for m in shown if m["type"] == "countdown"]
+    return [m if whole else m["text"] for m in shown if m["type"] == "countdown"]
 
 
 SEND = ("click", {"element": 2, "label": "Envoyer", "intent": "send", "to": "Paul Martin"})
@@ -149,6 +154,81 @@ def test_long_words_are_cut_and_a_deletion_is_not_a_message(monkeypatch):
 def test_an_amount_on_the_button_stays_in_sight(monkeypatch):
     money = ("click", {"element": 2, "label": "Envoyer 50 €", "intent": "send", "to": "Paul Martin"})
     assert "50 €" in sends(SLACK.replace("'Envoyer'", "'Envoyer 50 €'"), TEXT, money, monkeypatch=monkeypatch)[0]
+
+
+def test_the_words_of_an_earlier_request_are_not_what_leaves(monkeypatch):
+    for step in (SEND, ("press_keys", {"keys": "return", "intent": "send", "to": "Paul Martin"})):
+        assert sends(SLACK, TEXT, None, step, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin"]
+
+
+LOGIN = """capture mode=ax 1000x500 app=chrome.exe window='Connexion - Google Chrome'
+  #1 AXTextField 'Identifiant' @ (300, 100, 300, 30)
+  #2 AXSecureTextField 'Mot de passe' @ (300, 200, 300, 30)
+  #3 AXButton 'Envoyer' @ (300, 300, 80, 40)
+"""
+
+
+@pytest.mark.parametrize("role, name", [("AXSecureTextField", "Mot de passe"), ("AXSecureTextField", ""), ("Edit", "Mot de passe"),
+                                        ("Edit", "Password"), ("Edit", "Contraseña"), ("Edit", "Passwort"), ("password text", "")])
+def test_a_password_is_never_shown(monkeypatch, role, name):
+    page = LOGIN.replace("AXSecureTextField 'Mot de passe'", f"{role} '{name}'")
+    secret, go = {"text": "Tournesol!72"}, ("click", {"element": 3, "label": "Envoyer", "intent": "send"})
+    ways = (
+        (("type_text", {**secret, "element": 2}), go),
+        (("click", {"element": 2}), ("type_text", secret), go),
+        (("type_text", {"element": 1, "text": "sarah"}), ("press_keys", {"keys": "tab"}), ("type_text", secret), go),
+        (("type_text", {**secret, "element": 2, "submit": True, "intent": "send"}),),
+        (("click", {"element": 2}), ("type_text", {**secret, "submit": True, "intent": "send"})),
+    )
+    for steps in ways:
+        assert sends(page, *steps, monkeypatch=monkeypatch) == ["J'envoie dans « Connexion » : « •••• »"], steps
+    assert sends(page, ("type_text", {"element": 1, "text": "sarah"}), go, monkeypatch=monkeypatch) == ["J'envoie dans « Connexion » : « sarah »"]
+
+
+GROUP = SLACK.replace("Paul Martin (DM)", "Paul Martin, Marie Durand, Direction").replace("Message Paul Martin", "Message")
+MAIL = GMAIL + "  #3 AXTextField 'À : {}' @ (0, 0, 9, 9)\n  #4 AXTextField 'Cc{}' @ (0, 9, 9, 9)\n"
+
+
+def test_a_message_to_several_people_does_not_say_one_name(monkeypatch):
+    assert sends(GROUP, TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie dans « Paul Martin, Marie… » : « ok pour demain »"]
+    assert sends(GROUP, None, SEND, monkeypatch=monkeypatch) == ["J'envoie : « Paul Martin, Marie Durand, Direction »"]
+    for place in ("Message Équipe Paul Martin", "Message #paul-martin", "Répondre à Paul Martin", "Message Paul Martin et 3 autres"):
+        said = sends(TEAM.replace("Message Équipe", place), TEXT, SEND, monkeypatch=monkeypatch)
+        assert said == ["J'envoie dans « Équipe » : « ok pour demain »"], place
+    for to, copy in (("Paul Martin, direction@exemple.fr", ""), ("Paul Martin", " : Toute la société"), ("Marie Durand", " : Paul Martin")):
+        assert "à Paul" not in sends(MAIL.format(to, copy), TEXT, SEND, monkeypatch=monkeypatch)[0], (to, copy)
+    for to, copy in (("Paul Martin", ""), ("Paul Martin <paul@exemple.fr>", "/Cci"), ("Paul Martin", " : Paul Martin")):
+        assert sends(MAIL.format(to, copy), TEXT, SEND, monkeypatch=monkeypatch) == ["J'envoie à Paul Martin : « ok pour demain »"], (to, copy)
+    # The subject of a mail is not who gets it.
+    subject = MAIL.format("Marie Durand", "").replace("Boîte de réception (12)", "Message Paul Martin")
+    assert "à Paul" not in sends(subject, TEXT, SEND, monkeypatch=monkeypatch)[0]
+
+
+def test_the_subject_typed_last_is_not_the_message(monkeypatch):
+    subject = ("type_text", {"element": 3, "text": "Votre offre"})
+    page = GMAIL + "  #3 AXTextField 'Objet' @ (0, 0, 9, 9)\n"
+    assert sends(page, TEXT, subject, SEND, monkeypatch=monkeypatch)[0].endswith("« ok pour demain »")
+
+
+def test_a_yes_may_only_repeat_the_button_and_that_it_is_sent(monkeypatch):
+    """« Oui, mardi » or « Ok, Marie » correct what leaves: neither the message, the title nor the name is a yes."""
+    text = {"element": 1, "text": "On se voit lundi ou mardi ?"}
+    for steps, about in (((("type_text", text), SEND), "Envoyer J'envoie"),
+                         ((("type_text", text), ("press_keys", {"keys": "return", "to": "Paul Martin"})), "return J'envoie"),
+                         ((("type_text", {**text, "submit": True, "intent": "send", "to": "Paul Martin"}),), "J'envoie")):
+        said = sends(SLACK, *steps, monkeypatch=monkeypatch, whole=True)
+        assert [m["text"] for m in said] == ["J'envoie à Paul Martin : « On se voit lundi ou mardi ? »"]
+        assert said[0]["about"] == about
+    other = sends(SLACK.replace("Envoyer", "Publier"), ("click", {"element": 2, "label": "Publier", "intent": "publish"}), monkeypatch=monkeypatch, whole=True)
+    assert [m["text"] for m in other] == ["Publier"] and "about" not in other[0]
+
+
+@pytest.mark.parametrize("start, end", [("Bonjour Paul, voici enfin le devis pour toute la cuisine : ", "4 250 € TTC"),
+                                        ("Bonjour Paul, voici enfin le devis pour ta cuisine, soit ", "1 234 250 € TTC")])
+def test_an_amount_is_never_cut_in_the_middle(monkeypatch, start, end):
+    for words in (start[n:] + end + ", à vendredi" for n in range(0, 14)):
+        said = sends(SLACK, ("type_text", {"element": 1, "text": words}), SEND, monkeypatch=monkeypatch)[0]
+        assert end[:-4] in said or not re.search(r"\d", said), said
 
 
 def test_in_the_four_languages(monkeypatch):

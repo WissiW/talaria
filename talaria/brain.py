@@ -19,8 +19,8 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
                   "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
                   before it says so; true when one did; left out when that cannot be known
-    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?}  (Windows and Linux) a send about to leave;
-                  with `ask`, a question: silence is a no
+    brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?, "about"?}  (Windows and Linux) a send about to
+                  leave; with `ask`, a question: silence is a no. "about": the only words of it that a yes may repeat
     brain → app   {"type": "done", "id", "text", "choices"?: [{"title", "detail"?, "app"?}]} | {"type": "error", "id", "error"}
                   "ended": true on a "done" that needed a yes and did not get it
     app → brain   {"type": "cancel", "id"} | {"type": "note", "text"} | {"type": "quit"}

@@ -90,15 +90,17 @@ final class ElementMap {
         return (sent.isEmpty ? latest : sent).map { ElementMap.text(of: $0) }
     }
 
-    /// What the window's fields for who gets a mail hold now (« À : Paul Martin »).
+    /// What the window's fields for who gets a mail, or a copy of it, hold now (« À : Paul Martin »).
     func addressed() -> [String] {
         ElementMap.addressed(ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled))
     }
 
+    /// The first word of such a field. The same as in driver.py.
+    static let addressWords = Set(("a to para an destinataire destinataires recipient recipients destinatario destinatarios empfanger "
+        + "cc cci bcc cco copie copy copia kopie blindkopie").split(separator: " ").map(String.init))
+
     static func addressed(_ list: [ScreenControl]) -> [String] {
-        let words: Set<Substring> = ["a", "to", "para", "an", "destinataire", "destinataires", "recipient", "recipients",
-                                     "destinatario", "destinatarios", "empfanger"]
-        return list.filter { kind($0.role) == "champ" && words.contains(fold($0.label).prefix { $0.isLetter }) }.map { "\($0.label) \($0.value)" }
+        list.filter { kind($0.role) == "champ" && addressWords.contains(String(fold($0.label).prefix { $0.isLetter })) }.map { "\($0.label) \($0.value)" }
     }
 
     static func text(of control: ScreenControl) -> String {

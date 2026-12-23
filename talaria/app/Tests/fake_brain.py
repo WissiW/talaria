@@ -14,7 +14,8 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "voyage": action A at once, then 1.6 s later an app to open and action B in it;
 - "juin": Hermes's approvals, off at the start, are said to be back on;
 - "réponds à": a text typed and the shortcut that sends it, in one plan ("en une fois": typed and validated at once);
-- "envoie la": that shortcut alone; "recherche": a text typed in a search field and validated;
+- "brouillon": a text typed and left there; "mot de passe": one typed, then sent;
+- "envoie la": that shortcut alone ("suite": said to send); "recherche": a text typed in a search field and validated;
 - "formulaire": two fields, then sent; "cherche Paul": a search validated, then a reply sent; "deux lignes": then ⌘V;
 - "silence": action A at once, then nothing, as during a long search;
 - "payer": a click on « Payer 45 € »; "supprimer": a click on « Supprimer », said to delete Rapport.pdf ("deux": two);
@@ -94,8 +95,12 @@ def start(task):
         plan_of(task_id, ("type_text", {"text": "Bonjour Paul, c'est d'accord pour demain.", "submit": True, "intent": "send"}))
     elif "éponds à" in text:
         plan_of(task_id, ("type_text", {"text": "Bonjour Paul, c'est d'accord pour demain."}), ("press_keys", {"keys": "cmd+return"}))
+    elif "brouillon" in text:
+        plan_of(task_id, ("type_text", {"text": "Bonjour Paul, c'est d'accord pour demain."}))
+    elif "mot de passe" in text:
+        plan_of(task_id, ("type_text", {"text": "Tournesol!72"}), ("press_keys", {"keys": "cmd+return", "intent": "send"}))
     elif "nvoie la" in text:
-        plan_of(task_id, ("press_keys", {"keys": "cmd+return"}))
+        plan_of(task_id, ("press_keys", {"keys": "cmd+return", **({"intent": "send"} if "suite" in text else {})}))
     elif "la recherche" in text:
         plan_of(task_id, ("type_text", {"text": "horaires de la piscine", "submit": True}))
     elif "formulaire" in text:

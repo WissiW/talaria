@@ -3,6 +3,7 @@ locale. French, English, Spanish, German; English for any other, and where a Spa
 from __future__ import annotations
 
 import os
+import re
 
 
 def french() -> bool:
@@ -23,12 +24,13 @@ def lang() -> str:
 
 
 def short(text: str, limit: int) -> str:
-    """On one line, and at most that long: cut after a whole word, with « … »."""
+    """On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »)."""
     text = " ".join(text.split())
     if len(text) <= limit:
         return text
     head = text[:limit - 1]
-    return (head if text[limit - 1] == " " else head.rsplit(" ", 1)[0]).rstrip() + "…"
+    head = head if text[limit - 1] == " " else head.rsplit(" ", 1)[0]
+    return (re.sub(r"\s[^\s\w]*\d[\d\s.,]*$", "", head) or head).rstrip() + "…"
 
 
 def tr(fr: str, en: str, es: str = "", de: str = "") -> str:

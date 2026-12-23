@@ -547,7 +547,7 @@ class Session {
     if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
   }
 
-  leaves (words) { return leavesQuestion(words, this.countdown.text, this.countdown.kind) }
+  leaves (words) { return leavesQuestion(words, this.countdown.about, this.countdown.kind) }
 
   /** The yes button, for the question it was shown for. */
   yes (ask) {
@@ -883,7 +883,7 @@ class Session {
         if (id !== this.active) break
         this.agreed.over = true
         if (this.countdown && this.countdown.ask) { this.countdown = null; this.mode = 'acting'; this.changed() }  // it ended without its yes
-        if (message.part && !message.skipped) { this.plan.ended(message.proved === false ? null : message.ok !== false); this.changed() }
+        if (message.part && !message.skipped) { this.plan.ended(message.proved === false ? null : message.ok !== false, message.ok !== false); this.changed() }
         const item = this.actionOf(message.call_id)
         if (!item) break
         if (message.skipped) this.items.splice(this.items.indexOf(item), 1)  // never run: not a step
@@ -897,7 +897,7 @@ class Session {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
         const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
-        c.about = message.ask ? c.text : c.text.split(/: ?[«“„]/)[0]  // not the message's own words: « Oui, mardi » corrects it
+        c.about = String(message.about || c.text)  // of a message that leaves, not its own words nor its title: « Oui, mardi » corrects it
         if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)

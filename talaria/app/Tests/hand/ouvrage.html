@@ -4,14 +4,15 @@
 <article><b>Camille Fictive</b><p>Le café du matin ?</p><button>Publier</button> <button>Suivre</button></article>
 <div id="compose"></div>
 <article><b>Paul Inventé</b><p>Moi non.</p><button>Publier</button> <button>Suivre</button></article>
-<p><button id="alone">Archiver</button> <button id="opens">Ajouter une note</button></p>
+<p><button id="alone">Archiver</button> <button id="opens">Ajouter une note</button> <button id="view">Aperçu</button></p>
 <div id="note"></div>
 <form><label>Nom <input id="name"></label> <label>Ville <input id="town"></label> <label><input id="copy" type="checkbox"> Garder une copie</label></form>
+<div id="again" class="box" role="textbox" aria-label="Mes notes" contenteditable="true"></div>
 <p id="journal"></p>
 <script>
 // As the big sites do: the box grows when it is entered and its button is made again elsewhere, off while the box is empty; the page
 // writes the text itself, from the event; a letter typed outside a box is a shortcut.
-const diary = { sent: [], stray: [], archived: [], opened: [], note: "", form: ["", "", false], dead: 0, others: 0, real: true };
+const diary = { sent: [], stray: [], archived: [], opened: [], note: "", mine: "", form: ["", "", false], dead: 0, others: 0, real: true };
 let text = "", large = false, zone = document.createElement("div");
 const box = document.createElement("div");
 for (const [name, value] of [["role", "textbox"], ["aria-label", "Commentaire"], ["aria-multiline", "true"], ["aria-placeholder", "Écris ici"], ["contenteditable", "true"]]) box.setAttribute(name, value);
@@ -35,8 +36,13 @@ function draw() {
 compose.append(box, zone); draw();
 box.addEventListener("focus", () => { if (!large) { large = true; setTimeout(draw, 30); } });
 box.addEventListener("textInput", e => { e.preventDefault(); if (!e.isTrusted) diary.real = false; text += e.data; draw(); tell(); });
+// One text makes the box they are in again; another makes the page busy when its box is left.
+box.addEventListener("textInput", e => { if (/refaite/.test(e.data)) again.replaceWith(again.cloneNode(true)); });
+box.addEventListener("focusout", () => { if (/lourde/.test(text)) { const end = performance.now() + 500; while (performance.now() < end); } });
+document.addEventListener("input", e => { if (e.target.id === "again") { diary.mine = again.textContent; tell(); } });
 document.querySelectorAll("article button").forEach(b => b.onclick = () => { diary.others++; tell(); });
 alone.onclick = e => { diary.archived.push(e.isTrusted); alone.textContent = "Archivé"; alone.disabled = true; tell(); };
+view.onclick = () => { view.disabled = true; const own = window.open("about:blank", "", "width=300,height=200"); setTimeout(() => own.close(), 900); };
 opens.onclick = e => {
   diary.opened.push(e.isTrusted); tell();
   setTimeout(() => {   // it comes a little later, as from a server

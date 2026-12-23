@@ -42,6 +42,8 @@ protocol Paper: AnyObject {
     func filled() -> Set<Int>
     /// In one piece. False: its app did not take the keyboard for this box, and not a letter left.
     func type(_ text: String) -> Bool
+    /// That text has left its app for the page: it gets there before anything asked of them after it.
+    var landed: Bool { get }
     /// The button is there by the same name, and can be pressed.
     func lit(_ place: Int) -> Bool
     /// It says itself that it can be pressed. One that is off, or not there yet, may say nothing: another button then speaks for its app.
@@ -97,11 +99,12 @@ enum Hand {
         return Gesture(paper, agreed: agreed == steps, touched, stopped, clock).run(steps)
     }
 
-    /// The same text for whoever reads it: accents in one piece or two, no-break spaces, blanks at both ends. Nothing else.
+    /// The same text for whoever reads it: accents in one piece or two, no-break spaces, blanks at both ends, and there the signs that
+    /// show nothing, one of which some editors keep in an empty box. Nothing else.
     static func same(_ a: String, _ b: String) -> Bool {
         let plain = { (text: String) in
             text.replacingOccurrences(of: "[\u{a0}\u{202f}]", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}\u{200b}\u{2060}"))).precomposedStringWithCanonicalMapping
         }
         return plain(a) == plain(b)
     }
@@ -138,8 +141,9 @@ enum Hand {
             switch step {
             case .write(let text, let box):
                 (held, written) = (held.union([box.id]), true)
-                // A line break or a tab may press a button by itself.
-                return box.kind == .box && there.contains(box) && !same(text, "") && text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+                // A line break or a tab may press a button by itself. What joins the parts of an emoji is no such thing.
+                let keys = CharacterSet.controlCharacters.union(.newlines).subtracting(CharacterSet(charactersIn: "\u{200c}\u{200d}"))
+                return box.kind == .box && there.contains(box) && !same(text, "") && text.rangeOfCharacter(from: keys) == nil
                     && SafetyGuard.paymentSecret(in: text) == nil
             case .press(let place, let on):
                 guard there.contains(place), place.kind == (on == nil ? .button : .tick) else { return false }
@@ -245,7 +249,7 @@ enum Hand {
 
         /// Asked again every 50 ms until there is nothing against it, for a second. Each time after an aim: until then a covered page
         /// repeats its old answers. `aims`: 2 when an old answer could be the good one. `typed`: a text is on its way to it. Whatever they
-        /// do, nothing is given back before it is there, or for a second: it goes where the keyboard is.
+        /// do, nothing is given back before it has landed, or for a second: it goes where the keyboard is.
         private func look(at place: Place, aims: Int = 1, typed: Bool = false, _ against: () -> Why?) throws {
             let second = clock.now() + 1, end = min(second, limit)
             var why = Why.away, aimed = 0, flying = typed
@@ -253,7 +257,11 @@ enum Hand {
                 paper.aim(place.id)
                 aimed += 1
                 clock.sleep(0.05)
-                if flying, same(paper.text(place.id) ?? "", "") { why = against() ?? .astray; continue }
+                if flying, same(paper.text(place.id) ?? "", "") {
+                    if paper.landed { try clear() }   // their next letter is not to wait for the page
+                    why = against() ?? .astray
+                    continue
+                }
                 flying = false
                 try clear()
                 let now = against() ?? (clock.now() < limit ? nil : .away)   // an answer that comes too late is none
@@ -361,9 +369,15 @@ extension Hand {
     /// A real key or a real click since then (ProcessInfo's systemUptime); what an app posts to another is not counted.
     static func touched(since start: TimeInterval) -> Bool {
         let ago = ProcessInfo.processInfo.systemUptime - start
-        return [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-            .contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < ago }
+        return came([.keyDown] + clicks, ago)
     }
+    private static let clicks = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    private static func came(_ kinds: [CGEventType], _ ago: TimeInterval) -> Bool {
+        kinds.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < ago }
+    }
+
+    /// Their hand is on what takes them to another app: a click just now, ⌘ or ⌃ held. The self-test puts its own.
+    static var leaving = { came(clicks, 0.1) || !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: [.maskCommand, .maskControl]) }
 }
 
 /// A window of a Mac app, through Accessibility: no private call, no key for all, no pointer, nothing that brings it in front.
@@ -454,6 +468,7 @@ class WindowPaper: Paper {
 
     fileprivate func keep() {
         behind = !front
+        before = behind ? NSWorkspace.shared.frontmostApplication : nil
         place = focused.map { ($0, Self.text($0, kAXValueAttribute), Self.control($0)?.kind == .box ? Self.ask($0, kAXSelectedTextRangeAttribute).value : nil) }
     }
 
@@ -461,21 +476,35 @@ class WindowPaper: Paper {
         behind = false
         guard let place else { return }
         defer { self.place = nil }
-        let limit = Date().addingTimeInterval(0.3)
-        var given = false
+        let limit = Date().addingTimeInterval(1)   // a busy page takes it late
+        var given: Date?
         while Date() < limit {
             let now = focused
             if let now, CFEqual(now, place.box) {
                 // Given the keyboard again, some boxes put the caret at the start, or take all of their text.
-                if given, let caret = place.caret, Self.text(now, kAXValueAttribute) == place.text { AXUIElementSetAttributeValue(now, kAXSelectedTextRangeAttribute as CFString, caret) }
+                if given != nil, let caret = place.caret, Self.text(now, kAXValueAttribute) == place.text { AXUIElementSetAttributeValue(now, kAXSelectedTextRangeAttribute as CFString, caret) }
                 return
             }
-            if let now, front, !kept.values.contains(where: { CFEqual($0, now) }) { return }   // they are back, and chose another
-            Self.focus(place.box)
-            given = true
+            let ours = now.map { now in kept.values.contains { CFEqual($0, now) } } ?? false
+            if front, !ours {
+                if now != nil { return }   // they are back, and chose another
+                usleep(5000)
+                continue
+            }
+            if given.map({ !front && $0.timeIntervalSinceNow < -0.1 }) ?? true {
+                Self.focus(place.box)
+                given = Date()
+            }
+            if Self.ask(place.box, kAXRoleAttribute).error == .invalidUIElement {
+                // Made again by its page meanwhile, theirs is no longer there: rather the page than ours, where their next letter would go.
+                if ours, let ground { Self.focus(ground) }
+                return
+            }
             usleep(5000)
         }
     }
+    /// What has the keyboard when no box does.
+    fileprivate var ground: AXUIElement? { nil }
 
     // MARK: Read
 
@@ -557,6 +586,8 @@ class WindowPaper: Paper {
         return true
     }
 
+    var landed: Bool { false }
+
     func pressable(_ place: Int) -> Bool {
         if let node = kept[place] {
             if Self.says(node) { return true }
@@ -565,7 +596,31 @@ class WindowPaper: Paper {
         return places.contains { $0.kind == .button && kept[$0.id].map(Self.says) ?? false }
     }
 
-    func press(_ place: Int) { kept[place].map(Self.press) }
+    func press(_ place: Int) {
+        guard let node = kept[place] else { return }
+        if let before { stay(in: before) }
+        Self.press(node)
+    }
+
+    private var before: NSRunningApplication?   // the app they were in when it began, when it is another
+
+    /// A message, a new tab or a new window that a press opens brings some browsers in front by themselves, and their next letters with
+    /// them: the app they were in is put back, once. Not when they may have gone there themselves.
+    private func stay(in before: NSRunningApplication) {
+        Thread.detachNewThread { [self] in
+            let start = ProcessInfo.processInfo.systemUptime
+            var now = start, own = 0.0
+            while now < start + 1 {
+                if Hand.leaving() { own = now }
+                if front {
+                    if now - own > 0.4 { AXUIElementSetAttributeValue(AXUIElementCreateApplication(before.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+                    return
+                }
+                usleep(5000)
+                now = ProcessInfo.processInfo.systemUptime
+            }
+        }
+    }
 
     func full(_ on: Bool) {
         if on { was = was ?? (Self.ask(root, Self.mode).value as? Bool ?? false) }
@@ -732,6 +787,7 @@ final class PagePaper: WindowPaper {
         ask(tab, kAXSelectedAttribute).value as? Bool == true || (ask(tab, kAXValueAttribute).value as? NSNumber)?.intValue == 1
     }
 
+    fileprivate override var ground: AXUIElement? { page }
     private var isShown: Bool { Self.shown(in: window).pages.contains { CFEqual($0, page) } }
 
     fileprivate override var looked: Bool { front && isShown }
@@ -762,23 +818,29 @@ final class PagePaper: WindowPaper {
     /// A page takes a text only while its browser believes that it is the active app. It is told so, alone, for as long as the text takes.
     override func type(_ text: String) -> Bool {
         let ready = { [self] in named.map { box in hasKeys && focused.map { CFEqual($0, box) } ?? false } ?? false }
+        passed = false
         // On its way to the front, or out of it: neither way is sure.
         guard !front else { return holds && ready() && super.type(text) }
+        let active = { [root] in Self.ask(root, kAXFrontmostAttribute).value as? Bool }
+        var left = false, limit = Date().addingTimeInterval(0.2)
         told = true
         tell(.applicationActivated)
-        defer {
-            tell(.applicationDeactivated)
-            if front { tell(.applicationActivated) }   // they came back meanwhile
+        while Date() < limit, !front, !left {
+            if active() == true, ready() { left = super.type(text) } else { usleep(2000) }
         }
-        let limit = Date().addingTimeInterval(0.2)
-        while Date() < limit, !front {
-            if Self.ask(root, kAXFrontmostAttribute).value as? Bool == true, ready() { return super.type(text) }
-            usleep(2000)
+        tell(.applicationDeactivated)
+        if front { tell(.applicationActivated) }   // they came back meanwhile
+        // It takes these in turn: once it says that it is no longer active, it has passed the text to the page.
+        limit = Date().addingTimeInterval(0.1)
+        while left, !passed, !front, Date() < limit {
+            passed = active() == false
+            if !passed { usleep(2000) }
         }
-        return false
+        return left
     }
 
-    private var told = false
+    override var landed: Bool { passed }
+    private var passed = false, told = false
 
     /// The window number has to be 0.
     private func tell(_ what: NSEvent.EventSubtype) {
@@ -810,10 +872,15 @@ final class PagePaper: WindowPaper {
             if told, front { tell(.applicationActivated) }   // the last thing it hears is the truth
             (theirs, shown, told, place) = (nil, false, false, nil)
         }
-        // Late to come, theirs is still to be sent back; but nothing is when they went to a third one.
-        let now = Self.shown(in: window).tabs.first { $0.on }?.node
-        if let now, let tab, !CFEqual(now, tab), theirs.map({ CFEqual(now, $0) }) != true { return }
-        if let theirs, tab != nil { Self.press(theirs) }
+        if let theirs, let tab {
+            // A browser that is stuck says nothing, and would not take it.
+            let on = { [window] in Self.shown(in: window).tabs.first { $0.on }?.node }, limit = Date().addingTimeInterval(5)
+            var now = on()
+            while now == nil, Date() < limit { usleep(50_000); now = on() }
+            // Late to come, theirs is still to be sent back; but nothing is when they went to a third one.
+            if let now, !CFEqual(now, tab), !CFEqual(now, theirs) { return }
+            Self.press(theirs)
+        }
         back()
     }
 

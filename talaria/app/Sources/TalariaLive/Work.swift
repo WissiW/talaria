@@ -248,7 +248,7 @@ final class Work {
             top.show(doing(request, L("Je regarde ta fenêtre…")))
             looks()
             DispatchQueue.global(qos: .userInitiated).async {
-                brain.send((request.spot?.seen() ?? ["hidden": true]).merging(["type": "results", "id": id]) { $1 })
+                brain.send((request.spot?.seen() ?? ["hidden": true, "why": "missed"]).merging(["type": "results", "id": id]) { $1 })
             }
         case "action", "actions":  // it has no hands, and here is why it does not matter: the same gate
             guard let request = now, request.id == id else { return }
@@ -346,7 +346,7 @@ final class Work {
         }
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), folded: late(request.began)) { [weak self] reply in
             guard reply == .yes else { return false }
-            self?.start(request, anywhere: reach == "calendar")
+            self?.start(request, anywhere: reach == "calendar", without: ["mail", "messages", "files"].contains(reach))
             return true
         })
     }
@@ -374,13 +374,19 @@ final class Work {
     }
 
     /// In front, as their own words: first the window they had when they asked. Without it, nothing is done; `anywhere`: it is
-    /// not about a window.
-    private func start(_ request: Request, anywhere: Bool = false) {
+    /// not about a window; `without`: it goes on even if that one is gone, as what opens something does.
+    private func start(_ request: Request, anywhere: Bool = false, without: Bool = false) {
+        let command = FastPath.parse(request.words), opens: Bool
+        switch command {
+        case .open, .site, .settings: opens = true
+        default: opens = false
+        }
         let go = { [weak self] (there: Bool) in
             guard let self else { return }
-            if let why = there ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
+            if let why = there || without || opens ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
         }
-        if let spot = request.spot, !anywhere { spot.comeBack(go) } else { go(true) }
+        // A command is done at once on what is there: nothing would see that the page is another one.
+        if let spot = request.spot, !anywhere { spot.comeBack(page: command != nil && !opens, go) } else { go(true) }
     }
 
     /// « Prends l'écran et… »: they gave it themselves.

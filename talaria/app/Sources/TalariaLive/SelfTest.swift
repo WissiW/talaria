@@ -1285,9 +1285,9 @@ enum SelfTest {
 
     /// The window they had in front, made up.
     private final class FakeSpot: Spot {
-        var there = true, backs = 0
+        var there = true, backs = 0, page = false
         func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba"] }
-        func comeBack(_ done: @escaping (Bool) -> Void) { backs += 1; done(there) }
+        func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(there) }
     }
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
@@ -1407,7 +1407,20 @@ enum SelfTest {
         look { spot.there = false }
         yes(); wait(0.4)
         check("Sa fenêtre n'est plus là : elle le dit, et ne fait rien", session.testActions.count == before && look { session.phase == .idle } && text() == L("Je ne retrouve plus la fenêtre dont tu parlais."), text())
+        let strict = look { spot.page }
         fresh()
+        for (words, card) in [("ouvre Notes", screen), ("Lis mes mails", L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"))] {
+            ask(words); _ = until { text() == card }
+            before = session.testActions.count
+            let known = sent("task").count
+            look { spot.there = false }
+            yes()
+            let done = until { session.testActions.count > before || sent("task").count > known }
+            check("« \(words) » : sa fenêtre fermée depuis, elle le fait quand même", done && text() != L("Je ne retrouve plus la fenêtre dont tu parlais.") && look { !spot.page }, "\(session.testActions.suffix(from: before)), \(text())")
+            look { session.stop(reason: "") }; wait(0.4); fresh()
+        }
+        check("Une commande faite d'un coup veut la page dont ils parlaient", strict, "")
+        before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
         look { behind.pill.testKeys = true }
         yes()
@@ -1947,7 +1960,7 @@ enum SelfTest {
         Veil.testWindows = [window(1, "Notes"), window(2, "Mail")]
         let foremost = MacSpot.inFront(77, frame)?.id == 1
         Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
-        check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.inFront(77, frame) == nil, "\(foremost)")
+        check("L'image est celle de la fenêtre de devant, et aucune quand une page à côté y est protégée", foremost && MacSpot.hidden(window(1, "Notes")) == .protected && MacSpot.hidden(window(2, "Mail")) == nil, "\(foremost)")
         // They went to another window before the picture left: their browser, behind it now, does not answer in time.
         Veil.testNow = nil
         Snapper.testTree = [:]
@@ -1958,6 +1971,48 @@ enum SelfTest {
         let read = leaves(article), unread = leaves(.init(late: true)), guarded = leaves(.init(address: "https://www.paypal.com/"))
         check("Ils passent à autre chose avant la réponse : l'image de la page lue part quand même, pas celle d'une page protégée ou jamais lue", behindIt && read && !unread && !guarded, "\(behindIt), \(read), \(unread), \(guarded)")
         let unanswered = Veil.Page(late: true)
+        do {
+            // Its picture is taken, and they have already gone on to something else.
+            let shop = window(1, "Navigateur"), another = Veil.Page(address: "https://journal.example/autre"), bank = Veil.Page(address: "https://www.paypal.com/")
+            let found = MacSpot.again(shop)?.id == 1
+            Veil.testWindows = [work]
+            let absent = MacSpot.again(shop) == nil
+            Veil.testWindows = [work, shop]
+            func refused(_ page: Veil.Page, _ after: Veil.Window?, _ now: Veil.Page, _ there: Veil.Window? = nil) -> String { MacSpot.refused(there ?? shop, page, after: after, now)?.rawValue ?? "gardée" }
+            let lost = [refused(article, shop, unanswered), refused(article, nil, article), refused(.init(), nil, .init(), window(4, "Notes")), refused(article, nil, unanswered), refused(unanswered, nil, article), refused(article, nil, another), refused(article, nil, bank)]
+            check("Ils passent à autre chose pendant l'image : elle est gardée, sauf si rien ne dit plus que c'est la même page", found && absent && lost == ["gardée", "gardée", "gardée", "missed", "missed", "missed", "protected"], "\(found), \(absent), \(lost)")
+            let moved = [refused(article, shop, another), refused(article, window(1, "Navigateur", "Autre titre"), another), refused(article, shop, bank), refused(bank, shop, article), refused(unanswered, window(1, "Navigateur", "Autre titre"), article)]
+            check("Un lien suivi juste après : l'image de la page d'avant reste bonne, jamais près d'une page protégée", moved == ["gardée", "missed", "protected", "protected", "missed"], "\(moved)")
+            let both = [another, .init(address: "https://mail.google.com/mail/u/0/#inbox"), bank].map { MacSpot(shot: (Data([1]), shop, article), then: $0).seen()["personal"] as? Bool }
+            check("… et si la suivante est un courrier, la réponse attend un clic", both == [false, true, nil], "\(both)")
+            // Why there is no picture.
+            noted.lock(); traces = []; noted.unlock()
+            Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
+            let whys = [MacSpot(shot: nil), MacSpot(shot: (Data([1]), shop, bank)), MacSpot(shot: (Data([1]), shop, article), then: bank), MacSpot(shot: (Data([1]), shop, unanswered))].map { $0.seen()["why"] as? String }
+            Veil.testNow = { Veil.Cover(windows: [1], why: [1: "paypal.com"]) }
+            let banked = MacSpot(shot: (Data([1]), shop, unanswered)).seen()["why"] as? String
+            Veil.testNow = nil
+            Trace.testSink = nil
+            let sheet = Veil.cover([work, window(5, "Navigateur", "Une feuille"), shop]) { $0.id == 5 ? .init(ordinary: false) : unanswered }.late
+            check("Sans image, elle dit pourquoi : protégée n'est jamais « ratée »", whys == ["missed", "protected", "protected", "missed"] && banked == "protected" && sheet == [1, 5], "\(whys), \(banked ?? "rien"), \(sheet)")
+            noted.lock()
+            check("… et le journal aussi, sans la page", traces.count == 5 && traces.allSatisfy { !$0.contains("example") && !$0.contains("Boutique") } && traces.filter { $0.contains("missed") }.count == 2, "\(traces)")
+            noted.unlock()
+            // Its address is asked by AppleScript only when accessibility could not tell.
+            var scripts = 0
+            let word = fold(Settings.shared.data.blockedTitleWords.first ?? "")
+            func asks(_ page: Veil.Page, _ title: String = "Boutique", browser: Bool = true) -> String? { MacSpot.guarded(title, page, browser: browser) { scripts += 1; return nil } }
+            let plainly = asks(article) == nil && scripts == 0, banks = asks(bank) == "paypal.com" && asks(article, "Mon \(word)") == word && scripts == 0
+            let slow = [Veil.Page(), unanswered, .init(address: "https://journal.example/article", late: true), .init(address: "chrome-extension://abcd/panel.html")]
+            slow.forEach { _ = asks($0) }
+            _ = asks(.init(), browser: false)
+            check("Le navigateur a déjà dit sa page : pas d'AppleScript ; sinon, comme avant", plainly && banks && scripts == 5, "\(plainly), \(banks), \(scripts)")
+            // « Vas-y » is for their window, and for a command on the page, their page.
+            let one = AXUIElementCreateApplication(1), two = AXUIElementCreateApplication(2)
+            func isBack(_ page: Veil.Page?, _ now: AXUIElement?, _ pageNow: Veil.Page, _ titleNow: String = "Boutique") -> Bool { MacSpot.isBack(one, page, "Boutique", now: now, pageNow, titleNow) }
+            let returned = [isBack(nil, one, another), isBack(article, AXUIElementCreateApplication(1), article), isBack(unanswered, one, article), isBack(nil, two, article), isBack(nil, nil, article), isBack(article, one, another), isBack(article, one, unanswered, "Banque")]
+            check("« Vas-y » : une autre fenêtre ou un autre onglet de la même app n'est pas le leur", returned == [true, true, true, false, false, false, false], "\(returned)")
+        }
         check("Un navigateur lent à répondre ne fait pas perdre l'image ; une autre page, si",
               MacSpot.same(article, "Boutique", unanswered, "Boutique") && MacSpot.same(unanswered, "Boutique", article, "Boutique") && !MacSpot.same(article, "Boutique", unanswered, "Banque")
                   && !MacSpot.same(article, "Boutique", .init(address: "https://journal.example/autre"), "Boutique"), "")

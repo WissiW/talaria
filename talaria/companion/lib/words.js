@@ -5,7 +5,7 @@ const WORDS = {
   fr: {
     ready: 'Je t’écoute', hello: 'Bonjour !',
     stages: { todo: 'à venir', doing: 'en cours', done: 'fait', skipped: 'sauté', unsure: 'pas vérifié', failed: 'raté' }, connecting: 'Connexion…', working: 'Je m’en occupe…', done: 'C’est fait.',
-    stopped: 'Arrêté.', okay: 'D’accord.', unheard: 'Je n’ai pas bien entendu, tu peux répéter ?',
+    stopped: 'Arrêté.', kept: 'Ce message n’est pas parti : ton texte est toujours là.', okay: 'D’accord.', unheard: 'Je n’ai pas bien entendu, tu peux répéter ?',
     noRoute: 'Pas de connexion Internet pour la voix. Vérifie-la, puis réessaie.', voiceNoWay: 'La voix ne passe pas sur ce réseau.', writeMe: 'En attendant, écris-moi ta demande.', noMic: 'Je n’ai pas accès au micro : autorise-le dans les réglages de ton ordinateur.', choiceLost: 'Hermes n’a pas gardé ce choix. Réessaie.',
     failed: 'Je n’y arrive pas : %s.', agentDone: 'Ton agent a fini', agentTold: 'Je confie ça à ton agent', brainError: 'Le cerveau de Talaria : %s',
     voiceLost: 'Connexion à la voix perdue.', brainTimeout: 'Hermes met trop de temps à démarrer. Réessaie dans un instant.', reconnecting: 'Reconnexion…', voiceClosed: 'La session vocale s’est terminée.',
@@ -20,7 +20,7 @@ const WORDS = {
   en: {
     ready: 'Listening', hello: 'Hello!',
     stages: { todo: 'to come', doing: 'under way', done: 'done', skipped: 'skipped', unsure: 'not checked', failed: 'failed' }, connecting: 'Connecting…', working: 'On it…', done: 'Done.',
-    stopped: 'Stopped.', okay: 'Okay.', unheard: 'I didn’t catch that, can you say it again?',
+    stopped: 'Stopped.', kept: 'This message was not sent: your text is still there.', okay: 'Okay.', unheard: 'I didn’t catch that, can you say it again?',
     noRoute: 'No Internet connection for the voice. Check it, then try again.', voiceNoWay: 'The voice cannot get through on this network.', writeMe: 'Meanwhile, type your request.', noMic: 'I cannot use the microphone: allow it in your computer’s settings.', choiceLost: 'Hermes did not keep that choice. Try again.',
     failed: 'I can’t do it: %s.', agentDone: 'Your agent is done', agentTold: 'Handing this to your agent', brainError: 'Talaria’s brain: %s',
     voiceLost: 'Voice connection lost.', brainTimeout: 'Hermes is taking too long to start. Try again in a moment.', reconnecting: 'Reconnecting…', voiceClosed: 'The voice session ended.',
@@ -35,7 +35,7 @@ const WORDS = {
   es: {
     ready: 'Te escucho', hello: '¡Hola!',
     stages: { todo: 'pendiente', doing: 'en curso', done: 'hecho', skipped: 'omitido', unsure: 'sin comprobar', failed: 'fallido' }, connecting: 'Conectando…', working: 'Me encargo…', done: 'Hecho.',
-    stopped: 'Detenido.', okay: 'De acuerdo.', unheard: 'No te he oído bien, ¿puedes repetir?',
+    stopped: 'Detenido.', kept: 'Este mensaje no ha salido: tu texto sigue ahí.', okay: 'De acuerdo.', unheard: 'No te he oído bien, ¿puedes repetir?',
     noRoute: 'Sin conexión a Internet para la voz. Compruébala y vuelve a intentarlo.', voiceNoWay: 'La voz no pasa por esta red.', writeMe: 'Mientras tanto, escríbeme lo que necesitas.', noMic: 'No tengo acceso al micrófono: permítelo en los ajustes de tu ordenador.', choiceLost: 'Hermes no ha guardado esa elección. Vuelve a intentarlo.',
     failed: 'No lo consigo: %s.', agentDone: 'Tu agente ha terminado', agentTold: 'Se lo encargo a tu agente', brainError: 'El cerebro de Talaria: %s',
     voiceLost: 'Conexión de voz perdida.', brainTimeout: 'Hermes tarda demasiado en arrancar. Vuelve a intentarlo en un momento.', reconnecting: 'Reconectando…', voiceClosed: 'La sesión de voz ha terminado.',
@@ -50,7 +50,7 @@ const WORDS = {
   de: {
     ready: 'Ich höre zu', hello: 'Hallo!',
     stages: { todo: 'steht an', doing: 'läuft', done: 'erledigt', skipped: 'übersprungen', unsure: 'nicht geprüft', failed: 'fehlgeschlagen' }, connecting: 'Verbinde…', working: 'Ich kümmere mich darum…', done: 'Erledigt.',
-    stopped: 'Gestoppt.', okay: 'Okay.', unheard: 'Ich habe dich nicht verstanden, kannst du es wiederholen?',
+    stopped: 'Gestoppt.', kept: 'Diese Nachricht ist nicht rausgegangen: dein Text ist noch da.', okay: 'Okay.', unheard: 'Ich habe dich nicht verstanden, kannst du es wiederholen?',
     noRoute: 'Keine Internetverbindung für die Stimme. Prüfe sie und versuch es noch einmal.', voiceNoWay: 'Die Stimme kommt in diesem Netz nicht durch.', writeMe: 'Schreib mir so lange deine Anfrage.', noMic: 'Ich habe keinen Zugriff auf das Mikrofon: Erlaube es in den Einstellungen deines Computers.', choiceLost: 'Hermes hat diese Auswahl nicht gespeichert. Versuch es noch einmal.',
     failed: 'Das klappt nicht: %s.', agentDone: 'Dein Agent ist fertig', agentTold: 'Ich gebe das deinem Agenten', brainError: 'Talarias Gehirn: %s',
     voiceLost: 'Sprachverbindung verloren.', brainTimeout: 'Hermes braucht zu lange zum Starten. Versuche es gleich noch einmal.', reconnecting: 'Verbindung wird erneuert…', voiceClosed: 'Die Sprachsitzung ist beendet.',
@@ -199,7 +199,7 @@ const AROUND_REFUSAL = new Set([...STOP_FILLER, 'ne', 'n', 'l', 'le', 'la', 'les
   'lo', 'los', 'las', 'eso', 'esto', 'envies', 'enviar', 'pagues', 'pagar', 'borres', 'borrar', 'publiques', 'publicar', 'hagas', 'por', 'favor',
   'es', 'das', 'noch', 'mal', 'bitte', 'einen', 'senden', 'sende', 'bezahlen', 'loschen', 'veroffentlichen', 'machen', 'mach'])
 
-/** « Non », « ne l'envoie pas », « don't send it », « warte »: during the countdown, it stops the send at once. */
+/** « Non », « ne l'envoie pas », « don't send it », « warte »: during a countdown or a question, it stops it at once. */
 function isRefusal (words) {
   let text = ' ' + fold(words) + ' '
   for (const yes of NOT_REFUSALS) text = text.replace(' ' + yes + ' ', ' ')
@@ -221,20 +221,21 @@ function stopsAll (words) { return isStop(words) && fold(words).split(' ').some(
 /** « Arrête l'agent », « stop my agent »: said while one runs. */
 function stopsAgent (words) { return stopsAll(fold(words).split(' ').filter(w => !AGENT.has(w)).join(' ')) }
 
-/** What says yes to a payment, a deletion or an access, and lets a send go on. The Mac app holds the same lists. */
+/** What says yes to a payment, a deletion, an access or a send, and lets a command go on. The Mac app holds the same lists. */
 const YES = ['oui', 'ouais', 'mais oui', 'ok', 'okay', 'd accord', 'daccord', 'vas y', 'allez y', 'go', 'confirme', 'je confirme', 'valide', 'je valide',
-  'bien sur', 'mais bien sur', 'absolument', 'tout a fait', 'fais le', 'tu peux', 'tu peux y aller', 'c est ca', 'je veux bien',
-  'yes', 'yeah', 'yep', 'sure', 'of course', 'absolutely', 'all right', 'alright', 'go ahead', 'go for it', 'do it', 'confirm', 'i confirm', 'confirmed',
+  'bien sur', 'mais bien sur', 'absolument', 'exactement', 'exact', 'tout a fait', 'fais le', 'tu peux', 'tu peux y aller', 'c est ca', 'je veux bien',
+  'yes', 'yeah', 'yep', 'yup', 'exactly', 'sure', 'of course', 'absolutely', 'all right', 'alright', 'go ahead', 'go for it', 'do it', 'confirm', 'i confirm', 'confirmed',
   'you can', 'please do', 'i m sure',
-  'si', 'vale', 'claro', 'claro que si', 'por supuesto', 'desde luego', 'adelante', 'de acuerdo', 'confirmo', 'confirma', 'hazlo', 'puedes',
+  'si', 'vale', 'claro', 'claro que si', 'por supuesto', 'desde luego', 'exacto', 'dale', 'adelante', 'de acuerdo', 'confirmo', 'confirma', 'hazlo', 'puedes',
   'ja', 'aber ja', 'jawohl', 'klar', 'aber klar', 'genau', 'naturlich', 'einverstanden', 'bestatige', 'ich bestatige', 'bestatigen', 'mach', 'mach das', 'mach es',
   'mach ruhig', 'du kannst', 'gerne']
 /** A hum before a yes. « Oui mais… » is not one: more is coming. */
 const HESITATIONS = ['euh', 'heu', 'hum', 'hmm', 'mmh', 'ben', 'bah', 'ah', 'oh', 'allez', 'du coup', 'um', 'uh', 'pues', 'bueno', 'na', 'ach']
 /** What may stand beside a yes, and is none by itself. */
 const BESIDE_YES = ['merci', 's il te plait', 'stp', 'please', 'thanks', 'thank you', 'por favor', 'gracias', 'bitte', 'danke', 'talaria', 'bon', 'alors',
-  'c est bon', 'le', 'la', 'les', 'l', 'y', 'it', 'that', 'the', 'lo', 'el', 'es', 'das', 'den', 'die', 'fichier', 'file', 'datei', 'archivo', 'mail', 'message']
-/** « Supprime-le » is a yes to a deletion only, « paie-le » to a payment, « autorise-le » to an access. The bare verb is in the
+  'c est bon', 'c est parfait', 'parfait', 'ca me va', 'maintenant', 'tout de suite', 'perfect', 'looks good', 'sounds good', 'that s fine', 'that s right', 'now',
+  'perfecto', 'esta bien', 'ahora', 'ya', 'perfekt', 'passt', 'in ordnung', 'jetzt', 'le', 'la', 'les', 'l', 'y', 'it', 'that', 'the', 'lo', 'el', 'es', 'das', 'den', 'die', 'fichier', 'file', 'datei', 'archivo', 'mail', 'message']
+/** « Supprime-le » is a yes to a deletion only, « paie-le » to a payment, « autorise-le » to an access, « envoie-le » to a send. The bare verb is in the
  * question itself: heard alone, it may be the voice's. */
 const DELETE_YES = ['supprime le', 'supprime la', 'supprime les', 'efface le', 'efface la', 'efface les', 'delete it', 'delete them', 'borralo', 'borrala',
   'eliminalo', 'eliminala', 'losch es', 'losche es']
@@ -246,7 +247,12 @@ const BESIDE_PAY = ['paie', 'paye', 'payer', 'achete', 'acheter', 'pay', 'buy', 
 const ALLOW_YES = ['autorise le', 'autorise la', 'autorise les', 'allow it', 'allow them', 'permitelo', 'permitela', 'autorizalo', 'autorizala', 'erlaub es', 'erlaube es']
 const BESIDE_ALLOW = ['autorise', 'autoriser', 'allow', 'authorize', 'permite', 'permitir', 'permitirlo', 'autoriza', 'autorizar', 'autorizarlo', 'erlaub', 'erlaube',
   'erlauben', 'zulassen']
-const KINDS = { delete: [DELETE_YES, BESIDE_DELETE], pay: [PAY_YES, BESIDE_PAY], allow: [ALLOW_YES, BESIDE_ALLOW] }
+const SEND_YES = ['envoie le', 'envoie la', 'envoie les', 'envoie lui', 'envoie leur', 'envoie ca', 'publie le', 'publie la', 'publie les', 'publie ca', 'poste le', 'poste la',
+  'send it', 'send them', 'send that', 'post it', 'post that', 'publish it',
+  'envialo', 'enviala', 'enviaselo', 'mandalo', 'mandaselo', 'publicalo', 'publicala', 'schick es', 'schick es ab', 'schicke es', 'schicke es ab', 'schick ab', 'schicke ab', 'ab damit', 'sende es']
+const BESIDE_SEND = ['envoie', 'envoyer', 'lui', 'leur', 'publie', 'publier', 'send', 'to him', 'to her', 'to them', 'post', 'publish', 'envia', 'enviar', 'enviarlo',
+  'manda', 'mandar', 'publica', 'publicar', 'publicarlo', 'schick', 'schicke', 'schicken', 'abschicken', 'ihm', 'ihr', 'ihnen', 'sende', 'senden', 'veroffentlichen']
+const KINDS = { delete: [DELETE_YES, BESIDE_DELETE], pay: [PAY_YES, BESIDE_PAY], allow: [ALLOW_YES, BESIDE_ALLOW], send: [SEND_YES, BESIDE_SEND] }
 
 /** The words without these phrases, the longest first; null when none was there. « Si » is a yes in Spanish only. */
 function without (text, phrases) {
@@ -265,19 +271,25 @@ function onlyThese (text, phrases, question) {
   return (without(text, phrases) || text).split(' ').every(w => !w || w === '|' || about.has(w))
 }
 
-/** They speak of paying when the question is about deleting, or of any other kind than its own. */
-function speaksOfTheOther (words, kind) {
-  if (!KINDS[kind]) return false
-  return without(fold(words), Object.keys(KINDS).filter(other => other !== kind).flatMap(other => KINDS[other].flat())) !== null
+/** « À Paul », « to Paul Martin »: a yes may say again who gets it, by that name. */
+function naming (to) {
+  const name = fold(to)
+  return name ? [name, ...name.split(' ')].flatMap(n => [n, `a ${n}`, `to ${n}`, `an ${n}`]) : []
 }
 
-/** A real yes to `question`, about a payment (`kind` "pay"), a deletion ("delete") or an access ("allow"): short and whole, nothing else in it
- * but a politeness, a hum or the question's own words. */
-function isYes (words, question = '', kind = '') {
+/** They speak of paying when the question is about deleting, or of any other kind than its own. Not of sending: a transfer is sent too. */
+function speaksOfTheOther (words, kind) {
+  if (!KINDS[kind]) return false
+  return without(fold(words), Object.keys(KINDS).filter(other => other !== kind && other !== 'send').flatMap(other => KINDS[other].flat())) !== null
+}
+
+/** A real yes to `question`, about a payment (`kind` "pay"), a deletion ("delete"), an access ("allow") or a send ("send"): short and whole, nothing else in it
+ * but a politeness, a hum, the question's own words or, to a send, who the question said gets it (`to`). */
+function isYes (words, question = '', kind = '', to = '') {
   if (isRefusal(words) || isQuestion(words) || speaksOfTheOther(words, kind)) return false
   const [yes, beside] = KINDS[kind] || [[], []]
   const rest = without(fold(words), [...YES, ...yes])
-  return rest !== null && onlyThese(rest.trim(), [...BESIDE_YES, ...HESITATIONS, ...beside], question)
+  return rest !== null && onlyThese(rest.trim(), [...BESIDE_YES, ...HESITATIONS, ...beside, ...naming(to)], question)
 }
 
 /** One of those is somewhere in the sentence: said by the voice, the microphone could take it for the user's. */
@@ -289,12 +301,16 @@ function opensWithYes (words) {
   return !isRefusal(words) && YES.some(yes => (yes !== 'si' || language === 'es') && text.startsWith(` ${yes} `))
 }
 
-/** Neither a yes nor anything else to do: the question stays up. Its own verb alone (« supprime ») is one of those. */
-function leavesQuestion (words, question = '', kind = '') {
+/** Neither a yes nor anything else to do: the question stays up. Its own verb alone (« supprime ») is one of those. Over a send,
+ * « Oui, mardi » is not: it corrects what leaves. */
+function leavesQuestion (words, question = '', kind = '', to = '') {
   if (isRefusal(words) || speaksOfTheOther(words, kind)) return false
   const [yes, beside] = KINDS[kind] || [[], []]
-  return isFiller(words) || opensWithYes(words) || onlyThese(fold(words), [...YES, ...yes, ...BESIDE_YES, ...HESITATIONS, ...beside, ...FILLERS], question)
+  return isFiller(words) || kind !== 'send' && opensWithYes(words) || onlyThese(fold(words), [...YES, ...yes, ...BESIDE_YES, ...HESITATIONS, ...beside, ...naming(to), ...FILLERS], question)
 }
+
+/** « Euh », « du coup »: not even a word about it. */
+function isHum (words) { return fold(words).split(' ').every(w => !w || FILLERS.has(w) || HESITATIONS.includes(w)) }
 
 /** Verbs that start an order: « ouvre… », « open… », « abre… », « öffne… ». After a polite opener the infinitive
  * counts too, wherever it stands (« tu peux ouvrir Notes ? », « kannst du Notes öffnen? »). */
@@ -437,5 +453,5 @@ function asCards (choices) {
   return choices.length <= 3 && choices.every(c => c.title.length <= 30 && c.detail.length <= (choices.length === 3 ? 56 : 80))
 }
 
-module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, WORDS,
+module.exports = { L, useLanguage, describe, tidy, clean, spaced, keys, fold, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, isHum, stopsAll, stopsAgent, WORDS,
   pickChoice, isNoChoice, cleanChoices, asCards, isQuestion }

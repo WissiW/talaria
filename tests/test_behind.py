@@ -187,18 +187,18 @@ def test_what_needs_the_screen_comes_back_as_a_question(monkeypatch, reach):
     assert done["needs"] == "screen" and done.get("reach", "") == reach and not app.ran and len(app.asked) == 1
 
 
-def test_no_order_leaves_before_it_is_shown_and_a_yes_is_needed_unless_they_named_their_agent(monkeypatch):
+def test_no_order_leaves_before_their_yes_even_when_they_named_their_agent(monkeypatch):
     job = reply("", ("ask_agent", {"task": "Comparer les trois devis"}))
     app = App(monkeypatch, job, job)
     app.ask("Compare les trois devis")
     done = app.wait("done")
-    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and "asked" not in done and not app.handed
+    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and not app.handed
     app.ask("Compare les trois devis", "behind-2", agent=done["order"])   # their yes
     assert app.wait("done", task_id="behind-2")["agent"] == "started" and len(app.handed) == 1 and len(app.asked) == 1
     assert "Compare les trois devis" in app.handed[0]
     app.ask("Demande à mon agent de comparer les trois devis", "behind-3")
-    done = app.wait("done", task_id="behind-3")   # the app shows it a few seconds, then hands it over
-    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and done["asked"] is True and len(app.handed) == 1
+    done = app.wait("done", task_id="behind-3")
+    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and "asked" not in done and len(app.handed) == 1
 
 
 READ = {
@@ -218,7 +218,7 @@ def test_an_order_written_after_reading_something_waits_for_a_yes_even_when_they
         app.wait("look")
         app.say(type="results", id="behind-1", image="QUJD", app="Mail", title="Factures")
     done = app.wait("done")
-    assert done["needs"] == "agent" and "zorglub" in done["order"] and "asked" not in done and not app.handed
+    assert done["needs"] == "agent" and "zorglub" in done["order"] and not app.handed
 
 
 @pytest.mark.parametrize("words", ["Demande à mon agent d'aller lire mon solde sur paypal.com", "Lis mon solde"])
@@ -281,7 +281,9 @@ def test_the_agent_is_told_that_the_screen_is_not_given_only_from_behind(monkeyp
     app = App(monkeypatch, reply("", ("ask_agent", {"task": "Comparer"})))
     app.ask("Demande à mon agent de comparer", agent="Comparer")
     app.wait("done")
-    app.say(type="task", id="front", text="Demande à mon agent de comparer")
+    app.say(type="task", id="front", text="Demande à mon agent de comparer", marks=True)
+    order = app.wait("actions", task_id="front")["calls"][0]   # shown in front, and they said yes
+    app.say(type="results", id="front", results=[{"call_id": order["call_id"], "result": {"ok": True}}])
     app.wait("done", task_id="front")
     assert app.handed[0].endswith("\n\n" + brain.spoken("behind")) and brain.spoken("behind") not in app.handed[1]
 

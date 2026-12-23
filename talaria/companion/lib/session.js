@@ -3,14 +3,15 @@
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
-const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
+const { L, describe, tidy, clean, spaced, isAcknowledgement, isStop, isRefusal, isBareRefusal, isImperative, keepsTask, isFiller, isYes, holdsYes, opensWithYes, leavesQuestion, isHum, stopsAll, stopsAgent, fold, pickChoice, isNoChoice, cleanChoices, asCards, isQuestion } = require('./words')
 const { Plan } = require('./plan')
 
 const PLAN_READ_MS = 3000   // a finished plan stays this long, its ticks in view
 const SETTLE_MS = 600        // the words trail the voice: they count as said after this much quiet
 const DELEGATION_WAIT_MS = 4000
 const HOLD_MS = 1500         // a countdown waits this long after the user's last words (HOLD in driver.py)
-const REFUSED_MS = 6000      // the voice hands over a refusal this soon after it stopped a send
+const KEPT_MS = 1200         // a « non » to a send that nobody handed over by then: Talaria answers it itself
+const REFUSED_MS = 6000      // the voice hands over a refusal this soon after it stopped something
 const READ_MS = 1000         // a yes counts from here on, once the voice has begun to read the question
 const UNREAD_MS = 1500       // the voice has not begun by then: it was read on the screen
 const AGAIN_MS = 2500        // a yes that came too early, and nothing after it: the voice asks again
@@ -67,6 +68,7 @@ class Session {
     this.waiting = ''        // typed while connecting: sent once live
     this.lastWords = 0
     this.refusedAt = -Infinity
+    this.unsent = false      // a no said to a send: they are still to be told that nothing left
     this.active = null       // the request the brain is on
     this.voiceFor = {}       // request id → delegation id (its words are said in that delegation)
     this.errands = {}        // id → { done, text, steps, failed? }
@@ -439,14 +441,15 @@ class Session {
     if (name === 'stop' && !this.undoes(this.utterance)) {
       if (this.meansAgent(this.utterance)) this.stopAgent()
       this.cancelCurrent()
-      this.voice.respond(id, name, L('stopped'))
+      this.voice.respond(id, name, this.refused('stopped'))
       return
     }
     // A question is up, or was just answered: only the user's own words count, and they come beside the call. The
     // request is the model's: it is never a yes.
     if (this.countdown && this.countdown.ask) {
       if (this.countdown.answer || this.clock() - opened < 1500) { this.later(() => this.onGeminiCall(id, name, args, opened), 50); return }
-      if (this.leaves(args.request) || isYes(args.request, this.countdown.text, this.countdown.kind)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
+      const { text, kind } = this.countdown  // all of its words here: the same send asked for again is no correction
+      if (leavesQuestion(args.request, text, kind) || isYes(args.request, text, kind)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
     }
     if (this.active && this.agreedOnly(this.utterance)) {
       this.utterance = ''
@@ -455,7 +458,7 @@ class Session {
     }
     if (this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(this.utterance)) {
       this.utterance = ''
-      this.voice.respond(id, name, L('okay'))
+      this.voice.respond(id, name, this.refused('okay'))
       return
     }
     const words = String(args.request || '').trim() || this.utterance.trim()
@@ -507,9 +510,9 @@ class Session {
     this.changed()
   }
 
-  // ── A payment, a deletion or an access waits for a yes ───────────────────────────────
+  // ── A payment, a deletion, an access or a send waits for a yes ───────────────────────
 
-  /** Said during the three seconds before a send, and nothing against it. */
+  /** Said during the three seconds before a command, a site or a person, and nothing against it. */
   letsGo (c) { return isAcknowledgement(c.said) || isYes(c.said, c.about) }
 
   /** The voice reads the question, unless the thing's name holds a yes the microphone could take for the user's. */
@@ -529,7 +532,7 @@ class Session {
       if (c.early) return
       c.early = now
       const again = () => {
-        if (this.countdown !== c || c.early !== now || !isYes(c.tooEarly, c.text, c.kind)) return
+        if (this.countdown !== c || c.early !== now || !isYes(c.tooEarly, c.about, c.kind, c.to)) return
         if (this.clock() < this.speakingUntil) this.later(again, 300)
         else this.readQuestion(c)
       }
@@ -547,7 +550,7 @@ class Session {
     const c = this.countdown
     const words = c.answer
     c.answer = ''
-    if (isYes(words, c.text, c.kind)) {
+    if (isYes(words, c.about, c.kind, c.to)) {
       this.utterance = ''
       if (holdsYes(c.voiced)) this.readQuestion(c)  // the voice said one itself: whose was it?
       else this.agree()
@@ -556,9 +559,10 @@ class Session {
     const known = new Set(fold(`${c.reads || ''} ${c.voiced}`).split(' '))
     if (this.clock() < this.speakingUntil + ECHO_MS && fold(words).split(' ').every(w => known.has(w))) return  // the voice's own
     if (!this.leaves(words)) this.cancelCurrent({ said: true })  // what they ask for comes as usual
+    else if (c.kind === 'send' && !isHum(words)) this.readQuestion(c)  // « parfait » is not a yes: they may think it left
   }
 
-  leaves (words) { return leavesQuestion(words, this.countdown.about, this.countdown.kind) }
+  leaves (words) { return leavesQuestion(words, this.countdown.about, this.countdown.kind, this.countdown.to) }
 
   /** The yes button, for the question it was shown for. */
   yes (ask) {
@@ -567,13 +571,13 @@ class Session {
   }
 
   /** Nothing said since a yes but that yes: what the voice hands over with it is no request of its own. */
-  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words, '', this.agreed.kind)) }
+  agreedOnly (words) { return this.clock() - this.agreed.at < AGREED_MS && (!fold(words) || isYes(words, '', this.agreed.kind, this.agreed.to)) }
 
   agree () {
-    const { ask, kind } = this.countdown
+    const { ask, kind, to } = this.countdown
     this.brain.send({ type: 'yes', ask })
     this.countdown = null
-    this.agreed = { at: this.clock(), said: '', over: false, kind }
+    this.agreed = { at: this.clock(), said: '', over: false, kind, to }
     if (this.mode === 'confirm') this.mode = 'acting'
     this.changed()
   }
@@ -620,7 +624,7 @@ class Session {
     this.utterance = ''
     if (this.countdown && this.countdown.ask && this.leaves(words)) {
       this.voiceFor[this.active] = delegation
-      if (opensWithYes(words) && !isYes(words, this.countdown.text, this.countdown.kind)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
+      if (opensWithYes(words) && !isYes(words, this.countdown.about, this.countdown.kind, this.countdown.to)) this.brain.send({ type: 'note', text: `[L'utilisateur a dit pendant la tâche : « ${words} »]` })
       return
     }
     if (this.meansAgent(words)) {
@@ -647,11 +651,11 @@ class Session {
       return
     }
     if (!words) { this.voice.speak(L(this.clock() - this.agreed.at < AGREED_MS ? 'okay' : 'unheard'), delegation); return }
-    const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // the send it stopped is all it meant
+    const refused = this.clock() - this.refusedAt < REFUSED_MS && isBareRefusal(words)  // what it stopped is all it meant
     if ((isStop(words) || refused) && !this.undoes(words)) {
       this.cancelCurrent()
       if (stopsAll(words)) this.stopAgent()
-      this.voice.speak(L('okay'), delegation)
+      this.voice.speak(this.refused('okay'), delegation)
       return
     }
     const asked = !this.choices.length && isQuestion(this.lastSaid.text) && this.clock() - this.lastSaid.at < ANSWER_MS
@@ -675,6 +679,7 @@ class Session {
     const words = said === undefined ? text : said
     const own = this.afterGesture() ? { own: isImperative(words) || isQuestion(words) } : {}  // or the end of that sentence (« ce soir »)
     this.quietAt = -Infinity  // « annule » is for this request now
+    this.unsent = false
     this.active = id
     this.problem = ''  // even one told while this request was being said
     if (typed) {
@@ -706,9 +711,8 @@ class Session {
     }
     const c = this.countdown
     if (c && (mine || c.ask)) {
-      const yes = isYes(words, c.about, c.kind)
+      const yes = isYes(words, c.about, c.kind, c.to)
       if (yes && mine && c.ask && c.ask === ask) { this.agree(); return true }
-      // Over a send, « Oui, mardi » is not that yes: it corrects what leaves.
       if (yes || this.leaves(words) && (c.ask || isFiller(words) || !opensWithYes(words))) return true
       if (isBareRefusal(words)) { this.cancelCurrent(); return true }
     }
@@ -786,14 +790,35 @@ class Session {
     this.ui.escape(false)
   }
 
-  /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. */
+  /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. A no to a send
+   * is always told that nothing left. */
   cancelCurrent ({ said = false } = {}) {
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
-    if (this.countdown && this.countdown.ask && this.errands[id]) this.errands[id].unanswered = true
+    const { ask, kind } = this.countdown || {}
+    const send = Boolean(ask) && kind === 'send'
+    if (ask && this.errands[id]) this.errands[id].unanswered = true
     this.cancelTask(id)
-    this.finish(id, L('stopped'), { silent: true, said })
+    this.unsent = send && said && !this.calls[id]
+    if (this.unsent) this.later(() => this.tellUnsent(), KEPT_MS)
+    this.finish(id, L(send ? 'kept' : 'stopped'), { silent: said || !send, said })
+  }
+
+  /** What answers a refusal: `word`, or once, after a no to a send, that nothing left. */
+  refused (word) {
+    const due = this.unsent
+    this.unsent = false
+    return L(due ? 'kept' : word)
+  }
+
+  /** The voice was told to leave the question alone: it may never hand over that « non ». */
+  tellUnsent () {
+    if (this.phase !== 'live') this.unsent = false
+    if (!this.unsent) return
+    if (this.clock() - this.lastWords < KEPT_MS) { this.later(() => this.tellUnsent(), 300); return }
+    if (isBareRefusal(this.utterance)) this.voice.speak(this.refused('okay'), null)
+    else this.unsent = false  // they want something else
   }
 
   /** `mute`: a gesture whose effect is heard or seen. Its text is written and never said; a question that waited still waits. */
@@ -911,7 +936,7 @@ class Session {
         const total = Number(message.seconds) || 3
         const c = this.countdown = { text: String(message.text || ''), left: total, total, said: '', long: Boolean(message.long) }
         c.about = String(message.about || c.text)  // of a message that leaves, not its own words nor its title: « Oui, mardi » corrects it
-        if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
+        if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), to: String(message.to || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
         this.ui.escape(true)
         if (c.ask && !this.quiet && !this.writing) {

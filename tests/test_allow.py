@@ -302,11 +302,11 @@ CHAT = ["Le client veut voir ton devis avant jeudi", "Elle veut te voir demain",
 
 @pytest.mark.parametrize("message", CHAT)
 @pytest.mark.parametrize("more", [0, 25])
-def test_a_message_in_a_chat_is_sent_as_before(message, more):
+def test_a_message_in_a_chat_is_asked_as_a_message_not_as_an_access(message, more):
     window = [(1, "Text", message, BIN), (2, "Text", "Non", BIN), (3, "Text", "Ok je l'envoie ce soir", BIN), (4, "Edit", "Message", BIN), *[(5 + i, "ListItem", f"Paul {i}", BIN) for i in range(more)]]
     for app, title in (("WhatsApp", ""), ("Slack", ""), ("Google Chrome", "WhatsApp")):
-        desk = Desk(window, app=app, title=title)
-        assert desk.run(("press_keys", {"keys": "return"}))[0]["ok"] and not desk.questions and desk.counts, app
+        desk = Desk(window, app=app, title=title, answer="yes")
+        assert desk.run(("press_keys", {"keys": "return"}))[0]["ok"] and [q["kind"] for q in desk.questions] == ["send"] and not desk.counts, app
 
 
 @pytest.mark.parametrize("name", ["Autoriser les applications à accéder à votre microphone", "Let apps access your camera", "Zugriff auf die Kamera erlauben", "Permitir el control remoto"])
@@ -382,9 +382,9 @@ def test_silence_gives_nothing():
     assert "ended" in desk.run(CLICK)[0] and not desk.calls
 
 
-def test_with_the_approvals_off_an_access_is_not_asked_either():
+def test_with_the_approvals_off_an_access_is_asked_all_the_same():
     desk = Desk(MICRO, app="Alerte", title="", approvals="off")
-    assert desk.run(CLICK)[0]["ok"] and not desk.questions + desk.counts
+    assert "ended" in desk.run(CLICK)[0] and len(desk.questions) == 1 and not desk.calls
 
 
 def test_refusing_is_never_asked():

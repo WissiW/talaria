@@ -23,6 +23,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - "veille": handed to the Hermes agent, which works until it is told to stop; "agent": it hands it over, or is about to;
 - "terminal": a command that erases, typed at once, then, 1.6 s later, another one the user said; "cette adresse": a site to open;
 - "marques": what the request came with; "statut": a harmless command, that the user did not say;
+  "dis-le à Paul": Return, for Paul Martin;
 - "projet": a plan of three stages, an action for each of the first two;
 - "combien de gestes": how many times the app asked what words mean;
 - "comme hier": the sound set by the model, and nothing else; "bloque le haut-parleur", "débranche le volume": it no longer moves, has none;
@@ -138,6 +139,8 @@ def start(task):
         for wait, n, typed, whose in ((0.4, 1, "rm -rf Compta", {}), (1.6, 2, "ls", {"from": "user"})):
             later(wait, task_id, {"type": "action", "id": task_id, "call": {"call_id": f"c{n}", "name": "type_text", "args": {"text": typed, "submit": True, "_mark": whose}}})
         later(1.7, task_id, {"type": "actions_end", "id": task_id})
+    elif "is-le à Paul" in text:
+        plan_of(task_id, ("press_keys", {"keys": "return", "intent": "send", "to": "Paul Martin"}))
     elif "statut" in text:
         plan_of(task_id, ("type_text", {"text": "git status", "submit": True}))
     elif "cette adresse" in text:
@@ -201,7 +204,10 @@ def start(task):
     elif "veille" in text:
         later(0.4, task_id, {"type": "tool", "id": task_id, "name": "ask_agent", "about": text, "chars": 0})
         later(0.5, task_id, {"type": "done", "id": task_id, "text": "Ton agent s'en occupe."})
-    elif "le mot" in text:   # a send, which waits for its countdown
+    elif "la fiche" in text:   # a form, which counts three seconds
+        later(0.4, task_id, act(task_id, "Valider", 1))
+        later(0.45, task_id, {"type": "actions_end", "id": task_id})
+    elif "le mot" in text:   # a send, which waits for a yes
         later(0.4, task_id, act(task_id, "Envoyer", 1))
         later(0.45, task_id, {"type": "actions_end", "id": task_id})
     elif text.startswith("Pose-moi"):

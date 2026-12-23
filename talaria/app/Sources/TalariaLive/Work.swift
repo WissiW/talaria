@@ -153,7 +153,7 @@ final class Work {
     /// « Stop », said with the key held.
     private func stopLast() -> String {
         let request = next ?? now
-        top.forget(questions: request == nil)
+        if request == nil { top.forget() }
         if let request { cancel(request.id); return L("C'est arrêté.") }
         asked = nil
         return jobs.last.map(stop) ?? L("C'est arrêté.")
@@ -303,7 +303,7 @@ final class Work {
 
     private func ended(_ request: Request, _ message: [String: Any]) {
         if message["needs"] as? String == "screen" { return askScreen(request, reach: message["reach"] as? String ?? "") }
-        if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words, named: message["asked"] as? Bool == true) }
+        if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words) }
         switch message["agent"] as? String {
         case "started":
             if let brain { jobs.append(Job(brain: brain, words: request.words, began: clock())) }
@@ -358,24 +358,15 @@ final class Work {
         })
     }
 
-    /// What it is to be handed is shown whole. `named`: they asked for their agent, and nothing but their words went into the
-    /// order: the time to read it, and it goes. Else it waits for a yes: it may hold words that somebody else wrote.
-    private func askAgent(_ request: Request, _ order: String, named: Bool) {
-        let shown = Judge.shown(order, marks: true)
-        let hand = { [weak self] in
-            guard let self else { return }
+    /// What it is to be handed is shown whole, and waits for a yes, also when they asked for their agent.
+    private func askAgent(_ request: Request, _ order: String) {
+        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.") + "\n" + Judge.shown(order, marks: true)
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), folded: late(request.began)) { [weak self] reply in
+            guard reply == .yes, let self else { return true }
             var request = request
             request.more["agent"] = order
             self.starting[request.id] = request
             self.post(request)
-        }
-        if named {
-            let line = Activity.Line(mode: .behind, text: L("Je confie à ton agent : %@", shown), button: .stop)
-            return top.show(.init(id: request.id, line: line, folded: late(request.began), stops: { L("C'est arrêté.") }, goes: hand))
-        }
-        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.") + "\n" + shown
-        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), folded: late(request.began)) { reply in
-            if reply == .yes { hand() }
             return true
         })
     }

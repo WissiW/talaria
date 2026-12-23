@@ -23,12 +23,22 @@ struct Front {
     }
 }
 
-/// A payment, a deletion or an access: which steps wait for the user's yes, and the words of the question. The rules and the word
+/// A payment, a deletion, an access or a send: which steps wait for the user's yes, and the words of the question. The rules and the word
 /// lists are those of safety.py and driver.py (a test there compares the lists).
 enum Consent {
     typealias Named = (kind: String, name: String)
 
     static let formWords = ["confirmer", "valider", "soumettre", "confirm", "submit", "confirmar", "bestätigen", "einreichen"]
+    /// The ones that send or publish: a yes too (see `goes`). A form is sent; a link opened to everyone is published. « Post », « envoi »
+    /// and "Posten" are things as well: the plugin's own rule tells.
+    static let sendWords = [
+        "envoyer", "send", "enviar", "senden", "absenden", "abschicken", "verschicken", "versenden", "soumettre", "submit", "einreichen",
+    ]
+    static let publishWords = [
+        "publier", "publish", "publicar", "postear", "veröffentlichen",
+        "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
+        "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
+    ]
     static let payWords = [
         "payer", "paiement", "pay", "payment", "virement", "acheter", "buy", "purchase", "commander", "passer la commande",
         "place order", "checkout", "pagar", "pago", "transferencia", "comprar", "realizar pedido", "realizar el pedido",
@@ -188,6 +198,54 @@ enum Consent {
         if control.kind == "lien" { return verbs.contains { "\(plain(text)) ".hasPrefix($0 + " ") } }
         return ["ligne", "texte"].contains(control.kind) && verbs.contains(plain(text))
     }
+
+    /// "send" or "publish" when one of these controls does it, else "": a field named after it, or a row that speaks of it, does not. `waits`:
+    /// a "text" typed here has not left, or a "message", in its own box on a page: « Répondre » sends it then, and « OK » (safety.sends_out).
+    static func goes(_ names: [Named], waits: String = "") -> String {
+        let all = names.map { goes($0, waits) }
+        return all.contains("send") ? "send" : all.contains("publish") ? "publish" : ""
+    }
+
+    private static func goes(_ control: Named, _ waits: String) -> String {
+        let name = control.name, button = pressed.contains(control.kind) || !waits.isEmpty && control.kind == "lien"
+        if says("sends_not", name) || waits.isEmpty && says("sends_later", name) { return "" }
+        if does(control, sendWords) { return "send" }
+        if does(control, publishWords) || button && says("posts", name) || ["ligne", "texte"].contains(control.kind) && ["post", "posten"].contains(plain(name)) {
+            return plain(name).contains("envoi") ? "send" : "publish"
+        }
+        return !waits.isEmpty && button && (says("answers", name) || waits == "message" && says("done", name)) ? "send" : ""
+    }
+
+    /// Whether what waits beside a button called so may change what it does.
+    static func mayAnswer(_ name: String) -> Bool { ["answers", "done", "posts", "sends_later"].contains { says($0, name) } }
+
+    /// The name of a button that tells nothing of it: none, its kind, an arrow. Not the cross that closes, nor the « + » that adds.
+    static func nameless(_ name: String) -> Bool {
+        !["×", "✕", "✖", "+", "@", "#", "…", "⋯", "⋮", "☰"].contains(name.trimmingCharacters(in: .whitespacesAndNewlines)) && (plain(name).isEmpty || says("nameless", name))
+    }
+
+    /// The model takes this button for one that sends nothing.
+    static func otherIcon(_ called: String) -> Bool { says("other_icon", called) }
+
+    /// The box of a message, a comment or a post, by its name.
+    static func writesTo(_ field: String) -> Bool { says("writes_to", field) }
+
+    /// A field that Return sends nothing from, even in a chat: a search, who gets it, a title, where to go.
+    static func idle(_ role: String, _ field: String) -> Bool {
+        role == "AXSearchField" || !writesTo(field) && (Judge.searches(role, field) || Judge.receives(field) || says("no_message", field))
+    }
+
+    /// In the Hermes window, a button that may hand over the order beside it: any that is not known to do something else.
+    static func handsOver(_ name: String) -> Bool { !says("agent_aside", name) }
+
+    /// A document, by its app or a part of its page's title.
+    static func isDocument(_ name: String) -> Bool { says("documents", name) }
+    /// Another computer's screen, by the app that shows it.
+    static func isScreen(_ app: String) -> Bool { says("screens", app) }
+    /// A chat, by the name of its app or by the parts of its page's title.
+    static func isChat(app: String) -> Bool { rule("chats", finds: app) || rule("chat_names", finds: app) }
+    static func isChat(page parts: [String]) -> Bool { parts.contains { rule("chat_sites", finds: $0) } }
+    static func isChatPage(_ parts: [String]) -> Bool { rule("chat_page", finds: parts.map(plain).joined(separator: " ; ")) }
 
     private static func orders(_ control: Named) -> Bool {
         ["bouton", "contrôle", ""].contains(control.kind) && does(control, orderWords)
@@ -473,6 +531,17 @@ enum Consent {
         text.replacingOccurrences(of: "(?i)\\(\\d+\\)|\\d+\\s?%|\\b\\d{1,2}\\s?[:h]\\s?\\d{2}(?::\\d{2})?\\b|\\b\\d+\\s?(?:s|sec|min|mn|h|hours?|heures?|horas?|std)\\b",
                                   with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
+
+    /// The title of a conversation. More comes and goes there by itself: a mark or « 1 nouvel élément », how long ago, who is typing ("" then:
+    /// it says nothing). The same as in driver.py.
+    static func talk(_ title: String) -> String {
+        if found(typing, in: title) { return "" }
+        return still(title.replacingOccurrences(of: news, with: "", options: .regularExpression).replacingOccurrences(of: ago, with: "", options: .regularExpression))
+    }
+    private static let news = "(?i)^[!*•●]\\s*|\\s+[-–—|]\\s+\\d+\\s+(?:nouve\\w+|new|nuev\\w+|neue?\\w*|unread|non lus?)\\b[^-–—|]*(?=\\s[-–—|]|$)"
+    private static let ago = "(?i)\\bà l['’]instant\\b|\\bil y a (?:\\d+|une?|quelques) \\w+|\\b(?:just|right) now\\b|\\b(?:\\d+|an?|a few) \\w+ ago\\b|\\bahora mismo\\b|\\bhace (?:\\d+|una?|unos) \\w+"
+        + "|\\bgerade eben\\b|\\bvor (?:\\d+|einer|einem|wenigen) \\w+"
+    private static let typing = "(?i)\\btrain d['’]écrire\\b|\\bécri(?:t|vent)\\s?(?:…|\\.\\.\\.)|\\b(?:is|are) typing\\b|\\btyping\\s?(?:…|\\.\\.\\.)|\\bescribiendo\\b|\\b(?:schreib(?:t|en)|tipp(?:t|en))\\b.*(?:…|\\.\\.\\.)|^(?:en ligne|online|en línea)$"
 
     /// The names on a control's line: what tells one « Supprimer » of a list from the next.
     private static func beside(_ control: ScreenControl, in front: Front) -> [String] {

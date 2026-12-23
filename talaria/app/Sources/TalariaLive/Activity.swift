@@ -55,11 +55,9 @@ final class Activity: ObservableObject {
     @Published var problem = ""
     /// The voice dropped and is coming back: said as long as it lasts, whatever ends meanwhile.
     @Published var dropped = false
-    @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil { if asking != nil { asking = nil }; if whole { whole = false } } } }
+    @Published var countdown: (text: String, left: Int, total: Int)? { didSet { if countdown == nil, asking != nil { asking = nil } } }
     /// The countdown waits for a yes, and silence is a no: its number, and the control's own name beside the question.
     @Published var asking: (number: Int, control: String)?
-    /// This one is read to its end, an order for the agent, without a question.
-    @Published var whole = false
     /// Opened for what was asked with the key held down: at work with its microphone closed, its sphere is grey.
     @Published var given = false
     /// The Hermes agent works in the background on what it was handed.

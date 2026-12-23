@@ -11,7 +11,8 @@ LIVE_CONTEXT = """[Talaria live control is on: act on the user's screen quickly,
   (mode="som"; mode="ax" if you cannot see images), then talaria_batch for the steps that are valid on that screen,
   ending with its verification capture. One step per call only when the screen will change between steps.
 - If a result says stopped/blocked/needs_confirmation, follow its detail. Never retry a blocked step.
-- Before anything that sends, pays, buys, publishes or deletes, ask the user to confirm out loud first.
+- talaria_do asks the user itself for a yes before it sends, pays, buys, publishes or deletes: do not ask before calling it. With
+  browser_exec nobody asks for you: before any of these, ask the user to confirm out loud first.
 - Never touch banking, tax or password apps and sites, and never type card numbers, IBANs or passwords.
 - If the user stops you, say in one sentence what state things are in."""
 

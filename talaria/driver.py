@@ -5,9 +5,9 @@ the companion app only shows the capsule and carries the voice; the brain runs t
 `computer_use` tool Hermes already ships for macOS, Windows and Linux (cua-driver). Same words for the brain:
 the same controls list (number, kind, name, position 0-1000), the same tools (click, type_text, press_keys…).
 
-The rails stay the same as on the Mac: blocked apps and sites, card numbers and IBANs are refused; a send or a
-publication waits a few seconds so the user can cancel, a payment or a deletion waits for their yes (unless Hermes's
-approvals are off).
+The rails stay the same as on the Mac: blocked apps and sites, card numbers and IBANs are refused; a send, a
+publication, a payment, a deletion, an access and an order to the Hermes agent wait for the user's yes, whatever Hermes's
+approvals are set to.
 """
 
 from __future__ import annotations
@@ -31,8 +31,9 @@ from typing import Any, Callable, Optional
 
 from .i18n import short, tr
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, access_asked, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
-                     is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, off_limits, on_web, only_addresses, pays_here,
-                     plain_address, presses, program, receives, risky, says_enough, site_in_front, things, typed_keys, yes_for)
+                     hands_over, is_assistant, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, may_run, may_say, nameless,
+                     names_a_thing, no_message, off_limits, on_web, only_addresses, other_icon, pays_here, plain_address, presses, program, receives, risky,
+                     says_enough, sends_out, site_in_front, things, typed_keys, writes_to, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -42,9 +43,9 @@ UNLISTED = "Les fenêtres ouvertes n'ont pas pu être vérifiées : aucune image
 MAX_CONTROLS = 120
 LABEL_WAIT = 3.0          # seconds a control named by label is waited for
 HOLD = 1.5                # seconds a countdown waits after the user's last words, for them to be understood
-COUNTDOWN = 3.0           # seconds before a send or a publication runs (approvals on)
-ASK = 60.0                # seconds a payment or a deletion waits for a yes; none said, it is not done
-ABSENT = 120.0            # seconds without a touch of the user's: during an errand, nobody is there to stop a send
+COUNTDOWN = 3.0           # seconds a command, a site or a person is shown before it goes (approvals on)
+ASK = 60.0                # seconds a question waits for its yes; none said, it is not done
+ABSENT = 120.0            # seconds without a touch of the user's: during an errand, nobody is there to stop a countdown
 SAME_WAIT = 1.5           # seconds the screen is given to come back as it was, after a yes typed in the capsule
 SHOWN_NAME = 40           # characters of a name in a question
 SHOWN_COMMAND = 80        # characters of a command
@@ -92,8 +93,7 @@ _NATIVE_SHELL_RE = re.compile(r"(?i)powershell|pwsh|\bcmd\b|command prompt|invit
 # browser that starts shows nothing at first.
 QUIET = 0.6
 SETTLE = {**dict.fromkeys(("click", "type_text", "press_keys", "scroll", "drag"), (1.5, QUIET)), "open_url": (3.0, 2.0)}
-SENDS = ("envoyer", "send", "enviar", "senden")   # the first word of a button that sends
-SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d"}   # a send in a chat and in the apps below; elsewhere a page break, a new line
+SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d", "alt+s"}   # a send in a chat, a mail and beside a message; elsewhere a page break, a new line
 MAIL = {"outlook", "olk", "thunderbird", "mail", "geary", "evolution"}
 WEBMAIL = {"gmail", "outlook"}   # in the title of a browser's window
 ADDRESSED = {"a", "to", "para", "an", "destinataire", "destinataires", "recipient", "recipients", "destinatario", "destinatarios",
@@ -110,6 +110,7 @@ BOX = PLAIN | set("entrez entrer saisissez saisir redigez rediger composez compo
 REPLIES = {"repondre", "repondez", "reply", "responder", "antworten"}
 _SECRET_RE = re.compile(r"\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\b")
 MASK = "••••"   # a password, as its own field shows it
+UNSURE = "\0"    # after a draft of the request before: the model knows of it
 
 _HEADER_RE = re.compile(r"^capture mode=\S+ (?P<w>\d+)x(?P<h>\d+)(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
 _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
@@ -728,6 +729,18 @@ def _still(text: str) -> str:
     return _MOVES_RE.sub("", text).strip()
 
 
+# In a conversation, more comes and goes by itself: a mark or « 1 nouvel élément » in the title, how long ago, who is typing.
+_NEWS_RE = re.compile(r"(?i)^[!*•●]\s*|\s+[-–—|]\s+\d+\s+(?:nouve\w+|new|nuev\w+|neue?\w*|unread|non lus?)\b[^-–—|]*(?=\s[-–—|]|$)")
+_AGO_RE = re.compile(r"(?i)\bà l['’]instant\b|\bil y a (?:\d+|une?|quelques) \w+|\b(?:just|right) now\b|\b(?:\d+|an?|a few) \w+ ago\b|\bahora mismo\b|\bhace (?:\d+|una?|unos) \w+"
+                     r"|\bgerade eben\b|\bvor (?:\d+|einer|einem|wenigen) \w+")
+_TYPING_RE = re.compile(r"(?i)\btrain d['’]écrire\b|\bécri(?:t|vent)\s?(?:…|\.\.\.)|\b(?:is|are) typing\b|\btyping\s?(?:…|\.\.\.)|\bescribiendo\b|\b(?:schreib(?:t|en)|tipp(?:t|en))\b.*(?:…|\.\.\.)|^(?:en ligne|online|en línea)$")
+_ALSO_RE = re.compile(r"(?:,|&|\+|\b(?:et|and|y|und)\b)\s*[A-ZÀ-Þ]")   # one more person
+
+
+def _talk(text: str) -> str:
+    return "" if _TYPING_RE.search(text) else _still(_AGO_RE.sub("", _NEWS_RE.sub("", text)))
+
+
 def _centre(control: Control) -> tuple[float, float]:
     x, y, width, height = control.box or (0.0, 0.0, 0.0, 0.0)
     return x + width / 2, y + height / 2
@@ -806,6 +819,8 @@ class Driver:
         self._yes = 0
         self._about = ""             # what this step deletes or pays, in the model's words
         self._access = False         # what this step was asked about gives an access
+        self._to = ""                # who gets what this step sends, in the model's words
+        self._going = False          # what this step was asked about is sent or published
         self._cancelled: Callable[[], bool] = lambda: False
         self._allowed: Optional[bool] = None   # the user's yes to Hermes's question for this session; None: Hermes asks elsewhere
         self._unasked: set[str] = set()   # kinds of action Hermes lets go without a question
@@ -815,8 +830,14 @@ class Driver:
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
         self._pasted = ("", 0.0)     # the text of the last paste, and when
-        self.wrote = ("", "", "", "")   # the app, window, words and field of what was typed last and not sent yet: what a send sends
+        self.wrote = ("", "", "", "")   # the app, window, words and field of what was typed and not sent yet: what a send sends
+        self._before = self.wrote    # the same, at the end of the request before: it may still be in its box
+        self._box: Optional[Control] = None      # the field the keyboard is in, when it is one of the screen
+        self._wrote_in: Optional[Control] = None   # and the one those words went in
+        self._all = False            # everything there is selected: what is typed takes its place
         self.sending = False         # the step under way sends them
+        self._to_send = ("", "")     # the app and window where they were said to be a send, or their field was: Return sends there too
+        self._tabbed = False         # Tab was pressed since: Return or a space may press the button that sends
         self._last_shot: Optional[dict[str, Any]] = None
         self._told_unseen = False    # the user knows that no picture is taken while that protected window is there
         self._ax_fresh_target: Optional[str] = None
@@ -1124,7 +1145,7 @@ class Driver:
             if not out.get("ok", True):
                 stop = True
             elif self.sending:   # gone: the next send is not of these words
-                self.wrote = ("", "", "", "")
+                self._forget()
             told(c, out)
             results.append({"call_id": c.get("call_id"), "result": out})
         return results
@@ -1250,16 +1271,16 @@ class Driver:
         self._held = self.clock()
 
     def yes(self, question: int) -> None:
-        """The user said yes to that question, in the capsule: the only way a payment or a deletion runs."""
+        """The user said yes to that question, in the capsule: the only way what it asks about runs."""
         self._yes = question
 
     def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "",
-               kind: str = "", long: bool = False, about: str = "") -> bool:
+               kind: str = "", long: bool = False, about: str = "", to: str = "") -> bool:
         """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does.
-        `long`: the capsule grows, to show it whole. `about`: the words of it that a yes may repeat, when not all of them."""
+        `long`: the capsule grows, to show it whole. `about`: the words of it that a yes may repeat, when not all of them; `to`: who gets it, whom « envoie-le à » may name."""
         self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what,
                    **({"control": control} if control else {}), **({"kind": kind} if kind else {}), **({"long": True} if long else {}),
-                   **({"about": about} if about else {})})
+                   **({"about": about} if about else {}), **({"to": to} if to else {})})
         left, before = seconds, self.clock()
         while left > 0:
             if cancelled():
@@ -1273,58 +1294,58 @@ class Driver:
             before = now
         return not ask
 
-    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], kind: str = "", long: bool = False) -> None:
-        """Comes back once the user has said yes. `kind`: a payment or a deletion, « Supprime-le » is a yes to one only."""
+    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], kind: str = "", long: bool = False, about: str = "", to: str = "") -> None:
+        """Comes back once the user has said yes. `kind`: a payment, a deletion, a send: « Supprime-le » is a yes to one only."""
         self._questions, self._yes = self._questions + 1, 0
-        if not self._count(text, ASK, cancelled, self._questions, control, kind, long):
-            raise Ended("no_yes")
+        if not self._count(text, ASK, cancelled, self._questions, control, kind, long, about, to):
+            raise Ended("unsent" if kind == "send" and self.wrote[2] else "no_yes")
 
     def _refused(self, cu: dict[str, Any], policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         verdict = self._verdict(cu, policy or self.policy)
         return {"ok": False, "refused": True, "error": verdict[1]} if verdict is not None and verdict[0] == "block" else None
 
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
-               called: str = "", policy: Optional[Policy] = None, said: tuple[str, str] = ("", "")) -> Optional[dict[str, Any]]:
+               called: str = "", policy: Optional[Policy] = None, goes: str = "", said: tuple[str, str, str] = ("", "", "")) -> Optional[dict[str, Any]]:
         """Refuses, waits for the countdown, or for a yes: `cu` then holds the control's number of now. `called`: the
         control's name in the model's words, for one with no name of its own (a send button drawn as an icon).
-        `said`: the countdown's words when they say more than `what`, and those that a yes may repeat (_leaving)."""
+        Hermes's approvals set to off take the countdown away, never the yes.
+        `goes`: this sends or publishes (_goes, _sends); `said`: the question's words then (_leaving)."""
         policy = policy or self.policy
         if (refused := self._refused(cu, policy)):
             return refused
         verdict = self._verdict(cu, policy)
-        if self.approvals == "off":
-            return None
-        waits = verdict is not None or intent != "none" or policy.confirm_word_in(called) is not None
+        waits = verdict is not None or intent != "none" or bool(goes) or policy.confirm_word_in(called) is not None
         keys = str(cu.get("keys") or "")
         # A right click only opens a menu, whatever is under it and whatever comes next.
         needs = "" if cu.get("action") == "right_click" else yes_for(
             self._names(cu, called), waits=waits, intent=intent, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app,
-            writing=self._writing)
+            writing=self._writing) or ("send" if goes else "")
         # A yes covers the whole step, but the access that a dialog come since asks for: that was not in the question.
-        if self._asked == "yes" and (needs != "allow" or self._access) or not needs and (not waits or self._asked):
+        if self._asked == "yes" and (needs != "allow" or self._access) or not needs and (self.approvals == "off" or not waits or self._asked):
             return None
         if cancelled():  # stopped just before: nothing to announce
             raise Stopped()
         if needs:
             self._asked = "yes"
-            return self._agree(cu, needs, what, called, cancelled)
+            return self._agree(cu, needs, what, called, cancelled, said)
         self._asked = "count"
         if self._alone():
-            before, under, typed = self.screen, self._under(cu), cu.get("action") == "set_value" or keys == "return" != what
-            deletes = canon_keys(keys).endswith(("delete", "backspace"))
-            self._ask(_say("ask_send" if typed else "ask_delete_keys" if deletes else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled,
+            before, under, deletes = self.screen, self._under(cu), canon_keys(keys).endswith(("delete", "backspace"))
+            self._ask(_say("ask_delete_keys" if deletes else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled,
                       "delete" if deletes else "")
             self._find_again(before, under, cu, cancelled)
         else:
-            self._count(said[0] or what, COUNTDOWN, cancelled, about=said[1])
+            self._count(what, COUNTDOWN, cancelled)
         return self._refused(cu)   # protected during those seconds, on the page
 
     def person(self, idle: Any, errand: Optional[bool] = None) -> None:
         """`idle`: seconds since the computer was last touched, as the companion reads it. `errand`: a request begins."""
         now = self.clock()
         if errand is not None:
-            self.errand, self._acted, self._field, self._writing = errand, [], "", False
-            self.wrote = ("", "", "", "")   # sent, changed or dropped by the user since
+            before = self.wrote if self.wrote[2] else self._before
+            if not (isinstance(idle, (int, float)) and self._acted and now - idle <= self._acted[-1] + 1):
+                self._forget()   # sent, changed or dropped by the user since
+            self.errand, self._acted, self._field, self._box, self._writing, self._before = errand, [], "", None, False, before
             self._lines = {app: parts for app, parts in self._lines.items() if is_terminal(app) or _AGENT_APP_RE.search(app)}   # an editor's cursor is anywhere by now
             self._touched = now if not isinstance(idle, (int, float)) else now - idle
         elif isinstance(idle, (int, float)) and all(abs(now - idle - at) > 1 for at in self._acted):
@@ -1359,8 +1380,9 @@ class Driver:
     def _window(self) -> list[tuple[str, str]]:
         return [(_role(c), c.label) for c in self.screen.controls.values() if c.label]
 
-    def _agree(self, cu: dict[str, Any], needs: str, what: str, called: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
-        """A payment or a deletion: asked, then done on that same control only."""
+    def _agree(self, cu: dict[str, Any], needs: str, what: str, called: str, cancelled: Callable[[], bool],
+               said: tuple[str, str, str] = ("", "", "")) -> Optional[dict[str, Any]]:
+        """A payment, a deletion, a send: asked, then done on that same control only."""
         if not self._renumber(cu):   # the plan's own steps may have moved things since the brain looked
             return {"ok": False, "error": f"“{what or called}” is not on the screen any more."}
         if self._astray(cu):
@@ -1369,9 +1391,9 @@ class Driver:
         if (refused := self._refused(cu)):
             return refused
         before, under = self.screen, self._under(cu)
-        self._access = needs == "allow"
-        text, control = self._question(needs, cu, under, what, called)
-        self._ask(text, control, cancelled, needs, len(text) > 2 * SHOWN_NAME)
+        self._access, self._going = needs == "allow", needs == "send"
+        text, control = self._question_of_send(said[0], cu, under, what, called) if self._going else self._question(needs, cu, under, what, called)
+        self._ask(text, control, cancelled, needs, len(text) > 2 * SHOWN_NAME, *(said[1:] if self._going else ()))
         self._find_again(before, under, cu, cancelled)
         return None
 
@@ -1423,12 +1445,12 @@ class Driver:
 
     def _look_before(self, keys: str) -> None:
         """A key that presses a button acts on the window of now: a dialog may have come since the last look, by the gesture before it or by itself."""
-        if self.approvals != "off" and (self._stale or self.clock() - self._looked_at > 1) and presses(keys, dialog=True):
+        if (self._stale or self.clock() - self._looked_at > 1) and presses(keys, dialog=True):
             self._look_again()
 
     def _pressed_by(self, text: str, cancelled: Callable[[], bool]) -> Optional[dict[str, Any]]:
         """A space or a line break typed with no field known presses the button of the dialog in front."""
-        if not (keys := typed_keys(text)) or self._field or self.approvals == "off":
+        if not (keys := typed_keys(text)) or self._field:
             return None
         self._look_before(keys)
         if not (needs := yes_for([], waits=False, keys=keys, window=self._window(), title=self.screen.title, app=self.screen.app)):
@@ -1441,6 +1463,8 @@ class Driver:
         now = self.screen
         if now.hidden or now.app != before.app:
             return False
+        if self._going:
+            return self._same_talk(before, under, cu)
         if cu.get("element") is not None:
             control = under[0]
             named = [_namesakes(before, control), _namesakes(now, control)]
@@ -1456,13 +1480,45 @@ class Driver:
             cu["element"] = here[0].index
         elif (under or self._asked == "yes") and [c.label for c in self._under(cu)] != [c.label for c in under]:
             return False
-        if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window for a send
+        if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window after a countdown
             return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
         alone = [c for c in under if max(len(_namesakes(before, c)), len(_namesakes(now, c))) < 2]
         if (at := cu.get("coordinate") or next((_centre(c) for c in under if c not in alone), None)) and _shifted(before, now, at[1]):
             return False
         # Keys, a click on nothing known, « Supprimer la photo »: they act on what the window shows. An access too, whatever its button says.
         return not self._access and any(identifies(c.label) for c in alone) or _same_window(before, now, "" if self._access else self._about)
+
+    def _same_talk(self, before: Screen, under: list[Control], cu: dict[str, Any]) -> bool:
+        """A message goes to that person, in that conversation: the same title, the same boxes, the same button, and their name still where it
+        was, at the top. What is written there meanwhile changes nothing. With no name to go by, nothing that was there has gone."""
+        now, person = self.screen, self._to
+        boxes = lambda screen: Counter(c.label for c in screen.controls.values() if kind(c.role) == "champ")  # noqa: E731
+        if _talk(before.title) != _talk(now.title) or boxes(before) != boxes(now):
+            return False
+        near = lambda a, b: a.box is None or b.box is None or all(abs(p - q) <= max(8.0, a.box[3] / 2) for p, q in zip(_centre(a), _centre(b)))  # noqa: E731
+        if cu.get("element") is not None:
+            here = [c for c in _namesakes(now, under[0]) if near(under[0], c)]
+            if len(here) != 1:
+                return False
+            cu["element"] = here[0].index
+        elif [c.label for c in self._under(cu)] != [c.label for c in under]:
+            return False
+        named = lambda screen: [c for c in screen.controls.values() if c.label and _role(c) != "ligne" and _named(c.label, person)[0]]  # noqa: E731
+        if (heads := named(before)):
+            # Above the box, not in the list of conversations beside it.
+            box = next((c.box for c in before.controls.values() if c.box and kind(c.role) == "champ" and c.label == self.wrote[3]), None)
+            over = [c for c in heads if box and c.box and c.box[0] < box[0] + box[2] and box[0] < c.box[0] + c.box[2]]
+            head = min(over or heads, key=lambda c: _centre(c)[1])
+            return any(near(head, c) and (_ALSO_RE.search(head.label) or not _ALSO_RE.search(c.label)) for c in named(now))
+        there = lambda screen: Counter(_talk(c.label) for c in screen.controls.values() if _talk(c.label) and _role(c) != "ligne")  # noqa: E731
+        return not there(before) - there(now)
+
+    def _question_of_send(self, said: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
+        """What leaves and to whom, and the name of the button that does it when it does not say that it sends; or only the button, or the key."""
+        real = under[0].label if under else ""
+        if said:
+            return said, "" if sends_out([("bouton", real)]) else _short(real)
+        return _say("ask_send_keys", name=what) if cu.get("keys") else _say("ask_click", name=_short(real or called) or "?"), ""
 
     def _question(self, needs: str, cu: dict[str, Any], under: list[Control], what: str, called: str) -> tuple[str, str]:
         """The question, short and naming the thing, and the control's own name when the question does not hold it."""
@@ -1504,7 +1560,7 @@ class Driver:
 
     def _not_there(self, cancelled: Callable[[], bool], asked: bool = False, key: str = "Return") -> Optional[dict[str, Any]]:
         """On a page with a button that pays an amount, Return could be that button: only when they ask for it, and say yes."""
-        if self.approvals == "off" or self._asked == "yes" or not (button := pays_here(self._window(), self.screen.title, self.screen.app)):
+        if self._asked == "yes" or not (button := pays_here(self._window(), self.screen.title, self.screen.app)):
             return None
         if asked:
             self._agree_here(_say("ask_return", name=_short(button)), cancelled, "pay")
@@ -1558,31 +1614,29 @@ class Driver:
     def _line(self) -> str:
         return "".join(text for text, _ in self._lines.get(self.screen.app, []))
 
-    def _order(self, order: str, asked: bool, screen: bool, cancelled: Callable[[], bool]) -> None:
-        """What is handed to the user's agent, whole."""
-        order = " ".join(UNSEEN.sub("", order).split())
-        if self.approvals == "off":
-            if screen and not asked:
-                raise Ended("unsaid_order")
-        elif asked:
-            self._count(_say("agent", name=order), COUNTDOWN, cancelled, long=True)
-            self._asked = "count"
-        else:
-            self._ask(_say("ask_agent"), order, cancelled, long=True)
-            self._asked = "yes"
+    def _order(self, order: str, cancelled: Callable[[], bool]) -> None:
+        """What is handed to the user's agent, whole: it never starts without a yes, whoever thought of it."""
+        self._ask(_say("ask_agent"), " ".join(UNSEEN.sub("", order).split()), cancelled, long=True)
+        self._asked = "yes"
 
-    def _command(self, where: str, cancelled: Callable[[], bool], *, pasted: Optional[str] = None, spoken: bool = False) -> None:
+    def _hand_over(self, cancelled: Callable[[], bool]) -> None:
+        """What is in the box of the agent's own window, whoever typed it."""
+        line = self._line()
+        if not line.strip() or line != self._agreed:
+            self._order(line, cancelled)
+            self._agreed = line
+            self._find_again(self.screen, [], {}, cancelled)
+
+    def _command(self, where: str, cancelled: Callable[[], bool], *, pasted: Optional[str] = None, goes: str = "") -> None:
         """Before the line under way runs, or something is pasted on it: nothing when the user said it; a few seconds when
-        the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for."""
+        the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for.
+        `goes`: it is said to send or publish, and waits for that yes."""
         line, whose = self._line(), {who for text, who in self._lines.get(self.screen.app, []) if text or who}
         if line == self._agreed or not line.strip() and pasted is None:
             return
         if where == "agent":
             if pasted is None:
-                self._order(line, spoken or whose == {"user"}, "screen" in whose, cancelled)
-                self._agreed = line
-                if self._asked == "yes":
-                    self._find_again(self.screen, [], {}, cancelled)
+                self._hand_over(cancelled)
             return
         read, dangers = "screen" in whose and line.strip() not in self._ran, risky(line)
         runs = pasted is None or re.search(r"[\r\n]", pasted) is not None
@@ -1593,7 +1647,7 @@ class Driver:
             return
         if lost and pasted is None:
             self._agree_here(_say("ask_run_any"), cancelled, control=_start(line, dangers))
-        elif dangers or read or lost or whose & {"paste", "danger"} or ("shown" in whose or where == "terminal" and runs and whose != {"user"}) and self._alone():
+        elif dangers or read or lost or where == "terminal" and (goes or "goes" in whose) or whose & {"paste", "danger"} or ("shown" in whose or where == "terminal" and runs and whose != {"user"}) and self._alone():
             if pasted is None:
                 name = _start(line, dangers)
                 self._agree_here(_say("ask_run" if where == "terminal" else "ask_type", name=name), cancelled, long=len(name) > 2 * SHOWN_COMMAND)
@@ -1604,6 +1658,8 @@ class Driver:
                 self._agree_here(_say("ask_paste_any"), cancelled)
         elif pasted is not None and (where != "terminal" or whose == {"user"} or not runs):
             return   # judged with the rest of the line, when it runs
+        elif goes:
+            return
         elif where == "terminal" and whose != {"user"}:
             if _ANSWER_RE.fullmatch(fold(line)) and dialog_asks(self._window(), self.screen.title, self.screen.app)[0]:
                 return   # the program asks its own question: the user answers that one
@@ -1617,16 +1673,16 @@ class Driver:
         self._agreed = line
 
     def _write(self, text: str, whose: str, where: str, cancelled: Callable[[], bool], *, ends: bool = False, paste: bool = False,
-               intent: str = "none", spoken: bool = False) -> None:
+               intent: str = "none", goes: str = "") -> None:
         """What is about to be put on the line; judged first when that runs it, and taken back when it is not agreed to."""
         parts = self._lines.setdefault(self.screen.app, [])
         kept = list(parts)
         parts.append((text, whose))
         if intent != "none":
-            parts.append(("", "danger" if intent in ("pay", "delete") else "shown"))
+            parts.append(("", "danger" if intent in ("pay", "delete") else "goes" if goes else "shown"))
         try:
             if ends or paste:
-                self._command(where, cancelled, pasted=text if paste else None, spoken=spoken)
+                self._command(where, cancelled, pasted=text if paste else None, goes=goes)
         except BaseException:
             parts[:] = kept
             raise
@@ -1730,6 +1786,8 @@ class Driver:
         if not where:
             if not asked and (mails := mails_in(text)):
                 self._add_person(text, ", ".join(mails)[:200], cancelled, field)
+            if text:
+                self._note(MASK if _hides(None, field) else text, self._box, field)
             return
         if where == "terminal":   # in one that Talaria opened itself, the paste they spoke of may have been for elsewhere
             self._write(text, "paste" if not asked else "" if self.target else "user", where, cancelled, paste=True)
@@ -1759,31 +1817,114 @@ class Driver:
             self._count(_say("open_site", name=str(show)), COUNTDOWN, cancelled)
             self._asked = "count"
 
+    def _forget(self) -> None:
+        """Nothing that Talaria typed waits to be sent any more."""
+        self.wrote, self._before, self._wrote_in = ("", "", "", ""), ("", "", "", ""), None
+        self._to_send, self._tabbed = ("", ""), False
+
+    def _whole(self, words: str, box: Optional[Control], field: str, replaces: bool = False) -> str:
+        """What a box holds once these words are typed in it: they come after those that wait there."""
+        was, old = self._wrote_in, self.wrote if self._waits() else self._before
+        same = old[:2] == self._window_now() and (field == old[3] or not field) and (
+            box is None or was is None or box.box is None or was.box is None or abs(box.box[0] - was.box[0]) <= 8 and abs(box.box[1] - was.box[1]) <= max(8.0, was.box[3]))
+        return old[2] + words if same and not replaces else words
+
+    def _note(self, words: str, box: Optional[Control], field: str, replaces: bool = False) -> None:
+        """Words put in a field: what a send sends, but not who gets it, a subject or a search. A message is not forgotten for the name typed after it."""
+        if self._aside(field) or SUBJECT & set(fold(field).split()[:3]) or \
+                self._unsent() and writes_to(self.wrote[3]) and field != self.wrote[3] and not writes_to(field) and (box is not None or self._tabbed):
+            return
+        self.wrote, self._wrote_in = (*self._window_now(), self._whole(words, box, field, replaces), field), box
+        self._before = ("", "", "", "")
+
+    def _gives_order(self, control: Optional[Control], called: str) -> bool:
+        """In the agent's own window, this button hands over what is in its box: any may, beside an order that Talaria typed; beside theirs, the one
+        that says it, or says nothing."""
+        name = control.label if control is not None and control.label else called
+        if control is not None and kind(control.role) not in ("bouton", "image", "contrôle") or not hands_over(name):
+            return False
+        return bool(self._line().strip() or sends_out([("bouton", name)]) or control is not None and nameless(control.label))
+
+    def _mail(self) -> bool:
+        return bool(MAIL & set(fold(self.screen.app).split()) or WEBMAIL & set(fold(self.screen.title).split()))
+
+    def _chat(self) -> bool:
+        return self.policy.in_chat(*self._front())
+
+    def _waits(self) -> bool:
+        """What Talaria typed is in this window, and has not left."""
+        return bool(self.wrote[2]) and self.wrote[:2] == self._window_now()
+
+    def _unsent(self) -> bool:
+        """And it is a message: they said so, or its place does."""
+        field = self.wrote[3]
+        return self._waits() and (self._to_send == self._window_now() or self._mail() or self._chat() or writes_to(field) or is_screen(self.screen.app)
+                                  or not field and on_web(*self._front()) and not is_document(*self._front()))
+
+    def _waiting(self) -> str:
+        """What a button beside it may send (sends_out)."""
+        message = self._waits() and writes_to(self.wrote[3])
+        return "message" if message and not self._mail() and not self._chat() else "text" if self._waits() and (message or not is_document(*self._front())) else ""
+
+    def _box_there(self) -> bool:
+        """A message can be written here: theirs may be."""
+        fields = [c.label for c in self.screen.controls.values() if kind(c.role) == "champ"]
+        return self._chat() and any(not self._aside(field) for field in fields) or self._mail() and any(receives(field) for field in fields)
+
+    @staticmethod
+    def _aside(field: str) -> bool:
+        """A field that Return sends nothing from: a search, an address, a title, who gets it."""
+        said = fold(field)
+        looks = _SEARCH_FIELD_RE.search(said) or _ADDRESS_BAR_RE.search(said) or _looks_for(field) and "#" not in field and said.split()[0] not in BOX
+        return bool(said) and not writes_to(field) and (bool(looks) or no_message(field))
+
+    def _front(self) -> tuple[str, str]:
+        return self.screen.app, self.screen.title
+
     def _sends(self, keys: str) -> bool:
         """These keys send what was typed, in the app in front."""
-        combo = canon_keys(keys)
-        if self.policy.in_chat(self.screen.app, self.screen.title):
-            return combo == "return" or combo in SEND_KEYS
-        return combo in SEND_KEYS and bool(MAIL & set(fold(self.screen.app).split()) or WEBMAIL & set(fold(self.screen.title).split()))
+        combo, chat, mail = canon_keys(keys), self._chat(), self._mail()
+        ends = ends_line(keys) and combo != "shift+return"
+        if self._tabbed and (ends or combo == "space") and (self._unsent() or on_web(*self._front()) and self._waits() and not is_document(*self._front())):
+            return True
+        if ends and (chat or mail and re.search(r"\b(?:ctrl|cmd)\+", combo)):
+            return True
+        if ends and "ctrl+" not in combo and "cmd+" not in combo:
+            return not mail and (self._to_send == self._window_now() or self._waits() and (
+                is_screen(self.screen.app) or writes_to(self.wrote[3]) and not is_document(*self._front())))
+        return combo in SEND_KEYS and (chat or mail or self._unsent() or self._waits() and not (is_document(*self._front()) or is_terminal(self.screen.app) or is_code_editor(self.screen.app)))
+
+    def _goes(self, cu: dict[str, Any], intent: str, called: str, blind: bool = False) -> str:
+        """"send" or "publish" when this click does it: the model says so, or its name does. `blind`: or a text waits to be sent, and the
+        button answers with it, or has no name on the screen, whatever the model calls it."""
+        if intent != "none" or cu.get("action") == "right_click":
+            return self._to_somebody("" if intent in ("none", "pay", "delete") else "publish" if intent == "publish" else "send")
+        under = self._under(cu)
+        unnamed = not under or _role(under[0]) in ("bouton", "lien", "menu", "image", "contrôle") and not any(
+            not nameless(c.label) and (cu.get("element") is not None or _role(c) != "contrôle") for c in under)
+        theirs = bool(under) and _role(under[0]) == "bouton" and not other_icon(called) and self._box_there()   # a message they wrote themselves
+        return self._to_somebody(sends_out(self._names(cu, called), self._waiting() if blind else "") or
+                                 ("send" if blind and unnamed and (self._unsent() or theirs) else ""))
+
+    def _to_somebody(self, goes: str) -> str:
+        """A question to an assistant, in its own app, goes to nobody."""
+        return "" if goes == "send" and is_assistant(self.screen.app) else goes
 
     def _window_now(self) -> tuple[str, str]:
         """The app and the window in front, told apart from the other conversations of the same app. A mail's title follows its subject."""
-        app, title = self.screen.app, self.screen.title
-        mail = MAIL & set(fold(app).split()) or WEBMAIL & set(fold(title).split())
-        return app, "mail" if mail else _still(title).strip()
+        return self.screen.app, "mail" if self._mail() else _talk(self.screen.title)
 
-    def _leaving(self, args: dict[str, Any], intent: str, what: str, text: str = "") -> tuple[str, str]:
-        """The countdown's words. For a send: what leaves and to whom. The words typed last in this app; the person the
-        model names, only when the place they go to says so, and nobody else: the same name in a list beside it proves
-        nothing, and a box that names somebody else is right. Then what a yes may repeat: not those words nor that name, « Oui, mardi » corrects them."""
-        named = fold(what).split()
-        if intent != "send" and (intent != "none" or not named or named[0] not in SENDS) or amounts(what):   # a sum stays in sight
-            return what, ""
-        self.sending = not text or bool(args.get("submit"))
+    def _leaving(self, args: dict[str, Any], goes: str, what: str, text: Optional[str] = None) -> tuple[str, str, str]:
+        """The question before a send or a publication: what leaves and to whom. The words that wait here (`text`: or these, once typed); the
+        person the model names, only when the place they go to says so, and nobody else: the same name in a list beside it proves
+        nothing, and a box that names somebody else is right. Then what a yes may repeat: not those words, « Oui, mardi » corrects them. Then that person."""
+        if not goes or amounts(what):   # a sum stays in sight
+            return "", "", ""
+        self.sending = text is None or bool(args.get("submit"))
         app, title = re.sub(r"(?i)\.exe$", "", self.screen.app), self.screen.title
         title = "" if fold(title) == fold(app) else re.sub(rf"(?i)\s*[-–—|]\s*[\w ]*{re.escape(app)}$", "", title) if app else title
         aimed = self._target(args, wait=False)[0] if text else None
-        text, field = (text, aimed.label if aimed else "") if text else self.wrote[2:] if self.wrote[:2] == self._window_now() else ("", "")
+        text, field = (text, aimed.label if aimed else "") if text else self.wrote[2:] if self._unsent() or self._waiting() and sends_out([("bouton", what)]) else ("", "")
         person, heads = _shown(args.get("to") or ""), [c.label for c in self.screen.controls.values()
                                                        if kind(c.role) == "champ" and fold(c.label).split(" ")[0] in ADDRESSED | COPIED]
         if not heads and _somebody_else(field, person, title):
@@ -1791,23 +1932,27 @@ class Driver:
                 title = field if len(field) <= 24 else " ".join(dropwhile(lambda word: fold(word) in BOX | ADDRESSED, field.split()))
             person = ""
         # Which box has the keyboard is not known unless it was typed in: it may be this one. A mail's title is its subject.
-        elif not heads and not field and self._window_now()[1] != "mail" and any(kind(c.role) == "champ" and _somebody_else(c.label, person, title) for c in self.screen.controls.values()):
+        elif not heads and not field and not self._mail() and any(kind(c.role) == "champ" and _somebody_else(c.label, person, title) for c in self.screen.controls.values()):
             title = person = ""
-        where = short(_shown(title or field), 24) if text else ""   # short: the message must fit after it
         # A mail: its fields say who gets it, all of them; its title is its subject.
         sure = [] if not fold(person) or any(_named(head, person)[1] for head in heads) else \
             [place for place in heads or [title, field] if _named(place, person) == (True, False)]
         to = short(person, SHOWN_NAME) if sure else ""
-        text = text or ("" if title in sure else title)
+        text = text or (title if self._mail() else "")
+        where = "" if text == title else short(_shown(title or field), 24 if text else SHOWN_NAME)   # short: the message must fit after it
         said = tr("« {} »", "“{}”", "«{}»", "„{}“")
-        verb = tr("J'envoie", "I'm sending", "Envío", "Ich sende")
-        words = verb + (tr(" à ", " to ", " a ", " an ") + to if to else tr(" dans ", " in ", " en ", " in ") + said.format(where) if where else "")
-        words += tr(" : ", ": ", ": ", ": ") + said.format(short(_shown(text), 60)) if text else ""
-        return (words, f"{what} {verb}".strip()) if text or to else (what, "")
+        verb = tr("Je publie", "publish this", "Publico esto", "das veröffentlichen") if goes == "publish" else tr("J'envoie", "send this", "Envío esto", "das senden")
+        who = tr(" à ", " to ", " a ", " an ") + to if to else tr(" dans ", " in ", " en ", " in ") + said.format(where) if where else ""
+        if not text and not to and not self._mail() and not self._chat() or not text and not who:   # the button says more than the page's title
+            return "", "", ""
+        words = tr("{0}{1}", "Shall I {0}{1}", "¿{0}{1}", "Soll ich {2}{1} {3}").format(verb, who, *verb.split(" ", 1))
+        return words + (tr(" : ", ": ", ": ", ": ") + said.format(short(_shown(text), 60)) if text else "") + tr(" ?", "?", "?", "?"), f"{what} {verb}".strip(), to
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
         self._ax_fresh_target = None
         self._asked, self._access, self._about, self.sending = "", False, str(args.get("about") or ""), False
+        self._to, self._going = _shown(args.get("to") or ""), False
+        selected, self._all = self._all, False
         if name not in ("open_app", "open_url") and (left := self._page_at - self.clock()) > 0:
             self.sleep(left)   # the window of a page is there before the page, with buttons of the browser's own
             if cancelled():
@@ -1823,8 +1968,8 @@ class Driver:
             if control is None and point is None:
                 return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen."}
             button, where, sends = str(args.get("button") or "left"), self._runs(), False
-            if where == "agent" and button == "left" and self._line().strip() and self.policy.confirm_word_in(control.label if control else str(args.get("label") or "")):
-                self._command(where, cancelled, spoken=bool(_mark(args).get("agent")))   # « Envoyer »: the order leaves
+            if where == "agent" and button == "left" and self._gives_order(control, str(args.get("label") or "")):
+                self._hand_over(cancelled)
                 (control, point), sends = self._target(args), True
             action = "double_click" if int(args.get("clicks") or 1) == 2 else "right_click" if button == "right" else "click"
             cu = {"action": action, **({"element": control.index} if control else {"coordinate": point})}
@@ -1832,7 +1977,8 @@ class Driver:
                 cu["modifiers"] = held
             called = str(args.get("label") or "")
             what = (control.label if control else "") or called
-            if (refused := self._guard(cu, intent, what, cancelled, called, said=self._leaving(args, intent, what))):
+            goes, rails = self._goes(cu, intent, called, blind=where != "agent"), self.policy.for_field() if control is not None and kind(control.role) == "champ" else None
+            if (refused := self._guard(cu, intent, what, cancelled, called, rails, goes, self._leaving(args, goes, what))):
                 return refused
             control = self.screen.controls.get(cu["element"]) if control else None   # looked at again after a yes
             on, role = fold(control.label if control else called), kind(control.role) if control else ""
@@ -1848,6 +1994,7 @@ class Driver:
             out = self.call(cu)
             self._writing = control is not None and kind(control.role) == "champ"
             self._field = control.label if self._writing else called if control is None else ""   # after a button, the cursor may be anywhere
+            self._box, self._tabbed = control if self._writing else None, False
             self.show({"type": "overlay", "name": "cursor_click", "args": {}})
             return {"ok": _ok(out), "clicked": control.label if control else args.get("label") or point, **_err(out)}
         if name == "type_text":
@@ -1865,28 +2012,49 @@ class Driver:
                 return refused
             if text and not text.strip() and not aimed and not self._field and (told := self._not_there(cancelled, key="Space")):
                 return told   # typed on a button, it presses it
-            if submit and self.approvals != "off":   # a Return that will not be pressed is neither shown nor asked
-                aims, point = self._target(args) if aimed else (None, None)
-                if aimed and aims is None and point is None:
-                    return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
-                if not _looks_for(aims.label if aims else str(args.get("label") or "") or self._field):
+            called, tabbed, self._tabbed = str(args.get("label") or ""), self._tabbed, False
+            aims, point = self._target(args) if aimed else (self._box, None)
+            if aimed and aims is None and point is None:   # never typed (nor sent) into whatever has the keyboard
+                return {"ok": False, "error": f"“{called or args.get('element')}” is not on the screen: nothing was typed."}
+            if aimed and aims is not None and kind(aims.role) in ("bouton", "lien", "menu") and self._goes({"action": "click", "element": aims.index}, "none", called):
+                return {"ok": False, "error": f"“{aims.label or called}” is a button that sends, not a field: nothing was typed."}   # what waits there would leave
+            into = aims.label if aims is not None else called or self._field
+            aside = self._aside(into)
+            if submit:   # a Return that will not be pressed is neither shown nor asked
+                if not _looks_for(into):
                     told = self._not_there(cancelled, bool(mark.get("asked")))
                 if told:
                     submit, intent = False, "none"
-            chat = submit and intent == "none" and self._sends("return")   # sent, declared or not
-            said = self._leaving(args, "send" if chat else intent, "", shown) if chat or intent != "none" else ("", "")
-            if not where and (refused := self._guard(value, intent, shown[:40], cancelled, said=said)):   # what may run is judged below, once
+            # Sent, declared or not. It is typed first: the question comes at the Return that sends it, and a no leaves it there.
+            goes = "" if where == "agent" or intent in ("pay", "delete") else intent if intent != "none" else \
+                "send" if submit and text and is_screen(self.screen.app) else "" if where or not submit or aside else \
+                "send" if self._sends("return") or writes_to(into) and not self._mail() and not is_document(*self._front()) else ""
+            goes = self._to_somebody(goes)
+            # Their last words are still in that box, unsent: the new ones would go behind them.
+            replaces = selected and not aimed
+            if text and not aside and not where and self._before[2] and not self._mail() and (goes or self._chat() or writes_to(into)) and \
+                    self._whole("", aims, into).strip():
+                if not self._before[2].endswith(UNSURE):
+                    before, self._before = self._before[2], (*self._before[:2], self._before[2] + UNSURE, self._before[3])
+                    return {"ok": False, "error": f"Nothing was typed: “{_short(before, SHOWN_COMMAND)}”, typed there before and not sent, may still be in that box. "
+                                                  "Call again with the whole text: it will take the place of everything there."}
+                replaces = True
+            field = aims.label if aims is not None else ""
+            tabbed = tabbed and not aimed   # in another field, nobody knows which
+            whole = self._whole(shown, aims, field, replaces or tabbed) if text else ""
+            said = self._leaving(args, goes, "", "" if aside else whole)
+            if not where and not goes and (refused := self._guard(value, intent, shown[:40], cancelled)):   # what may run is judged below, once
                 return refused
             if aimed:
                 control, point = self._target(args)
-                if control is None and point is None:  # never typed (nor sent) into whatever has the keyboard
-                    return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen: nothing was typed."}
+                if control is None and point is None:
+                    return {"ok": False, "error": f"“{called or args.get('element')}” is not on the screen: nothing was typed."}
                 click = {"action": "click", **({"element": control.index} if control else {"coordinate": point})}
-                # The click into the field is a click like any other: on « Envoyer » it is confirmed first.
-                called = str(args.get("label") or "")
+                # The click into the field is a click like any other.
                 what = (submit and shown[:40]) or (control.label if control else "") or called
                 rails = self.policy.for_field() if control is not None and kind(control.role) == "champ" else None
-                if (refused := self._guard(click, "none", what, cancelled, called, rails, said if submit else ("", ""))):
+                sends = self._goes(click, "none", called)
+                if (refused := self._guard(click, "none", what, cancelled, called, rails, sends, said if submit else self._leaving(args, sends, what))):
                     return refused
                 control = self.screen.controls.get(click["element"]) if control else None
                 self._glide(control, args)
@@ -1894,7 +2062,9 @@ class Driver:
                     raise Stopped()
                 if not _ok(out := self.call(click)):
                     return {"ok": False, "error": "The click in the field failed: nothing was typed.", **_err(out)}
-                self._field, self._writing = control.label if control else called, True
+                self._field, self._box, self._writing = control.label if control else called, control, True
+            if replaces and not selected and not _ok(out := self.call({"action": "key", "keys": keys_for("cmd+a", self.platform)})):
+                return {"ok": False, "error": "What is in that box could not be selected: nothing was typed.", **_err(out)}
             if mark.get("to"):
                 self._add_person(text, str(mark["to"]), cancelled, self._field)
             app, title = self.screen.app, self.screen.title
@@ -1915,50 +2085,56 @@ class Driver:
                 code = is_code_editor(app) and re.search(r"[\r\n]\s*\S", text) is not None   # several lines there: a file that is written
                 if code:
                     self._ended(ran=False)
-                self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=ran and (submit or not code), intent=intent, spoken=bool(mark.get("agent")))
+                self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=ran and (submit or not code), intent=intent, goes=goes)
             self._writing = True
-            if fold(control.label if control else self._field).split(" ")[0] not in SUBJECT:   # a subject is not the message
-                self.wrote = (*self._window_now(), shown, control.label if control else "")
+            if text:
+                self._tabbed = tabbed
+                self._note(shown, self._box, field if not aimed or control is None else control.label, replaces or tabbed)
+                self._tabbed = "\t" in text   # typed, it goes to the next control
+            if goes or sends_out([("bouton", self._field)], "text"):   # for its Return, or the button beside it
+                self._to_send = self._window_now()
             if (refused := self._refused(value)):   # protected while one of these was shown
                 return refused
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             out = self._paste(text) if (args.get("paste") or lines) and not is_terminal(app) else None
-            if out is None and lines and self.policy.in_chat(app, title):   # typed, on one line, that nothing sends
+            if out is None and lines and (goes or self.policy.in_chat(app, title)):   # typed, on one line, that nothing sends
                 out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
             elif out is None and lines and pays_here(self._window(), title, app):   # shift+return presses a button there
                 out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
-            elif out is None and lines and on_web(app, title) and not _WEB_SHEET_RE.search(title):   # any site may be a chat
-                out = self._type_lines(text)
+            elif out is None and lines and (where == "agent" or on_web(app, title) and not _WEB_SHEET_RE.search(title) or not where and not self._mail() and not is_document(app, title)):
+                out = self._type_lines(text)   # any site, any app may be a chat
             elif out is None:
                 out = self.call(cu)
             if submit and _ok(out):
-                if cancelled():  # stopped while it was typed: nothing is sent, even with its countdown already over
+                if cancelled():  # stopped while it was typed: nothing is sent, nor asked
                     raise Stopped()
                 enter = {"action": "key", "keys": "return"}
                 self._stale = True   # by the click and the typing
                 self._look_before("return")
-                # Looking for someone in a chat app: Return opens the conversation, it sends nothing.
-                searches = intent == "none" and control is not None and _SEARCH_FIELD_RE.search(fold(control.label))
                 if not _looks_for(self._field) and (told := self._not_there(cancelled, bool(mark.get("asked")))):
                     return {**told, "typed": len(text)}
-                if not searches and (refused := self._guard(enter, "none" if where and self._line().strip() else intent, shown[:40] or "return", cancelled, said=said)):
+                runs = where and self._line().strip()
+                if not (aside and intent == "none") and (refused := self._guard(
+                        enter, "none" if runs else intent, shown[:40] or "return", cancelled, goes=goes, said=said)):
                     return refused
                 out = self.call(enter)
-                self._writing, self.sending = False, True
+                self._writing, self.sending = False, not aside
+                if aside:   # looked for, or added: the next words go elsewhere
+                    self._field, self._box = "", None
             if where and ran:
                 self._ended("" if submit else re.split(r"[\r\n]", text)[-1])
             if told and _ok(out):
                 return {**told, "typed": len(text)}
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "ask_agent":   # shown here, started by the brain
-            mark, order = _mark(args), str(args.get("task") or "")
+            order = str(args.get("task") or "")
             if (refused := self.policy.check_order(UNSEEN.sub("", order))):
                 return refused
-            self._order(order, bool(mark.get("asked")), mark.get("from") == "screen", cancelled)
+            self._order(order, cancelled)
             return {"ok": True}
         if name in ("press_keys", "open_app", "open_url"):
-            field, self._field = self._field, ""
+            field, self._field, box, self._box = self._field, "", self._box, None
             self._writing = self._writing and name == "press_keys"
         if name == "press_keys":
             asked = str(args.get("keys") or "")
@@ -1974,20 +2150,31 @@ class Driver:
             if pays and (told := self._not_there(cancelled, ends and bool(_mark(args).get("asked")), "Return" if ends else "Space")):
                 return told
             ran = ends and (where != "agent" or "shift" not in combo) or where == "terminal" and self._runs_line(combo)
-            if where and ran and self._line().strip():   # a line that Talaria typed: judged on what it does, once
-                if intent != "none":
-                    self._write("", "danger" if intent in ("pay", "delete") else "shown", where, cancelled)
-                self._command(where, cancelled, spoken=bool(_mark(args).get("agent")))
+            declared = self._to_somebody(intent) if intent not in ("none", "pay", "delete") and where != "agent" else ""
+            if where == "agent" and not self._aside(field) and (ran or self._tabbed and combo == "space"):
+                self._hand_over(cancelled)
                 intent = "none"
-            self.sending = combo == "return"
-            sends = intent == "none" and self._sends(asked) and not (ends and _looks_for(field))
-            said = self._leaving(args, "send" if sends else intent, cu["keys"])
-            if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled, said=said)
-                    or self._guard(cu, "none", cu["keys"], cancelled, said=said)):
+            elif where and ran and self._line().strip():   # a line that Talaria typed: judged on what it does, once
+                if intent != "none" and not declared:
+                    self._write("", "danger" if intent in ("pay", "delete") else "shown", where, cancelled)
+                self._command(where, cancelled, goes=declared)
+                intent = "none"
+            self.sending = ends and combo != "shift+return" and not self._aside(field)
+            goes = "" if where == "agent" or intent in ("pay", "delete") else declared or self._to_somebody(
+                "send" if self._sends(asked) and not (ends and self._aside(field)) and (not where or is_screen(self.screen.app) or self._to_send == self._window_now()) else "")
+            said = self._leaving(args, goes, cu["keys"])
+            if (refused := self._guard({"action": "key", "keys": asked}, intent, cu["keys"], cancelled, goes=goes, said=said)
+                    or self._guard(cu, "none", cu["keys"], cancelled)):
                 return refused
+            self._tabbed = self._tabbed or combo in ("tab", "shift+tab")
+            self._all = combo in ("ctrl+a", "cmd+a")
+            if self._waits() and combo in ("backspace", "delete", "shift+return"):   # what waits there, as it is now
+                words = "" if selected else self.wrote[2] + " " if combo == "shift+return" else self.wrote[2][:-1] if combo == "backspace" else self.wrote[2]
+                self.wrote = (*self.wrote[:2], words, self.wrote[3])
             if ends or combo in ("f2", "escape"):
                 self._writing = combo == "f2"   # renames a file
             if combo in _PASTE_KEYS:
+                self._box = box
                 self._paste_there(args, cancelled, field)
             elif _CLIP_KEYS_RE.search(cu["keys"]):
                 self._own_clipboard(cancelled)
@@ -1998,12 +2185,12 @@ class Driver:
                 self._ended()
                 if not ends:   # Ctrl+O brings the next command, Alt+A keeps this one
                     self._pressed(cu["keys"], where, cancelled)
-            if on_web(self.screen.app, self.screen.title) and combo in _TO_ADDRESS_BAR | _TO_SEARCH:
+            if (on_web(self.screen.app, self.screen.title) or combo in _TO_SEARCH and self._chat()) and combo in _TO_ADDRESS_BAR | _TO_SEARCH:
                 self._field = "search" if combo in _TO_SEARCH else "address bar"
             elif where == "editor" and is_code_editor(self.screen.app) and combo in _TO_FILES:
                 self._field = "search"
-            elif len(combo) == 1 or combo in _PASTE_KEYS or combo in ("space", "backspace", "ctrl+a"):   # still in the same field
-                self._field = field
+            elif len(combo) == 1 or combo in _PASTE_KEYS or combo in ("space", "backspace", "ctrl+a", "cmd+a", "shift+return"):   # still in the same field
+                self._field, self._box = field, box
             return {"ok": _ok(out), "pressed": cu["keys"], **_err(out)}
         if name == "scroll":
             control, point = self._target(args, wait=False)
@@ -2017,7 +2204,7 @@ class Driver:
             end = self.screen.to_native(args.get("to_x"), args.get("to_y"))
             if start is None or end is None:
                 return {"ok": False, "error": "Positions missing."}
-            if self.approvals != "off" and self._bin_at(start, end):
+            if self._bin_at(start, end):
                 self._throw_away(start, end, cancelled)
             self._glide(None, args)
             self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})

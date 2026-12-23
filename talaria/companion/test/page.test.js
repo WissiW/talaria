@@ -393,10 +393,21 @@ test('a question waits for a yes, a countdown counts: each says how to answer', 
     assert.ok(page.text().includes('Rapport.pdf') && page.text().includes(plain(words.askHint)) && page.text().includes(plain(words.askSilence)))
     assert.ok(!page.text().includes('58'))
     await page.press(words.askNo)
-    page.state({ ...asking, countdown: { left: 2.4, total: 3, text: 'Envoyer' } })
+    page.state({ ...asking, countdown: { left: 2.4, total: 3, text: 'Dans le terminal : npm test' } })
     assert.ok(page.text().includes(plain(words.sendHint.replace('{n}', 3).replace(/[[\]]/g, ''))), page.text())
     await page.press(words.cancel)
     assert.deepEqual(page.sent, [{ cmd: 'cancel' }, { cmd: 'cancel' }])
+  }
+})
+
+test('the page says that a send, a publication and the Hermes agent wait for a yes, no longer three seconds', async () => {
+  const said = { en: [/sending, publishing/, /your yes/], fr: [/envoyer, de publier/, /ton oui/], es: [/enviar, publicar/, /tu sí/], de: [/Senden, Veröffentlichen/, /dein Ja/] }
+  for (const language of LANGUAGES) {
+    const { words } = await open(RUNNING, { language })
+    const [sends, yes] = said[language]
+    assert.ok(sends.test(words.yesText) && /Hermes/.test(words.yesText), language)
+    assert.ok(yes.test(words.wayLongText), language)
+    assert.doesNotMatch(words.secondsText, /send|publi|envoy|envia|veröff/i, language)
   }
 })
 
@@ -689,34 +700,34 @@ test('an empty Hermes quota: what was answered, and the way out', async () => {
   assert.match(page.text(), /Elle ne peut pas continuer La voix ne répond pas\. \[Errno 8\] Lui parler/)
 })
 
-test('approvals off in Hermes: said at the top, with the way back, and no promise that no longer holds', async () => {
+test('approvals off in Hermes: said at the top, with the way back; the yes stays, the three seconds go', async () => {
   for (const language of LANGUAGES) {
     for (const state of [RUNNING, PC]) {
       const page = await open({ ...state, brain: { ...BRAIN, approvals: 'off' } }, { language })
       const words = page.words
       const told = page.text()
-      assert.ok(told.includes(plain(words.offText)) && told.includes(plain(words.neverTitleOff)) && told.includes(plain(words.never3)))
-      for (const gone of ['yesTitle', 'secondsTitle', 'wayLongText']) assert.ok(!told.includes(plain(words[gone])), gone)
+      for (const kept of ['offText', 'yesTitle', 'yesText', 'neverTitle', 'never3', 'wayLongText']) assert.ok(told.includes(plain(words[kept])), kept)
+      for (const gone of ['secondsTitle', 'secondsText']) assert.ok(!told.includes(plain(words[gone])), gone)
+      assert.match(words.offText, { fr: /ton oui/, en: /your yes/, es: /tu sí/, de: /dein Ja/ }[language])
       await page.press(words.offLink)
       assert.deepEqual(page.kit.went, ['/settings?panel=settings&tab=config%3Asafety'])
     }
   }
 })
 
-test('a yes is promised only when Hermes is known to ask for one, the app open or closed', async () => {
+test('the three seconds are promised only when Hermes is known to give them; the yes always is', async () => {
   const { approvals: _approvals, ...unsaid } = BRAIN
   for (const language of LANGUAGES) {
-    for (const [state, asks, alarm] of [
+    for (const [state, counts, alarm] of [
       [{ ...CLOSED, approvals: 'manual' }, true, false], [{ ...CLOSED, platform: 'linux', approvals: 'smart' }, true, false], [{ ...CLOSED, approvals: 'off' }, false, true],
       [{ ...CLOSED, installed: false, approvals: 'off' }, false, true], [CLOSED, false, false], [{ ...RUNNING, brain: unsaid }, false, false], [{ ...PC, brain: unsaid }, false, false],
       [{ ...RUNNING, approvals: 'off' }, false, true], [{ ...RUNNING, approvals: 'manual', brain: { ...BRAIN, approvals: 'off' } }, true, false]]) {
       const page = await open(state, { language })
       const words = page.words
       const told = page.text()
-      for (const promise of ['yesTitle', 'yesText', 'secondsTitle', 'secondsText']) assert.equal(told.includes(plain(words[promise])), asks, `${language} ${promise} ${JSON.stringify(state).slice(0, 80)}`)
-      if (!asks) assert.ok(!told.includes(plain(words.wayLongText)))
+      for (const promise of ['secondsTitle', 'secondsText']) assert.equal(told.includes(plain(words[promise])), counts, `${language} ${promise} ${JSON.stringify(state).slice(0, 80)}`)
+      for (const promise of ['yesTitle', 'yesText', 'wayLongText']) assert.ok(told.includes(plain(words[promise])), promise)
       assert.equal(told.includes(plain(words.offText)), alarm)
-      assert.equal(told.includes(plain(words.neverTitleOff)), alarm)
       assert.ok(told.includes(plain(words.never1)) && told.includes(plain(words.guardOrder)))
     }
   }

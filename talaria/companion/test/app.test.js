@@ -119,12 +119,12 @@ test('Linux says nothing when it locks: Talaria looks', async t => {
   assert.equal((await r.state()).phase, 'idle')
 })
 
-test('Linux locked during a countdown: the send does not go', async t => {
+test('Linux locked while a send waits for its yes: it does not go', async t => {
   const r = await launch(t, { platform: 'linux' })
   await r.errand()
   r.pass(5)
   r.idle.state = 'locked'
-  r.brain.tell({ type: 'countdown', id: 'hermes-1', text: 'Envoyer', seconds: 3 })
+  r.brain.tell({ type: 'countdown', id: 'hermes-1', text: 'J’envoie à Paul ?', kind: 'send', ask: 1, seconds: 60 })
   r.pass(1)
   assert.equal((await r.state()).phase, 'idle')
   assert.equal(r.brain.sent.at(-1).type, 'cancel')

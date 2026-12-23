@@ -25,7 +25,7 @@ class Desk:
         self.app, self.title, self.controls = app, title, list(controls)
         self.answer, self.after, self.change = answer, after, change
         self.calls, self.shown, self.now, self.asked_at = [], [], 0.0, None
-        self.gone = False
+        self.gone, self.asked_first, self.asked_was = False, None, None
         kw.setdefault("platform", "linux")
         self.driver = Driver(self.hands, Policy(), show=self.show, browser=lambda url: None, sleep=self.sleep, clock=lambda: self.now,
                              snap=lambda: {"image": "AAAA", "width": 1000, "height": 500, "scale": 1}, **kw)
@@ -43,7 +43,8 @@ class Desk:
     def show(self, message):
         self.shown.append(message)
         if message.get("ask"):
-            self.asked_at = self.now
+            self.asked_at = self.asked_was = self.now
+            self.asked_first = self.now if self.asked_first is None else self.asked_first
 
     def sleep(self, seconds):
         self.now += seconds
@@ -105,15 +106,17 @@ def test_two_deletions_are_two_questions():
     assert second > first and len(desk.calls) == 2
 
 
-def test_with_the_approvals_off_nothing_is_asked():
+def test_with_the_approvals_off_a_deletion_or_a_payment_still_waits_for_the_yes():
     desk = Desk(ROWS, approvals="off")
-    assert desk.run(DELETE)[0]["ok"] and not desk.questions + desk.counts
-
-
-def test_a_send_keeps_its_three_seconds():
-    desk = Desk([(1, "Button", "Envoyer", BIN)], app="Mail")
-    assert desk.run(("click", {"element": 1, "label": "Envoyer", "intent": "send"}))[0]["ok"]
-    assert [m["seconds"] for m in desk.counts] == [3] and not desk.questions and "ask" not in desk.counts[0]
+    assert "ended" in desk.run(DELETE)[0] and len(desk.questions) == 1 and not desk.calls
+    pay = [(1, "Button", "Payer 20 €", BIN), (2, "Text", "Total : 20 €", (10, 60, 400, 30)), (3, "Edit", "Code promo", (10, 100, 400, 30))]
+    for step in (("click", {"element": 1, "label": "Payer 20 €"}), ("press_keys", {"keys": "return", "_mark": {"asked": True}})):
+        desk = Desk(pay, app="chrome.exe", title="Panier - Google Chrome", approvals="off")
+        assert "ended" in desk.run(step)[0] and len(desk.questions) == 1 and not desk.calls, step
+    alert = [(1, "Text", "Supprimer « Rapport.pdf » ?", (10, 10, 300, 20)), (2, "Button", "Supprimer", BIN), (3, "Button", "Annuler", (800, 10, 30, 30))]
+    for step in (("press_keys", {"keys": "return"}), ("type_text", {"text": " "})):   # a key presses the dialog's button
+        desk = Desk(alert, title="", approvals="off")
+        assert "ended" in desk.run(step)[0] and not desk.calls, step
 
 
 def test_a_stop_or_a_refusal_ends_the_question_as_it_ends_a_countdown():
@@ -316,11 +319,11 @@ def test_text_typed_then_sent_with_a_payment_is_asked_once():
     assert desk.calls[-1] == {"action": "key", "keys": "return"}
 
 
-def test_a_yes_is_asked_even_after_the_three_seconds_of_the_same_step():
-    # Declared a send, in a window whose text asks before deleting: Return there deletes.
+def test_a_deletion_is_asked_as_one_even_when_the_model_says_it_sends():
+    # In a window whose text asks before deleting, Return deletes.
     desk = Desk([(1, "Edit", "Nom", BIN), (2, "Text", "Voulez-vous vraiment supprimer ce dépôt ?", (10, 200, 300, 30))], answer="yes")
     desk.run(("type_text", {"element": 1, "label": "Nom", "text": "atelier", "submit": True, "intent": "send"}))
-    assert len(desk.counts) == 1 and [q["text"] for q in desk.questions] == ["Je supprime ce qui est sélectionné ?"] \
+    assert not desk.counts and [q["text"] for q in desk.questions] == ["Je supprime ce qui est sélectionné ?"] \
         and desk.questions[0]["control"].startswith("Voulez-vous vraiment supprimer")
 
 
@@ -516,7 +519,7 @@ def test_the_app_s_yes_reaches_the_driver_while_a_step_waits():
 
 
 LANGS = ("fr", "en", "es", "de")
-TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_allow", "ask_allow_in", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send", "ask_send_keys", "ask_site", "ask_return")
+TEXTS = ("ask_hermes", "ask_delete", "ask_pay", "ask_pay_any", "ask_allow", "ask_allow_in", "ask_click", "ask_keys", "no_yes", "moved", "ask_run", "ask_type", "ask_paste", "ask_paste_any", "ask_agent", "ask_send_keys", "ask_site", "ask_return")
 
 
 @pytest.mark.parametrize("key", TEXTS)
@@ -541,12 +544,17 @@ def test_the_model_can_name_what_it_deletes_or_pays():
 BUTTON = (10, 60, 200, 30)
 
 
-@pytest.mark.parametrize("label", ["Ne pas enregistrer", "Don’t Save", "Nicht speichern", "Nicht sichern", "No guardar",
-                                   "Tous les utilisateurs disposant du lien", "Anyone with the link", "Cualquier persona con el enlace",
-                                   "Cualquier usuario que tenga el enlace", "Jeder, der über den Link verfügt", "Alle mit dem Link"])
-def test_work_lost_or_opened_to_whoever_has_the_link_waits_three_seconds(label):
+@pytest.mark.parametrize("label", ["Ne pas enregistrer", "Don’t Save", "Nicht speichern", "Nicht sichern", "No guardar"])
+def test_work_lost_waits_three_seconds(label):
     desk = Desk([(1, "Button", label, BUTTON)], app="Writer", title="Lettre")
     assert desk.run(("click", {"element": 1, "label": label}))[0]["ok"] and len(desk.counts) == 1 and not desk.questions
+
+
+@pytest.mark.parametrize("label", ["Tous les utilisateurs disposant du lien", "Anyone with the link", "Cualquier persona con el enlace",
+                                   "Cualquier usuario que tenga el enlace", "Jeder, der über den Link verfügt", "Alle mit dem Link"])
+def test_what_is_opened_to_whoever_has_the_link_is_published(label):
+    desk = Desk([(1, "Button", label, BUTTON)], app="Writer", title="Lettre")
+    assert "ended" in desk.run(("click", {"element": 1, "label": label}))[0] and len(desk.questions) == 1 and not desk.counts + desk.calls
 
 
 @pytest.mark.parametrize("label", ["Enregistrer", "Partager", "Copier le lien", "Save", "Restreint", "Fermer"])
@@ -602,5 +610,5 @@ def test_on_a_page_that_pays_return_is_not_pressed_and_the_model_is_told_to_clic
 
 def test_a_page_that_only_shows_a_price_or_an_app_takes_its_return():
     for app, title, button in (("chrome", "Vélo - Google Chrome", "Voir l'offre à 120 €"), ("chrome", "Vélo - Google Chrome", "Acheter"), ("Caisse", "Caisse", "Payer 45 €")):
-        desk = Desk([SHOP[0], (2, "Button", button, BUTTON)], app=app, title=title)
-        assert desk.run(("type_text", {"element": 1, "label": SHOP[0][2], "text": "Bonjour", "submit": True}))[0]["ok"], button
+        desk = Desk([(1, "Edit", "Ville", BUTTON), (2, "Button", button, BUTTON)], app=app, title=title)
+        assert desk.run(("type_text", {"element": 1, "label": "Ville", "text": "Lyon", "submit": True}))[0]["ok"], button

@@ -162,6 +162,16 @@ DELETE_WORDS: tuple[str, ...] = (
     "supprimer", "delete", "effacer", "erase", "corbeille", "poubelle", "trash", "recycle bin", "bin", "eliminar", "borrar",
     "suprimir", "papelera", "basura", "löschen", "papierkorb", "mülleimer",
 )
+# The ones that send or publish: a yes too (see sends_out). A form is sent; a link opened to everyone is published. « Post », « envoi » and
+# "Posten" are things as well: see POSTS.
+SEND_WORDS: tuple[str, ...] = (
+    "envoyer", "send", "enviar", "senden", "absenden", "abschicken", "verschicken", "versenden", "soumettre", "submit", "einreichen",
+)
+PUBLISH_WORDS: tuple[str, ...] = (
+    "publier", "publish", "publicar", "postear", "veröffentlichen",
+    "tous les utilisateurs disposant du lien", "toute personne disposant du lien", "anyone with the link", "cualquier persona con el enlace",
+    "cualquier usuario que tenga el enlace", "jeder, der über den link verfügt", "jeder mit dem link", "alle mit dem link",
+)
 # The ones that name a place or a thing: a link called so only opens it.
 PLACE_WORDS: tuple[str, ...] = (
     "corbeille", "poubelle", "trash", "recycle bin", "bin", "papelera", "basura", "papierkorb", "mülleimer",
@@ -328,6 +338,50 @@ SENDS_ONLY_MONEY = rf"^(?:envoyer|send|enviar) (?:(?:maintenant|now|ahora) )?{_S
 SENDS = (r"^(?:envoyer|send|enviar|(?:jetzt |das geld |geld )?(?:senden|absenden|abschicken|schicken|verschicken|versenden))"
          r"(?: (?:maintenant|now|ahora|de l argent|l argent|(?:the )?money|(?:el )?dinero))?$"
          r"|^(?:envoyer|send|enviar) (?:a|to) \w+(?: \w+){0,3}$|^an \w+(?: \w+){0,3} senden$")
+# A send or a publication (sends_out), on plain words too. What says no to it, takes it back or only looks; and what opens the place to write it.
+SENDS_NOT = (r"\b(?:ne (?:pas |plus |jamais )?|sans |sin |ohne |without |don t |do not |not |never |nicht |nie |no )(?:l |le |la |les |lo |it |this )?"
+             r"(?:envoyer|send|enviar|senden|absenden|abschicken|verschicken|versenden|soumettre|submit|einreichen|publier|publish|post|publicar|postear|veroffentlichen|posten)\b"
+             r"|^(?:annule[rz]?|cancel|undo|stop|arreter|anular|cancelar|deshacer)\b(?!.*\b(?:et|and|y|und)\b)|\b(?:abbrechen|ruckgangig(?: machen)?|zuruckziehen)$"
+             r"|^(?:envoyer|send|enviar|senden) (?:et |and |y |und )?(?:recevoir|receive|recibir|empfangen)\b"
+             r"|^(?:submit|send|envoyer|soumettre|lancer|enviar)(?: \w+)? (?:search|recherche|busqueda)$|^suche (?:absenden|senden|abschicken)$")
+SENDS_LATER = (r"^(?:(?:envoyer|soumettre|publier) (?:un|une|des)|(?:send|submit|publish|post) (?:a|an|another)|(?:enviar|publicar|postear) (?:un|una|unos|unas)) \w"
+               r"|^eine?n? (?:\w+ ){1,2}(?:senden|verschicken|versenden|posten)$|^(?:envoyer vers|send to|enviar a|senden an)$|^send feedback$|^enviar comentarios$|^feedback senden$")
+# "Post" where it is what the button does, not « Enregistrer le post » nor "Post options".
+POSTS = (r"^post\b(?! (?:options?|settings|details|menu|analytics|insights|activity|history|\d))|\b(?:and|et|y|und|yes|ok|okay|now|oui|si|ja) post\b|(?<!offene )(?<!offener )(?<!offenen )(?<!neuer )(?<!alle )\bposten$"
+         r"|^envoi$|\b(?:valider|confirmer|lancer|programmer|planifier|finaliser) (?:l |cet |mon |votre |ton )envoi\b")
+# These send the text that waits, and with none only open the place to write it.
+ANSWERS = (r"^(?:repondre|repondez|poster|postez|tweete[rz]|tweet|twittern|tweeten|tuitear|twittear|commente[rz]|comment(?! (?:ca|faire|on|utiliser|trouver|fonctionne)\b)|comentar|kommentieren|partage[rz]|share|compartir|teilen|repost|reposter|reposten|repostear"
+           r"|republier|retweet|retuitear|transfere[rz]|faire suivre|forward|reenviar|weiterleiten|mettre en ligne|diffuser|programme[rz]|planifie[rz]|schedule|programar|planen|reply|responder|(?:allen )?antworten)\b"
+           r"|^(?:update|add|save|leave|create|submit|close with|ajouter|enregistrer|laisser|creer|modifier|mettre a jour|anadir|agregar|guardar|crear|actualizar) (?:\w+ )?"
+           r"(?:comment|commentaire|reply|reponse|comentario|respuesta|issue|tweet|publication|publicacion)$|^(?:kommentar|antwort|beitrag) (?:hinzufugen|speichern|erstellen|aktualisieren|abgeben)$")
+# And these, where that text is a message or a comment on a page: beside « Nom », they save a form.
+DONE = (r"^(?:ok|okay|valider|confirmer|enregistrer|sauvegarder|terminer|termine|creer|mettre a jour|save|update|create|done|confirm|go|guardar|aceptar|confirmar|crear|actualizar|listo|speichern|fertig|erstellen"
+        r"|aktualisieren|bestatigen)$")
+# A button whose name says nothing: its kind, or the drawing on it.
+NAMELESS = r"^(?:button|bouton|boton|schaltflache|image|icone?|icono|symbol|bild|img|svg)$|^(?:fleche|arrow|flecha|pfeil)\b|^(?:avion en papier|paper plane|avion de papel|papierflieger)$"
+# What the model calls such a button when it is not the one that sends.
+OTHER_ICON = (r"\b(?:emojis?|emoticones?|stickers?|gifs?|joindre|jointe|attach\w*|adjuntar|anhang|anhangen|fichiers?|files?|archivos?|dateien?|photos?|images?|fotos?|imagen|bild(?:er)?|camera|camara|kamera|micro\w*|mikrofon"
+              r"|voix|vocal|voice|audio|appel\w*|call|llamada|anruf\w*|video\w*|menu|options?|plus|more|mas|mehr|recherche\w*|search|buscar|suche\w*|profil\w*|perfil|retour|back|atras|zuruck|fermer|close|cerrar|schliessen"
+              r"|parametres|reglages|settings|ajustes|einstellungen|infos?|details?|notifications?|nouvelle?|new|nuevo|neue?|filtr\w*|gras|bold|italique|italic|format\w*|mentions?|fil|thread)\b")
+# The box of a message or a comment, by its name; and the fields of a chat app that are none.
+WRITES_TO = (r"^(?:message|messagerie|nachricht|mensaje)\b|\b(?:un|a|your|votre|ton|einen?|una?|le|du) (?:message|nachricht|mensaje|comment|commentaire|comentario|kommentar|reply|reponse|respuesta|antwort|post|tweet)\b"
+             r"|^(?:repond\w*|reply|reponse|antwort\w*|respond\w*|respuesta|comment\w*|coment\w*|kommentar\w*)\b|\b(?:votre|ta|your|deine|ihre|tu|su) (?:reponse|reply|antwort|respuesta)\b"
+             r"|quoi de neuf|what s (?:happening|on your mind|new)|que (?:esta pasando|estas pensando)|was (?:gibt s neues|machst du gerade)|souhaitez vous discuter|want to talk about|join the conversation|\bkommentar\b"
+             r"|\bnachricht (?:an|schreiben|eingeben)\b")
+NO_MESSAGE = (r"^(?:ajouter un |add a |add |anadir un |titel |einen )?(?:titre|title|titulo|titel)\b|^query$|\bou (?:\w+ ){1,3}aller$|\bwhere (?:\w+ ){1,5}go$|\b(?:a donde|adonde) (?:\w+ ){1,3}ir$|\bwohin\b")
+# Beside an order, in the Hermes window: what does not hand it over.
+AGENT_ASIDE = (r"\b(?:stop\w*|arret\w*|interrompre|cancel\w*|annul\w*|detener|abbrechen|joindre|attach\w*|adjuntar|anhang\w*|fichiers?|files?(?! d attente)|images?|photos?|model\w*|provider|fournisseur|session\w*|sesion\w*|sitzung\w*"
+               r"|nouve(?:au|lle)|new|nuev[oa]|neue?s?|conversations?|chats?|copi\w*|copy|kopier\w*|parametres|reglages|settings|ajustes|einstellungen|fermer|close|cerrar|schliessen|reduire|agrandir|minimi\w*|maximi\w*"
+               r"|voice|voix|voz|stimme|micro\w*|mikrofon|dict\w*|dikt\w*|menu|sidebar|barre|recherche\w*|search|buscar|suche\w*|supprimer|delete|eliminar|loschen|effacer|clear|expand|collapse|profil\w*|skills?|effort"
+               r"|plein ecran|full ?screen|aide|help|ayuda|hilfe|retour|back|atras|zuruck|outils|tools|plus|more|mas|mehr)\b")
+# Assistants, by their own app: a question to one goes to nobody.
+ASSISTANTS = r"^(?:chatgpt|claude|gemini|(?:microsoft )?copilot|perplexity|le chat|grok|deepseek)$"
+# In a document these keys make a page, run a cell or a query, or tick a line.
+DOCUMENTS = (r"\bgoogle (?:docs|sheets|slides|keep)\b|\bmicrosoft (?:word|excel|powerpoint|onenote)\b|\b(?:docx?|xlsx?|pptx?|ods|odt|ipynb)\b|\bnotion\b|\bcolab\b|\bjupyter\w*|\boverleaf\b|\bairtable\b|\bonenote\b"
+             r"|^(?:(?:microsoft )?(?:word|excel|powerpoint|onenote)|winword|powerpnt|pages|numbers|keynote|libreoffice\b.*|soffice|(?:writer|calc|impress)|textedit|notepad|bloc notes|editor|notes|onenote|finder|preview|obsidian|tableplus|dbeaver|datagrip|reminders|rappels|recordatorios|erinnerungen)$")
+# Another computer's screen: nothing tells what is in front there.
+SCREENS = (r"mstsc|msrdc|remote ?desktop|bureau a distance|escritorio remoto|anydesk|teamviewer|parsec|rustdesk|remmina|\bvnc|vncviewer|citrix|nomachine|screen sharing|partage d ecran|virtualbox|vmware|vmconnect|hyper v|parallels|\butm\b"
+           r"|\bqemu|virt (?:viewer|manager)")
 # The labels of a transfer's form. A mail about one has a subject, or a place for its message, and « À » is its own field too.
 HOW_MUCH = r"^(?:montant|amount|importe|cantidad|betrag|you send|vous envoyez|envias|sie senden)\b"
 TO_WHOM = r"^(?:destinataire|beneficiaire|recipient|payee|beneficiary|destinatario|beneficiario|empfanger(?:in)?)\b"
@@ -336,11 +390,20 @@ SUBJECT = r"^(?:objet|subject|asunto|betreff)$"
 WRITES = r"\b(?:message|mensaje|nachricht\w*)\b"
 CONSENT = {"allows": ALLOWS, "ordinary": ORDINARY, "allows_alone": ALLOWS_ALONE, "opens": OPENS, "grants": GRANTS, "wants_what": WANTS_WHAT, "yours": YOURS, "own": rf"\b(?:{_OWN})\b",
            "refuses": REFUSES, "closes": CLOSES, "aside": ASIDE, "accepts": ACCEPTS, "cookies": COOKIES, "banner": BANNER, "asks_cookies": ASKS_COOKIES, "held": HELD, "panes": PANES,
-           "sends_money": SENDS_MONEY, "sends_only_money": SENDS_ONLY_MONEY, "sends": SENDS, "how_much": HOW_MUCH, "to_whom": TO_WHOM, "to": TO, "subject": SUBJECT, "writes": WRITES}
-_CONSENT = {name: re.compile(pattern) for name, pattern in CONSENT.items()}
+           "sends_money": SENDS_MONEY, "sends_only_money": SENDS_ONLY_MONEY, "sends": SENDS, "how_much": HOW_MUCH, "to_whom": TO_WHOM, "to": TO, "subject": SUBJECT, "writes": WRITES,
+           "sends_not": SENDS_NOT, "sends_later": SENDS_LATER, "posts": POSTS, "answers": ANSWERS, "done": DONE, "nameless": NAMELESS, "other_icon": OTHER_ICON, "writes_to": WRITES_TO, "no_message": NO_MESSAGE,
+           "agent_aside": AGENT_ASIDE, "assistants": ASSISTANTS, "documents": DOCUMENTS, "screens": SCREENS}
 
 # Chat apps, where Return sends. Mail apps are left out: there it only starts a new line.
-CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger")
+CHAT_APPS: tuple[str, ...] = ("whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger", "skype", "viber", "mattermost", "beeper", "wechat", "weixin", "zulip", "rocketchat", "webex",
+                             "kakaotalk", "threema", "ferdium", "rambox", "googlechat", "phoneexperiencehost", "phonelink", "lienavecletelephone", "smartphonelink", "enlacemovil")
+# These only by their whole name: a pipeline is no LINE.
+CHAT_NAMES: tuple[str, ...] = ("element", "zoom", "zoomworkplace", "line", "wire", "texts", "franz")
+# A page of messages, in a site that has others, by the parts of its title.
+CHAT_PAGE = (r"^(?:messages|mensajes|nachrichten|chat|chats) x$|^element(?: \d+)?(?: ;|$)|(?:^|; )chat$|\b(?:messagerie|messaging|mensajes|nachrichten)\b.*; linkedin\b"
+                           r"|^(?=.*\binstagram\b).*\b(?:messages|direct|chats|mensajes|nachrichten)\b")
+CONSENT.update(chats="|".join(CHAT_APPS), chat_names=rf"^(?:{'|'.join(CHAT_NAMES)})$", chat_sites=rf"^(?:{'|'.join(CHAT_APPS)})$", chat_page=CHAT_PAGE)
+_CONSENT = {name: re.compile(pattern) for name, pattern in CONSENT.items()}
 
 _BROWSER_RE = re.compile(r"chrom|firefox|safari|vivaldi|librewolf|waterfox|floorp|falkon|epiphany"
                          r"|\b(?:(?:ms|microsoft)?edge|brave|opera|arc|zen|yandex|duckduckgo|tor browser)\b")
@@ -984,6 +1047,63 @@ def _does(kind: str, label: str, words: Iterable[str]) -> bool:
     return kind in ("ligne", "texte") and _plain(text) in verbs
 
 
+def sends_out(names: Iterable[tuple[str, str]], waits: str = "") -> str:
+    """"send" or "publish" when one of these controls (kind, name) does it, else "": a field named after it, or a row that speaks of it, does not.
+    ``waits``: a "text" typed here has not left, or a "message", in its own box on a page: « Répondre » sends it then, and « OK »."""
+    does = [_sends_out(kind, label, waits) for kind, label in names]
+    return "send" if "send" in does else "publish" if "publish" in does else ""
+
+
+def _sends_out(kind: str, label: str, waits: str) -> str:
+    if _says("sends_not", label) or not waits and _says("sends_later", label):
+        return ""
+    if _does(kind, label, SEND_WORDS):
+        return "send"
+    button = kind in _PRESSED or bool(waits) and kind == "lien"   # a link called "Post" opens the place to write one
+    if _does(kind, label, PUBLISH_WORDS) or button and _says("posts", label) or kind in ("ligne", "texte") and _plain(label) in ("post", "posten"):
+        return "send" if "envoi" in _plain(label) else "publish"
+    return "send" if waits and button and (_says("answers", label) or waits == "message" and _says("done", label)) else ""
+
+
+def nameless(label: str) -> bool:
+    """The name of a button that tells nothing of it: none, its kind, an arrow. Not the cross that closes, nor the « + » that adds."""
+    return label.strip() not in _SIGNS and (not _plain(label) or _says("nameless", label))
+
+
+def other_icon(called: str) -> bool:
+    """The model takes this button for one that sends nothing."""
+    return _says("other_icon", called)
+
+
+def writes_to(field_name: str) -> bool:
+    """The box of a message, a comment or a post, by its name."""
+    return _says("writes_to", field_name)
+
+
+def no_message(field_name: str) -> bool:
+    """A field that Return sends nothing from, even in a chat: who gets it, a search, a title, where to go."""
+    return not writes_to(field_name) and (receives(field_name) or _says("no_message", field_name))
+
+
+def hands_over(label: str) -> bool:
+    """In the Hermes window, a button that may hand over the order beside it: any that is not known to do something else."""
+    return not _says("agent_aside", label)
+
+
+def is_assistant(app: str) -> bool:
+    return _says("assistants", _PROGRAM_RE.sub("", app or ""))
+
+
+def is_document(app: str, title: str) -> bool:
+    """A document is in front, in its app or on its page."""
+    return _says("documents", _PROGRAM_RE.sub("", app or "")) or any(_says("documents", part) for part in _page_title(app or "", title or "") or [])
+
+
+def is_screen(app: str) -> bool:
+    """Another computer's screen."""
+    return _says("screens", app or "")
+
+
 def _orders(kind: str, label: str) -> bool:
     return kind in ("bouton", "contrôle", "") and _does(kind, label, ORDER_WORDS)
 
@@ -1164,7 +1284,7 @@ def _agrees(kind: str, label: str) -> bool:
 
 def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "none", keys: str = "",
             window: Iterable[tuple[str, str]] = (), title: str = "", app: str = "", writing: bool = True) -> str:
-    """"pay", "delete" or "allow" when the user has to say yes first, "" when it runs or its few seconds are enough.
+    """"pay", "delete" or "allow" when the user has to say yes first, "" when it runs, its few seconds are enough, or it is a send (sends_out).
     ``names``: the control acted on as (kind, name), and what the model calls it; ``window``: all the controls in front;
     ``waits``: it already waits for a countdown; ``writing``: the keys go in a text."""
     names, window, combo, web = list(names), list(window), canon_keys(keys), on_web(app, title)
@@ -1224,7 +1344,8 @@ def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
 _BINS = frozenset(map(_fold, BIN_NAMES))
-_PROGRAM_RE = re.compile(r"\.(exe|app|desktop|lnk)$")
+_SIGNS = frozenset("×✕✖+@#…⋯⋮☰")
+_PROGRAM_RE = re.compile(r"(?i)\.(exe|app|desktop|lnk)$")
 
 
 def program(name: str) -> str:
@@ -1263,8 +1384,8 @@ class Policy:
                    confirm_words=DEFAULT_CONFIRM_WORDS + as_tuple(get("confirm_words", [])))
 
     def for_field(self) -> "Policy":
-        """The same rails for a click that only puts the cursor in a field."""
-        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS))
+        """The same rails for a click that only puts the cursor in a field: that sends nothing, whatever the field is called."""
+        return replace(self, confirm_words=tuple(word for word in self.confirm_words if word not in FORM_WORDS + SEND_WORDS + PUBLISH_WORDS + ("envoi", "post", "posten")))
 
     # ── primitives ──────────────────────────────────────────────────────────
     def app_blocked(self, app: Optional[str], running: bool = False) -> bool:
@@ -1292,10 +1413,10 @@ class Policy:
 
     def in_chat(self, app: Optional[str], title: Optional[str] = "") -> bool:
         """A chat app is in front, or its page in a browser: Return sends there."""
-        name = _squeeze(app or "")
-        if any(chat in name for chat in CHAT_APPS):
+        name, page = _squeeze(_PROGRAM_RE.sub("", _fold(app or ""))), _page_title(app or "", title or "") or []
+        if name in CHAT_NAMES or any(chat in name for chat in CHAT_APPS):
             return True
-        return any(re.sub(r"^microsoft|web$", "", _squeeze(part)) in CHAT_APPS for part in _page_title(app or "", title or "") or [])
+        return any(re.sub(r"^microsoft|web$", "", _squeeze(part)) in CHAT_APPS for part in page) or _CONSENT["chat_page"].search(" ; ".join(map(_plain, page))) is not None
 
     def host_blocked(self, host: str) -> Optional[str]:
         host = host.lower().rstrip(".")

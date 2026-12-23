@@ -127,11 +127,11 @@ final class Behind {
     func drop() { key.drop() }
     var isHeld: Bool { key.holding }
 
-    /// Nobody is there: a yes that was not given is a no, and nobody could stop what is about to go.
+    /// Nobody is there: a yes that was not given is a no.
     private func nobody() {
         drop()
-        waiting.removeAll { $0.consent || $0.goes != nil }
-        if let slip = out?.slip, slip.consent || slip.goes != nil { tuck() }
+        waiting.removeAll(where: \.consent)
+        if out?.slip.consent == true { tuck() }
     }
 
     private func follow(_ step: HeldKey.Step) {
@@ -330,8 +330,6 @@ final class Behind {
         /// It took too long to show itself, or it was put off: its sphere alone, until a click.
         var folded = false
         var stops: (() -> String)?
-        /// It is done by itself, once it has been there long enough to be read and stopped.
-        var goes: (() -> Void)?
         /// It is a question. False: it is put off, not over.
         var answer: ((Reply) -> Bool)?
         /// It asks for a yes: silence is a no.
@@ -352,22 +350,22 @@ final class Behind {
         if out?.slip.id == id { tuck() } else { next() }
     }
 
-    /// « Stop »: what was about to go does not, and put off, a question would only come back.
-    func forget(questions: Bool) { waiting.removeAll { $0.goes != nil || questions && $0.answer != nil } }
+    /// « Stop »: put off, a question would only come back.
+    func forget() { waiting.removeAll { $0.answer != nil } }
 
     /// The question their next words may answer.
     var asking: Slip? { ([out?.slip].compactMap { $0 } + waiting.reversed()).first { !$0.choices.isEmpty } }
 
     /// Whether it may come out by itself now.
     private func may(_ slip: Slip) -> Bool {
-        if front().busy, slip.consent || slip.goes != nil || capsuleAtTop { return false }
+        if front().busy, slip.consent || capsuleAtTop { return false }
         return !slip.folded || !capsuleAtTop && !fullScreen()
     }
 
     /// The capsule in front asks, or acts: a yes would be for the one they look at, and a card here could hide the other. It
     /// comes back by itself. A sphere that waits goes too where it may not be.
     @discardableResult private func giveWay() -> Bool {
-        guard let slip = out?.slip, resting ? !may(slip) : (slip.consent || slip.goes != nil) && front().busy else { return false }
+        guard let slip = out?.slip, resting ? !may(slip) : slip.consent && front().busy else { return false }
         out = nil
         waiting.append(slip)
         return true
@@ -409,8 +407,7 @@ final class Behind {
         if open {
             out?.slip.shown = true
             write(slip.line, slip.choices, stops: slip.stops)
-            if slip.goes != nil { later(max(Settings.shared.data.confirmSeconds, Self.reading(slip.line.text)), go) }
-            else { later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire) }
+            later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire)
         } else if slip.folded {
             write(.init(mode: slip.line.mode))
         } else {
@@ -431,14 +428,6 @@ final class Behind {
         if slip.stops != nil || open && slip.answer == nil && read { tuck() } else { putOff(slip); tuck() }
     }
 
-    private func go() {
-        guard let goes = out?.slip.goes else { return }
-        if key.active { return later(0.5, go) }  // the key is going down: it may be to say « stop »
-        let waits = giveWay()
-        tuck()
-        if !waits { goes() }
-    }
-
     private func putOff(_ slip: Slip) {
         var slip = slip
         slip.folded = true
@@ -452,7 +441,7 @@ final class Behind {
     private func putBack() {
         guard let (slip, open) = out else { return }
         let unread = slip.plain && Date().timeIntervalSince(presented) < Self.reading(slip.line.text) * pace
-        if slip.goes != nil { out = nil; waiting.append(slip) } else if open, slip.answer == nil, !unread { out = nil } else { putOff(slip) }
+        if open, slip.answer == nil, !unread { out = nil } else { putOff(slip) }
     }
 
     /// A click on the glass, not on its buttons.

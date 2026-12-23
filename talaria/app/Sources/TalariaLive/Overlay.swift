@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI  // Wing.feathers, the sphere's own wing
 
 /// What Talaria draws over the screen: rings, boxes, arrows, and a halo around the cursor while Talaria drives
-/// it. Clicks pass through. Words and the countdown before a send are in the capsule (Pill).
+/// it. Clicks pass through. Words, questions and countdowns are in the capsule (Pill).
 final class Overlay {
     private var window: NSWindow?
     private var view = OverlayView()

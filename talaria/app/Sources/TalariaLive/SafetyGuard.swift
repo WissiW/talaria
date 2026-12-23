@@ -474,8 +474,8 @@ extension Inspector {
 enum Verdict {
     case allow
     case block(String)
-    case confirm(String)  // what is about to happen, for the countdown banner
-    case ask(String, control: String, kind: String)  // the question the user says yes to first, the control's own name beside it; "pay", "delete" or ""
+    case confirm(String)  // what is about to happen, for the countdown banner: neither sent, published, paid, deleted nor given an access
+    case ask(String, control: String, kind: String)  // the question the user says yes to first, the control's own name beside it; "pay", "delete", "allow", "send" (or publish) or ""
     case hold(String)     // Return, or a space, could be this button, which pays ("" for one that was not read): not pressed, the brain is told to click the one it means
     case end(String)      // not done, and what is said of it ends the request (validations off: there is no question to ask)
 
@@ -488,8 +488,8 @@ enum Verdict {
     func over(_ other: Verdict) -> Verdict { weight >= other.weight ? self : other }
 }
 
-/// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send waits a few seconds so the user can
-/// cancel with Esc; a payment, a deletion or an access waits for their yes.
+/// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send, a publication, a payment, a deletion or an
+/// access waits for the user's yes; a form or a shortcut waits a few seconds, so they can cancel with Esc.
 final class SafetyGuard {
     private var cachedPage: (at: Date, pid: Int32, title: String, url: String?, browser: Bool)?
 
@@ -611,7 +611,7 @@ final class SafetyGuard {
         return nil
     }
 
-    private static let formWords = Set(Consent.formWords.map(fold))
+    private static let buttonWords = Set((Consent.formWords + Consent.sendWords + Consent.publishWords + ["envoi", "post", "posten"]).map(fold))
 
     /// What only looks like that button: something still to be done (« Factures à valider »), a cookie panel's « Confirm my choices »,
     /// an accounting entry (« Offene Posten »), the German « bin », "am": the English one is the whole
@@ -621,10 +621,10 @@ final class SafetyGuard {
         + "|\\b(auswahl|praferenzen|einstellungen|cookies) bestatigen\\b"
         + "|(?<!\\bthe )(?<!\\bto )(?<!\\bempty )(?<!\\brecycle )(?<!\\bin )(?<!\\byour )\\bbin\\b(?:(?=.*[^\\W\\d])|(?<=\\w bin))"
 
-    /// `field`: only where a text goes is « Confirm email » a name, not a button.
+    /// `field`: only where a text goes are « Confirm email » and « Envoyer un message » names, not buttons.
     func confirmWord(in label: String, field: Bool = false) -> String? {
         let text = Consent.said(label)
-        return settings.confirmWords.map(fold).first { !(field && Self.formWords.contains($0)) && Consent.holds(text, $0) }
+        return settings.confirmWords.map(fold).first { !(field && Self.buttonWords.contains($0)) && Consent.holds(text, $0) }
     }
 
     /// Card numbers (Luhn) and IBANs (mod 97) are never typed by Talaria.
@@ -717,18 +717,21 @@ final class SafetyGuard {
         return (held.sorted() + rest).joined(separator: "+")
     }
 
-    /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. Same names as safety.py.
+    /// A chat by the name of its app, or its page in a browser (`title` only for a page): Return sends there. These names until Hermes has sent
+    /// its own, those of safety.py.
     /// `field`: what has the keyboard, read only where Return sends from some fields and not from others.
     static func chats(app: String, url: String?, title: String?, field: () -> (name: String, roles: [String])? = { nil }) -> Bool {
         let names = ["whatsapp", "slack", "teams", "discord", "telegram", "signal", "messenger"], parts = titleParts(title ?? "")
-        if (names + ["googlechat"]).contains(where: squeeze(app).contains) { return true }   // that one, when a browser made an app of its page
+        if (names + ["googlechat"]).contains(where: squeeze(app).contains) || Consent.isChat(app: squeeze(app)) { return true }   // that one, when a browser made an app of its page
         func on(_ sites: String) -> Bool { page(url, title ?? "", on: sites) }
-        if url == nil, parts.contains(where: { names.contains(squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression)) }) { return true }
+        let sites = parts.map { squeeze($0).replacingOccurrences(of: "^microsoft|web$", with: "", options: .regularExpression) }
+        if url == nil, sites.contains(where: names.contains) || Consent.isChat(page: sites) || Consent.isChatPage(parts) { return true }
         if on("web\\.whatsapp\\.com|app\\.slack\\.com|messenger\\.com|facebook\\.com/messages|discord\\.com/channels"
-              + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft") { return true }
+              + "|web\\.telegram\\.org|teams\\.(microsoft|live)\\.com|teams\\.cloud\\.microsoft|(x|twitter)\\.com/(messages|i/chat)|app\\.element\\.io|messages\\.google\\.com"
+              + "|[a-z0-9-]+\\.zulipchat\\.com") { return true }
         guard on("chat\\.google\\.com|mail\\.google\\.com|instagram\\.com|linkedin\\.com") else { return false }
         let field = field(), role = field?.roles.first ?? "", name = field?.name ?? ""
-        if ["bouton", "lien", "menu", "case", "onglet"].contains(ElementMap.kind(role)) || Judge.searches(role, name) { return false }
+        if ["bouton", "lien", "menu", "case", "onglet"].contains(ElementMap.kind(role)) || Consent.idle(role, name) { return false }
         if on("\(conversations)|linkedin\\.com/messaging") { return true }
         // On Instagram a comment leaves too; a post's text does not.
         if on("instagram\\.com") { return name.isEmpty || has(fold(name), "\\b(message|mensaje|nachricht|comment|kommentar|repond|reply|respond|antwort)|\\bcomentario") }
@@ -839,14 +842,17 @@ final class SafetyGuard {
         return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil, field: field)
     }
 
+    /// A text that has not left: the field it is in, whether it was typed to be sent, and whether they wrote it themselves.
+    struct Draft { var field = "", leaves = false, theirs = false }
+
     /// `aimed`: the control under `point`, when it is known by name; `target`: the same, when it comes from the list;
     /// `front`: the window, read only when it decides; `to`: where something dragged is let go; `page`: the window as it was last read;
-    /// `glance`: the same, however long ago.
+    /// `glance`: the same, however long ago; `typed`: what waits to be sent in this window.
     func check(tool: String, args: [String: Any], at point: CGPoint?, aimed: (role: String, name: String)? = nil, target: ScreenControl? = nil,
-               to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }, glance: (() -> Front)? = nil) -> Verdict {
+               to: CGPoint? = nil, front: () -> Front = { Front() }, page: () -> Front = { Front() }, glance: (() -> Front)? = nil,
+               typed: () -> Draft? = { nil }) -> Verdict {
         if let reason = refuses(tool, args) { return .block(reason) }
-        let intent = Self.intent(args)
-        let declared = ["send": "J'envoie : « %@ »", "delete": "Je supprime : « %@ »", "pay": "Je paie : « %@ »", "publish": "Je publie : « %@ »"][intent]
+        let intent = Self.intent(args), declared = intent != "none", goes = Self.goes(intent)
         let own = aimed ?? target.map { ($0.role, $0.label) }
         let field = ["click", "type_text"].contains(tool)
             && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(own?.role ?? point.flatMap(Inspector.role(at:)) ?? "")
@@ -872,7 +878,27 @@ final class SafetyGuard {
                                                    about: about, front: look(), web: web)
             return .ask(text, control: control, kind: needs)
         }
-        /// Return where it could be the button that pays: only when they ask for it, and say yes. Decided first, before any countdown.
+        func click(_ name: String) -> Verdict { .ask(L("Je clique sur « %@ » ?", Consent.short(name)), control: "", kind: "send") }
+        func press(_ combo: String) -> Verdict { .ask(L("J'appuie sur %@ pour envoyer ?", Activity.keys(combo)), control: "", kind: "send") }
+        /// The button that sends or publishes among these: the model says so, or its name does.
+        func sender(_ names: [Consent.Named]) -> Verdict? {
+            let names = names.filter { !$0.name.isEmpty }, does = names.first { !Consent.goes([$0]).isEmpty || Consent.mayAnswer($0.name) && !Consent.goes([$0], waits: beside()).isEmpty }?.name
+            guard let name = does ?? (goes ? (called.isEmpty ? names.first?.name : called) : nil), !name.isEmpty else { return nil }
+            // A question to an assistant goes to nobody.
+            return Consent.goes(names) != "publish" && intent != "publish" && Self.has(fold(name), "^(?:envoyer|send|enviar|senden)(?:(?: le| el| die)? (?:message|prompt|mensaje|nachricht))?$") && frontIsAssistant
+                ? .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) : click(name)
+        }
+        /// A text waits to be sent here: a button without a name could be the one that does it, whatever the model calls it.
+        func waiting() -> Bool { typed().map { $0.leaves || inPost($0) || Consent.writesTo($0.field) } ?? false }
+        func inPost(_ draft: Draft) -> Bool { frontIsMail || frontIsMessaging(in: (draft.field, ["AXTextArea"])) }
+        /// What a button beside it may send (Consent.goes).
+        func beside() -> String {
+            guard let draft = typed() else { return "" }
+            let box = Consent.writesTo(draft.field)
+            if inPost(draft) { return "text" }
+            return box ? "message" : draft.theirs || frontIsDocument ? "" : "text"
+        }
+        /// Return where it could be the button that pays: only when they ask for it, and say yes. Decided first, before anything else.
         func held(in field: (name: String, roles: [String])?) -> Verdict? {
             guard let button = paid(in: field, page) else { return nil }
             guard Mark(args).asked else { return .hold(button) }
@@ -884,9 +910,11 @@ final class SafetyGuard {
         func pressed(_ focus: (name: String, roles: [String])?, space: Bool) -> Verdict? {
             let kind = focus.map { ElementMap.kind($0.roles.first ?? "") } ?? ""
             if let focus, !["bouton", "lien", "menu", "case", "onglet"].contains(kind) || !space && !focus.roles.contains("AXWebArea") { return space ? nil : held(in: focus) }
-            guard let name = focus?.name, !name.isEmpty || kind == "case" && focus?.roles.contains("AXWebArea") == false else { return space ? paid(in: focus, page).map { .hold($0) } : held(in: focus) }
+            guard let name = focus?.name, !Consent.nameless(name) || kind == "case" && focus?.roles.contains("AXWebArea") == false else {
+                return (space ? paid(in: focus, page).map { .hold($0) } : held(in: focus)) ?? ((space || focus != nil) && waiting() ? press(space ? "space" : "return") : nil)
+            }
             let word = confirmWord(in: name)
-            return asked([(kind, name)], waits: word != nil) ?? word.map { _ in .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) }
+            return asked([(kind, name)], waits: word != nil) ?? sender([(kind, name)]) ?? word.map { _ in .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) }
         }
         /// What a click lands on: the control aimed at, and what is really under the point.
         func landed() -> (names: [Consent.Named], roles: [String]) {
@@ -897,15 +925,20 @@ final class SafetyGuard {
         case "click":
             let read = point.map(Inspector.label(at:)) ?? "", word = confirmWord(in: [called, read].joined(separator: " "), field: field)
             let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it
-            if !right, let ask = asked(under.names, waits: declared != nil || word != nil, called: called) { return ask }
-            if let declared { return .confirm(L(declared, shortLabel(args))) }
-            if let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
+            let kind = under.names.first?.kind ?? ElementMap.kind(under.roles.first ?? "")
+            if !right {
+                if let ask = asked(under.names, waits: declared || word != nil, called: called) { return ask }
+                if let send = sender(under.names + (field ? [] : [(kind, called)])) { return send }
+                let nameless = Consent.nameless(read) && under.names.allSatisfy { Consent.nameless($0.name) } && !(typed()?.theirs == true && Consent.otherIcon(called)) && (under.roles.isEmpty && target == nil || ["bouton", "lien", "menu", "image", "contrôle"].contains(kind))
+                if goes || nameless && waiting() { return .ask(L("Je ne vois ni le texte, ni à qui : j'envoie ?"), control: "", kind: "send") }
+            }
+            if declared || word != nil { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word ?? read))) }
             if target == nil, read.isEmpty, Consent.namelessButton(under.roles) {
                 return .confirm(called.isEmpty ? L("Je clique") : L("Je clique sur « %@ »", shortLabel(args)))
             }
         case "type_text":
             let text = (args["text"] as? String) ?? ""
-            // The click into the field is a click like any other: typing "into" « Envoyer » is confirmed first.
+            // The click into the field is a click like any other: typing "into" « Envoyer » presses it.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
             let under = landed(), submit = (args["submit"] as? Bool) == true
             // What is there, not what the model calls it.
@@ -921,12 +954,12 @@ final class SafetyGuard {
             }
             if ["pay", "delete"].contains(intent), let ask = asked([], waits: true, typed: text.isEmpty ? called : Self.shown(text, in: "\(own?.name ?? "") \(called)", at: point)) { return ask }
             if point != nil || !called.isEmpty, let ask = asked(under.names, waits: word != nil, called: called) { return ask }
-            if (args["submit"] as? Bool) == true, let ask = asked([], waits: false, keys: "return") { return ask }
-            if declared == nil, let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
-            if let declared { return .confirm(L(declared, L("le texte saisi"))) }
-            // Looking for someone in a chat: Return opens the conversation, it sends nothing.
-            let search = field && Judge.searches(own?.role ?? "", own?.name ?? "")
-            if (args["submit"] as? Bool) == true && !search && frontIsMessaging(in: place) { return .confirm(L("J'envoie le message")) }
+            if submit, let ask = asked([], waits: false, keys: "return") { return ask }
+            if point != nil || !called.isEmpty, !field, let name = (under.names + [(under.names.first?.kind ?? "", called)])
+                .first(where: { !Consent.goes([$0]).isEmpty && ($0.kind == "bouton" || !Judge.messageBox($0.name)) })?.name { return click(name) }
+            // Nothing leaves before its Return: a text to send is typed at once.
+            if submit, goes || returns(in: place, typed) { return frontIsAssistant ? .confirm(L("J'appuie sur %@", Activity.keys("return"))) : press("return") }
+            if let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
             let space = ["space", "shift+space"].contains(combo)
@@ -939,11 +972,11 @@ final class SafetyGuard {
                 _ = front()   // what they say yes to
                 return .ask(L("Je vide la corbeille ?"), control: Activity.keys(combo), kind: "delete")
             }
-            let waits = declared != nil || confirmKeys.contains(combo) || combo == "return" && frontIsMessaging()
+            let sends = goes || (combo == "return" ? returns(in: nil, typed) : shortcutSends(combo, waiting, typed))
+            let waits = declared || sends || confirmKeys.contains(combo)
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
-            if let declared { return .confirm(L(declared, Activity.keys(combo))) }
-            if confirmKeys.contains(combo) { return .confirm(L("J'appuie sur %@ (envoi ou suppression)", Activity.keys(combo))) }
-            if combo == "return" && frontIsMessaging() { return .confirm(L("J'envoie le message")) }
+            if sends, !frontIsAssistant { return press(combo) }
+            if waits { return .confirm(L("J'appuie sur %@", Activity.keys(combo))) }
         case "drag":
             if let into = bin(from: point, to: to, in: page()) {
                 let thing = front().taken(from: point).name
@@ -969,26 +1002,53 @@ final class SafetyGuard {
         }
     }
 
-    /// A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.
-    private static func intent(_ args: [String: Any]) -> String {
-        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased(), meant = Consent.declared(word)
-        return ["", "none"].contains(word) ? "none" : word == "publish" ? word : meant.isEmpty ? "send" : meant
+    /// Whether Return, pressed there, sends: in a chat, or where a text typed to leave waits. Looking for someone it opens the
+    /// conversation, under « À » it takes the name; in a mail it starts a new line.
+    private func returns(in field: (name: String, roles: [String])?, _ typed: () -> Draft?) -> Bool {
+        let spot = field ?? Inspector.focus()
+        if let spot, Consent.idle(spot.roles.first ?? "", spot.name) || Self.isAddress(spot.name) { return false }
+        if frontIsMessaging(in: field) { return true }
+        guard !frontIsMail, let draft = typed() else { return false }
+        return draft.leaves || !draft.theirs && Consent.writesTo(draft.field) && !frontIsDocument
     }
 
-    /// This confirmed action sends: the model says so, or its button does, or its shortcut in a messaging app
-    /// (elsewhere it is a page break, a new line). A button with a sum on it keeps its own words, the sum in sight.
-    /// `buttons`: the names read on what is pressed, whatever the model calls it.
-    func sends(_ tool: String, _ args: [String: Any], label: String, buttons: [String] = [], aimed: (role: String, name: String)? = nil, messaging: Bool? = nil) -> Bool {
-        let names = buttons + (tool == "click" ? [label] : [])
-        if names.contains(where: { !Consent.amounts($0).isEmpty }) { return false }
-        let intent = Self.intent(args)
-        if intent != "none" { return intent == "send" }
-        if names.contains(where: { ["envoyer", "send", "enviar", "senden"].contains(fold($0).prefix { $0.isLetter }) }) { return true }
-        if tool == "click" { return false }
-        let combo = tool == "press_keys" ? Self.normalizedCombo((args["keys"] as? String) ?? "") : "return"
-        guard messaging ?? (frontIsMessaging(in: aimed.map { ($0.name, [$0.role]) }) || combo != "return" && frontIsMail) else { return false }
-        if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(combo) }
-        return tool == "type_text" && (args["submit"] as? Bool) == true
+    /// A document is in front, in its app or on its page: ⌘↩ makes a page there, runs a cell or ticks a line.
+    private var frontIsDocument: Bool {
+        let here = here
+        return here.web ? Self.titleParts(here.title).contains(where: Consent.isDocument)
+                || Self.page(here.url, "", on: "docs\\.google\\.com|([a-z0-9-]+\\.)*notion\\.(so|site)|colab\\.research\\.google\\.com")
+            : here.app.contains(where: Consent.isDocument) || Judge.place(here.app) != .none
+    }
+
+    /// « À : », "To:", « Cc », and nothing else.
+    private static func isAddress(_ field: String) -> Bool {
+        let words = Snapper.normalize(field).split(separator: " ").map(String.init)
+        return !words.isEmpty && words.allSatisfy(ElementMap.addressWords.contains)
+    }
+
+    /// ⌘↩, ⌃↩ and ⌘⇧D send a mail, a message, what was just written on a page or in an app nobody knows. In a document they do something else.
+    private func shortcutSends(_ combo: String, _ waiting: () -> Bool, _ typed: () -> Draft?) -> Bool {
+        if combo == "cmd+shift+d" { return frontIsMail }
+        guard combo.hasSuffix("+return"), combo.contains("cmd") || combo.contains("ctrl") else { return false }
+        if frontIsMail || frontIsMessaging() || waiting() { return true }
+        return confirmKeys.contains(combo) && !frontIsDocument && typed() != nil
+    }
+
+    /// An assistant is in front, by its app's name or its page's address (a title says what it wants): what is written there goes to nobody.
+    private var frontIsAssistant: Bool {
+        let here = here
+        guard here.web else { return here.app.contains { Self.has(fold($0), "^(?:chatgpt|claude|gemini|(?:microsoft )?copilot|perplexity|le chat|grok|deepseek)$") } }
+        let host = here.url.flatMap { URLComponents(string: $0)?.host?.lowercased() } ?? ""
+        return Self.has(host, "^(?:www\\.)?(?:chatgpt\\.com|chat\\.openai\\.com|claude\\.ai|gemini\\.google\\.com|copilot\\.microsoft\\.com|perplexity\\.ai|chat\\.mistral\\.ai|grok\\.com|chat\\.deepseek\\.com)$")
+    }
+
+    /// The model says that this sends, or publishes.
+    static func goes(_ intent: String) -> Bool { ["send", "publish"].contains(intent) }
+
+    /// A model with no brain between (Gemini) may say its intent in the user's language; any word but "none" is a reason to wait.
+    static func intent(_ args: [String: Any]) -> String {
+        let word = ((args["intent"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased(), meant = Consent.declared(word)
+        return ["", "none"].contains(word) ? "none" : word == "publish" ? word : meant.isEmpty ? "send" : meant
     }
 
     /// What a field or a title says beside the name of the one person it is for, folded. Any other word may be somebody else.
@@ -1022,13 +1082,19 @@ final class SafetyGuard {
     /// What is written there is no message: who gets it, its subject, or a search.
     static func aside(_ role: String, _ field: String) -> Bool {
         let first = String(fold(field).prefix { $0.isLetter })
-        return ["objet", "subject", "asunto", "betreff"].contains(first) || ElementMap.addressWords.contains(first) && !Judge.messageBox(field) || Judge.searches(role, field)
+        return ["objet", "subject", "asunto", "betreff"].contains(first) || ElementMap.addressWords.contains(first) && !Judge.messageBox(field) || Consent.idle(role, field)
     }
 
-    /// The countdown of a send: what leaves and to whom, and which of the two could not be read. The person the model names,
-    /// only when the place it goes to says so (the window's title, the field, a mail's addresses), and nobody else: the
+    /// The question of a send, or of a publication: what leaves and to whom, and which of the two could not be read. The person the model
+    /// names, only when the place it goes to says so (the window's title, the field, a mail's addresses), and nobody else: the
     /// same name in a list beside it proves nothing. A box that names somebody else is right, whatever the title says.
-    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String {
+    /// `otherwise`: the question when there is no text to show, for a button that has a better name than « Envoyer ».
+    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = [], publish: Bool = false, otherwise: String? = nil) -> String {
+        card(text, to: person, title: title, app: app, field: field, addressed: addressed, publish: publish, otherwise: otherwise).question
+    }
+
+    /// The same, and that person when the question names them: a yes may too.
+    static func card(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = [], publish: Bool = false, otherwise: String? = nil) -> (question: String, to: String) {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40)
@@ -1047,11 +1113,13 @@ final class SafetyGuard {
         spot = short(spot, 24)
         let what = short(text, 60)
         if what.isEmpty {
-            if !who.isEmpty { return L("J'envoie à %@, mais je n'arrive pas à lire le texte", who) }
-            return spot.isEmpty ? L("J'envoie, mais je ne vois ni le texte, ni à qui") : L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", spot)
+            if let otherwise { return (otherwise, "") }
+            if !who.isEmpty { return (L("Je n'arrive pas à lire le texte : je l'envoie à %@ ?", who), sure.isEmpty ? "" : to) }
+            return (spot.isEmpty ? L("Je ne vois ni le texte, ni à qui : j'envoie ?") : L("Je n'arrive pas à lire le texte : je l'envoie dans « %@ » ?", spot), "")
         }
-        if !who.isEmpty { return L("J'envoie à %@ : « %@ »", who, what) }
-        return spot.isEmpty ? L("J'envoie, mais je ne vois pas à qui : « %@ »", what) : L("J'envoie dans « %@ » : « %@ »", spot, what)
+        if publish { return (spot.isEmpty ? L("Je publie : « %@ » ?", what) : L("Je publie dans « %@ » : « %@ » ?", spot, what), "") }
+        if !who.isEmpty { return (L("J'envoie à %@ : « %@ » ?", who, what), sure.isEmpty ? "" : to) }
+        return (spot.isEmpty ? L("Je ne vois pas à qui : j'envoie « %@ » ?", what) : L("J'envoie dans « %@ » : « %@ » ?", spot, what), "")
     }
 
     /// On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »).

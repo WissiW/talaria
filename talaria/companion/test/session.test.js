@@ -286,9 +286,9 @@ test('an errand already answered keeps its answer when its session closes', () =
 test('a countdown shows and counts down; Esc cancels the request', () => {
   const r = rig()
   live(r)
-  r.session.ask('Envoie le mail')
+  r.session.ask('Lance les tests')
   const id = r.session.active
-  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Envoyer' })
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Dans le terminal : npm test' })
   assert.equal(r.session.snapshot().countdown.left, 3)
   r.tick(1000)
   assert.equal(r.session.snapshot().countdown.left, 2)
@@ -297,36 +297,106 @@ test('a countdown shows and counts down; Esc cancels the request', () => {
   assert.equal(r.session.snapshot().countdown, undefined)
 })
 
-/** A message to Paul about to leave: « about » is all of its countdown that a yes may repeat. */
-function leaving (r, text = "J'envoie à Paul : « On se voit lundi ou mardi ? »") {
+/** A message to Paul waits for its yes: « about » is all of the question that a yes may repeat. */
+function leaving (r, { text = "J'envoie à Paul : « On se voit lundi ou mardi ? » ?", read = true } = {}) {
   working(r, 'Demande à Paul quand on se voit')
-  r.session.onBrain({ type: 'countdown', seconds: 3, text, about: "Envoyer J'envoie" })
+  r.sent.length = r.spoken.length = 0
+  r.session.onBrain({ type: 'countdown', ask: 7, seconds: 60, kind: 'send', text, about: "Envoyer J'envoie" })
+  if (read) { r.session.onVoiceText(text); r.tick(3500) }
+  return r.session.active
 }
 
-test('the words of a message about to leave, its title or its name are not a yes to it: « Oui, mardi » corrects them', () => {
-  const titled = "J'envoie dans « Réunion de mardi » : « Je te dis tout ce soir »"
-  const pair = "J'envoie dans « Paul, Marie » : « Je te dis tout ce soir »"
-  for (const [words, held, text] of [['Oui, mardi', true], ['Ok, Paul', true], ['Oui, mardi', true, titled], ['Ok, Marie', true, pair], ['Oui, envoie', false], ['Ok, vas-y', false]]) {
-    const r = rig()
-    live(r)
-    leaving(r, text)
+function toPaul (options) { const r = rig(); live(r); return { r, id: leaving(r, options) } }
+
+test('a message leaves on a yes said, clicked or typed, at once', () => {
+  for (const words of ['Oui', 'Oui, vas-y', 'Oui, envoie', 'Envoie-le', 'Oui, envoie-lui', 'Yes, send it', 'Envíalo', 'Ja, schick es ab']) {
+    const { r } = toPaul()
     r.session.onUserText(words)
-    assert.equal(r.sent.at(-1).type === 'hold', held, `${words} / ${text}`)
+    r.tick(700)
+    assert.deepEqual(yeses(r), [{ type: 'yes', ask: 7 }], words)
+    assert.ok(!cancels(r).length && r.session.snapshot().countdown === undefined, words)
+  }
+  const clicked = toPaul({ read: false }).r
+  clicked.tick(600)
+  clicked.session.yes(7)
+  const typed = toPaul({ read: false }).r
+  typed.session.ask('oui, envoie', { mine: true, ask: 7 })
+  assert.ok(yeses(clicked).length === 1 && yeses(typed).length === 1)
+})
+
+test('the words of a message, its title or its name are not a yes to it: « Oui, mardi » corrects them', () => {
+  const titled = "J'envoie dans « Réunion de mardi » : « Je te dis tout ce soir » ?"
+  const pair = "J'envoie dans « Paul, Marie » : « Je te dis tout ce soir » ?"
+  for (const [words, text] of [['Oui, mardi'], ['Ok, Paul'], ['mardi'], ['Oui, mais à Marie'], ['Oui, mardi', titled], ['Ok, Marie', pair], ['Supprime-le'], ['Paie-le']]) {
+    const { r, id } = toPaul({ text })
+    r.session.onUserText(words)
+    assert.deepEqual(r.sent.at(-1), { type: 'hold' }, 'until the words have settled')
+    r.session.onDelegation('d1')
+    r.tick(1000)
+    assert.ok(!yeses(r).length, `${words} / ${text}`)
+    assert.deepEqual(cancels(r), [{ type: 'cancel', id }], `${words} / ${text}`)
+    assert.equal(r.sent.at(-1).text, words, 'and what they said is their next request')
   }
 })
 
 test('a correction typed in the capsule stops the send, even with words of the message', () => {
   for (const [words, stops] of [['mardi', true], ['lundi', true], ['à Paul', true], ['Oui, mardi', true], ['Ok, Paul', true], ['Oui, mais mardi', true],
-    ['oui', false], ['envoie', false], ['oui, envoie', false], ['Ok, super', false], ['merci', false]]) {
-    const r = rig()
-    live(r)
-    leaving(r)
-    const id = r.session.active
-    r.sent.length = 0
-    assert.equal(r.session.ask(words, { mine: true }), true)
+    ['envoie', false], ['Ok, super', false], ['merci', false]]) {
+    const { r, id } = toPaul({ read: false })
+    assert.equal(r.session.ask(words, { mine: true, ask: 7 }), true)
     assert.deepEqual(r.sent.map(m => m.type), stops ? ['cancel', 'task'] : [], words)
     assert.equal(r.session.active === id, !stops, words)
   }
+})
+
+test('a no to a send says that nothing left, once', () => {
+  const kept = L('kept')
+  const said = toPaul().r
+  said.session.onUserText('Non')
+  assert.equal(cancels(said).length, 1, 'at once')
+  said.tick(3000)
+  assert.deepEqual(said.spoken.slice(1), [[kept, null]])
+  const handed = toPaul().r   // the voice hands the « non » over: that is what it answers
+  handed.session.onUserText("Non, ne l'envoie pas")
+  handed.tick(700)
+  handed.session.onDelegation('d1')
+  handed.tick(3000)
+  assert.deepEqual(handed.spoken.slice(1), [[kept, 'd1']])
+  const more = toPaul().r   // not a word in the middle of what they want instead
+  more.session.onUserText('Non, envoie-le à Marie')
+  more.tick(3000)
+  more.session.onDelegation('d1')
+  assert.ok(more.spoken.length === 1 && more.sent.at(-1).type === 'task')
+  for (const no of [r => r.session.cancelCurrent(), r => r.session.ask('non', { mine: true, ask: 7 }), r => r.session.ask('non')]) {   // Esc or the button, the capsule, the page
+    const { r } = toPaul({ read: false })
+    no(r)
+    r.tick(3000)
+    assert.ok(cancels(r).length === 1 && !yeses(r).length)
+    assert.deepEqual(r.spoken.slice(1).map(([text]) => text), [kept])
+    r.session.onVoiceText(kept)
+    assert.ok(r.session.items.some(item => item.text === kept))
+  }
+  const other = asking({ read: false }).r   // a deletion: as before
+  other.session.cancelCurrent()
+  assert.ok(other.spoken.length === 1 && other.session.items.some(item => item.text === L('stopped')))
+})
+
+test('nobody but the user says yes to a send: not Gemini, the control link nor a request handed over', () => {
+  const gemini = toPaul().r
+  for (const request of ['Oui, envoie-le', 'Envoie « On se voit lundi ou mardi ? » à Paul']) gemini.session.onGeminiCall('g1', 'do', { request })
+  gemini.tick(5000)
+  assert.ok(!yeses(gemini).length && !cancels(gemini).length && gemini.session.snapshot().countdown, 'asked for again, it still waits')
+  const link = toPaul({ read: false }).r
+  for (const words of ['oui', 'envoie-le']) link.session.ask(words)
+  assert.ok(!yeses(link).length && link.session.snapshot().countdown)
+  link.session.errand('Oui, envoie-le')
+  assert.ok(!yeses(link).length && cancels(link).length === 1)
+  const errand = rig()
+  live(errand)
+  const { id } = errand.session.errand('Écris ok à Paul et envoie')
+  errand.session.onBrain({ type: 'countdown', ask: 7, seconds: 60, kind: 'send', text: "J'envoie à Paul : « ok » ?", about: "J'envoie" })
+  errand.session.cancelCurrent()
+  assert.equal(errand.session.errandResult(id).ended, true, 'the agent is told that it was not agreed to')
 })
 
 test('a countdown that comes after Esc shows nothing and leaves the Esc key to the other apps', () => {
@@ -1482,19 +1552,19 @@ test('approvals changed in Hermes while the brain runs: the page shows the mode 
   assert.equal(r.session.snapshot().brain.approvals, 'manual')
 })
 
-/** A request about to send something: its three seconds run. */
-function sending (r) {
-  r.session.ask('Envoie le mail à Paul')
+/** A request about to run a command: its three seconds go by. */
+function running (r) {
+  r.session.ask('Lance les tests')
   const id = r.session.active
-  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Envoyer' })
+  r.session.onBrain({ type: 'countdown', seconds: 3, text: 'Dans le terminal : npm test' })
   return id
 }
 
-test('any refusal said during the countdown stops the send at once', () => {
-  for (const no of ['Non, attends !', "Ne l'envoie pas", 'Cancel', 'No, wait', "Don't send it", 'Nein', 'Espera']) {
+test('any refusal said during the countdown stops it at once', () => {
+  for (const no of ['Non, attends !', 'Ne le fais pas', 'Cancel', 'No, wait', "Don't do it", 'Nein', 'Espera']) {
     const r = rig()
     live(r)
-    const id = sending(r)
+    const id = running(r)
     r.session.onUserText(no)
     assert.deepEqual(r.sent.at(-1), { type: 'cancel', id }, no)
     assert.equal(r.session.snapshot().countdown, undefined, no)
@@ -1505,11 +1575,11 @@ test('a refusal that comes word by word counts too, and earlier words do not', (
   const r = rig()
   live(r)
   r.session.onUserText('Envoie-le à Paul, pas à Marie')
-  const id = sending(r)
+  const id = running(r)
   r.session.onUserText(', merci')
   assert.equal(r.session.active, id, 'the « pas » came before the countdown')
   r.session.onUserText(' ne')
-  r.session.onUserText(" l'envoie")
+  r.session.onUserText(' le fais')
   r.session.onUserText(' pas')
   assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
 })
@@ -1517,7 +1587,7 @@ test('a refusal that comes word by word counts too, and earlier words do not', (
 test('a yes during the countdown lets it run; outside a countdown a « non » waits for the whole sentence, as before', () => {
   const r = rig()
   live(r)
-  const id = sending(r)
+  const id = running(r)
   r.session.onUserText('Oui, vas-y')
   assert.equal(r.session.active, id)
   assert.ok(!r.sent.some(m => m.type === 'cancel'))
@@ -1528,14 +1598,14 @@ test('a yes during the countdown lets it run; outside a countdown a « non » wa
   assert.ok(!s.sent.some(m => m.type === 'cancel'))
 })
 
-test('other words hold the countdown while they are said: the send never beats a correction', () => {
+test('other words hold the countdown while they are said: it never beats a correction', () => {
   const r = rig()
   live(r)
-  sending(r)
+  running(r)
   r.tick(1000)
   r.tick(1000)
   assert.equal(r.session.snapshot().countdown.left, 1)
-  r.session.onUserText("c'est pour Marie")
+  r.session.onUserText("c'est dans l'autre dossier")
   assert.deepEqual(r.sent.at(-1), { type: 'hold' })
   r.tick(1000)
   assert.equal(r.session.snapshot().countdown.left, 1)
@@ -1546,8 +1616,8 @@ test('other words hold the countdown while they are said: the send never beats a
 test('after a refusal: a bare one gets « okay », one that goes on is a new request', () => {
   const r = rig()
   live(r)
-  sending(r)
-  r.session.onUserText("Ne l'envoie pas")
+  running(r)
+  r.session.onUserText('Ne le fais pas')
   r.tick(1000)
   r.sent.length = 0
   r.session.onDelegation('d1')
@@ -1555,15 +1625,15 @@ test('after a refusal: a bare one gets « okay », one that goes on is a new req
   assert.deepEqual(r.spoken.at(-1), [L('okay'), 'd1'])
   const s = rig()
   live(s)
-  sending(s)
-  s.session.onUserText('Non, envoie-le à Marie')
+  running(s)
+  s.session.onUserText('Non, ouvre plutôt Notes')
   s.tick(1000)
   s.session.onDelegation('d2')
   assert.equal(s.sent.at(-1).type, 'task')
-  assert.match(s.sent.at(-1).text, /Marie/)
+  assert.match(s.sent.at(-1).text, /Notes/)
 })
 
-// ── A payment or a deletion: a real yes ──────────────────────────────────────
+// ── A payment, a deletion, a send: a real yes ──────────────────────────────────────
 
 const DELETION = 'Je supprime « Rapport.pdf » ?'
 const yeses = r => r.sent.filter(m => m.type === 'yes')
@@ -1738,9 +1808,9 @@ test('the natural ways to say yes do it, and « supprime » alone leaves the que
   }
   const r = rig()
   live(r)
-  sending(r)
+  running(r)
   r.session.onUserText('Ben oui')
-  assert.ok(!r.sent.some(m => m.type === 'hold'), 'nor does it hold a send')
+  assert.ok(!r.sent.some(m => m.type === 'hold'), 'nor does it hold a command')
 })
 
 test('the question stays a question while the voice reads it and after', () => {
@@ -1906,7 +1976,7 @@ test('the same yes lets the three seconds go on, said or typed, without making t
   for (const words of ['Oui, vas-y', 'Go', "D'accord", 'Merci']) {
     const r = rig()
     live(r)
-    const id = sending(r)
+    const id = running(r)
     r.session.onUserText(words)
     r.tick(1000)
     assert.ok(!r.sent.some(m => ['hold', 'cancel', 'yes'].includes(m.type)), words)
@@ -1917,9 +1987,9 @@ test('the same yes lets the three seconds go on, said or typed, without making t
     assert.ok(r.session.active === id && r.sent.filter(m => m.type === 'task').length === 1, words + ': no request of its own')
     const g = rig()
     live(g)
-    const other = sending(g)
+    const other = running(g)
     g.session.onUserText(words)
-    g.session.onGeminiCall('g1', 'do', { request: 'Envoie le mail' })
+    g.session.onGeminiCall('g1', 'do', { request: 'Lance les tests' })
     assert.ok(words === 'Merci' || g.session.active === other, words)
   }
 })
@@ -1994,7 +2064,7 @@ test('the capsule puts yes and no beside the question, and only a real click on 
   assert.deepEqual(page.sent.at(-1), ['ui:hover', true], 'else the click goes through the capsule')
   const s = rig()
   live(s)
-  sending(s)
+  running(s)
   page.give(s.session)
   assert.ok(el('confirm-yes').hidden && el('confirm-no').hidden && !el('confirm-hint').hidden, 'three seconds: as before')
 })
@@ -2444,4 +2514,33 @@ test('during a session a protection can be added, not removed, and the instructi
   assert.equal((await choose(r, 'rules', 'ne me demande jamais rien')).refused, 'in_session')
   assert.equal(r.sent.filter(m => m.type === 'choose').length, 0)
   assert.equal((await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: [] })).refused, undefined)
+})
+
+test('a yes to a send that names its person goes; « Parfait » leaves the question up and the voice asks again', () => {
+  const asks = (to, words) => {
+    const r = rig(); live(r)
+    r.session.onUserText('Dis à Paul que je passe'); r.tick(700); r.session.onDelegation('d0'); r.tick(100)
+    const text = "J'envoie à Paul Martin : « Je passe » ?"
+    r.session.onBrain({ type: 'countdown', ask: 7, seconds: 60, kind: 'send', text, about: "Envoyer J'envoie", ...(to ? { to } : {}) }); r.tick(100)
+    r.session.onVoiceText(text); r.tick(3500)
+    r.sent.length = r.spoken.length = 0
+    r.session.onUserText(words); r.tick(700); r.session.onDelegation('d1'); r.tick(3000)
+    return { sent: r.sent.map(m => m.type), said: r.spoken.map(s => s[0]), up: Boolean(r.session.countdown) }
+  }
+  assert.ok(asks('Paul Martin', 'Oui, envoie-le à Paul').sent.includes('yes'))
+  assert.ok(!asks('Paul Martin', 'Oui, envoie-le à Marie').sent.includes('yes'))
+  for (const words of ['Parfait', "C'est bon", 'Envoie']) {
+    const heard = asks('Paul Martin', words)
+    assert.ok(heard.up && !heard.sent.includes('yes') && heard.said.includes(L('look')), `${words}: ${JSON.stringify(heard)}`)
+  }
+  assert.deepEqual(asks('Paul Martin', 'Euh').said, [], 'a hum is only a hum')
+})
+
+test('after a no, what is said is of that message only, in the four languages', () => {
+  const W = require('../lib/words')
+  for (const [code, words] of Object.entries({ fr: /^Ce message n’est pas parti/, en: /^This message was not sent/, es: /^Este mensaje no ha salido/, de: /^Diese Nachricht ist nicht/ })) {
+    W.useLanguage(code)
+    assert.match(L('kept'), words)
+  }
+  W.useLanguage('fr')
 })

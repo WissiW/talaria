@@ -1,7 +1,7 @@
 """Every way past a confirmation or a fixed refusal reported by a tester, closed."""
 import pytest
 
-from talaria.driver import Control, Driver, Screen, Stopped, open_app
+from talaria.driver import Control, Driver, Ended, Screen, Stopped, open_app
 from talaria.safety import Policy, canon_keys, contains_payment_secret
 
 P = Policy()
@@ -21,11 +21,12 @@ def make(screen, cancel=lambda: False, **kw):
     return d, calls, events
 
 
-def test_typing_into_a_send_button_is_confirmed_first():
+def test_typing_into_a_send_button_is_refused():
     d, calls, events = make(Screen(app="Mail", width=1000, height=1000,
                                    controls={3: Control(3, "button", "Envoyer", (10, 10, 50, 20))}))
-    d.step("type_text", {"element": 3, "label": "Envoyer", "text": "test", "submit": True}, lambda: False)
-    assert any(e.get("type") == "countdown" for e in events)
+    d._look = lambda *a, **k: None   # the same screen when it is looked at again for the question
+    out = d.step("type_text", {"element": 3, "label": "Envoyer", "text": "test", "submit": True}, lambda: False)
+    assert out["ok"] is False and "button" in out["error"] and not [e for e in events if e.get("ask")] and not [c for c in calls if c["action"] in ("click", "type")]
 
 
 def test_nothing_is_typed_or_sent_when_the_field_is_not_found():

@@ -612,3 +612,37 @@ def test_a_page_that_only_shows_a_price_or_an_app_takes_its_return():
     for app, title, button in (("chrome", "Vélo - Google Chrome", "Voir l'offre à 120 €"), ("chrome", "Vélo - Google Chrome", "Acheter"), ("Caisse", "Caisse", "Payer 45 €")):
         desk = Desk([(1, "Edit", "Ville", BUTTON), (2, "Button", button, BUTTON)], app=app, title=title)
         assert desk.run(("type_text", {"element": 1, "label": "Ville", "text": "Lyon", "submit": True}))[0]["ok"], button
+
+
+def test_a_question_shows_the_number_and_says_it_covered():
+    iban = "FR76 3000 6000 0112 3456 7890 189"
+    desk = Desk([(1, "Button", f"Supprimer {iban}", BIN), *ROWS[1:]], answer="yes")
+    out = desk.run(("click", {"element": 1, "label": "Supprimer [masqué]", "intent": "delete", "about": iban}))[0]
+    question = desk.questions[0]
+    assert iban[:25] in question["text"] and question["reads"] == "Je clique sur « Supprimer [masqué]… » ?"
+    assert out == {"ok": True, "clicked": "Supprimer [masqué]"} and desk.calls == [{"action": "click", "element": 1}], "the check after the yes knows the real name"
+    plain = Desk(ROWS, answer="yes")
+    plain.run(DELETE)
+    assert "reads" not in plain.questions[0]
+
+
+def test_a_covered_number_in_the_models_words_is_shown_whole_or_not_at_all():
+    """It never saw the number. The person is asked about the one that goes, never about « [masqué] »."""
+    first, second = "FR76 3000 6000 0112 3456 7890 189", "DE89 3704 0044 0532 0130 00"
+    rows = [(1, "Button", "Supprimer", (900, 60, 30, 30)), (2, "Text", f"Pro {first}", (10, 60, 400, 30)),
+            (3, "Button", "Supprimer", (900, 100, 30, 30)), (4, "Text", f"Perso {second}", (10, 100, 400, 30))]
+    for element, number, other in ((1, first, second), (3, second, first)):
+        desk = Desk(rows, answer="yes")
+        assert desk.run(("click", {"element": element, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"}))[0]["ok"]
+        text, reads = desk.questions[0]["text"], desk.questions[0]["reads"]
+        assert number[:16] in text and "masqu" not in text and other[:9] not in text and "[masqué]" in reads and number[:9] not in reads
+    away = Desk([(1, "Button", "Supprimer", BIN), *rows[1::2]], answer="yes")   # on neither line: which one is not known
+    away.run(("click", {"element": 1, "label": "Supprimer", "intent": "delete", "about": "Compte [masqué]"}))
+    assert away.questions[0]["text"] == "Je clique sur « Supprimer » ?"
+
+
+def test_what_is_said_of_a_step_that_failed_covers_a_number_cut_short_or_in_pieces():
+    """The list covers it with the whole screen in sight; so does an answer that names one control."""
+    boxes = [(n, "Edit", four, (60 + n * 80, 100, 60, 30)) for n, four in enumerate(("4242", "4242", "4242", "4242"), 1)]
+    desk = Desk([*boxes, (9, "Button", "Valider", BIN)])
+    assert desk.driver.look() and desk.driver._told("4242") == "[masqué]" and desk.driver._told("Valider") == "Valider"

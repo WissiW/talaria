@@ -30,7 +30,7 @@ ARCH="$(uname -m)"
 say "→ Compilation de Talaria Live…" "→ Building Talaria Live…"
 xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
   -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
-  -framework EventKit -framework ScreenCaptureKit -framework Speech -framework WebKit \
+  -framework EventKit -framework ScreenCaptureKit -framework Speech -framework Vision -framework WebKit \
   "$HERE"/Sources/TalariaLive/*.swift -o "$BIN"
 
 [ $# -lt 3 ] || "${@:3}" || true

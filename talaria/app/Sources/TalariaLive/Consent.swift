@@ -548,10 +548,14 @@ enum Consent {
         + "|\\bgerade eben\\b|\\bvor (?:\\d+|einer|einem|wenigen) \\w+"
     private static let typing = "(?i)\\btrain d['’]écrire\\b|\\bécri(?:t|vent)\\s?(?:…|\\.\\.\\.)|\\b(?:is|are) typing\\b|\\btyping\\s?(?:…|\\.\\.\\.)|\\bescribiendo\\b|\\b(?:schreib(?:t|en)|tipp(?:t|en))\\b.*(?:…|\\.\\.\\.)|^(?:en ligne|online|en línea)$"
 
+    static func line(of control: ScreenControl, in list: [ScreenControl]) -> [ScreenControl] {
+        let reach = max(8, control.frame.height / 2)
+        return list.filter { abs($0.center.y - control.center.y) <= reach }
+    }
+
     /// The names on a control's line: what tells one « Supprimer » of a list from the next.
     private static func beside(_ control: ScreenControl, in front: Front) -> [String] {
-        let reach = max(8, control.frame.height / 2)
-        return front.controls.filter { abs($0.center.y - control.center.y) <= reach }.map(\.label).sorted()
+        line(of: control, in: front.controls).map(\.label).sorted()
     }
 
     /// Something with a name is elsewhere by now, or the line at this height no longer holds what it did: what was aimed at by its

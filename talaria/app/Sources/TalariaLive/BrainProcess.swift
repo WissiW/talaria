@@ -73,7 +73,11 @@ final class BrainProcess {
         return nil
     }
 
+    /// Self-test: what would be sent, with no brain.
+    var testSent: (([String: Any]) -> Void)?
+
     func send(_ message: [String: Any]) {
+        if let testSent { testSent(message); return }
         guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
         writes.async { [weak self] in
             guard let self, let input = self.input, self.process?.isRunning == true else { return }

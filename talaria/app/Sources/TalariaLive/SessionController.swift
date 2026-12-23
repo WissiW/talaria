@@ -73,7 +73,8 @@ final class SessionController {
     private var meanings = 0
     private var gesture: Gesture?                      // the last one done: what the words just after speak of
     private var latestFrame: Data?
-    private var latestFrameAt = Date.distantPast
+    private var latestFrameAt = Date.distantPast       // when it was taken, not when its reading ended
+    private var latestFrameCovered = false             // something in it is under a grey box
     private var lastPrefetch = Date.distantPast
     private let prefetchQueue = DispatchQueue(label: "talaria.prefetch")
     private var brainInfo: [String: Any]?   // the brain's "ready": engine, rails, model
@@ -695,10 +696,10 @@ final class SessionController {
             guard let self, self.micOn, !self.hushed else { return }
             self.live.sendAudio(pcm)
         }
-        screen.onFrame = { [weak self] jpeg in
+        screen.onFrame = { [weak self] jpeg, at, covered in
             guard let self else { return }
             if self.useGPT {
-                self.talk.lock(); self.latestFrame = jpeg; self.latestFrameAt = Date(); self.talk.unlock()
+                self.talk.lock(); self.latestFrame = jpeg; self.latestFrameAt = at; self.latestFrameCovered = covered; self.talk.unlock()
             } else {
                 self.live.sendFrame(jpeg)
                 self.tellControls()
@@ -711,6 +712,15 @@ final class SessionController {
             self.noteToModel("[Talaria] The screen is hidden: a protected app or site (password, bank, taxes) is in "
                              + "front. Do nothing on it; tell the user it is theirs to handle.")
             self.pill.note(L("Talaria ne regarde pas cette fenêtre (protégée)."), seconds: 4)
+        }
+
+        screen.onUnread = { [weak self] first in
+            guard let self else { return }
+            if first, !self.screen.reader.ready { self.pill.note(L("Je prépare la lecture de l'écran. En attendant, je travaille sans image."), seconds: 6) }
+            guard !self.useGPT else { return }   // the brain is told with the request, or with the results
+            self.talk.lock(); let running = self.toolsRunning; self.talk.unlock()
+            if first, !running { self.live.sendNote("[Talaria] " + Self.unreadForGemini) }   // else with what the tool answers
+            self.tellControls()
         }
 
         Activity.shared.underWay = { [weak self] id in self?.isActive(id) ?? false }
@@ -988,6 +998,7 @@ final class SessionController {
 
     private func noteStep(_ id: String, _ name: String, _ args: [String: Any], _ result: [String: Any]) {
         let failed = (result["ok"] as? Bool) == false
+        let result = elements.covered(result) as? [String: Any] ?? [:]   // read by the agent's model
         let step = Activity.describe(name, args, result) + (failed ? " (\(result["error"] as? String ?? "failed"))" : "")
         talk.lock()
         if errands[id] != nil { errands[id]!.steps.append(step) }
@@ -1004,9 +1015,13 @@ final class SessionController {
         guard let delegation else { return }
         progressToldAt = Date()
         let done = (result["ok"] as? Bool) == false ? "a échoué" : "fait"
-        voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, result)).",
+        voice.note("Talaria travaille encore sur la demande. Dernière étape (\(done)) : \(Activity.describe(name, args, elements.covered(result) as? [String: Any] ?? [:])).",
                    delegation: delegation)
     }
+
+    /// In place of a picture that could not be read, so what it shows could not be covered. The same words as on Windows and Linux.
+    private static let unread = "L'écran n'a pas pu être vérifié, il n'est donc pas joint. Sers-toi de la liste et n'invente rien."
+    private static let unreadForGemini = "The screen could not be checked, so no picture of it is sent. Use the list of controls and make nothing up."
 
     private func noteToModel(_ text: String) {
         if useGPT { brain.send(["type": "note", "text": text]) } else { live.sendNote(text) }
@@ -1343,7 +1358,7 @@ final class SessionController {
     private func voiceOpened(_ message: [String: Any]) {
         if message["release_id"] == nil { called = false }   // refused, or nothing to close
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
-            if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(detail.prefix(300))") }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(Trace.covered(detail).prefix(300))") }
             voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)
             return
         }
@@ -1938,6 +1953,17 @@ final class SessionController {
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
+    /// The screen of the self-test, looked at with this reader.
+    func testWatch(_ reader: ScreenReader) { screen.reader = reader; watchScreen() }
+    func testUnwatch() { screen.stop() }
+    func testLook() { screen.captureNowAndWait() }
+    func testWatched() -> Bool { safety.frontIsProtected() == nil }
+    /// A request as the brain gets it, and what it is sent.
+    func testTask(_ id: String, _ text: String, sent: @escaping ([String: Any]) -> Void) {
+        brain.testSent = sent
+        talk.lock(); activeTask = id; talk.unlock()
+        actions.async { self.sendTask(id: id, text: text, announce: false) }
+    }
     func testPicture(_ age: TimeInterval) { talk.lock(); latestFrame = Data([1]); latestFrameAt = Date(timeIntervalSinceNow: -age); talk.unlock() }
     func testDelegate(_ id: String) { delegated(id) }
     func testCounting() -> Bool { lock.lock(); defer { lock.unlock() }; return countingDown }
@@ -2491,9 +2517,10 @@ final class SessionController {
         }
         if let behind { task["background"] = behind }
         if let frame {
-            task["image"] = frame.base64EncodedString()
+            task["image"] = frame.jpeg.base64EncodedString()
+            if frame.covered { task["covered"] = true }
         } else if safety.frontIsProtected() == nil {  // hidden on purpose: the context says so
-            task["note"] = "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
+            task["note"] = screen.unreadAt >= asked ? "[\(Self.unread)]" : "[L'écran n'a pas pu être photographié : tu ne connais que l'app au premier plan et ses contrôles. "
                 + "N'invente rien de ce qu'il montre.]"
         }
         let list = controlList()
@@ -2510,8 +2537,10 @@ final class SessionController {
     }
 
     /// The screen as it is since then, or nothing: a capture that fails leaves the one before, which shows another moment.
-    private func picture(since: Date) -> Data? {
-        func fresh() -> Data? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame : nil }
+    private func picture(since: Date) -> (jpeg: Data, covered: Bool)? {
+        func fresh() -> (jpeg: Data, covered: Bool)? { talk.lock(); defer { talk.unlock() }; return latestFrameAt >= since ? latestFrame.map { ($0, latestFrameCovered) } : nil }
+        if let frame = fresh() { return frame }
+        screen.waitUntilIdle()   // the one taken while the user spoke may still be read
         if let frame = fresh() { return frame }
         screen.captureNowAndWait()
         return fresh()
@@ -2590,7 +2619,7 @@ final class SessionController {
 
     /// What is in front, so the brain need not read it off the screenshot (left out when protected).
     private func contextLine() -> String {
-        let app = Inspector.frontApp()?.localizedName, title = Inspector.frontWindowTitle()   // read first: then what is checked is as recent
+        let app = Inspector.frontApp()?.localizedName, title = Mask.cover(Inspector.frontWindowTitle())   // read first: then what is checked is as recent
         if safety.frontIsProtected() != nil { return "Une app ou un site protégé est au premier plan (écran masqué)." }
         var parts: [String] = []
         if let app { parts.append("App au premier plan : \(app)") }
@@ -2728,7 +2757,7 @@ final class SessionController {
             finishBrainTurn(id: id, quick: (message["quick"] as? Bool) == true)
         case "done", "error":
             guard isActive(id) else { return }
-            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             let text = kind == "done" ? (message["text"] as? String ?? L("C'est fait."))
                 : SessionController.refusal(message["error"] as? String ?? L("erreur"))
             if kind == "error" { Activity.main { $0.problem = text } }  // stays in view until the next request
@@ -2878,7 +2907,7 @@ final class SessionController {
     private var clicked: (task: String, counts: [String: Int]) = ("", [:])
 
     private func clickKey(_ args: [String: Any]) -> String? {
-        let label = (args["label"] as? String) ?? number(args["element"]).flatMap { elements.control(Int($0)) }?.label ?? ""
+        let label = (elements.uncovered(args)["label"] as? String) ?? number(args["element"]).flatMap { elements.control(Int($0)) }?.label ?? ""
         guard !label.isEmpty else { return nil }
         return Snapper.normalize(label).isEmpty ? label : Snapper.normalize(label)
     }
@@ -2936,7 +2965,7 @@ final class SessionController {
         actions.async {
             guard self.turnID == id else { return }
             self.turnID = ""
-            let results = self.turnResults
+            let results = self.turnResults.map { one in one.merging(one["result"].map { ["result": self.elements.covered($0)] } ?? [:]) { $1 } }
             let interrupted = self.turnInterrupted
             self.turnInterrupted = false
             if results.contains(where: { ($0["result"] as? [String: Any])?["ended"] != nil }) {  // said as it is: nobody looks at the screen
@@ -2966,19 +2995,24 @@ final class SessionController {
             let looked = Date()
             if self.turnActed {
                 let settled = self.screen.captureSettled(maxWait: Settings.shared.data.settleSeconds * (self.turnSlow ? 2 : 1))
-                Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms")
+                Trace.log("ÉCRAN \(id) : stable en \(Int(settled * 1000)) ms, lu en \(Int(self.screen.reading * 1000)) ms")
             } else {
                 self.screen.captureNowAndWait()
             }
             _ = (early ?? self.readControls()).wait(timeout: .now() + 0.6)
             guard !self.stopRequested, self.isActive(id) else { return }
-            let frame = self.picture(since: looked)
+            let unread = self.screen.unreadAt >= looked   // tried: another would take as long
+            let frame = unread ? nil : self.picture(since: looked)
             var reply: [String: Any] = ["type": "results", "id": id, "results": results, "context": self.contextLine()]
             if interrupted {
                 reply["note"] = "[L'utilisateur a pris la main pendant tes actions : celles marquées non faites ne l'ont "
                     + "pas été. Repars de cet écran, sans refaire ce qui est fait.]"
             }
-            if let frame { reply["image"] = frame.base64EncodedString() }
+            if unread { reply["note"] = [reply["note"] as? String, "[\(Self.unread)]"].compactMap { $0 }.joined(separator: " ") }
+            if let frame {
+                reply["image"] = frame.jpeg.base64EncodedString()
+                if frame.covered { reply["covered"] = true }
+            }
             let list = self.controlList()
             if !list.isEmpty {
                 reply["elements"] = list
@@ -3087,13 +3121,19 @@ final class SessionController {
                     self.turnActed = true
                     if name == "open_app" || name == "open_url" { slow = true }
                 }
-                responses.append(["id": id, "name": name, "response": response])
+                responses.append(["id": id, "name": name, "response": self.elements.covered(response)])
             }
             if self.stopRequested { return }
             if acted {
                 // The model's next step must see the result: wait for the screen to settle, send that frame.
                 let limit = Settings.shared.data.settleSeconds * (slow ? 2 : 1)
+                let looked = Date()
                 self.screen.captureSettled(maxWait: limit)
+                if self.screen.unreadAt >= looked, !responses.isEmpty {
+                    var response = responses[responses.count - 1]["response"] as? [String: Any] ?? [:]
+                    response["screen"] = Self.unreadForGemini
+                    responses[responses.count - 1]["response"] = response
+                }
             }
             if !responses.isEmpty, self.safety.frontIsProtected() == nil {
                 self.elements.capture()
@@ -3124,7 +3164,7 @@ final class SessionController {
     /// front, once the person has given their screen.
     private func run(_ name: String, _ args: [String: Any], for id: String, generation started: Int) -> [String: Any] {
         if id.hasPrefix(Work.mark) { return ["ok": false, "refused": true, "error": "Asked behind: nothing is done on the screen before the user gives it."] }
-        let began = Date()
+        let began = Date(), args = elements.uncovered(args)
         aimsAtTyped = namesTyped(args)
         if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
         let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
@@ -3477,8 +3517,11 @@ final class SessionController {
         var snapped: Snapper.Hit?
         var target: ScreenControl?
         var aim = args["_at"] == nil ? point : nil   // the place the brain chose on the screen it saw
-        let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label = (args["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", hidden = elements.isHidden(label)
         if ["click", "type_text", "scroll"].contains(name) {
+            if hidden, args["element"] != nil {   // covered, and still nothing says which it is: never the one beside
+                return ["ok": false, "error": "Not done: no single control is «\(label)». Look at the new list, and give its element number."]
+            }
             if let id = number(args["element"]).map({ Int($0) }) {
                 guard let control = elements.control(id) else {
                     return ["ok": false, "error": "No control number \(id) in the latest list. Use the new list."]
@@ -3490,8 +3533,11 @@ final class SessionController {
                 if meant.id != id { Trace.log("NUMÉRO \(id) = « \(control.told) » mais nom « \(meant.told) » : je suis le nom") }
                 aim = meant.center
                 // Earlier actions of this turn may have moved things: aim where the control is now.
-                target = turnActed ? (elements.relocate(meant) ?? meant) : meant
-            } else if point == nil, !label.isEmpty {
+                target = turnActed ? elements.relocate(meant) ?? (elements.covered(meant.label) as? String == meant.label ? meant : nil) : meant
+                if target == nil {   // the model cannot tell one account from another: never the one that took its place
+                    return ["ok": false, "error": "Not done: number \(id) is not there any more. Look at the new list of controls."]
+                }
+            } else if point == nil || hidden, !label.isEmpty {
                 let patience = min((args["_wait"] as? Double) ?? data.labelWaitSeconds, data.labelWaitSeconds)
                 target = elements.wait(for: label, timeout: patience) {
                     self.currentGeneration != started || self.stopRequested
@@ -3541,7 +3587,7 @@ final class SessionController {
         if name == "click", target == nil, snapped == nil, let aim = point, !label.isEmpty {
             let there = Inspector.label(at: aim)
             if Snapper.opposed(label, there) {
-                return ["ok": false, "error": "Not clicked: «\(there.prefix(80))» is there, the opposite of «\(label)». "
+                return ["ok": false, "error": "Not clicked: «\(Mask.cover(there).prefix(80))» is there, the opposite of «\(label)». "
                                                + "Look at the new screenshot and list of controls."]
             }
         }
@@ -3822,7 +3868,7 @@ final class SessionController {
             }
             // Not found by name: say what was really under the cursor so the model can correct itself.
             let under = Inspector.label(at: point)
-            return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(under.prefix(80))]
+            return under.isEmpty ? ["ok": true] : ["ok": true, "under_cursor": String(Mask.cover(under).prefix(80))]
         case "type_text":
             let text = (args["text"] as? String) ?? ""
             typedThisPlan.append(text)
@@ -4041,7 +4087,7 @@ final class SessionController {
     private static var nothingLeft: String { L("Ce message n'est pas parti : ton texte est toujours là.") }
 
     /// What Gemini has to say word for word, on Talaria's behalf.
-    private static func exactly(_ text: String) -> String { "(Talaria, not the user) Say exactly this, nothing else: \(text)" }
+    static func exactly(_ text: String) -> String { "(Talaria, not the user) Say exactly this, nothing else: \(Mask.cover(text))" }
 
     /// Asks for one step, then makes sure that what the user said yes to is still there (`same`, told what their hand did
     /// meanwhile). Nil when the step may be done, else why it is not. `kept`: with no yes, a text stays where it was typed.
@@ -4123,7 +4169,7 @@ final class SessionController {
         guard !quiet, !written else { return }
         talk.lock()
         guard var open = question, open.number == number else { talk.unlock(); return }
-        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : open.text
+        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : Mask.cover(open.text)
         open.asked = Date(); open.readAt = nil; open.voiced = ""; open.early = nil; open.tooEarly = ""
         question = open
         talk.unlock()

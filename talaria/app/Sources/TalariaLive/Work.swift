@@ -265,7 +265,7 @@ final class Work {
             cancel(id)
             askScreen(request)
         case "done", "error":
-            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(detail.prefix(300))") }
+            if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }
             guard let request = now, request.id == id else { return }
             now = nil

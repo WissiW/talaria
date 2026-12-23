@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from .i18n import tr
 from .link import support_dir
+from .safety import cover   # a conversation of Hermes is read again by a model
 
 HISTORY = support_dir() / "history"   # the app's sessions (macOS, Windows, Linux)
 TITLE_WORDS = 60
@@ -133,7 +134,7 @@ def recent(limit: int = 8, chars: int = 4000) -> str:
     you, sep = tr("Toi", "You", "Tú", "Du"), tr(" : ", ": ")
     lines = [f"- {you if r.role == 'user' else 'Talaria'}{sep}{r.content}" for r in rows
              if r.role in ("user", "assistant") and isinstance(r.content, str) and r.content.strip()]
-    return "\n".join(lines)[-chars:]
+    return cover("\n".join(lines))[-chars:]   # those written before the journal covered them too
 
 
 def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
@@ -164,11 +165,11 @@ def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
             if created:
                 writer.set_title(session_id, "Talaria")
         elif not written:
-            writer.set_title(session_id, title(" ".join(fresh[0]["you"])))
+            writer.set_title(session_id, title(cover(" ".join(fresh[0]["you"]))))
         for turn in fresh:
             at = (turn["at"] or 0) / 1000 or None
-            writer.append(session_id, "user", " ".join(turn["you"]), at)
-            answer = answer_text(turn)
+            writer.append(session_id, "user", cover(" ".join(turn["you"])), at)
+            answer = cover(answer_text(turn))
             if answer:
                 writer.append(session_id, "assistant", answer, at)
             written = turn["turn"]

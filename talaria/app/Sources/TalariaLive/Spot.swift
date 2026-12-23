@@ -10,7 +10,7 @@ protocol Spot: AnyObject {
     func comeBack(page: Bool, _ done: @escaping (Bool) -> Void)
 }
 
-/// Its picture is taken at once and stays on the Mac: it leaves only if the request is found to be about it.
+/// Its picture is taken at once, covered (ScreenStreamer) and stays on the Mac: it leaves only if the request is found to be about it.
 final class MacSpot: Spot {
     private let queue = DispatchQueue(label: "talaria.spot", qos: .userInitiated)
     private var app: NSRunningApplication?
@@ -19,6 +19,7 @@ final class MacSpot: Spot {
     private var page = Veil.Page()   // the one they had
     private var then: Veil.Page?     // another one, that came just after the picture: it is judged too
     private var shot: (picture: Data, window: Veil.Window, page: Veil.Page)?
+    private var covered = false      // something in it is under a grey box
 
     /// Why there is no picture: what it would show is protected, macOS does not let Talaria see, or it was not had in time.
     enum Why: String { case protected, access, missed }
@@ -27,6 +28,7 @@ final class MacSpot: Spot {
     init() { queue.async { self.take() } }
     /// Self-test: a picture taken a moment ago, or none.
     init(shot: (picture: Data, window: Veil.Window, page: Veil.Page)?, then: Veil.Page? = nil) { self.shot = shot; self.then = then }
+    init(photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader) { queue.sync { self.keep(photo, window, page, reader) } }
 
     private func take() {
         app = Inspector.frontApp()
@@ -39,12 +41,20 @@ final class MacSpot: Spot {
         page = read(there, 0.5)
         guard Self.guarded(title, page, browser: there.browser, asking: { SafetyGuard().frontIsProtected() }) == nil else { why = .protected; return }
         if let hidden = Self.hidden(there, page) { why = hidden; return }
-        guard let picture = Self.capture(there.id) else { return }
+        guard let photo = Self.capture(there.id) else { return }
         // Another page may have come while it was taken. They are still speaking: a slow browser has the time to answer.
         let after = Self.again(there), now = read(after ?? there, 1.5)
         if let refused = Self.refused(there, page, after: after, now) { why = refused; return }
         if page.address == nil { page = now } else if now.address != nil, now.address != page.address { then = now }
-        shot = (picture, there, page)
+        keep(photo, there, page)
+    }
+
+    /// Read and covered while they are still speaking, like any picture of the screen. One that could not be read is not kept.
+    private func keep(_ photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader = .shared) {
+        let size = window.frame.size
+        defer { reader.forget() }
+        guard let small = ScreenReader.scaled(photo, to: ScreenStreamer.frameSize(display: size, maxWidth: 0)), let left = ScreenStreamer.covered(photo, small, of: size, by: reader) else { return }
+        (shot, covered) = ((left.jpeg, window, page), left.covered)
     }
 
     /// What protects the page in front. Its browser is asked by AppleScript only when accessibility could not tell: that holds the
@@ -95,22 +105,23 @@ final class MacSpot: Spot {
     /// Judged once more by the lists there are now: at the first hold, the apps and sites they protect come after the picture.
     static func mayLeave(_ window: Veil.Window, _ page: Veil.Page) -> Bool { Veil.cover([window]) { _ in page }.why.isEmpty }
 
-    private static func capture(_ id: CGWindowID) -> Data? {
+    /// At the screen's own pixels: it is read before it is made smaller.
+    private static func capture(_ id: CGWindowID) -> CGImage? {
         let done = DispatchSemaphore(value: 0)
         var image: CGImage?
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, _ in
             guard let window = content?.windows.first(where: { $0.windowID == id }) else { done.signal(); return }
-            let size = ScreenStreamer.frameSize(display: window.frame.size, maxWidth: 0), how = SCStreamConfiguration()
-            how.width = Int(size.width)
-            how.height = Int(size.height)
+            let only = SCContentFilter(desktopIndependentWindow: window), how = SCStreamConfiguration(), scale = max(1, CGFloat(only.pointPixelScale))
+            how.width = Int(window.frame.width * scale)
+            how.height = Int(window.frame.height * scale)
             how.showsCursor = false
-            SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: how) { found, _ in
+            SCScreenshotManager.captureImage(contentFilter: only, configuration: how) { found, _ in
                 image = found
                 done.signal()
             }
         }
         _ = done.wait(timeout: .now() + 3)
-        return image.flatMap(ScreenStreamer.jpeg)
+        return image
     }
 
     func seen() -> [String: Any] {
@@ -126,7 +137,7 @@ final class MacSpot: Spot {
             if shot.window.browser, shot.page.address == nil, let hidden = Self.again(shot.window) == nil ? .missed : Self.hidden(shot.window) { return without(hidden) }
             func isLetter(_ page: Veil.Page, _ title: String) -> Bool { SafetyGuard.isLetter(app: shot.window.names, browser: shot.window.browser, address: page.address, title: title) }
             let letter = isLetter(shot.page, shot.window.title) || then.map { isLetter($0, $0.name) } ?? false
-            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter]
+            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter].merging(covered ? ["covered": true] : [:]) { $1 }
         }
     }
 

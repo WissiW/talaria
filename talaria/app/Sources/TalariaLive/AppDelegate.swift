@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accessAsked = true
         askAccess()
         session.prewarm()
+        ScreenReader.shared.warm()   // up to a minute the first time: not at each start of the Mac, it keeps 30 MB
     }
 
     private func askOnce() {
@@ -46,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func follow(_ phase: SessionController.Phase) {
-        if phase != .idle { askOnce() }
+        if phase != .idle { askOnce(); ScreenReader.shared.warm() }
         // Without it nothing on screen can be done: said when a session opens, not found out later.
         if phase == .connecting { invite() }
     }

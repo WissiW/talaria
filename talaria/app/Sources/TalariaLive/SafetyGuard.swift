@@ -215,6 +215,7 @@ enum Inspector {
 
     private static func texts(of element: AXUIElement) -> [String] {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute]
+            .filter { $0 != kAXValueAttribute || string(element, kAXSubroleAttribute) != kAXSecureTextFieldSubrole }
             .compactMap { string(element, $0) }
             .filter { !$0.isEmpty }
     }

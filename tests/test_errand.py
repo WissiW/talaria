@@ -135,3 +135,12 @@ def test_the_time_a_question_waits_is_not_the_errand_s():
     app = App(polls_before_done=6)
     ticks = iter(range(0, 10000, 30))
     assert "No answer after 100 s" in go(app, clock=lambda: next(ticks), limit=100)["error"]
+
+
+def test_what_goes_back_to_the_agent_is_covered():
+    app = App()
+    ask = app.ask
+    app.ask = lambda request: {**ask(request), **({"text": "Le compte FR76 3000 6000 0112 3456 7890 189 est ouvert.", "steps": ["Je clique sur « Carte 4242 4242 4242 4242 »"]}
+                                                 if request["cmd"] == "errand_result" else {})}
+    out = go(app)
+    assert out["answer"] == "Le compte [masqué] est ouvert." and out["steps"] == ["Je clique sur « Carte [masqué] »"]

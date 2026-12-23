@@ -20,7 +20,7 @@ enum Trace {
     static func flush() { queue.sync {} }
 
     static func log(_ words: String) {
-        let text = plain(words)
+        let text = covered(plain(words))
         if let testSink { testSink(text); return }
         guard enabled else { return }
         let now = Date()
@@ -50,11 +50,20 @@ enum Trace {
         }
     }
 
-    /// An address by its site, and no key: an error may hold them.
+    /// An address by its site: an error may hold the rest of it.
     private static func plain(_ text: String) -> String {
         text.replacingOccurrences(of: #"\b(https?|wss?)://(?:[^\s/?#@"'»]*@)?([^\s/?#"'»]+)[^\s"'»]*"#, with: "$1://$2", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|AIza[\w-]{16,}|AQ\.[\w.-]{16,}|eyJ[\w.-]{20,})"#, with: "[redacted]", options: .regularExpression)
     }
+
+    /// No card, IBAN, key or password: before any cut, which would leave half a number that no rule knows. In a log a cover too many
+    /// costs nothing: any long run of figures goes, and whatever begins as an IBAN or a key.
+    static func covered(_ text: String) -> String {
+        let text = Mask.cover(text)
+        return blunt.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: Mask.mark)
+    }
+    private static let blunt = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9])(?:[A-Z]{2}\\d{2}(?:[\\s.\\u2010-\\u2013-]{0,3}[A-Z0-9]){8,}|\\d(?:[\\s.\\u2010-\\u2013-]{0,3}\\d){13,}"
+        + "|(?:sk[-_]|rk_|gh[a-z]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|hf_|npm_|pypi-|gsk_|GOCSPX|shpat_|whsec_)(?=\\S*\\d)\\S{8,})"
+        + "|\\bBearer\\s+\\S+|\\b(?:sk-[\\w-]{12,}|AIza[\\w-]{16,}|AQ\\.[\\w.-]{16,}|eyJ[\\w.-]{20,})")
 
     /// What is typed, said, answered, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }

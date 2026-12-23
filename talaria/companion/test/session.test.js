@@ -2614,3 +2614,44 @@ test('after a no, what is said is of that message only, in the four languages', 
   }
   W.useLanguage('fr')
 })
+
+test('the voice reads a question with its number covered; the capsule shows it whole', () => {
+  const r = rig()
+  live(r)
+  r.session.active = 'task-1'
+  const text = 'Je clique sur « Compte FR76 3000 6000 0112 3456 7890 189 » ?'
+  r.session.onBrain({ type: 'countdown', ask: 1, seconds: 60, text, reads: 'Je clique sur « Compte [masqué] » ?' })
+  assert.deepEqual(r.spoken.pop(), ['Je clique sur « Compte [masqué] » ?', null])
+  assert.equal(r.session.snapshot().countdown.text, text)
+  r.session.onVoiceText('Je clique sur Compte masqué')   // its own reading is still known for its own
+  assert.ok(r.session.countdown.readAt)
+})
+
+test('a voice is given what the brain covered: an answer, the choices, what the agent found; the capsule shows it whole', () => {
+  const r = rig()
+  live(r)
+  const card = '4242 4242 4242 4242', iban = 'FR76 3000 6000 0112 3456 7890 189'
+  r.session.onBrain({ type: 'announce', text: `Ton agent a trouvé : ${iban}.`, reads: 'Ton agent a trouvé : [masqué].' })
+  assert.deepEqual(r.spoken.pop(), ['Ton agent a trouvé : [masqué].', null])
+  r.session.active = 'task-1'
+  r.session.onBrain({ type: 'done', id: 'task-1', text: `Laquelle, comme ${card} ?`, reads: 'Laquelle, comme [masqué] ?',
+    choices: [{ title: `Carte ${card}`, detail: 'bleue', reads: 'Carte [masqué] — bleue' }, { title: 'Aucune' }] })
+  assert.deepEqual(r.spoken.pop(), ['Laquelle, comme [masqué] ?', null])
+  assert.match(r.notes.pop(), /1\. Carte \[masqué\] — bleue\n2\. Aucune\n/)
+  assert.equal(r.session.snapshot().choices[0].title, `Carte ${card}`)
+  r.session.calls['g1'] = 'do'
+  r.session.active = 'g1'
+  r.session.onBrain({ type: 'done', id: 'g1', text: `Carte ${card} ouverte`, reads: 'Carte [masqué] ouverte' })
+  assert.deepEqual(r.responses.pop(), ['g1', 'do', 'Carte [masqué] ouverte'])
+})
+
+test('and says the rest as it is: a SIRET, a parcel, two phones, times', () => {
+  const ordinary = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', '..', 'tests', 'secrets.json'), 'utf8')).leave.map(([, text]) => [].concat(text).join(''))
+  for (const text of [...ordinary, 'Le SIRET de l’atelier est 732 829 320 00074.', 'Ton colis LA123456789FR arrive demain.', 'Les deux numéros : 06 12 34 56 78 - 07 98 76 54 32', 'Il reste 10.30 - 11.15 - 14.00 - 15.45 comme créneaux'].filter(Boolean)) {
+    const r = rig()
+    live(r)
+    r.session.active = 'task-1'
+    r.session.onBrain({ type: 'done', id: 'task-1', text })
+    assert.deepEqual(r.spoken.pop(), [text, null])
+  }
+})

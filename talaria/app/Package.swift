@@ -16,6 +16,7 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("Speech"),
+                .linkedFramework("Vision"),
             ]
         ),
     ]

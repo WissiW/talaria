@@ -1,7 +1,9 @@
 """Windows and Linux: the brain acts through Hermes's computer_use, with the same words and rails as on the Mac."""
+import base64
 import io
 import json
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -1174,3 +1176,161 @@ def test_a_stop_reaches_the_steps_still_being_written():
                 {"type": "task", "id": "t1", "text": "Écris"})
     assert [d[2] for d in hands.done] == [1]
     assert [m["id"] for _, m in out if m["type"] == "done"] == ["t2"]
+
+
+# ── Cards, IBANs, keys and passwords stay on this computer ───────────────────
+CARD, IBAN = "4242 4242 4242 4242", "FR76 3000 6000 0112 3456 7890 189"
+
+
+def paper(*controls, title="Notes", **more):
+    """A capture as Hermes gives it without a picture: name and frame of each control."""
+    return json.dumps({"mode": "ax", "width": 1000, "height": 500, "app": "Notes", "window_title": title, "elements": [
+        {"index": i, "role": "button", "label": label, "bounds": box and list(box)} for i, (label, box) in enumerate(controls, 1)], **more})
+
+
+def at(n):
+    return (60, 40 * n, 300, 24)
+
+
+def clicks(hands, *steps):
+    d = driver(hands)
+    out = [d.run([{"call_id": "c", "name": "click", "args": args}], lambda: False)[0]["result"] for args in steps]
+    return out, [c.get("element", c.get("coordinate")) for c in hands.calls if c["action"] == "click"]
+
+
+ACCOUNTS = paper(("Compte", at(1)), (f"Compte {IBAN}", at(2)), (f"Carte {CARD}", at(3)), ("Carte", at(4)))
+
+
+def test_a_covered_name_is_clicked_where_it_stands():
+    for args, number in (({"element": 2, "label": "Compte [masqué]"}, 2), ({"element": 3, "label": "Carte [masqué]"}, 3), ({"label": "Carte (masqué)"}, 3),
+                         ({"element": 1, "label": "Compte [masqué]"}, 2), ({"element": 1, "label": "Compte"}, 1)):
+        out, hit = clicks(Hands(ACCOUNTS), args)
+        assert out[0]["ok"] and hit == [number], args
+    out, _ = clicks(Hands(ACCOUNTS), {"element": 2, "label": "Compte [masqué]"})
+    assert out[0]["clicked"] == "Compte [masqué]"
+
+
+def test_two_accounts_with_the_same_covered_name_are_told_apart_by_their_number():
+    other = "DE89 3704 0044 0532 0130 00"
+    two = paper((f"Compte {IBAN}", at(1)), (f"Compte {other}", at(2)))
+    assert clicks(Hands(two), {"element": 2, "label": "Compte [masqué]"})[1] == [2]
+    out, hit = clicks(Hands(two), {"label": "Compte [masqué]", "x": 100, "y": 100})
+    assert not hit and "is not on the screen" in out[0]["error"], "with no number nothing says which: the list goes again"
+    # The list has changed since: the number is the account that was seen there, and never the one that took its place.
+    for now, number in ((paper(("Solde", at(1)), (f"Compte {IBAN}", at(2)), (f"Compte {other}", at(3))), [3]), (paper((f"Compte {IBAN}", at(1))), [])):
+        hands = Hands(two)
+        d = driver(hands)
+        hands.summary = now
+        d._look(with_image=False)
+        d.run([{"call_id": "c", "name": "click", "args": {"element": 2, "label": "Compte [masqué]"}}], lambda: False)
+        assert [c["element"] for c in hands.calls if c["action"] == "click"] == number
+
+
+def test_a_name_that_says_hidden_is_an_ordinary_name():
+    names = paper(("Canal (masqué)", at(1)), ("Masquer", at(2)), ("Éléments masqués", at(3)))
+    for n, label in enumerate(("Canal (masqué)", "Masquer", "Éléments masqués"), 1):
+        assert clicks(Hands(names), {"element": n, "label": label})[1] == [n]
+
+
+def test_the_list_a_reading_an_error_and_a_note_are_covered():
+    boxes = [("4242", (60 + 80 * i, 100, 64, 24)) for i in range(4)]
+    hands = Hands(paper(*boxes, ("Total 4242", at(8))))
+    d = driver(hands)
+    listed = d.screen.listing()
+    assert listed.count("«[masqué]»") == 4 and "«Total 4242»" in listed
+    assert d.run([{"call_id": "c", "name": "click", "args": {"element": 2, "label": "[masqué]"}}], lambda: False)[0]["result"]["clicked"] == "[masqué]"
+    hands.summary = paper(*boxes, ("Total 4242", at(8)), (f"Compte {IBAN}", at(10)))
+    assert d.run([{"call_id": "r", "name": "read", "args": {}}], lambda: False)[0]["result"] == {"ok": True, "changed": ["Compte [masqué]"], "value": "Compte [masqué]"}
+    broken = Driver(lambda a: json.dumps({"ok": False, "error": "x" * 390 + f" {CARD}"}), POLICY, platform="linux", sleep=lambda s: None)
+    assert "4242" not in str(broken.step("press_keys", {"keys": "tab"}, lambda: False))
+    empty = Driver(lambda a: "x" * 290 + f" {CARD}", POLICY, platform="linux", sleep=lambda s: None)
+    assert "4242" not in empty.look()["note"]
+
+
+def test_a_name_that_the_reader_cut_short_is_covered_at_the_cut():
+    lead = "Merci de régler avant vendredi sur le compte de l'atelier, à l'ordre de Atelier Exemple, 12 rue de l'Exemple, 75000 Paris, "
+    for start in (100, 108, 116):
+        text = lead[:start - 1].ljust(start) + IBAN
+        assert re.search(r"3000|6000", parse_capture(paper((text[:120], at(1)))).listing()) is None, start
+    for start in (40, 48, 56):   # 60 in the lines that come with a picture
+        text = lead[:start - 1].ljust(start) + IBAN
+        said = parse_capture(f"capture mode=som 1000x500 app=Notes\n  #1 AXButton {text[:60]!r} @ (10, 10, 80, 30)\n").listing()
+        assert re.search(r"3000|6000", said) is None, start
+
+
+def spilled(tmp_path, count=101):
+    """Hermes's own file: every control, its name whole."""
+    file = tmp_path / "elements_0123.json"
+    names = [f"Ligne {i}" for i in range(1, count)]
+    names[99] = "Compte de l'atelier " * 5 + IBAN + ", merci"
+    rows = [{"index": i, "role": "button", "label": label, "bounds": [60, 4 * i, 300, 4]} for i, label in enumerate([*names, f"Carte {CARD}"], 1)]
+    file.write_text(json.dumps({"elements": rows}), encoding="utf-8")
+    return paper(*[(r["label"][:120], r["bounds"]) for r in rows[:100]], total_elements=count, elements_file=str(file))
+
+
+def test_the_file_of_whole_names_covers_what_the_list_cut(tmp_path):
+    screen = parse_capture(spilled(tmp_path))
+    listed = screen.listing()
+    assert "3000 6000" not in listed and "«" + "Compte de l'atelier " * 5 + "[masqué], merci»" in listed
+    assert len(screen.controls) == 100 and screen.covered() == [(60, 400, 300, 4), (60, 404, 300, 4)], "the control 101 is known, to be painted"
+
+
+def shot(size=(500, 250)):
+    Image = pytest.importorskip("PIL.Image")
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, "JPEG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def looked(summary, image="AAAA", **more):
+    hands = Hands(summary)
+    d = Driver(hands, POLICY, platform="linux", sleep=lambda s: None, browser=lambda u: None,
+               snap=lambda: {"image": image, "mime": "image/jpeg", "width": 1000, "height": 500, "scale": 1, **more})
+    return d, d.look()
+
+
+def test_a_covered_control_is_a_grey_box_in_the_picture():
+    Image = pytest.importorskip("PIL.Image")
+    _, seen = looked(paper(("Facture", (100, 100, 200, 40)), (f"Carte {CARD}", (600, 300, 200, 40))), shot())
+    picture = Image.open(io.BytesIO(base64.b64decode(seen["image"])))
+    grey = lambda x, y: all(abs(v - 128) < 12 for v in picture.getpixel((x, y)))   # noqa: E731
+    assert picture.size == (500, 250) and all(grey(x, y) for x in (301, 350, 399) for y in (151, 160, 169))
+    assert min(picture.getpixel((100, 60))) > 240 and min(picture.getpixel((280, 160))) > 240 and "note" not in seen
+    # The screen shown is the second of two: its left edge is not the desktop's.
+    _, seen = looked(paper((f"Carte {CARD}", (1600, 300, 200, 40))), shot(), x=1000, y=0)
+    picture = Image.open(io.BytesIO(base64.b64decode(seen["image"])))
+    assert grey(350, 160) and min(picture.getpixel((100, 160))) > 240
+
+
+def test_no_picture_when_the_number_cannot_be_covered_in_it():
+    fine = paper(("Facture", at(1)))
+    assert looked(fine)[1]["image"] == "AAAA", "nothing to cover: the picture leaves as it came"
+    for summary in (paper((f"Carte {CARD}", None)), paper((f"Carte {CARD}", (0, 0, 0, 0))), paper((f"Carte {CARD}", at(1)))):   # no place; a picture that cannot be read
+        _, seen = looked(summary)
+        assert seen["image"] == "" and "n'est donc pas joint" in seen["note"] and "Carte [masqué]" in seen["elements"]
+
+
+def test_no_picture_of_hermes_own_with_a_number_in_it():
+    """It shows the window alone, and the places are the screen's: nothing says where its corner is."""
+    for label, left in ((f"Carte {CARD}", False), ("Facture", True)):
+        text = f"capture mode=som 500x250 app=Notes\n  #1 AXButton '{label}' @ (100, 100, 200, 40)\n"
+        part = {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{shot()}"}}
+        d = Driver(lambda a: {"_multimodal": True, "content": [{"type": "text", "text": text}, part], "text_summary": text, "meta": {}}, POLICY,
+                   platform="linux", sleep=lambda s: None)
+        seen = d.look()
+        assert bool(seen["image"]) is left and ("n'est donc pas joint" in seen.get("note", "")) is not left, label
+
+
+def test_no_picture_when_a_windows_title_holds_the_number():
+    hands = Hands(paper(("Facture", at(1))))
+    hands.windows = [{"window_id": 1, "app_name": "Notes", "title": f"Compte {IBAN}"}]
+    d = Driver(hands, POLICY, platform="linux", sleep=lambda s: None, snap=lambda: {"image": "AAAA", "width": 1000, "height": 500, "scale": 1})
+    seen = d.look()
+    assert seen["image"] == "" and "n'est donc pas joint" in seen["note"]
+
+
+def test_no_picture_without_pillow(monkeypatch):
+    image = shot()
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    assert looked(paper((f"Carte {CARD}", at(1))), image)[1]["image"] == ""
+    assert looked(paper(("Facture", at(1))), image)[1]["image"] == image

@@ -84,7 +84,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
 
     /// Words the voice says next, for a delegation (or for the conversation when `delegation` is nil).
     func speak(_ text: String, delegation: String?) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = Mask.cover(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         for chunk in GPTLive.chunks(clean, limit: 900) {
             send(["type": "session.commentary.append", "content": chunk,
@@ -94,7 +94,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
 
     /// Quiet context for the voice (not said aloud): what Talaria is doing.
     func note(_ text: String, delegation: String?) {
-        send(["type": "session.thinking.append", "content": String(text.prefix(900)),
+        send(["type": "session.thinking.append", "content": String(Mask.cover(text).prefix(900)),
               "delegation_id": delegation ?? NSNull(), "event_id": nextEventID("think")])
     }
 
@@ -103,6 +103,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         return "talaria_\(kind)_\(eventCount)"
     }
 
+    /// Self-test: what is sent.
     var testSends: (([String: Any]) -> Void)?
     func testEvent(_ raw: String) { handle(raw) }
 

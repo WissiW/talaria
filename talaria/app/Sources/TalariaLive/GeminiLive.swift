@@ -71,12 +71,12 @@ final class GeminiLive: NSObject {
     /// Background context the model reads without answering right away.
     func sendNote(_ text: String) {
         guard isReady else { return }
-        send(["clientContent": ["turnComplete": false, "turns": [["role": "user", "parts": [["text": text]]]]]])
+        send(["clientContent": ["turnComplete": false, "turns": [["role": "user", "parts": [["text": Mask.cover(text)]]]]]])
     }
 
     func sendToolResponses(_ responses: [[String: Any]]) {
         guard isReady, !responses.isEmpty else { return }
-        send(["toolResponse": ["functionResponses": responses]])
+        send(["toolResponse": ["functionResponses": responses.map { one in one.merging(one["response"].map { ["response": Mask.covered($0)] } ?? [:]) { $1 } }]])
     }
 
     /// Self-test: what would be sent, with no connection.

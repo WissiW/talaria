@@ -11,7 +11,7 @@ const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
 const { unseen } = require('./lib/unseen')
 const { useLanguage } = require('./lib/words')
-const { described, size, trace } = require('./lib/trace')
+const { covered, described, size, trace } = require('./lib/trace')
 
 const VERSION = require('./package.json').version
 const FOLDER = supportDir()
@@ -120,11 +120,12 @@ function toCapsule (channel, payload) {
 async function snap () {
   const display = screen.getPrimaryDisplay()
   const { width, height } = display.size
+  const { x, y } = display.bounds   // the driver covers what it must in the picture: where the picture starts
   const wide = Math.min(1456, Math.round(width * display.scaleFactor))
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: wide, height: Math.round(wide * height / width) } })
   const source = sources.find(s => String(s.display_id) === String(display.id)) || sources[0]
   if (!source || source.thumbnail.isEmpty()) return {}
-  return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', width, height, scale: display.scaleFactor, idle: powerMonitor.getSystemIdleTime() }
+  return { image: source.thumbnail.toJPEG(72).toString('base64'), mime: 'image/jpeg', x, y, width, height, scale: display.scaleFactor, idle: powerMonitor.getSystemIdleTime() }
 }
 
 /** The screen for the brain, without the plan the capsule shows. */
@@ -201,7 +202,7 @@ function start () {
     onMessage: message => {
       if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${described((message.call || {}).args).slice(0, 300)}`)
       if (message.type === 'announce') log(`AGENT ${size(message.task)} → ${size(message.detail || message.text)}`)
-      else if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${String(message.detail).slice(0, 300)}`)
+      else if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${covered(message.detail).slice(0, 300)}`)
       if (message.type === 'done') log(`FIN ${message.id} : ${size(message.text)}`)
       session.onBrain(message)
     },

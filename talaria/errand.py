@@ -15,6 +15,7 @@ from typing import Any, Callable, Optional
 
 from . import companion_setup, link
 from .context import NO_SCREEN
+from .safety import covered   # what goes back is read by the agent's model
 
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 LIMIT_SECONDS = 180.0
@@ -73,7 +74,7 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         if steps:
             out.update(steps=steps, note="Already done on screen, unless marked failed or unfinished (the next one may have started): "
                                          "do not repeat them, look at the screen first.")
-        return json.dumps({"ok": False, **out}, ensure_ascii=False)
+        return json.dumps(covered({"ok": False, **out}), ensure_ascii=False)
 
     while True:
         if interrupted():
@@ -94,10 +95,10 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         if answer.get("failed"):  # the session ended first: its reason is not an answer
             return cut_short(error=f"Talaria Live stopped before the end: {answer.get('text') or 'closed'}")
         if answer.get("done") and answer.get("ended"):
-            return json.dumps({"ok": True, "done": False, "needs_yes": True, "answer": answer.get("text") or "", "steps": steps,
+            return json.dumps({"ok": True, "done": False, "needs_yes": True, **covered({"answer": answer.get("text") or "", "steps": steps}),
                                "note": "Not done: it needed the user's yes on their screen, and they did not give it. Do not do it "
                                        "another way and do not hand it over again: tell them it waits for their yes."}, ensure_ascii=False)
         if answer.get("done"):
-            return json.dumps({"ok": True, "answer": answer.get("text") or "", "steps": answer.get("steps") or [],
+            return json.dumps({"ok": True, **covered({"answer": answer.get("text") or "", "steps": answer.get("steps") or []}),
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)
         sleep(0.2)

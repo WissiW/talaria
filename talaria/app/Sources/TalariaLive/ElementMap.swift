@@ -27,6 +27,7 @@ final class ElementMap {
     /// Up to this many controls go to the brain (the list costs prompt tokens).
     var limit = 120
     private var left = 0   // how many more were read, at least: the list says so
+    private var told: [String: String] = [:]   // the names and values that hold a card, an IBAN, a key or a password, as they leave
 
     var controls: [ScreenControl] {
         lock.lock(); defer { lock.unlock() }
@@ -110,7 +111,9 @@ final class ElementMap {
     /// What the window shows now, as texts: every control's name and value. Compared before and after a plan,
     /// it says what the plan made appear (a result, a total) without another look by the model.
     func texts() -> [String] {
-        ElementMap.read(budget: 0.3, limit: 400, webEnabled: &webEnabled).map { ElementMap.text(of: $0) }
+        let list = ElementMap.read(budget: 0.3, limit: 400, webEnabled: &webEnabled)
+        remember(list)
+        return list.map { ElementMap.text(of: $0) }
     }
 
     /// The texts of the list the brain was sent with the request: the "before" of a plan.
@@ -170,7 +173,11 @@ final class ElementMap {
         var unchanged = 0
         repeat {
             let found = look(budget: 0.25, limit: 400).controls
-            if let best = ElementMap.best(label, in: found) { return best }
+            let hidden = ElementMap.hidden(label, in: found)
+            if let best = hidden.map({ $0.count == 1 ? $0[0] : nil }) ?? ElementMap.best(label, in: found) {
+                remember(found)
+                return best
+            }
             if cancelled() { return nil }
             // The window has stopped changing and the name is not in it: it will not come (a name the app does not
             // use). The model looks at the screen now instead of waiting out the whole timeout.
@@ -186,6 +193,7 @@ final class ElementMap {
     /// The list as the brain reads it: `12 button «Transactions» 312,45` (position 0-1000 across the frame).
     func describe(frame: (CGPoint) -> (Double, Double)) -> String {
         lock.lock(); sent = latest; let list = sent, left = left; lock.unlock()
+        remember(list, anew: true)
         return ElementMap.describe(list, frame: frame)
             + (left > 0 && !list.isEmpty ? "\n(au moins \(left) autres contrôles ne sont pas dans cette liste : cible-les par leur label)" : "")
     }
@@ -193,11 +201,84 @@ final class ElementMap {
     static func describe(_ list: [ScreenControl], frame: (CGPoint) -> (Double, Double)) -> String {
         guard !list.isEmpty else { return "" }
         var lines = ["[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"]
-        for control in list {
+        for (control, sent) in zip(list, covered(list)) {
             let (x, y) = frame(control.center)
-            lines.append("\(control.id) \(ElementMap.kind(control.role)) «\(control.label)»\(control.value.isEmpty ? "" : " = «\(control.value)»") \(Int(x.rounded())),\(Int(y.rounded()))")
+            lines.append("\(control.id) \(ElementMap.kind(control.role)) «\(sent.label)»\(sent.value.isEmpty ? "" : " = «\(sent.value)»") \(Int(x.rounded())),\(Int(y.rounded()))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    // MARK: What leaves this Mac: a card, an IBAN, a key or a password is covered in it; in here, a name stays whole
+
+    /// The names and values of a list as they leave: a card can be written in four boxes, an IBAN over two lines.
+    static func covered(_ list: [ScreenControl]) -> [(label: String, value: String)] {
+        let texts = Mask.coverAll(list.map { $0.value.isEmpty ? ($0.label, $0.frame, 48) : ($0.value, $0.frame, 80) })   // as long as read() leaves them
+        let titles = list.filter { $0.role == "AXStaticText" && Mask.isPasswordLabel($0.label) }
+        return zip(list, texts).map { control, text in
+            let typed = ["AXTextField", "AXTextArea", "AXComboBox"].contains(control.role) && !Judge.looksFor(control.label)   // not a menu nor a box that tells of passwords
+            if typed, titles.contains(where: { Mask.isTitled(control.frame, by: $0.frame) }) {   // shown, it may be given as the field's name
+                return (control.label == unnamed || Mask.isPasswordLabel(control.label) ? control.label : Mask.password(control.label), Mask.password(control.value))
+            }
+            return control.value.isEmpty ? (text, "") : (Mask.cover(control.label, cut: 48), typed ? Mask.value(text, of: control.label) : text)
+        }
+    }
+
+    private func remember(_ list: [ScreenControl], anew: Bool = false) {
+        var found: [String: String] = [:]
+        for (control, sent) in zip(list, ElementMap.covered(list)) {
+            if sent.label != control.label { found[control.label] = sent.label }
+            if sent.value != control.value { found[control.value] = sent.value }
+        }
+        lock.lock(); defer { lock.unlock() }
+        if anew { told = found } else { told.merge(found) { $1 } }
+    }
+
+    /// What is said of a step, as it leaves: a name read cut short, or in pieces, is covered as in the list.
+    func covered(_ value: Any) -> Any {
+        if let text = value as? String {
+            lock.lock(); let names = told; lock.unlock()
+            if let name = names[text] { return name }
+            return Mask.cover(names.filter { $0.key.count > 3 }.sorted { $0.key.count > $1.key.count }.reduce(text) { $0.replacingOccurrences(of: $1.key, with: $1.value) })
+        }
+        if let list = value as? [Any] { return list.map(covered) }
+        return (value as? [String: Any]).map { $0.mapValues(covered) } ?? value
+    }
+
+    /// The controls a covered name (« Compte [masqué] ») may mean; nil for an ordinary name, which is looked for as usual.
+    static func hidden(_ label: String, in list: [ScreenControl]) -> [ScreenControl]? {
+        guard fold(label).contains("masqu") else { return nil }
+        let wanted = Snapper.normalize(label), same = zip(list, covered(list)).filter { Snapper.normalize($1.label) == wanted }
+        let found = same.filter { $0.label != $1.label }.map(\.0)
+        return !found.isEmpty ? found : same.isEmpty && label.range(of: written, options: .regularExpression) != nil ? [] : nil
+    }
+    private static let written = #"(?i)[\[(]\s*masqu[ée]\s*[\])]"#   // Mask.mark, as a model writes it back
+
+    /// What the model says a step is about, for the person's eyes: « [masqué] » is the number on the line of the control it gives. "" when that
+    /// cannot be told: the question names the control itself.
+    private static func inFull(_ about: String, beside number: Int?, in list: [ScreenControl]) -> String {
+        let marks = about.components(separatedBy: Mask.mark).count - 1
+        guard marks > 0 || about.range(of: written, options: .regularExpression) != nil else { return about }
+        guard marks < 2, let aimed = list.first(where: { $0.id == number }) else { return "" }
+        let numbers = Set(Consent.line(of: aimed, in: list).flatMap { Mask.numbers(in: $0.label) })
+        guard numbers.count == 1, let number = numbers.first else { return "" }
+        return about.replacingOccurrences(of: written, with: NSRegularExpression.escapedTemplate(for: number), options: .regularExpression)
+    }
+
+    /// A call that names a control as the model got it, covered: with its real name, when its number or the list tells which it is.
+    func uncovered(_ args: [String: Any]) -> [String: Any] {
+        var args = args, number = (args["element"] as? NSNumber)?.intValue ?? (args["element"] as? String).flatMap { Int($0) }
+        lock.lock(); let list = sent; lock.unlock()
+        if let label = args["label"] as? String, let given = number, let found = ElementMap.hidden(label, in: list), let one = found.first(where: { $0.id == given }) ?? (found.count == 1 ? found[0] : nil) {
+            (args["element"], args["label"], number) = (one.id, one.label, one.id)
+        }
+        if let about = args["about"] as? String { args["about"] = ElementMap.inFull(about, beside: number, in: list) }
+        return args
+    }
+
+    /// Whether this is such a name, of the list the brain was sent.
+    func isHidden(_ label: String) -> Bool {
+        lock.lock(); let list = sent; lock.unlock()
+        return ElementMap.hidden(label, in: list) != nil
     }
 
     // MARK: Matching names
@@ -277,9 +358,10 @@ final class ElementMap {
     static func names(of app: NSRunningApplication, budget: TimeInterval = 0.25, limit: Int = 90) -> [String] {
         var none = Set<pid_t>()
         var seen = Set<String>()
-        return read(budget: budget, limit: limit, webEnabled: &none, app: app, menus: false)
-            .filter { $0.role != "AXStaticText" && $0.label != "(champ)" }
-            .map(\.label)
+        let list = read(budget: budget, limit: limit, webEnabled: &none, app: app, menus: false)
+        return zip(list, covered(list))
+            .filter { $0.0.role != "AXStaticText" && $0.0.label != "(champ)" }
+            .map(\.1.label)
             .filter { seen.insert(Snapper.normalize($0)).inserted }
     }
 

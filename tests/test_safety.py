@@ -1,8 +1,10 @@
 """The rails: what Talaria refuses, what it asks about, and what it must leave alone."""
+import json
 from pathlib import Path
 
 import pytest
 
+from talaria import safety
 from talaria.safety import DEFAULT_BLOCKED_DOMAINS, Policy, contains_payment_secret
 
 POLICY = Policy()
@@ -338,3 +340,42 @@ def test_what_starts_any_command_may_be_a_terminal():
 def test_only_what_no_other_thing_is_called_tells_which_one_it_is(label, which):
     from talaria.safety import identifies
     assert identifies(label) is which
+
+
+# ── What never leaves: cards, IBANs, keys, passwords ─────────────────────────
+SECRETS = json.loads((Path(__file__).parent / "secrets.json").read_text(encoding="utf-8"))   # the Mac's self-test reads it too
+
+
+def whole(text):
+    """Some are written in pieces: their shape is one that our own search for secrets refuses in a file."""
+    return "".join(text)
+
+
+@pytest.mark.parametrize("name, text, expected", SECRETS["cover"], ids=[row[0] for row in SECRETS["cover"]])
+def test_a_number_or_a_password_is_covered(name, text, expected):
+    assert safety.cover(whole(text)) == expected
+    assert safety.cover(expected) == expected, "covered twice, it stays the same"
+
+
+@pytest.mark.parametrize("name, text", SECRETS["leave"], ids=[row[0] for row in SECRETS["leave"]])
+def test_an_ordinary_text_is_left_alone(name, text):
+    assert safety.cover(whole(text)) == whole(text)
+
+
+@pytest.mark.parametrize("name, text, limit, expected", SECRETS["cut"], ids=[row[0] for row in SECRETS["cut"]])
+def test_a_text_cut_inside_a_number(name, text, limit, expected):
+    assert safety.cover(whole(text), limit) == expected
+
+
+@pytest.mark.parametrize("name, limit, controls, expected", SECRETS["lists"], ids=[row[0] for row in SECRETS["lists"]])
+def test_a_number_written_over_several_controls(name, limit, controls, expected):
+    assert safety.cover_all(controls, limit) == expected
+
+
+def test_an_answer_is_covered_through_and_through():
+    answer = {"ok": False, "error": "« Carte 4242 4242 4242 4242 » is gone", "changed": ["12", {"name": "4242 4242 4242 4242"}], "typed": 3}
+    assert safety.covered(answer) == {"ok": False, "error": "« Carte [masqué] » is gone", "changed": ["12", {"name": "[masqué]"}], "typed": 3}
+
+
+def test_a_number_can_still_be_refused_when_typed():
+    assert contains_payment_secret("4242 4242 4242 4242") == "card" and contains_payment_secret("FR76 3000 6000 0112 3456 7890 189") == "iban"

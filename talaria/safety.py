@@ -555,6 +555,232 @@ def contains_payment_secret(text: str) -> Optional[str]:
     return None
 
 
+# ── What never leaves this computer: cards, IBANs, keys, passwords ───────────
+# Covered at the exits only (a model, a voice, a journal, a trace); inside, a name stays whole. The same rules as Mask.swift,
+# held together by tests/secrets.json. Nothing to do with contains_payment_secret, which stops what is typed.
+MARK = "[masqué]"
+_GAP = "[ \\t\\r\\n.\\-\u00a0\u2000-\u200b\u200e\u202f\u2060\u2010-\u2013]"   # up to three of them between two groups
+_NEXT_RE, _FIGURES_RE = re.compile(_GAP + "{1,3}"), re.compile(r"\d+")
+_COUNTRY_RE = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=(?i:iban)))(?=([A-Za-z]{{2}}{_GAP}?\d{{2}}(?:{_GAP}{{0,3}}[A-Za-z0-9]){{11,30}}))")
+_IBAN_SIZES = "AD24AE23AL28AT20AZ28BA20BE16BG22BH22BR29BY28CH21CR22CY28CZ24DE22DK18DO28EE20EG29ES24FI18FO18FR27GB22GE22GI23GL18GR27GT28HR21HU28IE22IL23IQ23" \
+              "IS26IT27JO30KW30KZ20LB28LC32LI21LT20LU20LV21MC27MD24ME22MK19MR27MT31MU30NL18NO15PK24PL28PS29PT25QA29RO24RS22SA24SE24SI19SK24SM27ST25SV28TL23TN24TR26UA29VA22VG24XK20"
+_IBAN_SIZE = {_IBAN_SIZES[i:i + 2]: int(_IBAN_SIZES[i + 2:i + 4]) for i in range(0, len(_IBAN_SIZES), 4)}
+_CARD_GROUPS = {(4, 4, 4, 4), (4, 6, 5), (4, 6, 4), (4, 4, 4, 3), (4, 4, 4, 4, 3)}
+_CARD_WORD_RE = re.compile(r"(?i)cart[ea]|card|karte|tarjeta|diners|visa|cb\b")
+_W = r"[A-Za-z0-9_\-]"
+_KEYS_RE = re.compile("(?<![A-Za-z0-9])(?:" + "|".join((
+    rf"sk-(?={_W}*\d){_W}{{16,}}", r"(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}", r"gh[pousr]_[A-Za-z0-9]{30,}", r"github_pat_\w{30,}", rf"glpat-{_W}{{20,}}",
+    r"xox[abeprs]-[A-Za-z0-9\-]{10,}", r"(?:AKIA|ASIA)[A-Z0-9]{16}", rf"AIza{_W}{{30,}}", r"AQ\.[\w\-.]{16,}", rf"ya29\.{_W}{{20,}}", r"eyJ[\w\-]{10,}\.[\w\-.]{10,}",
+    rf"SG\.{_W}{{16,}}\.{_W}{{16,}}", r"hf_[A-Za-z0-9]{30,}", r"npm_[A-Za-z0-9]{30,}", rf"pypi-{_W}{{40,}}", r"xkeysib-[A-Za-z0-9\-]{40,}", r"whsec_[A-Za-z0-9+/=]{20,}",
+    r"gsk_[A-Za-z0-9]{20,}", rf"GOCSPX-{_W}{{16,}}", r"shp(?:at|ca|ss|pa)_[a-fA-F0-9]{24,}", rf"\d{{8,10}}:AA{_W}{{30,}}")) + ")"
+    r"|(?<=[Bb]earer )[\w\-.=+/]{16,}|(?<=[Bb]asic )(?![A-Z]?[a-z]+(?:/[A-Z]?[a-z]+)*(?![A-Za-z0-9+/=]))[A-Za-z0-9+/]{12,}={0,2}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=hooks\.slack\.com/services/)[^\s\"'«»]{20,}")
+# What is written after a name that says key or password, in a text or in a line of the list (« champ «Mot de passe» = «…» »).
+_NAMED_RE = re.compile(r"(?i)(?:secret|token|api[ _\-]?key|cl[ée] api|clave api|api-schl[üu]ssel|(?:secret|private|encryption|signing|account|access|master)[ _\-]?key(?:_id|_base)?)[\"'»]?\s*[:=]\s*[\"'«]?([^\s\"'«»]{16,})")
+_PASSWORD_RE = re.compile(r"(?i)(?:mot de passe|\bmdp|pass(?:word|wd|phrase|wort)|(?:\b|_)pass(?=\s*=)|\bpwd|contrase[ñn]a|kennwort)[^:=\n]{0,20}[:=]\s*[\"'«]?([^\s\"'«»]{4,})")
+_ODD_RE = re.compile(r"\d|[^\w\-'’.,…•●*]")   # else a word: « obligatoire », « contactez-nous », or the dots of a password's field
+_TANGLE_RE = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/=_\-]{40,}")
+_PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
+_EDGE_RE = re.compile(rf"(?:(?<![A-Za-z0-9])[A-Za-z]{{2}}{_GAP}?\d{{2}}(?:{_GAP}{{0,3}}[A-Za-z0-9]){{4,}}|(?<!\d)\d(?:{_GAP}{{0,3}}\d){{5,18}}"
+                      r"|(?<![A-Za-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|SG\.|hf_|npm_|pypi-|gsk_|GOCSPX-|shp)[\w\-.]*)(?=\W{0,3}$)")
+_FOUR_RE = re.compile(r"\s*\d{4}\s*")
+
+
+def _issuer(digits: str) -> bool:
+    """The first figures of a card, for its length."""
+    n, two, three, four = len(digits), int(digits[:2]), int(digits[:3]), int(digits[:4])
+    if n in (13, 19):
+        return digits[0] == "4" or n == 19 and two in (62, 65)
+    if n == 14:
+        return two in (36, 38) or 300 <= three <= 305
+    if n == 15:
+        return two in (34, 37)
+    return n == 16 and (digits[0] == "4" or 51 <= two <= 55 or 2221 <= four <= 2720 or four in (6011, 6304) or two in (62, 65, 67)
+                        or 644 <= three <= 649 or 3528 <= four <= 3589 or 2200 <= four <= 2204)
+
+
+def _tangled(word: str) -> bool:
+    """Letters and figures that change places many times: a key, not a path nor a name."""
+    kinds = [ch.isdigit() for ch in word if ch.isalnum()]
+    return any(ch.islower() for ch in word) and any(ch.isupper() for ch in word) and sum(a != b for a, b in zip(kinds, kinds[1:])) >= 6 \
+        and max(map(len, word.split("/"))) >= 20
+
+
+def _cards(text: str) -> list[tuple[int, int]]:
+    """Whole groups of figures only: « 2 4242… » is an amount and something else."""
+    groups = [m.span() for m in _FIGURES_RE.finditer(text)]
+    linked = [i > 0 and _NEXT_RE.fullmatch(text, groups[i - 1][1], groups[i][0]) is not None for i in range(len(groups))]
+    four = [b - a == 4 for a, b in groups]
+
+    def broken(a: int, b: int) -> bool:   # these two are not on the same line
+        return re.search(r"[\r\n]", text[groups[a][0]:groups[b][1]]) is not None
+
+    def row(a: int, b: int) -> tuple[int, int]:   # the groups of four that stand together around these, on their line if they have one
+        low, high, over = a, b, broken(a, b)
+        while low > 0 and linked[low] and four[low - 1] and (over or not broken(low - 1, low)):
+            low -= 1
+        while high + 1 < len(groups) and linked[high + 1] and four[high + 1] and (over or not broken(high, high + 1)):
+            high += 1
+        return low, high
+    found, table, a = [], [], 0
+    while a < len(groups):
+        digits, sizes, end = "", [], None
+        for b in range(a, len(groups)):
+            if b > a and not linked[b]:
+                break
+            digits, sizes = digits + text[groups[b][0]:groups[b][1]], [*sizes, groups[b][1] - groups[b][0]]
+            if len(digits) > 19:
+                break
+            alone = len(sizes) == 1
+            shaped = alone or tuple(sizes) in _CARD_GROUPS or sizes == [8, 8] and not broken(a, b) or len(sizes) > 3 and set(sizes) == {1}
+            if len(digits) < 13 or not shaped or not _issuer(digits) or not _luhn_ok(digits):
+                continue
+            if len(digits) == 14 and alone and not _CARD_WORD_RE.search(text[max(0, groups[a][0] - 30):groups[a][0]]):
+                continue   # a SIRET is made the same way
+            end = b
+            break
+        if end is None:
+            a += 1
+            continue
+        low, high = row(a, end)
+        if set(sizes) == {4} and high - low > 4:
+            table.append((a, end, low, high))
+        else:
+            found.append((groups[a][0], groups[end][1]))
+        a = end + 1
+    # More than five groups of four together: a table's row, where one in ten looks like a card, unless cards make half of it.
+    return found + [(groups[a][0], groups[b][1]) for a, b, low, high in table if 8 * sum(low <= c and d <= high for c, d, *_ in table) > high - low]
+
+
+def _hidden(text: str) -> list[tuple[int, int]]:
+    """Where a card, an IBAN, a key or a password is written in this text."""
+    found = _cards(text)
+    for m in _COUNTRY_RE.finditer(text):
+        run = m.group(1)
+        signs, size = [i for i, ch in enumerate(run) if ch.isalnum()], _IBAN_SIZE.get(run[:2].upper(), 99)
+        if len(signs) >= size and _iban_ok(run[:signs[size - 1] + 1]):
+            found.append((m.start(1), m.start(1) + signs[size - 1] + 1))
+    found += [m.span() for rule in (_KEYS_RE, _PEM_RE) for m in rule.finditer(text)]
+    found += [m.span(1) for m in _NAMED_RE.finditer(text) if any(ch.isdigit() for ch in m.group(1))]
+    found += [m.span(1) for m in _PASSWORD_RE.finditer(text) if _ODD_RE.search(m.group(1))]
+    for m in _TANGLE_RE.finditer(text):
+        word = text[text.rfind(" ", 0, m.start()) + 1:m.end()]
+        if _tangled(m.group()) and not re.search(r"://|www\.|\.[a-z]{2,6}/", word):
+            found.append(m.span())
+    for m in re.finditer("…", text):   # a name shortened in a question, or by its own app
+        found += _cut_open(text, max(0, m.start() - 130), m.start())
+    return found
+
+
+def _cut_open(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """A text cut short may end inside a number: what could be the beginning of one goes too."""
+    if (m := _EDGE_RE.search(text, start, end)) is None:
+        return []
+    run = m.group()
+    signs = "".join(ch for ch in run if ch.isalnum())
+    if signs[0].isdigit():   # from one of its groups on, as a card begins: by fours, or eight figures and more in one block
+        groups = [g.span() for g in _FIGURES_RE.finditer(text, m.start(), m.end())]
+        for i, (a, b) in enumerate(groups):
+            sizes, digits = [d - c for c, d in groups[i:]], re.sub(r"\D", "", text[a:m.end()])
+            shaped = sizes[0] == 4 and len(digits) > 5 and (set(sizes[1:-1]) <= {4} or sizes[1] == 6) or len(sizes) == 1 and len(digits) > 7
+            if shaped and text[a - 1:a] != "+" and any(_issuer(digits[:4].ljust(n, "0")) for n in (14, 15, 16)):
+                return [(a, m.end())]
+        return []
+    if signs[:2].isalpha() and signs[2:4].isdigit() and "_" not in run[:5] and "-" not in run[:3]:   # a country, or a few words and an amount
+        return [m.span()] if signs[:2].upper() in _IBAN_SIZE and sum(ch.isdigit() for ch in signs) * 2 >= len(signs) else []
+    return [m.span()]
+
+
+def _joined(places: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    joined: list[tuple[int, int]] = []
+    for a, b in sorted(places):
+        if joined and a <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(b, joined[-1][1]))
+        else:
+            joined.append((a, b))
+    return joined
+
+
+def _marked(text: str, places: Iterable[tuple[int, int]]) -> str:
+    for a, b in reversed(_joined(places)):
+        text = text[:a] + MARK + text[b:]
+    return text
+
+
+def cover(text: str, limit: int = 0) -> str:
+    """The text with « [masqué] » in place of each card, IBAN, key and password. ``limit``: the length at which it may have
+    been cut (0: it is whole)."""
+    return _marked(text, _hidden(text) + (_cut_open(text, 0, len(text)) if limit and len(text) >= limit else []))
+
+
+def hidden_in(text: str) -> list[str]:
+    """What `cover` takes out of it: for the person's own eyes."""
+    return [text[a:b] for a, b in _joined(_hidden(text))]
+
+
+def covered(value: Any) -> Any:
+    """An answer with each of its texts covered."""
+    if isinstance(value, str):
+        return cover(value)
+    if isinstance(value, (list, tuple)):
+        return [covered(item) for item in value]
+    return {key: covered(item) for key, item in value.items()} if isinstance(value, dict) else value
+
+
+def cover_all(names: list[tuple[str, Any]], limit: int = 0) -> list[str]:
+    """The names of a window's controls, covered together: a card can be written in four boxes, an IBAN over two lines.
+    ``names``: each with its frame (x, y, width, height), or None."""
+    hits: dict[int, list[tuple[int, int]]] = {}
+    seen = []   # those that can hold a piece of a number
+    for i, (text, box) in enumerate(names):
+        if (found := _hidden(text) + (_cut_open(text, 0, len(text)) if limit and len(text) >= limit else [])):
+            hits[i] = found
+        if box and box[2] > 0 and any(ch.isdigit() for ch in text):
+            seen.append((i, text, box))
+
+    def together(chain: list[Any]) -> None:
+        text, starts = "", []
+        for _, label, _ in chain:
+            text += " " if text else ""
+            starts.append(len(text))
+            text += label
+        for a, b in _hidden(text):
+            if re.fullmatch(r"\d{8}\D+\d{8}", text[a:b]):   # two numbers of eight, each in its control
+                continue
+            for (i, label, _), start in zip(chain, starts):
+                first, last = max(a, start) - start, min(b, start + len(label)) - start
+                if last > first:
+                    hits.setdefault(i, []).append((first, last))
+
+    def follows(a: Any, b: Any) -> bool:   # on the same row, near enough to go on
+        return abs(a[1] + a[3] / 2 - b[1] - b[3] / 2) < min(a[3], b[3]) * .5 and -a[3] <= b[0] - a[0] - a[2] < 7 * a[3]
+
+    def under(a: Any) -> Any:
+        x, y, _, high = a[2]
+        return next((b for b in seen if 0 <= b[2][1] - y - high + 2 < high * 1.2 and abs(b[2][0] - x) < high * 1.5), None)
+    seen.sort(key=lambda one: one[2][0])
+    led: set[int] = set()
+    for k in range(len(seen)):
+        if k in led:
+            continue
+        chain, at = [seen[k]], k
+        while (after := next((j for j in range(at + 1, len(seen)) if follows(seen[at][2], seen[j][2])), None)) is not None:
+            chain.append(seen[after])
+            led.add(after)
+            at = after
+        if len(chain) == 4 or len(chain) > 1 and not all(_FOUR_RE.fullmatch(text) for _, text, _ in chain):   # else a sheet's row
+            together(chain)
+    goes_on = {below[0] for one in seen if _FOUR_RE.fullmatch(one[1]) and (below := under(one))}   # four figures just above it: a column
+    for one in seen:
+        chain = [one]
+        while len(chain) < 5 and (below := under(chain[-1])):
+            chain.append(below)
+        for n in range(2, min(len(chain), 4) + 1):
+            column = all(_FOUR_RE.fullmatch(text) for _, text, _ in chain[:n])
+            if not column or n == 4 and one[0] not in goes_on and not (len(chain) > 4 and _FOUR_RE.fullmatch(chain[4][1])):
+                together(chain[:n])
+    return [_marked(text, hits.get(i, ())) for i, (text, _) in enumerate(names)]
+
+
 def hosts_in(text: str) -> list[str]:
     """Every host-like token in free text or code (URLs, bare domains)."""
     # "https://user@paypal.com/" is paypal.com: the user part of an address is dropped (an e-mail stays an e-mail).

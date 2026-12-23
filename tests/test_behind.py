@@ -424,3 +424,30 @@ def test_how_they_want_to_be_spoken_to_comes_before_the_rules_and_a_change_count
     first, second = [app.asked[n][0][0]["content"] for n in (0, 1)]
     assert 0 <= first.index("Appelle-moi chef.") < first.index("You have no hands")
     assert "Sois bref." in second and "chef" not in second
+
+
+IBAN, CARD = "FR76 3000 6000 0112 3456 7890 189", "4242 4242 4242 4242"
+
+
+@pytest.mark.parametrize("window, found", [({"title": f"Relevé {IBAN}"}, True), ({"title": "Relevé", "covered": True}, True), ({"title": "Relevé"}, False)])
+def test_the_window_they_ask_about_gives_no_number_and_a_covered_one_is_explained_once(monkeypatch, window, found):
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("web_search", {"query": "banque"})), reply("C'est ton relevé."))
+    app.ask("C'est quoi, ça ?")
+    app.wait("look")
+    app.say(type="results", id="behind-1", image="AAAA", app="Aperçu", personal=False, **window)
+    app.wait("done")
+    assert IBAN not in sent(app, 2) and sent(app, 1).count(brain.covered_note()[:60]) == sent(app, 2).count(brain.covered_note()[:60]) == int(found)
+
+
+def test_what_a_page_or_their_notes_hold_is_covered_before_it_reaches_the_model(monkeypatch):
+    monkeypatch.setitem(globals(), "MEMORY", f"Son compte pro : {IBAN}.")
+    page = json.dumps({"results": [{"content": f"Payer par carte : {CARD}. " + "Ligne. " * 9000}]})
+    app = App(monkeypatch, reply("", ("recall", {})), reply("", ("web_extract", {"urls": ["https://banque.example/aide"]})), reply("Voilà."), dispatch=lambda name, args: page)
+    app.ask("Regarde https://banque.example/aide et dis-moi mon compte.")
+    app.wait("done")
+    asked = sent(app, 2)
+    assert "Son compte pro : [masqué]." in asked and "Payer par carte : [masqué]." in asked and IBAN not in asked and CARD not in asked
+    assert asked.count(brain.covered_note()[:60]) == 1
+    app.say(type="task", id="t1", text="Bonjour", image="AAAA")   # the capsule's own request, with the same notes
+    app.wait("done", task_id="t1")
+    assert "Son compte pro : [masqué]." in sent(app, 3) and IBAN not in sent(app, 3)

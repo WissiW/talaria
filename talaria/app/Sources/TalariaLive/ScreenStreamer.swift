@@ -3,21 +3,32 @@ import ScreenCaptureKit
 
 /// The live view of the screen: a frame every `frameInterval` seconds (skipped when nothing changed),
 /// and a fresh one right after each action. Talaria's own windows (pill, drawings) are left out, and those that Veil names.
+/// Each is read here first, and what Mask names in it is covered (ScreenReader): one that could not be read does not leave.
 final class ScreenStreamer {
-    var onFrame: ((Data) -> Void)?
+    /// The picture, when it was taken, and whether something in it was covered.
+    var onFrame: ((Data, Date, Bool) -> Void)?
+    /// A look without its picture, which could not be read. `first`: the one before had its own.
+    var onUnread: ((_ first: Bool) -> Void)?
+    var reader = ScreenReader.shared
+    private(set) var unreadAt = Date.distantPast   // when the last of those was taken
+    private(set) var reading = 0.0                 // how long the last reading took
     /// Asked before every frame: false hides the screen (a protected app or site is in front).
     var mayShow: (() -> Bool)?
     var onHidden: (() -> Void)?
 
     private(set) var displayBounds = CGDisplayBounds(CGMainDisplayID())
     private var filter: SCContentFilter?
-    private let configuration = SCStreamConfiguration()
+    let configuration = SCStreamConfiguration()
+    private var sent = CGSize.zero                 // the size it leaves at, in pixels; it is taken, and read, at the screen's own
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "talaria.screen")
     private var busy = false
     private var lastSignature = 0
     private var lastSent = Date.distantPast
     private var hiddenAnnounced = false
+    private var unreadAnnounced = false
+    private var restUntil = Date.distantPast
+    private var shownAt = Date.distantPast         // when the last picture that left was taken
     private var displays: [SCDisplay] = []          // the screens there are, to follow the window being worked on
     // What the filter leaves out: Talaria itself, and what is protected.
     private var leftApps: [SCRunningApplication] = []
@@ -28,6 +39,8 @@ final class ScreenStreamer {
 
     /// Self-test: the picture that is taken when this is left out; no screen is read.
     static var testShot: ((Veil.Cover) -> CGImage?)?
+    /// Self-test: the screen that picture is of, in points, and its pixels per point.
+    static var testScreen: (size: CGSize, scale: Double)?
     /// Self-test: starting takes this long, then gives a picture of its own; no screen is read.
     static var testStart: Double?
     private var testStarts = 0
@@ -45,7 +58,12 @@ final class ScreenStreamer {
             testPicture = Data("écran \(testStarts)".utf8)
             return
         }
-        if Self.testShot != nil { filter = SCContentFilter(); return }
+        if Self.testShot != nil {
+            filter = SCContentFilter()
+            widest = maxWidth
+            if let screen = Self.testScreen { fit(CGRect(origin: .zero, size: screen.size), scale: screen.scale) }
+            return
+        }
         // The windows that are not on the screen too: a password app that is hidden is left out before it shows.
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // The screen the user is working on: the one under the mouse (the main one otherwise).
@@ -104,12 +122,17 @@ final class ScreenStreamer {
     }
 
     private func show(_ display: SCDisplay) {
-        filter = Self.filter(display, without: leftApps, and: leftWindows)
-        displayBounds = CGDisplayBounds(display.displayID)
+        let filter = Self.filter(display, without: leftApps, and: leftWindows)
+        self.filter = filter
         shownID = display.displayID
-        let size = ScreenStreamer.frameSize(display: CGSize(width: display.width, height: display.height), maxWidth: widest)
-        configuration.width = Int(size.width)
-        configuration.height = Int(size.height)
+        fit(CGDisplayBounds(display.displayID), scale: Double(filter.pointPixelScale))
+    }
+
+    private func fit(_ bounds: CGRect, scale: Double) {
+        displayBounds = bounds
+        sent = Self.frameSize(display: bounds.size, maxWidth: widest)
+        configuration.width = Int(bounds.width * max(1, scale))
+        configuration.height = Int(bounds.height * max(1, scale))
     }
 
     /// With two screens, the one the work is on: the window in front, when it moved to the other screen.
@@ -129,29 +152,38 @@ final class ScreenStreamer {
         testPicture = nil
         lastSignature = 0
         hiddenAnnounced = false
+        unreadAnnounced = false
+        restUntil = .distantPast
+        reader.forget()
     }
 
-    /// A frame now, sent even if unchanged; waits for it (up to a second) so the model's next decision
+    /// Until the picture under way, if any, has left.
+    func waitUntilIdle() {
+        let limit = Date().addingTimeInterval(1.5 + ScreenReader.limit)
+        while queue.sync(execute: { busy || starting }), Date() < limit { usleep(10_000) }
+    }
+
+    /// A frame now, sent even if unchanged; waits for it (up to a second, and its reading) so the model's next decision
     /// sees the result of the action it just took.
     func captureNowAndWait() {
-        // One already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead.
-        let limit = Date().addingTimeInterval(1.5)
-        while queue.sync(execute: { busy || starting }), Date() < limit { usleep(10_000) }
+        waitUntilIdle()   // one already under way (taken while the user spoke) shows the moment before: ours comes after it, not instead
         let done = DispatchSemaphore(value: 0)
         queue.async { [weak self] in
             guard let self else { done.signal(); return }
             self.capture(force: true) { done.signal() }
         }
-        _ = done.wait(timeout: .now() + 1.0)
+        _ = done.wait(timeout: .now() + 1.0 + 2 * ScreenReader.limit)
     }
 
+    /// Self-test: a picture of the timer's.
+    func testTick() { queue.sync { capture(force: false, completion: nil) } }
     /// Self-test: another capture is under way.
     func testBusy(_ on: Bool) { queue.sync { busy = on } }
     /// Self-test: a screen that takes this long to settle.
     static var testSettle: Double?
 
     /// After an action: watch the screen until it stops changing (a page loading, a menu opening), up to
-    /// `maxWait`, then send that frame. Returns how long it took. Blocks: call it off the main thread.
+    /// `maxWait`, then send that frame. Returns how long it took to settle. Blocks: call it off the main thread.
     @discardableResult
     func captureSettled(maxWait: Double) -> Double {
         if let seconds = Self.testSettle { usleep(useconds_t(seconds * 1_000_000)); return seconds }
@@ -171,9 +203,10 @@ final class ScreenStreamer {
         var first: [UInt8]?
         var previous: [UInt8]?
         var changed = false
-        var still: CGImage?, taken: SCContentFilter?
+        var still: CGImage?, taken: SCContentFilter?, at = started
         while Date().timeIntervalSince(started) < maxWait {
             taken = queue.sync { _ = self.covered(fresh: false); return self.filter }
+            at = Date()
             // The photo before this one may show what has come up since: it does not stand in for one that failed.
             guard let filter = taken, let image = grab(filter) else { still = nil; break }
             let thumb = Self.thumbnail(image)
@@ -190,16 +223,10 @@ final class ScreenStreamer {
             previous = thumb
             usleep(40_000)
         }
+        let settled = Date().timeIntervalSince(started)
         // Else the screens changed meanwhile, or something protected came up: another one is taken.
-        if let still, queue.sync(execute: { self.covered(fresh: true) }), taken === self.filter, mayShow?() ?? true, let jpeg = Self.jpeg(still) {
-            queue.sync {
-                self.lastSignature = Self.signature(jpeg)
-                self.lastSent = Date()
-            }
-            onFrame?(jpeg)
-        } else {
-            captureNowAndWait()
-        }
+        if let still, let taken, let shot = small(still), send(still, shot, taken, at: at) { return settled }
+        captureNowAndWait()
         return Date().timeIntervalSince(started)
     }
 
@@ -276,8 +303,8 @@ final class ScreenStreamer {
 
     /// Runs on `queue`. `tries`: how many pictures were taken for nothing, something protected having come up meanwhile.
     private func capture(force: Bool, tries: Int = 0, completion: (() -> Void)?) {
-        if let testPicture { onFrame?(testPicture); completion?(); return }
-        guard filter != nil, !busy else { completion?(); return }
+        if let testPicture { onFrame?(testPicture, Date(), false); completion?(); return }
+        guard filter != nil, !busy, force || Date() >= restUntil else { completion?(); return }
         if let mayShow, !mayShow() {
             if !hiddenAnnounced {
                 hiddenAnnounced = true
@@ -293,31 +320,65 @@ final class ScreenStreamer {
         if force { followFrontWindow() }
         _ = covered(fresh: false, more: tries > 0)   // a page that answers late one time in two would come and go
         guard let filter = self.filter else { busy = false; completion?(); return }
+        let at = Date()
         shoot(filter) { [weak self] image in
             guard let self else { completion?(); return }
-            self.queue.async {
+            DispatchQueue.global(qos: .userInitiated).async {   // not on `queue`: the reading takes a moment
                 var again = false
                 defer {
-                    self.busy = false
-                    if again, tries < 2 { self.capture(force: force, tries: tries + 1, completion: completion) } else { completion?() }
+                    self.queue.async {
+                        self.busy = false
+                        if again, tries < 2 { self.capture(force: force, tries: tries + 1, completion: completion) } else { completion?() }
+                    }
                 }
-                guard let image, let jpeg = Self.jpeg(image) else { return }
-                let signature = Self.signature(jpeg)
-                let stale = Date().timeIntervalSince(self.lastSent) > 6
-                if force || stale || signature != self.lastSignature {
-                    // Something protected came up while it was taken: that picture goes nowhere, another one is taken. The filter
-                    // may have been made again for it meanwhile, by a look after an action: this one was taken with the old one.
-                    again = !(self.covered(fresh: true, more: true) && filter === self.filter && self.mayShow?() ?? true)
-                    guard !again else { return }
-                    self.lastSignature = signature
-                    self.lastSent = Date()
-                    self.onFrame?(jpeg)
-                }
+                guard let image, let shot = self.small(image),
+                      self.queue.sync(execute: { force || Date().timeIntervalSince(self.lastSent) > 6 || shot.signature != self.lastSignature }) else { return }
+                again = !self.send(image, shot, filter, at: at)
             }
         }
     }
 
-    static func jpeg(_ image: CGImage) -> Data? {
+    private typealias Small = (image: CGImage, jpeg: Data, signature: Int)
+
+    /// The picture at the size it leaves at, before anything is covered: what tells whether the screen changed.
+    private func small(_ image: CGImage) -> Small? {
+        guard let small = ScreenReader.scaled(image, to: sent == .zero ? CGSize(width: image.width, height: image.height) : sent), let jpeg = Self.jpeg(small) else { return nil }
+        return (small, jpeg, Self.signature(jpeg))
+    }
+
+    /// The only way a picture becomes one that may leave: it is read at the screen's own pixels, and covered at the size it leaves at, `small`.
+    /// `size`: what it shows, in points. nil: it could not be read, and goes nowhere. Waits: never on the main thread.
+    static func covered(_ image: CGImage, _ small: CGImage, of size: CGSize, by reader: ScreenReader) -> (jpeg: Data, covered: Bool)? {
+        guard let places = reader.places(in: image, of: size), let jpeg = ScreenReader.painted(small, places, of: size).flatMap(jpeg) else { return nil }
+        return (jpeg, !places.isEmpty)
+    }
+
+    /// The only way out of the screen's own: the picture is read, covered, and what is protected looked for once more, for the reading takes a moment. False:
+    /// that picture goes nowhere and another is to be taken, for something protected came up meanwhile, or the filter was made again for it,
+    /// by another look: this one was taken with the old one. Not on `queue`.
+    private func send(_ image: CGImage, _ shot: Small, _ filter: SCContentFilter, at: Date) -> Bool {
+        let began = Date(), left = Self.covered(image, shot.image, of: displayBounds.size, by: reader)
+        return queue.sync {
+            reading = Date().timeIntervalSince(began)
+            restUntil = Date().addingTimeInterval(reading * 4)   // the timer's pictures leave the Mac some air
+            guard covered(fresh: true, more: true), filter === self.filter, mayShow?() ?? true else { return false }
+            guard let left else {
+                unreadAt = at
+                onUnread?(!unreadAnnounced)
+                unreadAnnounced = true
+                return true
+            }
+            guard at >= shownAt else { return true }   // a later one has left while it was being read
+            shownAt = at
+            unreadAnnounced = false
+            lastSignature = shot.signature
+            lastSent = Date()
+            onFrame?(left.jpeg, at, left.covered)
+            return true
+        }
+    }
+
+    private static func jpeg(_ image: CGImage) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62])
     }
@@ -350,7 +411,7 @@ final class ScreenStreamer {
     /// Screen points per frame pixel: 1.6 on a 3440-point ultra-wide sent 2150 pixels wide. The model's
     /// aiming error grows by the same factor, and so does the snapping radius.
     var pointsPerFramePixel: Double {
-        configuration.width > 0 ? max(1, Double(displayBounds.width) / Double(configuration.width)) : 1
+        sent.width > 0 ? max(1, Double(displayBounds.width) / Double(sent.width)) : 1
     }
 
     /// Screen points to model coordinates (0…1000 across the frame), for the list of controls.

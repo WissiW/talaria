@@ -56,9 +56,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Your day, on a Mac**
 
-- Ask "What do I have this afternoon?", "What's on tomorrow?", "this week?" or "When is my next appointment?" and
-  Talaria answers from the Mac's Calendar, without opening a window and without using a model request. On a long day
-  it tells the first few and how many remain. (An idea of WissiW, #15.)
+- With the GPT-Live voice, ask "What do I have this afternoon?", "What's on tomorrow?", "this week?" or "When is my next
+  appointment?" and Talaria answers from the Mac's Calendar, without opening a window and without using a model request.
+  On a long day it tells the first few and how many remain. (An idea of WissiW, #15.)
 - Less simple questions ("Am I free on Friday?", "What about Monday, and Tuesday?") are answered from the Calendar
   too. The model only says which days to read.
 - macOS asks for your permission at your first question about the calendar, never at launch. Talaria only reads it. If

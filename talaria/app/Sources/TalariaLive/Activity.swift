@@ -525,7 +525,7 @@ final class Activity: ObservableObject {
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
             "update": update, "permissions": Permissions.state(),
-            "items": items.suffix(120).map(Self.plain),
+            "items": Array(record.suffix(120)),   // the page may be in the next picture of the screen
             "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError, "color_error": colorError,
             "plan": plan.stages.map { ["text": $0.text, "state": $0.state.rawValue] }, "why": plan.why,
             "choices": choices.map { ["title": $0.title, "detail": $0.detail] }, "question": question,

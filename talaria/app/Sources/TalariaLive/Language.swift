@@ -219,6 +219,9 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Talaria is not looking at this window (protected).", "Talaria no mira esta ventana (protegida).", "Talaria sieht dieses Fenster nicht an (geschützt)."),
     "Le cerveau de Talaria n'a pas démarré : %@":
         ("Talaria's brain did not start: %@", "El cerebro de Talaria no arrancó: %@", "Talarias Gehirn ist nicht gestartet: %@"),
+    "Le cerveau de Talaria ne répond pas. Réessaie dans un instant.":
+        ("Talaria's brain isn't answering. Try again in a moment.", "El cerebro de Talaria no responde. Inténtalo de nuevo en un momento.",
+         "Talarias Gehirn antwortet nicht. Versuch es gleich noch einmal."),
     "GPT-Live ne répond pas. Réessaie dans un instant.":
         ("GPT-Live is not answering. Try again in a moment.", "GPT-Live no responde. Inténtalo de nuevo en un momento.", "GPT-Live antwortet nicht. Versuche es gleich noch einmal."),
     "La session GPT-Live s'est terminée.":
@@ -325,8 +328,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("a card number", "un número de tarjeta", "eine Kartennummer"),
     "un IBAN":
         ("an IBAN", "un IBAN", "eine IBAN"),
-    "%@ est un site protégé (banque, paiement ou impôts).":
-        ("%@ is a protected site (bank, payment or taxes).", "%@ es un sitio protegido (banco, pagos o impuestos).", "%@ ist eine geschützte Website (Bank, Zahlung oder Steuern)."),
+    "%@ est protégé : Talaria n'y va pas.":
+        ("%@ is protected: Talaria doesn't go there.", "%@ está protegido: Talaria no va ahí.", "%@ ist geschützt: Talaria geht dort nicht hin."),
     "Le quota de ta clé Gemini est atteint. Attends qu'il se renouvelle, ou vérifie la facturation sur aistudio.google.com.":
         ("Your Gemini key has reached its quota. Wait for it to renew, or check billing at aistudio.google.com.", "Tu clave de Gemini ha alcanzado su cuota. Espera a que se renueve o revisa la facturación en aistudio.google.com.", "Das Kontingent deines Gemini-Schlüssels ist erreicht. Warte, bis es sich erneuert, oder prüfe die Abrechnung auf aistudio.google.com."),
     "Oui":

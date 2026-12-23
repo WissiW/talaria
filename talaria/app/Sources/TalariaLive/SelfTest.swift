@@ -5177,7 +5177,10 @@ enum SelfTest {
             ("un bouton sans nom d'une messagerie", { slack(); nameless(["AXButton", "AXWindow"]) }, [type("ok"), icon]), ("rien de lisible sous le clic", slack, [type("ok"), icon]),
             ("espace sur le bouton", { room.front(["Mail"], [("AXButton", "Envoyer")], focus: ("Envoyer", ["AXButton", "AXWindow"])) }, [press("space")]),
             ("taper « dans » le bouton", slack, [type("ok", ["label": "Envoyer"])]),
-            ("une page qui se dit une autre", page("https://verif.example/", "ChatGPT"), [type("ok", enter: true, send)]),
+            ("une question à un assistant", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok", enter: true, send)]), ("son bouton", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok"), click("Envoyer le message")]),
+            ("Entrée dans l'app d'un assistant", app("ChatGPT", "Message ChatGPT"), [type("ok"), press("return")]),
+            ("un choix qui ouvre un lien à tous", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXRadioButton", "Anyone with the link")]) }, [click("Anyone with the link")]),
+            ("espace sur ce choix", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXCheckBox", "Anyone with the link")], focus: ("Anyone with the link", ["AXCheckBox", "AXWebArea", "AXWindow"])) }, [press("space")]),
             ("Répondre", box("Votre réponse", "Répondre"), [type("ok"), click("Répondre")]), ("Poster", box("Quoi de neuf ?", "Poster"), [type("ok"), click("Poster")]), ("Tweeter", box("Quoi de neuf ?", "Tweeter"), [type("ok"), click("Tweeter")]),
             ("Antworten", box("Deine Antwort", "Antworten"), [type("ok"), click("Antworten")]), ("Responder", box("Tu respuesta", "Responder"), [type("ok"), click("Responder")]), ("Mettre en ligne", issue2, [type("ok"), click("Mettre en ligne")]),
             ("un commentaire qu'on enregistre", box("Ajouter un commentaire", "Enregistrer"), [type("ok"), click("Enregistrer")]), ("Entrée dans un commentaire", box("Ajouter un commentaire", "OK"), [type("ok"), press("return")]),
@@ -5205,7 +5208,7 @@ enum SelfTest {
         func shows(_ front: () -> Void, _ steps: Step...) -> String { front(); return room.ask(steps).shown }
         func seconds(_ keys: String) -> String { L("J'appuie sur %@", keys) }
         let looking = { room.front(["Slack"], chat: true, [("AXTextField", "Rechercher")], focus: ("Rechercher", ["AXTextField", "AXWindow"])) }
-        let word = app("Microsoft Word", "Page 1"), sheet = page("https://docs.google.com/spreadsheets/d/x", "Budget - Google Sheets"), chatgpt = page("https://chatgpt.com/", "ChatGPT", "Envoyer le message")
+        let word = app("Microsoft Word", "Page 1"), sheet = page("https://docs.google.com/spreadsheets/d/x", "Budget - Google Sheets")
         let cases = [("chercher quelqu'un", shows(looking, type("Paul", enter: true, ["label": "Rechercher"])), ""), ("chercher, puis Entrée", shows(looking, type("Paul"), press("return")), ""),
             ("le nom sous « À »", shows(app("Slack", "À :", chat: true), type("Paul", enter: true, ["label": "À :"]), press("return")), ""), ("à la ligne", shows(slack, type("a"), press("shift+return")), ""), ("le champ « Envoyer un message »", shows(app("Slack", "Envoyer un message", chat: true), click("Envoyer un message"), type("ok", ["label": "Envoyer un message"])), ""),
             ("un texte à envoyer, pas encore parti", shows(issue, type("ok", send)), ""), ("un bouton sans nom, rien à envoyer", shows({ slack(); nameless(["AXButton", "AXWindow"]) }, icon), ""),
@@ -5218,10 +5221,31 @@ enum SelfTest {
             ("où aller", shows(app("Slack", "Où souhaitez-vous aller ?", chat: true), type("Paul"), press("return")), ""), ("le titre d'une conversation", shows(app("Discord", "Titre du fil", chat: true), type("Paul"), press("return")), ""),
             ("⌘↩ dans Notion", shows(page("https://www.notion.so/x", "Courses | Notion"), type("a"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ dans un document en ligne", shows(page("https://docs.google.com/document/d/x", "Devis - Google Docs"), type("a"), press("cmd+return")), seconds("⌘↩")),
             ("⌘↩ dans Colab", shows(page("https://colab.research.google.com/x", "essai.ipynb - Colab"), type("a"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ dans une base", shows(app("TablePlus", "Requête"), type("select 1"), press("cmd+return")), seconds("⌘↩")),
-            ("⌘↩ dans les Rappels", shows(app("Rappels", "Nouveau rappel"), type("Pain"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ sans rien d'écrit", shows(app("Suivi", "Nom"), press("cmd+return")), seconds("⌘↩")),
-            ("une question à un assistant", shows(chatgpt, type("Résume ce texte", enter: true, send)), seconds("↩")), ("son bouton", shows(chatgpt, type("Résume ce texte"), click("Envoyer le message")), L("Je clique sur « %@ »", "Envoyer le message"))]
+            ("⌘↩ dans les Rappels", shows(app("Rappels", "Nouveau rappel"), type("Pain"), press("cmd+return")), seconds("⌘↩")), ("⌘↩ sans rien d'écrit", shows(app("Suivi", "Nom"), press("cmd+return")), seconds("⌘↩"))]
             .filter { $0.1 != $0.2 }.map { "\($0.0) : « \($0.1) »" }
         check("Ce qui n'envoie rien ne demande rien, ou garde ses trois secondes", cases.isEmpty, cases.joined(separator: " | "))
+
+        // A link opened to everyone, taken from the keyboard: by what has it, else by what the window holds.
+        let everyone = "Anyone with the link", byReturn = "? " + L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", everyone) + " [allow]", bySpace = "? " + L("Je clique sur « %@ » ?", everyone) + " [allow]"
+        func sharing(_ focus: (name: String, roles: [String])?) -> () -> Void {
+            { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXTextField", "Nom"), ("AXMenuItem", "Limité"), ("AXMenuItem", everyone)], focus: focus) }
+        }
+        let links = ["manual", "off"].flatMap { mode -> [(String, String, String)] in
+            hermes(room, approvals: mode)
+            return [("Entrée", shows(sharing(nil), press("return")), byReturn), ("espace", shows(sharing(("", ["AXMenu", "AXWebArea", "AXWindow"])), press("space")), bySpace), ("taper puis Entrée", shows(sharing(nil), type("tous", enter: true)), byReturn),
+                    ("le choix d'un menu du Mac", shows(sharing((everyone, ["AXMenuItem", "AXWindow"])), press("return")), byReturn), ("un autre choix", shows(sharing(("Limité", ["AXMenuItem", "AXWindow"])), press("return")), ""),
+                    ("un champ", shows(sharing(("Nom", ["AXTextField", "AXWebArea", "AXWindow"])), type("Paul", enter: true)), "")].map { ("\($0.0) (\(mode))", $0.1, $0.2) }
+        }.filter { $0.1 != $0.2 }.map { "\($0.0) : « \($0.1) »" }
+        hermes(room, approvals: "manual")
+        check("Un lien ouvert à tous depuis le clavier attend un oui", links.isEmpty, links.joined(separator: " | "))
+
+        // A blank or a line break right after Tab, in one text: Tab may have gone to « Envoyer », that it presses.
+        let tabs = [("espace", slack, type("ok\t ")), ("Entrée", issue, type("ok\t", enter: true)), ("la fenêtre de l'agent", { room.front(["Hermes"], [("AXButton", "Send"), ("AXTextArea", "Message")], focus: ("Message", area)) }, type("ok\t "))].filter { _, front, step in
+            front()
+            let out = room.ask([step])
+            return !(out.left.isEmpty && out.sent.isEmpty && (out.out["error"] as? String ?? "").contains("Tab"))
+        }.map(\.0) + [("un tableur", sheet, "a\t b"), ("une fiche", app("Fiches", "Nom"), "Jean\tDupont")].filter { _, front, text in front(); return room.ask([type(text)]).out["ok"] as? Bool != true }.map(\.0)
+        check("Un blanc tapé juste après Tab n'appuie sur aucun bouton", tabs.isEmpty, tabs.joined(separator: ", "))
 
         // 3. The words are in their field when the question comes; one yes, one message.
         var there: [String] = [], asked = 0

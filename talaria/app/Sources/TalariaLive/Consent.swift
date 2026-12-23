@@ -210,10 +210,15 @@ enum Consent {
         let name = control.name, button = pressed.contains(control.kind) || !waits.isEmpty && control.kind == "lien"
         if says("sends_not", name) || waits.isEmpty && says("sends_later", name) { return "" }
         if does(control, sendWords) { return "send" }
-        if does(control, publishWords) || button && says("posts", name) || ["ligne", "texte"].contains(control.kind) && ["post", "posten"].contains(plain(name)) {
+        if does(control, publishWords) || opensToAll(control) || button && says("posts", name) || ["ligne", "texte"].contains(control.kind) && ["post", "posten"].contains(plain(name)) {
             return plain(name).contains("envoi") ? "send" : "publish"
         }
         return !waits.isEmpty && button && (says("answers", name) || waits == "message" && says("done", name)) ? "send" : ""
+    }
+
+    /// This opens a link to everyone: a radio or a box does it as a button does.
+    static func opensToAll(_ control: Named) -> Bool {
+        control.kind != "texte" && does((kind: ["onglet", "case"].contains(control.kind) ? "bouton" : control.kind, name: control.name), publishWords.filter { $0.contains(" ") })
     }
 
     /// Whether what waits beside a button called so may change what it does.

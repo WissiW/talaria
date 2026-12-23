@@ -884,9 +884,7 @@ final class SafetyGuard {
         func sender(_ names: [Consent.Named]) -> Verdict? {
             let names = names.filter { !$0.name.isEmpty }, does = names.first { !Consent.goes([$0]).isEmpty || Consent.mayAnswer($0.name) && !Consent.goes([$0], waits: beside()).isEmpty }?.name
             guard let name = does ?? (goes ? (called.isEmpty ? names.first?.name : called) : nil), !name.isEmpty else { return nil }
-            // A question to an assistant goes to nobody.
-            return Consent.goes(names) != "publish" && intent != "publish" && Self.has(fold(name), "^(?:envoyer|send|enviar|senden)(?:(?: le| el| die)? (?:message|prompt|mensaje|nachricht))?$") && frontIsAssistant
-                ? .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) : click(name)
+            return click(name)
         }
         /// A text waits to be sent here: a button without a name could be the one that does it, whatever the model calls it.
         func waiting() -> Bool { typed().map { $0.leaves || inPost($0) || Consent.writesTo($0.field) } ?? false }
@@ -915,6 +913,15 @@ final class SafetyGuard {
             }
             let word = confirmWord(in: name)
             return asked([(kind, name)], waits: word != nil) ?? sender([(kind, name)]) ?? word.map { _ in .confirm(L("Je clique sur « %@ »", String(name.prefix(40)))) }
+        }
+        /// Return or a space that may take the choice that opens a link to everyone: it has the keyboard, or nothing tells what has.
+        func shares(_ focus: (name: String, roles: [String])?, space: Bool) -> Verdict? {
+            let kind = focus.map { ElementMap.kind($0.roles.first ?? "") } ?? "", named = focus.map { !Consent.nameless($0.name) } ?? false
+            if kind == "champ", focus?.roles.first != "AXComboBox" { return nil }
+            let choices = named && ["bouton", "lien", "menu", "case", "onglet"].contains(kind) ? [(kind, focus?.name ?? "")] : front().window
+            guard let link = choices.first(where: Consent.opensToAll).map({ Consent.short($0.name) }) else { return nil }
+            _ = front()   // what they say yes to
+            return .ask(space ? L("Je clique sur « %@ » ?", link) : L("Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?", link), control: "", kind: "allow")
         }
         /// What a click lands on: the control aimed at, and what is really under the point.
         func landed() -> (names: [Consent.Named], roles: [String]) {
@@ -958,7 +965,8 @@ final class SafetyGuard {
             if point != nil || !called.isEmpty, !field, let name = (under.names + [(under.names.first?.kind ?? "", called)])
                 .first(where: { !Consent.goes([$0]).isEmpty && ($0.kind == "bouton" || !Judge.messageBox($0.name)) })?.name { return click(name) }
             // Nothing leaves before its Return: a text to send is typed at once.
-            if submit, goes || returns(in: place, typed) { return frontIsAssistant ? .confirm(L("J'appuie sur %@", Activity.keys("return"))) : press("return") }
+            if submit, goes || returns(in: place, typed) { return press("return") }
+            if own == nil, point == nil, submit || !text.isEmpty && text.allSatisfy(\.isWhitespace), let link = shares(Inspector.focus(), space: !submit) { return link }
             if let word { return .confirm(L("Je clique sur « %@ »", shortLabel(args, fallback: word))) }
         case "press_keys":
             let combo = Self.normalizedCombo((args["keys"] as? String) ?? "")
@@ -975,7 +983,8 @@ final class SafetyGuard {
             let sends = goes || (combo == "return" ? returns(in: nil, typed) : shortcutSends(combo, waiting, typed))
             let waits = declared || sends || confirmKeys.contains(combo)
             if let ask = asked([], waits: waits, keys: combo, typing: Consent.textKeys.contains(combo) && Inspector.textHasFocus()) { return ask }
-            if sends, !frontIsAssistant { return press(combo) }
+            if sends { return press(combo) }
+            if space || Judge.endsLine(combo), let link = shares(Inspector.focus(), space: space) { return link }
             if waits { return .confirm(L("J'appuie sur %@", Activity.keys(combo))) }
         case "drag":
             if let into = bin(from: point, to: to, in: page()) {
@@ -1034,12 +1043,9 @@ final class SafetyGuard {
         return confirmKeys.contains(combo) && !frontIsDocument && typed() != nil
     }
 
-    /// An assistant is in front, by its app's name or its page's address (a title says what it wants): what is written there goes to nobody.
-    private var frontIsAssistant: Bool {
-        let here = here
-        guard here.web else { return here.app.contains { Self.has(fold($0), "^(?:chatgpt|claude|gemini|(?:microsoft )?copilot|perplexity|le chat|grok|deepseek)$") } }
-        let host = here.url.flatMap { URLComponents(string: $0)?.host?.lowercased() } ?? ""
-        return Self.has(host, "^(?:www\\.)?(?:chatgpt\\.com|chat\\.openai\\.com|claude\\.ai|gemini\\.google\\.com|copilot\\.microsoft\\.com|perplexity\\.ai|chat\\.mistral\\.ai|grok\\.com|chat\\.deepseek\\.com)$")
+    /// Typed as it is, this text goes to the next control with Tab, then presses it: a blank or a Return right after it, outside a document.
+    func pressesAfterTab(_ text: String, submit: Bool) -> Bool {
+        !text.contains(where: \.isNewline) && Self.has(text + (submit ? "\n" : ""), "\t[ \n]") && (!frontIsDocument || Judge.place(here.app) == .agent)
     }
 
     /// The model says that this sends, or publishes.

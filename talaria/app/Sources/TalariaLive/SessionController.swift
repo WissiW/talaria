@@ -3639,6 +3639,9 @@ final class SessionController {
         if name == "press_keys", SafetyGuard.normalizedCombo((args["keys"] as? String) ?? "") == "delete", safety.here.app.contains("Finder"), !Inspector.writes() {
             return ["ok": false, "error": "Not pressed: Delete alone does nothing in the Finder. cmd+delete puts what is selected in the bin."]
         }
+        if name == "type_text", args["paste"] as? Bool != true, safety.pressesAfterTab((args["text"] as? String) ?? "", submit: args["submit"] as? Bool == true) {
+            return ["ok": false, "error": "Nothing was typed: after Tab the keyboard may be on a button, that a blank or Return presses. Give the field by its number, or press that button by itself."]
+        }
         let own = shown(name, args, at: point, to: end, aimed: aimed) { late() != nil }
         var rails = safety.check(tool: name, args: own.judged ? args.merging(["intent": "none"]) { $1 } : args, at: point, aimed: aimed, target: target, to: end,
                                  front: { before = before ?? front(); return before! }, page: { self.elements.known(within: 1) },

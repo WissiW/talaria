@@ -1049,7 +1049,7 @@ const CSS = `
 
 @container (max-width:40rem){.tal-two{grid-template-columns:minmax(0,1fr)}.tal h1{font-size:2rem}.tal .tal-big{font-size:1.55rem}.tal .tal-big[data-long]{font-size:1.12rem}}
 @container (max-width:38rem){.tal-picks{width:100%}.tal .tal-picks .tal-select{flex:1}}
-@container (max-width:30rem){.tal-picks{flex-direction:column}.tal-seg,.tal .tal-select{width:100%}.tal .tal-seg button{padding:0 6px}}
+@container (max-width:30rem){.tal .tal-where{padding:3.1rem 20px 0}.tal-picks{flex-direction:column}.tal-seg,.tal .tal-select{width:100%}.tal .tal-seg button{padding:0 6px}}
 @media (prefers-reduced-motion:reduce){.tal *,.tal *::before,.tal *::after{animation:none!important;transition:none!important}}
 `
 

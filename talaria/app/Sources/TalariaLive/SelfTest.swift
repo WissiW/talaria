@@ -864,6 +864,7 @@ enum SelfTest {
         check("Quand il grandit, son haut ne bouge pas", air.hang(NSSize(width: 505, height: 240)).maxY == air.hang(words).maxY, "")
         check("La barre des menus cachée garde sa place", plainScreen(0, hidden: true).hang(words).maxY == plainScreen(0).hang(words).maxY && airScreen(0, hidden: true).band >= 37.5, "\(airScreen(0, hidden: true).band)")
         check("Sans encoche, la moitié basse de la sphère sort de la barre des menus", plain.half(NSSize(width: 58, height: 58)) == NSRect(x: 2641, y: 1021, width: 58, height: 29), "\(plain.half(NSSize(width: 58, height: 58)))")
+        check("… et du bord de l'écran quand la barre est cachée, jamais dans le vide", plainScreen(0, hidden: true).half(NSSize(width: 58, height: 58)).maxY == 1080, "\(plainScreen(0, hidden: true).half(NSSize(width: 58, height: 58)))")
         let near = [NSPoint(x: 855, y: 1030), NSPoint(x: 760, y: 1000), NSPoint(x: 855, y: 1090)], far = [NSPoint(x: 855, y: 960), NSPoint(x: 700, y: 1030), NSPoint(x: 855, y: 1130)]
         check("Assez près de l'encoche, elle s'y range ; plus loin, non", near.allSatisfy(air.takes) && !far.contains(where: air.takes), "")
         let real = DispatchQueue.main.sync { NSScreen.screens.map(TopScreen.init) }
@@ -1022,7 +1023,7 @@ enum SelfTest {
         hold(1); letGo()
         check("… et la tenir n'ouvre aucun micro", look { presses == 1 && ears.isEmpty && !behind.pill.testVisible() }, "")
 
-        look { behind.take = { taken.append($0) }; behind.cancel = { cancelled += 1 } }
+        look { behind.take = { taken.append($0); return nil }; behind.cancel = { cancelled += 1 } }
         fresh()
         press(); hold(0.25)
         check("Avant 0,4 s, rien ne se montre et aucun micro ne s'ouvre", look { presses == 0 && ears.isEmpty && !behind.pill.testVisible() }, "")
@@ -1166,7 +1167,8 @@ enum SelfTest {
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
         if kind == "results": say({**done, "text": "C'est un mail sur " + m.get("title", "?"), "personal": True})
         if kind != "task": continue
-        if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."})
+        if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."}); "longuement" in text and later(0.5, {"type": "announce", "text": "# Les trois devis\\n" + "**Devis B** : le moins cher, livré en `10 jours`.\\n" * 20 + "Voir le compa", "missing": 640})
+        elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
         elif "bouton" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Envoyer"}}})
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
@@ -1232,10 +1234,12 @@ enum SelfTest {
         func gone() -> Bool { !look { behind.pill.testVisible() } }
         func click() { look { _ = behind.pill.testDrag(from: 0, up: 29, by: .zero) }; wait(0.3) }
         func square() { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }; wait(0.2) }
-        func yes() { look { behind.pill.onYes?(0) } }
+        /// The mouse, that far from the right end of the glass, whatever is there.
+        func tap(_ right: CGFloat) { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - right - Pill.size.width / 2, up: 29, by: .zero) } }
+        func yes() { wait(0.9); look { behind.pill.onYes?(0) } }  // the card has been there a moment
         func no() { look { behind.pill.onCancel?() } }
         func fresh() { look { for number in 0..<200 { behind.withdraw("behind-\(number)") }; behind.tuck(); idle = 0; away = 0; full = false; presses = 0; spot = FakeSpot() }; wait(0.4) }
-        let screen = L("J'ai besoin de l'écran quelques secondes.")
+        let screen = L("J'ai besoin de l'écran quelques secondes."), card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
 
         // The gate: a gesture asked behind is never made, whichever way it comes.
         for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "ouvre Notes", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut"] {
@@ -1270,6 +1274,52 @@ enum SelfTest {
         fresh()
 
         before = session.testActions.count
+        ask("ferme la fenêtre", reads: false); _ = until { text() == screen }
+        tap(134); wait(0.25); tap(134); wait(0.4)
+        check("Un clic déjà parti quand la carte arrive ne dit pas « Vas-y »", session.testActions.count == before && look { spot.backs == 0 } && text() == screen, "\(session.testActions.suffix(from: before)), \(text())")
+        wait(0.4); tap(134)
+        check("… un clic sur la carte, oui", until { session.testActions.count == before + 1 }, "\(session.testActions.suffix(from: before))")
+        look { session.stop(reason: "") }; wait(0.4); fresh()
+
+        // What the capsule in front is about to do is never hidden: neither its seconds, nor its question.
+        func front() -> (seen: Bool, left: Int?) { look { (session.testPill().testPanel()?.alphaValue == 1, Activity.shared.countdown?.left) } }
+        look { Activity.shared.atTop = true }
+        _ = session.testGoLive(brain: command)
+        look { session.testGoesLive(); session.testPill().show() }; wait(1)
+        before = session.testActions.count
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() } }
+        look { session.testType("Trouve le bouton Envoyer") }
+        wait(4.5)
+        let unseen = front(), unsent = session.testActions.count == before
+        look { down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("")) }
+        var counted: [Int] = []
+        let sentThen = until(9) { let now = front(); if now.seen, let left = now.left, counted.last != left { counted.append(left) }; return session.testActions.count > before }
+        check("Rangée en haut et cachée par ta demande : elle n'envoie rien ; revenue, ses trois secondes se voient", unsent && !unseen.seen && unseen.left == 3 && sentThen && counted == [3, 2, 1],
+              "\(unsent), \(unseen), \(counted), \(session.testActions.suffix(from: before))")
+        look { session.testEscape(); behind.tuck() }; wait(0.6)
+        before = session.testActions.count
+        session.testAskSeconds = 2
+        ask("Compare les trois devis"); _ = until { text() == card }
+        look { session.testType("Cherche la commande à payer") }
+        _ = until { session.testAsking != nil }
+        wait(3)
+        let number = session.testAsking?.number ?? 0, waits = !front().seen
+        no(); _ = until { front().seen }
+        look { session.testYes(number) }; wait(0.3)
+        let hasty = session.testActions.count
+        wait(0.4); look { session.testYes(number) }
+        check("Sa question attend de même, et le clic de la carte d'avant ne lui dit pas oui", number != 0 && waits && hasty == before && until { session.testActions.count == before + 1 }, "\(number), \(waits), \(hasty - before), \(session.testActions.suffix(from: before))")
+        session.testAskSeconds = 60
+        look { session.stepAside(true); session.setPlace("free") }
+        let free = front().seen
+        look { session.setPlace("top") }
+        let under = front().seen
+        look { session.stepAside(false) }
+        check("Changée de place pendant qu'elle est cachée : là où on la voit, elle se voit", free && !under && front().seen, "\(free), \(under)")
+        look { session.stop(reason: "") }; wait(0.6)
+        look { Activity.shared.atTop = false }; fresh()
+
+        before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
         no(); wait(0.5)
         check("« Plus tard » : la sphère cuivrée, seule", sphere() && mode() == .confirm && session.testActions.count == before, "\(mode()), \(text())")
@@ -1279,6 +1329,15 @@ enum SelfTest {
         yes(); wait(0.3)
         check("Plus personne devant l'écran : c'est non", gone() && session.testActions.count == before, text())
         fresh()
+        for words in ["stop", "annule", "laisse tomber"] {
+            ask("ferme la fenêtre"); _ = until { text() == screen }
+            no(); wait(0.5)
+            ask(words, reads: false)
+            let said = text() == L("C'est arrêté.")
+            wait(1.2)
+            check("« Plus tard », puis « \(words) » : la question s'en va pour de bon", said && gone(), "\(said), \(mode()), \(text())")
+            fresh()
+        }
         look { Activity.shared.phase = .live; Activity.shared.countdown = ("Envoyer ?", 3, 3) }
         ask("ferme la fenêtre"); wait(0.4)
         let waited = gone()
@@ -1372,6 +1431,11 @@ enum SelfTest {
         check("Au travail : le bord de l'encoche tourne, rien d'autre", gone() && look { edge.look == .turning }, "\(look { edge.look }), \(text())")
         look { behind.pill.mainScreen = { plain }; behind.pill.hangsOn = plain; behind.tuck() }; wait(0.6)
         let half = look { behind.pill.testPanel()?.frame == plain.half(NSSize(width: 58, height: 58)) && behind.activity.line?.half == true }
+        look { full = true }; wait(0.8)
+        let film = gone()
+        look { full = false }
+        check("… rien par-dessus une app en plein écran, et elle revient après", film && until { look { behind.pill.testVisible() && behind.activity.line?.half == true } }, "\(film)")
+        wait(0.4)
         look { _ = behind.pill.testDrag(from: 0, up: 15, by: .zero) }; wait(0.3)
         let status = L("Je m'en occupe : « %@ »", "Une demande lente")
         check("Sans encoche, la moitié de la sphère ; un clic dit où ça en est", half && text() == status, "\(half), \(text())")
@@ -1396,7 +1460,6 @@ enum SelfTest {
         fresh()
 
         // The agent.
-        let card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
         ask("Compare les trois devis")
         let honest = until { text() == card }
         no(); wait(0.4)
@@ -1404,6 +1467,11 @@ enum SelfTest {
         ask("Compare les trois devis"); _ = until { text() == card }
         yes()
         check("Oui : ton agent commence, le bord tourne", until { sent("task").last?["agent"] as? String == "Compare les trois devis" && look { edge.look == .turning } }, "\(sent("task").last ?? [:])")
+        before = session.testActions.count
+        var door = look { session.errand("Trouve le bouton Envoyer") }
+        wait(0.6)
+        check("Ce qu'il demande à Talaria de faire à l'écran est refusé", door["ok"] as? Bool == false && door["error"] as? String == "behind" && session.testActions.count == before && look { session.phase == .idle }, "\(door), \(session.testActions.suffix(from: before))")
+        look { session.stop(reason: "") }; wait(0.4)
         look { away = 250 }
         press(0.1); wait(0.2)
         check("Où il en est", text() == L("Ton agent travaille depuis %@ min : « %@ »", "4", "Compare les trois devis"), text())
@@ -1416,6 +1484,12 @@ enum SelfTest {
         fresh()
         press(0.1); wait(0.2); square()
         check("Le carré arrête l'agent", text() == L("J'ai arrêté ton agent.") && until { !sent("stop_agent").isEmpty }, text())
+        door = look { session.errand("Rien") }
+        look { session.stop(reason: "") }
+        look { away = 40 }
+        let reopened = look { session.errand("Rien") }
+        look { session.stop(reason: ""); away = 0 }
+        check("À peine arrêté, il peut finir son geste : toujours refusé ; puis la porte rouvre", door["error"] as? String == "behind" && reopened["ok"] as? Bool == true, "\(door), \(reopened)")
         wait(1.3)
         check("… et rien ne revient de lui", gone() && look { edge.look != .turning }, "\(text()), \(look { edge.look })")
         ask("Compare vite les devis"); _ = until { text() == card }
@@ -1429,6 +1503,55 @@ enum SelfTest {
         look { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }
         look { brains.last?.send(["type": "stop_agent"]) }  // it fails, whatever the reason
         check("Arrêté pendant la veille : elle le dit", until { text() == L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait.") } && mode() == .error, text())
+        fresh()
+
+        before = session.testActions.count
+        ask("Compare les trois devis", reads: false); ask("ferme la fenêtre")
+        _ = until { text() == card }
+        wait(0.9); tap(114)
+        let second = until(2) { text() == screen }
+        wait(0.1); tap(114); wait(0.6)
+        check("Un double-clic sur « Oui » ne dit pas « Vas-y » à la carte d'après", second && session.testActions.count == before && look { spot.backs == 0 } && text() == screen, "\(second), \(session.testActions.suffix(from: before)), \(text())")
+        look { session.stop(reason: "") }; wait(0.4)
+        // The agent works, and a question was put off after it.
+        no(); wait(0.4)
+        ask("stop", reads: false)
+        let one = text(); wait(1.2)
+        check("« Stop » arrête l'agent, et la question remise à plus tard ne revient pas", one == L("J'ai arrêté ton agent.") && gone() && look { edge.look != .turning }, "\(one), \(mode()), \(text())")
+        fresh()
+
+        // The long answer of the agent.
+        ask("Compare longuement les devis"); _ = until { text() == card }
+        yes(); _ = until { text() == neutral }
+        look { behind.pace = 0.05 }
+        click()
+        func scroll(_ view: NSView?) -> NSScrollView? { (view as? NSScrollView) ?? view?.subviews.lazy.compactMap(scroll).first }
+        wait(0.4)
+        let shown = text(), at = look { scroll(behind.pill.testPanel()?.contentView)?.documentVisibleRect ?? .null }
+        check("Une longue réponse s'ouvre à son début", at.minY <= 0 && at.height > 100, "\(at)")
+        check("… sans signes de mise en forme", shown.hasPrefix("Les trois devis\nDevis B : le moins cher, livré en 10 jours.") && !shown.contains("*") && !shown.contains("`"), String(shown.prefix(80)))
+        check("… coupée, elle le dit", shown.hasSuffix("Voir le…\n" + L("La suite est dans Hermes.")), String(shown.suffix(60)))
+        wait(0.8)
+        check("… et reste le temps de la lire", text() == shown, "\(shown.count) caractères")
+        check("… puis s'en va", until(6) { gone() }, "")
+        look { behind.pace = 0.2 }
+        fresh()
+
+        let marked = "```\n## Prix\n| Devis | Prix |\n|---|---:|\n| **A** | 990 € |\n```\n---\n* un [lien](https://example.com)\n- `ls | wc`\n-12 °C, 3 * 4 * 5, mon_fichier_a"
+        check("Le tableau et la liste d'un agent se lisent", Work.unmarked(marked) == "Prix\nDevis · Prix\nA · 990 €\n• un lien\n• ls | wc\n-12 °C, 3 * 4 * 5, mon_fichier_a", Work.unmarked(marked))
+
+        // « Stop », heard late, while the key is held again.
+        press(0.6)
+        let older = look { ears[ears.count - 1] }
+        look { down = true; behind.key(down: true, at: clock); for _ in 0..<12 { clock += 0.05; behind.tick() }; ears.last?.onSound?(0.2); older.onEnd?(.words("stop")) }
+        var listens = true
+        for _ in 0..<12 {
+            wait(0.1)
+            look { clock += 0.05; behind.tick(); ears.last?.onSound?(0.2) }
+            listens = listens && text() == L("Relâche quand tu as fini.") && mode() == .listening
+        }
+        check("Le micro ouvert, « stop » du premier appui ne cache pas la sphère qui écoute", listens && look { ears.last?.isOpen == true }, "\(mode()), \(text())")
+        look { down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("")) }; wait(0.2)
         fresh()
 
         // Each request speaks of the window that was there when its key went down.
@@ -1527,7 +1650,7 @@ enum SelfTest {
     private static func topPhotos(_ edge: NotchEdge, _ folder: String) {
         let air = airScreen(-9_000), plain = plainScreen(-9_000)
         func scene(_ screen: TopScreen, dark: Bool, light: NotchEdge.Look, view: AnyView?, half: Bool = false, lower: CGFloat = 0, height: CGFloat) -> some View {
-            let ink = dark ? Color.white : Color.black, top = half ? screen.band - 29 : screen.band + TopScreen.gap + lower
+            let ink = dark ? Color.white : Color.black, bar = screen.frame.maxY - screen.visible.maxY, top = half ? bar - 29 : screen.band + TopScreen.gap + lower
             return ZStack(alignment: .top) {
                 LinearGradient(colors: dark ? [Color(red: 0.10, green: 0.13, blue: 0.22), Color(red: 0.05, green: 0.06, blue: 0.1)] : [Color(red: 0.55, green: 0.72, blue: 0.9), Color(red: 0.86, green: 0.9, blue: 0.95)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 12) {
@@ -1535,10 +1658,10 @@ enum SelfTest {
                 }
                 .padding(28).frame(width: 690, alignment: .topLeading)
                 .background(dark ? Color(white: 0.13) : .white, in: RoundedRectangle(cornerRadius: 11)).padding(.top, screen.band + 6)
-                HStack(spacing: 16) { Text("Mail").bold(); Text("Fichier"); Text("Édition"); Spacer(); Text("mar. 22 déc.  09:41") }
-                    .font(.system(size: 13)).foregroundStyle(ink.opacity(0.85)).padding(.horizontal, 14).frame(height: screen.band).background(dark ? Color.black.opacity(0.35) : Color.white.opacity(0.45))
+                if bar > 0 { HStack(spacing: 16) { Text("Mail").bold(); Text("Fichier"); Text("Édition"); Spacer(); Text("mar. 22 déc.  09:41") }
+                    .font(.system(size: 13)).foregroundStyle(ink.opacity(0.85)).padding(.horizontal, 14).frame(height: screen.band).background(dark ? Color.black.opacity(0.35) : Color.white.opacity(0.45)) }
                 if let view {
-                    view.offset(y: top).frame(width: 720, height: height, alignment: .top).mask(alignment: .bottom) { Rectangle().frame(height: height - (half ? screen.band : 0)) }
+                    view.offset(y: top).frame(width: 720, height: height, alignment: .top).mask(alignment: .bottom) { Rectangle().frame(height: height - (half ? bar : 0)) }
                 }
                 if let notch = screen.notch {
                     UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10).fill(.black).frame(width: notch.width, height: notch.height)
@@ -1604,6 +1727,9 @@ enum SelfTest {
         DispatchQueue.main.sync { told.1.offer("Il y a deux musées à ce nom. Lequel ?", Choices.make([["title": "Musée des Arts", "detail": "Place du Port"], ["title": "Musée de la Mer", "detail": "Quai des Dunes"]])) }
         line("47 un choix", .init(mode: .muted, text: "Il y a deux musées à ce nom. Lequel ?", button: .stop), height: 290)
         DispatchQueue.main.sync { told.1.dropChoices() }
+        line("49 une longue réponse", .init(mode: .muted, text: "Les trois devis\n1. Devis A : 1 250 €, livré en 10 jours, garantie de deux ans.\n2. Devis B : 990 €, livré en trois semaines, garantie d'un an.\n3. Devis C : 1 480 €, livré en 5 jours, pose comprise.\n"
+            + String(repeating: "Le devis B est le moins cher, mais son délai est le plus long. ", count: 6) + "\n" + L("La suite est dans Hermes."), button: .close), height: 300)
+        line("50 au travail, sans encoche, barre cachée", .init(mode: .behind, half: true), height: 110, screens: [plainScreen(-9_000, hidden: true)])
         // The capsule itself, kept at the top.
         let front = DispatchQueue.main.sync { () -> Pill in
             Activity.shared.atTop = true

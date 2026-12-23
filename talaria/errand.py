@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import companion_setup, link
+from .context import NO_SCREEN
 
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 LIMIT_SECONDS = 180.0
@@ -57,6 +58,8 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
     started = ask({"cmd": "errand", "text": task})
     if not started or not started.get("ok"):
         why = (started or {}).get("error") or "no answer"
+        if why == "behind":
+            return json.dumps({"ok": False, "error": NO_SCREEN})
         return json.dumps({"ok": False, "error": f"Talaria Live did not take the errand ({why}). Use computer_use instead."})
     errand = started["id"]
     begun = seen = clock()

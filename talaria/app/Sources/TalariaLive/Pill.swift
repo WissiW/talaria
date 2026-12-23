@@ -83,6 +83,7 @@ final class Pill: NSObject, NSWindowDelegate {
 
     private func place(_ panel: NSPanel) {
         layout.top = second || activity.atTop
+        unseen = aside && layout.top
         if layout.top {
             if !second || hangsOn == nil { hangsOn = mainScreen() }
             hang(exact: true)
@@ -174,17 +175,25 @@ final class Pill: NSObject, NSWindowDelegate {
     func stepAside(_ on: Bool) {
         guard aside != on else { return }
         aside = on
+        unseen = on && layout.top
+        if !on { back = Date() }
         guard let panel, onScreen, layout.top else { return }
         hang(exact: true)
         panel.alphaValue = on ? 0 : 1
     }
     private var aside = false
+    private var back = Date.distantPast
+    /// Nobody can see what it asks, or is about to do. Read as it is by what counts the seconds, away from the main thread.
+    private(set) var unseen = false
+    /// Nor could they half a second ago: a click is meant for what was there.
+    var justBack: Bool { unseen || layout.top && Date().timeIntervalSince(back) < 0.5 }
 
     /// Its place was changed on the page.
     func changePlace() {
         edge.update()
         guard let panel, onScreen else { return }
         place(panel)
+        panel.alphaValue = unseen ? 0 : 1
         edge.glass(self, out: layout.top)
     }
 
@@ -206,6 +215,8 @@ final class Pill: NSObject, NSWindowDelegate {
             if !layout.top { Kept[Pill.positionKey] = freePlace }  // the way there is not its place
             activity.atTop = true
             layout.top = true
+            unseen = aside
+            panel.alphaValue = unseen ? 0 : 1
             hangsOn = screen
             hang(exact: true)
             edge.glass(self, out: true)
@@ -692,7 +703,7 @@ struct PillView: View {
                                 }
                                 Orb(activity: activity).frame(width: 46, height: 46)
                                 if !left && !sphere {
-                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room, hung: top).padding(.trailing, bare ? 14 : 0).frame(maxWidth: top ? .infinity : nil, alignment: .leading) }
+                                    if !text.isEmpty { Words(text: text, soft: words.yours, long: long, lines: lines, room: room, hung: top, whole: activity.line != nil).padding(.trailing, bare ? 14 : 0).frame(maxWidth: top ? .infinity : nil, alignment: .leading) }
                                     if wide && !(top && !text.isEmpty) { Spacer(minLength: 0) }
                                     controls(extras: beside).fixedSize().frame(height: top ? 46 : nil).frame(maxWidth: held ? .infinity : nil, alignment: .trailing).padding(.trailing, 6)
                                 }
@@ -876,6 +887,8 @@ struct Words: View {
     var room = Words.width
     /// At the top one or two lines face the sphere, and more go on below it: it never moves.
     var hung = false
+    /// It came all at once and no voice reads it: a long one starts at its first words.
+    var whole = false
 
     @Environment(\.flat) private var flat
 
@@ -915,10 +928,10 @@ struct Words: View {
 
     var body: some View {
         if long && flat {
-            label.frame(width: Words.width, height: Words.limit, alignment: .bottom).mask(fade).padding(.vertical, 10)
+            label.frame(width: Words.width, height: Words.limit, alignment: whole ? .top : .bottom).mask(fade).padding(.vertical, 10)
         } else if long {
-            ScrollView { label.frame(maxWidth: .infinity, alignment: .leading) }
-                .defaultScrollAnchor(.bottom)
+            ScrollView { label.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, whole ? 24 : 0) }  // its last line clears the fade
+                .defaultScrollAnchor(whole ? .top : .bottom)
                 .scrollIndicators(.never)
                 .frame(width: Words.width, height: Words.limit)
                 .mask(fade)
@@ -929,7 +942,7 @@ struct Words: View {
     }
 
     private var fade: some View {
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14), .init(color: .black, location: 1)], startPoint: whole ? .bottom : .top, endPoint: whole ? .top : .bottom)
     }
 
     private var label: some View {

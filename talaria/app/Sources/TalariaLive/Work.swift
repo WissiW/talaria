@@ -14,7 +14,7 @@ final class Work {
         var more: [String: Any] = [:]  // sent with the words
     }
     /// What the agent was handed, and the brain that started it.
-    private struct Job { let brain: BrainProcess; let words: String; let began: Date }
+    private struct Job { let brain: BrainProcess; let words: String; let began: Date; var behind = true }
 
     // The app and the Mac; the self-test puts its own.
     var hands: (_ name: String, _ args: [String: Any], _ id: String) -> [String: Any] = { _, _, _ in [:] }
@@ -36,6 +36,7 @@ final class Work {
     private var next: Request?
     private var starting: [String: Request] = [:]  // their yes for the agent is on its way
     private var jobs: [Job] = []
+    private var loose = Date.distantPast  // an agent stopped, or lost, may still be at it until then
     private var asked: (what: [String: Any], at: Date)?  // the last answer, when it was a question
     private var slept = Date.distantPast
     private var uses = 0
@@ -65,18 +66,19 @@ final class Work {
         return look()
     }
 
-    private func take(_ words: String) {
+    private func take(_ words: String) -> String? {
         count += 1
-        if !picks(words) { begin(words, spot: top.spot) }
+        if picks(words) { return nil }
+        if FastPath.parse(words) == .stop { return stopLast() }
+        if FastPath.stopsAgent(words), let job = jobs.last { return stop(job) }
+        begin(words, spot: top.spot)
+        return nil
     }
 
     private func begin(_ words: String, spot: Spot?, answering before: [String: Any]? = nil) {
         var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock())
-        let command = FastPath.parse(words)
-        if command == .stop { return top.note(stopLast()) }
-        if FastPath.stopsAgent(words), let job = jobs.last { return top.note(stop(job)) }
         if Work.givesScreen(words) { return start(request) }
-        if let command, let hand = SessionController.hand(for: command) {
+        if let command = FastPath.parse(words), let hand = SessionController.hand(for: command) {
             // A simple command skips the brain, not the gate.
             _ = hands(hand.name, hand.args, request.id)
             return askScreen(request)
@@ -132,19 +134,24 @@ final class Work {
 
     /// « Stop », said with the key held.
     private func stopLast() -> String {
-        guard let request = next ?? now else { return jobs.last.map(stop) ?? L("C'est arrêté.") }
-        cancel(request.id)
-        return L("C'est arrêté.")
+        if let request = next ?? now { cancel(request.id); return L("C'est arrêté.") }
+        asked = nil
+        top.forget()
+        return jobs.last.map(stop) ?? L("C'est arrêté.")
     }
 
     private func stop(_ job: Job) -> String {
         jobs.removeAll { $0.brain === job.brain }
+        if job.behind { loose = clock().addingTimeInterval(30) }
         job.brain.send(["type": "stop_agent"])
         // It ends the agent, by force if it must, before it goes.
         if job.brain !== brain { DispatchQueue.main.asyncAfter(deadline: .now() + 12) { job.brain.stop() } }
         top.works()
         return L("J'ai arrêté ton agent.")
     }
+
+    /// The agent called from here has the errand of any Hermes agent: the app takes none while it is at work.
+    var agentAtWork: Bool { !starting.isEmpty || jobs.contains(where: \.behind) || clock() < loose }
 
     /// Where the work stands.
     private var status: (text: String, stop: () -> String)? {
@@ -193,7 +200,7 @@ final class Work {
     /// The capsule closes while the agent it called is at work: its brain stays here until the agent has answered.
     func adopt(_ brain: BrainProcess, _ words: String) {
         DispatchQueue.main.async {  // before anything it says from now on
-            self.jobs.append(Job(brain: brain, words: words, began: self.clock()))
+            self.jobs.append(Job(brain: brain, words: words, began: self.clock(), behind: false))
             self.top.works()
         }
         listen(to: brain)
@@ -253,7 +260,8 @@ final class Work {
             if now != nil { over() }
             lost.forEach { top.show(.init(id: $0.id, line: .init(mode: .error, text: SessionController.refusal(why), button: .close), folded: late($0.began))) }
         }
-        if jobs.contains(where: { $0.brain === brain }) {
+        if let job = jobs.first(where: { $0.brain === brain }) {
+            if job.behind { loose = clock().addingTimeInterval(900) }  // nobody is left to end it (AGENT_TIMEOUT_S in brain.py)
             announced(["failed": true, "text": L("Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.")], by: brain)
         }
     }
@@ -357,8 +365,25 @@ final class Work {
         top.works()
         rest()
         let failed = message["failed"] as? Bool == true, asleep = failed && slept > job.began
-        let text = asleep ? L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait.") : Activity.clean(message["text"] as? String ?? "")
+        var text = asleep ? L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait.") : Activity.clean(Work.unmarked(message["text"] as? String ?? ""))
         guard !text.isEmpty else { return }
+        if message["missing"] != nil {
+            text = text.prefix(upTo: text.lastIndex(where: \.isWhitespace) ?? text.endIndex).trimmingCharacters(in: .whitespacesAndNewlines) + "…\n" + L("La suite est dans Hermes.")
+        }
         top.show(.init(id: "agent \(job.began)", line: .init(mode: failed ? .error : .muted, text: text, button: .close), personal: !asleep, folded: late(job.began)))
+    }
+
+    /// The words of an agent without their Markdown, which nothing draws here.
+    static func unmarked(_ text: String) -> String {
+        var text = text
+        for (mark, plain) in [("(?m)^[ \\t]*(?:```.*|(?:[-*_] ?){3,}|\\|?[ :|-]*--[ :|-]*)$\\n?", ""), ("(?m)^[ \\t]*(?:#{1,6}|>)[ \\t]+", ""), ("(?m)^([ \\t]*)[-*+][ \\t]+", "$1• ")] {
+            text = text.replacingOccurrences(of: mark, with: plain, options: .regularExpression)
+        }
+        text = text.components(separatedBy: "\n").map { line in  // a row of a table
+            guard line.hasPrefix("|") else { return line }
+            return line.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }.joined(separator: "\n")
+        if let read = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) { text = String(read.characters) }
+        return text.replacingOccurrences(of: "**", with: "")  // one whose end was cut
     }
 }

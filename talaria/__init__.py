@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 
 from . import commands
 from .batch import run_batch
-from .context import build_context
+from .context import BEHIND, NO_SCREEN, build_context
 from .safety import Policy
 from .errand import run_errand
 from .i18n import tr
@@ -35,6 +35,7 @@ from .tracker import Tracker, session_key
 logger = logging.getLogger(__name__)
 
 _BROWSER_TOOLS = frozenset({"browser_exec", "browser_cdp"})
+_HANDS = frozenset({"talaria_do", "talaria_batch", "computer_use"})
 _IN_BATCH: contextvars.ContextVar[bool] = contextvars.ContextVar("talaria_in_batch", default=False)
 
 
@@ -146,6 +147,9 @@ class Talaria:
 
     # ── hooks ───────────────────────────────────────────────────────────────
     def pre_tool_call(self, tool_name: str = "", args: Any = None, task_id: str = "", **kwargs: Any) -> Any:
+        key = session_key({"task_id": task_id, **kwargs})
+        if tool_name in _HANDS and self.tracker.get(key).behind:
+            return {"action": "block", "message": NO_SCREEN}
         if tool_name == "talaria_do" and (task := " ".join(str((args if isinstance(args, dict) else {}).get("task") or "").split())):
             # Hermes's own approval; its "always" is for that very errand.
             return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.casefold().encode()).hexdigest()[:16],
@@ -153,7 +157,6 @@ class Talaria:
                                   f"Talaria va a hacer esto en tu pantalla: {task}", f"Talaria macht das auf deinem Bildschirm: {task}")}
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
-        key = session_key({"task_id": task_id, **kwargs})
         if not self.guards_apply(key):
             return None
         args = args if isinstance(args, dict) else {}
@@ -198,6 +201,8 @@ class Talaria:
 
     def pre_llm_call(self, session_id: str = "", task_id: str = "", **kwargs: Any) -> Any:
         key = session_key({"session_id": session_id, "task_id": task_id})
+        asked = kwargs.get("user_message")
+        self.tracker.get(key).behind = isinstance(asked, str) and any(line in asked for line in BEHIND.values())
         if not self.live_for(key):
             return None
         return {"context": build_context(guided=self.tracker.get(key).guided)}

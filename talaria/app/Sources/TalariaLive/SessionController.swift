@@ -736,8 +736,12 @@ final class SessionController {
     private var quiet = false
     private var given = false  // opened for what they asked behind: the quiet session answers them, not the agent
 
+    /// The agent called with the key held down is at work: the screen was not given to it.
+    var agentBehind: () -> Bool = { false }
+
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
+        if agentBehind() { return ["ok": false, "error": "behind"] }  // nothing tells whose errand it is
         // A Gemini session has no brain to do it: the agent is told at once, and uses its own computer tools.
         if phase == .connecting || (phase == .live && !useGPT) { return ["ok": false, "error": "busy"] }
         if locked() { return ["ok": false, "error": Self.asleep] }
@@ -1437,6 +1441,7 @@ final class SessionController {
 
     func testHands(_ board: NSPasteboard, _ post: @escaping (CGEvent) -> Void) { actuator.board = board; actuator.testPost = post }
     func testGoesLive() { goLive() }
+    func testPill() -> Pill { pill }
     func testScreen(_ screen: TopScreen) { pill.mainScreen = { screen }; pill.allScreens = { [screen] } }
     func testGemini() { engine = "gemini"; phase = .live }
     func testBrainSays(_ message: [String: Any]) { brainSaid(message) }
@@ -3027,7 +3032,7 @@ final class SessionController {
             talk.unlock()
             if stopped() { break }
             if answer == true { return (true, hand) }
-            if held || answer == false { continue }  // turned down: its stop is on its way
+            if held || answer == false || pill.unseen { continue }  // turned down: its stop is on its way
             tenths += 1
             if tenths % 10 == 0 { pill.countdown(text, left: testAskSeconds - tenths / 10, total: testAskSeconds, asking: (number, control)) }
         }
@@ -3128,7 +3133,7 @@ final class SessionController {
     /// The button: not in the half second after it appeared, meant for what was there before.
     private func clickedYes(_ number: Int) {
         talk.lock(); let early = question.map { Date().timeIntervalSince($0.since) < 0.5 } ?? true; talk.unlock()
-        if !early { agree(number) }
+        if !early, !pill.justBack { agree(number) }
     }
 
     private func agree(_ number: Int) {
@@ -3145,25 +3150,27 @@ final class SessionController {
     /// « Oui… vas-y »: the second half of a yes already taken, no request of its own (under talk).
     private func agreedAlready(_ words: String) -> Bool { Date().timeIntervalSince(agreedAt) < 6 && FastPath.isYes(words, kind: agreedKind) }
 
-    /// A pause before sending. Esc or a refusal cancels; returns true when the action may run.
+    /// A pause before sending, for them to see it: while the capsule is hidden it does not run, and it starts again after.
+    /// Esc or a refusal cancels; returns true when the action may run.
     private func countdown(_ what: String, about: String, generation started: Int) -> Bool {
         talk.lock(); countdownWords = ""; countdownText = about; countdownHeld = .distantPast; talk.unlock()
         lock.lock(); countingDown = true; lock.unlock()
         defer { lock.lock(); countingDown = false; lock.unlock() }
         let seconds = Int(Settings.shared.data.confirmSeconds.rounded())
-        for remaining in stride(from: seconds, to: 0, by: -1) {
-            pill.countdown(what, left: remaining, total: seconds)
-            var tenths = 0
-            while tenths < 10 {
-                usleep(100_000)
-                if currentGeneration != started || stopRequested {
-                    pill.countdown(nil)
-                    pill.note(L("Annulé"), seconds: 2)
-                    return false
-                }
-                talk.lock(); let held = Date().timeIntervalSince(countdownHeld) < 1.5; talk.unlock()  // HOLD in driver.py
-                if !held { tenths += 1 }
+        var left = seconds, tenths = 0
+        pill.countdown(what, left: left, total: seconds)
+        while left > 0 {
+            usleep(100_000)
+            if currentGeneration != started || stopRequested {
+                pill.countdown(nil)
+                pill.note(L("Annulé"), seconds: 2)
+                return false
             }
+            talk.lock(); let held = Date().timeIntervalSince(countdownHeld) < 1.5; talk.unlock()  // HOLD in driver.py
+            let before = left
+            if pill.unseen { (left, tenths) = (seconds, 0) } else if !held { tenths += 1 }
+            if tenths == 10 { (left, tenths) = (left - 1, 0) }
+            if left != before, left > 0 { pill.countdown(what, left: left, total: seconds) }
         }
         pill.countdown(nil)
         return true

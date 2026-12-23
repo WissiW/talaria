@@ -48,9 +48,9 @@ struct TopScreen: Equatable {
         NSRect(x: (middle - size.width / 2).rounded(.down), y: frame.maxY - band - Self.gap - size.height, width: size.width, height: size.height)
     }
 
-    /// The lower half of the sphere, out of the menu bar.
+    /// The lower half of the sphere, out of the menu bar; out of the screen's edge while the bar is hidden.
     func half(_ size: NSSize) -> NSRect {
-        NSRect(x: (middle - size.width / 2).rounded(.down), y: frame.maxY - band - size.height / 2, width: size.width, height: size.height / 2)
+        NSRect(x: (middle - size.width / 2).rounded(.down), y: visible.maxY - size.height / 2, width: size.width, height: size.height / 2)
     }
 
     /// The capsule let go with its sphere there stays at the top.

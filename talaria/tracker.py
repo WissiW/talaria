@@ -47,6 +47,7 @@ class ScreenState:
 class SessionState:
     live: Optional[bool] = None          # None = follow the always_on setting
     guided: bool = False
+    behind: bool = False                 # called with the key held down: the user has not given it their screen
     screen: ScreenState = field(default_factory=ScreenState)
 
 

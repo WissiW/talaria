@@ -5,8 +5,9 @@ import Combine
 /// The second door: the key held down. The sphere comes down at the top of the screen, listens as long as the key is down,
 /// shows the words it understood and hands them over. Nothing here touches the person's window.
 final class Behind {
-    /// Does what was asked, behind. Without it this door is closed: the key is the short press alone, at once.
-    var take: ((String) -> Void)?
+    /// Does what was asked, behind, and gives what there is to say at once. Without it this door is closed: the key is the
+    /// short press alone, at once.
+    var take: ((String) -> String?)?
     /// The square beside their words was pressed: what was just handed over is not to be done.
     var cancel: () -> Void = {}
     /// The key has become a hold: gives the window they have in front, the one they speak of.
@@ -84,6 +85,7 @@ final class Behind {
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words in session?.inFront(words) }
+        session.agentBehind = { [weak work] in work?.agentAtWork ?? false }
         session.onLeaving = { [weak work] brain, words in work?.adopt(brain, words) }
         self.work = work
         phase = Activity.shared.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.works() }
@@ -212,7 +214,7 @@ final class Behind {
             later(3) { [weak self] in self?.tuck() }
         }
         spot = spots[hold]
-        take?(words)
+        if let said = take?(words), shows { note(said) }  // never over the sphere that listens again
     }
 
     // MARK: What is written at the top
@@ -242,7 +244,11 @@ final class Behind {
         later(Self.reading(text), leave)
     }
 
-    private static func reading(_ text: String) -> Double { min(12, max(4, Double(text.count) / 14)) }
+    /// As long as in front. A text longer than its glass is read here from its first words, and no voice says it: all the time it takes.
+    private static func reading(_ text: String) -> Double {
+        let needed = max(4, Double(text.count) / 14)
+        return Words.height(Words.tied(text)) > Words.limit ? needed : min(12, needed)
+    }
 
     private func leave() {
         if pill.isUnderMouse { later(1, leave) } else { tuck() }
@@ -262,11 +268,12 @@ final class Behind {
         toldStatus = false
         activity.dropChoices()
         aside(false)
-        let works = status() != nil
-        edge.working = works && hasNotch
-        // Without a notch the half sphere says it, but not where the open capsule is.
-        pill.say(works && !hasNotch && !capsuleAtTop ? .init(mode: .behind, half: true) : nil)
+        edge.working = status() != nil && hasNotch
+        pill.say(half ? .init(mode: .behind, half: true) : nil)
     }
+
+    /// Without a notch the half sphere says that work goes on, but not where the open capsule is, nor over a whole screen.
+    private var half: Bool { status() != nil && !hasNotch && !capsuleAtTop && !fullScreen() }
 
     /// Some work has begun or is over, or the capsule in front has come or gone.
     func works() {
@@ -324,6 +331,9 @@ final class Behind {
         if out?.slip.id == id { tuck() } else { next() }
     }
 
+    /// « Stop »: put off, a question would only come back.
+    func forget() { waiting.removeAll { $0.answer != nil } }
+
     /// The question their next words may answer.
     var asking: Slip? { ([out?.slip].compactMap { $0 } + waiting.reversed()).first { !$0.choices.isEmpty } }
 
@@ -351,12 +361,13 @@ final class Behind {
 
     /// Nothing tells when the capsule in front is done, nor when an app takes or leaves the whole screen.
     private func poll() {
-        guard !polling, !waiting.isEmpty || resting else { return }
+        guard !polling, !waiting.isEmpty || resting || status() != nil && !hasNotch else { return }
         polling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + pace) { [weak self] in
             guard let self else { return }
             self.polling = false
-            if self.resting, let slip = self.out?.slip, !self.may(slip) { self.putOff(slip); self.tuck() } else { self.next() }
+            if self.resting, let slip = self.out?.slip, !self.may(slip) { self.putOff(slip); self.tuck() }
+            else if !self.next(), self.out == nil, !self.own, !self.key.active, self.half != (self.pill.isOut && self.activity.line?.half == true) { self.putAway() }
         }
     }
     private var polling = false
@@ -365,6 +376,7 @@ final class Behind {
         guard let slip = out?.slip else { return }
         out?.open = open
         presented = Date()
+        since = presented
         if open {
             write(slip.line, slip.choices, stops: slip.stops)
             later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire)
@@ -377,6 +389,7 @@ final class Behind {
         }
     }
     private var presented = Date()
+    private var since = Date()  // when this one took the place of what was there
 
     /// It has been there long enough. A question, a line nobody clicked, or a text nobody was there to read: its sphere stays.
     private func expire() {
@@ -409,6 +422,7 @@ final class Behind {
 
     private func reply(_ reply: Reply) {
         guard let (slip, open) = out, open, let answer = slip.answer else { return }
+        if reply == .yes, Date().timeIntervalSince(since) < 0.5 { return }  // meant for what was there before
         out = nil  // answered once
         own = true
         shown += 1

@@ -252,7 +252,11 @@ final class SessionController {
     /// Told too to the key held down.
     var onNobody: () -> Void = {}
 
-    @objc private func nobodyThere() {
+    /// Self-test: false, and the sleep or the lock of this Mac do not end a trial. Those a trial plays name no sender, and do.
+    static var heedsMac = true
+
+    @objc private func nobodyThere(_ told: Notification) {
+        guard Self.heedsMac || told.object == nil && told.name.rawValue != "com.apple.screenIsLocked" else { return }
         DispatchQueue.main.async { self.onNobody(); if self.phase != .idle { self.stop(reason: L("Mac en veille")) } }
     }
 

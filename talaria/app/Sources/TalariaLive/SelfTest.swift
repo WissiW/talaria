@@ -23,6 +23,8 @@ enum SelfTest {
         Settings.shared.load()
         History.enabled = false
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
+        // With a stand-in brain: this Mac's screen may go dark in the middle, and the trial goes on.
+        SessionController.heedsMac = !["--session", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
         Thread.detachNewThread {
             let live = arguments.contains("--live")
             line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")
@@ -6771,6 +6773,15 @@ enum SelfTest {
         }
         func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
         var timings: [String: Int] = [:]
+
+        // Nobody is there once this Mac's screen is dark: their session closes. A trial that runs meanwhile does not.
+        let dark = { DispatchQueue.main.sync { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: NSWorkspace.shared) } }
+        dark(); pause(0.3)
+        let goesOn = session.phase == .live
+        SessionController.heedsMac = true; dark(); SessionController.heedsMac = false
+        pause(0.3)
+        check("L'écran qui s'éteint ferme la séance de quelqu'un, pas celle d'un essai", goesOn && session.phase == .idle, "\(goesOn), \(session.phase)")
+        _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
 
         // The sound of a session opening, then its hello.
         let wav = Chime.wav

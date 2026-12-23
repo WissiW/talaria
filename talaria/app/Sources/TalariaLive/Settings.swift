@@ -9,6 +9,7 @@ struct SettingsData {
     var cursorSeconds = 0.35            // time the cursor takes to glide to a target: long enough to be seen
     var guidedCursorSeconds = 0.8       // the same, in guided ("slow cursor") mode
     var guided = false
+    var hello = true                    // the sound and the hello when it is called
     var confirmSeconds = 3.0            // pause before a send, payment or deletion
     var frameInterval = 1.0             // seconds between idle screen frames
     var maxFrameWidth = 1280            // frames are scaled down to this width
@@ -38,6 +39,8 @@ struct SettingsData {
         "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
         "boursorama.com", "fortuneo.fr", "hellobank.fr", "monabanq.com", "qonto.com", "shine.fr", "paypal.com",
         "revolut.com", "n26.com", "wise.com", "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr",
+        "1password.com", "1password.eu", "1password.ca", "bitwarden.com", "bitwarden.eu", "dashlane.com", "lastpass.com", "lastpass.eu",
+        "enpass.io", "pass.proton.me", "passwords.google.com", "keepersecurity.com", "keepersecurity.eu", "nordpass.com", "roboform.com",
     ]
     var blockedTitleWords: [String] = [
         "caisse d'epargne", "credit agricole", "bnp paribas", "societe generale", "banque populaire",
@@ -93,7 +96,10 @@ final class Settings {
     private(set) var data = SettingsData()
     private(set) var rules = Rules()   // the plugin's own, never kept in the file
 
+    /// The self-test's own folder: it writes nothing in yours.
+    var testFolder: URL?
     var folder: URL {
+        if let testFolder { return testFolder }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Talaria", isDirectory: true)
@@ -111,6 +117,7 @@ final class Settings {
             if let v = json["cursorSeconds"] as? NSNumber { result.cursorSeconds = v.doubleValue }
             if let v = json["guidedCursorSeconds"] as? NSNumber { result.guidedCursorSeconds = v.doubleValue }
             if let v = json["guided"] as? Bool { result.guided = v }
+            if let v = json["hello"] as? Bool { result.hello = v }
             if let v = json["confirmSeconds"] as? NSNumber { result.confirmSeconds = max(1, v.doubleValue) }
             if let v = json["frameInterval"] as? NSNumber { result.frameInterval = min(5, max(0.25, v.doubleValue)) }
             if let v = json["maxFrameWidth"] as? NSNumber { result.maxFrameWidth = min(2560, max(640, v.intValue)) }
@@ -135,7 +142,7 @@ final class Settings {
     /// Lists coming from the Talaria plugin in Hermes win over the built-in ones (one source of truth).
     func applyGuard(_ guardLists: [String: Any]?) {
         guard let lists = guardLists else { return }
-        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v }
+        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v + AppFinder.ids(v) }
         if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
         if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
         if let v = lists["bank_apps"] as? [String], !v.isEmpty { data.bankApps = v }
@@ -145,16 +152,35 @@ final class Settings {
     /// Self-test: these settings and no rules, never saved.
     func testData(_ data: SettingsData) { (self.data, rules) = (data, Rules()) }
 
+    /// Takes the only place there is for a running Talaria, for each person on this Mac; nil when another copy has it. The
+    /// system gives it back when the app ends, however it ends.
+    static func hold(_ file: URL) -> Int32? {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let place = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard place >= 0, flock(place, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK else { return place }  // cannot tell: it opens
+        close(place)
+        return nil
+    }
+
+    /// A choice made on the page: on the disk, or not at all.
+    func keep(_ change: (inout SettingsData) -> Void) -> Bool {
+        let before = data
+        change(&data)
+        if save() { return true }
+        data = before
+        return false
+    }
+
     func setGuided(_ on: Bool) {
         data.guided = on
         save()
     }
 
-    func save() {
+    @discardableResult func save() -> Bool {
         let d = data
         let json: [String: Any] = [
             "hermesPath": d.hermesPath, "hotKeyCode": d.hotKeyCode, "hotKeyModifiers": d.hotKeyModifiers,
-            "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided,
+            "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided, "hello": d.hello,
             "confirmSeconds": d.confirmSeconds, "frameInterval": d.frameInterval, "maxFrameWidth": d.maxFrameWidth,
             "snapRadius": d.snapRadius, "settleSeconds": d.settleSeconds, "webAccessibility": d.webAccessibility,
             "delegationSettle": d.delegationSettle, "labelWaitSeconds": d.labelWaitSeconds,
@@ -163,9 +189,8 @@ final class Settings {
             "confirmWords": d.confirmWords, "messagingApps": d.messagingApps,
         ]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? raw.write(to: file, options: .atomic)
-        }
+        guard let raw = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return false }
+        return (try? raw.write(to: file, options: .atomic)) != nil
     }
 }
 

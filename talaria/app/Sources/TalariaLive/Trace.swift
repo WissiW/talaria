@@ -14,6 +14,8 @@ enum Trace {
     }()
     static var enabled = true
     static var testSink: ((String) -> Void)?   // self-test: the lines come here, none is written
+    /// Self-test: what was asked is written.
+    static func flush() { queue.sync {} }
 
     static func log(_ text: String) {
         if let testSink { testSink(text); return }
@@ -36,6 +38,12 @@ enum Trace {
             _ = try? handle.seekToEnd()
             let line = clock.string(from: now) + " " + text.replacingOccurrences(of: "\n", with: " ") + "\n"
             try? handle.write(contentsOf: Data(line.utf8))
+        }
+    }
+
+    static func erase() {
+        queue.sync {
+            for name in ["trace.log", "trace.log.1"] { try? FileManager.default.removeItem(at: Settings.shared.folder.appendingPathComponent(name)) }
         }
     }
 

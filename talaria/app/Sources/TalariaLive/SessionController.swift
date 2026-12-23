@@ -254,13 +254,32 @@ final class SessionController {
     }
     func testOpened(_ seconds: TimeInterval, touched: TimeInterval) { startedAt = Date(timeIntervalSinceNow: -seconds); lastTouch = { touched } }
     func testGreet() { helloDue = true; greet(); greet() }
+    func testTellOpening() { tellOpening() }
+    func testBrain(_ command: [String]) { brain.testCommand = command }
+    var testBrainRuns: Bool { brain.isRunning }
+    func testStopBrain() { brain.stop() }
 
     /// A session you open says hello once its voice is there; not one that comes back, nor an errand from Hermes.
     private var helloDue = false  // main thread
+    var chime = Chime.play  // the self-test counts instead
+    private func welcome() {
+        voiceNote = ""
+        helloDue = !testFeed && Settings.shared.data.hello
+        if helloDue { chime() }  // heard at once: the connection takes a second or two
+    }
+    func testWelcome() { engine = "gpt-live"; stopRequested = false; welcome() }
+    func testGreets() { greet() }
+    /// The voice chosen gave way to another: said with the hello, written when there is none.
+    private var voiceNote = ""  // main thread
     private func greet() {
-        guard helloDue else { return }
+        let note = voiceNote
+        voiceNote = ""
+        guard helloDue else {
+            if !note.isEmpty { pill.appendTalaria(note) }
+            return
+        }
         helloDue = false
-        if useGPT { say(L("Bonjour !"), delegation: nil) }
+        if useGPT { say([L("Bonjour !"), note].filter { !$0.isEmpty }.joined(separator: " "), delegation: nil) }
         else { live.sendText("(Talaria, not the user) Say only: \(L("Bonjour !"))") }
     }
 
@@ -332,6 +351,9 @@ final class SessionController {
 
     // MARK: Lifecycle
 
+    /// What Hermes gives for a session; the self-test puts its own.
+    var ticket: (String?) -> Result<LiveTicket, Error> = HermesBridge.ticket(resume:)
+
     func start(resume: String? = nil) {
         guard phase == .idle || resume != nil else { return }
         if resume == nil, !testFeed, locked() {
@@ -342,6 +364,7 @@ final class SessionController {
         phase = .connecting
         stopRequested = false
         attempt += 1  // a connection timer left by an earlier session must not end this one
+        let mine = attempt
         // A session you open is always written into Hermes, even if an errand before it ended without stop()
         // (screen sharing refused, for one) and left the journal switched off.
         if resume == nil && !testFeed { quiet = false; Journal.skip = false }
@@ -353,8 +376,7 @@ final class SessionController {
             pill.setState(L("Connexion…"))
             written = false
             pill.setMic(on: micOn)
-            if !testFeed { Chime.play() }  // heard at once: the connection takes a second or two
-            helloDue = !testFeed
+            welcome()
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
@@ -366,7 +388,10 @@ final class SessionController {
                 self.startGPT()
                 return
             }
-            switch HermesBridge.ticket(resume: resume) {
+            if resume == nil, info == nil { self.prewarm() }  // the first call since the app opened: ready with the ticket, not after
+            let ticket = self.ticket(resume)
+            guard mine == self.attempt, !self.stopRequested else { return }  // stopped, and perhaps called again, meanwhile
+            switch ticket {
             case .failure(let error):
                 self.fail(error.localizedDescription)
             case .success(let ticket):
@@ -482,7 +507,7 @@ final class SessionController {
         }
         phase = .live
         rest()
-        DispatchQueue.main.async { self.tellUpdate() }  // once the capsule has begun: beginning clears its note
+        DispatchQueue.main.async { self.tellUpdate(); self.tellOpening() }  // once the capsule has begun: beginning clears its note
         guard forgottenCheck == nil else { return }
         forgottenCheck = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] timer in
             guard let self, self.phase != .idle else { timer.invalidate(); self?.forgottenCheck = nil; return }
@@ -520,6 +545,18 @@ final class SessionController {
         pill.note(L("Talaria a été mis à jour : lance « hermes talaria app » pour mettre l'app à jour (%@ → %@).", Self.version, plugin), seconds: 10)
     }
     private var updateTold = 0
+
+    /// Talaria came on by itself among what opens with the Mac: said once, in the first session after that, and again in the
+    /// next one if it was gone before it could be read. Main thread.
+    private func tellOpening() {
+        guard LoginItem.untold, !quiet, !written, Activity.shared.note.isEmpty else { return }
+        let line = L("Je m'ouvre maintenant avec ton Mac.") + " " + L("Tu peux l'enlever sur ma page dans Hermes.")
+        let session = Activity.shared.sessionID
+        pill.note(line, seconds: 8)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if self.phase == .live, Activity.shared.sessionID == session, Activity.shared.note == line { LoginItem.untold = false }
+        }
+    }
     private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
     // MARK: Wiring
@@ -847,8 +884,8 @@ final class SessionController {
 
     // MARK: GPT-Live engine
 
-    /// Starts the brain ahead of time (when the app launches, and after each session), so a session
-    /// starts without waiting for Hermes.
+    /// Starts the brain ahead of time (after an install, at the first call, and after each session), so a session starts
+    /// without waiting for Hermes.
     func prewarm() {
         wireGPT()
         guard !brain.isRunning else { return }
@@ -868,7 +905,8 @@ final class SessionController {
 
     /// The Hermes page chose another voice or another model: Hermes keeps the choice (the plugin's own settings),
     /// and the brain starts again with it. A session under way ends with what it started with.
-    func choose(_ which: String, _ value: String) {
+    /// Nil once asked: the state says what became of it. Else why nothing was asked.
+    @discardableResult func choose(_ which: String, _ value: String) -> String? {
         let parts = value.split(separator: " ", maxSplits: 1).map(String.init)
         let arguments: [String]
         switch which {
@@ -878,13 +916,18 @@ final class SessionController {
         case "journal" where ["on", "one", "off"].contains(value): arguments = ["--journal", value]
         case "color" where value == "theme" || value.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil:
             arguments = ["--color", value]
-        default: return
+        case "heard", "rules", "protect", "unprotect": arguments = Self.typed
+        default: return "unknown_choice"
         }
-        if which == "color" { pickColor(value); return }
-        guard !Activity.shared.choosing else { return }
-        Activity.shared.choosing = true
+        // A protection is added at any time, and nothing that holds during a session is taken away in the middle of it.
+        if phase != .idle, ["unprotect", "rules"].contains(which) { return "in_session" }
+        if which == "color" { pickColor(value); return nil }
+        guard !Activity.shared.choosing else { return "busy" }
+        Activity.shared.choice = which
         Activity.shared.choiceError = ""
-        let fields: [String: String] = which == "brain" ? ["provider": parts[0], "model": parts[1]] : [which: value]
+        Activity.shared.choosing = true
+        var fields: [String: String] = which == "brain" ? ["provider": parts[0], "model": parts[1]] : [which: value]
+        if which == "protect" { fields["app"] = AppFinder.called(value) }
         saveChoice(fields, arguments) { answer in
             let activity = Activity.shared
             activity.choosing = false
@@ -893,7 +936,7 @@ final class SessionController {
                 return
             }
             self.kept(answer)
-            Trace.log("CHOIX \(which) \(value)")
+            Trace.log("CHOIX \(which)")
             // The running brain takes a new model or effort itself, from the next request on. Only the voice needs
             // a fresh brain: two seconds, for the previous one to be gone before the next one starts.
             if self.phase == .idle, which == "voice" {
@@ -902,25 +945,33 @@ final class SessionController {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
             }
         }
+        return nil
     }
 
     /// A setting was kept: what the page shows of the brain, and what the app knows of it.
     private func kept(_ answer: [String: Any]) {
-        let about = answer.filter { $0.key != "ok" }
-        Activity.shared.brain = about
-        // The running brain already works with it: what the app knows of it follows.
+        let about = answer.filter { $0.key != "ok" && !(colorSaving && $0.key == "color") }  // the colour just picked is not in it yet
+        Activity.shared.brain.merge(about.filter { $0.key != "guard" }) { $1 }
+        // The running brain already works with it: what the app knows of it follows. A protection counts at once.
         talk.lock(); brainInfo?.merge(about) { $1 }; talk.unlock()
+        Settings.shared.applyGuard(about["guard"] as? [String: Any])
     }
 
     /// Keeps a setting: through the brain already running (Hermes loaded: about 10 ms), else, or if it does not
-    /// answer within 5 s (a brain from before this version), through `hermes talaria choose` (about 1.5 s).
+    /// answer within 5 s (a brain from before this version), through `hermes talaria choose` (about 1.5 s), which reads what
+    /// a person typed on its input: its arguments can be read by every program of the Mac.
     /// `done` runs on the main thread.
+    var hermesKeeps: ([String], String?) -> [String: Any]? = { arguments, input in  // the self-test's own is never Hermes
+        HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40, input: input)) }
+    }
+    private static let typed = ["--stdin"]
     private var chooseRef = 0
     private var chooseWaiters: [Int: ([String: Any]?) -> Void] = [:]  // main thread
     private func saveChoice(_ fields: [String: String], _ arguments: [String], _ done: @escaping ([String: Any]?) -> Void) {
         let viaHermes = {
             DispatchQueue.global(qos: .userInitiated).async {
-                let answer = HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40)) }
+                let input = arguments == Self.typed ? (try? JSONSerialization.data(withJSONObject: fields)).flatMap { String(data: $0, encoding: .utf8) } : nil
+                let answer = self.hermesKeeps(arguments, input)
                 DispatchQueue.main.async { done(answer) }
             }
         }
@@ -941,7 +992,10 @@ final class SessionController {
     /// picked winning when several come quickly. Main thread.
     private var colorWanted: String?
     private var colorSaving = false
+    private var colorKept: Any?
     private func pickColor(_ value: String) {
+        if !colorSaving { colorKept = Activity.shared.brain["color"] }
+        Activity.shared.colorError = ""
         Activity.shared.brain["color"] = value == "theme" ? "" : value
         colorWanted = value
         saveColor()
@@ -953,9 +1007,11 @@ final class SessionController {
         saveChoice(["color": value], ["--color", value]) { answer in
             self.colorSaving = false
             if (answer?["ok"] as? Bool) == true {
-                Trace.log("CHOIX color \(value)")
-            } else {
-                Activity.shared.choiceError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                self.colorKept = value == "theme" ? "" : value
+                Trace.log("CHOIX color")
+            } else if self.colorWanted == nil {
+                Activity.shared.colorError = (answer?["error"] as? String) ?? L("Hermes n'a pas gardé ce choix. Réessaie.")
+                Activity.shared.brain["color"] = self.colorKept
             }
             self.saveColor()
         }
@@ -1074,7 +1130,7 @@ final class SessionController {
             guard let self else { return }
             self.talk.lock(); self.brainInfo = nil; self.talk.unlock()
             self.agent(false)
-            guard !self.stopRequested, self.phase != .idle else { return }
+            guard !self.stopRequested, self.phase != .idle, self.useGPT else { return }  // a Gemini session does without
             self.fail(message)
         }
     }
@@ -1119,6 +1175,8 @@ final class SessionController {
             return
         }
         releaseID = release
+        let note = message["note"] as? String ?? ""
+        DispatchQueue.main.async { self.voiceNote = note }
         NSLog("Talaria Live: GPT-Live via \(message["via"] as? String ?? "?"), \(message["model"] as? String ?? "?")")
         voice.answer(sdp)
     }
@@ -2002,7 +2060,7 @@ final class SessionController {
             talk.lock()
             brainInfo = message
             Settings.shared.applyGuard(message["guard"] as? [String: Any])   // an errand opens no voice, which would bring them
-            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals"].contains($0.key) }
+            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals", "heard", "heard_start", "voices", "rules", "protected"].contains($0.key) }
             Activity.main { $0.brain = about }
             let offer = pendingOffer
             pendingOffer = nil
@@ -2013,8 +2071,8 @@ final class SessionController {
             Activity.main { $0.update = behind ? plugin : ""; self.tellUpdate() }
             if let offer {
                 self.offer(offer)
-            } else if (message["engine"] as? String) != "gpt-live" && phase == .idle {
-                brain.stop()  // Gemini is the engine: no brain needed
+            } else if (message["engine"] as? String) != "gpt-live" && (phase == .idle || !useGPT) {
+                brain.stop()  // Gemini is the engine: no brain needed, except by an errand
             }
         case "approvals":  // changed in Hermes since the brain started
             follow(approvals: message["mode"] as? String ?? "manual")
@@ -2046,7 +2104,7 @@ final class SessionController {
                 self.say(text, delegation: nil)
             }
         case "fatal":
-            if phase != .idle { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
+            if phase != .idle, useGPT { fail(L("Le cerveau de Talaria : %@", message["error"] as? String ?? L("erreur"))) }
         case "plan":  // the stages of the request, before the actions they cover
             guard isActive(id), let items = message["items"] as? [String], items.isEmpty || items.count >= 3 else { return }
             if items.isEmpty { Activity.main { $0.dropPlan() }; return }  // the request changed and needs none
@@ -2717,6 +2775,9 @@ final class SessionController {
 
         // Shown here, or agreed to; the brain starts it.
         if name == "ask_agent", useGPT {
+            if let domain = safety.blockedDomain(in: (args["task"] as? String) ?? "") {   // the brain would refuse it too, after the question
+                return ["ok": false, "refused": true, "error": "Talaria: \(domain) is a site the user protected, or a bank, payment, tax or password site: the agent does not go there either. The user handles it themselves."]
+            }
             switch Judge.order((args["task"] as? String) ?? "", Mark(args), free: approvals == "off") {
             case .confirm(let what):
                 guard countdown(what, generation: started, hands: false, whole: true) else {

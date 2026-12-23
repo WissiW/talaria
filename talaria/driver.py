@@ -24,14 +24,14 @@ import time
 import unicodedata
 import webbrowser
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .i18n import short, tr
-from .safety import (DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, PAY_WORDS, UNSEEN, Policy, amounts, canon_keys, dialog_asks, ends_line, identifies, is_bin,
                      is_code_editor, is_editor, is_terminal, mails_in, may_run, may_say, names_a_thing, on_web, only_addresses, pays_here,
-                     plain_address, receives, risky, says_enough, site_in_front, things, yes_for)
+                     plain_address, program, receives, risky, says_enough, site_in_front, things, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
 HIDDEN = "Une app ou un site protégé est au premier plan (écran masqué)."   # the Mac app's words, for the brain
@@ -499,6 +499,44 @@ def _cached_apps(platform: str) -> dict[str, str]:
     if fresh:
         _APP_CACHE[platform] = fresh
     return fresh
+
+
+def app_called(name: str, platform: str) -> str:
+    """What the person wrote, when it is the exact name of an installed app: « Fichiers », never what merely looks like one."""
+    name = re.sub(r"\.(exe|lnk|desktop)$", "", name.strip(), flags=re.I)
+    return name if platform != "darwin" and name and fold(name) in _cached_apps(platform) else ""
+
+
+_ANY_APP = frozenset({"app", "application", "browser", "client", "desktop", "exe", "gui", "launcher", "main", "ui"})   # says nothing of which one
+
+
+def _programs(app_id: str) -> set[str]:
+    """The names an app may run under, read in its id: C:\\…\\Foo.exe, Microsoft.Office.OUTLOOK.EXE.15, Vendor.FooDesktop_hash!App,
+    org.gnome.Nautilus, org.telegram.desktop."""
+    found = {app_id}
+    for name in re.split(r"[\\/]", app_id)[-1].split("!"):
+        parts = re.sub(r"(?i)\.exe(?:\.\d+)?$|_[a-z0-9]{13}$", "", name).split(".")
+        while len(parts) > 1 and parts[-1].lower() in _ANY_APP:
+            parts.pop()
+        found |= {parts[-1], _of_an_app(parts[-1])}
+    return {name for name in map(program, found) if len(name) > 2 and name not in _ANY_APP}
+
+
+def _of_an_app(name: str) -> str:
+    """« Outlook (classic) » and « Telegram Desktop » run, and sign their windows, as Outlook and Telegram."""
+    return re.sub(r"(?i)\s*\([^)]*\)$|(?<=\w)[\s-]*desktop$", "", name).strip() or name
+
+
+def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platform) -> Policy:
+    """The rails, with the person's lists as they are now. An app is in front under its own name (nautilus), not always the menu's
+    (« Fichiers ») they gave: its id says it, or the end of its windows' titles."""
+    policy = Policy.from_settings(setting)
+    own = policy.blocked_apps[len(DEFAULT_BLOCKED_APPS):]
+    if platform == "darwin" or not own:
+        return policy
+    signed = {*own, *map(_of_an_app, own)}
+    programs = {*map(program, signed)}.union(*(_programs(_cached_apps(platform).get(fold(name), "")) for name in own))
+    return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 
 
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
@@ -1794,8 +1832,10 @@ class Driver:
                 return {**told, "typed": len(text)}
             return {"ok": _ok(out), "typed": len(text), **_err(out)}
         if name == "ask_agent":   # shown here, started by the brain
-            mark = _mark(args)
-            self._order(str(args.get("task") or ""), bool(mark.get("asked")), mark.get("from") == "screen", cancelled)
+            mark, order = _mark(args), str(args.get("task") or "")
+            if (refused := self.policy.check_order(UNSEEN.sub("", order))):
+                return refused
+            self._order(order, bool(mark.get("asked")), mark.get("from") == "screen", cancelled)
             return {"ok": True}
         if name in ("press_keys", "open_app", "open_url"):
             field, self._field = self._field, ""

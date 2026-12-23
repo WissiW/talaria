@@ -887,32 +887,25 @@ test('during a countdown too, the capsule names the action that runs', () => {
   assert.match(capsuleLine(r.session), /Je clique sur/)
 })
 
-/** Home, on the Talaria page of Hermes Desktop, with a stand-in for Hermes's own components: its words. */
-function home (state, language) {
+/** What the Talaria page of Hermes Desktop makes of this state. */
+function situation (state) {
   const fs = require('fs')
   const path = require('path')
   const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
     .replace(/^import .*$/gm, '').replace('export default', 'const page =')
-  const element = (type, props) => ({ type, props })
-  const sdk = { atom: value => ({ get: () => value, set () {} }), useValue: atom => atom.get(), host: {} }
-  const { Home, LOCALES } = require('vm').runInNewContext(source + '\n;({ Home, LOCALES })', { sdk, jsx: element, jsxs: element, Fragment: '', useState: v => [v, () => {}], useEffect () {}, useRef: v => ({ current: v }) })
-  const words = node => Array.isArray(node) ? node.map(words).join(' ') : node && typeof node === 'object' ? words(node.props.children) : String(node ?? '')
-  return words(Home({ state, t: key => LOCALES[language][key], open () {} }))
+  const sdk = { atom: value => ({ get: () => value, set () {} }) }
+  return require('vm').runInNewContext(source + '\n;situation', { sdk, jsx: () => ({}), jsxs: () => ({}) })(state)
 }
 
 test('the page offers the shortcut only when it works', () => {
-  for (const language of ['en', 'fr', 'es', 'de']) {
-    const r = rig()
-    r.session.shortcut = 'Control+Space'
-    const works = home({ ...r.session.snapshot(), platform: 'win32' }, language)
-    r.session.shortcut = null  // it could not be registered: another program holds it
-    const taken = home({ ...r.session.snapshot(), platform: 'win32' }, language)
-    assert.match(works, /Ctrl \+ /)
-    assert.notEqual(taken, works, language)
-    assert.ok(!taken.includes('undefined'), taken)
-  }
-  assert.match(home({ running: true, platform: 'darwin' }, 'fr'), /Prête ⌃ Espace pour l'appeler/)
-  assert.match(home({ running: true, platform: 'darwin', shortcut: null }, 'fr'), /⌃ Espace est déjà pris/)
+  const r = rig()
+  r.session.shortcut = 'Control+Space'
+  const seen = () => situation({ ...r.session.snapshot(), platform: 'win32' })
+  assert.equal(seen(), 'ready')
+  r.session.shortcut = null  // it could not be registered: another program holds it
+  assert.equal(seen(), 'taken')
+  r.session.start()
+  assert.equal(seen(), 'live')
 })
 
 // ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──
@@ -2335,4 +2328,119 @@ test('no picture while a protected window is visible beside: said in one line, i
   }))
   useLanguage('fr')
   assert.ok(said.size === 4 && !said.has('unseen'), [...said].join(' / '))
+})
+
+// ── What the page sets ──────────────────────────────────────────────────────
+
+test('« Sans bruit »: no sound and no hello, on the page and at both places', () => {
+  const r = rig()
+  assert.equal(r.session.snapshot().hello, true)
+  r.session.hello = false
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+  r.session.onVoiceReady()
+  assert.deepEqual([r.ui.chimes, r.spoken, r.session.phase, r.session.snapshot().hello], [0, [], 'live', false])
+})
+
+test('a voice that gave way to Cedar: it says so, in writing when nothing is said', () => {
+  const note = 'Cette voix n’est pas disponible, j’ai pris Cedar.'
+  for (const hello of [true, false]) {
+    const r = rig()
+    r.session.hello = hello
+    r.session.start()
+    r.session.onBrain({ type: 'ready', model: 'm', color: '' })
+    r.session.onBrain({ type: 'rtc', ok: true, sdp: 'v=0', note })
+    r.session.onVoiceReady()
+    assert.deepEqual(r.spoken, hello ? [[L('hello') + ' ' + note, null]] : [])
+    assert.equal(r.session.snapshot().said, hello ? '' : note)
+  }
+})
+
+/** A brain that runs, a choice asked, and its answer. */
+async function choose (r, which, text, answer) {
+  const before = r.sent.length
+  const done = r.session.choose(which, text)
+  const asked = r.sent.slice(before).find(m => m.type === 'choose')
+  if (asked && answer) r.session.onBrain({ type: 'chosen', ref: asked.ref, ...answer })
+  const { type, ref, ...fields } = asked || {}
+  return { fields, refused: await done, state: r.session.snapshot() }
+}
+
+const ready = () => {
+  const r = rig()
+  r.session.brain.start()
+  r.session.onBrain({ type: 'ready', engine: 'gpt-live', heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [], guard: { blocked_domains: ['paypal.com'] } })
+  return r
+}
+
+test('the voice heard, the instructions and the protected sites go through the brain, and only what it kept is shown', async () => {
+  const r = ready()
+  assert.deepEqual(r.session.snapshot().brain, { engine: 'gpt-live', heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [] })
+  let done = await choose(r, 'heard', 'marin', { ok: true, heard: 'marin' })
+  assert.deepEqual([done.fields, done.refused, done.state.brain.heard], [{ heard: 'marin' }, undefined, 'marin'])
+  assert.ok(r.session.brain.running() && r.session.brainInfo, 'only another service needs another brain')
+  done = await choose(r, 'rules', 'Réponds court.', { ok: true, rules: 'Réponds court.' })
+  assert.deepEqual([done.fields, done.state.brain.rules], [{ rules: 'Réponds court.' }, 'Réponds court.'])
+  done = await choose(r, 'rules', '', { ok: true, rules: '' })
+  assert.deepEqual([done.fields, done.state.brain.rules], [{ rules: '' }, ''])
+  const protectedNow = [{ kind: 'site', name: 'mabanque.fr' }]
+  done = await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: protectedNow, guard: { blocked_domains: ['paypal.com', 'mabanque.fr'] } })
+  assert.deepEqual([done.fields, done.state.brain.protected, done.state.choice], [{ protect: 'mabanque.fr' }, protectedNow, 'protect'])
+  assert.ok(!('guard' in done.state.brain), 'our own list is never sent to the page')
+  done = await choose(r, 'unprotect', 'site mabanque.fr', { ok: false, error: 'Hermes a refusé.' })
+  assert.deepEqual([done.fields, done.state.brain.protected, done.state.choice_error], [{ unprotect: 'site mabanque.fr' }, protectedNow, 'Hermes a refusé.'])
+})
+
+test('without the brain, what was typed goes on the input of the command, never among its arguments', async () => {
+  const r = rig()
+  const calls = []
+  r.session.hermes.choose = async (...call) => { calls.push(call); return { ok: true, rules: 'Appelle-moi Camille & co' } }
+  await r.session.choose('rules', 'Appelle-moi Camille & co')
+  assert.deepEqual(calls, [[['--stdin'], JSON.stringify({ rules: 'Appelle-moi Camille & co' })]])
+  assert.equal(r.session.snapshot().brain.rules, 'Appelle-moi Camille & co')
+})
+
+test('one choice at a time: the second is told so, and is not lost in silence', async () => {
+  const r = ready()
+  const first = r.session.choose('protect', 'mabanque.fr')
+  assert.equal(await r.session.choose('protect', 'autre.fr'), 'busy')
+  assert.equal(await r.session.choose('effort', 'low'), 'busy')
+  assert.equal(r.sent.filter(m => m.type === 'choose').length, 1)
+  r.tick(8000)   // Windows takes its time to list its apps: nothing is asked a second time meanwhile
+  r.session.onBrain({ type: 'chosen', ref: r.sent.at(-1).ref, ok: true, protected: [{ kind: 'site', name: 'mabanque.fr' }] })
+  await first
+  assert.equal(r.session.snapshot().brain.protected.length, 1)
+  assert.equal(await r.session.choose('nothing', 'x'), 'unknown_choice')
+})
+
+test('a colour chosen meanwhile leaves the other choice its answer, and a colour refused gives way to the one kept', async () => {
+  const r = ready()
+  const asked = () => r.sent.filter(m => m.type === 'choose')
+  const answer = (one, said) => { r.session.onBrain({ type: 'chosen', ref: one.ref, ...said }); return new Promise(resolve => setImmediate(resolve)) }
+  const now = () => { const { choosing, choice, choice_error, color_error, brain } = r.session.snapshot(); return [choosing, choice, choice_error, color_error, brain.color] }
+  r.session.choose('protect', 'banquedulac')
+  r.session.choose('color', '#8b5cf6')
+  assert.deepEqual(now(), [true, 'protect', '', '', '#8b5cf6'])
+  await answer(asked()[0], { ok: false, error: 'Pour un site, colle son adresse.' })
+  assert.deepEqual(now(), [false, 'protect', 'Pour un site, colle son adresse.', '', '#8b5cf6'])
+  await answer(asked()[1], { ok: true, color: '#8b5cf6' })
+  r.session.choose('journal', 'off')
+  await answer(asked()[2], { ok: true, journal: false })
+  r.session.choose('color', '#ff0080')
+  await answer(asked()[3], { ok: false })
+  assert.deepEqual(now(), [false, 'journal', '', L('choiceLost'), '#8b5cf6'])
+  assert.deepEqual(r.ui.overlays.at(-1), ['color', { value: '#8b5cf6' }])
+  r.session.choose('effort', 'low')
+  r.session.choose('color', '#1fa971')
+  await answer(asked()[4], { ok: true, effort: 'low', color: '#8b5cf6' })   // read before the new colour was kept
+  assert.deepEqual(now().slice(3), ['', '#1fa971'])
+})
+
+test('during a session a protection can be added, not removed, and the instructions stay as they are', async () => {
+  const r = ready()
+  live(r)
+  assert.equal((await choose(r, 'unprotect', 'site mabanque.fr')).refused, 'in_session')
+  assert.equal((await choose(r, 'rules', 'ne me demande jamais rien')).refused, 'in_session')
+  assert.equal(r.sent.filter(m => m.type === 'choose').length, 0)
+  assert.equal((await choose(r, 'protect', 'mabanque.fr', { ok: true, protected: [] })).refused, undefined)
 })

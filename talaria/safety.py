@@ -50,12 +50,17 @@ _BANKS_BY_ADDRESS: tuple[str, ...] = (
     "erstebank.at", "sparkasse.at", "bankaustria.at", "raiffeisen.at", "bawag.at", "easybank.at", "oberbank.at", "volksbank.at", "bank99.at", "dad.at",
     "finanzonline.bmf.gv.at",
 )
+# The password managers, open in a browser.
+VAULT_SITES: tuple[str, ...] = (
+    "1password.com", "1password.eu", "1password.ca", "bitwarden.com", "bitwarden.eu", "dashlane.com", "lastpass.com", "lastpass.eu", "enpass.io",
+    "pass.proton.me", "passwords.google.com", "keepersecurity.com", "keepersecurity.eu", "nordpass.com", "roboform.com",
+)
 DEFAULT_BLOCKED_DOMAINS: tuple[str, ...] = (
     "caisse-epargne.fr", "credit-agricole.fr", "bnpparibas", "bnpparibas.fr", "societegenerale.fr", "sg.fr",
     "lcl.fr", "labanquepostale.fr", "creditmutuel.fr", "cic.fr", "banquepopulaire.fr", "boursobank.com",
     "boursorama.com", "fortuneo.fr", "hellobank.fr", "monabanq.com", "qonto.com", "shine.fr",
     "paypal.com", "revolut.com", "n26.com", "wise.com",
-    "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr", *_BANKS_BY_ADDRESS,
+    "impots.gouv.fr", "urssaf.fr", "net-entreprises.fr", *_BANKS_BY_ADDRESS, *VAULT_SITES,
 )
 
 # Names of these sites as their pages' titles write them, where the domain does not say it (the Mac app's list).
@@ -74,6 +79,10 @@ BANK_TITLES: tuple[str, ...] = (
     "erste bank", "bank austria", "bawag", "easybank", "oberbank", "bank99", "finanzonline",
     "venmo", "cash app", "payoneer", "skrill", "bforbank", "credit cooperatif",
 )
+# The password managers whose address does not say their name: the part of the title that signs the page is this, whole.
+_VAULT_TITLES = frozenset({"protonpass", "passwordmanager", "googlepasswordmanager", "gestionnairedemotsdepasse", "gestionnairedemotsdepassegoogle",
+                           "gestionnairedemotsdepassedegoogle", "gestordecontrasenas", "gestordecontrasenasdegoogle", "administradordecontrasenas",
+                           "administradordecontrasenasdegoogle", "passwortmanager", "googlepasswortmanager"})
 # Of these, words that are also something else: alone, they are the bank only when the rest of the title speaks of money.
 _ORDINARY = frozenset({"chase", "citi", "td", "fidelity", "sofi", "ally", "halifax", "nationwide", "santander", "starling", "ing", "elster", "pnc", "first direct"})
 _OF_A_BANK = (r"(?:online|internet|mobile|e|banking|bank|banco|login|log|in|sign|on|uk|us|usa|com|personal|business|investments?|building|society|to|go|app|my|mein|meine|konto"
@@ -350,6 +359,31 @@ def hosts_in(text: str) -> list[str]:
     """Every host-like token in free text or code (URLs, bare domains)."""
     # "https://user@paypal.com/" is paypal.com: the user part of an address is dropped (an e-mail stays an e-mail).
     return [m.group(1).lower().rstrip(".") for m in _HOST_RE.finditer(_USERINFO_RE.sub(r"\1", text or ""))]
+
+
+def _pasted(text: str) -> str:
+    """The host of the address someone pastes or types; "" when it is not one, whole."""
+    text = text.strip().lower()
+    if "@" in text and "://" not in text:
+        return ""   # an e-mail address
+    host = re.sub(r"^.*@|:\d+$", "", re.split(r"[/?#]", re.sub(r"^https?://", "", text))[0]).strip(".")
+    try:
+        host = host.encode("idna").decode()   # as a browser gives it
+    except UnicodeError:
+        return ""
+    return host if hosts_in(host) == [host] else ""
+
+
+def bare_domain(kept: str) -> str:
+    """A site of the user's list: « https://www.mabanque.fr/login », pasted in Hermes's settings, used to protect nothing."""
+    return re.sub(r"^www\.(?=[^.]+\.)", "", _pasted(kept) or kept.strip().lower().lstrip("."))
+
+
+def site_of(text: str) -> str:
+    """The whole site of a pasted address (espace-client.mabanque.fr/login: mabanque.fr); "" when it is none, or nobody's:
+    with « co.uk » or « github.io », every site that ends so would be closed."""
+    host = _pasted(text)
+    return _site(host) if host and _site("x." + host) == _site(host) else ""
 
 
 def _match_word(label: str, word: str) -> bool:
@@ -888,6 +922,12 @@ def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
 _BINS = frozenset(map(_fold, BIN_NAMES))
+_PROGRAM_RE = re.compile(r"\.(exe|app|desktop|lnk)$")
+
+
+def program(name: str) -> str:
+    """The name of an app that runs, as `Policy.programs` holds it."""
+    return _squeeze(_PROGRAM_RE.sub("", _fold(name)))
 
 
 @dataclass(frozen=True)
@@ -895,6 +935,8 @@ class Policy:
     blocked_apps: tuple[str, ...] = DEFAULT_BLOCKED_APPS
     blocked_domains: tuple[str, ...] = DEFAULT_BLOCKED_DOMAINS
     confirm_words: tuple[str, ...] = DEFAULT_CONFIRM_WORDS
+    signed: frozenset[str] = frozenset()   # the person's own apps, as their windows' titles end: « Sans titre - Bloc-notes »
+    programs: frozenset[str] = frozenset()   # the same, as `program` writes the name they run under: this very one
     _apps_folded: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -910,7 +952,7 @@ class Policy:
 
         domains = as_tuple(get("blocked_domains", [])) + as_tuple(get("extra_blocked_domains", []))
         return cls(blocked_apps=DEFAULT_BLOCKED_APPS + as_tuple(get("blocked_apps", [])),
-                   blocked_domains=DEFAULT_BLOCKED_DOMAINS + tuple(d.lower().lstrip(".") for d in domains),
+                   blocked_domains=DEFAULT_BLOCKED_DOMAINS + tuple(map(bare_domain, domains)),
                    confirm_words=DEFAULT_CONFIRM_WORDS + as_tuple(get("confirm_words", [])))
 
     def for_field(self) -> "Policy":
@@ -922,12 +964,12 @@ class Policy:
         """``running``: the full name of an app that is open, so the start of another's says nothing: Dash is not Dashlane."""
         if not app:
             return False
-        folded = re.sub(r"\.(exe|app|desktop|lnk)$", "", _fold(app).strip())
+        folded = _PROGRAM_RE.sub("", _fold(app).strip())
         if not folded:
             return False
         squeeze = lambda text: "".join(ch for ch in text if ch.isalnum())  # noqa: E731
         short = squeeze(folded)
-        if short in _BANK_APPS:
+        if short in _BANK_APPS or short in self.programs:
             return True
         for blocked in self._apps_folded:
             # Exact name or bundle ID, a versioned name ("1Password 8"), the start of a name that an app search
@@ -961,8 +1003,17 @@ class Policy:
                 return hit
         return None
 
+    def check_order(self, task: str) -> Optional[dict[str, Any]]:
+        """What the model is answered when the work it hands to the agent names a protected site; None: it may go."""
+        if (domain := self.blocked_domain_in(task)) is None:
+            return None
+        return {"ok": False, "refused": True, "error": f"Talaria: {domain} is a site the user protected, or a bank, payment, tax or password site: "
+                                                       "the agent does not go there either. The user handles it themselves."}
+
     def page_blocked(self, app: Optional[str], title: Optional[str]) -> Optional[str]:
         """The protected site a browser shows, read in its window's title: computer_use does not give the address."""
+        if self.signed and _squeeze(own := _CUT_RE.split(title or "")[-1]) in map(_squeeze, self.signed):
+            return own.strip()
         parts = _page_title(app or "", title or "")
         if not parts or any(_ELSEWHERE_RE.search(_plain(part)) for part in parts):
             return None
@@ -973,6 +1024,8 @@ class Policy:
         site = parts[-signed:]
         if any(_ELSEWHERE_SITE_RE.search(_plain(part)) for part in parts[1:][-signed:]):
             return None
+        if (vault := next((part for part in site if _squeeze(part) in _VAULT_TITLES), None)) is not None:
+            return vault
         whole = _fold(" ".join(parts))
         if (name := next((n for n in BLOCKED_TITLES if _match_word(whole, n)), None)) is not None:
             return name

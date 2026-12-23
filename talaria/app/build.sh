@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds Talaria Live and installs it as an app. Usage: build.sh [destination folder] [path to hermes]
+# Builds Talaria Live and installs it as an app. Usage: build.sh [destination folder] [path to hermes] [command to run
+# once it is compiled, before it replaces the app already there]
 # Called by `hermes talaria app`. Needs Apple's command line tools (xcode-select --install).
 set -euo pipefail
 
@@ -32,6 +33,7 @@ xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$S
   -framework ScreenCaptureKit -framework WebKit \
   "$HERE"/Sources/TalariaLive/*.swift -o "$BIN"
 
+[ $# -lt 3 ] || "${@:3}" || true
 say "→ Installation dans $APP" "→ Installing in $APP"
 mkdir -p "$DEST"
 rm -rf "$APP"

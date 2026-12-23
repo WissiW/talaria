@@ -239,7 +239,7 @@ private struct AccessCard: View {
                 .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay { if !flat { DragSource(moving: guide.dragging) } }
             case .done:
-                HStack(spacing: 12) { icon(44); Text(L("Tu peux lui parler : ⌃ Espace.")).font(.system(size: 13)) }
+                HStack(spacing: 12) { icon(44); Text(HotKey.words.map { L("Tu peux lui parler : %@.", $0) } ?? "Talaria Live").font(.system(size: 13)) }
             }
         }
         .foregroundStyle(.white)

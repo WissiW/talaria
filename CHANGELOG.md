@@ -18,7 +18,41 @@ What changes for the person using Talaria, version by version. Dates are when th
   After an update it also says to remove Talaria from the list first: macOS keeps showing it switched on, but only for
   the previous version.
 - Mac: Talaria Live has its own icon.
+- Mac: calling Talaria, stopping it and calling it again before it has answered no longer opens two voice calls.
 - Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
+
+**Its page in Hermes**
+
+- The Talaria page in Hermes is new. It says how to talk to Talaria, what it asks before doing and what it never does,
+  in English, French, Spanish and German.
+- Every setting is on that page: voice, model, effort, greeting, colour, shortcut, opening with the computer, and the
+  exchanges kept in Hermes. You can also update Talaria and quit it from there.
+- You can add your own sites and apps to those Talaria must not touch. It counts at once, even during a session. It
+  can only be removed when no session is open.
+- You can read and erase the exchanges kept on this computer, one by one or all at once. Erasing also clears Talaria's
+  log.
+- When something is missing (an access, the microphone, a shortcut that is taken, the Hermes quota, a new version),
+  the page says it in a sentence or two, with the button to press. If Hermes's approvals are off, it says so even when
+  Talaria is closed.
+- Mac: Talaria now opens with your Mac, as it already does on Windows and Linux. It shows nothing, plays nothing and
+  asks for nothing until you call it, and its brain only starts at your first call. It tells you once, in your first
+  session. You can turn it off on the page or in System Settings, and it stays off, updates included.
+- Windows and Linux: an update no longer puts Talaria back among the apps that open with the computer when you had
+  removed it.
+- If the voice you chose is refused, Talaria opens with Cedar and tells you.
+
+**You see what it does**
+
+- For a request that takes several stages, the capsule shows them and ticks each one as it is really done. A stage
+  that failed, was stopped or was not proven is never ticked: one Talaria could not check reads "not checked".
+- Before a message leaves, the countdown says what leaves, and to whom when the screen confirms the name: "I'm sending
+  Paul Martin: 'ok for tomorrow'". It names one person only when nobody else gets it.
+- Correcting a message during its countdown stops it or makes it wait, and words that only repeat the message ("Yes,
+  Tuesday") hold it too.
+- A password Talaria types is shown as dots, never in clear.
+- Mac: the stop button no longer slides away when the mouse comes on it. The keyboard and microphone buttons appear
+  past it.
+- Windows and Linux: the countdown of a send is shown whole, and an amount is never cut in the middle.
 
 **A real yes**
 
@@ -98,6 +132,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 **Safer**
 
+- The websites of password managers are protected, like the apps. A request that names a protected site is not handed
+  to your Hermes agent, and the agent Talaria starts keeps the same protections on the screen and in the browser.
+- Talaria's log no longer holds the value of a setting, only its name.
 - Mac: a microphone you cut stays cut when you close Talaria and open it again. The capsule showed it cut while the new
   session was listening.
 - Mac: when the screen locks, goes dark or another user takes the Mac, the session ends and nothing more is done. A task
@@ -171,7 +208,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - A session you forgot ends by itself: two minutes after Talaria last said or did something, five when it was waiting for
   your answer. Never while it works or while you type to it.
-- What you were typing on the Talaria page in Hermes is still there if the session ends meanwhile.
+- What you were typing on the Talaria page in Hermes is still there if the session ends meanwhile. A request typed while
+  Talaria connects is sent as soon as it is ready.
 - Mac: Talaria never answers from an old picture of your screen. When it cannot see the screen, it knows it, and "Screen
   access refused" is said only when it is refused.
 - Mac: plug a screen in, remove it or resize it: the plan, the drawings and the capsule follow. The mark near the pointer

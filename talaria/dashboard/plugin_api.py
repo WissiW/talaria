@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -34,7 +35,9 @@ companion = _load("companion_setup")
 steps = _load("setup_steps")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "permissions", "say", "choose",
-                      "history", "conversation", "forget", "install"})
+                      "history", "conversation", "forget", "install", "autostart", "update", "quit", "hello", "shortcut"})
+# They answer « not running » when the app is closed: pressing one is not a wish to open it.
+QUIET = frozenset({"stop", "cancel", "mic", "say", "autostart", "quit", "hello", "shortcut", "forget"})
 LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 
 
@@ -47,6 +50,7 @@ def installed() -> Optional[Path]:
 # The page's Install, one at a time: its step (hermes: Hermes's tools; driver: computer_use's driver; tools: Apple's
 # command line tools; app: the app itself), what stopped it, and what is left to do by hand.
 INSTALL: dict[str, Any] = {"task": None, "error": "", "step": "", "note": ""}
+UPDATE: dict[str, Any] = {"task": None, "error": ""}   # the page's Update, one at a time
 
 
 def closed_state() -> dict[str, Any]:
@@ -56,7 +60,62 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"],
-            "mode": "idle", "phase": "idle", "items": []}
+            "mode": "idle", "phase": "idle", "items": [], **opens_with(), **keys(), **updates(), **approvals()}
+
+
+def opens_with() -> dict[str, str]:
+    """Whether Talaria opens with the computer: "on", "off", or "refused" in the system's settings. On Windows and Linux
+    the system knows, app open or not; a Mac tells it to the app alone, whose state has it. No key: nothing to show."""
+    now = companion.autostart_state() if sys.platform != "darwin" and installed() else ""
+    return {"autostart": now} if now else {}
+
+
+# The keys that call it, by the name each app keeps them under in its own settings.
+KEYS = {(49, 4096): "ctrl+space", (49, 2048): "option+space", (49, 4608): "ctrl+shift+space",
+        "Control+Space": "ctrl+space", "Control+Alt+Space": "ctrl+alt+space", "Control+Shift+Space": "ctrl+shift+space"}
+
+
+def keys() -> dict[str, Any]:
+    """The keys that call it: closed, the app cannot say them. "" for others, written by hand in its settings. `shortcuts`, empty:
+    the desktop gives the keys itself (Wayland, as companion/main.js reads it), and none is sure to work."""
+    if installed() is None:
+        return {}
+    mac = sys.platform == "darwin"
+    if sys.platform == "linux" and (os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")):
+        return {**named(mac), "shortcuts": []}
+    return named(mac)
+
+
+def named(mac: bool) -> dict[str, str]:
+    try:
+        kept = json.loads((link.support_dir(sys.platform) / ("settings.json" if mac else "companion/companion.json")).read_text(encoding="utf-8"))
+        chosen = (kept.get("hotKeyCode", 49), kept.get("hotKeyModifiers", 4096)) if mac else kept.get("hotkey") or "Control+Space"
+    except (OSError, ValueError, AttributeError):
+        return {"keys": "ctrl+space"}
+    return {"keys": KEYS.get(chosen, "")}
+
+
+def plugin_version() -> str:
+    """Read each time: an update of the plugin changes this file while Hermes runs."""
+    import re  # noqa: PLC0415
+    try:
+        found = re.search(r"^version:\s*([\d.]+)", (HERE / "plugin.yaml").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return ""
+    return found.group(1) if found else ""
+
+
+def updates(state: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """`update`: the version that waits, when the running app is older than the plugin; `updating`; `update_error`. No key: nothing
+    to show."""
+    def number(version: str) -> list[int]:
+        return [int(part) for part in version.split(".") if part.isdigit()]
+    task, mine, its = UPDATE["task"], plugin_version(), str((state or {}).get("version") or "")
+    waiting = mine if its and number(mine) > number(its) else ""
+    if its and not waiting:
+        UPDATE["error"] = ""   # done since, from a terminal for example
+    shown = {"update": waiting, "updating": bool(task and not task.done()), "update_error": UPDATE["error"]}
+    return {key: value for key, value in shown.items() if value}
 
 
 def tools_on() -> bool:
@@ -68,9 +127,20 @@ def tools_on() -> bool:
         return False
 
 
+def approvals() -> dict[str, str]:
+    """Hermes's approval mode as it is now, read as commands.approvals_mode does: the app closed does not say it, and open, only
+    when a request comes. No key: not known, and the page promises nothing."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415
+        mode = ((load_config() or {}).get("approvals") or {}).get("mode") or "manual"
+    except Exception:
+        return {}
+    return {"approvals": mode if mode in ("manual", "smart", "off") else "manual"}
+
+
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
-    return {**state, "install_note": INSTALL["note"]} if INSTALL["note"] else state
+    return {**state, **opens_with(), **updates(state), **approvals(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
 
 
 async def install() -> dict[str, Any]:
@@ -121,20 +191,56 @@ def _build() -> None:
         INSTALL["error"] = str(exc)[:300]
         return
     if done.returncode != 0:
-        tools = "xcrun" in done.stderr or "xcode-select" in done.stderr or "swiftc" in done.stderr
-        INSTALL["error"] = "no_tools" if tools else (done.stderr.strip()[-300:] or "build failed")
+        INSTALL["error"] = failure(done.stderr) or "build failed"
         return
-    subprocess.run(["/usr/bin/open", "-g", str(APPS[0])], check=False)
+    subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False)
+
+
+def failure(*said: str) -> str:
+    """Why a build failed: Apple's tools when they are missing, else its own words, the line that names the error first."""
+    if sys.platform == "darwin" and not steps.apple_tools_ready():
+        return "no_tools"
+    lines = next(([line.strip() for line in text.splitlines() if line.strip()] for text in said if text.strip()), [""])
+    return next((line for line in reversed(lines) if "error:" in line), lines[-1])[-300:]
+
+
+async def update() -> dict[str, Any]:
+    """The page's "Update" button: `hermes talaria app`, in the background. Not the steps of an install, which turn Hermes's
+    tools on: an update leaves Hermes's settings alone. It waits by itself for the end of a session."""
+    if installed() is None:
+        return {"ok": False, "error": "not_installed", "state": closed_state()}
+    if UPDATE["task"] is None or UPDATE["task"].done():
+        UPDATE["error"] = ""
+        UPDATE["task"] = asyncio.get_running_loop().run_in_executor(None, _update)
+    return {"ok": True, "state": await state()}
+
+
+def _update() -> None:
+    import subprocess  # noqa: PLC0415
+    try:
+        # --open: the page says it opens again, and it may have been closed when the button was pressed.
+        done = subprocess.run([steps.hermes(), "talaria", "app", "--open"], check=False, capture_output=True, stdin=subprocess.DEVNULL, text=True,
+                              encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError as exc:
+        UPDATE["error"] = str(exc)[:300]
+        return
+    if done.returncode != 0:
+        # The Mac's compiler speaks on stderr, and what the command says after it is no reason; elsewhere the reason is that command's.
+        UPDATE["error"] = failure(*([done.stderr] if sys.platform == "darwin" else [done.stdout, done.stderr])) or "failed"
 
 
 async def ask(request: dict[str, Any], timeout: float = 4.0) -> Optional[dict[str, Any]]:
-    """One command, one answer; None when the app is not running."""
+    """One command, one answer; None when the app is not running. Told, it may answer too late: « no_answer », and what it was
+    told is never told again."""
     writer = None
     try:
         reader, writer, extra = await link.connect(timeout)
         writer.write(json.dumps({**request, **extra}).encode() + b"\n")
         await writer.drain()
-        line = await asyncio.wait_for(reader.readline(), timeout)
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "no_answer"}
         return json.loads(line) if line else None
     except (OSError, asyncio.TimeoutError, ValueError):
         return None
@@ -154,7 +260,7 @@ async def launch() -> bool:
     else:
         companion.launch()
     for _ in range(60):
-        if await ask({"cmd": "state"}, timeout=1.0):
+        if (answer := await ask({"cmd": "state"}, timeout=1.0)) and answer.get("ok"):
             return True
         await asyncio.sleep(0.25)
     return False
@@ -180,14 +286,24 @@ async def command(body: Command) -> dict[str, Any]:
         raise HTTPException(400, "unknown command")
     if body.cmd == "install":
         return await install()
+    if body.cmd == "update":
+        return await update()
+    if body.cmd == "autostart":
+        if body.which not in ("on", "off"):
+            raise HTTPException(400, "on or off")
+        if sys.platform != "darwin" and installed():  # the system's to keep: the app need not run
+            companion.autostart(enable=body.which == "on")
+            return {"ok": True, "state": await state()}
     request = {"cmd": body.cmd, "text": body.text, "which": body.which}
     answer = await ask(request)
     if answer is None:
-        if body.cmd in {"stop", "cancel", "mic", "say"}:
-            return {"ok": False, "error": "not_running", "state": closed_state()}
-        if installed() is None:
+        if installed() is None and body.cmd not in {"stop", "cancel", "mic", "say"}:
             return {"ok": False, "error": "not_installed", "state": closed_state()}
+        if body.cmd in QUIET:
+            return {"ok": False, "error": "not_running", "state": closed_state()}
         answer = await ask(request) if await launch() else None
+    if body.cmd == "quit" and answer and answer.get("ok"):
+        return {"ok": True, "state": closed_state()}
     if answer and answer.get("state"):
         answer["state"] = with_note(answer["state"])
     return answer or {"ok": False, "error": "not_running", "state": closed_state()}

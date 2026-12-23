@@ -123,6 +123,11 @@ The voice is yours to pick too, on every system:
 
 Pick the colour of the sphere and the capsule, or let it follow your theme.
 
+On Talaria's page in Hermes you also choose the voice you hear, whether it greets you, the keys that call it (under
+Wayland your desktop decides), opening with the computer, and what is kept in Hermes. You can protect your own
+sites and apps there, on top of the built-in ones: added at any time, removed only when no session is open. The
+history kept on this computer can be read and erased there.
+
 ## Safety and privacy
 
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
@@ -151,15 +156,15 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | | What | Where |
 |---|---|---|
 | **Network** | During a session: the screenshot, the names of on-screen controls and your request go to the brain model you picked, through Hermes's own provider. Your voice goes to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). A web search goes through Hermes's own `web_search`. | Only while a session is open |
-| **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It does not open at login. | `~/Applications/Talaria Live.app` |
+| **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
 | **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was heard, decided and done, to report a bug; never the texts typed into your apps, only their length. It never leaves your computer unless you send it. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
 | **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
-| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
-| **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment and tax sites. | macOS privacy settings |
+| **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, and keeps protected sites and apps out of reach of the screen and browser tools of the agent Talaria hands work to (in every conversation only if you set `guard_scope: everywhere`); `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`); `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
+| **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
 
 ## Develop
 

@@ -54,7 +54,15 @@ enum History {
         if let file = file(id) { try? FileManager.default.removeItem(at: file) }
     }
 
-    static func forgetAll() { ids().forEach(forget) }
+    /// What the page erases: a session, or "all", and the trace, which holds what was asked in every one.
+    static func erase(_ which: String) {
+        guard which == "all" || file(which) != nil else { return }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where which == "all" ? name.first?.isNumber == true : name.hasPrefix(which + ".") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        Trace.erase()
+    }
 }
 
 

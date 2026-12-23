@@ -72,11 +72,11 @@ def function_tools() -> list[dict[str, Any]]:
     return tools
 
 
-def build_session(*, model: str = DEFAULT_LIVE_MODEL, voice: str = DEFAULT_VOICE) -> dict[str, Any]:
+def build_session(*, model: str = DEFAULT_LIVE_MODEL, voice: str = DEFAULT_VOICE, extra: str = "") -> dict[str, Any]:
     """The `session` for `POST /live/sessions`: the voice only; the work is delegated to the client."""
     session: dict[str, Any] = {
         "model": model or DEFAULT_LIVE_MODEL,
-        "instructions": VOICE_INSTRUCTIONS,
+        "instructions": live.manner(extra) + VOICE_INSTRUCTIONS,
         "delegation": {"type": "client"},
     }
     if voice:
@@ -293,12 +293,16 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
     post = post or _post_session
     model = str(setting("rtc_model", DEFAULT_LIVE_MODEL) or DEFAULT_LIVE_MODEL)
     models = [model] + ([FALLBACK_LIVE_MODEL] if model == DEFAULT_LIVE_MODEL else [])
+    wanted = str(setting("rtc_voice", DEFAULT_VOICE) or DEFAULT_VOICE)
+    extra = str(setting("live_instructions", "") or "")
     errors: list[str] = []   # for the trace
     answered = False         # someone was reached: the connection works
     refused = ""             # the first account turned away for good: waiting changes nothing
     for cred in creds:
-        for live_model in models:
-            session = build_session(model=live_model, voice=str(setting("rtc_voice", DEFAULT_VOICE) or ""))
+        voice, left = wanted, list(models)
+        while left:
+            live_model = left[0]
+            session = build_session(model=live_model, voice=voice, extra=extra)
             try:
                 answer = post(cred, {"session": session, "transport": {"type": "webrtc", "sdp": offer}},
                               REQUEST_TIMEOUT_S)
@@ -313,8 +317,13 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                         return {"ok": False, "error": limit_message("OpenAI", "voice"), "detail": _scrub(detail)}
                     return {"ok": False, "quota": True, "error": quota_message(instead="voice")}
                 errors.append(f"{cred.source} {live_model} : {exc.code} {_scrub(detail)}")
-                # An unknown model: try the fallback; anything else: next credential.
-                if exc.code in (400, 404) and "model" in detail.lower() and live_model != models[-1]:
+                # An unknown model: try the fallback; a voice this account does not have: once with Cedar; else, next credential.
+                named = detail.lower()
+                if exc.code in (400, 404, 422) and voice != DEFAULT_VOICE and ("voice" in named or "model" not in named or len(left) == 1):
+                    voice = DEFAULT_VOICE
+                    continue
+                if exc.code in (400, 404) and "model" in named and len(left) > 1:
+                    left.pop(0)
                     continue
                 if exc.code in (401, 403, 404):
                     refused = refused or ("Nous" if cred.kind == "nous" else "OpenAI")
@@ -333,6 +342,9 @@ def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *,
                       "via": cred.source, "protocol": "live"}
             if getattr(cred, "kind", "") == "nous" and session_id:
                 result["release_id"] = session_id
+            if voice != wanted:
+                result["note"] = tr("Cette voix n'est pas disponible, j'ai pris Cedar.", "That voice is not available, I took Cedar.",
+                                    "Esa voz no está disponible, he puesto Cedar.", "Diese Stimme ist nicht verfügbar, ich habe Cedar genommen.")
             return result
     if not answered and not online():
         return _no_internet(" | ".join(errors))

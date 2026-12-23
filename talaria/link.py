@@ -89,3 +89,7 @@ async def connect(timeout: float = 4.0, platform: str = sys.platform) -> tuple[A
         return reader, writer, {"token": where["token"]}
     reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(where["path"], limit=LIMIT), timeout)
     return reader, writer, {}
+
+
+if __name__ == "__main__":  # one request, from the Mac app's build script
+    ask(json.loads(sys.argv[1]))

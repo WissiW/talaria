@@ -132,6 +132,7 @@ def page_backend(monkeypatch):
     spec = importlib.util.spec_from_file_location("talaria_page_test", ROOT / "dashboard" / "plugin_api.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.companion.autostart_state = lambda *a: ""   # not this computer's own setting
     return module
 
 
@@ -145,6 +146,15 @@ def test_one_press_on_install_does_it_all_on_the_mac(monkeypatch):
     page._build()
     assert steps.done == ["tools", "apple"] and ran == ["/bin/bash", "/usr/bin/open"]
     assert page.INSTALL["error"] == "" and page.INSTALL["step"] == "app"
+
+
+def test_a_build_that_fails_with_apples_tools_there_says_its_own_error(monkeypatch):
+    page = page_backend(monkeypatch)
+    page.steps = Steps()
+    monkeypatch.setattr(page.sys, "platform", "darwin")
+    monkeypatch.setattr("subprocess.run", lambda argv, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="swiftc: error: No space left on device"))
+    page._build()
+    assert page.INSTALL["error"] == "swiftc: error: No space left on device"
 
 
 def test_one_press_on_install_does_it_all_on_windows(monkeypatch):
@@ -226,7 +236,7 @@ def test_the_note_goes_once_the_tools_are_on(monkeypatch):
     page.INSTALL["note"] = "setup"
     assert asyncio.run(page.state())["install_note"] == "setup"
     saved["platform_toolsets"]["cli"].append("computer_use")
-    assert asyncio.run(page.state()) == {"running": True}
+    assert asyncio.run(page.state()) == {"running": True, "approvals": "manual"}
 
 
 def test_a_git_bash_path_becomes_the_windows_one(monkeypatch):

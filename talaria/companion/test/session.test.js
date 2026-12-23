@@ -856,32 +856,25 @@ test('during a countdown too, the capsule names the action that runs', () => {
   assert.match(capsuleLine(r.session), /Je clique sur/)
 })
 
-/** Home, on the Talaria page of Hermes Desktop, with a stand-in for Hermes's own components: its words. */
-function home (state, language) {
+/** What the Talaria page of Hermes Desktop makes of this state. */
+function situation (state) {
   const fs = require('fs')
   const path = require('path')
   const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
     .replace(/^import .*$/gm, '').replace('export default', 'const page =')
-  const element = (type, props) => ({ type, props })
-  const sdk = { atom: value => ({ get: () => value, set () {} }), useValue: atom => atom.get(), host: {} }
-  const { Home, LOCALES } = require('vm').runInNewContext(source + '\n;({ Home, LOCALES })', { sdk, jsx: element, jsxs: element, Fragment: '', useState: v => [v, () => {}], useEffect () {}, useRef: v => ({ current: v }) })
-  const words = node => Array.isArray(node) ? node.map(words).join(' ') : node && typeof node === 'object' ? words(node.props.children) : String(node ?? '')
-  return words(Home({ state, t: key => LOCALES[language][key], open () {} }))
+  const sdk = { atom: value => ({ get: () => value, set () {} }) }
+  return require('vm').runInNewContext(source + '\n;situation', { sdk, jsx: () => ({}), jsxs: () => ({}) })(state)
 }
 
 test('the page offers the shortcut only when it works', () => {
-  for (const language of ['en', 'fr', 'es', 'de']) {
-    const r = rig()
-    r.session.shortcut = 'Control+Space'
-    const works = home({ ...r.session.snapshot(), platform: 'win32' }, language)
-    r.session.shortcut = null  // it could not be registered: another program holds it
-    const taken = home({ ...r.session.snapshot(), platform: 'win32' }, language)
-    assert.match(works, /Ctrl \+ /)
-    assert.notEqual(taken, works, language)
-    assert.ok(!taken.includes('undefined'), taken)
-  }
-  assert.match(home({ running: true, platform: 'darwin' }, 'fr'), /Prête ⌃ Espace pour l'appeler/)
-  assert.match(home({ running: true, platform: 'darwin', shortcut: null }, 'fr'), /⌃ Espace est déjà pris/)
+  const r = rig()
+  r.session.shortcut = 'Control+Space'
+  const seen = () => situation({ ...r.session.snapshot(), platform: 'win32' })
+  assert.equal(seen(), 'ready')
+  r.session.shortcut = null  // it could not be registered: another program holds it
+  assert.equal(seen(), 'taken')
+  r.session.start()
+  assert.equal(seen(), 'live')
 })
 
 // ── The capsule at rest: the sphere once there is nothing left to read (0.16.0) ──

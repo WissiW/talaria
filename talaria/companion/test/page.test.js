@@ -1,163 +1,545 @@
 'use strict'
-// The Talaria page in Hermes (desktop/plugin.js), rendered to text with stand-ins for React and Hermes's kit.
+// The Talaria page in Hermes (desktop/plugin.js), rendered to text with stand-ins for React, Hermes's kit and the app.
 const test = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
 const path = require('path')
 
+const HERE = path.join(__dirname, '..', '..')
+const SOURCE = fs.readFileSync(path.join(HERE, 'desktop', 'plugin.js'), 'utf8')
+
 const KIT = `
-const jsx = (type, props) => ({ type, props }), jsxs = jsx, Fragment = 'fragment'
-const useEffect = () => {}, useRef = current => ({ current }), useState = first => [typeof first === 'function' ? first() : first, () => {}]
+const kit = globalThis.pageKit = { hooks: new Map(), effects: [], went: [], at: '', n: 0 }
+const jsx = (type, props, key) => ({ type, props: props || {}, key }), jsxs = jsx, Fragment = 'fragment'
+const slot = first => { const id = kit.at + '#' + kit.n++; if (!kit.hooks.has(id)) kit.hooks.set(id, first()); return id }
+const useState = first => { const id = slot(() => typeof first === 'function' ? first() : first); return [kit.hooks.get(id), next => kit.hooks.set(id, typeof next === 'function' ? next(kit.hooks.get(id)) : next)] }
+const useRef = current => kit.hooks.get(slot(() => ({ current })))
+const useEffect = (run, deps) => { const id = slot(() => null), before = kit.hooks.get(id); if (!before || deps.some((one, i) => one !== before[i])) { kit.hooks.set(id, deps); kit.effects.push([kit.at, run]) } }
 const sdk = {
   atom: value => ({ get: () => value, set: next => { value = next } }), useValue: atom => atom.get(),
-  usePluginI18n: () => key => LOCALES[globalThis.pageLanguage][key] ?? key, host: { state: {}, notify () {} }, Codicon: 'i',
-  DropdownMenu: 'menu', DropdownMenuTrigger: 'trigger', DropdownMenuContent: 'content', STATUSBAR_AREAS: {}
+  usePluginI18n: () => key => LOCALES[kit.language][key] ?? key, host: { state: {}, notify () {}, navigate: to => kit.went.push(to) }, Codicon: 'i',
+  DropdownMenu: 'menu', DropdownMenuTrigger: 'trigger', DropdownMenuContent: 'content', DropdownMenuItem: 'item', ConfirmDialog: 'dialog',
+  ModelCatalogMenu: 'catalog', ModelMenuCloseContext: { Provider: 'provider' }, STATUSBAR_AREAS: {}
 }
+globalThis.document = { body: {}, activeElement: {}, querySelector: () => null, getElementById: () => null }
+globalThis.requestAnimationFrame = run => setImmediate(run)
+globalThis.cancelAnimationFrame = () => {}
 `
 
-let loaded = null
-function page () {
-  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'plugin.js'), 'utf8')
-    .replace(/^import .*$/gm, '')
-  loaded = loaded || import('data:text/javascript,' + encodeURIComponent(KIT + source + '\nexport { Page, $state, LOCALES }'))
-  return loaded
+function draw (node, at = '') {
+  const kit = globalThis.pageKit
+  if (Array.isArray(node)) return node.map((child, i) => draw(child, `${at}/${child?.key ?? i}`))
+  if (!node || typeof node !== 'object') return node
+  if (typeof node.type === 'function') {
+    const mine = kit.at = `${at}/${node.type.name}`
+    kit.n = 0
+    kit.seen.add(mine)
+    return draw(node.type(node.props), mine)
+  }
+  return { type: node.type, props: { ...node.props, children: draw(node.props.children, `${at}/${typeof node.type === 'string' ? node.type : ''}`) } }
 }
 
-function text (node) {
-  if (node === null || node === undefined || typeof node === 'boolean') return ''
-  if (typeof node !== 'object') return String(node) + ' '
-  if (Array.isArray(node)) return node.map(text).join('')
-  if (typeof node.type === 'function') return text(node.type(node.props || {}))
-  return node.type === 'style' ? '' : text((node.props || {}).children)
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)) }
+const plain = words => words.replace(/\u2060/g, '').replace(/[\s\u00a0]+/g, ' ').trim()
+const list = node => (Array.isArray(node) ? node : [node])
+const all = (node, wanted, found = []) => {
+  for (const one of list(node)) {
+    if (!one || typeof one !== 'object') continue
+    if (wanted(one)) found.push(one)
+    all(one.props.children, wanted, found)
+  }
+  return found
 }
+const raw = node => list(node).map(one => Array.isArray(one) ? raw(one) : one === null || one === undefined || typeof one === 'boolean' ? '' : typeof one !== 'object' ? String(one)
+  : one.type === 'style' ? '' : raw(one.props.children) + (['kbd', 'small', 'b', 'span', 'fragment', 'i'].includes(one.type) ? '' : ' ')).join('')
+const text = node => plain(raw(node))
+const has = (node, name) => (node.props.className || '').split(' ').includes(name)
 
-async function shown (state, language = 'en') {
-  const { Page, $state } = await page()
-  globalThis.pageLanguage = language
-  $state.set(state)
-  return text(Page()).replace(/\s+/g, ' ')
+let count = 0
+/** The page open on this state. `answers`: what the app answers to each command, else "done" with the state as it is. */
+async function open (state, { language = 'fr', answers = {} } = {}) {
+  const module = await import('data:text/javascript,' + encodeURIComponent(KIT + SOURCE.replace(/^import .*$/gm, '') + `\nexport { Page, $state, LOCALES }\n//${count++}`))
+  const kit = globalThis.pageKit
+  kit.language = language
+  const sent = []
+  const rest = async (path, options) => {
+    if (!options) return module.$state.get()
+    sent.push(options.body)
+    const answer = answers[options.body.cmd]
+    return typeof answer === 'function' ? answer(options.body) : answer || { ok: true }
+  }
+  module.$state.set(state)
+  module.default.register({ rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket () {}, setInterval () {} })
+  await settle()
+  const view = () => {
+    let tree
+    for (let i = 0; i < 6; i++) {
+      kit.seen = new Set()
+      tree = draw(module.Page.name ? { type: module.Page, props: {} } : null)
+      for (const id of [...kit.hooks.keys()]) if (!kit.seen.has(id.split('#')[0])) kit.hooks.delete(id)
+      const effects = kit.effects.splice(0)
+      for (const [at, run] of effects) if (!at.endsWith('/Orb') && !at.endsWith('/Option')) run()  // they draw: nothing to draw on here
+      if (!effects.length) break
+    }
+    return tree
+  }
+  const act = async (node, how, event) => { assert.ok(node, 'nothing to press'); await node.props[how]?.(event); await settle(); view(); await settle(); return view() }
+  const page = {
+    sent, kit, words: module.LOCALES[language],
+    state: next => { module.$state.set(next); return view() },
+    now: () => module.$state.get(),
+    view,
+    text: () => text(view()),
+    find: wanted => all(view(), wanted),
+    button: label => all(view(), node => ['button', 'item'].includes(node.type) && (text(node) === plain(label) || text(node).startsWith(plain(label) + ' ') || plain(node.props['aria-label'] || '').startsWith(plain(label))))[0],
+    row: title => all(view(), node => has(node, 'tal-row') && text(all(node, one => one.type === 'b')[0]) === plain(title))[0],
+    field: name => all(view(), node => node.type === 'input' && (!name || has(node, name)))[0],
+    press: async label => { const node = page.button(label); return act(node, node?.type === 'item' ? 'onSelect' : 'onClick') },
+    type: (value, name) => act(page.field(name), 'onChange', { target: { value } }),
+    submit: node => act(node, 'onSubmit', { preventDefault () {} })
+  }
+  return page
 }
+const shown = async (state, language) => (await open(state, { language })).text()
 
 const LANGUAGES = ['en', 'fr', 'es', 'de']
-const RUNNING = { running: true, platform: 'darwin', mode: 'idle', phase: 'idle', items: [], brain: {},
-  permissions: { screen: true, accessibility: true, microphone: true } }
+const BRAIN = { engine: 'gpt-live', provider: 'nous', model: 'openai/gpt-5.4-mini', effort: 'low', journal: true, journal_one: false, color: '', approvals: 'manual', gemini_key: true,
+  heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [] }
+const RUNNING = { running: true, mode: 'idle', phase: 'idle', status: '', items: [], brain: BRAIN, hello: true, keys: 'ctrl+space', shortcut: '⌃ Espace', shortcuts: ['ctrl+space', 'option+space', 'ctrl+shift+space'],
+  guided: false, autostart: 'on', version: '0.18.0', permissions: { screen: true, accessibility: true, microphone: true } }  // a Mac: it does not name its system
+const { permissions: _permissions, guided: _guided, ...PC } = { ...RUNNING, platform: 'win32', shortcuts: ['ctrl+space', 'ctrl+alt+space', 'ctrl+shift+space'] }
 // What plugin_api.py's closed_state() answers for an installed app that is not running.
 const CLOSED = { running: false, supported: true, platform: 'darwin', installed: true, installing: false, install_error: '',
-  install_step: '', install_note: '', mode: 'idle', phase: 'idle', items: [] }
+  install_step: '', install_note: '', mode: 'idle', phase: 'idle', items: [], keys: 'ctrl+space' }
+const LIVE = { ...RUNNING, mode: 'listening', phase: 'live', mic: true, turn: 1 }
 
-test('ready, and its shortcut, only while the app runs', async () => {
-  const { LOCALES } = await page()
+test('four languages with the same words, none that the page no longer says', async () => {
+  const { LOCALES } = await import('data:text/javascript,' + encodeURIComponent(KIT + SOURCE.replace(/^import .*$/gm, '') + '\nexport { LOCALES }'))
+  const code = SOURCE.slice(SOURCE.indexOf('const CSS'))
+  const said = key => new RegExp(`['"]${key}['"]`).test(code) || ['effort_', 'colour_', 'key_'].some(kind => key.startsWith(kind) && code.includes(`'${kind}'`)) ||
+    ['idle', 'connecting', 'listening', 'speaking', 'acting', 'paused', 'muted', 'confirm', 'error'].includes(key)  // the status bar: t(state.mode)
+  const keys = Object.keys(LOCALES.en)
+  assert.deepEqual(keys.filter(key => !said(key.replace(/Pc$/, ''))), [], 'said nowhere')
   for (const language of LANGUAGES) {
-    const words = LOCALES[language]
-    const ready = new RegExp(`${words.ready} (⌃|Ctrl)`)
-    assert.match(await shown(RUNNING, language), ready)
-    for (const platform of ['darwin', 'win32']) {
-      const closed = await shown({ ...CLOSED, platform }, language)
-      assert.doesNotMatch(closed, ready, 'the shortcut does nothing yet')
-      assert.ok(words.closed && closed.includes(words.closed), closed.slice(0, 200))
-      assert.ok(closed.includes(words.tryNow), 'the button that opens it')
+    assert.deepEqual(Object.keys(LOCALES[language]).sort(), [...keys].sort(), language)
+    for (const key of keys) {
+      const marks = words => (words.match(/\[(KEYS?|>)|\{n\}/g) || []).sort().join()
+      assert.equal(marks(LOCALES[language][key]), marks(LOCALES.en[key]), `${language} ${key}`)
+    }
+  }
+  for (const [, key] of code.matchAll(/\bt\('(\w+)'\)/g)) assert.ok(key in LOCALES.en, key)
+})
+
+test('nothing on the page that this version does not do', async () => {
+  for (const language of LANGUAGES) {
+    for (const state of [RUNNING, PC, { ...RUNNING, brain: { ...BRAIN, engine: 'gemini', rules: 'Réponds court' } }, CLOSED]) {
+      const told = await shown(state, language)
+      assert.doesNotMatch(told, /consigne|your instructions|instrucciones|anweisung/i, 'how it speaks to you is not offered yet')
+      assert.doesNotMatch(told, /encoche|notch|muesca|appui long|long press|pulsación larga|langer druck/i)
+      assert.doesNotMatch(told, /donner un accès|giving access|dar acceso|zugriff geben/i, 'it does not ask before that yet')
+      assert.doesNotMatch(told, /undefined|null|NaN|\[|\{/, told.match(/.{30}(undefined|null|NaN|\[|\{).{30}/)?.[0])
     }
   }
 })
 
-test('what is being typed is still there if the session ends meanwhile', async () => {
-  const { Page, $state } = await page()
-  globalThis.pageLanguage = 'en'
-  const field = node => {
-    if (!node || typeof node !== 'object') return null
-    if (Array.isArray(node)) return node.map(field).find(Boolean) || null
-    if (typeof node.type === 'function') return field(node.type(node.props || {}))
-    return node.type === 'input' ? node : field((node.props || {}).children)
+test('one title, one button for each situation, and the keys only where they work', async () => {
+  for (const language of LANGUAGES) {
+    const ready = await open(RUNNING, { language })
+    const words = ready.words
+    const key = plain(`ctrl + ${words.key_space}`)
+    assert.ok(ready.text().includes(plain(words.readyText.replace('[KEY]', key))), ready.text().slice(0, 300))
+    await ready.press(words.readyButton)
+    assert.equal(ready.sent[0].cmd, 'start')
+    const pc = plain((await open(PC, { language })).text())
+    assert.ok(pc.includes(plain(words.readyText.replace('[KEY]', `${words.key_ctrlPc} + ${words.key_space}`))), pc.slice(0, 300))
+    for (const platform of ['darwin', 'win32', 'linux']) {
+      const closed = await open({ ...CLOSED, platform }, { language })
+      const told = closed.text()
+      assert.ok(told.startsWith(plain(words.closedTitle)) && !told.includes(plain(words.readyTitle)), told.slice(0, 200))
+      assert.ok(closed.button(words.closedButton) && told.includes(plain(words.closedSettings)))
+      assert.equal(closed.row(words.shortcut), undefined, 'the app is not there to say its settings')
+      const missing = await open({ ...CLOSED, platform, installed: false }, { language })
+      assert.ok(missing.text().startsWith(plain(words.installTitle)))
+      await missing.press(words.installButton)
+      assert.deepEqual(missing.sent, [{ cmd: 'install' }])
+    }
   }
-  const live = { ...RUNNING, mode: 'listening', phase: 'live', mic: true }
-  $state.set(live)
-  field(Page()).props.onChange({ target: { value: 'A long request' } })
-  $state.set(RUNNING)
-  assert.equal(field(Page()), null, 'the session is over: no field')
-  $state.set(live)
-  assert.equal(field(Page()).props.value, 'A long request')
+})
+
+test('the page names the keys that were chosen, and none for those written by hand', async () => {
+  assert.match(await shown({ ...RUNNING, keys: 'option+space' }), /Appuie sur option \+ Espace et dis-lui/)
+  assert.match(await shown({ ...CLOSED, keys: 'ctrl+shift+space' }), /ctrl \+ maj \+ Espace ne fait rien/)
+  assert.match(await shown({ ...CLOSED, platform: 'win32', keys: 'ctrl+alt+space' }, 'de'), /Strg \+ Alt \+ Leertaste/)
+  const own = await open({ ...RUNNING, keys: '' })
+  assert.match(own.text(), /Appuie sur ton raccourci et dis-lui/)
+  assert.match(own.text(), /Ton raccourci Encore une fois/)
+  assert.match(text(own.row('Raccourci')), /Réglé à la main/)
+})
+
+test('keys that something else holds: the sentence leads to the row that changes them', async () => {
+  for (const language of LANGUAGES) {
+    const page = await open({ ...RUNNING, shortcut: null }, { language })
+    const words = page.words
+    const link = words.takenText.match(/\[>([^\]]+)\]/)[1]
+    assert.ok(!page.text().includes(plain(words.keyAgain)), 'they do not close it either')
+    assert.ok(text(page.row(words.shortcut)).includes(plain(words.shortcutTaken.replace('[KEYS]', `ctrl + ${words.key_space}`))))
+    const fold = () => page.find(node => has(node, 'tal-extra'))[0].props.open
+    assert.equal(fold(), false)
+    await page.press(link)
+    assert.equal(fold(), true)
+    // Wayland: the desktop itself gives the keys, none to choose here.
+    const wayland = await open({ ...PC, platform: 'linux', shortcut: null, shortcuts: [] }, { language })
+    assert.ok(!wayland.text().includes(plain(link)) && !wayland.row(words.shortcut))
+    assert.ok(wayland.text().includes(plain(words.takenAlone.replace('[KEY] ', ''))))
+  }
+})
+
+test('what is missing on a Mac: named, asked in the right order, the microphone apart', async () => {
+  for (const language of LANGUAGES) {
+    const lacking = missing => open({ ...RUNNING, permissions: { screen: true, accessibility: true, microphone: true, ...missing } }, { language })
+    for (const [missing, title, said, which] of [
+      [{ screen: false }, 'accessTitle', 'accessSee', 'screen'], [{ accessibility: false }, 'accessTitle', 'accessAct', 'accessibility'],
+      [{ screen: false, accessibility: false, microphone: false }, 'accessTitleTwo', 'accessTwo', 'accessibility']]) {
+      const page = await lacking(missing)
+      assert.ok(page.text().includes(plain(`${page.words[title]} ${page.words[said]}`)), page.text().slice(0, 300))
+      await page.press(page.words.accessButton)
+      assert.deepEqual(page.sent, [{ cmd: 'permissions', which }])
+    }
+    const mic = await lacking({ microphone: false })
+    assert.ok(mic.text().includes(plain(mic.words.micTitle)))
+    await mic.press(mic.words.micButton)
+    assert.deepEqual(mic.sent, [{ cmd: 'permissions', which: 'microphone' }])
+  }
+})
+
+test('what is being typed is still there if the session ends meanwhile', async () => {
+  const page = await open(LIVE)
+  await page.type('A long request')
+  page.state({ ...RUNNING, brain: {} })
+  assert.equal(page.field(), undefined, 'the session is over: no field')
+  page.state(LIVE)
+  assert.equal(page.field().props.value, 'A long request')
+  page.state({ ...LIVE, mode: 'confirm', countdown: { ask: 1, left: 9, total: 60, text: 'Je supprime ?' } })
+  assert.equal(page.field().props.value, 'A long request')
 })
 
 test('Hermes tools left off by the install: the page says so and what to run, whether the app runs or not', async () => {
-  const { LOCALES } = await page()
   for (const language of LANGUAGES) {
     for (const state of [RUNNING, CLOSED]) {
-      const told = await shown({ ...state, install_note: 'setup' }, language)
-      assert.ok(told.includes('hermes talaria setup --apply'), told.slice(0, 300))
-      assert.ok(told.includes(LOCALES[language].toolsOff))
+      const page = await open({ ...state, install_note: 'setup' }, { language })
+      assert.ok(page.text().includes('hermes talaria setup --apply') && page.text().includes(plain(page.words.toolsOff)))
       assert.ok(!(await shown(state, language)).includes('setup --apply'))
     }
   }
 })
 
-test('a question is answered in the capsule: the page says so instead of a countdown', async () => {
-  const { LOCALES } = await page()
-  for (const language of LANGUAGES) {
-    const asking = { ...RUNNING, mode: 'confirm', phase: 'live', countdown: { ask: 7, left: 58, total: 60, text: 'Je supprime « Rapport.pdf » ?' } }
-    const seen = await shown(asking, language)
-    assert.ok(seen.includes('Rapport.pdf') && seen.includes(LOCALES[language].inCapsule), seen.slice(0, 200))
-    assert.ok(!seen.includes('58'))
-    assert.ok((await shown({ ...asking, countdown: { left: 3, total: 3, text: 'Envoyer' } }, language)).includes('3'))
-  }
-  assert.equal(new Set(LANGUAGES.map(language => LOCALES[language].inCapsule)).size, 4)
+test('an install that stopped says what to run, or what was answered', async () => {
+  const failed = { ...CLOSED, installed: false }
+  assert.match(await shown({ ...failed, install_error: 'no_tools' }), /xcode-select --install/)
+  assert.match(await shown({ ...failed, install_error: 'driver' }), /hermes computer-use install/)
+  assert.match(await shown({ ...failed, install_error: 'No space left' }), /n'a pas abouti\. .*No space left/)
+  assert.match(await shown({ ...failed, installing: true, install_step: 'driver' }), /Hermes installe ce qu'il lui faut/)
 })
 
-test('the slow cursor is offered on the Mac only: elsewhere the switch did nothing', async () => {
-  const { LOCALES } = await page()
+test('a question waits for a yes, a countdown counts: each says how to answer', async () => {
   for (const language of LANGUAGES) {
-    const name = LOCALES[language].guided
-    assert.ok((await shown(RUNNING, language)).includes(name), 'offered on the Mac')
-    for (const platform of ['win32', 'linux']) assert.ok(!(await shown({ ...RUNNING, platform }, language)).includes(name), platform)
+    const asking = { ...LIVE, mode: 'confirm', countdown: { ask: 7, left: 58, total: 60, text: 'Je supprime « Rapport.pdf » ?' } }
+    const page = await open(asking, { language })
+    const words = page.words
+    assert.ok(page.text().includes('Rapport.pdf') && page.text().includes(plain(words.askHint)) && page.text().includes(plain(words.askSilence)))
+    assert.ok(!page.text().includes('58'))
+    await page.press(words.askNo)
+    page.state({ ...asking, countdown: { left: 2.4, total: 3, text: 'Envoyer' } })
+    assert.ok(page.text().includes(plain(words.sendHint.replace('{n}', 3).replace(/[[\]]/g, ''))), page.text())
+    await page.press(words.cancel)
+    assert.deepEqual(page.sent, [{ cmd: 'cancel' }, { cmd: 'cancel' }])
   }
 })
 
-function buttons (node, found = []) {
-  if (Array.isArray(node)) node.forEach(child => buttons(child, found))
-  else if (node && typeof node === 'object') {
-    if (node.type === 'button') found.push(node)
-    buttons(typeof node.type === 'function' ? node.type(node.props || {}) : (node.props || {}).children, found)
-  }
-  return found
-}
+test('during a session: model, effort and colour, the others wait for its end', async () => {
+  const page = await open({ ...LIVE, items: [{ id: 1, turn: 1, kind: 'you', text: 'Trie-le' }, { id: 2, turn: 1, kind: 'action', ok: true, text: 'J’ouvre' }, { id: 3, turn: 1, kind: 'action', ok: true, text: 'Je clique' }, { id: 4, turn: 1, kind: 'talaria', text: "C'est fait." }] })
+  assert.match(page.text(), /^Trie-le C'est fait\. Voir ses 2 gestes/)
+  await page.press('Voir ses 2 gestes')
+  assert.match(page.text(), /J’ouvre Je clique/)
+  assert.equal(page.row('Modèle'), undefined)
+  await page.press('Réglages')
+  assert.deepEqual(['Modèle', 'Effort', 'Couleur de la sphère', 'Voix', "Quand tu l'appelles", 'Garder tes échanges dans Hermes', 'Raccourci'].filter(title => page.row(title)), ['Modèle', 'Effort', 'Couleur de la sphère'])
+  assert.match(page.text(), /dès ta prochaine demande/)
+  page.state({ ...LIVE, brain: { ...BRAIN, engine: 'gemini' } })
+  assert.doesNotMatch(page.text(), /dès ta prochaine demande/, 'with Gemini Live on a Mac, neither changes this session')
+  await page.press('Fermer Talaria')
+  assert.deepEqual(page.sent, [{ cmd: 'stop' }])
+})
 
-test('the thinking effort has its own line, with every level the app takes, and one click changes it', async () => {
-  const module = await page()
-  const sent = []
-  const rest = async (path, options) => {
-    if (options) sent.push(options.body)
-    return { ok: true, running: true }
-  }
-  const ctx = { rest, i18n: { register () {}, t: key => key }, register () {}, registerMany () {}, socket () {}, setInterval () {} }
-  module.default.register(ctx)
-  const swift = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'Sources', 'TalariaLive', 'SessionController.swift'), 'utf8')
-  const taken = JSON.parse(swift.match(/case "effort" where (\[[^\]]+\])/)[1])
-    .filter(level => level !== 'default') // the plugin keeps « low » for it: not a choice of its own
+test('the thinking effort: every level the app takes, drawn from its state', async () => {
+  const swift = fs.readFileSync(path.join(HERE, 'app', 'Sources', 'TalariaLive', 'SessionController.swift'), 'utf8')
+  const taken = JSON.parse(swift.match(/case "effort" where (\[[^\]]+\])/)[1]).filter(level => level !== 'default')  // the plugin keeps « low » for it: not a choice of its own
   for (const language of LANGUAGES) {
-    const words = module.LOCALES[language]
-    const state = { ...RUNNING, brain: { engine: 'gpt-live', provider: 'nous', model: 'anthropic/claude-opus-5.6', effort: 'low' } }
-    const told = await shown(state, language)
-    assert.ok(words.effortLabel && told.includes(words.effortLabel), told.slice(-600))
-    const all = buttons(module.Page())
+    const page = await open(RUNNING, { language })
     for (const level of taken) {
-      const label = words['effort_' + level]
-      const button = all.find(b => text(b).trim().toLowerCase() === label.toLowerCase() && 'aria-pressed' in b.props)
-      assert.ok(button, `${language} : ${level}`)
-      assert.strictEqual(button.props['aria-pressed'], level === 'low')
-      sent.length = 0
-      button.props.onClick()
-      await new Promise(resolve => setImmediate(resolve))
-      assert.deepStrictEqual(sent, level === 'low' ? [] : [{ cmd: 'choose', which: 'effort', text: level }])
+      const item = all(page.row(page.words.effort), node => node.type === 'item').find(node => text(node).startsWith(page.words['effort_' + level]))
+      assert.ok(item, `${language} : ${level}`)
+      assert.strictEqual(item.props['aria-checked'], level === 'low')
+      page.sent.length = 0
+      item.props.onSelect()
+      await settle()
+      assert.deepStrictEqual(page.sent, level === 'low' ? [] : [{ cmd: 'choose', which: 'effort', text: level }])
+    }
+    assert.ok(text(page.row(page.words.effort)).includes(page.words.effort_low), 'pressed is not kept')
+    page.state({ ...RUNNING, brain: { ...BRAIN, effort: 'high' } })
+    assert.equal(all(page.row(page.words.effort), node => node.props['aria-checked'] === true).map(text)[0], page.words.effort_high)
+  }
+})
+
+test('a choice that was not kept says so on its own row, and shows what holds', async () => {
+  for (const language of LANGUAGES) {
+    const answers = { choose: () => ({ ok: false, error: 'busy' }) }
+    const page = await open(RUNNING, { language, answers })
+    const words = page.words
+    await page.press(words.keepOffName)
+    assert.ok(text(page.row(words.keep)).includes(plain(words.busy)))
+    assert.ok(!text(page.row(words.voice)).includes(plain(words.busy)))
+    assert.equal(page.button(words.keepEachName).props['aria-pressed'], true)
+    // Asked, then refused by Hermes: the app says why, on the row it names.
+    page.state({ ...RUNNING, choosing: false, choice: 'effort', choice_error: 'Hermes n’a pas gardé ce choix.' })
+    assert.ok(text(page.row(words.effort)).includes('Hermes n’a pas gardé'))
+    assert.ok(!text(page.row(words.model)).includes('Hermes n’a pas gardé'))
+    assert.ok(!text(page.row(words.voice)).includes('Hermes n’a pas gardé'))
+  }
+  const silent = await open(RUNNING, { answers: { choose: () => { throw new Error('gone') } } })
+  await silent.press('Non')
+  assert.match(text(silent.row('Garder tes échanges dans Hermes')), /n'a pas répondu/)
+})
+
+test('a site one protects shows once Hermes has kept it; what was typed stays until then', async () => {
+  const answers = {}
+  const page = await open(RUNNING, { answers })
+  const add = () => page.find(node => has(node, 'tal-add'))[0]
+  const typed = () => page.field('tal-type').props.value
+  const form = () => all(add(), node => node.type === 'form')[0]
+  answers.choose = () => ({ ok: true, state: { ...RUNNING, choosing: true, choice: 'protect', choice_error: '' } })
+  await page.type('  mabanque.fr/login ', 'tal-type')
+  await page.submit(form())
+  assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'protect', text: 'mabanque.fr/login' }])
+  assert.equal(typed().trim(), 'mabanque.fr/login', 'asked is not kept')
+  assert.doesNotMatch(text(add()), /Site ·/)
+  const kept = { ...RUNNING, choosing: false, choice: 'protect', choice_error: '', brain: { ...BRAIN, protected: [{ kind: 'site', name: 'mabanque.fr' }] } }
+  page.state(kept)
+  assert.equal(typed(), '')
+  assert.match(text(add()), /Site · mabanque\.fr/)
+  assert.doesNotMatch(text(add()), /Elle n'ouvrira pas/, 'on a Mac the address of the page is read')
+  // Refused by Hermes, then by the app itself: the sentence comes, the words stay.
+  answers.choose = () => ({ ok: true, state: { ...kept, choosing: true } })
+  await page.type('banquedulac', 'tal-type')
+  await page.submit(form())
+  page.state({ ...kept, choice_error: 'Pour un site, colle son adresse, par exemple mabanque.fr.' })
+  assert.match(text(add()), /Pour un site, colle son adresse/)
+  assert.equal(typed(), 'banquedulac')
+  for (const error of ['busy', 'in_session', 'not_running']) {
+    answers.choose = () => ({ ok: false, error, state: kept })
+    await page.submit(form())
+    assert.equal(typed(), 'banquedulac', error)
+    assert.ok(text(add()).includes(plain({ busy: page.words.busy, in_session: page.words.inSession, not_running: page.words.failed }[error])), error)
+  }
+  // Taken away: only what the state no longer has is gone.
+  page.sent.length = 0
+  answers.choose = () => ({ ok: false, error: 'in_session', state: kept })
+  await page.press('Retirer mabanque.fr')
+  assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'unprotect', text: 'site mabanque.fr' }])
+  assert.match(text(add()), /Une séance est ouverte\. .*Site · mabanque\.fr/)
+})
+
+test('on Windows and Linux, a page already open is told to be closed, as long as a site is protected', async () => {
+  const seen = async (platform, kind) => (await shown({ ...PC, platform, brain: { ...BRAIN, protected: [{ kind, name: 'x.fr' }] } })).includes("Elle n'ouvrira pas les sites ajoutés ici")
+  assert.equal(await seen('win32', 'site'), true)
+  assert.equal(await seen('linux', 'site'), true)
+  assert.equal(await seen('win32', 'app'), false)
+  assert.match(await shown({ ...PC, brain: { ...BRAIN, protected: [{ kind: 'site', name: 'x.fr' }] } }), / Site · x\.fr /)
+})
+
+test('a row whose key the state does not have is not shown', async () => {
+  const { voices, protected: _protected, ...older } = BRAIN
+  const { hello, shortcuts, autostart, ...rest } = RUNNING
+  const page = await open({ ...rest, brain: older })
+  for (const title of ["Quand tu l'appelles", 'Raccourci', 'Ouvrir avec le Mac']) assert.equal(page.row(title), undefined, title)
+  assert.equal(all(page.row('Voix'), node => node.type === 'menu').length, 1, 'the service, no voices to choose from')
+  assert.doesNotMatch(page.text(), /Protéger un site/)
+  // A Mac just started: nothing is known yet of what Hermes keeps.
+  const early = await open({ ...RUNNING, brain: {} })
+  assert.doesNotMatch(early.text(), /undefined/)
+  assert.ok(early.row('Raccourci') && !early.row('Voix') && !early.row('Garder tes échanges dans Hermes'))
+})
+
+test('the voice one hears, with the one it starts with; Gemini Live waits for its key', async () => {
+  const page = await open({ ...RUNNING, brain: { ...BRAIN, gemini_key: false, heard: 'marin' } })
+  const items = all(page.row('Voix'), node => node.type === 'item')
+  assert.deepEqual(items.map(text), ['GPT-Live', 'Gemini Live', 'Cedar réglage de départ', 'Marin'])
+  assert.equal(items[1].props.disabled, true)
+  assert.match(text(page.row('Voix')), /Ajoute d'abord ta clé Gemini/)
+  await page.press('Cedar')
+  assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'heard', text: 'cedar' }])
+})
+
+test('with Gemini Live, a Mac says what goes where; elsewhere the model still does the work', async () => {
+  const gemini = state => ({ ...state, brain: { ...BRAIN, engine: 'gemini' } })
+  const mac = await shown(gemini(RUNNING))
+  assert.match(mac, /c'est la voix qui agit/)
+  assert.match(mac, /vont à Gemini, tant que la séance est ouverte/)
+  assert.doesNotMatch(mac, /Pour un long travail/)
+  const pc = await shown(gemini(PC))
+  assert.doesNotMatch(pc, /c'est la voix qui agit|vont à Gemini/)
+  assert.match(pc, /Le cerveau de Talaria/)
+})
+
+test('each system reads what is true on it', async () => {
+  const mac = await shown(RUNNING), pc = await shown(PC)
+  for (const [words, there] of [[/La souris Prends-la/, 'mac'], [/Curseur lent/, 'mac'], [/Ouvrir avec le Mac/, 'mac'], [/puis clique sur le clavier/, 'mac'], [/Jamais quand tu lui écris/, 'mac'],
+    [/Avant d'envoyer ou de publier\./, 'mac'], [/Elle le confie à ton agent/, 'mac'], [/Si une autre app s'ouvre aussi/, 'mac'],
+    [/Ouvrir avec l'ordinateur/, 'pc'], [/en haut de cette page, puis écris/, 'pc'], [/un site que tu n'as pas nommé/, 'pc'], [/Elle te montre la demande/, 'pc']]) {
+    assert.equal(words.test(mac), there === 'mac', `Mac ${words}`)
+    assert.equal(words.test(pc), there === 'pc', `Windows ${words}`)
+  }
+})
+
+test('the history of this computer: read, one erased, all erased after a question', async () => {
+  const sessions = [{ id: '2', at: Date.now(), title: 'Trie-le par date' }, { id: '1', at: new Date(2020, 11, 18, 14, 30).getTime(), title: '' }]
+  const answers = {
+    history: { ok: true, sessions },
+    conversation: ({ which }) => ({ ok: true, session: { id: which, items: [{ id: 1, turn: 1, kind: 'you', text: 'Trie-le par date' }, { id: 2, turn: 1, kind: 'action', ok: true, text: 'Je clique' }, { id: 3, turn: 1, kind: 'talaria', text: "C'est fait." }] } }),
+    forget: ({ which }) => ({ ok: true, sessions: which === 'all' ? [] : sessions.filter(one => one.id !== which) })
+  }
+  const page = await open(RUNNING, { answers })
+  const past = () => text(page.find(node => has(node, 'tal-past'))[0])
+  assert.deepEqual(page.sent, [])
+  await page.press(page.words.past)
+  assert.match(past(), /^Trie-le par date Aujourd'hui, \d+ h \d\d 18 décembre 2020, 14 h 30 Tout effacer/)
+  await page.press('Trie-le par date')
+  assert.match(past(), /Toi Trie-le par date Talaria C'est fait\./)
+  assert.doesNotMatch(past(), /Je clique/)
+  const { forget } = answers
+  answers.forget = { ok: false, error: 'in_session' }
+  await page.press('Effacer : Trie-le par date')
+  assert.match(past(), /Trie-le par date .*Une séance est ouverte/)
+  answers.forget = forget
+  await page.press('Effacer : Trie-le par date')
+  assert.doesNotMatch(past(), /Trie-le/)
+  const asked = () => page.find(node => node.type === 'dialog')[0].props
+  assert.equal(asked().open, false)
+  await page.press('Tout effacer')
+  assert.ok(asked().open && asked().destructive)
+  assert.equal(page.sent.filter(({ which }) => which === 'all').length, 0, 'not before the answer')
+  await asked().onConfirm()
+  await settle()
+  assert.match(past(), /^Rien ici pour l'instant\.$/)
+  answers.forget = { ok: false, error: 'in_session' }
+  await assert.rejects(asked().onConfirm(), /Une séance est ouverte/)
+})
+
+test('other keys: those refused are named, those in place stay', async () => {
+  const answers = { shortcut: { ok: false, error: 'taken' } }
+  const page = await open(RUNNING, { answers })
+  const row = () => text(page.row('Raccourci'))
+  await page.press('option + Espace')
+  assert.deepEqual(page.sent, [{ cmd: 'shortcut', which: 'option+space' }])
+  assert.match(row(), /Ton Mac se sert déjà de option \+ Espace\. Choisis-en un autre\./)
+  assert.equal(all(page.row('Raccourci'), node => node.props['aria-checked'] === true).map(text)[0], 'ctrl + Espace')
+  answers.shortcut = { ok: true, state: { ...RUNNING, keys: 'ctrl+shift+space' } }
+  await page.press('ctrl + maj + Espace')
+  assert.doesNotMatch(row(), /se sert déjà/)
+  assert.match(page.text(), /Appuie sur ctrl \+ maj \+ Espace/)
+  answers.shortcut = { ok: false, error: 'not_kept' }
+  await page.press('option + Espace')
+  assert.match(row(), /n'a pas été gardé/)
+})
+
+test('the greeting, opening with the computer, quitting: as the system says they are', async () => {
+  const answers = { hello: { ok: false, error: 'not_kept' } }
+  const page = await open(RUNNING, { answers })
+  assert.match(text(page.row("Quand tu l'appelles")), /Un son, puis « Bonjour ! »\./)
+  await page.press('Sans bruit')
+  assert.deepEqual(page.sent.at(-1), { cmd: 'hello', which: 'off' })
+  assert.match(text(page.row("Quand tu l'appelles")), /Un son, puis « Bonjour ! »\. .*n'a pas été gardé/)
+  page.state({ ...RUNNING, hello: false })
+  assert.match(text(page.row("Quand tu l'appelles")), /Ni son ni bonjour/)
+  const opens = title => all(page.row(title), node => node.props.role === 'switch')[0]
+  assert.equal(opens('Ouvrir avec le Mac').props['aria-checked'], true)
+  await page.press('Ouvrir avec le Mac')
+  assert.deepEqual(page.sent.at(-1), { cmd: 'autostart', which: 'off' })
+  assert.equal(opens('Ouvrir avec le Mac').props['aria-checked'], true, 'until the system says so')
+  page.state({ ...RUNNING, autostart: 'refused' })
+  assert.equal(opens('Ouvrir avec le Mac').props['aria-checked'], false)
+  assert.match(text(page.row('Ouvrir avec le Mac')), /Ton Mac l'a refusé/)
+  await page.press('Ouvrir avec le Mac')
+  assert.deepEqual(page.sent.at(-1), { cmd: 'autostart', which: 'on' })
+  answers.quit = { ok: true, state: CLOSED }
+  await page.press('Quitter Talaria')
+  assert.match(page.text(), /^Talaria est fermée/)
+})
+
+test('a new version: one button, and nothing more to press while it works', async () => {
+  for (const language of LANGUAGES) {
+    const news = { ...RUNNING, update: '0.18.0' }
+    const page = await open(news, { language })
+    const words = page.words
+    assert.ok(page.text().includes(plain(words.updateText)))
+    await page.press(words.updateButton)
+    assert.deepEqual(page.sent, [{ cmd: 'update' }])
+    page.state({ ...news, updating: true })
+    await page.press(words.updateBusy)
+    assert.equal(page.sent.length, 1)
+    page.state({ ...CLOSED, updating: true })
+    assert.ok(page.text().startsWith(plain(words.updateBusy)) && !page.text().includes(plain(words.closedTitle)), 'closed for that only')
+    page.state({ ...news, update_error: 'no_tools' })
+    assert.ok(page.text().includes('xcode-select --install') && page.button(words.updateButton))
+    page.state({ ...news, update_error: 'failed' })
+    assert.ok(page.text().includes(plain(words.updateFailed)))
+    assert.ok((await shown({ ...PC, update: '0.18.0' }, language)).includes(plain(words.updateTextPc)))
+    assert.ok(!(await shown(RUNNING, language)).includes(plain(words.updateButton)))
+  }
+})
+
+test('an empty Hermes quota: what was answered, and the way out', async () => {
+  const python = fs.readFileSync(path.join(HERE, 'live_rtc.py'), 'utf8')
+  for (const language of LANGUAGES) {
+    const [, day, dated, without] = python.match(new RegExp(`"${language}": \\(\\{"day": "([^"]+)"[^}]*\\}, "([^"]+)",\\s*"([^"]+)"\\)`))
+    for (const status of [dated.replace('{quota}', day).replace('{when}', '02:00'), without]) {
+      const out = { ...RUNNING, mode: 'error', status }
+      const page = await open(out, { language })
+      const words = page.words
+      assert.ok(page.text().includes(plain(`${words.quotaTitle} ${status}`)), page.text().slice(0, 300))
+      assert.ok(page.button(words.quotaButton) && page.button(words.retry) && !page.button(words.readyButton))
+      assert.ok(page.text().includes(plain(`${words.quotaNote} ${words.quotaNoteVoice}`)))
+      // Another model: it can go on, in writing. With Gemini Live a Mac does not need Hermes's; elsewhere the model still does.
+      page.state({ ...out, brain: { ...BRAIN, provider: 'openai-codex', gemini_key: false } })
+      assert.ok(page.text().startsWith(plain(`${words.settings} ${words.readyTitle} ${words.quotaNote}`)), page.text().slice(0, 200))
+      assert.ok(page.button(words.readyButton))
+      page.state({ ...out, brain: { ...BRAIN, engine: 'gemini' } })
+      assert.ok(page.text().includes(plain(words.readyTitle)))
+      page.state({ ...PC, mode: 'error', status, brain: { ...BRAIN, engine: 'gemini' } })
+      assert.ok(page.text().includes(plain(words.quotaTitle)) && !page.text().includes(plain(words.quotaNote)))
+    }
+  }
+  const page = await open({ ...RUNNING, mode: 'error', status: 'La voix ne répond pas. [Errno 8]' })
+  assert.match(page.text(), /Elle ne peut pas continuer La voix ne répond pas\. \[Errno 8\] Lui parler/)
+})
+
+test('approvals off in Hermes: said at the top, with the way back, and no promise that no longer holds', async () => {
+  for (const language of LANGUAGES) {
+    for (const state of [RUNNING, PC]) {
+      const page = await open({ ...state, brain: { ...BRAIN, approvals: 'off' } }, { language })
+      const words = page.words
+      const told = page.text()
+      assert.ok(told.includes(plain(words.offText)) && told.includes(plain(words.neverTitleOff)) && told.includes(plain(words.never3)))
+      for (const gone of ['yesTitle', 'secondsTitle', 'wayLongText']) assert.ok(!told.includes(plain(words[gone])), gone)
+      await page.press(words.offLink)
+      assert.deepEqual(page.kit.went, ['/settings?panel=settings&tab=config%3Asafety'])
     }
   }
 })
 
-test('what is missing on a Mac: the microphone is only for talking, and nothing says Talaria stops without it', async () => {
-  const { LOCALES } = await page()
-  for (const language of LANGUAGES) {
-    const words = LOCALES[language]
-    const told = await shown({ ...RUNNING, permissions: { screen: true, accessibility: true, microphone: false } }, language)
-    assert.ok(told.includes(words.permissionsSub), told.slice(0, 200))
-    assert.match(words.permissionsSub, /micr|mikrofon/i, language)
-    assert.doesNotMatch(words.permissionsSub, /three|trois|tres|drei/i, language)
-  }
+test('the agent does not answer: why, and a way to try again', async () => {
+  const page = await open(CLOSED)
+  page.state(null)
+  assert.equal(page.text(), '')
+  assert.match(await shown({ ...CLOSED, supported: false }), /Pas sur ce système/)
 })

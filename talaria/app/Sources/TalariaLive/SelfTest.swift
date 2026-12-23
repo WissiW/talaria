@@ -4577,6 +4577,11 @@ enum SelfTest {
                 if still(target, about: about, { $0.title = "Réglages" }) { moved.append("un autre titre") }
             }
         }
+        // A system dialog over the app: the brain's list is of the window under it.
+        let below = front([("texte", "Réunion"), ("bouton", "Partager"), ("ligne", "Léa")]).controls, spot = CGPoint(x: 40, y: 90)
+        var system = window; system.over = true
+        let covered = Consent.meant(nil, from: spot, in: below, now: system, about: "").yes, gone = Consent.meant(nil, from: spot, in: below, now: window, about: "").yes
+        check("« Autoriser » dans la fenêtre d'une autre app peut être demandé, un point dont la liste a bougé non", covered && !gone, "\(covered) ; \(gone)")
         check("Le oui ne vaut que pour cet accès, dans cette fenêtre", moved.isEmpty && still(button) { _ in } && still(nil) { _ in }, moved.joined(separator: " | "))
 
         // The gestures themselves.

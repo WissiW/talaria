@@ -81,6 +81,11 @@ What changes for the person using Talaria, version by version. Dates are when th
   message that only mentions a price keeps its three seconds.
 - The question names the right thing, and your yes holds for that thing only: a yes to deleting one photo can no longer
   delete the next, "delete it" never pays, "pay it" never deletes, and an amount that is not the total is never said.
+- Talaria deletes the line its question names, or nothing. If a list moves before or after your yes, if several
+  buttons have the same name, or if two files are called the same, another line is never taken instead. Asking for two
+  deletions at once removes the right two.
+- Mac: emptying the bin with the keyboard in the Finder waits for a real yes.
+- Windows and Linux: when nobody is at the computer, Ctrl+Delete is announced as a deletion, not as a send.
 - The yes people really say counts ("ben oui", "absolutely", "genau"). One said too early makes the voice ask again. A
   notification that passes, or scrolling to check, no longer undoes it.
 - A web page's own "delete for good?" dialog asks for your yes too. Everyday clicks (shop pages, signing out, a right

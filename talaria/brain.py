@@ -1051,6 +1051,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                      "en": "This request for your agent was written on the screen or on a page, so I am not passing it on by myself. Say it to me if you want it.",
                      "es": "Esta petición para tu agente estaba en la pantalla o en una página, así que no se la paso por mi cuenta. Dímela si la quieres.",
                      "de": "Diese Bitte an deinen Agenten stand auf dem Bildschirm oder auf einer Seite, also gebe ich sie nicht von mir aus weiter. Sag sie mir, wenn du sie willst."},
+    "protected": {"fr": "{name} est un site protégé : je n'y vais pas, et ton agent non plus.",
+                  "en": "{name} is a protected site: I don't go there, and neither does your agent.",
+                  "es": "{name} es un sitio protegido: yo no entro, y tu agente tampoco.",
+                  "de": "{name} ist eine geschützte Seite: Ich gehe nicht hin, und dein Agent auch nicht."},
     "behind": BEHIND,
     # What their agent receives: the user's own words apart from what was understood, or read.
     "to_agent": {"fr": "J'ai demandé à Talaria : « {said} »\n\nCe que Talaria en a compris, avec ce qu'elle a lu sur l'écran : {name}\n\n"
@@ -1173,6 +1177,7 @@ class Brain:
         self.line: list[str] = []
         self.field = ""
         self.front = ("", "")                       # the window in front, its app and its title (hands that know the marks)
+        self.looked = False                         # it was shown a picture whose text is not in `seen` (Behind)
         self.page = ("", "")                        # the same when the request began: the page the user is on
         self.last = ("", "")                        # the user's words in the last request, and how it ended
         self.offered = False                        # that was « je le confie à ton agent ? », and they said yes
@@ -1936,7 +1941,7 @@ class Brain:
             urls = [value for url in asked for value in ([url[key] for key in ("url", "href") if key in url] or [None] if isinstance(url, dict) else [url])]
             if not all(isinstance(url, str) for url in urls):
                 return json.dumps({"ok": False, "error": "Not read: web_extract takes a list of addresses."})
-            if any(safety.slips_out(url, self.said, self.seen, self.page) for url in urls):
+            if any(safety.slips_out(url, self.said, self.seen, self.page, self.looked) for url in urls):
                 return json.dumps({"ok": False, "error": "Not read: the screen gave this site, not the user, and this address is not the one written there. "
                                                          "Use open_url if the request needs it: the user sees it open."})
         try:
@@ -2063,9 +2068,11 @@ class Behind(Brain):
         self.personal, self.agent_busy, self.receive, self.app = bool(before.get("personal")), bool(task.get("agent_busy")), receive, send
         self.history, self.notes, self.picture = [], [], None
         self.seen = self.asks = ""
+        self.looked, self.read = False, bool(before)   # read: more than their words went into what the model writes
         self.last = (str(before.get("said") or ""), str(before.get("asked") or "").split("\n")[0])
         if before:   # the answer to a question of its own
             self._file(self.last[0], str(before.get("asked") or ""))
+            self._see(before.get("asked"))
 
         def tell(message: dict[str, Any]) -> None:
             if message["type"] in ("done", "error") and self.personal:
@@ -2076,17 +2083,25 @@ class Behind(Brain):
         try:
             if task.get("agent"):   # their yes to the question
                 self.said = text
+                self._allowed(str(task["agent"]))
                 self._hand(str(task["agent"]))
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
                 send({"type": "done", "id": task_id, "text": "", **over.args[0]})
 
+    def _allowed(self, order: str) -> None:
+        """A protected site is refused before the question, with the reason: their lists of now."""
+        if (site := safety.Policy.from_settings(self.setting).blocked_domain_in(order)):
+            raise _Over({"text": spoken("protected", name=site)})
+
     def _hand(self, order: str) -> None:
         """To their agent, one job at a time."""
-        out = {"ok": False} if self.agent_busy else super()._hermes({"name": "ask_agent", "args": {"task": order}})
-        started = (json.loads(out) if isinstance(out, str) else out).get("ok") is True
-        raise _Over({"agent": "started" if started else "busy"})
+        out = {"error": "already_running"} if self.agent_busy else super()._hermes({"name": "ask_agent", "args": {"task": order}})
+        told = json.loads(out) if isinstance(out, str) else out
+        if told.get("ok") is not True and told.get("error") != "already_running":
+            raise _Over({"type": "error", "error": str(told.get("error") or "")})
+        raise _Over({"agent": "started" if told.get("ok") is True else "busy"})
 
     def _hermes(self, call: dict[str, Any], task_id: str = "") -> str:
         name, args = call["name"], call["args"] if isinstance(call["args"], dict) else {}
@@ -2097,15 +2112,19 @@ class Behind(Brain):
             raise _Over({"needs": "screen", **({"reach": reach} if reach in REACHES else {})})
         if name == "ask_agent":
             order = str(args.get("task") or "").strip() or self.said
-            mark = safety.mark(name, {"task": order}, said=self.said, seen=self.seen, asks=self.asks, line=[], field="", known=self.known,
-                               front=self.page, offered=False)
-            if self.agent_busy or mark.get("asked") and mark.get("from") != "screen":
+            self._allowed(order)
+            if self.agent_busy:
                 self._hand(order)
-            raise _Over({"needs": "agent", "order": order})
+            # The app shows the order: a few seconds when they named their agent, until a yes when it may hold somebody else's words.
+            named = safety.mark(name, {"task": order}, said=self.said, seen="").get("asked") and not self.read
+            raise _Over({"needs": "agent", "order": order, **({"asked": True} if named else {})})
+        if name.startswith("web_"):
+            self.read = True
         if name == "recall":
-            self.personal = True
-            known = [(self.known + thread(self.setting)).strip(), *(["Asked this way before:", *self.past] if self.past else [])]
-            known += [turn["content"] for turn in self.front_brain.history if turn["role"] == "user"]   # what their agent answered
+            self.personal = self.read = True
+            told = [*self.past, *(turn["content"] for turn in self.front_brain.history if turn["role"] == "user")]   # what their agent answered
+            self._see(*told)
+            known = [(self.known + thread(self.setting)).strip(), *(["Asked this way before:"] if self.past else []), *told]
             return "\n".join(part for part in known if part) or "Nothing is known."
         if name == "look":
             self.personal = True
@@ -2113,6 +2132,7 @@ class Behind(Brain):
             window = self.receive(task_id) or {}
             if not window.get("image"):
                 return json.dumps({"ok": False, "error": "This window is hidden: a protected app or site, or Talaria may not see the screen. Say that you cannot see it."})
+            self.looked = self.read = True
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
             self._see(title)

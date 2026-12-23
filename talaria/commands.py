@@ -434,12 +434,19 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     was_open = run(running) == 0
     if was_open:
         told = False
-        while ((link.ask({"cmd": "state"}) or {}).get("state") or {}).get("phase", "idle") != "idle":   # never in the middle of a session
+        def uses() -> str:
+            state = (link.ask({"cmd": "state"}) or {}).get("state") or {}
+            return "session" if state.get("phase", "idle") != "idle" else "behind" if state.get("behind") else ""
+        while (use := uses()):   # never in the middle of a session, nor of what is done with the key held down
             if not told:
                 out(tr("Talaria est en train de servir : la nouvelle version s'ouvrira dès que tu l'auras fermée.",
                        "Talaria is in use: the new version opens as soon as you close it.",
                        "Talaria se está usando: la nueva versión se abrirá en cuanto la cierres.",
-                       "Talaria wird gerade benutzt: Die neue Version öffnet sich, sobald du sie schließt."))
+                       "Talaria wird gerade benutzt: Die neue Version öffnet sich, sobald du sie schließt.") if use == "session" else
+                    tr("Talaria fait encore quelque chose pour toi : la nouvelle version s'ouvrira dès qu'elle aura fini.",
+                       "Talaria is still doing something for you: the new version opens as soon as it is done.",
+                       "Talaria todavía está haciendo algo para ti: la nueva versión se abrirá en cuanto termine.",
+                       "Talaria erledigt noch etwas für dich: Die neue Version öffnet sich, sobald das fertig ist."))
                 told = True
             pause(1.0)
         if not (link.ask({"cmd": "quit"}) or {}).get("ok"):   # an app from before 0.18: macOS may ask whether Hermes may close it

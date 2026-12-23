@@ -609,6 +609,22 @@ def test_on_a_mac_the_app_is_only_closed_once_its_session_is_over(monkeypatch, t
     assert not any(c[0] == "/usr/bin/osascript" for c in mac.calls if isinstance(c, list))   # macOS would ask who may close it
 
 
+def test_nor_while_something_is_done_behind(monkeypatch, tmp_path):
+    mac, said = Mac(monkeypatch), []
+    states = iter([{"phase": "idle", "behind": True}, {"phase": "idle", "behind": True}])
+
+    def ask(request, **kw):
+        mac.calls.append(request)
+        if request["cmd"] == "quit":
+            mac.running = False
+        return {"ok": True, "state": next(states, {"phase": "idle"})}
+    monkeypatch.setattr(commands.link, "ask", ask)
+    monkeypatch.setenv("TALARIA_LANG", "fr")
+    commands.build_app(str(tmp_path), open_after=False, runner=mac.run, out=said.append, pause=lambda s: None)
+    assert [c["cmd"] for c in mac.calls if isinstance(c, dict)] == ["state", "state", "state", "quit"]
+    assert "dès qu'elle aura fini" in said[0]
+
+
 def test_a_mac_app_from_before_is_still_closed(monkeypatch, tmp_path):
     mac = Mac(monkeypatch)
     monkeypatch.setattr(commands.link, "ask", lambda request, **kw: {"ok": request["cmd"] != "quit", "state": {}})

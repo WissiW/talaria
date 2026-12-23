@@ -825,13 +825,13 @@ def _numbers(text: str) -> set[str]:
     return {digits for found in re.findall(r"\d(?:[ .\u00a0\u202f-]?\d)+", text) if len(digits := re.sub(r"\D", "", found)) > 3 and not re.fullmatch(r"(?:19|20)\d\d", digits)}
 
 
-def slips_out(url: str, said: str, seen: str, front: tuple[str, str] = ("", "")) -> bool:
+def slips_out(url: str, said: str, seen: str, front: tuple[str, str] = ("", ""), blind: bool = False) -> bool:
     """An address that would carry to a site what was read, web_extract's above all, that nobody sees. The screen or a page
     gave this site, and neither the user nor that page wrote this address. On the site they have in front, only a number or
-    an e-mail address read on the screen counts."""
+    an e-mail address read on the screen counts. ``blind``: a picture was read too, and it may have given any site."""
     host, tail = _address(url)
     address = f"{host}/{tail.lstrip('/')}"
-    if _SEARCH_RE.match(address) or not _ANYBODY_S_RE.match(address) and _told(_site(host), said) or _written(host, tail, seen) or not _there(host, seen):
+    if _SEARCH_RE.match(address) or not _ANYBODY_S_RE.match(address) and _told(_site(host), said) or _written(host, tail, seen) or not blind and not _there(host, seen):
         return False
     if _ANYBODY_S_RE.match(address) or not site_in_front(_site(host), host, *front):
         return True

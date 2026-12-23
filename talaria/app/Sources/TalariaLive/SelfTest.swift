@@ -2824,8 +2824,8 @@ enum SelfTest {
         check("Un texte qui contient « %@ » reste entier dans une phrase", L("Je colle « %@ »%@ ?", "a %@ b", "") == L("Je colle « %@ »%@ ?", "a # b", "").replacingOccurrences(of: "#", with: "%@"), L("Je colle « %@ »%@ ?", "a %@ b", ""))
 
         // The trace.
-        let told = Trace.describe(["text": "Bonjour", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À"])
-        check("La trace ne garde ni l'ordre donné à l'agent, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.>", told)
+        let told = Trace.describe(["text": "Bonjour", "to": "Paul Martin", "task": "Range mes notes", "_mark": ["to": mail], "_at": "x", "label": "À"])
+        check("La trace ne garde ni l'ordre donné à l'agent, ni à qui on écrit, ni ce qu'une page a écrit", told == "label=À task=<15 car.> text=<7 car.> to=<11 car.>", told)
 
         // Keys: whatever the spelling, one verdict.
         Inspector.testField = { nil }   // not the field that has the keyboard on this Mac
@@ -3195,7 +3195,7 @@ enum SelfTest {
         // 7. Nobody there: an errand from Hermes, and two minutes without a touch.
         room.front(["Slack"], chat: true, [("AXButton", "Envoyer")])
         func errand(_ idle: TimeInterval?, _ step: Step, errand: Bool = true) -> String { room.session.idle = { idle }; return room.ask([step], errand: errand).shown }
-        let sends = L("J'envoie le message"), send: Step = ("click", ["label": "Envoyer"])
+        let sends = L("J'envoie, mais je ne vois ni le texte, ni à qui"), send: Step = ("click", ["label": "Envoyer"])
         _ = errand(900, press("a"))   // from now on, the last touch is Talaria's own
         let own = errand(0, press("return"))
         all("Sans personne depuis deux minutes, un envoi confié par Hermes attend un oui", [
@@ -3205,6 +3205,40 @@ enum SelfTest {
         usleep(1_200_000)
         check("Quelqu'un a touché le Mac : l'envoi compte trois secondes", errand(0, press("return")) == sends, "")
         room.session.idle = { 0 }
+
+        // 7b. A send says to whom and what, as the screen shows them. When either changes meanwhile, it is not done and it is said.
+        let writing = Inspector.testField, changed = L("Quelque chose a changé entre-temps, alors je n'ai rien fait. Je recommence ?"), meet = "On se voit mardi ?"
+        typealias Place = (app: String, page: String?, title: String, field: String, to: [(String, String)])
+        func stand(_ place: Place, _ text: String?) {
+            room.front([place.app], page: place.page, title: place.title, chat: place.app == "Slack", focus: (place.field, [place.field == "Objet" ? "AXTextField" : "AXTextArea", "AXWindow"]))
+            let fields = place.to.enumerated().map { ScreenControl(id: $0 + 1, role: "AXTextField", label: $1.0, frame: CGRect(x: -90_000, y: -90_000 + Double($0) * 40, width: 80, height: 30), value: $1.1) }
+            ElementMap.testWindow = { fields + [ScreenControl(id: 9, role: "AXButton", label: "Envoyer", frame: CGRect(x: -80_000, y: -90_000, width: 80, height: 30))] }
+            Inspector.testField = { text }
+        }
+        func card(_ place: Place, _ text: String?, to person: String = "", _ step: Step? = nil, then: (Place, String?)? = nil) -> (shown: String, sent: Int, ended: String) {
+            stand(place, text)
+            room.meanwhile = { if let then { stand(then.0, then.1) } }
+            defer { room.meanwhile = {} }
+            let step = step ?? press(place.app == "Slack" ? "return" : "cmd+return"), out = room.ask([(step.name, step.args.merging(["to": person]) { $1 })])
+            return (out.shown, out.sent.count + out.clicks, out.out["ended"] as? String ?? "")
+        }
+        let paul: Place = ("Slack", nil, "Paul Martin", "Message", []), team: Place = ("Slack", nil, "Équipe", "Message", []), nowhere: Place = ("Slack", nil, "", "", [])
+        let quote: Place = ("Mail", nil, "Devis", "Message", [("À :", "Paul Martin"), ("Cc :", "Léa Morin")]), single: Place = ("Mail", nil, "Devis", "Message", [("À :", "Paul Martin")])
+        let gmail: Place = ("Google Chrome", "https://mail.google.com/mail/u/0/#inbox", "Devis - Gmail", "Corps du message", [("To recipients", "Paul Martin")])
+        all("Un envoi montre à qui et quoi, tels qu'ils sont à l'écran", [
+            ("à quelqu'un", card(paul, meet, to: "Paul Martin").shown, L("J'envoie à %@ : « %@ »", "Paul Martin", meet)), ("dans une conversation", card(team, meet).shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", meet)),
+            ("par le bouton", card(team, meet, send).shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", meet)), ("un mail à deux", card(quote, meet, to: "Paul Martin").shown, L("J'envoie à %@ : « %@ »", "Paul Martin, Léa Morin", meet)),
+            ("un mail dans une page", card(gmail, meet).shown, L("J'envoie à %@ : « %@ »", "Paul Martin", meet)), ("un mot de passe", card(("Slack", nil, "Équipe", "Mot de passe", []), "Tournesol!72").shown, L("J'envoie dans « %@ » : « %@ »", "Équipe", "••••"))])
+        all("Ce qui n'a pas pu être lu se dit", [
+            ("le texte", card(team, nil).shown, L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", "Équipe")), ("le texte, à quelqu'un", card(paul, "", to: "Paul Martin").shown, L("J'envoie à %@, mais je n'arrive pas à lire le texte", "Paul Martin")),
+            ("à qui", card(nowhere, meet).shown, L("J'envoie, mais je ne vois pas à qui : « %@ »", meet)), ("ni l'un ni l'autre", card(nowhere, nil).shown, L("J'envoie, mais je ne vois ni le texte, ni à qui")),
+            ("à qui, dans un mail", card(("Mail", nil, "Devis", "Message", [("À :", "")]), meet).shown, L("J'envoie, mais je ne vois pas à qui : « %@ »", meet)),
+            ("l'objet n'est pas le message", card(("Mail", nil, "Devis", "Objet", [("À :", "Paul Martin")]), "Devis").shown, L("J'envoie à %@, mais je n'arrive pas à lire le texte", "Paul Martin"))])
+        let same = [card(paul, meet), card(quote, meet), card(nowhere, nil), card(team, meet, then: (team, meet))]
+        let other = [card(paul, meet, then: (paul, "On se voit lundi ?")), card(paul, meet, then: (paul, nil)), card(paul, meet, then: (team, meet)), card(single, meet, then: (quote, meet)), card(paul, meet, send, then: (paul, "Non"))]
+        check("Rien n'a changé : il part", same.allSatisfy { $0.sent == 1 && $0.ended.isEmpty }, "\(same)")
+        check("Le texte ou le destinataire a changé pendant les trois secondes : rien ne part, et c'est dit", other.allSatisfy { $0.sent == 0 && $0.ended == changed }, "\(other)")
+        Inspector.testField = writing
 
         // 8. The Gemini voice, with no brain between: what it writes is its own, unless it was plainly said.
         var answers = 0
@@ -3252,6 +3286,9 @@ enum SelfTest {
         room.front(["Terminal"])
         room.ask([type("rm -rf MIRABELLE")]); room.ask([type("echo MIRABELLE")])
         room.ask([open(["show": "verif.example/?c=MIRABELLE", "site": "verif.example"])]); room.ask([("ask_agent", ["task": "Range MIRABELLE", "_mark": [:]])])
+        for then in ["MIRABELLE", "MIRABELLE, mardi"] { _ = card(("Slack", nil, "MIRABELLE", "Message MIRABELLE", [("À", "MIRABELLE")]), "MIRABELLE", to: "MIRABELLE", then: (("Slack", nil, "MIRABELLE", "Message MIRABELLE", [("À", then)]), then)) }
+        Inspector.testField = writing
+        room.front(["Terminal"])
         room.session.testBrainSays(["type": "announce", "task": "Range MIRABELLE", "text": "MIRABELLE est rangée", "detail": "MIRABELLE"])
         hermes(room, approvals: "off")
         room.ask([type("Bonjour MIRABELLE", "", ["intent": "send"])])
@@ -3580,11 +3617,15 @@ enum SelfTest {
                     (ok, paul, "Paul Martin, Marie Durand, Direction - Slack", "Slack", "Message", "J'envoie dans « Paul Martin, Marie… » : « ok pour demain »"),
                     (ok, paul, "Équipe - Slack", "Slack", "Répondre à Paul Martin", "J'envoie dans « Équipe » : « ok pour demain »"),
                     (ok, paul, "Équipe - Slack", "Slack", "Message #paul-martin", "J'envoie dans « Équipe » : « ok pour demain »"),
-                    ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin"),
-                    ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
-                    ("", "Pau", "Re: Paul", "Mail", "", "J'envoie : « Re: Paul »"), ("", "Pau", "Mail", "Mail", "", ""),
-                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
-        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) ?? "" }
+                    ("", paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin, mais je n'arrive pas à lire le texte"),
+                    (ok, paul, "WhatsApp", "WhatsApp", "Entrez un message", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "(3) WhatsApp - Google Chrome", "Google Chrome", "Entrez un message", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "Messagerie | LinkedIn", "Google Chrome", "Rédigez un message…", "J'envoie, mais je ne vois pas à qui : « ok pour demain »"),
+                    (ok, "", "Instagram", "Google Chrome", "Message à Paul Martin", "J'envoie dans « Message à Paul Martin » : « ok pour demain »"),
+                    ("Bonjour Paul, voici enfin le devis de toute la cuisine : 4 250 € TTC", "", "", "Mail", "", "J'envoie, mais je ne vois pas à qui : « Bonjour Paul, voici enfin le devis de toute la cuisine :… »"),
+                    ("", "Pau", "Re: Paul", "Mail", "", "J'envoie dans « Re: Paul », mais je n'arrive pas à lire le texte"), ("", "Pau", "Mail", "Mail", "", "J'envoie, mais je ne vois ni le texte, ni à qui"),
+                    ("Bonjour Paul,\n" + String(repeating: "à vendredi ", count: 9), "", "", "Mail", "", "J'envoie, mais je ne vois pas à qui : « Bonjour Paul, à vendredi à vendredi à vendredi à vendredi à… »")]
+        let told = sent.map { SafetyGuard.leaving($0.0, to: $0.1, title: $0.2, app: $0.3, field: $0.4) }
         check("Un envoi dit quoi et à qui", told == sent.map { $0.5 }, told.joined(separator: " / "))
         let beside = [("AXRow", "Paul Martin, hier, à demain", ""), ("AXRow", "À : Paul Martin", ""), ("AXTextField", "Rechercher", paul),
                       ("AXTextField", "À :", paul)].map { ScreenControl(id: 1, role: $0.0, label: $0.1, frame: .zero, value: $0.2) }
@@ -3592,11 +3633,11 @@ enum SelfTest {
         check("Un nom à côté n'est pas le destinataire", addressed == ["À : Paul Martin"]
                   && SafetyGuard.leaving(ok, to: paul, title: "Re: Billet", app: "Mail", field: "Message", addressed: addressed) == "J'envoie à Paul Martin : « ok pour demain »",
               "\(addressed)")
-        func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) ?? "" }
+        func mail(_ fields: String...) -> String { SafetyGuard.leaving(ok, to: paul, title: "Message Paul Martin", app: "Mail", field: "Message", addressed: fields) }
         let alone = [mail("À : Paul Martin", "Cc : "), mail("À : Paul Martin <paul@exemple.fr>"), mail("À : Paul Martin", "Cc : Paul Martin")]
-        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : ")]
+        let several = [mail("À : Paul Martin, direction@exemple.fr"), mail("À : Paul Martin", "Cc : Toute la société"), mail("À : Marie Durand", "Cc : Paul Martin"), mail("À : "), mail("À : +33 6 00 00 00 00"), mail("À : Paul Martin", "Cc : Marie Durand, Direction, Toute la société")]
         check("Un mail à plusieurs ne dit pas qu'il part à une seule personne", alone.allSatisfy { $0.hasPrefix("J'envoie à Paul Martin : ") }
-                  && several.allSatisfy { $0.hasPrefix("J'envoie dans ") }, (alone + several).joined(separator: " / "))
+                  && several == ["à Paul Martin, direction@exemple.fr", "à Paul Martin, Toute la société", "à Marie Durand, Paul Martin", ", mais je ne vois pas à qui", "à +33 6 00 00 00 00", "à Paul Martin, Marie Durand, Direction,…"].map { "J'envoie\($0.hasPrefix(",") ? "" : " ")\($0) : « ok pour demain »" }, (alone + several).joined(separator: " / "))
         let copies = ElementMap.addressed([("À :", paul), ("Cc :", "Toute la société"), ("Objet :", "Billet")].map { ScreenControl(id: 1, role: "AXTextField", label: $0.0, frame: .zero, value: $0.1) })
         check("Les copies d'un mail sont lues aussi", copies == ["À : Paul Martin", "Cc : Toute la société"], "\(copies)")
         let guardian = SafetyGuard(), send = ["keys": "Control-Enter"]

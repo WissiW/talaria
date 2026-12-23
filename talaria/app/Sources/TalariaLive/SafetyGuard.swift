@@ -895,9 +895,16 @@ final class SafetyGuard {
         if intent != "none" { return intent == "send" }
         if tool == "click" { return ["envoyer", "send", "enviar", "senden"].contains(fold(label).prefix { $0.isLetter }) }
         let combo = tool == "press_keys" ? Self.normalizedCombo((args["keys"] as? String) ?? "") : "return"
-        guard messaging ?? frontIsMessaging(in: aimed.map { ($0.name, [$0.role]) }) else { return false }
+        guard messaging ?? (frontIsMessaging(in: aimed.map { ($0.name, [$0.role]) }) || combo != "return" && frontIsMail) else { return false }
         if tool == "press_keys" { return ["return", "cmd+return", "ctrl+return", "cmd+shift+d"].contains(combo) }
         return tool == "type_text" && (args["submit"] as? Bool) == true
+    }
+
+    /// A mail is in front, in its app or its page: these shortcuts send it. The same names as in driver.py.
+    private var frontIsMail: Bool {
+        let here = here, words = { (text: String) in Set(Snapper.normalize(text).split(separator: " ").map(String.init)) }
+        return here.app.contains { !words($0).isDisjoint(with: ["outlook", "olk", "thunderbird", "mail", "geary", "evolution"]) }
+            || here.web && !words(here.title).isDisjoint(with: ["gmail", "outlook"])
     }
 
     /// What a field or a title says beside the name of the one person it is for, folded. Any other word may be somebody else.
@@ -921,20 +928,31 @@ final class SafetyGuard {
         return !text.isEmpty && (has(Snapper.normalize(field), secret) || Inspector.hidesText(at: point)) ? "••••" : text
     }
 
-    /// The countdown of a send: what leaves and to whom. The words typed last in this app; the person the model names,
-    /// only when the place they go to says so (the window's title, the field, a mail's addresses), and nobody else: the
-    /// same name in a list beside it proves nothing. Nil: nothing to add.
-    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String? {
+    /// What a message's own box or a site's title says beside `plainWords`: that names no conversation.
+    private static let boxWords = Set(("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
+        + "instagram linkedin gmail google messagerie messaging").split(separator: " ").map(String.init))
+
+    /// The countdown of a send: what leaves and to whom, and which of the two could not be read. The person the model names,
+    /// only when the place it goes to says so (the window's title, the field, a mail's addresses), and nobody else: the
+    /// same name in a list beside it proves nothing.
+    static func leaving(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = []) -> String {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40)
         // A mail: its fields say who gets it, all of them; its title is its subject.
         let sure = Snapper.normalize(to).isEmpty || addressed.contains { named($0, to).others } ? []
             : (addressed.isEmpty ? [place, field] : addressed).filter { named($0, to) == (true, false) }
-        let what = short(!text.isEmpty ? text : sure.contains(place) ? "" : place, 60), spot = text.isEmpty ? "" : short(place.isEmpty ? field : place, 24)
-        if !sure.isEmpty { return what.isEmpty ? L("J'envoie à %@", to) : L("J'envoie à %@ : « %@ »", to, what) }
-        if !spot.isEmpty { return L("J'envoie dans « %@ » : « %@ »", spot, what) }  // short: the message must fit after it
-        return what.isEmpty ? nil : L("J'envoie : « %@ »", what)
+        let everyone = addressed.map { $0.replacingOccurrences(of: "^\\S+\\s*:?\\s*(recipients?\\b\\s*)?", with: "", options: .regularExpression) }.filter { $0.contains { $0.isLetter || $0.isNumber } }
+        let who = sure.isEmpty ? short(everyone.joined(separator: ", "), 40) : to
+        func says(_ place: String) -> Bool { !Snapper.normalize(place).split(separator: " ").map(String.init).allSatisfy { plainWords.union(boxWords).contains($0) || $0.allSatisfy(\.isNumber) } }
+        let unread = !addressed.isEmpty && everyone.isEmpty   // its subject, or the inbox, is nobody
+        let what = short(text, 60), spot = unread ? "" : short([place, field].first(where: says) ?? "", 24)   // short: the message must fit after it
+        if what.isEmpty {
+            if !who.isEmpty { return L("J'envoie à %@, mais je n'arrive pas à lire le texte", who) }
+            return spot.isEmpty ? L("J'envoie, mais je ne vois ni le texte, ni à qui") : L("J'envoie dans « %@ », mais je n'arrive pas à lire le texte", spot)
+        }
+        if !who.isEmpty { return L("J'envoie à %@ : « %@ »", who, what) }
+        return spot.isEmpty ? L("J'envoie, mais je ne vois pas à qui : « %@ »", what) : L("J'envoie dans « %@ » : « %@ »", spot, what)
     }
 
     /// On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »).

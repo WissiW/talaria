@@ -304,8 +304,14 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I'm showing you on the screen", "Te lo muestro en la pantalla", "Ich zeige es dir auf dem Bildschirm"),
     "J'affiche un message":
         ("I'm showing a message", "Muestro un mensaje", "Ich zeige eine Nachricht"),
-    "J'envoie à %@":
-        ("I'm sending to %@", "Envío a %@", "Ich sende an %@"),
+    "J'envoie à %@, mais je n'arrive pas à lire le texte":
+        ("I'm sending to %@, but I can't read the text", "Envío a %@, pero no consigo leer el texto", "Ich sende an %@, kann den Text aber nicht lesen"),
+    "J'envoie dans « %@ », mais je n'arrive pas à lire le texte":
+        ("I'm sending in “%@”, but I can't read the text", "Envío en «%@», pero no consigo leer el texto", "Ich sende in „%@“, kann den Text aber nicht lesen"),
+    "J'envoie, mais je ne vois pas à qui : « %@ »":
+        ("I'm sending, but I can't see who to: “%@”", "Envío, pero no veo a quién: «%@»", "Ich sende, sehe aber nicht, an wen: „%@“"),
+    "J'envoie, mais je ne vois ni le texte, ni à qui":
+        ("I'm sending, but I can't see the text or who it goes to", "Envío, pero no veo ni el texto ni a quién", "Ich sende, sehe aber weder den Text noch, an wen"),
     "J'envoie à %@ : « %@ »":
         ("I'm sending to %@: “%@”", "Envío a %@: «%@»", "Ich sende an %@: „%@“"),
     "J'envoie dans « %@ » : « %@ »":

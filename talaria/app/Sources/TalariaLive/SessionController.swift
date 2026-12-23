@@ -2881,6 +2881,15 @@ final class SessionController {
                                                      + "new screenshot: if it is there, send it now; if not, type it again first."]
     }
 
+    /// The message about to leave, as the field that has the keyboard shows it; nil when nothing tells. What a form or a mail holds on
+    /// one line is not it.
+    private func message() -> String? {
+        let focus = Inspector.focus(), name = focus?.name ?? ""
+        guard safety.frontIsMessaging() || ["AXTextArea", "AXWebArea"].contains(focus?.roles.first), Inspector.writes(),
+              let text = Inspector.focusedText(), text.contains(where: { !$0.isWhitespace }), text != name else { return nil }
+        return SafetyGuard.shown(text, in: name, at: nil)
+    }
+
     /// Self-test: one real action, through the same path as the brain's.
     func testPerform(_ name: String, _ args: [String: Any]) -> [String: Any] { run(name, args, generation: currentGeneration) }
     /// The same, planned before the user took over (or said stop).
@@ -3256,8 +3265,11 @@ final class SessionController {
             let app = Inspector.frontApp()?.localizedName ?? "", leaves = safety.sends(name, args, label: target?.label ?? label, aimed: name == "type_text" ? aimed : nil)
             let sending = leaves && !own.verdict.shows   // a command or an order to the agent is shown as it is
             let words: (app: String, text: String, field: String) = name == "type_text" ? (app, written, field) : wrote.app == app ? wrote : ("", "", "")
-            let what = !sending ? said : SafetyGuard.leaving(words.text, to: (args["to"] as? String) ?? "", title: Inspector.frontWindowTitle(),
-                                                             app: app, field: words.field, addressed: elements.addressed()) ?? said
+            // What leaves and who gets it, as the window shows them.
+            let card: (text: String?, to: [String]) = !sending ? (nil, []) : (name == "type_text" ? nil : message(), elements.addressed())
+            let text = words.text == "••••" ? words.text : card.text ?? words.text   // the field shows all of it, not only the words typed last
+            let what = !sending ? said : SafetyGuard.leaving(text, to: (args["to"] as? String) ?? "", title: safety.here.title, app: app,
+                                                             field: words.field.isEmpty ? Inspector.focus()?.name ?? "" : words.field, addressed: card.to)
             // Hermes's own approval mode decides: "off" (yolo) asks nothing, as Hermes would not. The refusals above
             // (password apps, bank and tax sites, card numbers) hold whatever the mode.
             if approvals == "off" {
@@ -3273,9 +3285,14 @@ final class SessionController {
                 }
                 if sends, name != "type_text", let wait = unsent() { return wait }  // another field took the keyboard during those seconds
                 let now = place()
+                func changed() -> Bool { card.text != nil && message() != card.text || !card.to.isEmpty && elements.addressed() != card.to }
+                if changed() {
+                    usleep(200_000)   // a window slow to answer may have been read halfway
+                    if changed() { return Self.moved() }
+                }
                 if !Self.opens(name), now.app != was.app || !was.title.isEmpty && !now.title.isEmpty && now.title != was.title
                     || was.focus != nil && now.focus != nil && (Consent.still(now.focus!.name) != Consent.still(was.focus!.name) || now.focus!.roles.first != was.focus!.roles.first) {
-                    return ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
+                    return sending ? Self.moved() : ["ok": false, "error": "Not done: what is in front changed during the countdown. Look at the new screenshot."]
                 }
             }
             if leaves, name != "type_text" { wrote = ("", "", "") }

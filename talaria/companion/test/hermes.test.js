@@ -53,3 +53,19 @@ test('a brain that dies while it is written to is told once, and nothing is thro
   assert.deepEqual(thrown, [], 'the app would open an error window')
   assert.equal(told.length, 1)
 })
+
+test('stopped, the brain has the time to close the voice; the app knows when it is gone', async t => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'talaria-'))
+  t.after(() => fs.rmSync(folder, { recursive: true }))
+  const mark = path.join(folder, 'closed')
+  const slow = `require('readline').createInterface({ input: process.stdin }).on('line', line => { if (JSON.parse(line).type === 'quit') setTimeout(() => { require('fs').writeFileSync(${JSON.stringify(mark)}, ''); process.exit(0) }, 1900) })
+    console.log('{}')`
+  const told = []
+  const brain = new Brain([process.execPath, '-e', slow], { onMessage () {}, onExit: reason => told.push(reason) })
+  await new Promise(resolve => { brain.onMessage = resolve; brain.start() })
+  await brain.stop()
+  assert.ok(fs.existsSync(mark), 'killed before it had closed the voice, which stays billed')
+  assert.equal(brain.running(), false)
+  await brain.stop()   // nothing left to stop: at once
+  assert.deepEqual(told, [], 'stopped on purpose: nothing to say')
+})

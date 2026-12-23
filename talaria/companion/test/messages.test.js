@@ -10,9 +10,9 @@ function live () {
   const nothing = () => {}
   const session = new Session({
     brain: { send: nothing, start: nothing, stop: nothing, running: () => true },
-    voice: { use: nothing, start: nothing, answer: nothing, close: nothing, speak: text => spoken.push(text), note: nothing, mute: nothing },
+    voice: { use: nothing, start: nothing, answer: nothing, close: nothing, instruct: nothing, speak: text => spoken.push(text), note: nothing, mute: nothing },
     ui: { changed: nothing, chime: nothing, show: nothing, hide: nothing, overlay: nothing, escape: nothing },
-    hermes: { rtcClose: nothing, journal: nothing }, history: { save: nothing }, clock: () => 1000, later: nothing
+    hermes: { journal: nothing }, history: { save: nothing }, clock: () => 1000, later: nothing
   })
   session.start()
   session.onBrain({ type: 'ready', model: 'm', color: '' })

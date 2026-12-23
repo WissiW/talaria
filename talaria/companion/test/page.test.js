@@ -529,6 +529,16 @@ test('on Windows and Linux, a page already open is told to be closed, as long as
   assert.match(await shown({ ...PC, brain: { ...BRAIN, protected: [{ kind: 'site', name: 'x.fr' }] } }), / Site · x\.fr /)
 })
 
+test('on the Nous account the voice is Hermes\'s: one sentence says so, and no choice without effect', async () => {
+  for (const language of LANGUAGES) {
+    const page = await open({ ...RUNNING, brain: { ...BRAIN, voices: [] } }, { language })
+    const row = page.row(page.words.voice)
+    assert.equal(all(row, node => node.type === 'menu').length, 1, 'the service alone')
+    assert.ok(page.words.voiceHermes && text(row).includes(plain(page.words.voiceHermes)), text(row))
+    assert.ok(!text((await open(RUNNING, { language })).row(page.words.voice)).includes(plain(page.words.voiceHermes)), 'a voice of its own: nothing to explain')
+  }
+})
+
 test('a row whose key the state does not have is not shown', async () => {
   const { voices, protected: _protected, ...older } = BRAIN
   const { hello, shortcuts, autostart, ...rest } = RUNNING

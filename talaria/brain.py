@@ -57,7 +57,12 @@ when; a task that runs goes on. "n" is the app's own number for the words it ask
     brain → app   a "done" with "quiet": true: shown, never said
 
 It also opens the GPT-Live voice session for the app, so a session starts without launching Hermes again:
-    app → brain   {"type": "rtc", "sdp"}          brain → app   {"type": "rtc", "ok", "sdp", "release_id"?…}
+    app → brain   {"type": "rtc", "sdp", "rules"}   brain → app   {"type": "rtc", "ok", "sdp", "release_id"?, "instructions"?…}
+                  "instructions": Talaria's rules, for the app to send first thing once the session has started; "rules": this
+                  app does so, and says `rtc_close`. One that does not say so gets no session on the Nous account
+    app → brain   {"type": "rtc_close"}        the voice is over; brain → app   {"type": "rtc_closed", "ok", "outcome"…}
+A session with a "release_id" is billed by the second until closed, and only this process can close it: it also does when it
+ends, on "quit" or without its app, and when another session takes its place.
 The app starts it ahead of time (when it launches), so it connects to the model lazily, on first use, and
 renews that connection when it gets old or is refused.
 """
@@ -72,6 +77,7 @@ import json
 import os
 import queue
 import re
+import signal
 import sys
 import threading
 import time
@@ -2848,11 +2854,91 @@ def profile_memory() -> str:
     return "\n\n".join(p for p in parts if p.strip())
 
 
-def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any = None,
-          complete: Optional[Callable[..., Any]] = None,
-          dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
-          driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None) -> int:
-    """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input."""
+class Calls:
+    """The voice sessions this process opens, and closes: nobody else can (`live_rtc.close`)."""
+
+    BACK_S = 300   # by then the Nous gateway has closed a session nobody speaks on
+
+    def __init__(self, setting: Callable[[str, Any], Any]):
+        self.setting = setting
+        self.send: Callable[[dict[str, Any]], None] = lambda message: None
+        self.lock = threading.Lock()
+        self.turn = 0                 # the call wanted: an answer for one before it is closed, never sent
+        self.open: set[str] = set()
+        self.work: list[threading.Thread] = []
+        self.now = threading.Event()   # the system ends this process: no time left to wait for the network
+
+    def _start(self, target: Callable[..., None], *args: Any) -> None:
+        thread = threading.Thread(target=target, args=args, daemon=True)
+        self.work = [t for t in self.work if t.is_alive()] + [thread]
+        thread.start()
+
+    def begin(self, sdp: str, rules: bool) -> None:
+        with self.lock:
+            self._leave()
+            self._start(self._open, sdp, rules, self.turn)
+
+    def close(self) -> None:
+        """The voice is over: its session is closed, one still opening as soon as it is there."""
+        with self.lock:
+            self._leave()
+
+    def end(self) -> None:
+        """The same, and it waits until that is done."""
+        self.close()
+        while (left := next((t for t in self.work if t.is_alive()), None)):
+            left.join()
+
+    def _leave(self) -> None:
+        self.turn += 1
+        for release_id in self.open:
+            self._start(self._close, release_id)
+        self.open = set()
+
+    def _open(self, sdp: str, rules: bool, turn: int) -> None:
+        try:
+            answer = live_rtc.exchange(sdp, self.setting, rules=rules)
+        except Exception as exc:
+            answer = {"ok": False, "error": live_rtc._scrub(exc)}
+        release_id = str(answer.get("release_id") or "")
+        with self.lock:
+            wanted = turn == self.turn
+            if wanted and release_id:
+                self.open.add(release_id)
+        if wanted:
+            self.send({"type": "rtc", **answer})
+        elif release_id:
+            self._close(release_id)
+
+    def _close(self, release_id: str) -> None:
+        # Hermes tries once, then forgets the session: offline, often why the voice dropped, that try waits for the network.
+        limit = time.monotonic() + self.BACK_S
+        while not live_rtc._online() and time.monotonic() < limit and not self.now.wait(1):
+            pass
+        self.send({"type": "rtc_closed", **live_rtc.close(release_id)})
+
+
+def serve(setting: Callable[[str, Any], Any], **given: Any) -> int:
+    """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input. Whatever ends it, no voice stays open."""
+    calls = Calls(setting)
+
+    def ended(number: int, _frame: Any) -> None:   # the user logs out, the computer shuts down
+        calls.now.set()
+        raise SystemExit(128 + number)
+    catches = threading.current_thread() is threading.main_thread()   # Python allows it nowhere else
+    before = signal.signal(signal.SIGTERM, ended) if catches else None
+    try:
+        return _serve(setting, calls, **given)
+    finally:
+        calls.end()
+        if catches:
+            signal.signal(signal.SIGTERM, before or signal.SIG_DFL)
+
+
+def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = None, stdout: Any = None,
+           complete: Optional[Callable[..., Any]] = None,
+           dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
+           driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     lock = threading.Lock()
@@ -2916,11 +3002,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
     send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds),
           **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
 
-    def open_voice(sdp: str) -> None:
-        try:
-            send({"type": "rtc", **live_rtc.exchange(sdp, setting)})
-        except Exception as exc:
-            send({"type": "rtc", "ok": False, "error": live_rtc._scrub(exc)})
+    calls.send = send
+    leaving = threading.Event()   # the app said quit: closing the voice may take a while, and nothing else goes on meanwhile
 
     snaps: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
 
@@ -2967,7 +3050,9 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
             elif kind == "rtc":
-                threading.Thread(target=open_voice, args=(str(message.get("sdp") or ""),), daemon=True).start()
+                calls.begin(str(message.get("sdp") or ""), message.get("rules") is True)
+            elif kind == "rtc_close":
+                calls.close()
             elif kind == "more":
                 more_id = str(message.get("id") or "")
                 rest = str(message.get("text") or "")
@@ -2993,11 +3078,15 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
             elif kind == "note":
                 brain.notes.append(_cut(str(message.get("text") or ""), 500))
             elif kind == "quit":
+                leaving.set()
+                cancelled.add(str(current.get("id")))
+                brain.abort()
                 break
         tasks.put(None)
         for box in list(replies.values()):
             box.put(None)
         inbox.put(None)
+        calls.end()   # at once: a request under way may take longer
 
     brain.cancelled = cancelled
     if behind is not None:
@@ -3104,7 +3193,7 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
 
     while True:
         task = tasks.get()
-        if task is None:
+        if task is None or leaving.is_set():
             return 0
         brain.agent_said()
         if task.get("type") == "remember":
@@ -3114,6 +3203,8 @@ def serve(setting: Callable[[str, Any], Any], *, stdin: Any = None, stdout: Any 
         if task_id in cancelled:
             continue
         current["id"] = task_id
+        if leaving.is_set():   # said between the two lines above
+            return 0
         if swap.get("complete") is not None:
             brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
             brain.stream = getattr(brain.complete, "stream", None)

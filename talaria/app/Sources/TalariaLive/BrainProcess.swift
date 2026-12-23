@@ -13,7 +13,6 @@ final class BrainProcess {
     private let lock = NSLock()
     private var pending = Data()
     private var errorTail = ""
-    private var stopping = false
 
     var isRunning: Bool { process?.isRunning ?? false }
 
@@ -21,7 +20,6 @@ final class BrainProcess {
     var testCommand: [String]?
 
     func start() -> Error? {
-        stopping = false
         let process = Process()
         if let command = testCommand, let first = command.first {
             process.executableURL = URL(fileURLWithPath: first)
@@ -37,12 +35,12 @@ final class BrainProcess {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
-        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        stdout.fileHandleForReading.readabilityHandler = { [weak self, weak process] handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
-            } else {
-                self?.consume(data)
+            } else if let self, let process, self.process === process {   // one stopped may still talk while the next one starts
+                self.consume(data)
             }
         }
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -56,19 +54,21 @@ final class BrainProcess {
             self.lock.unlock()
         }
         process.terminationHandler = { [weak self] finished in
-            guard let self, !self.stopping else { return }
+            guard let self, self.process === finished else { return }   // not one stopped
             self.lock.lock()
             let tail = self.errorTail.split(separator: "\n").last.map(String.init) ?? ""
             self.lock.unlock()
             self.onExit?(L("Le cerveau de Talaria s'est arrêté (code %@)", String(finished.terminationStatus))
                          + (tail.isEmpty ? "." : ": \(tail)"))
         }
+        lock.lock(); pending = Data(); lock.unlock()
+        self.process = process
         do {
             try process.run()
         } catch {
+            self.process = nil
             return error
         }
-        self.process = process
         input = stdin.fileHandleForWriting
         return nil
     }
@@ -85,18 +85,17 @@ final class BrainProcess {
         }
     }
 
-    func stop() {
-        stopping = true
-        send(["type": "quit"])
-        let process = self.process
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
-            if process?.isRunning == true { process?.terminate() }
+    /// It may first have a voice to close, billed until then: Hermes gives up on that by itself. `waiting`: here, that long at most.
+    func stop(waiting seconds: TimeInterval = 0) {
+        guard let process, let input else { return }
+        (self.process, self.input) = (nil, nil)
+        writes.async {
+            if process.isRunning { try? input.write(contentsOf: Data("{\"type\": \"quit\"}\n".utf8)) }
+            try? input.close()
         }
-        writes.async { [weak self] in
-            try? self?.input?.close()
-            self?.input = nil
-        }
-        self.process = nil
+        DispatchQueue.global().asyncAfter(deadline: .now() + 45) { if process.isRunning { process.terminate() } }
+        let limit = Date().addingTimeInterval(seconds)
+        while process.isRunning, Date() < limit { usleep(50_000) }
     }
 
     /// Hermes may print notices: only JSON lines count.

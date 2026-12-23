@@ -41,10 +41,10 @@ const stepText = item => item.text + (item.ok === false ? ' (failed)' : item.end
 class Session {
   constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '', folds = process.platform !== 'linux' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
-    this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(),
+    this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(), instruct(parts),
                              //   speak(text, delegation), note(text, delegation), mute(bool) }
     this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
-    this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), rtcClose(id), token(handle) -> Promise<json> }
+    this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
     this.clock = clock
     this.later = later
@@ -63,7 +63,8 @@ class Session {
     this.brainInfo = null
     this.about = {}          // what the page shows of the brain's settings
     this.pendingOffer = null
-    this.releaseId = null
+    this.call = ''           // the GPT-Live session: '', 'open' (asked for, maybe billed), 'closing' (the brain is told)
+    this.rules = []          // Talaria's instructions, for a voice that started without them
     this.utterance = ''
     this.waiting = ''        // typed while connecting: sent once live
     this.lastWords = 0
@@ -160,6 +161,7 @@ class Session {
     this.voiceWaiting = false
     if (this.phase === 'idle' || this.quiet) return
     this.voiceTrying = true
+    this.rules = []
     this.voiceWatch = {}
     this.giveUpVoice(25000)
     this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
@@ -190,11 +192,18 @@ class Session {
     this.voiceFor = {}  // that call will not say the answer under way
     this.calls = {}
     this.voice.close()
-    if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
+    this.endCall()
     if (this.phase === 'connecting') this.goLive()
     if (!this.active) { this.mode = this.rest(); this.status = '' }
     this.add('talaria', reason + (again ? '' : ' ' + L('writeMe')))
     this.changed()
+  }
+
+  /** The brain opened the voice's session, billed by the second: only the brain can close it. */
+  endCall () {
+    if (this.call !== 'open') return
+    this.call = 'closing'
+    this.brain.send({ type: 'rtc_close' })
   }
 
   /** What the session does when nothing runs. */
@@ -272,7 +281,7 @@ class Session {
     this.voiceTrying = false
     this.writing = false
     for (const id of Object.keys(this.calls)) delete this.calls[id]
-    if (this.releaseId) { this.hermes.rtcClose(this.releaseId); this.releaseId = null }
+    this.endCall()
     this.pendingOffer = null
     this.ui.overlay('clear_drawings', {})
     this.keep(!wasQuiet)
@@ -388,12 +397,15 @@ class Session {
 
   /** The call goes out: a voice that can come is there within 2 or 3 s. */
   offer (sdp) {
-    this.brain.send({ type: 'rtc', sdp })
+    this.call = 'open'
+    this.brain.send({ type: 'rtc', sdp, rules: true })  // `instruct` and `endCall`: without them it opens nothing on Nous
     this.giveUpVoice(10000)
   }
 
   onVoiceReady () {
     this.voiceTrying = false
+    if (this.rules.length && this.phase !== 'idle') this.voice.instruct(this.rules)  // before any word of ours
+    this.rules = []
     const note = this.voiceNote
     this.voiceNote = ''
     if (this.writing) {  // back, with the microphone button
@@ -879,11 +891,15 @@ class Session {
         this.changed()
         break
       case 'rtc':
+        if (!message.release_id) this.call = ''   // refused, or nothing to close
         if (!message.ok || !message.sdp) { this.voiceFailed(message.error || 'GPT-Live', { quota: Boolean(message.quota) }); break }
-        if (this.phase === 'idle' || !this.voiceTrying) { if (message.release_id) this.hermes.rtcClose(message.release_id); break }
-        this.releaseId = message.release_id || null
+        if (this.phase === 'idle' || !this.voiceTrying) break  // given up meanwhile
+        this.rules = message.instructions || []
         this.voiceNote = message.note || ''
         this.voice.answer(message.sdp)
+        break
+      case 'rtc_closed':
+        if (this.call === 'closing') this.call = ''
         break
       case 'snap':
         Promise.resolve(this.ui.snap()).then(shot => this.brain.send({ type: 'snap', ...(shot || {}) }),

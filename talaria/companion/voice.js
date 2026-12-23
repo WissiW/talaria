@@ -158,6 +158,14 @@ const Voice = (() => {
     event({ type: 'session.thinking.append', content: String(text || '').slice(0, 900), delegation_id: delegation || null, event_id: `talaria_think_${count}` })
   }
 
+  /** Said to the voice before anything else: it started with Hermes's own instructions. */
+  function instruct (parts) {
+    for (const content of parts) {
+      count += 1
+      event({ type: 'session.instructions.append', content, delegation_id: null, event_id: `talaria_rules_${count}` })
+    }
+  }
+
   function mute (muted) { if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !muted }) }
 
   function close () {
@@ -177,11 +185,12 @@ const Voice = (() => {
     }, 1200)
   }
 
-  return { start, answer, speak, note, mute, close, level }
+  return { start, answer, instruct, speak, note, mute, close, level }
 })()
 
 window.talaria.on('voice:start', ({ mic }) => Voice.start(mic))
 window.talaria.on('voice:answer', sdp => Voice.answer(sdp))
+window.talaria.on('voice:instruct', parts => Voice.instruct(parts))
 window.talaria.on('voice:speak', payload => Voice.speak(payload))
 window.talaria.on('voice:note', payload => Voice.note(payload))
 window.talaria.on('voice:mute', muted => Voice.mute(muted))

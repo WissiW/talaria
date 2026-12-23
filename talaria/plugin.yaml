@@ -14,6 +14,7 @@ description: >-
 author: Otsoa Dubief
 license: AGPL-3.0-only
 requires_hermes: ">=1.0.7"
+requires_auth: [nous]
 tags: [computer-use, voice, desktop, macos, windows, linux, automation]
 provides_tools:
   - talaria_batch
@@ -36,7 +37,7 @@ config_schema:
     choices: [nous, api_key, auto]
     default: nous
     label: "GPT-Live account"
-    description: "nous: your Hermes subscription (Nous credits); api_key: your OpenAI key; auto: Nous first, then the key."
+    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key only without a Nous account or when Nous does not answer."
   brain_model:
     type: str
     default: openai/gpt-5.4-mini
@@ -71,12 +72,12 @@ config_schema:
     type: str
     default: gpt-live-1.2
     label: "GPT-Live voice model"
-    description: "The voice model (gpt-live-1.2 sees live video; falls back to gpt-live-1.1)."
+    description: "With an OpenAI key: the voice model (gpt-live-1.2 sees live video; falls back to gpt-live-1.1). On Nous, the one of Hermes's own settings."
   rtc_voice:
     type: str
     default: cedar
     label: "GPT-Live voice"
-    description: "marin, cedar, quartz, ripple, vesper, willow…"
+    description: "With an OpenAI key: marin, cedar, quartz, ripple, vesper, willow… On Nous, the one of Hermes's own settings."
   live_model:
     type: str
     default: gemini-live-1

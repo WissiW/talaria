@@ -316,7 +316,8 @@ test('the words of a message about to leave, its title or its name are not a yes
 })
 
 test('a correction typed in the capsule stops the send, even with words of the message', () => {
-  for (const [words, stops] of [['mardi', true], ['lundi', true], ['à Paul', true], ['oui', false], ['envoie', false], ['oui, envoie', false]]) {
+  for (const [words, stops] of [['mardi', true], ['lundi', true], ['à Paul', true], ['Oui, mardi', true], ['Ok, Paul', true], ['Oui, mais mardi', true],
+    ['oui', false], ['envoie', false], ['oui, envoie', false], ['Ok, super', false], ['merci', false]]) {
     const r = rig()
     live(r)
     leaving(r)

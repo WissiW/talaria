@@ -3238,7 +3238,24 @@ enum SelfTest {
         let other = [card(paul, meet, then: (paul, "On se voit lundi ?")), card(paul, meet, then: (paul, nil)), card(paul, meet, then: (team, meet)), card(single, meet, then: (quote, meet)), card(paul, meet, send, then: (paul, "Non"))]
         check("Rien n'a changé : il part", same.allSatisfy { $0.sent == 1 && $0.ended.isEmpty }, "\(same)")
         check("Le texte ou le destinataire a changé pendant les trois secondes : rien ne part, et c'est dit", other.allSatisfy { $0.sent == 0 && $0.ended == changed }, "\(other)")
-        Inspector.testField = writing
+        // Words typed in the capsule meanwhile, with the Gemini voice: a yes lets it go, « Oui, mardi » corrects it.
+        let showing = room.session.testShown
+        room.session.testShown = nil
+        room.session.testGemini { _ in }
+        func typedOver(_ words: String) -> Int {
+            stand(paul, "On se voit lundi ?")
+            room.ask([])
+            room.session.testToolCalls([["id": "t", "name": "press_keys", "args": ["keys": "return"]]])
+            let limit = Date().addingTimeInterval(3)
+            while !room.session.testCounting(), Date() < limit { usleep(10_000) }
+            DispatchQueue.main.sync { room.session.testType(words) }
+            usleep(2_000_000)
+            return room.field.sent.count
+        }
+        let corrected = ["Oui, mardi", "mardi", "non", "oui", "merci"].map { ($0, typedOver($0)) }
+        check("Écrit pendant qu'un message va partir : un oui le laisse partir, « Oui, mardi » l'arrête (Gemini)", corrected.map(\.1) == [0, 0, 0, 1, 1], "\(corrected)")
+        room.session.testGemini(sent: nil)
+        (room.session.testShown, Inspector.testField) = (showing, writing)
 
         // 8. The Gemini voice, with no brain between: what it writes is its own, unless it was plainly said.
         var answers = 0
@@ -3594,6 +3611,18 @@ enum SelfTest {
         let leaves = until(4) { session.testCounting() }
         session.testTakeover(changed: false)
         check("Mais elle arrête un envoi, et le cerveau sait que c'est toi", leaves && until(6) { said().contains("repris") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
+
+        // Words typed in the capsule over a send: a yes lets it go, « Oui, mardi » corrects it.
+        func typedOver(_ words: String) -> (Bool, Int) {
+            usleep(4_600_000)
+            hear("Envoie la suite")
+            let counts = until(4) { session.testCounting() }
+            _ = main { session.testType(words) }
+            usleep(2_000_000)
+            return (counts, room.field.sent.count)
+        }
+        let over = ["Oui, mardi", "oui"].map(typedOver)
+        check("Écrit pendant qu'un message va partir : un oui le laisse partir, « Oui, mardi » l'arrête", over.allSatisfy(\.0) && over.map(\.1) == [0, 1], "\(over)")
 
         // What the brain is told.
         usleep(4_600_000)

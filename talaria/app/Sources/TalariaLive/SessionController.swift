@@ -680,7 +680,8 @@ final class SessionController {
 
     private func request(_ text: String) {
         if useGPT { typed(text); return }
-        if asking { cancelAll() }
+        lock.lock(); let counting = countingDown; lock.unlock()
+        if asking || counting { cancelAll() }
         talk.lock(); saidToGemini += " " + text; talk.unlock()
         actions.async { self.wrote = ("", "", "") }
         live.sendText(text)
@@ -704,7 +705,13 @@ final class SessionController {
             stopAgent()
             return true
         }
-        guard let open else { return false }
+        guard let open else {
+            lock.lock(); let counting = countingDown; lock.unlock()
+            talk.lock(); let about = countdownText; talk.unlock()
+            // Over a send, « Oui, mardi » is not that yes: it corrects what leaves.
+            return counting && (FastPath.isYes(text, to: about)
+                || FastPath.leavesQuestion(text, to: about) && (FastPath.isFiller(text) || !FastPath.opensWithYes(text)))
+        }
         if FastPath.isYes(text, to: open.text, kind: open.kind) {
             if asked == open.number { agree(open.number) }
             return true

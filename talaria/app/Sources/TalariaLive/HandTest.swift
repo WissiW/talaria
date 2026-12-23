@@ -422,6 +422,8 @@ private final class HandStage {
 
     private func trial(of name: String, _ id: String) {
         guard let at = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return SelfTest.row(name, nil, "pas installé") }
+        // Nobody has seen this one take a folder of its own. Theirs being open, a copy that would not take it leaves at once; closed, it could start on their profile.
+        guard id == "com.google.Chrome" || !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return SelfTest.row(name, nil, "le tien est fermé, je n'y touche pas") }
         let profile = folder.appendingPathComponent(id), state = profile.appendingPathComponent("Local State").path
         // First with no window at all: a browser that would not take the folder shows nothing, and is left there.
         guard let app = launch(at, profile, ["--no-startup-window", "--window-position=180,200", "--window-size=900,560"]) else { return SelfTest.row(name, nil, "il ne s'ouvre pas à part") }

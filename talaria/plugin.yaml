@@ -10,7 +10,8 @@ description: >-
   app, a live-control mode, a guided "show me" mode and safety rails (banking and password apps blocked;
   sends, publications, payments and deletions put to Hermes's approvals). In the app, sending, publishing, paying,
   deleting, giving an access or starting your Hermes agent waits for your yes, and no answer means no, whatever
-  Hermes's approvals are set to. A first install turns on Hermes's computer_use and browser tools (and installs its
+  Hermes's approvals are set to. Terminal commands follow Hermes's approvals: with approvals off, they run without a
+  question. A first install turns on Hermes's computer_use and browser tools (and installs its
   desktop driver on Windows and Linux when it is missing); it changes no other Hermes setting.
 author: Otsoa Dubief
 license: AGPL-3.0-only

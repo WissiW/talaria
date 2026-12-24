@@ -150,16 +150,18 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Nobody there, no errand.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or
   another agent's helper is refused, whatever Hermes's approvals are set to. Other screen actions there follow Hermes's
   own settings for runs nobody watches.
-- **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard: the capsule
-  shows you that question once a session, and your answer is the one Hermes gets. On the Mac, Talaria uses its own hands.
+- **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard. The capsule
+  asks you once a session, in Talaria's own words, and Hermes gets your answer; a yes covers Hermes's desktop questions
+  until the session ends. With approvals off, Hermes asks nothing. On the Mac, Talaria uses its own hands.
 - **Three things it never does**, whatever the setting: open a password manager, act on a banking, payment or tax
   site, or type a card number or an IBAN.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
   with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live conversation first shows
   every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Open the card rather
-  than answering a system notification, which shows only the tool's name. Deleting, paying, sharing or sending a file
-  through it is not available, nor is any write where the card would be cut (the terminal, chat apps), where Hermes would
-  mask part of it (a phone number, a key) or where Hermes would answer it by itself (approvals off, `/yolo`).
+  than answering a system notification, which shows only the tool's name. A call that says it deletes, pays, shares or
+  sends a file is refused: Talaria goes by the tool's name and the values it is given, so read the card. Any write is
+  refused too where the card would be cut (the terminal, chat apps), where Hermes would mask part of it (a phone number, a
+  key) or where Hermes would answer it by itself (approvals off, `/yolo`).
 - **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
   your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
   approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.
@@ -169,8 +171,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
 - **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the
   controls on it, your request, and what your Hermes agent knows about you (the head of its `USER.md` and `MEMORY.md`).
-  Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
-  the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
+  Your voice goes to the voice service you chose; Gemini Live on a Mac also gets, for as long as the session is
+  open, pictures of your screen, the names of the controls and what you type to it. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
   your voice stays on your Mac; your request goes to the model you chose. If the request is about the window in front, its
   picture goes too, with the names of the empty boxes of the whole page, even those you have to scroll to, and of the few
@@ -196,13 +198,13 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 |---|---|---|
 | **Network** | During a session: the screenshot, the names of on-screen controls and of the open apps, and your request go to the brain model you picked, through Hermes's own provider. Your voice goes to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac with GPT-Live, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. A web search goes through Hermes's own `web_search`. | Only while a session is open, or for a request made with the shortcut held down |
 | **Install, macOS** | `hermes talaria app` builds Talaria Live from the Swift sources in this repository with Apple's command line tools. Nothing prebuilt is downloaded. When those tools are missing, it opens Apple's own installer window (`xcode-select --install`) and waits for them. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
-| **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
+| **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). No administrator rights. On a Linux system that restricts Chromium's sandbox (Ubuntu 24.04 is one), the app runs without that sandbox; it only loads its own files. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
 | **Keys** | The Gemini key comes from Talaria's own file or from Hermes, and does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, the apps it opens) does not receive the keys in Hermes's environment. One exception: on Windows, a page is opened by the system, and a browser that was not running yet may receive them. | Hermes and Talaria's folder |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
 | **Files it writes** | Its settings, a short history of each session, and `trace.log`: what was decided and done, and when, to report a bug. What you say or type, and what is searched or answered, is there by its length only, an address by its site, and keys are taken out. It never leaves your computer unless you send it. On a Mac, a text Talaria pastes for you passes through the clipboard for about two seconds, marked as temporary and for this Mac only; then what you had copied is back. | `~/Library/Application Support/Talaria` (macOS) |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` once per session, so the brain knows you. Writes to your agent's memory what you ask it to remember. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting). | Your Hermes profile |
-| **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` is shown in the capsule (`set_approval_callback`), once, and your answer goes back to Hermes; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
+| **Desktop approvals** | In a Talaria session on Windows and Linux, Hermes's question about `computer_use` becomes one question in the capsule, in Talaria's words (`set_approval_callback`), and your answer goes back to Hermes for the whole session; without one, it is a no. Hermes's hard blocks and `approvals.deny` rules apply first. | That session only |
 | **Hooks** | `pre_tool_call` applies the safety rails to screen actions in Talaria's own work, refuses an on-screen errand where nobody can say yes, refuses to the agent Talaria hands work to a screen action on a protected app and a browser call that names a protected site (in every conversation only if you set `guard_scope: everywhere`), keeps the screen tools from an agent called with the shortcut held down, and shows you or holds the writes of a linked account (in Talaria's own work only, whatever `guard_scope` says); `transform_tool_result` keeps from the agent Talaria hands work to a `computer_use` screenshot that shows a protected site or app; `post_tool_call` remembers the last `computer_use` screenshot, to check the next click against it; `pre_llm_call` adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises an agent called with the shortcut held down by the last line of its order; `on_session_finalize` forgets that conversation's live-mode state. | Hermes |
 | **macOS permissions** | Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, given by you in System Settings. Speech Recognition, asked the first time you hold the shortcut: it is done on your Mac. Calendars, read only, asked with GPT-Live at your first question about your calendar. While it acts, it watches your mouse and keyboard only to step back when you take over. It asks browsers for the address of the page in front, to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
 
@@ -257,7 +259,8 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 ## Thanks
 
 - [WissiW](https://github.com/WissiW): the Windows text fixes (#4), faster app launches on Windows and Linux (#9),
-  the report behind the security advisory
+  negative numbers that keep their minus sign (#13), clicks in the right place on high-density Windows screens (#14), linked
+  accounts read without the screen and written to with a card (#16, #17), the report behind the security advisory
   [GHSA-mj5m-39jp-73vg](https://github.com/otsoa-dubief/talaria/security/advisories/GHSA-mj5m-39jp-73vg), and testing
   on Windows 11.
 

@@ -8,14 +8,18 @@ bash "$ROOT/talaria/app/build.sh" "$OUT"
 APP="$OUT/Talaria Live.app/Contents/MacOS/TalariaLive"
 # The checks read the app's French words: French for this run only, whatever the Mac's language (nothing is saved).
 FR=(-language fr)
-"$APP" --selftest --routing "${FR[@]}"
-"$APP" --selftest --turns "${FR[@]}"
-"$APP" --selftest --agenda "${FR[@]}"
-"$APP" --selftest --session "$ROOT/talaria/app/Tests/fake_brain.py" "${FR[@]}"
-# The capsule's sphere and Talaria's cursor are drawn with Metal: on a Mac with no GPU (GitHub's Intel ones), their
-# pictures are left to a real Mac.
+# Each one runs, whatever the one before says.
+BAD=0
+check() { "$APP" --selftest "$@" "${FR[@]}" || BAD=1; }
+check --routing
+check --turns
+check --agenda
+check --session "$ROOT/talaria/app/Tests/fake_brain.py"
+# The capsule's sphere and Talaria's cursor are drawn with Metal, and macOS reads a picture slowly and less well without it: on a
+# Mac with no GPU (GitHub's Intel ones), these are left to a real Mac.
 if [ -z "${TALARIA_NO_GPU:-}" ]; then
-  "$APP" --selftest --capsule "${FR[@]}"
-  "$APP" --selftest --top "${FR[@]}"
-  "$APP" --selftest --mark "$(mktemp -d)" "${FR[@]}"
+  check --capsule
+  check --top
+  check --mark "$(mktemp -d)"
 fi
+exit $BAD

@@ -187,7 +187,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   - On a Mac, the picture is read on the Mac and covered too. Very small or pale text may be missed, and so may a line that an
     edge hides in part. A password shown in a field is covered in the window in front; in a window behind, or the first times
     Talaria looks at an app, it may be missed. What there was no time to read is covered in plain grey, and a picture that
-    could not be read does not leave. For up to a minute after an install or a macOS update, Talaria works without a picture
+    could not be read does not leave. On the only Intel Mac it was tried on (a slow virtual one, macOS 15), a card number typed
+    in four boxes was sometimes missed. For up to a minute after an install or a macOS update, Talaria works without a picture
     while the Mac gets ready to read it.
   - On Windows and Linux, the picture is covered only in the window in front, and only where the app declares its text: a
     number that is drawn, or shown in another window, leaves with it. No picture leaves while the title of a window holds one.

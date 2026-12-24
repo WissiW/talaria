@@ -28,7 +28,7 @@ from typing import Any, Callable, Optional
 from . import commands, connector_policy
 from .batch import run_batch
 from .context import BEHIND, NO_SCREEN, build_context
-from .safety import Policy, gives_access, off_limits, pressed_keys
+from .safety import Policy, off_limits, pressed_keys, yes_by_name
 from .errand import run_errand
 from .i18n import tr
 from .schemas import TALARIA_DO, batch_schema
@@ -250,8 +250,8 @@ class Talaria:
         raw = f"{state.screen.app or 'app'}:{what or args.get('action') or 'action'}"
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower())
         window = sorted(state.screen.labels.values())
-        # « Autoriser », or Return, is the same in every dialog: what the window says goes with it.
-        gives = any(gives_access(label, window, state.screen.app or "", pressed_keys(args)) for label in under)
+        # « Autoriser », « OK » or Return is the same in every dialog: what the window says goes with it.
+        gives = any(yes_by_name(label, window, state.screen.app or "", pressed_keys(args)) for label in under)
         said = "-" + hashlib.sha256("\n".join(window).encode()).hexdigest()[:16] if gives else ""
         return "talaria:" + slug.strip("-")[:60] + said
 

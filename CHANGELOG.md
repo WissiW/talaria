@@ -79,7 +79,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - "Reply that Tuesday suits me", "add this note": Talaria can now write in the page or the window you were looking at,
   behind what you are doing, even if you have changed app or tab since. It only fills empty boxes, and says when it is
   written. Before it presses a button, a card at the top shows the page, each text, what is already filled in or ticked
-  beside it, the title or question above the button and its exact name; nothing is written before you click. The card also
+  beside it, the title or question above the button and its exact name; nothing is written before your yes. The card also
   comes first when you only asked something about the page, or when the text may hold a password, a code or a key. One yes
   is for those steps, once, and no longer counts ten minutes later.
 - Behind, it presses a button only if its whole name says send, reply, publish, post, comment, save, add or search, with
@@ -89,7 +89,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Just before it presses, it reads the window again. If the title or question above the button is no longer the one you were
   shown, it does not press; for "OK" and the like, nothing the page says above it may have changed.
 - It goes by the name the page gives a button. A page that shows one word and gives another can mislead it, and the card too.
-- If you are typing in that same browser, it waits until you pause, and gives up after twenty seconds.
+- If you are typing in that same browser, it waits until you pause, and gives up after twenty seconds. If you have changed
+  tab there, the page comes back for three seconds at most, then your tab.
 - It then says what it saw, no more: that the page took the text when the button was pressed, or that nothing was sent.
   Whether the site then published it, only the page says. It never tries again by itself.
 - It still needs your screen, and asks, to pay, delete or give an access, even when only the page says so and the button is
@@ -112,11 +113,11 @@ What changes for the person using Talaria, version by version. Dates are when th
   Gemini voice, click or hold the shortcut). "Yes, but…", there or with the shortcut held down, changes the order, and it
   asks again. While you hold the shortcut, an open conversation goes quiet.
 - After your yes, it says at once that it is handing the job over. A text you open with a click stays there: the window no
-  longer goes away for a moment. The first click on a button always counts, even while you type in another app.
+  longer goes away for a moment. The first click on a button counts, even while you type in another app.
 - A short press always opens or closes the conversation, whatever is being done in the background.
 - An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
-  sees your screen. These requests are kept neither in Hermes nor in the history on
-  your Mac; a job given to your agent shows in Hermes, like any other.
+  sees your screen. What is done in the background is kept neither in Hermes nor in the history on your Mac. Once it takes
+  your screen, or goes to your agent, it is kept like any other.
 - Your calendar is only read in front of you: Talaria offers to do it there.
 - Go on with something else as soon as you let go. The answer is about the page you had in front when you asked, even if you
   have changed app or tab since. If it comes while you are typing elsewhere, or if you hold the shortcut again before you could
@@ -150,7 +151,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 **A real yes**
 
 - Before sending, publishing, paying or deleting, Talaria asks and waits for your yes: a click on Yes, or a short yes said
-  or typed after the question. No answer in a minute means no: nothing leaves, and your text stays where it was typed.
+  or typed after the question. No answer in a minute means no: nothing leaves, and your text stays where it was typed. A
+  question at the top of the screen has no such limit: it folds into the sphere and waits.
 - One yes is for one message, as shown. If the person, the text or the conversation changes, Talaria asks again.
 - "Reply", "Post" or "Tweet" asks too when it sends what is written. Opening a reply asks nothing.
 - With approvals off in Hermes, sending, publishing, paying, deleting, giving an access and starting your Hermes agent still
@@ -159,7 +161,8 @@ What changes for the person using Talaria, version by version. Dates are when th
   with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
   to access the microphone. Shall I allow it?"), and your yes holds for that window only.
 - "Yes, but…" followed by a pause sends nothing, even when the message has a "but" of its own.
-- "Let me read, ok?" and "wait a second" keep the question there and start nothing; "uh, no" and "no, later" are a no.
+- "Uh, no" and "no, later" are a no. "Let me read, ok?" and "wait a second" start nothing: a question at the top of the screen
+  stays there, one in front is taken back.
 - "Talaria, stop" is a stop, like "stop" alone.
 - A command that copies, moves, links or downloads something onto a file of SSH keys or a file read at every start waits for
   your yes, like one that writes there. So does one that formats a volume of a disk group.
@@ -167,7 +170,8 @@ What changes for the person using Talaria, version by version. Dates are when th
   environment.
 - A yes to a command, a payment or a deletion never covers an access asked by a window that came up meanwhile: that one
   has its own question.
-- Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes.
+- Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes, nor is one made
+  in its first eight tenths of a second.
 - On the Mac, switching an app on in a privacy page is asked too; switching it off is not. Refusing, a cookie banner,
   a blocked video or an ordinary question asks nothing.
 - Sending money is a payment: "Send $50", or "Send" in a transfer form, is asked as a payment.
@@ -209,10 +213,10 @@ What changes for the person using Talaria, version by version. Dates are when th
   `hermes chat -q`, a webhook or an API call, a helper of another agent.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
-- An account linked in Hermes (mail, calendar, files) is read with nothing moving on screen. In a live conversation in
-  Hermes Desktop, a send, a creation or a change through it first shows you the whole call and waits for your yes.
-  A call that says it deletes, pays, shares or sends a file is refused, as is what the card could not show whole (#16,
-  #17, WissiW).
+- In a Hermes conversation, an account linked in Hermes (mail, calendar, files) is read with nothing moving on screen. In
+  a live conversation in Hermes Desktop, a send, a creation or a change through it first shows you the whole call and
+  waits for your yes. A call that says it deletes, pays, shares or sends a file is refused, as is what the card could not
+  show whole (#16, #17, WissiW).
 
 **Nothing half done**
 

@@ -380,3 +380,24 @@ def test_an_answer_is_covered_through_and_through():
 def test_a_number_can_still_be_refused_when_typed():
     assert contains_payment_secret("4242 4242 4242 4242") == "card" and contains_payment_secret("FR76 3000 6000 0112 3456 7890 189") == "iban"
     assert contains_payment_secret("4242\u20144242\u20144242\u20144242") == "card" and contains_payment_secret("DE89\u22123704\u22120044\u22120532\u22120130\u221200") == "iban"
+
+
+@pytest.mark.parametrize("label", ["Place your order", "Order now", "Complete order", "Passer commande", "Finaliser la commande", "Tramitar mi pedido",
+                                   "Bestellung abschicken", "Transfer $50"])
+def test_a_hermes_click_that_orders_goes_to_the_approval_as_in_the_app(label):
+    assert click(label)[0] == "approve"
+    under = POLICY.check_computer_use({"action": "click", "coordinate": [10, 10]}, labels_at=lambda p: [label])
+    assert under[0] == "approve"
+    assert click(label, window=[label, "Total 45 €"])[0] == "approve"
+
+
+@pytest.mark.parametrize("label", ["My orders", "Mes commandes passées", "Track your order", "Search", "Rechercher", "Next", "Suivant", "Home"])
+def test_a_hermes_click_that_orders_nothing_asks_nothing(label):
+    assert click(label) is None and click(label, window=[label, "Total 45 €"]) is None
+
+
+def test_a_hermes_click_or_key_that_answers_a_question_of_money_or_deletion_goes_to_the_approval():
+    asks = ["Supprimer 3 fichiers ? Cette action est irréversible.", "Annuler", "OK"]
+    assert click("OK", window=asks)[0] == "approve" and click("Annuler", window=asks) is None
+    assert POLICY.check_computer_use({"action": "key", "keys": "return"}, window=asks)[0] == "approve"
+    assert click("OK", window=["Choisissez un format.", "Annuler", "OK"]) is None

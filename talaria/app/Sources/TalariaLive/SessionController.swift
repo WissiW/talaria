@@ -803,6 +803,7 @@ final class SessionController {
         pill.changePlace()
     }
     func stepAside(_ on: Bool) { pill.stepAside(on) }
+    func onThrough(_ told: @escaping (Bool) -> Void) { pill.onThrough = told }
 
     func toggleMic() {
         if quiet { return }  // opened by Hermes for an errand: no voice, nothing to listen with
@@ -4506,9 +4507,9 @@ final class SessionController {
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket) }
     }
 
-    /// The button: not in the half second after it appeared, meant for what was there before.
+    /// The button: not just after it appeared, meant for what was there before.
     private func clickedYes(_ number: Int) {
-        talk.lock(); let early = question.map { Date().timeIntervalSince($0.since) < 0.5 } ?? true; talk.unlock()
+        talk.lock(); let early = question.map { Date().timeIntervalSince($0.since) < Pill.settled } ?? true; talk.unlock()
         if !early, !pill.justBack { agree(number) }
     }
 

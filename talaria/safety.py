@@ -1594,10 +1594,10 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     return intent if intent in ("pay", "delete") else ""
 
 
-def gives_access(label: Optional[str], window: Iterable[str], app: str = "", keys: str = "") -> bool:
+def yes_by_name(label: Optional[str], window: Iterable[str], app: str = "", keys: str = "") -> str:
     """The same, for who knows the names in front and not what kind of controls they are."""
     kind = "contrôle"
-    return yes_for([] if keys else [(kind, label or "")], waits=False, keys=keys, window=[(kind, text) for text in window], app=app) == "allow"
+    return yes_for([] if keys else [(kind, label or "")], waits=False, keys=keys, window=[(kind, text) for text in window], app=app)
 
 
 def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
@@ -1787,8 +1787,15 @@ class Policy:
             return ("approve", f"Talaria: Return sends the message in {target_app or target_title}. "
                                "Confirm before it runs.")
         # What presses the button of a dialog: Return, a space, or either typed.
-        if window is not None and (pressed := pressed_keys(args)) and gives_access(None, window, target_app or "", pressed):
-            return ("approve", "Talaria: the dialog in front asks for an access, and this may give it. Confirm before it runs.")
+        window = None if window is None else list(window)
+
+        def asks(label: Optional[str]) -> str:
+            needs = yes_by_name(label, window or (), target_app or "")
+            return "" if needs == "allow" and window is None else needs  # a cookie banner says « Allow » too: only the window tells
+
+        if window is not None and (pressed := pressed_keys(args)) and (needs := yes_by_name(None, window, target_app or "", pressed)):
+            return ("approve", "Talaria: the dialog in front asks for an access, and this may give it. Confirm before it runs." if needs == "allow" else
+                    "Talaria: the dialog in front asks for a payment or a deletion, and this may do it. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is not None and callable(label_for):
             try:
                 label = label_for(int(args["element"]))
@@ -1797,8 +1804,9 @@ class Policy:
             if (word := self.confirm_word_in(label)) is not None:
                 return ("approve", f"Talaria: “{label}” looks like a send, payment or deletion "
                                    f"(matched “{word}”). Confirm before it runs.")
-            if window is not None and gives_access(label, window, target_app or ""):
-                return ("approve", f"Talaria: “{label}” gives an access. Confirm before it runs.")
+            if needs := asks(label):
+                return ("approve", f"Talaria: “{label}” gives an access. Confirm before it runs." if needs == "allow" else
+                        f"Talaria: “{label}” looks like a payment or a deletion. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is None and args.get("coordinate") is not None:
             under = labels_at(args["coordinate"]) if callable(labels_at) else None
             if under is None:
@@ -1808,8 +1816,9 @@ class Policy:
                 if (word := self.confirm_word_in(label)) is not None:
                     return ("approve", f"Talaria: the click lands on “{label}”, which looks like a send, payment or "
                                        f"deletion (matched “{word}”). Confirm before it runs.")
-                if window is not None and gives_access(label, window, target_app or ""):
-                    return ("approve", f"Talaria: the click lands on “{label}”, which gives an access. Confirm before it runs.")
+                if needs := asks(label):
+                    return ("approve", f"Talaria: the click lands on “{label}”, which gives an access. Confirm before it runs." if needs == "allow" else
+                            f"Talaria: the click lands on “{label}”, which looks like a payment or a deletion. Confirm before it runs.")
         if action == "key":
             if canon_keys(str(args.get("keys") or "")) in {canon_keys(c) for c in CONFIRM_KEYS}:
                 return ("approve", f"Talaria: the shortcut {args.get('keys')} usually sends or deletes. "

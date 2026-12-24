@@ -456,6 +456,8 @@ final class Pill: NSObject, NSWindowDelegate {
         window(CGPoint(x: Pill.size.width / 2 + start, y: up.map { layout.glass.maxY - $0 } ?? layout.glass.midY))
     }
     func testHasKeys() -> Bool { hasKeys }
+    /// Self-test: a click goes to what is under it.
+    var testThrough: Bool { panel?.ignoresMouseEvents ?? false }
     /// What you type goes into the field.
     func testTyping() -> Bool { testHasKeys() && panel?.firstResponder is NSText }
     /// Where the mouse is on the screen; the self-test puts its own.
@@ -564,10 +566,19 @@ final class Pill: NSObject, NSWindowDelegate {
     func appendTalaria(_ text: String) { Activity.main { $0.openTurnIfNeeded(); $0.says(text) } }
     func newTurn() { Activity.main { $0.closeTurn() } }
     func note(_ text: String, seconds: Double) { Activity.main { $0.show(note: text, seconds: seconds) } }
+    /// A click on Yes or on a choice counts from then on: what comes up takes a third of a second to be there whole, and what they were about to
+    /// click was under it.
+    static let settled = 0.8
+    /// Told when this glass lets Talaria's own click through, for the other one to do the same.
+    var onThrough: ((Bool) -> Void)?
     /// While Talaria clicks, the capsule lets the mouse through: what it aims at may be right under it. Never
     /// during a countdown, whose Cancel button must answer.
     func letThrough(_ on: Bool) {
-        DispatchQueue.main.async { self.panel?.ignoresMouseEvents = on && self.activity.countdown == nil }
+        DispatchQueue.main.async {
+            let through = on && self.activity.countdown == nil
+            self.panel?.ignoresMouseEvents = through
+            self.onThrough?(through)
+        }
         // Talaria moved the mouse meanwhile, and nothing told the capsule that it had left.
         if !on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.checkMouse() } }
     }

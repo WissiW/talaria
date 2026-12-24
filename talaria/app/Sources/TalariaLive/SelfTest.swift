@@ -13,6 +13,7 @@ import SwiftUI
 ///     known buttons; measures which tool the model asks for, how close it aims, and how fast.
 enum SelfTest {
     private static var failures = 0
+    private static var told = 0   // failed, and not judged on this Mac
     private static var report: [String: Any] = [:]
 
     static func main(arguments: [String]) {
@@ -76,7 +77,7 @@ enum SelfTest {
                 if live { liveTrials() }
             }
             line("")
-            line(failures == 0 ? "✓ Tout est passé." : "✗ \(failures) point(s) en échec.")
+            line(failures == 0 ? "✓ Tout est passé" + (told == 0 ? "." : ", sauf \(told) essai(s) dits et pas jugés sur ce Mac.") : "✗ \(failures) point(s) en échec.")
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]),
                let text = String(data: data, encoding: .utf8) {
                 print("JSON " + text)
@@ -98,6 +99,7 @@ enum SelfTest {
 
     static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
         if !ok && counts { failures += 1 }
+        if !ok && !counts { told += 1 }
         line("  \(ok ? "✓" : (counts ? "✗" : "–")) \(name) : \(detail)")
     }
 
@@ -1845,7 +1847,7 @@ enum SelfTest {
             let number = session.testAsking?.number ?? 0, alone = until(3) { front().seen && gone() }
             look { session.testYes(number) }; wait(0.1)
             let hasty = session.testActions.count
-            wait(0.8); look { session.testYes(number) }
+            wait(1); look { session.testYes(number) }
             check("Une question devant : celle de derrière lui laisse la place, et le clic qu'elle attendait ne dit pas oui\(top ? ", en haut" : "")",
                   asked && number != 0 && alone && (hasty == before || !top) && until { session.testActions.count == before + 1 }, "\(number), \(alone), \(hasty - before), \(session.testActions.suffix(from: before))")
             look { session.testEscape() }  // nothing more is done in front
@@ -1925,7 +1927,7 @@ enum SelfTest {
         fresh()
         // What took more than thirty seconds comes back over the open conversation too: it says so once, then its sphere waits for that one to close.
         let offered = L("Ton agent a fini. Clique pour lire sa réponse.")
-        ask("Compare vite les devis"); _ = until(8) { session.testAsking != nil }; wait(0.6)
+        ask("Compare vite les devis"); _ = until(8) { session.testAsking != nil }; wait(1)
         look { session.testYes(session.testAsking?.number ?? 0) }; _ = until { sent("task").last?["agent"] != nil }; wait(0.4)
         look { away = 63 }
         let came = until { text() == offered }, passed = until(6) { gone() && front().seen }
@@ -2261,7 +2263,14 @@ enum SelfTest {
         check("Son micro ne s'ouvre pas : la question reste, sans un mot de plus", !hears() && text() == devis && mode() == .confirm, text())
         look { deaf = "essai" }; fresh()
 
-        ask("Compare les trois devis"); _ = until { text() == devis }; wait(0.6)
+        ask("Compare les trois devis", reads: false); _ = until(8) { text() == devis }
+        let calm = handedOver()
+        wait(0.6); look { behind.pill.onYes?(0) }; wait(0.6)
+        check("Un clic à six dixièmes de seconde était pour ce que la carte a couvert : rien ne part", handedOver() == calm && text() == devis, "\(handedOver() - calm), \(text())")
+        look { session.testPill().letThrough(true) }
+        let through = until { look { behind.pill.testThrough } }
+        look { session.testPill().letThrough(false) }
+        check("Quand Talaria clique, le verre du haut laisse passer aussi, puis reprend", through && until { look { !behind.pill.testThrough } }, "\(through)")
         ask("Tu peux me dire quand ouvre le musée ?")
         check("« Tu peux me dire… » : une autre demande, sans rien de la question", sent("task").last?["before"] == nil && until { text() == "Le musée ouvre à 10 h demain." }, "\(sent("task").last ?? [:]), \(text())")
         look { idle = 0.6 }
@@ -2526,6 +2535,9 @@ enum SelfTest {
         // A list, and the words that answer it.
         ask("Quand ouvrent les musées ?")
         _ = until { look { behind.activity.choices.count == 2 } }
+        let choosing = sent("task").count
+        wait(0.5); look { behind.pill.onChoose?(2) }; wait(0.5)
+        check("Un clic déjà parti quand la liste arrive ne choisit rien", sent("task").count == choosing && look { behind.activity.choices.count == 2 }, "\(sent("task").count - choosing)")
         look { behind.pill.onChoose?(2) }
         check("Un choix cliqué part avec sa question", until { (sent("task").last?["before"] as? [String: Any])?["said"] as? String == "Quand ouvrent les musées ?" } && sent("task").last?["text"] as? String == "2. Musée de la Mer", "\(sent("task").last ?? [:])")
         check("… et sa réponse revient", until { text() == "Le musée ouvre à 10 h demain." }, text())
@@ -5661,7 +5673,7 @@ enum SelfTest {
             func until(_ seconds: Double, _ done: () -> Bool) { let limit = Date().addingTimeInterval(seconds); while Date() < limit, !done() { usleep(20_000) } }
             until(4) { session.testAsking != nil }
             let question = session.testAsking
-            usleep(700_000)
+            usleep(1_000_000)
             ElementMap.testWindow = { then ?? first }
             if scrolled { session.testTakeover(changed: true, scrolled: true) }
             if let question { DispatchQueue.main.sync { yes ? session.testYes(question.number) : session.testNo() } }
@@ -6199,6 +6211,7 @@ enum SelfTest {
             guarded.withLock { slow = 3 }
             let other = mail(settled ? "Corbeille" : "Archives"), began = Date(), none = look(late, other, settled: settled), took = Date().timeIntervalSince(began), told = counts()
             guarded.withLock { slow = 0 }
+            check("Il prend trois secondes : aucune image, \(settled ? "après une action" : "seule")", none == nil, "\(told)")
             let next = look(late, other, settled: settled)
             check("Il prend trois secondes : aucune image, puis la suivante \(settled ? "après une action" : "seule")", none == nil && told.unread == [true] && took < 3.8 && next != nil && other.hidden(card, in: next?.jpeg) >= 0.97, String(format: "%.1f s, ", took) + "\(told), \(counts())", counts: reads)
         }
@@ -7511,7 +7524,7 @@ enum SelfTest {
         usleep(4_600_000)
         let scrolled = ask("Envoie la suite")
         session.testTakeover(changed: true)
-        usleep(700_000)   // its button takes no click before half a second
+        usleep(1_000_000)   // its button takes no click while it comes up
         _ = main { session.testYes(scrolled) }
         check("Un clic ailleurs n'empêche pas le oui à un message qui n'a pas changé", scrolled != 0 && until(3) { room.field.sent.count == 1 }, "\(room.field.sent), \(said())")
 
@@ -7527,7 +7540,7 @@ enum SelfTest {
         usleep(4_600_000)
         room.front(["Slack"], title: "Équipe", chat: true, [("AXTextArea", "Message"), ("AXButton", "Envoyer")], focus: ("Message", ["AXTextArea", "AXWindow"]))
         let direct = ask("Clique sur Envoyer"), about = session.testAsking?.text ?? ""
-        usleep(700_000)
+        usleep(1_000_000)
         _ = main { session.testYes(direct) }
         check("« Clique sur Envoyer » demande aussi", direct != 0 && about == L("J'envoie dans « %@ » : « %@ » ?", "Équipe", "On se voit lundi ?") && until(4) { said() == L("C'est fait.") }, "\(about), \(said())")
 
@@ -8937,7 +8950,7 @@ enum SelfTest {
             while session.testAsking == nil, Date().timeIntervalSince(asked) < 5 { usleep(20_000) }
             let up = session.testAsking.map { _ in Date().timeIntervalSince(asked) }
             session.testVoice(session.testAsking?.text ?? "")
-            pause(1.2)
+            pause(1.6)
             let began = Date()
             var voice: String?
             if let said {
@@ -9508,7 +9521,7 @@ enum SelfTest {
             session.testDelegate(delegation)
             let limit = Date().addingTimeInterval(4)
             while session.testAsking == nil, Date() < limit { usleep(20_000) }
-            pause(0.8)
+            pause(1)
             let asked = session.testAsking, before = field.sent.count
             DispatchQueue.main.sync { session.testYes(asked?.number ?? 0) }
             let said = waitFor(delegation, 12) ?? "rien dit", sent = field.sent
@@ -10459,7 +10472,7 @@ enum SelfTest {
         hands()
         let asking = until(3) { session.testAsking != nil }
         session.testVoice(session.testAsking?.text ?? "")
-        pause(1.2)
+        pause(1.6)   // what comes within the second answers nothing: half a second more, for a slow Mac
         session.testHear("Ouvre Notes")
         pause(1.8)
         check("Pendant une question, rien ne s'ouvre directement non plus", asking && traces("DIRECT").isEmpty && traces("GESTE ").isEmpty && asks().last == "Ouvre Notes", "\(asking), " + state())
@@ -10740,7 +10753,7 @@ enum SelfTest {
             return until(3) { session.testAsking != nil } ? session.testAsking?.number ?? 0 : 0
         }
         /// The voice reads the question; from a second later, words answer it.
-        func read() { session.testVoice(session.testAsking?.text ?? "rien"); pause(1.2) }
+        func read() { session.testVoice(session.testAsking?.text ?? "rien"); pause(1.6) }
         func over() { main { session.testEscape() }; _ = until(1) { session.testAsking == nil }; pause(4.6) }
 
         // 1. It waits, whatever the mouse does, and one yes does it once.
@@ -10846,9 +10859,11 @@ enum SelfTest {
         main { session.testYes(number) }
         main { session.testYes(number + 1) }
         pause(0.6)
+        main { session.testYes(number) }   // the hand was on its way
+        pause(0.4)
         let still = session.testAsking != nil && acted().isEmpty
         main { session.testYes(number) }
-        check("Le bouton Oui compte pour sa question, pas dans sa première demi-seconde", still && until(2) { !acted().isEmpty }, "\(acted())")
+        check("Le bouton Oui compte pour sa question, une fois qu'elle est toute là", still && until(2) { !acted().isEmpty }, "\(acted())")
         pause(4.6)
         number = ask(pay)
         main { session.testType("oui") }
@@ -10876,7 +10891,7 @@ enum SelfTest {
         let clean = { session.testFront = Front(app: 1, title: "Documents") }
         clean(); number = ask(bin)
         let named = session.testAsking?.text
-        pause(0.6); session.testFront.title = "Photos"
+        pause(1); session.testFront.title = "Photos"
         main { session.testYes(number) }
         pause(0.4)
         session.testHear("Non, attends")
@@ -10884,25 +10899,25 @@ enum SelfTest {
         check("Un refus juste après le oui l'arrête encore", number != 0 && acted().isEmpty && !heard().contains(changed), "\(acted()), \(heard())")
         check("Une suppression nomme la chose", named == L("Je supprime « %@ » ?", "Rapport.pdf"), named ?? "aucune question")
         pause(3)
-        clean(); number = ask(bin); pause(0.6); session.testFront.title = "Photos"
+        clean(); number = ask(bin); pause(1); session.testFront.title = "Photos"
         main { session.testYes(number) }
         check("L'écran a changé : rien n'est fait, et c'est dit", until(4) { heard().contains(changed) } && acted().isEmpty, "\(acted()), \(heard())")
         pause(4.6)
-        clean(); number = ask(bin); pause(0.6); session.testTakeover(changed: true); pause(0.3)
+        clean(); number = ask(bin); pause(1); session.testTakeover(changed: true); pause(0.3)
         let kept = session.testAsking != nil
         main { session.testYes(number) }
         check("Un clic ailleurs laisse la question ; « Supprimer » tout court ne se fait plus", kept && until(4) { heard().contains(changed) } && acted().isEmpty, "\(acted()), \(heard())")
         pause(4.6)
-        clean(); number = ask(bin); pause(0.6); session.testTakeover(changed: true, scrolled: true); pause(0.3)
+        clean(); number = ask(bin); pause(1); session.testTakeover(changed: true, scrolled: true); pause(0.3)
         main { session.testYes(number) }
         check("Faire défiler pour vérifier n'empêche pas le oui", until(3) { !acted().isEmpty }, "\(acted()), \(heard())")
         pause(4.6)
         session.testFront = Front(app: 1, title: "Boutique", controls: [button])
-        number = ask(pay); pause(0.6); session.testTakeover(changed: true); pause(0.3)
+        number = ask(pay); pause(1); session.testTakeover(changed: true); pause(0.3)
         main { session.testYes(number) }
         check("« Payer 45 € » dit lui-même ce qu'il fait : il se fait", until(3) { !acted().isEmpty }, "\(acted()), \(heard())")
         pause(4.6)
-        clean(); number = ask("Cherche deux rapports à supprimer"); pause(0.6)
+        clean(); number = ask("Cherche deux rapports à supprimer"); pause(1)
         main { session.testYes(number) }
         let second = until(3) { (session.testAsking?.number ?? number) != number }
         check("Un oui vaut pour une seule suppression", second && acted() == ["click «Supprimer»"], "\(acted())")

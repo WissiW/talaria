@@ -142,13 +142,14 @@ history kept on this computer can be read and erased there.
 Talaria acts in your real apps, with your real mouse when it needs it, so it is careful by default.
 
 - **It waits for your yes.** Sending, publishing, paying, deleting, giving an access, starting your Hermes agent and
-  dangerous commands wait for your yes: a click, or a yes said or typed after the question. No answer in a minute is a
-  no. Talaria knows them by the button's name, in English, French, Spanish or German, or by what your model says the
-  click does: a button that neither gives away is clicked without a question. A form, a command Talaria wrote itself in a
-  terminal, a site you did not name and somebody you did not name are shown for three seconds, for you to stop them. Turn approvals off in Hermes and only those three seconds and the questions about
-  commands go away. What your Hermes agent does itself in live mode, without Talaria Live, goes through Hermes's own
-  approvals when it uses `computer_use`. In a script for Hermes's browser (`browser_exec`) nothing holds these steps: the
-  agent is only told to ask you first.
+  dangerous commands wait for your yes: a click, or a yes said or typed after the question. No answer in a minute is a no;
+  a question at the top of the screen, for what Talaria does in the background, waits instead. Talaria knows them by the
+  button's name, in English, French, Spanish or German, or by what your model says the click does: a button that neither
+  gives away is clicked without a question. A form, a command Talaria wrote itself in a terminal, a site you did not name
+  and somebody you did not name are shown for three seconds, for you to stop them. Turn approvals off in Hermes and only
+  those three seconds and the questions about commands go away. What your Hermes agent does itself in live mode, without
+  Talaria Live, goes through Hermes's own approvals when it uses `computer_use`, for the buttons whose name says it. In a
+  script for Hermes's browser (`browser_exec`) nothing holds these steps: the agent is only told to ask you first.
 - **Nobody there, no errand.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or
   another agent's helper is refused, whatever Hermes's approvals are set to. Other screen actions there follow Hermes's
   own settings for runs nobody watches.
@@ -158,12 +159,12 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Three things it never does**, whatever the setting: open a password manager or act on a banking, payment or tax
   site of its list (you can add yours), or type a card number or an IBAN. One you copied yourself can still be pasted.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
-  with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live conversation first shows
-  every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Open the card rather
-  than answering a system notification, which shows only the tool's name. A call that says it deletes, pays, shares or
-  sends a file is refused: Talaria goes by the tool's name and the values it is given, so read the card. Any write is
-  refused too where the card would be cut (the terminal, chat apps), where Hermes would mask part of it (a phone number, a
-  key) or where Hermes would answer it by itself (approvals off, `/yolo`).
+  from a Hermes conversation, with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live
+  conversation first shows every value Talaria received on Hermes's approval card, and "Always" covers that exact call
+  only. Open the card rather than answering a system notification, which shows only the tool's name. A call that says it
+  deletes, pays, shares or sends a file is refused: Talaria goes by the tool's name and the values it is given, so read
+  the card. Any write is refused too where the card would be cut (the terminal, chat apps), where Hermes would mask part
+  of it (a phone number, a key) or where Hermes would answer it by itself (approvals off, `/yolo`).
 - **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
   your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
   approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.

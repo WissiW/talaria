@@ -91,9 +91,9 @@ final class Behind {
         pill.onStop = { [weak self] in self?.stop() }
         pill.onClose = { [weak self] in self?.tuck(); self?.pill.releaseKeys() }  // a sphere that waits may take its place
         pill.onOpen = { [weak self] in self?.opened() }
-        pill.onYes = { [weak self] _ in self?.reply(.yes, "d'un clic") }
+        pill.onYes = { [weak self] _ in self?.clicked(.yes, "d'un clic") }
         pill.onCancel = { [weak self] in self?.reply(.no, "d'un clic") }
-        pill.onChoose = { [weak self] number in self?.reply(.pick(number)) }
+        pill.onChoose = { [weak self] number in self?.clicked(.pick(number)) }
         pill.onSubmit = { [weak self] text, _ in if let self { self.understood(text, of: self.turn) } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.pill.hangsOn = nil  // the screen it was on may be gone
@@ -108,6 +108,7 @@ final class Behind {
         hush = { [weak session] on, shown in session?.hush(on, shown: shown) }
         listens = { [weak session] on in session?.behindListens = on }
         aside = { [weak session] on in session?.stepAside(on) }
+        session.onThrough { [weak self] on in self?.pill.letThrough(on) }
         session.onNobody = { [weak self] in self?.nobody() }
         micOff = { [weak session] in session?.micWanted == false }
         canAsk = { [weak session] in session?.canAsk() }
@@ -677,6 +678,7 @@ final class Behind {
     private func hearAgain(_ slip: Slip, until end: Date) {
         answering?.ear.drop()
         answering = nil
+        if activity.line?.hears == true { activity.line?.hears = nil }   // the microphone opens anew: said again once it gives something
         hearAnswer(slip, until: end)
         if answering == nil { deafenAnswer() }
     }
@@ -703,6 +705,8 @@ final class Behind {
             if !answer.early, there >= 1 {
                 if answer.loudest > 0, self.activity.line?.hears != true { self.activity.line?.hears = true }
                 if answer.loudest == 0, still >= 2.5, self.activity.line?.hears != false { self.activity.line?.hears = false }
+            } else if answer.early, there >= 2, self.activity.line?.hears != false {
+                self.activity.line?.hears = false   // somebody talks without a pause: no yes would be heard, and the line says what to do
             }
             if !words.isEmpty, still >= 0.6 {
                 let said = FastPath.reply(words, kind: slip.kind)
@@ -717,6 +721,10 @@ final class Behind {
             if now >= end, words.isEmpty || still >= 1.5 || now.timeIntervalSince(end) >= 1.5 { return self.deafenAnswer() }
             self.judgeAnswer(slip, answer, until: end)
         }
+    }
+
+    private func clicked(_ choice: Reply, _ how: String = "") {
+        if Date().timeIntervalSince(since) >= Pill.settled { reply(choice, how) }
     }
 
     private func reply(_ reply: Reply, _ how: String = "") {

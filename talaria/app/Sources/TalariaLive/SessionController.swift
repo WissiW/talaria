@@ -182,6 +182,7 @@ final class SessionController {
     private var question: Question?                 // under talk
     private var questionCount = 0
     private var agreedWords: String?                // said since a yes, while its step is not done (under talk)
+    private var lastCorrection = ""                 // the same, kept until it is judged
     private var agreedAt = Date.distantPast         // the last yes, and its question (under talk)
     private var agreedNumber = 0
     private var agreedKind = "", agreedTo = ""
@@ -855,12 +856,12 @@ final class SessionController {
         if let open, open.behind {
             switch FastPath.reply(text, kind: open.kind) {
             case .yes: if asked == open.number { agree(open.number) }
-            case .waits, .more: break
+            case .waits, .more, .unclear: break
             case .no: refuse()
             case .otherwise where asked == open.number: amend(open.number, text)
             default:
-                guard stop || FastPath.isHum(text) else { return false }
-                if stop { refuse() }
+                guard stop else { return false }
+                refuse()
             }
             return true
         }
@@ -4128,9 +4129,12 @@ final class SessionController {
         let now = Date()
         if open, question!.behind, !counting { saidToBehind(delta, at: now); return talk.unlock() }
         countdownWords += delta
-        if !counting, !open { agreedWords! += delta }
+        if !counting, !open { agreedWords! += delta; lastCorrection = agreedWords! }
         let words = counting || open ? countdownWords : agreedWords!
-        let refused = FastPath.isRefusal(words) || !counting && !open && FastPath.corrects(words)  // « oui… mais pas à Paul »: too late to change it, not to stop it
+        let refused = FastPath.isRefusal(words)
+        if !refused, !counting, !open, FastPath.corrects(words) {  // « oui… mais seulement ceux de juin »: too late to change it, not to stop it
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) { self.corrected(words) }
+        }
         if refused {
             refusedAt = now
             refusedSend = question?.kept ?? false
@@ -4148,6 +4152,18 @@ final class SessionController {
         talk.unlock()
         guard refused else { return }
         Trace.log("REFUSÉ : \(Trace.size(words))")
+        cancelAll()
+        cancelTask(say: nil)
+    }
+
+    /// Nothing came after those words, that change what they have just said yes to: it stops.
+    private func corrected(_ words: String) {
+        talk.lock()
+        let last = lastCorrection == words
+        if last { refusedAt = Date(); lastCorrection = "" }
+        talk.unlock()
+        guard last else { return }
+        Trace.log("CORRIGÉ juste après un oui : \(Trace.size(words))")
         cancelAll()
         cancelTask(say: nil)
     }
@@ -4290,7 +4306,7 @@ final class SessionController {
     private func saidToBehind(_ delta: String, at now: Date) {
         countdownHeld = now  // its minute waits for them
         let since = now.timeIntervalSince(question!.wordsAt)
-        if since > 4, FastPath.reply(question!.words, kind: question!.kind) != .more { question!.words = "" }  // « attends » was long ago
+        if since > 4, since > 8 || FastPath.reply(question!.words, kind: question!.kind) != .more { question!.words = "" }  // « attends » was long ago
         if since > 1 { question!.early = now < question!.opensAt || pill.unseen ? now : nil }
         question!.words += (since > 0.6 ? " " : "") + delta  // after a pause, another word
         question!.wordsAt = now
@@ -4302,10 +4318,12 @@ final class SessionController {
     private func judgeBehind(_ number: Int, _ mark: Int) {
         talk.lock()
         guard phase == .live, let open = question, open.number == number, open.mark == mark, open.answer == nil else { return talk.unlock() }
-        let said = FastPath.reply(open.words, kind: open.kind)
+        let heard = FastPath.reply(open.words, kind: open.kind)
+        let said = heard == .yes && FastPath.hangs(open.words) ? .unclear : heard  // « tu peux… me dire ce que c'est ? »
         let known = Set(Snapper.normalize(open.reads + " " + open.voiced).split(separator: " "))
         let own = Date() < voiceUntil.addingTimeInterval(1.5) && Snapper.normalize(open.words).split(separator: " ").allSatisfy(known.contains)  // the voice, heard by the microphone
-        let unclear = said == .other && !own && !Activity.isQuestion(open.words) && FastPath.leavesQuestion(open.words, kind: open.kind)
+        // « Oui, sans ton agent »: neither. A send corrected so is another request.
+        let unclear = !own && (said == .unclear || said == .other && open.kind != "send" && !Activity.isQuestion(open.words) && FastPath.opensWithYes(open.words))
         if said == .no || said == .other && !own && !unclear {
             if said == .no { refusedAt = Date() }
             question!.answer = false

@@ -31,7 +31,9 @@ _READS = frozenset({
 # (app, tool without the app's own prefix), as Hermes names them: GOOGLECALENDAR_FREE_BUSY_QUERY is FREE_BUSY_QUERY.
 _READ_NAMES = frozenset({
     ("googlecalendar", "FREE_BUSY_QUERY"), ("googledrive", "EXPORT_GOOGLE_WORKSPACE_FILE"),
-    ("googledocs", "EXPORT_DOCUMENT_AS_PDF"), ("googlesheets", "EXPORT_DRIVE_FILE"), ("googlesheets", "EXPORT_SHEET_AS_PDF"),
+    ("googledocs", "EXPORT_DOCUMENT_AS_PDF"),
+    ("googlesheets", "EXPORT_DRIVE_FILE"), ("googlesheets", "EXPORT_SHEET_AS_PDF"),
+    ("dropbox", "EXPORT_FILE"),  # a Paper document has no other reading
 })
 _WRITES = frozenset({
     "SEND", "POST", "REPLY", "FORWARD", "PUBLISH", "SHARE", "INVITE", "SUBMIT",
@@ -70,10 +72,13 @@ _HELD = (
 )
 # A deletion said by a value and not by the name: addLabelIds TRASH, status DELETED, trashed true.
 _GONE = re.compile(r"\s*(?:trash(?:ed)?|deleted?|destroy(?:ed)?)\s*", re.I)
+_WORDS = re.compile(r"(?:^|[._])(?:title|summary|subject|name|content|text|body|description|notes?|values)"
+                    r"(?:\[\d+\])*$", re.I)  # what somebody writes: an event called "Trash" deletes nothing
 _GONE_FLAG = re.compile(r"(?:^|[._])(?:is_?)?(?:trash(?:ed)?|deleted?)$", re.I)
-# A read told to do more: save its file in the account, take a lasting access from a link, make a link to a file.
-_MORE = re.compile(r"(?:^|[._])(?:save_\w*_?path|\w*redeem\w*)$", re.I)
-_MORE_VALUE = re.compile(r"\s*(?:redeemSharingLink\w*|store_and_link)\s*", re.I)
+# A read told to do more: save its file in the account, take a lasting access from a link (redeemSharingLinkIfNecessary
+# takes one for this request only), make a link to a file, replace the public link of a preview.
+_MORE = re.compile(r"(?:^|[._])save_\w*_?path$", re.I)
+_MORE_VALUE = re.compile(r"\s*(?:redeemSharingLink|store_and_link)\s*|.*\binvalidate\(\s*true\s*\).*", re.I | re.S)
 # A send that points at something the card does not show: draft_id, messageId, file_ids[0], in_reply_to, file_path.
 _REF = re.compile(r"(ids?|in_?reply_?to|draft|thread)[\W\d_]*$", re.I)
 _FILE = re.compile(r"(^|[._])file(?:s?(?:$|\[|\.)|_?(?:path|url))", re.I)
@@ -87,7 +92,8 @@ _LOCAL = re.compile(r"\s*(?:file:|~[\\/]|[A-Z]:[\\/]|\\\\|"
                     r"/(?:Users|home|root|tmp|private|var|etc|opt|mnt|media|Volumes|workspace)/)[^\n]*\s*", re.I)
 _WHO = re.compile(r"^(?!.*(from|sender|reply)).*((^|[._])(to|b?ccs?|emails?)($|[._[])|recipient|channel|address|"
                   r"attendee|invitee|guest)", re.I)
-_GUESTS = re.compile(r"attendee|invitee|guest", re.I)
+_GUESTS = re.compile(r"attendee|invitee|guest(?!s?_?can)", re.I)
+_CALENDARS = ("calendar", "outlook", "zoho")  # where changing an event may reach guests that the call does not name
 _SUBJECT = re.compile(r"subject|title", re.I)
 _CARD_LIMIT = 3000  # characters of card; above it the card is too long to read, and a cut card is no consent
 # Control, direction and zero-width characters: shown on the card as their code.
@@ -182,7 +188,8 @@ def _shown(text: str) -> str:
 
 
 def _deletes(args: Any) -> bool:
-    return any(isinstance(value, str) and bool(_GONE.fullmatch(value)) or value is True and bool(_GONE_FLAG.search(path))
+    return any(isinstance(value, str) and bool(_GONE.fullmatch(value)) and not _WORDS.search(path)
+               or value is True and bool(_GONE_FLAG.search(path))
                for path, value in _leaves(args))
 
 
@@ -191,12 +198,13 @@ def _reads_and_more(args: Any) -> bool:
                or isinstance(value, str) and bool(_MORE_VALUE.fullmatch(value)) for path, value in _leaves(args))
 
 
-def _tells_guests(tool: str, args: dict[str, Any]) -> bool:
+def _tells_guests(app: str, tool: str, args: dict[str, Any]) -> bool:
     """A calendar emails the guests of an event unless told not to. A change may reach guests the call does not name."""
     if str(args.get("send_updates") or args.get("sendUpdates") or "").strip().lower() == "none":
         return False
     words = set(tool.upper().split("_"))
-    return bool(words & {"EVENT", "EVENTS"} and words & {"UPDATE", "PATCH", "EDIT", "MODIFY"}
+    changes = words & {"EVENT", "EVENTS"} and words & {"UPDATE", "PATCH", "EDIT", "MODIFY"}
+    return bool(changes and any(name in app for name in _CALENDARS)
                 or any(_GUESTS.search(path) and value not in (None, "", False, [], {}) for path, value in _leaves(args)))
 
 
@@ -220,7 +228,7 @@ def _card(app: str, tool: str, args: dict[str, Any], outbound: bool) -> Optional
                 f"Talaria: {act} with your linked {name} account ({tool})",
                 f"Talaria: {act} con tu cuenta vinculada de {name} ({tool})",
                 f"Talaria: mit deinem verknüpften {name}-Konto {act} ({tool})")]
-    if _tells_guests(tool, args):
+    if _tells_guests(app, tool, args):
         lines.append(tr("Talaria : les invités de l'événement peuvent recevoir un mail à ce sujet.",
                         "Talaria: the event's guests may get an email about it.",
                         "Talaria: los invitados del evento pueden recibir un correo al respecto.",
@@ -250,7 +258,8 @@ def verdict(tool_name: str, args: Any = None, surface: str = "") -> Optional[dic
     tokens = tool.upper().split("_")
     verbs = {verb for verb in map(_verb, tokens) if verb}
     act = _act(app, tool)
-    if (not app or any(ch.isspace() for ch in tool_name) or not act or verbs - _READS - _CARD
+    if (not app or any(ch.isspace() for ch in tool_name) or not act or act in _UNCLEAR
+            or verbs - _READS - _CARD - {"EXPORT"}  # it may name the thing: CREATE_WHITEBOARD_EXPORT
             or "DRAFT" in verbs and verbs & {"SEND", "SCHEDULE"}  # a saved draft: its text is not in the call
             or any(t.startswith(_HELD) and not t.startswith(("PAYLOAD", "SHAREPOINT")) for t in tokens)):
         return _block("this change is not available through a linked account")

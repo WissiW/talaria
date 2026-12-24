@@ -146,47 +146,115 @@ enum FastPath {
         case waits      // « attends, je lis »
         case more       // « oui, mais… », and not the rest yet
         case otherwise  // « oui, mais à Paul »: what was asked, changed
+        case unclear    // « c'est bon », « hmm »: about the question, and no answer to it
         case other
     }
 
-    /// The words of the question are no part of it: « oui, sans ton agent » repeats some of them, and is not a yes.
+    /// The words of the question are no part of it: « oui, sans ton agent » repeats some of them, and is not a yes. Nor is what is asked: « laisse-moi lire, ok ? ».
     static func reply(_ utterance: String, kind: String = "") -> Reply {
-        if let rest = afterYesBut(utterance, kind: kind) {
+        let said = answer(Snapper.normalize(utterance), kind)
+        return Activity.isQuestion(utterance) && [.yes, .unclear].contains(said) ? .other : said
+    }
+
+    private static func answer(_ words: String, _ kind: String) -> Reply {
+        if let rest = afterBut(words, kind) {
             if isHum(rest) { return .more }
-            let said = reply(rest, kind: kind)
-            return said == .other ? .otherwise : said
+            let said = answer(rest, kind)
+            return [.other, .unclear].contains(said) ? .otherwise : said
         }
-        if let rest = afterHold(utterance) { return rest.isEmpty ? .waits : reply(rest, kind: kind) }
-        return isYes(utterance, kind: kind) ? .yes : isBareRefusal(utterance) ? .no : .other
+        if let rest = afterHold(words, kind) { return onlyThese(rest, leaning, "", "") ? .waits : answer(rest, kind) }
+        if agrees(words, kind) { return .yes }
+        if declines(words) { return .no }
+        let (yes, beside) = verbs(kind)
+        return !isRefusal(words) && (isFiller(words) || onlyThese(words, yeses + goes + yes + besideYes + besideGo + hesitations + beside + mumbles, "", Language.code)) ? .unclear : .other
+    }
+
+    /// A yes, whole: « oui », « super, vas-y », « oui, confie-le ».
+    private static func agrees(_ words: String, _ kind: String) -> Bool {
+        let (yes, beside) = verbs(kind)
+        guard !isRefusal(words), !speaksOfTheOther(words, kind, Language.code), let rest = without(words, yeses + goes + yes, Language.code) else { return false }
+        let near = kind.isEmpty ? besideYes.filter { !named.contains($0) } : besideYes  // « oui, le… »: more is coming
+        return onlyThese(rest.trimmingCharacters(in: .whitespaces), near + besideGo + hesitations + beside, "", Language.code)
+    }
+
+    private static let named: Set<String> = ["le", "la", "les", "l", "the", "lo", "el", "den", "die", "fichier", "file", "datei", "archivo", "mail", "message"]
+
+    /// A no, whole: « euh, non », « non, plus tard », « oui… non ». « Attends » alone is none, and « non, envoie-le à Paul » asks for something.
+    private static func declines(_ words: String) -> Bool {
+        let left = without(words, noes, "") ?? words, said = left.split(separator: " ").map(String.init)
+        return said.contains { $0 == "|" || refusals.contains($0) && !holds.contains($0) }
+            && said.allSatisfy { $0 == "|" || refusals.contains($0) || aroundRefusal.contains($0) || besideNo.contains($0) }
     }
 
     /// What follows « oui, mais », « vas-y, envoie-le, mais ». Nil: it does not begin so.
-    private static func afterYesBut(_ utterance: String, to question: String = "", kind: String, naming who: String = "", language: String = Language.code) -> String? {
+    private static func afterBut(_ words: String, _ kind: String) -> String? {
+        let said = words.split(separator: " ").map(String.init)
+        guard let but = said.indices.first(where: { buts.contains(said[$0]) && agrees(said[..<$0].joined(separator: " "), kind) }) else { return nil }
+        return said[(but + 1)...].joined(separator: " ")
+    }
+
+    private static func afterYesBut(_ utterance: String, to question: String, kind: String, naming who: String, language: String) -> String? {
         let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)
         guard let but = words.firstIndex(where: buts.contains), isYes(words[..<but].joined(separator: " "), to: question, kind: kind, naming: who, language: language) else { return nil }
         return words[(but + 1)...].joined(separator: " ")
     }
     private static let buts: Set<String> = ["mais", "but", "pero", "aber"]
 
-    /// « Mais seulement ceux de juin », just after a yes.
-    static func corrects(_ words: String) -> Bool { Snapper.normalize(words).split(separator: " ").first.map { buts.contains(String($0)) } ?? false && !isYes(words) }
+    /// « Mais seulement ceux de juin », « vas-y, mais seulement… », just after a yes. « Mais oui » is one more yes.
+    static func corrects(_ utterance: String) -> Bool {
+        let words = Snapper.normalize(utterance), said = words.split(separator: " ").map(String.init)
+        guard let but = said.firstIndex(where: buts.contains), let rest = afterBut(words, "") ?? (isHum(said[..<but].joined(separator: " ")) ? said[(but + 1)...].joined(separator: " ") : nil) else { return false }
+        return !isHum(rest) && !agrees(rest, "")
+    }
 
-    /// What follows « attends », « non, attends », « une petite seconde », « je lis ». Nil: it does not begin so.
-    private static func afterHold(_ utterance: String) -> String? {
-        var text = " \(Snapper.normalize(utterance)) "
+    /// « Tu peux… »: a yes, or the beginning of « tu peux me dire ce que c'est ? ». Heard alone, nobody knows yet.
+    static func hangs(_ utterance: String) -> Bool {
+        let words = Snapper.normalize(utterance)
+        return ["tu peux", "you can", "puedes", "du kannst"].contains { words == $0 || words.hasSuffix(" " + $0) && !agrees(String(words.dropLast($0.count + 1)), "") }
+    }
+
+    /// What follows « attends », « ok, attends », « une petite seconde », « je lis ». Nil: it does not begin so.
+    private static func afterHold(_ words: String, _ kind: String) -> String? {
+        var text = " \(words) ".replacingOccurrences(of: " d abord ", with: " ")
         for reading in readings { text = text.replacingOccurrences(of: " \(reading) ", with: " attends ") }
-        let words = text.split(separator: " ").map(String.init)
-        guard let at = words.firstIndex(where: holds.contains), words[..<at].allSatisfy(aroundHold.contains) else { return nil }
-        return words[at...].drop { holds.contains($0) || aroundHold.contains($0) && $0 != "non" && $0 != "no" && $0 != "nein" }.joined(separator: " ")
+        let said = text.split(separator: " ").map(String.init)
+        guard let at = said.firstIndex(where: holds.contains) else { return nil }
+        let lead = said[..<at].filter { !beforeHold.contains($0) }.joined(separator: " ")
+        guard lead.isEmpty || agrees(lead, kind) else { return nil }
+        return said[at...].drop { holds.contains($0) || afterHolds.contains($0) }.joined(separator: " ")
     }
     private static let readings = ["que je", "je", "laisse moi"].flatMap { who in
         (who == "laisse moi" ? ["lire", "relire", "voir", "regarder", "verifier", "reflechir"] : ["lis", "lise", "relis", "relise", "regarde", "verifie", "reflechis", "reflechisse"]).map { "\(who) \($0)" }
-    } + ["let me read", "let me see", "let me check", "let me look", "let me think", "i m reading", "dejame leer", "dejame ver", "estoy leyendo", "lass mich lesen", "lass mich sehen", "ich lese"]
+    } + ["je vais lire", "je vais regarder", "je vais voir", "je finis de lire", "je suis en train de lire", "il faut", "faut", "je le lis", "je la lis", "je les lis", "je le relis", "je la relis",
+         "je vois pas", "je vois rien", "laisse moi le temps de lire", "laisse moi le temps", "laisse moi le lire", "laisse moi un", "laisse moi une", "laisse moi deux", "donne moi un", "donne moi une", "donne moi deux",
+         "j ai pas lu", "je n ai pas lu", "j ai pas fini de lire", "je n ai pas fini de lire", "j ai pas fini", "je n ai pas fini",
+         "hang on", "give me a", "i m thinking", "let me have a look", "let me read", "let me see", "let me check", "let me look", "let me think", "i m reading", "i m still reading", "dame un", "dejame leer", "dejame ver", "dejame pensar", "que lo lea", "estoy leyendo",
+         "lass mich lesen", "lass mich sehen", "lass mich kurz lesen", "lass mich mal sehen", "ich lese", "augenblick", "gib mir eine"]
     private static let holds: Set<String> = [
         "attends", "attend", "attendez", "moment", "instant", "seconde", "secondes", "minute", "minutes", "wait", "hold", "second", "seconds", "espera", "esperate", "momento", "segundo",
         "warte", "warten", "sekunde"]
-    private static let aroundHold: Set<String> = [
-        "un", "une", "deux", "petite", "petit", "juste", "euh", "oh", "bon", "non", "just", "one", "a", "on", "no", "ein", "eine", "einen", "nein", "mal", "bitte", "please", "s", "il", "te", "plait"]
+    private static let beforeHold: Set<String> = [
+        "un", "une", "deux", "petite", "petit", "juste", "bon", "non", "mais", "alors", "euh", "heu", "hum", "hmm", "mmh", "ben", "bah", "ah", "oh", "hop", "oula", "hey", "talaria", "just", "one", "a", "no", "well", "um", "uh", "ay",
+        "ein", "eine", "einen", "nein", "na", "ach", "bitte", "please", "pues"]
+    private static let afterHolds = beforeHold.subtracting(["non", "no", "nein"]).union([
+        "peu", "voir", "encore", "la", "hein", "merci", "s", "il", "te", "plait", "stp", "ca", "le", "les", "l", "ecran", "texte", "question", "message", "avant", "truc", "bien", "on", "it", "this", "the", "text", "first",
+        "eso", "por", "favor", "mal", "kurz", "das", "es", "noch", "gerade"])
+    /// Said after « attends », they ask to wait, and agree to nothing.
+    private static let leaning = ["ok", "okay", "d accord", "daccord", "c est ca", "hein", "all right", "alright", "right", "sure", "vale", "si puedes", "de acuerdo", "ja", "exactement", "exactly", "genau", "pas tout de suite", "pas encore"]
+    /// What says yes to something done behind, besides the plain ones.
+    private static let goes = ["confie le", "confie la", "confie les", "confie lui", "confie ca", "tu peux le faire", "fais ca", "lance", "lance le", "lance la", "lance ca", "ca marche", "pas de probleme",
+        "pas de souci", "pourquoi pas", "je suis d accord", "c est d accord", "on y va", "allons y", "carrement", "volontiers", "avec plaisir", "ouaip", "affirmatif", "evidemment", "je t en prie", "je te confirme", "tu as mon accord", "tu peux le lancer", "tu peux lui confier", "tu peux confier ca", "demande a mon agent",
+        "demande a ton agent", "demande lui", "bien sur que oui", "eh oui", "et oui", "enfin oui", "definitely", "that works", "works for me", "i agree", "i do", "you can do that", "you can do it", "let s do it", "let s go", "hand it over",
+        "no problem", "no worries", "why not", "venga", "puedes hacerlo", "no hay problema", "sin problema", "por que no", "pasaselo", "kein problem", "warum nicht", "alles klar", "leg los", "auf jeden fall", "ja sicher", "ja los", "los geht s", "tu das", "mach mal"]
+    private static let besideGo = ["super", "tres bien", "nickel", "cool", "genial", "top", "voila", "hein", "c est ok", "c est bon pour moi", "s il vous plait", "a ton agent", "a mon agent", "a l agent", "great", "good", "to your agent", "to my agent", "to the agent",
+        "bien", "a tu agente", "a mi agente", "gut", "prima", "deinem agenten", "meinem agenten"]
+    private static let noes = ["pas la peine", "pas besoin", "plus tard", "une autre fois", "pas pour l instant", "pas pour le moment", "je veux pas", "je ne veux pas", "oublie", "forget it", "never mind", "not right now", "maybe later", "nevermind", "leave it", "i m good", "it s fine", "that s okay", "not today", "not really", "i d rather not", "of course not", "absolutely not", "no way",
+        "not now", "later", "dejalo", "olvidalo", "cancelalo", "ahora mismo no", "no hace falta", "claro que no", "por supuesto que no", "que no", "ahora no", "mas tarde", "luego", "nicht jetzt", "jetzt nicht", "nicht notig", "brauchst du nicht", "naturlich nicht", "auf keinen fall", "nee", "spater", "vergiss es",
+        "ca ira", "bien sur que non", "surement pas", "certainement pas", "pas du tout", "pas question", "hors de question", "pas aujourd hui", "pas tout de suite", "pas d accord", "laisse", "tant pis",
+        "fais rien", "ne fais rien", "je refuse", "je m en occupe", "on verra", "j ai change d avis", "negatif", "rien"]
+    private static let besideNo: Set<String> = [
+        "euh", "heu", "hum", "hmm", "mmh", "ben", "bah", "ah", "oh", "alors", "finalement", "pour", "ira", "va", "aller", "oui", "ouais", "talaria", "s", "il", "plait", "stp", "je", "prefere", "vraiment",
+        "um", "uh", "well", "actually", "yes", "yeah", "sorry", "i", "rather", "ay", "na", "hell", "want", "enfin", "eh", "suis", "desole", "pardon", "d", "accord", "pues", "bueno", "si", "mejor", "quiero", "ach", "ja", "doch", "lieber", "ich", "will", "danke"]
 
     // MARK: A yes to a payment, a deletion, an access or a send, and what stops the agent (these lists are those of words.js)
 

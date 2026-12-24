@@ -8094,18 +8094,31 @@ enum SelfTest {
         }
         // Over a question of what is done behind, the same words mean the same, said, typed or with the key held.
         let answers: [(FastPath.Reply, [String])] = [
-            (.yes, ["Oui", "Oui, vas-y", "D'accord", "Attends… oui", "Attends, je lis. Oui.", "Attends, je lis. D'accord, vas-y", "Oui mais oui", "Mais oui", "Yes", "Go ahead"]),
-            (.no, ["Non", "Non merci", "Annule", "Laisse tomber", "Attends, non", "Attends, je lis. Non.", "Attends, laisse tomber", "Oui, mais non", "Oui mais annule", "No"]),
+            (.yes, ["Oui", "Oui, vas-y", "D'accord", "Attends… oui", "Attends, je lis. Oui.", "Attends, je lis. D'accord, vas-y", "Oui mais oui", "Mais oui", "Yes", "Go ahead",
+                    "Oui, confie-le", "Oui, confie ça à ton agent", "Oui, tu peux le faire", "Ça marche", "Pas de problème", "Pourquoi pas", "Super, vas-y", "Très bien, vas-y", "On y va", "Yes, let's do it", "No problem", "Ja, alles klar"]),
+            (.no, ["Non", "Non merci", "Annule", "Laisse tomber", "Attends, non", "Attends, je lis. Non.", "Attends, laisse tomber", "Oui, mais non", "Oui mais annule", "No",
+                   "Euh, non", "Ah non", "Ben non", "Finalement non", "Oui… non", "Euh, stop", "Non, pas la peine", "Non, plus tard", "Non, ça ira", "Non, je veux pas", "Pas besoin", "Oublie", "Annule, s'il te plaît", "Non, pas pour l'instant",
+                   "Uh, no", "Actually no", "Forget it", "Not right now", "Pues no", "Ahora no", "Déjalo", "Äh, nein", "Nicht jetzt", "Nein, später"]),
             (.waits, ["Attends", "Attends, je lis", "Je lis", "Attends que je lise", "Attends deux secondes", "Une petite seconde", "Non, attends", "Attends, laisse-moi lire", "Oui, mais attends", "Wait a second", "Hold on", "Let me read",
-                      "Espera un momento", "Warte mal"]),
+                      "Espera un momento", "Warte mal",
+                      "Laisse-moi lire, ok ?", "Laisse-moi lire ok", "Attends une seconde, d'accord ?", "Attends, ok ?", "Je lis, ok ?", "Attends, c'est ça ?", "Hold on, okay?", "Let me read, okay?", "Espera un momento, ¿vale?", "Warte mal, ja?", "Ich lese ja",
+                      "Attends un peu", "Attends, je le lis", "Attends, hmm", "Attends voir", "Attends, laisse-moi lire ça", "Attends, j'ai pas lu", "Talaria, attends", "OK, attends", "Attends, ok, je lis", "Non mais attends", "Oui, attends", "OK, je regarde",
+                      "Oui, je regarde", "D'accord, laisse-moi lire", "Yeah, hold on", "Vale, espera", "Okay, warte", "Wait, let me read it", "Warte kurz"]),
             (.more, ["Oui mais", "Oui, mais euh", "Vas-y, mais", "Oui oui, mais", "Yes, but"]),
             (.otherwise, ["Oui, mais à Paul", "Oui mais pas ceux de mai", "Oui, vas-y, mais seulement ceux de juin", "Oui, mais les trois devis", "Oui, mais laisse-moi celui de mai", "Yes, but tomorrow", "Ja, aber morgen"]),
             (.other, ["Quelle heure est-il ?", "Non, envoie-le à Paul", "Envoie-le dans une seconde", "Attends, ouvre Safari", "Attends, c'est quoi ce devis ?", "Attends, je voudrais l'heure", "Attends, envoie plutôt le devis de juin à Paul",
-                      "Mais oui, demain à Paul", "Oui, sans ton agent", "Vas-y, sans l'agent", "Oui, sans te servir de tes comptes", "Yes, without the agent"]),
+                      "Mais oui, demain à Paul", "Oui, sans ton agent", "Vas-y, sans l'agent", "Oui, sans te servir de tes comptes", "Yes, without the agent",
+                      "Oui, mais c'est ça ?", "Oui ?", "D'accord ?", "Oui, confie ça à un autre agent", "Vas-y demain", "Oui, le deuxième"]),
+            (.unclear, ["C'est bon", "Hmm", "Attends, je lis. C'est bon.", "Parfait", "Oui, le"]),
         ]
         let misread = answers.flatMap { meant, said in said.filter { FastPath.reply($0) != meant }.map { "\($0) : \(FastPath.reply($0))" } }
         check("Une question de l'arrière-plan : oui, non, « attends », « oui, mais… » ou autre chose", misread.isEmpty, misread.joined(separator: " | "))
         check("« Oui, mardi » n'est pas un oui à un message que l'arrière-plan veut envoyer ; « envoie-le », si", FastPath.reply("Oui, mardi", kind: "send") == .other && FastPath.reply("Oui, envoie-le", kind: "send") == .yes && FastPath.reply("Oui, envoie-le, mais", kind: "send") == .more, "")
+        let corrected = ["Mais seulement ceux de juin", "Vas-y, mais seulement ceux de juin", "Euh, mais seulement ceux de juin", "Oui, mais à Paul"].filter { !FastPath.corrects($0) }
+            + ["Mais", "Mais oui", "Mais vas-y", "Mais oui, vas-y", "Vas-y, mais", "Euh, mais", "Et ouvre Notes", "Merci"].filter { FastPath.corrects($0) }
+        check("« … mais seulement ceux de juin », juste après un oui, arrête ; « mais oui » non", corrected.isEmpty, corrected.joined(separator: " | "))
+        let hung = ["Tu peux", "Attends, tu peux", "Alors là, tu peux", "You can"].filter { !FastPath.hangs($0) } + ["Oui, tu peux", "Vas-y, tu peux", "Tu peux y aller", "Oui"].filter { FastPath.hangs($0) }
+        check("« Tu peux… » n'est peut-être qu'un début", hung.isEmpty, hung.joined(separator: " | "))
         let but = L("J'envoie le message") + " « Merci, mais je ne suis pas là lundi »"
         check("« Oui, mais… » n'envoie rien, même si le message contient « mais »", !FastPath.isYes("Oui mais", to: but, kind: "send") && !FastPath.isYes("Oui, envoie-le, mais", to: but, kind: "send") && !FastPath.isYes("Oui, mais lundi", to: but, kind: "send") && FastPath.isYes("Oui, envoie", to: but, kind: "send"), "")
         let granted = ["Oui", "Vas-y", "Oui, autorise", "Oui, autorise Zoom", "D'accord, tu peux l'autoriser"].filter { !FastPath.isYes($0, to: access, kind: "allow", language: "fr") }

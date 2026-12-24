@@ -153,6 +153,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
   to access the microphone. Shall I allow it?"), and your yes holds for that window only.
 - "Yes, but…" followed by a pause sends nothing, even when the message has a "but" of its own.
+- "Let me read, ok?" and "wait a second" keep the question there and start nothing; "uh, no" and "no, later" are a no.
 - "Talaria, stop" is a stop, like "stop" alone.
 - A yes to a command, a payment or a deletion never covers an access asked by a window that came up meanwhile: that one
   has its own question.

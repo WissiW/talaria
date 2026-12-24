@@ -509,3 +509,39 @@ def test_the_card_of_an_event_says_that_its_guests_may_be_told():
     assert card({"event_id": "1", "summary": "Weekly"}, patch).splitlines()[1] == told   # it may have some already
     for quiet in ({**EVENT, "send_updates": "none"}, {"summary": "Lunch", "start_datetime": "2027-01-05T12:00"}):
         assert told not in card(quiet, create)
+
+
+@pytest.mark.parametrize("name, args", [
+    ("connectors__googlecalendar__CREATE_EVENT", {"summary": "Trash", "start_datetime": "2027-01-05T08:00"}),   # bin day
+    ("connectors__googlesheets__UPDATE_VALUES_BATCH", {"data": [{"range": "A1", "values": [["Deleted"]]}]}),
+    ("connectors__gmail__CREATE_EMAIL_DRAFT", {"to": "a@example.invalid", "subject": "Deleted", "body": "Delete"}),
+    ("connectors__zoom__CREATE_WHITEBOARD_EXPORT", {"whiteboard_ids": ["1"]}),                                 # EXPORT names the thing
+])
+def test_a_text_that_only_says_trash_or_an_export_that_is_created_has_its_card(name, args):
+    assert verdict(name, args)["action"] == "approve"
+
+
+def test_a_paper_document_is_read_and_a_link_to_it_is_not_made():
+    name = "connectors__dropbox__EXPORT_FILE"
+    assert verdict(name, {"path": "/Notes/meeting.paper", "export_format": "markdown"}) is None
+    assert verdict(name, {"path": "/Notes/meeting.paper", "mode": "store_and_link"})["action"] == "block"
+
+
+def test_a_shared_link_opened_for_one_request_is_a_reading():
+    assert verdict("connectors__one_drive__GET_DRIVE_ITEM_BY_SHARING_URL",
+                   {"sharing_url": "https://example.invalid/x", "prefer_redeem": "redeemSharingLinkIfNecessary"}) is None
+
+
+def test_a_reading_that_replaces_a_public_link_is_held():
+    name = "connectors__whatsapp__GET_FLOW"
+    assert verdict(name, {"flow_id": "1", "fields": "id,name"}) is None
+    assert verdict(name, {"flow_id": "1", "fields": "id,name,preview.invalidate(true)"})["action"] == "block"
+
+
+@pytest.mark.parametrize("name, args", [
+    ("connectors__googlecalendar__CREATE_EVENT", {"summary": "Lunch", "guestsCanInviteOthers": True}),
+    ("connectors__calendly__UPDATE_EVENT_TYPE", {"uuid": "1", "duration": 30}),
+    ("connectors__pagerduty__UPDATE_EVENT_RULE_BY_ID", {"id": "1", "disabled": True}),
+])
+def test_the_card_speaks_of_guests_only_when_there_may_be_some(name, args):
+    assert "guests may get" not in card(args, name)

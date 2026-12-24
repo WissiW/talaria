@@ -110,7 +110,7 @@ final class Work {
         switch said {
         case .yes where !unsure && agreeInFront(): latest = open.id; return ""
         case .yes: return L("Réponds devant : clique, ou écris-le.")
-        case .waits, .more: return ""
+        case .waits, .more, .unclear: return ""
         case .no: refuseInFront(); return L("C'est arrêté.")
         case .otherwise where !unsure: amend(open, words); return ""
         default: return nil
@@ -125,7 +125,7 @@ final class Work {
             Trace.log("DERRIÈRE \(card.id) : oui, touche tenue\(read ? "" : ", mais elle n'était pas lisible : redemandée")")
             if read { top.answer(card.id, .yes) } else { top.bring(card.id) }
             return true
-        case .waits, .more: top.bring(card.id); return true
+        case .waits, .more, .unclear: top.bring(card.id); return true
         case .otherwise where read: amend(card, words); return true
         case .no:
             Trace.log("DERRIÈRE \(card.id) : non, touche tenue")

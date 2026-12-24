@@ -2868,7 +2868,7 @@ enum SelfTest {
         func photo(_ name: String, edge light: NotchEdge.Look = .off, half: Bool = false, lower: CGFloat = 0, height: CGFloat = 150, screens: [TopScreen]? = nil, _ view: @escaping () -> AnyView?) {
             let data = DispatchQueue.main.sync { MainActor.assumeIsolated {
                 Pill.picture(VStack(spacing: 6) { ForEach(Array((screens ?? [air, plain]).enumerated()), id: \.offset) { _, screen in
-                    HStack(spacing: 6) { ForEach([false, true], id: \.self) { dark in scene(screen, dark: dark, light: light, view: view(), half: half, lower: lower, height: height) } }
+                    HStack(spacing: 6) { ForEach([false, true], id: \.self) { dark in scene(screen, dark: dark, light: view() == nil ? light : .turning, view: view(), half: half, lower: lower, height: height) } }
                 } })
             } }
             check("Dessin : \(name)", (data?.count ?? 0) > 20_000, "\(data?.count ?? 0) octets")

@@ -93,8 +93,9 @@ struct SettingsData {
 
 final class Settings {
     static let shared = Settings()
-    private(set) var data = SettingsData()
-    private(set) var rules = Rules()   // the plugin's own, never kept in the file
+    // Every thread reads them, while the brain's lists or a choice made on the page replace them.
+    @Locked private(set) var data = SettingsData()
+    @Locked private(set) var rules = Rules()   // the plugin's own, never kept in the file
 
     /// The self-test's own folder: it writes nothing in yours.
     var testFolder: URL?
@@ -142,10 +143,13 @@ final class Settings {
     /// Lists coming from the Talaria plugin in Hermes win over the built-in ones (one source of truth).
     func applyGuard(_ guardLists: [String: Any]?) {
         guard let lists = guardLists else { return }
-        if let v = lists["blocked_apps"] as? [String], !v.isEmpty { data.blockedApps = v + AppFinder.ids(v) }
-        if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
-        if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
-        if let v = lists["bank_apps"] as? [String], !v.isEmpty { data.bankApps = v }
+        let apps = (lists["blocked_apps"] as? [String]).flatMap { $0.isEmpty ? nil : $0 + AppFinder.ids($0) }   // it reads the disk
+        $data.withLock { data in
+            if let apps { data.blockedApps = apps }
+            if let v = lists["blocked_domains"] as? [String], !v.isEmpty { data.blockedDomains = v }
+            if let v = lists["confirm_words"] as? [String], !v.isEmpty { data.confirmWords = v }
+            if let v = lists["bank_apps"] as? [String], !v.isEmpty { data.bankApps = v }
+        }
         if lists["risky"] is [String] { rules = Rules(lists) }
     }
 
@@ -162,22 +166,22 @@ final class Settings {
         return nil
     }
 
-    /// A choice made on the page: on the disk, or not at all.
+    /// A choice made on the page: on the disk, or not at all. `change` only sets it: the lists may come from the brain meanwhile.
     func keep(_ change: (inout SettingsData) -> Void) -> Bool {
-        let before = data
-        change(&data)
-        if save() { return true }
-        data = before
-        return false
+        var wanted = data
+        change(&wanted)
+        guard save(wanted) else { return false }
+        $data.withLock(change)
+        return true
     }
 
     func setGuided(_ on: Bool) {
-        data.guided = on
+        $data.withLock { $0.guided = on }
         save()
     }
 
-    @discardableResult func save() -> Bool {
-        let d = data
+    @discardableResult func save(_ wanted: SettingsData? = nil) -> Bool {
+        let d = wanted ?? data
         let json: [String: Any] = [
             "hermesPath": d.hermesPath, "hotKeyCode": d.hotKeyCode, "hotKeyModifiers": d.hotKeyModifiers,
             "cursorSeconds": d.cursorSeconds, "guidedCursorSeconds": d.guidedCursorSeconds, "guided": d.guided, "hello": d.hello,

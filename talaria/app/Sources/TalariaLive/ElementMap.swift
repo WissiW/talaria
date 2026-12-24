@@ -21,7 +21,7 @@ final class ElementMap {
     private let lock = NSLock()
     private var latest: [ScreenControl] = []
     private var sent: [ScreenControl] = []   // the list the brain is looking at: its numbers mean these
-    private var webEnabled = Set<pid_t>()
+    private let webEnabled = Locked(Set<pid_t>())
     private var last: (front: Front, complete: Bool, at: Date)?   // the last read of the window, whatever it was for
 
     /// Up to this many controls go to the brain (the list costs prompt tokens).
@@ -69,14 +69,14 @@ final class ElementMap {
     func front(at point: CGPoint? = nil, budget: TimeInterval = 0.8) -> Front {
         guard let over = point.flatMap(Inspector.windowOver) else { return look(budget: budget, limit: 400, whole: true) }
         return Front(app: over.app.processIdentifier, title: over.title,
-                     controls: ElementMap.read(budget: budget, limit: 400, webEnabled: &webEnabled, app: over.app, menus: false, whole: true, window: over.window), over: true)
+                     controls: ElementMap.read(budget: budget, limit: 400, webEnabled: webEnabled, app: over.app, menus: false, whole: true, window: over.window), over: true)
     }
 
     /// Reads the window, and keeps what was read for `known`.
     private func look(budget: TimeInterval, limit: Int, whole: Bool = false, left: UnsafeMutablePointer<Int>? = nil) -> Front {
         var front = Front(app: Inspector.frontApp()?.processIdentifier ?? 0, title: Inspector.frontWindowTitle())
         let start = Date()
-        front.controls = ElementMap.read(budget: budget, limit: limit, webEnabled: &webEnabled, whole: whole, left: left)
+        front.controls = ElementMap.read(budget: budget, limit: limit, webEnabled: webEnabled, whole: whole, left: left)
         front.cut = front.controls.count >= limit || Date().timeIntervalSince(start) >= budget
         lock.lock(); last = (front, !front.controls.isEmpty && !front.cut, Date()); lock.unlock()
         return front
@@ -112,7 +112,7 @@ final class ElementMap {
     /// What the window shows now, as texts: every control's name and value. Compared before and after a plan,
     /// it says what the plan made appear (a result, a total) without another look by the model.
     func texts() -> [String] {
-        let list = ElementMap.read(budget: 0.3, limit: 400, webEnabled: &webEnabled)
+        let list = ElementMap.read(budget: 0.3, limit: 400, webEnabled: webEnabled)
         remember(list)
         return list.map { ElementMap.text(of: $0) }
     }
@@ -125,7 +125,7 @@ final class ElementMap {
 
     /// What the window's fields for who gets a mail, or a copy of it, hold now (« À : Paul Martin »).
     func addressed() -> [String] {
-        ElementMap.addressed(ElementMap.read(budget: 0.25, limit: 400, webEnabled: &webEnabled))
+        ElementMap.addressed(ElementMap.read(budget: 0.25, limit: 400, webEnabled: webEnabled))
     }
 
     /// The first word of such a field. The same as in driver.py.
@@ -228,13 +228,10 @@ final class ElementMap {
     /// word from a password. In screen points.
     static func shown(in window: AXUIElement? = nil, of app: NSRunningApplication? = nil) -> [CGRect] {
         if testWindow == nil, ScreenStreamer.testShot != nil { return [] }   // self-test: an invented screen
-        var pages = asked.withLock { webShown }
-        let list = read(budget: 0.3, limit: 400, webEnabled: &pages, app: app, menus: false, window: window)
-        asked.withLock { webShown.formUnion(pages) }
+        let list = read(budget: 0.3, limit: 400, webEnabled: webShown, app: app, menus: false, window: window)
         return zip(list, covered(list)).filter { kind($0.role) == "champ" && ($1.value == Mask.mark || $1.label == Mask.mark) }.map(\.0.frame)
     }
-    private static let asked = NSLock()
-    private static var webShown = Set<pid_t>()
+    private static let webShown = Locked(Set<pid_t>())
 
     private func remember(_ list: [ScreenControl], anew: Bool = false) {
         var found: [String: String] = [:]
@@ -378,9 +375,8 @@ final class ElementMap {
     /// forward: the brain can then plan its clicks by name in the same reply as open_app, instead of opening the app,
     /// looking, and only then clicking (one trip to the model instead of two). No menu bar: only the window.
     static func names(of app: NSRunningApplication, budget: TimeInterval = 0.25, limit: Int = 90) -> [String] {
-        var none = Set<pid_t>()
         var seen = Set<String>()
-        let list = read(budget: budget, limit: limit, webEnabled: &none, app: app, menus: false)
+        let list = read(budget: budget, limit: limit, webEnabled: Locked([]), app: app, menus: false)
         return zip(list, covered(list))
             .filter { $0.0.role != "AXStaticText" && $0.0.label != "(champ)" }
             .map(\.1.label)
@@ -389,8 +385,8 @@ final class ElementMap {
 
     /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already.
     static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8) -> Front {
-        var asked: Set = [app.processIdentifier], left = 0
-        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: &asked, app: app, menus: false, whole: true, window: window, left: &left)
+        var left = 0
+        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: Locked([app.processIdentifier]), app: app, menus: false, whole: true, window: window, left: &left)
         return Front(app: app.processIdentifier, title: title, controls: found, cut: left > 0 || Date().timeIntervalSince(start) >= budget)
     }
 
@@ -399,7 +395,7 @@ final class ElementMap {
     /// Self-test: an invented window, read as the one of the app asked for.
     static var testRoot: AXUIElement?
 
-    private static func read(budget: TimeInterval, limit: Int, webEnabled: inout Set<pid_t>,
+    private static func read(budget: TimeInterval, limit: Int, webEnabled: Locked<Set<pid_t>>,
                              app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false, window: AXUIElement? = nil,
                              left: UnsafeMutablePointer<Int>? = nil) -> [ScreenControl] {
         if let testWindow { return testWindow() }
@@ -410,8 +406,8 @@ final class ElementMap {
         let pid = app.processIdentifier
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.3)
-        if Settings.shared.data.webAccessibility, !webEnabled.contains(pid) {
-            webEnabled.insert(pid)  // Chrome-family and Electron apps build their page tree on request
+        if Settings.shared.data.webAccessibility, webEnabled.withLock({ $0.insert(pid).inserted }) {
+            // Chrome-family and Electron apps build their page tree on request
             AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         }
         var starts: [AXUIElement] = (testRoot ?? window).map { [$0] } ?? []

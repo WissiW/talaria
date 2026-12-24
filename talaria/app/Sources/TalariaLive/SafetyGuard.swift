@@ -1072,10 +1072,18 @@ final class SafetyGuard {
         return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { known.contains(String($0)) })
     }
 
+    /// What a box for a password is called; and one for a code, a card or an account, where nothing is written behind (Board).
+    static let passwords = "mots? de passe|mdp|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin"
+    static let secrets = passwords + "|pwd|wachtwoord|senha|parola|otp|[2m]fa|\\w*token|jeton|iban|bic|swift|rib|cb|ssn|cryptogramme|cv[vc]2?|expir\\w*|ablauf\\w*|caducidad|vencimiento|gultig bis|mm (?:aa|yy|jj)(?:aa|yy|jj)?"
+        + "|(?:card|account|routing|security|verification|confirmation|access|login|recovery|backup|sort|sms|factor|time|auth\\w*) (?:number|no|code|key|phrase|answer|question)|(?:private|secret|api|seed) (?:key|phrase)"
+        + "|(?:credit|debit|bank|payment|name on) card|card ?holder|bank (?:account|details)|(?:numero|no?|num|code|titulaire|nom sur) (?:de |du |d )?(?:la |votre |ta |ma |mon )?(?:carte|compte)|carte (?:bancaire|bleue|de (?:credit|debit|paiement))"
+        + "|(?:compte|coordonnees) bancaires?|code (?:recu|(?:a|en) \\d+ chiffres|d (?:acces|activation|authentification)|de (?:la |votre |ta )?(?:carte|connexion|confirmation|securite|validation|verification))"
+        + "|cles? (?:api|privee?s?|secretes?)|phrase (?:secrete|de (?:passe|recuperation))|question (?:secrete|de securite)|securite sociale|tarjeta|cuenta bancaria|numero de cuenta|codigo de \\w+|(?<!palabra )clave|frase (?:secreta|de recuperacion)"
+        + "|karten(?:nummer|inhaber)|kreditkarte\\w*|konto(?:nummer|inhaber)|bankverbindung|bankleitzahl|\\w*schlussel|(?:bestatigungs|sicherheits|zugangs|einmal)code|pruf(?:nummer|ziffer)|kaartnummer|numero della carta"
+
     /// The text typed, as it may be shown: a password's field hides it.
     static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {
-        let secret = "\\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\\b"
-        return !text.isEmpty && (has(Snapper.normalize(field), secret) || Inspector.hidesText(at: point)) ? "••••" : text
+        !text.isEmpty && (has(Snapper.normalize(field), "\\b(?:\(passwords))\\b") || Inspector.hidesText(at: point)) ? "••••" : text
     }
 
     /// What a message's own box or a site's title says beside `plainWords`: that names no conversation.

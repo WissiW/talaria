@@ -490,10 +490,6 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Already there, “%@”: %@", "Ya escrito, «%@»: %@", "Steht schon da, „%@“: %@"),
     "Déjà coché : « %@ ».":
         ("Already ticked: “%@”.", "Ya marcado: «%@».", "Schon angehakt: „%@“."),
-    "Je coche « %@ ».":
-        ("I tick “%@”.", "Marco «%@».", "Ich hake „%@“ an."),
-    "Je décoche « %@ ».":
-        ("I untick “%@”.", "Desmarco «%@».", "Ich nehme den Haken bei „%@“ weg."),
     "J'appuie sur « %@ ».":
         ("I press “%@”.", "Pulso «%@».", "Ich drücke auf „%@“."),
     "Texte":
@@ -504,16 +500,12 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Publish", "Publicar", "Veröffentlichen"),
     "C'est écrit. Je n'ai rien envoyé.":
         ("It's written. I sent nothing.", "Está escrito. No he enviado nada.", "Es steht da. Ich habe nichts gesendet."),
-    "C'est fait. Je n'ai rien envoyé.":
-        ("It's done. I sent nothing.", "Hecho. No he enviado nada.", "Erledigt. Ich habe nichts gesendet."),
     "J'ai appuyé sur « %@ » : la page a pris le texte.":
         ("I pressed “%@”: the page took the text.", "He pulsado «%@»: la página ha tomado el texto.", "Ich habe auf „%@“ gedrückt: Die Seite hat den Text übernommen."),
     "C'est fait : j'ai appuyé sur « %@ ».":
         ("It's done: I pressed “%@”.", "Hecho: he pulsado «%@».", "Erledigt: Ich habe auf „%@“ gedrückt."),
     "J'ai appuyé sur « %@ », mais je n'ai pas vu le résultat. Regarde la page avant de recommencer.":
         ("I pressed “%@”, but I didn't see the result. Check the page before trying again.", "He pulsado «%@», pero no he visto el resultado. Mira la página antes de repetir.", "Ich habe auf „%@“ gedrückt, aber das Ergebnis nicht gesehen. Sieh auf der Seite nach, bevor du es noch mal versuchst."),
-    "J'ai touché la page, mais je n'ai pas vu le résultat. Regarde-la avant de recommencer.":
-        ("I changed something on the page, but I didn't see the result. Check it before trying again.", "He tocado la página, pero no he visto el resultado. Mírala antes de repetir.", "Ich habe auf der Seite etwas getan, aber das Ergebnis nicht gesehen. Sieh nach, bevor du es noch mal versuchst."),
     "Je n'ai rien écrit ni envoyé.":
         ("I wrote nothing and sent nothing.", "No he escrito ni enviado nada.", "Ich habe nichts geschrieben und nichts gesendet."),
     "Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.":

@@ -12,7 +12,7 @@ struct Place: Equatable {
 /// One thing the hand does there.
 enum Step: Equatable {
     case write(String, Place)            // a text, in an empty box
-    case press(Place, on: Bool? = nil)   // a button; or a box to tick or to untick, left alone when it already is so
+    case press(Place)                    // a button
     case wait(Place)                     // until it is there: nothing was called so before, and it goes by this id from there on
     case read(Place, String)             // the box holds this; one to tick is "on"
 }
@@ -90,14 +90,14 @@ enum Hand {
     static let most = 3.0
 
     /// `agreed`: the steps as they were shown to the person, who said yes; none when nothing was asked. `touched`: they typed or
-    /// clicked since then; `stopped`: they said stop. Not on the main thread.
+    /// clicked since then; `stopped`: they said stop; `still`: what this button would say yes to has not changed. Not on the main thread.
     static func act(_ steps: [Step], agreed: [Step] = [], on paper: Paper, touched: @escaping (TimeInterval) -> Bool, stopped: @escaping () -> Bool,
-                    clock: Clock = Clock()) -> Outcome {
+                    still: @escaping (Place) -> Bool = { _ in true }, clock: Clock = Clock()) -> Outcome {
         guard fit(steps, paper.places), agreed == steps || !asks(steps) else {
             Trace.log("MAIN \(paper.site) : \(Why.refused.rawValue), 0 ms")
             return .not(.refused, done: 0)
         }
-        return Gesture(paper, agreed: agreed == steps, touched, stopped, clock).run(steps)
+        return Gesture(paper, touched, stopped, still, clock).run(steps)
     }
 
     /// The same text for whoever reads it: accents in one piece or two, no-break spaces, blanks at both ends, and there the signs that
@@ -112,22 +112,8 @@ enum Hand {
 
     // MARK: What needs their yes
 
-    /// Something here leaves, pays, deletes, publishes or gives an access. Once a text is written, any button may send it, whatever its name.
-    static func asks(_ steps: [Step]) -> Bool {
-        var written = false
-        return steps.contains { step in
-            if case .write = step { written = true }
-            guard case .press(let place, _) = step else { return false }
-            return written && place.kind == .button || says(place)
-        }
-    }
-
-    private static func says(_ place: Place) -> Bool {
-        let name = place.name
-        // Without the plugin's rules (Hermes has not sent them), nothing says what gives an access.
-        return name.isEmpty || Settings.shared.rules.consent["allows"] == nil || leaves(name) || (Consent.answerWords + Consent.formWords).contains { Consent.holds(name, $0) }
-            || !Consent.needs([(place.kind == .tick ? "case" : "bouton", name)], waits: true).isEmpty
-    }
+    /// A press may send, publish or turn something on, whatever the name of its button. Only a text in an empty box goes without their yes.
+    static func asks(_ steps: [Step]) -> Bool { steps.contains { if case .press = $0 { return true } else { return false } } }
 
     private static func leaves(_ name: String) -> Bool {
         // The rules read a name without its punctuation: « J'accepte » is « j accepte ».
@@ -146,12 +132,11 @@ enum Hand {
                 let keys = CharacterSet.controlCharacters.union(.newlines).subtracting(CharacterSet(charactersIn: "\u{200c}\u{200d}"))
                 return box.kind == .box && there.contains(box) && !same(text, "") && text.rangeOfCharacter(from: keys) == nil
                     && SafetyGuard.paymentSecret(in: text) == nil
-            case .press(let place, let on):
-                guard there.contains(place), place.kind == (on == nil ? .button : .tick) else { return false }
+            case .press(let place):
+                guard there.contains(place), place.kind == .button else { return false }
                 if let box = place.box, held.contains(box) { return true }
-                guard written && place.kind == .button || says(place) else { return true }
-                // A yes is on a name: one control alone has it. And what publishes is the box's own button, that its text turned on.
-                return there.filter { $0.kind == place.kind && $0.name == place.name }.count == 1 && (!written || !leaves(place.name))
+                // A yes is on a name: one button alone has it. And what publishes is the box's own button, that its text turned on.
+                return there.filter { $0.kind == .button && $0.name == place.name }.count == 1 && (!written || !leaves(place.name))
             case .wait(let place):
                 // One that was already called so could be taken for it; not the button of a box that comes with it.
                 let own = place.box.map { box in there.contains { $0.id == box } } ?? false
@@ -170,15 +155,15 @@ enum Hand {
     private enum End: Error { case why(Why), unsure }
 
     private final class Gesture {
-        private let paper: Paper, agreed: Bool, touched: (TimeInterval) -> Bool, stopped: () -> Bool, clock: Clock
+        private let paper: Paper, touched: (TimeInterval) -> Bool, stopped: () -> Bool, still: (Place) -> Bool, clock: Clock
         private var since: TimeInterval?, inFront = false     // when the page was first moved, and whether they were in its app then
         private var limit: TimeInterval
         private var held: [(box: Place, text: String, typed: Bool)] = []   // read in its box, since the last button
         private var shown: Set<Int> = []                      // every box whose text they agreed to
         private var begun = 0, pressed: Int?, given = false, asked = false
 
-        init(_ paper: Paper, agreed: Bool, _ touched: @escaping (TimeInterval) -> Bool, _ stopped: @escaping () -> Bool, _ clock: Clock) {
-            (self.paper, self.agreed, self.touched, self.stopped, self.clock) = (paper, agreed, touched, stopped, clock)
+        init(_ paper: Paper, _ touched: @escaping (TimeInterval) -> Bool, _ stopped: @escaping () -> Bool, _ still: @escaping (Place) -> Bool, _ clock: Clock) {
+            (self.paper, self.touched, self.stopped, self.still, self.clock) = (paper, touched, stopped, still, clock)
             limit = clock.now() + Hand.most
         }
 
@@ -204,8 +189,7 @@ enum Hand {
                     let next = index + 1 < steps.count ? steps[index + 1] : nil
                     switch step {
                     case .write(let text, let box): try write(text, box); trace("écrit")
-                    case .press(let place, let on?): try tick(place, on); trace("coché")
-                    case .press(let place, nil): try press(place, before: next); trace("pressé")
+                    case .press(let place): try press(place, before: next); trace("pressé")
                     case .wait(let place): try wait(for: place); trace("apparu")
                     case .read(let box, let text): try read(text, box); trace("lu")
                     }
@@ -249,7 +233,7 @@ enum Hand {
         /// Known before a letter is written: what does not say that it can be pressed answers yes, and does nothing. Some browsers say it
         /// only once asked for all they can say, two seconds later.
         private func ready(for steps: [Step]) throws {
-            let presses = steps.compactMap { step -> Int? in if case .press(let place, _) = step { return place.id } else { return nil } }
+            let presses = steps.compactMap { step -> Int? in if case .press(let place) = step { return place.id } else { return nil } }
             guard !presses.allSatisfy(paper.pressable) else { return }
             asked = true
             paper.full(true)
@@ -309,33 +293,21 @@ enum Hand {
             held.append((box, text, false))
         }
 
-        private func tick(_ place: Place, _ on: Bool) throws {
-            let wanted = on ? "on" : "off"
-            var now: String?
-            try look(at: place, aims: 2) {
-                now = paper.text(place.id)
-                return now == nil || !paper.lit(place.id) ? .gone : now == wanted || paper.pressable(place.id) ? nil : .deaf
-            }
-            guard now != wanted else { return }
-            try push(place)
-            try see(place, for: 1, steady: 0) { paper.text(place.id) == wanted }
-        }
-
         private func press(_ place: Place, before next: Step?) throws {
-            if agreed { shown.formUnion(held.map(\.box.id)) }
+            shown.formUnion(held.map(\.box.id))
             let own = place.box.map(shown.contains) ?? false, typed = held.filter(\.typed).map(\.box), sent = typed.isEmpty ? held.map(\.box).filter { $0.kind == .box } : typed
             // What it could send, read last: the texts are still the ones agreed to, and there is no other.
             try look(at: sent.last ?? place, aims: sent.isEmpty ? 2 : 1) {
                 for (box, text, _) in held { if let why = against(box, text) { return why } }
                 if !own, !paper.filled().isSubset(of: shown) { return .refused }
-                return !paper.lit(place.id) ? .stuck : paper.pressable(place.id) ? nil : .deaf
+                return !paper.lit(place.id) ? .stuck : !paper.pressable(place.id) ? .deaf : still(place) ? nil : .refused
             }
             try push(place)
             held = []
             if case .wait? = next { return }   // what it makes appear is looked for next
             if next == nil { giveBack() }
             // The boxes it sent are empty and stay so, or have left the page; with none, the button is not what it was.
-            try see(sent.last ?? place, for: next == nil ? 8 : limit - clock.now(), steady: 1) {
+            try see(sent.last ?? place, for: next == nil ? 8 : limit - clock.now()) {
                 guard !sent.isEmpty else { return paper.gone(place.id) || paper.text(place.id) != nil && !paper.lit(place.id) }
                 return sent.allSatisfy { box in paper.text(box.id).map { same($0, "") } ?? paper.gone(box.id) }
             }
@@ -349,8 +321,8 @@ enum Hand {
             pressed = place.id
         }
 
-        /// What came of a press, for `steady` seconds in a row. Never aimed at: they may be writing in that very page.
-        private func see(_ place: Place, for seconds: Double, steady: Double, _ there: () -> Bool) throws {
+        /// What came of a press, for a second in a row. Never aimed at: they may be writing in that very page.
+        private func see(_ place: Place, for seconds: Double, _ there: () -> Bool) throws {
             let end = clock.now() + seconds
             var since: TimeInterval?
             while clock.now() < end {
@@ -358,7 +330,7 @@ enum Hand {
                 clock.sleep(0.05)
                 guard there() else { since = nil; continue }
                 since = since ?? clock.now()
-                if clock.now() - since! >= steady { return }
+                if clock.now() - since! >= 1 { return }
             }
             throw End.unsure
         }

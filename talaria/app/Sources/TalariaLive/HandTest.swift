@@ -21,6 +21,7 @@ extension SelfTest {
         var during: (String) -> Void = { _ in }      // while this is asked, before the answer
         var takes = true, flight = 0.0, landed = false   // its app takes the keyboard; how long a text is on its way, and whether it is already the page's
         var says: (FakePaper) -> Bool = { _ in true }   // its controls say that they can be pressed
+        var around = Front()   // what its window says
         var asked: [(on: Bool, at: Double)] = [], strayed = ""   // for all it can say; and what fell where they are
         private var asks = 0, late: [(at: Double, do: () -> Void)] = []
 
@@ -85,10 +86,7 @@ extension SelfTest {
         func full(_ on: Bool) { calls.append("full"); asked.append((on, time)) }
         func press(_ place: Int) {
             calls.append("press")
-            if let tick = places.first(where: { $0.id == place }), tick.kind == .tick {
-                let was = real[place]?.text
-                real[place]?.text = was == "on" ? "off" : "on"
-            } else { pressed(self, place) }
+            pressed(self, place)
         }
         func find(_ place: Place) -> Bool {
             calls.append("find")
@@ -108,7 +106,7 @@ extension SelfTest {
     ]
 
     static func handSteps() {
-        // A few words of the plugin's own rules, as it sends them: without them the hand asks before any button.
+        // A few words of the plugin's own rules, as it sends them.
         let rules: [String: Any] = ["risky": [String](), "consent": ["sends": "^envoyer$", "accepts": "^(?:j )?accepte", "allows": "^autoriser\\b"]]
         Settings.shared.applyGuard(rules)
         line("")
@@ -181,23 +179,16 @@ extension SelfTest {
         check("« Stop » avant l'appui : rien n'est parti", halt == .not(.stopped, done: 1) && halted.presses == 0 && halted.tabGiven == 1, "\(halt)")
 
         // Reading a heavy page takes time: the last word is not from before it.
-        let alone = [Step.press(desk[3])], copy = [Step.press(desk[7], on: true)]
+        let alone = [Step.press(desk[3])]
         let lateLock = [publish, alone].map { steps -> Bool in
             let paper = paper { paper in paper.why = { paper.calls.contains("lit") ? .locked : nil } }, out = go(steps, paper)
             return out == .not(.locked, done: steps.count - 1) && paper.presses == 0 && paper.tabGiven == 1
         }
         let lateStop = [publish, alone].map { steps -> Bool in let paper = paper(); return go(steps, paper, stopped: { paper.calls.contains("lit") }) == .not(.stopped, done: steps.count - 1) && paper.presses == 0 }
-        let lateTick = paper(), ticked = go(copy, lateTick, stopped: { lateTick.calls.filter { $0 == "text" }.count > 1 })
-        check("Verrouillé, ou « stop », pendant la dernière lecture : pas d'appui", !(lateLock + lateStop).contains(false) && ticked == .not(.stopped, done: 0) && lateTick.presses == 0, "\(lateLock), \(lateStop), \(ticked)")
+        check("Verrouillé, ou « stop », pendant la dernière lecture : pas d'appui", !(lateLock + lateStop).contains(false), "\(lateLock), \(lateStop)")
         let heavy = paper { paper in paper.during = { if $0 == "lit" { paper.sleepMore(2.9) } } }, dull = paper { paper in paper.during = { if $0 == "has" { paper.sleepMore(0.9) } } }
         let tooLate = [go(publish, heavy), go([.write("Léa", desk[5]), .write("Lille", desk[6])], dull)]
         check("Une réponse venue après les trois secondes ne compte plus : ni appui, ni lettre", tooLate == [.not(.away, done: 1), .not(.away, done: 1)] && heavy.presses == 0 && dull.typed == 3, "\(tooLate), \(heavy.presses) appui, \(dull.typed) lettres")
-        let blink = paper([7: .init(text: "on")])
-        blink.during = { if $0 == "text", blink.calls.filter({ $0 == "text" }).count == 3 { blink.told[7]?.there = false } }
-        let hidden = paper { $0.real[7]?.there = false }, kept = [go(copy, blink), go(copy, hidden)]
-        check("Une case à cocher qui ne se lit plus n'est pas pressée", kept == [.done, .not(.gone, done: 0)] && blink.presses + hidden.presses == 0, "\(kept), \(blink.presses + hidden.presses) appui")
-        let renamed = paper { $0.real[7]?.lit = false }, called = go(copy, renamed)
-        check("Une case à cocher qui a changé de nom n'est pas pressée", called == .not(.gone, done: 0) && renamed.presses == 0, "\(called)")
         let swapped = paper(), pair: [Step] = [.write("Léa", desk[5]), .write("Lille", desk[6]), .press(desk[8])]
         swapped.arrives = { text in if text == "Lille" { swapped.real[5]?.text = "Zoé" }; return text }
         let swap = go(pair, swapped)
@@ -232,19 +223,13 @@ extension SelfTest {
         let unasked: [([Step], [Step])] = [(publish, []), (publish, changed), (more, publish), ([.press(desk[9])], []), ([.write("Léa", desk[5]), .press(desk[8])], [])]
         let refused = unasked.map { steps, agreed -> Bool in let paper = paper(); return go(steps, paper, agreed: agreed) == .not(.refused, done: 0) && paper.calls.isEmpty }
         check("Sans le oui sur ces pas exacts, rien n'est touché", !refused.contains(false), "\(refused)")
-        let names = ["Envoyer", "Payer 20 €", "Supprimer", "Send", "Löschen", "Comprar", "OK", "Valider", "Continuer", "Autoriser", "J’accepte", ""].map { name -> Bool in
+        let names = ["Envoyer", "Payer 20 €", "OK", "Archiver", ""].map { name -> Bool in
             let paper = FakePaper([Place(id: 0, kind: .button, name: name)])
             return go([.press(paper.places[0])], paper, agreed: []) == .not(.refused, done: 0) && paper.calls.isEmpty
         }
-        check("Un bouton seul qui envoie, paie, supprime, accepte ou donne un accès veut son oui", !names.contains(false), "\(names)")
-        Settings.shared.testData(Settings.shared.data)
-        let unruled = paper(), blind = go(alone, unruled, agreed: [])
-        Settings.shared.applyGuard(rules)
-        check("Sans les règles de Hermes, tout bouton veut son oui", blind == .not(.refused, done: 0) && unruled.calls.isEmpty, "\(blind)")
-        let noted = paper([5: .init(text: "Un brouillon")]), readOnly = go([.read(desk[5], "Un brouillon"), .press(desk[3])], noted, agreed: [])
-        check("Lire une case n'est pas avoir le oui de l'envoyer", readOnly == .not(.refused, done: 1) && noted.presses == 0, "\(readOnly)")
+        check("Un bouton, quel que soit son nom, veut son oui", !names.contains(false), "\(names)")
         let draft = paper([5: .init(text: "Un brouillon")]), draftYes = paper([5: .init(text: "Un brouillon")]), empty = paper()
-        let single = [go([.press(desk[3])], draft, agreed: []), go([.press(desk[9])], draftYes), go([.press(desk[3])], empty, agreed: [])]
+        let single = [go([.press(desk[3])], draft), go([.press(desk[9])], draftYes), go([.press(desk[3])], empty)]
         check("Une case remplie que le oui ne montrait pas : aucun bouton, il pourrait l'envoyer", single == [.not(.refused, done: 0), .not(.refused, done: 0), .done]
                 && draft.presses + draftYes.presses == 0 && empty.presses == 1, "\(single)")
         let strays: [[Step]] = [[.write(words, box), .press(desk[0])], [.write("Léa", desk[5]), .press(desk[9])], [.press(desk[0])]]
@@ -258,27 +243,21 @@ extension SelfTest {
         check("Une carte, un retour à la ligne, une case qui n'est pas là : rien n'est touché", !turned.contains(false), "\(turned)")
 
         // 6. Everything else it does.
-        let fields = paper(), filled = go([.write("Léa", desk[5]), .write("Lille", desk[6]), .press(desk[7], on: true)], fields, agreed: [])
-        check("Deux champs et une case à cocher, sans oui : rien n'en part", filled == .done && [5, 6, 7].map { fields.real[$0]?.text } == ["Léa", "Lille", "on"] && fields.presses == 1 && fields.readsFresh
-                && fields.course == ["stop", "show", "stop", "type", "stop", "type", "stop", "press", "giveBack"], "\(filled), \(fields.course.joined(separator: " "))")
-        let already = paper([7: .init(text: "on")]), stays = go([.press(desk[7], on: true)], already, agreed: []), off = go([.press(desk[7], on: false)], already, agreed: [])
-        check("Une case déjà cochée est laissée ; une autre se décoche", stays == .done && off == .done && already.presses == 1 && already.real[7]?.text == "off", "\(stays), \(off), \(already.presses) appui")
-        let firm = paper()
-        firm.during = { if $0 == "press" { firm.real[7]?.text = "on" } }   // it goes back to what it was
-        let sprung = go(copy, firm)
-        check("Une case qui ne se coche pas : pas sûr, un seul appui", sprung == .unsure && firm.presses == 1, "\(sprung)")
+        let fields = paper(), filled = go([.write("Léa", desk[5]), .write("Lille", desk[6])], fields, agreed: [])
+        check("Deux champs, sans oui : rien n'en part", filled == .done && [5, 6].map { fields.real[$0]?.text } == ["Léa", "Lille"] && fields.presses == 0 && fields.readsFresh
+                && fields.course == ["stop", "show", "stop", "type", "stop", "type", "stop", "giveBack"], "\(filled), \(fields.course.joined(separator: " "))")
         func opens(_ new: [Place], _ seconds: Double = 1) -> FakePaper {
             paper { $0.comes = new; $0.pressed = { paper, _ in paper.after(seconds) { new.forEach { paper.real[$0.id] = .init(lit: $0.box == nil) } } } }
         }
         let own = Place(id: 51, kind: .button, name: "Publier", box: 50), twin = Place(id: 52, kind: .box, name: "Note")
         let one = opens([note]), two = opens([note, twin]), none = opens([]), whole = opens([note, own])
         let open: [Step] = [.press(desk[4]), .wait(note), .write("Une note", note)]
-        let ways = [go(open, one, agreed: []), go(open, two, agreed: []), go(open, none, agreed: [])]
+        let ways = [go(open, one), go(open, two), go(open, none)]
         check("Un bouton fait apparaître une case, puis elle est remplie", ways[0] == .done && one.real[50]?.text == "Une note" && one.readsFresh, "\(ways[0])")
         check("Deux d'un coup, ou aucune : rien n'est écrit", ways[1] == .not(.missing, done: 1) && ways[2] == .not(.missing, done: 1) && two.typed + none.typed == 0 && two.tabGiven == 1, "\(ways[1]), \(ways[2])")
         let first = paper { paper in paper.comes = [note]; paper.after(1) { paper.real[50] = .init() } }, waits = go([.wait(note), .write("Une note", note)], first, agreed: [])
         check("Attendre en tout premier : la page couverte est réveillée aussi", waits == .done && first.real[50]?.text == "Une note", "\(waits)")
-        let held = opens([note]), hold = go(open, held, agreed: [], stopped: { held.time > 0.6 })
+        let held = opens([note]), hold = go(open, held, stopped: { held.time > 0.6 })
         check("« Stop » pendant l'attente : rien n'est écrit", hold == .not(.stopped, done: 1) && held.typed == 0 && held.tabGiven == 1 && held.time < 0.8, "\(hold), \(held.time) s")
         whole.pressed = { paper, place in if place == 4 { paper.after(1) { [note, own].forEach { paper.real[$0.id] = .init(lit: $0.box == nil) } } } else { paper.publish(place) } }
         let all = go(open + [.wait(own), .press(own)], whole)
@@ -286,12 +265,12 @@ extension SelfTest {
         let ready = paper([1: .init(text: words), 2: .init(lit: true)]), edited = paper([1: .init(text: words + " Ou pas."), 2: .init(lit: true)]), shown: [Step] = [.read(box, words), .press(send)]
         let relit = [go(shown, ready), go(shown, edited)]
         check("Un texte déjà là part s'il est celui du oui, pas s'il a changé", relit == [.done, .not(.mixed, done: 0)] && ready.sent == [words] && edited.presses == 0, "\(relit)")
-        let mute = paper { $0.pressed = { _, _ in } }, silent = go([.press(desk[3])], mute, agreed: [])
+        let mute = paper { $0.pressed = { _, _ in } }, silent = go([.press(desk[3])], mute)
         check("Un bouton seul sans effet visible : pas sûr, et jamais deux fois", silent == .unsure && mute.presses == 1, "\(silent)")
 
         // 7. What a real screen taught.
         // Told to press what does not say it can be, a browser answers yes and does nothing.
-        let numb = [publish, alone, copy].map { steps -> (Hand.Outcome, FakePaper) in
+        let numb = [publish, alone].map { steps -> (Hand.Outcome, FakePaper) in
             let paper = paper { $0.says = { _ in false }; $0.pressed = { _, _ in } }
             return (go(steps, paper), paper)
         }
@@ -312,7 +291,7 @@ extension SelfTest {
         check("Tout ce que l'app peut dire est demandé, puis remis comme avant, sur tous les chemins et en dernier", ended.isEmpty, ended.isEmpty ? "\(roads.count) chemins" : ended.joined(separator: " ; "))
         let calm = paper(), plain = go(publish, calm), waitedFor = roads[0].2
         check("Ce qui le dit déjà n'est pas dérangé ; et l'attente ne compte pas dans les trois secondes", plain == .done && calm.asked.isEmpty && waitedFor.sent == [words] && waitedFor.givenAt > 2, "\(calm.asked.count) demande, onglet rendu à \(waitedFor.givenAt) s")
-        let mutes = [alone, copy, [.press(desk[4])]].map { steps -> FakePaper in let paper = paper { $0.pressed = { _, _ in } }; _ = go(steps, paper); return paper }
+        let mutes = [alone, [.press(desk[4])]].map { steps -> FakePaper in let paper = paper { $0.pressed = { _, _ in } }; _ = go(steps, paper); return paper }
         check("Jamais une touche pour un bouton", (mutes + numb.map(\.1)).allSatisfy { !$0.calls.contains("type") } && mutes.allSatisfy { $0.presses == 1 }, "\((mutes + numb.map(\.1)).filter { $0.calls.contains("type") }.count) avec une touche")
         let closed = paper { $0.takes = false }, unheard = go(publish, closed)
         check("L'app n'a pas pris le clavier : zéro lettre, un seul essai", unheard == .not(.away, done: 0) && closed.typed == 0 && closed.calls.filter { $0 == "type" }.count == 1 && closed.tabGiven == 1, "\(unheard)")
@@ -331,11 +310,11 @@ extension SelfTest {
         check("Même adresse, un autre titre : une autre discussion ; un compteur ou un titre muet n'en est pas une", titles == [true, false, false, false, false], "\(titles)")
         let joined = paper(), joint = go([.write("Bravo 👩\u{200d}💻", desk[5])], joined), hollow = paper([5: .init(text: "\u{feff}")]), hollowed = go([.write("Léa", desk[5])], hollow)
         check("Un emoji fait de plusieurs s'écrit comme les autres", joint == .done && joined.real[5]?.text == "Bravo 👩\u{200d}💻", "\(joint)")
-        let near = paper([5: .init(text: "\u{feff}\n")]), beside = go(alone, near, agreed: []), blank = go([.write("\u{feff}\u{200b}", desk[5])], paper())
+        let near = paper([5: .init(text: "\u{feff}\n")]), beside = go(alone, near), blank = go([.write("\u{feff}\u{200b}", desk[5])], paper())
         check("Une case où un éditeur ne garde qu'un signe invisible est vide : elle s'écrit, et n'arrête aucun bouton", hollowed == .done && beside == .done && blank == .not(.refused, done: 0), "\(hollowed), \(beside), \(blank)")
     }
 
-    /// `--hand [folder of the two pages]`: then on the real screen, for less than three minutes, in a browser of its own (a throwaway
+    /// `--hand [folder of the pages]`: then on the real screen, for less than three minutes, in a browser of its own (a throwaway
     /// folder, no network, only our pages) and in two windows of its own. Nothing of theirs is read or touched. `--chain`: only the whole way,
     /// from the key held to what is said at the end.
     static func handTrial(_ arguments: [String]) {
@@ -349,7 +328,7 @@ extension SelfTest {
         let given = arguments.firstIndex(of: "--hand").flatMap { arguments.indices.contains($0 + 1) && arguments[$0 + 1].hasPrefix("/") ? URL(fileURLWithPath: arguments[$0 + 1]) : nil }
         if Hand.locked() { return row("L'essai", nil, "écran verrouillé") }
         guard AXIsProcessTrusted() else { return row("L'essai", nil, "cette copie n'a pas l'autorisation Accessibilité") }
-        guard let stage = HandStage(pages: given ?? own) else { return row("L'essai", nil, "les deux pages sont introuvables") }
+        guard let stage = HandStage(pages: given ?? own) else { return row("L'essai", nil, "les pages sont introuvables") }
         chain ? stage.chain() : stage.run()
     }
 
@@ -382,6 +361,7 @@ private final class FrontWindow: NSObject, NSWindowDelegate {
     let window: NSWindow, text = NSTextView(), order = NSTextField(wrappingLabelWithString: "")
     var keys: [(at: TimeInterval, size: Int)] = [], losses = 0, closed: () -> Void = {}   // size: how much they had written before it
     var takers: [(at: TimeInterval, who: String)] = []   // who had the keyboard of the Mac just after this window lost it
+    var slid = 0   // how many times the screen went from one space to another
     private var watches: [Any] = []
 
     override init() {
@@ -407,6 +387,7 @@ private final class FrontWindow: NSObject, NSWindowDelegate {
             return event
         } as Any)
         watches.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.losses += 1 })
+        watches.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.slid += 1 })
         watches.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
             var holder: CFTypeRef?, pid: pid_t = 0
             AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &holder)
@@ -503,7 +484,7 @@ private final class HandStage {
         folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("\(Self.mark)\(UUID().uuidString.prefix(8))")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in ["ouvrage.html", "ailleurs.html"] { try FileManager.default.copyItem(at: pages.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
+            for name in ["ouvrage.html", "ailleurs.html", "fiche.html"] { try FileManager.default.copyItem(at: pages.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             return nil
@@ -608,6 +589,21 @@ private final class HandStage {
             SelfTest.row("7. La page est bloquée : rien n'est écrit, et sa lettre va où elle écrivait", told && after["mine"] as? String == "Z" && Hand.same(ours, ""),
                          "\(said) La sienne « \(after["mine"] ?? "?") », la nôtre « \(ours) », hors de toute case \(after["stray"] ?? "?")")
         } else { SelfTest.row("7. La page est bloquée", nil, text()) }
+        // « OK » says nothing by itself: the question above it is read again.
+        _ = launch(at, profile, [folder.appendingPathComponent("fiche.html").absoluteString])
+        bring(app.processIdentifier)
+        _ = until(8) { work = self.paper("fiche.html", app); return work != nil }
+        for (row, title, moved) in [("8. « OK », sa question n'a pas bougé : fait derrière", "Printemps", false), ("9. « OK », sa question a changé pendant la carte : pas d'appui", "Automne", true)] {
+            guard ask(#"[{"do":"write","name":"Titre","text":"\#(title)"},{"do":"press","name":"OK"}]"#), until(15, { text() == L("Dans « %@ » :", "Fiche") + "\n" + L("« %@ » : %@", "Titre", title) + "\n" + L("J'appuie sur « %@ ».", "OK") }) else {
+                SelfTest.row(row, nil, text()); continue
+            }
+            if moved { button("Changer de fiche") }
+            usleep(900_000)
+            DispatchQueue.main.sync { behind.pill.onYes?(0) }
+            let told = until(15) { text() == (moved ? L("La page ne contient plus ce que tu as vu.") + " " + L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.") : L("J'ai appuyé sur « %@ » : la page a pris le texte.", "OK")) }, said = text()
+            let kept = work.flatMap(diary)?["sent"] as? [[String]] ?? []
+            SelfTest.row(row, told && kept == [["Enregistrer la fiche de Léa ?", "Printemps"]], "\(said) \(kept)")
+        }
         SelfTest.line("      liste envoyée : \((list?["controls"] as? [[String: Any]] ?? []).map { "\($0["id"] ?? "") \($0["kind"] ?? "") « \($0["name"] ?? "") »" }.joined(separator: ", "))")
     }
 
@@ -650,7 +646,7 @@ private final class HandStage {
         SelfTest.row("1. Sa page se lit", true, "\(woke), \(Int((up - asleep) * 1000)) ms, \(work.places.count) contrôles")
         func place(_ name: String, _ kind: Place.Kind) -> Place? { work.places.first { $0.name == name && $0.kind == kind } }
         guard let box = place("Commentaire", .box), let send = work.places.first(where: { $0.box == box.id }), let alone = place("Archiver", .button),
-              let opens = place("Ajouter une note", .button), let named = place("Nom", .box), let town = place("Ville", .box), let copy = place("Garder une copie", .tick), let view = place("Aperçu", .button)
+              let opens = place("Ajouter une note", .button), let named = place("Nom", .box), let town = place("Ville", .box), let view = place("Aperçu", .button)
         else { return SelfTest.row("Ses contrôles", false, work.places.map(\.name).joined(separator: ", ")) }
         func publish(_ text: String) -> [Step] { [.write(text, box), .press(send)] }
         let texts = ["Dix minutes, pas d'écran 👩\u{200d}💻, et chacun repart tranquille.", "Deuxième essai, l'écran plein : « ça tient » ?", "Troisième essai, depuis l'autre onglet."].map { "\($0) (\(name))" }
@@ -660,11 +656,11 @@ private final class HandStage {
         say("Garde la touche K enfoncée, sans la lâcher, jusqu'à ce que je te le dise.")
         let holds = until(25) { self.keysNow.filter { $0 > self.up - 0.6 }.count >= 4 }, first = up
         gesture("2. Écrire et publier, fenêtre couverte", publish(texts[0]), work, agreed: true)
-        gesture("Un bouton seul", [.press(alone)], work)
+        gesture("Un bouton seul", [.press(alone)], work, agreed: true)
         opened(app, work, view)
         let note = Place(id: 1000, kind: .box, name: "Note")
-        gesture("Un bouton, puis la case qu'il fait apparaître", [.press(opens), .wait(note), .write("Rappeler demain", note)], work)
-        gesture("Deux champs et une case à cocher", [.write("Léa Exemple", named), .write("Lille", town), .press(copy, on: true)], work)
+        gesture("Un bouton, puis la case qu'il fait apparaître", [.press(opens), .wait(note), .write("Rappeler demain", note)], work, agreed: true)
+        gesture("Deux champs", [.write("Léa Exemple", named), .write("Lille", town)], work)
         if let window = self.back { macWindow(window) }
         full(true)
         gesture("3. Écrire et publier, derrière un plein écran", publish(texts[1]), work, agreed: true)
@@ -708,7 +704,7 @@ private final class HandStage {
         usleep(400_000)
         let shown = work.show() == nil, told = diary(of: work) ?? [:]
         let wanted: [String: Any] = ["sent": (texts.prefix(2) + back.sent + seated + texts.suffix(1)).map { [$0, true] as [Any] }, "stray": seated.dropFirst().map { _ in "Z" }, "mine": "MesZ notes", "archived": [true], "opened": [true], "note": "Rappeler demain",
-                                     "form": ["Léa Exemple", "Li\(String(repeating: "Z", count: back.letters))lle", true] as [Any], "dead": 0, "others": 0, "real": true]
+                                     "form": ["Léa Exemple", "Li\(String(repeating: "Z", count: back.letters))lle", false] as [Any], "dead": 0, "others": 0, "real": true]
         let wrong = wanted.filter { !($0.value as AnyObject).isEqual(told[$0.key]) }.keys.sorted()
         SelfTest.row("Le journal de la page : chaque geste une seule fois, exact", told.isEmpty ? nil : wrong.isEmpty,
                      told.isEmpty ? "illisible (page \(shown ? "montrée" : "cachée"))" : wrong.isEmpty ? "tout y est" : wrong.map { "\($0) = \(told[$0] ?? "rien")" }.joined(separator: " ; "))
@@ -797,10 +793,11 @@ private final class HandStage {
     private func gesture(_ question: String, _ steps: [Step], _ paper: Paper, agreed: Bool = false, wanted: Hand.Outcome = .done) -> Hand.Outcome? {
         guard !over else { return nil }
         let start = up, pointer = CGEvent(source: nil)?.location, app = frontmost, (losses, takers) = DispatchQueue.main.sync { (front.losses, front.takers.count) }
-        let clips = NSPasteboard.general.changeCount, place = seat(paper), window = DispatchQueue.main.sync { front.window.isKeyWindow }
+        let clips = NSPasteboard.general.changeCount, place = seat(paper), (window, slid) = DispatchQueue.main.sync { (front.window.isKeyWindow, front.slid) }
         let out = Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: { self.over })
         let took = up - start
         var moved: [String] = []
+        if DispatchQueue.main.sync(execute: { front.slid }) != slid { moved.append("l'écran a glissé") }
         // Their own hand may move it.
         if CGEvent(source: nil)?.location != pointer, CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved) > took { moved.append("le pointeur a bougé") }
         if frontmost != app || DispatchQueue.main.sync(execute: { front.losses }) != losses { moved.append("une autre app est passée devant") }
@@ -833,26 +830,27 @@ private final class HandStage {
             return SelfTest.row("La fenêtre d'une app Mac", nil, "elle ne se lit pas")
         }
         func place(_ name: String) -> Place? { paper.places.first { $0.name == name } }
-        guard let field = place("Objet"), let text = place("Texte"), let copy = place("Garder une copie"), let send = place("Publier"), let late = place("Archiver"), let mute = place("Muet") else {
+        guard let field = place("Objet"), let text = place("Texte"), let send = place("Publier"), let late = place("Archiver"), let mute = place("Muet") else {
             return SelfTest.row("La fenêtre d'une app Mac", false, paper.places.map(\.name).joined(separator: ", "))
         }
         let words = "Un mot écrit derrière.", file = folder.appendingPathComponent("derriere.json"), already = sent(file).count
         let title = gesture("La fenêtre d'une app Mac : un champ d'une ligne", [.write("Essai", field)], paper) == .done ? "Essai" : ""
-        gesture("La fenêtre d'une app Mac : une case, un texte, un bouton", [.press(copy, on: true), .write(words, text), .press(send)], paper, agreed: true)
+        gesture("La fenêtre d'une app Mac : un texte, un bouton", [.write(words, text), .press(send)], paper, agreed: true)
         // As a browser whose pages do not say what can be pressed before they are asked for all they can say.
         let root = AXUIElementCreateApplication(back.processIdentifier), mode = "AXEnhancedUserInterface", before = Self.ask(root, mode) as? Bool
-        gesture("Un bouton qui ne dit qu'il se presse qu'une fois tout demandé", [.press(late)], paper)
+        gesture("Un bouton qui ne dit qu'il se presse qu'une fois tout demandé", [.press(late)], paper, agreed: true)
         gesture("Un bouton qui ne le dit jamais : rien n'est écrit", [.write("Nulle part.", text), .press(mute)], paper, agreed: true, wanted: .not(.deaf, done: 0))
         usleep(200_000)
         SelfTest.row("Et cette app est remise comme avant", Self.ask(root, mode) as? Bool == before && paper.text(text.id) == "", "\(before == true ? "tout était déjà demandé" : "rien n'était demandé"), « \(paper.text(text.id) ?? "?") »")
         let now = sent(file), last = (now.last ?? []) as NSArray
-        SelfTest.row("Ce que cette fenêtre a reçu", now.count == already + 1 && last == [title, words, true] as NSArray, "\(last.componentsJoined(by: ", "))")
+        SelfTest.row("Ce que cette fenêtre a reçu", now.count == already + 1 && last == [title, words, false] as NSArray, "\(last.componentsJoined(by: ", "))")
     }
 
     private func sent(_ file: URL) -> [[Any]] { (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[Any]] ?? [] }
 
     private func keyRow(_ held: Bool, since start: TimeInterval) {
-        let (all, text, takers) = DispatchQueue.main.sync { (front.keys, front.text.string, front.takers) }
+        let (all, text, takers, slid) = DispatchQueue.main.sync { (front.keys, front.text.string, front.takers, front.slid) }
+        SelfTest.row("L'écran ne glisse que quand cet essai entre en plein écran ou en sort, jamais pour un geste", turned == 2 && slid == 2, "\(slid) fois, dont \(turned) pour cet essai")
         let keys = all.map(\.at).filter { $0 >= start }
         guard held, keys.count > 20 else { return SelfTest.row("Ses propres lettres pendant ce temps", nil, "la touche K n'a pas été tenue") }
         // The slide to a full screen, or out of it, holds the letters back for 600 ms with no gesture at all: that part of a hole does not count.
@@ -893,12 +891,12 @@ private final class HandStage {
         return until(20) { self.frontmost == getpid() }
     }
 
-    private var slides: [(from: TimeInterval, to: TimeInterval)] = []
+    private var slides: [(from: TimeInterval, to: TimeInterval)] = [], turned = 0   // what `full` itself made the screen do
 
     private func full(_ on: Bool) {
         guard !over else { return }
-        let from = up
-        defer { slides.append((from, up)) }
+        let from = up, slid = DispatchQueue.main.sync { front.slid }
+        defer { slides.append((from, up)); turned += DispatchQueue.main.sync { front.slid } - slid }
         DispatchQueue.main.sync { if front.window.styleMask.contains(.fullScreen) != on { front.window.toggleFullScreen(nil) } }
         _ = until(4) { DispatchQueue.main.sync { self.front.window.styleMask.contains(.fullScreen) } == on }
         usleep(1_000_000)   // the slide from one space to the other

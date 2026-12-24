@@ -116,9 +116,10 @@ final class MacSpot: Spot {
 
     func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome {
         queue.sync {
-            guard let paper else { return .not(.away, done: 0) }
+            guard let paper, let board, let app, let window else { return .not(.away, done: 0) }
             defer { paper.full(false); forget() }
-            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: stopped)
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: stopped,
+                            still: { board.still($0, ElementMap.front(window, of: app, title: paper.name)) })
         }
     }
 

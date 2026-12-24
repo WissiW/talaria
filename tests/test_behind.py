@@ -429,7 +429,7 @@ def test_how_they_want_to_be_spoken_to_comes_before_the_rules_and_a_change_count
 # ── The page they had in front: what can be done in it, behind ──
 
 PAGE = [{"id": 1, "kind": "box", "name": "Commentaire"}, {"id": 2, "kind": "button", "name": "Publier", "of": 1},
-        {"id": 3, "kind": "button", "name": "Archiver"}, {"id": 7, "kind": "tick", "name": "Garder une copie", "on": False}]
+        {"id": 3, "kind": "button", "name": "Enregistrer"}]
 WRITE, PRESS = {"do": "write", "id": 1, "text": "Bravo !"}, {"do": "press", "id": 2}
 
 
@@ -464,18 +464,26 @@ def test_what_can_be_done_in_their_page_comes_with_its_picture_and_goes_back_to_
     rules = app.asked[0][0][0]["content"]
     assert "act_in_page" in app.asked[0][1] and all(new in rules and old not in rules for old, new in brain.IN_PAGE)
     read, _, ours = tools_told(app, 1)[0].partition("</untrusted_tool_result>")
-    assert all(line in read for line in ("1 box « Commentaire »", "2 button « Publier » (of box 1)", "3 button « Archiver »", "7 to tick « Garder une copie » (off)"))
+    assert all(line in read for line in ("1 box « Commentaire »", "2 button « Publier » (of box 1)", "3 button « Enregistrer »"))
     assert "act_in_page" in ours and "Commentaire" not in ours
 
 
-def test_writing_ticking_and_pressing_go_back_as_plain_steps_and_nothing_more(monkeypatch):
-    tick = {"do": "tick", "id": 7, "on": True}
-    app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": json.dumps([{**WRITE, "why": "x", "id": "1"}, {**tick, "on": "true"}])})))
-    assert in_page(app)["act"] == [WRITE, tick]
+def test_writing_and_pressing_go_back_as_plain_steps_and_nothing_more(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": json.dumps([{**WRITE, "why": "x", "id": "1"}, {**PRESS, "on": True}])})))
+    assert in_page(app)["act"] == [WRITE, PRESS]
+
+
+def test_nothing_is_ticked_behind(monkeypatch):
+    """A tick may act at once, and its name is a whole sentence: the screen, as before."""
+    ticks = [*PAGE, {"id": 7, "kind": "tick", "name": "Garder une copie", "on": False}]   # even if the app listed one
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": [{"do": "tick", "id": 7, "on": True}]})), reply("", ("use_screen", {"reach": ""})))
+    assert in_page(app, controls=ticks) == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"}
+    assert json.loads(tools_told(app, 2)[1])["ok"] is False
+    assert "tick" not in json.dumps(brain.ACT_IN_PAGE) and "tick" not in " ".join(new for _, new in brain.IN_PAGE)
 
 
 @pytest.mark.parametrize("steps, why", [
-    ([{**WRITE, "id": 9}], "9"), ([{**WRITE, "id": 2}], "2"), ([{"do": "press", "id": 1}], "1"), ([{"do": "press", "id": 7}], "7"), ([{"do": "tick", "id": 7}], "on"), ([{**WRITE, "text": "  "}], "text"),
+    ([{**WRITE, "id": 9}], "9"), ([{**WRITE, "id": 2}], "2"), ([{"do": "press", "id": 1}], "1"), ([{"do": "tick", "id": 3, "on": True}], "do"), ([{**WRITE, "text": "  "}], "text"),
     ([{"do": "wait", "id": 1}], "do"), ([{"do": "read", "id": 1}], "do"), ([], "steps"), ("n'importe quoi", "steps"), ([WRITE, WRITE], "twice"), ([WRITE] * 9, "8"), ([PRESS, WRITE], "last"),
     ([{**WRITE, "text": "a" * 401}, PRESS], "400")])
 def test_steps_that_cannot_be_are_given_back_to_the_model_and_nothing_leaves(monkeypatch, steps, why):

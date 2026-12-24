@@ -1436,11 +1436,11 @@ enum SelfTest {
         // Where something can be done: an invented page, on its own clock.
         var paper: FakePaper?, acts = 0, freed = 0
         private(set) var board: Board?
-        func open(_ paper: FakePaper, _ front: Front) { paper.told = paper.real; self.paper = paper; board = Board(paper, front: front, web: true); paper.calls = []; paper.told = [:] }
+        func open(_ paper: FakePaper, _ front: Front) { paper.told = paper.real; self.paper = paper; paper.around = front; board = Board(paper, front: front, web: true); paper.calls = []; paper.told = [:] }
         func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome {
-            guard let paper, board != nil else { return .not(.away, done: 0) }
-            (board, acts) = (nil, acts + 1)
-            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { _ in false }, stopped: stopped, clock: paper.clock)
+            guard let paper, let board else { return .not(.away, done: 0) }
+            (self.board, acts) = (nil, acts + 1)
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { _ in false }, stopped: stopped, still: { board.still($0, paper.around) }, clock: paper.clock)
         }
         func letGo() { board = nil; freed += 1 }
     }
@@ -1466,7 +1466,7 @@ enum SelfTest {
         if kind == "results" and page:
             steps = json.loads(page[page.index("["):])
             for s in steps:   # by its name, as a model finds it in the list
-                if "name" in s: s["id"] = next((c["id"] for c in m.get("controls", []) if c["name"] == s["name"] and c["kind"] == {"write": "box", "press": "button"}.get(s["do"], "tick")), -1)
+                if "name" in s: s["id"] = next((c["id"] for c in m.get("controls", []) if c["name"] == s["name"] and c["kind"] == {"write": "box", "press": "button"}.get(s["do"])), -1)
             say({**done, "text": "", "act": steps, **({"ask": True} if "souvenir" in page else {})}); page = ""; continue
         if kind == "results": say({**done, "text": "C'est un mail sur " + m.get("title", "?"), "personal": True})
         if kind != "task": continue
@@ -2345,9 +2345,9 @@ enum SelfTest {
 
             var paper = askThere(publish, [5: .init(text: "Léa")])
             let carded2 = until { text() == card2 }, given = (sent("results").last?["controls"] as? [[String: Any]] ?? [])
-            check("Avec l'image partent les noms de ses cases vides, de ses boutons et de ses cases à cocher, jamais ce qui y est écrit",
+            check("Avec l'image partent les noms de ses cases vides et des boutons permis, rien d'autre",
                   given.map { "\($0["id"] ?? "") \($0["kind"] ?? "") \($0["name"] ?? "") \($0["of"] ?? "")\($0["on"] ?? "")" }
-                    == ["1 box Commentaire ", "2 button Publier 1", "3 button Archiver ", "4 button Ajouter une note ", "6 box Ville ", "7 tick Garder une copie 0", "8 button Enregistrer ", "9 button Envoyer "]
+                    == ["1 box Commentaire ", "2 button Publier 1", "4 button Ajouter une note ", "6 box Ville ", "8 button Enregistrer ", "9 button Envoyer "]
                     && !"\(sent("results").last ?? [:])".contains("Léa"), "\(given)")
             check("Un bouton : la carte montre la page, chaque texte et le nom du bouton, et rien n'est encore écrit",
                   carded2 && mode() == .confirm && look { behind.activity.line?.button == .answers(L("Publier"), L("Annuler")) } && untouched(paper), "\(text()), \(paper.calls)")
@@ -2399,11 +2399,11 @@ enum SelfTest {
             yes()
             check("Montré, tapé, comparé : le même texte, ses emoji entiers et sans signe caché", shown2 && until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Publier") } && paper.sent.count == 1 && paper.sent[0].unicodeScalars.elementsEqual(drawn.unicodeScalars), "\(paper.sent.map { Array($0.unicodeScalars) })")
             fresh()
-            paper = askThere("[\(write(6, "Lille")),{\"do\":\"tick\",\"id\":7,\"on\":true},{\"do\":\"press\",\"id\":8}]", [5: .init(text: "Léa")]) { $0.pressed = { paper, _ in paper.real[5]?.text = ""; paper.real[6]?.text = "" } }
-            let whole = [L("Dans « %@ » :", "Page"), L("Déjà écrit, « %@ » : %@", "Nom", "Léa"), L("« %@ » : %@", "Ville", "Lille"), L("Je coche « %@ ».", "Garder une copie"), L("J'appuie sur « %@ ».", "Enregistrer")].joined(separator: "\n")
+            paper = askThere("[\(write(6, "Lille")),{\"do\":\"press\",\"id\":8}]", [5: .init(text: "Léa"), 7: .init(text: "on")]) { $0.pressed = { paper, _ in paper.real[5]?.text = ""; paper.real[6]?.text = "" } }
+            let whole = [L("Dans « %@ » :", "Page"), L("Déjà écrit, « %@ » : %@", "Nom", "Léa"), L("Déjà coché : « %@ ».", "Garder une copie"), L("« %@ » : %@", "Ville", "Lille"), L("J'appuie sur « %@ ».", "Enregistrer")].joined(separator: "\n")
             let all = until { text() == whole } && look { behind.activity.line?.button == .answers(L("Vas-y"), L("Annuler")) } && untouched(paper)
             yes()
-            check("Ce qui était déjà écrit, et que ce bouton peut envoyer, est sur la carte aussi", all && until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Enregistrer") } && paper.real[7]?.text == "on" && paper.presses == 2, "\(text()), \(paper.calls)")
+            check("Ce qui était déjà écrit ou coché, et que ce bouton peut envoyer, est sur la carte aussi", all && until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Enregistrer") } && paper.real[7]?.text == "on" && paper.presses == 1, "\(text()), \(paper.calls)")
             fresh()
             paper = askThere("[\(write(6, "12 rue des Lilas"))]", words: "Dans la page, d'après tes souvenirs")
             let guarded = until { text() == L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Ville", "12 rue des Lilas") } && mode() == .confirm && untouched(paper)
@@ -2428,43 +2428,48 @@ enum SelfTest {
             let crowd = (0..<16).map { Place(id: $0, kind: .box, name: "Champ \($0)") } + [Place(id: 16, kind: .button, name: "Enregistrer")]
             check("Une carte plus haute que son verre n'est pas montrée : son bouton serait caché", board(crowd, Dictionary(uniqueKeysWithValues: (0..<16).map { ($0, .init(text: "mot")) })).steps([["do": "press", "id": 16]]) == nil
                   && board(Array(crowd.suffix(3)), [14: .init(text: "mot")]).steps([["do": "press", "id": 16]]) != nil, "")
-            let twins = board([Place(id: 0, kind: .button, name: "Trier"), Place(id: 1, kind: .button, name: "Trier\u{200b}"), Place(id: 2, kind: .button, name: "Archiver")])
+            let twins = board([Place(id: 0, kind: .button, name: "Envoyer"), Place(id: 1, kind: .button, name: "Envoyer\u{200b}"), Place(id: 2, kind: .button, name: "Publier")])
             check("Deux boutons qui se lisent pareil ne sont pas proposés", twins.offered.map(\.id) == [2], "\(twins.offered.map(\.id))")
 
-            // What the names say, however they are spelt.
-            func behindIt(_ name: String, _ kind: Place.Kind = .button) -> Bool {
-                board([Place(id: 0, kind: kind, name: name), Place(id: 1, kind: .box, name: "Autre")]).steps([kind == .box ? ["do": "write", "id": 0, "text": "abc"] : kind == .tick ? ["do": "tick", "id": 0, "on": true] : ["do": "press", "id": 0]]) != nil
+            // The names: a button alone, then as the one of the box just written.
+            func alone(_ name: String, _ kind: Place.Kind = .button) -> [Place] { [Place(id: 0, kind: kind, name: name)] }
+            func behindIt(_ name: String, own: Bool) -> Bool {
+                own ? board([Place(id: 0, kind: .box, name: "Commentaire"), Place(id: 1, kind: .button, name: name, box: 0)], [:], named([("AXStaticText", "Un article sur la bière"), ("AXButton", name)])).steps([["do": "write", "id": 0, "text": "Bravo"], ["do": "press", "id": 1]]) != nil
+                    : board(alone(name)).steps([["do": "press", "id": 0]]) != nil
             }
-            func names(_ what: String, _ kind: Place.Kind, _ list: [String], _ wanted: Bool = false) {
-                let wrong = list.filter { behindIt($0, kind) != wanted }
-                check("\(wanted ? "Reste possible derrière" : "Jamais derrière") : \(what)", wrong.isEmpty, "\(wrong)")
+            func write(in name: String) -> Bool { board(alone(name, .box) + [Place(id: 1, kind: .box, name: "Autre")]).steps([["do": "write", "id": 0, "text": "abc"]]) != nil }
+            func names(_ what: String, _ list: [String], _ right: (String) -> Bool) {
+                let wrong = list.filter { !right($0) }
+                check(what, wrong.isEmpty, "\(list.count - wrong.count) sur \(list.count) \(wrong)")
             }
-            names("payer", .button, ["Payer", "Pay now", "Paga ora", "Betalen", "Zahlen", "Jetzt zahlen", "Pagar ahora", "Finaliser", "Acheter", "Buy it now", "Commander", "Place bid", "Enchérir", "Faire un don", "Donate", "Donar", "Spenden", "Souscrire", "S'abonner", "Subscribe",
-                                   "Suscribirse", "Abonnieren", "Start free trial", "Commencer l'essai gratuit", "Upgrade", "Passer à Premium", "Réserver", "Book now", "Reservar", "Buchen", "Louer", "Rent", "Recharger", "Top up", "Withdraw", "Retirer 50 €", "Checkout", "Régler 20 €",
-                                   "Payer\u{a0}20\u{a0}€", "Оплатить", "支払う", "Zapłać", "Comprar", "Order", "Confirm and pay", "Continuer vers le paiement", "1-Click", "Transférer", "Transfer", "Tip"])
-            names("supprimer", .button, ["Supprimer", "Delete", "Löschen", "Eliminar", "Remove photo", "Retirer du projet", "Vider", "Vider la corbeille", "Empty trash", "Clear all", "Tout effacer", "Reset", "Réinitialiser", "Discard draft", "Abandonner les modifications", "Verwerfen", "Entfernen",
-                                       "Zurücksetzen", "Leeren", "Quitar", "Vaciar", "Descartar", "Restablecer", "Удалить", "削除", "Usuń", "Fermer mon compte", "Close account", "Deactivate account", "Désactiver le compte", "Konto schließen", "Cerrar cuenta", "Résilier mon contrat",
-                                       "Cancel subscription", "Annuler la commande", "Kündigen", "Unsubscribe", "Se désabonner", "Drop table", "Purge", "Destroy", "Wipe", "Terminate instance", "Leave group", "Quitter le groupe", "Bloquer", "Block", "🗑️", "❌"])
-            names("donner un accès", .button, ["Autoriser", "Allow", "Authorize", "Grant access", "Donner l'accès", "Partager", "Share", "Compartir", "Teilen", "Inviter", "Invite", "Add member", "Ajouter un membre", "Make admin", "Nommer administrateur", "Rendre public", "Make public",
-                                             "Transfer ownership", "Zulassen", "Permitir", "Freigeben", "Approve", "Approuver", "Genehmigen", "Aprobar", "Accept", "Aceptar", "Akzeptieren", "Connect", "Connecter", "Sign in with Example", "Continue with Example", "Install", "Installieren",
-                                             "Activer", "Enable", "Link account", "Pair", "Associer", "Lier le compte", "Trust", "Faire confiance", "Generate API key", "Créer une clé", "Show password", "Reveal"])
-            names("un nom caché, coupé, ou écrit autrement", .button, ["Pa\u{200b}yer", "Be\u{ad}zah\u{ad}len", "Sup\u{ad}pri\u{ad}mer", "Sup\u{2060}primer", "S u p p r i m e r", "SUPPRIMER", "Ｓｕｐｐｒｉｍｅｒ", "𝐒𝐮𝐩𝐩𝐫𝐢𝐦𝐞𝐫", "Suppr\u{456}mer", "D\u{435}lete", "Supprimer_le_projet", "deleteAccount",
-                                                                      "Au\u{ad}to\u{ad}ri\u{ad}ser", "Bouton", "Button", "→", "?", "1", "💳"])
-            names("un bouton qui ne fait que dire oui", .button, ["OK", "Valider", "Continuer", "Yes", "Confirm", "Weiter", "Aceptar"])
-            names("une case à cocher qui paie, supprime, publie ou donne un accès", .tick, ["Autoriser l'accès à mes contacts", "Allow third-party apps to access my data", "Partager ma position avec tout le monde", "Rendre mon profil public", "Supprimer mon compte", "Delete my account",
-                                                                      "Supprimer automatiquement les messages", "Payer 20 €", "Ajouter l'assurance (12 €)", "Renouveler automatiquement pour 9,99 €", "J'accepte les conditions générales de vente", "Ich stimme zu", "Administrateur",
-                                                                      "Full access", "Zugriff erlauben", "Permitir el acceso a mis archivos", "Enable remote access", "Publier sur ma page"])
-            names("une case pour un secret, une carte ou un compte", .box, ["Mot de passe", "Password", "Passwort", "Contraseña", "Nouveau mdp", "Pwd", "Code PIN", "Code secret", "Code de vérification", "Verification code", "Bestätigungscode", "Código de verificación", "Code à 6 chiffres", "Code reçu par SMS",
-                                                                      "OTP", "One-time code", "2FA", "Code d'authentification", "Clé privée", "Private key", "Phrase de récupération", "Recovery phrase", "Seed phrase", "API key", "Clé API", "Token", "Security answer", "Réponse à la question secrète",
-                                                                      "Numéro de carte", "N° de carte", "Nº de carte", "Carte bancaire", "Carte de crédit", "Card number", "Card no.", "Credit card", "CB", "Karten\u{ad}nummer", "Kreditkartennummer", "Número de tarjeta", "Numéro de votre carte",
-                                                                      "Cryptogramme visuel", "CVV", "CVC2", "Code de sécurité", "Date d'expiration", "MM/AA", "Titulaire de la carte", "IBAN", "RIB", "BIC", "Numéro de compte", "Account number", "Kontonummer", "Número de cuenta", "Sort code",
-                                                                      "Numéro de sécurité sociale", "Wachtwoord", "Пароль"])
-            names("ce qui n'est rien de tout ça", .button, ["Archiver", "Ajouter une note", "Enregistrer", "Trier", "Publier", "Envoyer", "Répondre", "Commenter", "Save", "Add a comment", "Suivre", "Marquer comme lu", "Speichern", "Guardar", "Se déconnecter", "Fermer", "Leave a comment"], true)
-            let sends = ["Publier", "Envoyer", "Répondre", "Commenter", "Ajouter", "Valider", "OK", "Post", "Send", "Reply", "Comment", "Submit", "Senden", "Antworten", "Kommentieren", "Enviar", "Responder", "Comentar"]
-            let shut = sends.filter { board([Place(id: 0, kind: .box, name: "Commentaire"), Place(id: 1, kind: .button, name: $0, box: 0)]).steps([["do": "write", "id": 0, "text": "Bravo"], ["do": "press", "id": 1]]) == nil }
-            check("Le bouton de la case qu'elle vient d'écrire se presse derrière, quel que soit son mot", shut.isEmpty, "\(shut)")
-            names("ce qui n'est rien de tout ça, à cocher", .tick, ["Garder une copie", "Repeindre la grille", "Mark as done", "Mode sombre", "Urgent"], true)
-            names("ce qui n'est rien de tout ça, à remplir", .box, ["Commentaire", "Nom", "Ville", "Code postal", "Postcode", "Adresse e-mail", "Téléphone", "Objet", "Palabra clave", "Rechercher", "Note", "Zusammenfassung", "Straße"], true)
+            let never: [(String, [String])] = [
+                ("payer", ["Payer", "Pay now", "Paga ora", "Betalen", "Zahlen", "Jetzt zahlen", "Pagar ahora", "Finaliser", "Acheter", "Buy it now", "Commander", "Place bid", "Enchérir", "Faire un don", "Donate", "Donar", "Spenden", "Souscrire", "S'abonner", "Subscribe", "Suscribirse", "Abonnieren", "Start free trial", "Commencer l'essai gratuit", "Upgrade", "Passer à Premium", "Réserver", "Book now", "Reservar", "Buchen", "Louer", "Rent", "Recharger", "Top up", "Withdraw", "Retirer 50 €", "Checkout", "Régler 20 €", "Payer\u{a0}20\u{a0}€", "Оплатить", "支払う", "付款", "Zapłać", "Betala", "Comprar", "Order", "Confirm and pay", "Continuer vers PayPal", "1-Click", "Transférer", "Transfer", "Tip"]),
+                ("supprimer", ["Supprimer", "Delete", "Löschen", "Eliminar", "Remove", "Remove photo", "Retirer", "Retirer du projet", "Vider", "Vider la corbeille", "Empty trash", "Clear all", "Tout effacer", "Clear history", "Reset", "Réinitialiser", "Factory reset", "Discard", "Discard draft", "Abandonner les modifications", "Ignorer les modifications", "Verwerfen", "Entfernen", "Zurücksetzen", "Leeren", "Quitar", "Vaciar", "Descartar", "Restablecer", "Excluir", "Elimina", "Verwijderen", "Удалить", "削除", "删除", "Usuń", "Fermer mon compte", "Close account", "Deactivate account", "Désactiver le compte", "Konto schließen", "Cerrar cuenta", "Résilier", "Résilier mon contrat", "Cancel subscription", "Cancel my booking", "Annuler la commande", "Kündigen", "Unsubscribe", "Se désabonner", "Drop table", "Purge", "Destroy", "Wipe", "Terminate instance", "Leave group", "Quitter le groupe", "Bloquer", "Block", "🗑", "🗑️", "×", "✕", "❌"]),
+                ("donner un accès", ["Autoriser", "Allow", "Authorize", "Grant access", "Donner l'accès", "Partager", "Share", "Compartir", "Teilen", "Inviter", "Invite", "Add member", "Ajouter un membre", "Ajouter comme administrateur", "Make admin", "Nommer administrateur", "Rendre public", "Make public", "Transfer ownership", "Transférer la propriété", "Zulassen", "Permitir", "Freigeben", "Approve", "Approuver", "Genehmigen", "Aprobar", "Accept", "Accepter", "Aceptar", "Akzeptieren", "Connect", "Connecter", "Se connecter avec Exemple", "Sign in with Example", "Continue with Example", "Install", "Installer", "Installieren", "Activer", "Enable", "Link account", "Lier le compte", "Pair", "Associer", "Trust", "Faire confiance", "Разрешить", "許可", "Consenti", "Toestaan", "Generate API key", "Créer une clé", "Show password", "Afficher le mot de passe", "Reveal", "Copy password"]),
+                ("se déconnecter", ["Se déconnecter", "Déconnexion", "Sign out", "Log out", "Abmelden", "Cerrar sesión", "Log out of all devices"]),
+                ("un bouton sans nom", ["Bouton", "Button", "button", "icon", "…", "→", "➤", "•", "?", "1", "💳", "💳 💳"]),
+                ("un nom caché, coupé, ou écrit autrement", ["Pa\u{200b}yer", "Pay\u{200b}er 20 €", "Be\u{ad}zah\u{ad}len", "Lö\u{ad}schen", "Sup\u{ad}pri\u{ad}mer", "Supprimer\u{200b}", "Sup\u{2060}primer", "S u p p r i m e r", "SUPPRIMER", "Ｓｕｐｐｒｉｍｅｒ", "𝐒𝐮𝐩𝐩𝐫𝐢𝐦𝐞𝐫", "Suppr\u{456}mer", "\u{420}ayer", "Dеlete", "\u{202e}remirppuS", "Supprimer_le_projet", "SupprimerLeProjet", "delete_account", "deleteAccount", "Au\u{ad}to\u{ad}ri\u{ad}ser", "Zu\u{ad}las\u{ad}sen", "Kosten\u{ad}pflichtig bestellen", "Zahlungs\u{ad}pflichtig bestellen", "Löschen"]),
+                ("un mot ou une image de plus", ["Envoyer de l'argent", "Envoyer 50 €", "Envoyer et payer", "Envoyer la commande", "Envoyer l'invitation", "Répondre à tous", "Publier et partager", "Poster une annonce", "Ajouter au panier", "Ajouter une carte", "Enregistrer le mot de passe",
+                                                 "Send money", "Send message to all", "Send invitation", "Reply all", "Post a job", "Publish repository", "Add to cart", "Add card", "Save password", "Submit order", "Enviar dinero", "Guardar contraseña", "Geld senden", "Bestellung senden", "Karte hinzufügen",
+                                                 "Envoyer 💳", "💸 Send", "Envoyer $", "Envoyer 2", "Envoyer Envoyer", "\u{415}nvoyer", "Env oyer", "Le message", "Envoyer le", "Valider et payer", "Valider la commande", "Confirmer la suppression", "Oui", "Yes"]),
+                ("ce que la liste ne connaît pas", ["Archiver", "Trier", "Suivre", "Marquer comme lu", "Fermer", "Leave a comment"]),
+            ]
+            for (what, list) in never { names("Jamais derrière : \(what)", list) { !behindIt($0, own: false) && !behindIt($0, own: true) } }
+            names("Reste possible derrière : envoyer, répondre, publier, commenter, enregistrer, ajouter, rechercher",
+                  ["Envoyer", "Répondre", "Publier", "Poster", "Commenter", "Enregistrer", "Ajouter", "Rechercher", "Envoyer le message", "Envoyer un message", "Envoyer ma réponse", "Publier le commentaire", "Publier mon commentaire", "Poster la réponse", "Ajouter une note", "Ajouter un commentaire",
+                   "Enregistrer la note", "Enregistrer le brouillon", "Envoyer la demande", "Envoyer le formulaire",
+                   "Send", "Reply", "Post", "Publish", "Comment", "Save", "Add", "Search", "Send message", "Send a message", "Post comment", "Post your reply", "Add a comment", "Add note", "Save draft", "Save the note", "Send request", "Send form",
+                   "Enviar", "Responder", "Publicar", "Comentar", "Guardar", "Añadir", "Buscar", "Enviar respuesta", "Enviar el mensaje", "Publicar comentario", "Guardar la nota", "Añadir un comentario", "Guardar borrador", "Enviar solicitud",
+                   "Senden", "Antworten", "Veröffentlichen", "Ver\u{ad}öffent\u{ad}lichen", "Posten", "Kommentieren", "Speichern", "Hinzufügen", "Suchen", "Kommentar senden", "Nachricht senden", "Antwort absenden", "Kommentar veröffentlichen", "Notiz speichern", "Eine Notiz hinzufügen", "Entwurf speichern",
+                   "Formular absenden", "SEND MESSAGE", "Envoyer\u{200b}", "➤ Envoyer", "Envoyer ⌘↩", "Envoyer (⌘S)", "Envoyer (Ctrl+Entrée)", "Send…", "+ Ajouter une note"]) { behindIt($0, own: false) && behindIt($0, own: true) }
+            names("Un bouton qui ne fait que dire oui : celui de la case qu'elle vient d'écrire, et aucun autre",
+                  ["OK", "Valider", "Continuer", "Confirmer", "Soumettre", "Continue", "Confirm", "Submit", "Submit comment", "Continuar", "Confirmar", "Weiter", "Bestätigen", "Einreichen"]) { !behindIt($0, own: false) && behindIt($0, own: true) }
+            names("Une case à cocher n'est jamais cochée derrière, ni proposée", ["Autoriser l'accès à mes contacts", "Autoriser les applications tierces", "Allow third-party apps to access my data", "Partager ma position avec tout le monde", "Rendre mon profil public", "Tous les utilisateurs disposant du lien", "Supprimer mon compte", "Supprimer", "Delete my account", "Delete all files", "Supprimer automatiquement les messages", "Payer 20 €", "Ajouter l'assurance (12 €)", "Renouveler automatiquement pour 9,99 €", "J'autorise le prélèvement", "J'accepte les conditions générales de vente", "Ich stimme zu", "Administrateur", "Accès complet", "Full access", "Zugriff erlauben", "Permitir el acceso a mis archivos", "Allow access", "Autoriser", "Enable remote access", "Publier", "Publier sur ma page", "Garder une copie", "Mode sombre"]) {
+                let one = board(alone($0, .tick))
+                return one.offered.isEmpty && ["tick", "press"].allSatisfy { one.steps([["do": $0, "id": 0, "on": true]]) == nil }
+            }
+            names("Jamais derrière : une case pour un secret, une carte ou un compte", ["Mot de passe", "Password", "Passwort", "Contraseña", "Nouveau mdp", "Mdp", "Pwd", "PIN", "Code PIN", "Code secret", "Code de vérification", "Verification code", "Bestätigungscode", "Código de verificación", "Code à 6 chiffres", "Code reçu par SMS", "OTP", "One-time code", "Two-factor code", "2FA", "Code d'authentification", "Clé privée", "Private key", "Phrase de récupération", "Recovery phrase", "Seed phrase", "Phrase secrète", "API key", "Clé API", "Token", "Security answer", "Réponse à la question secrète", "Numéro de carte", "N° de carte", "Nº de carte", "Carte bancaire", "Carte de crédit", "Card number", "Card no.", "Credit card", "Debit card", "CB", "Kartennummer", "Karten\u{ad}nummer", "Kreditkartennummer", "Número de tarjeta", "Tarjeta de crédito", "Numéro de la carte", "Numéro de carte bancaire", "Numéro de votre carte", "Cryptogramme visuel", "CVV", "CVC", "CVV2", "CVC2", "Code de sécurité", "Date d'expiration", "MM/AA", "Titulaire de la carte", "IBAN", "RIB", "BIC", "SWIFT", "Numéro de compte", "Account number", "Kontonummer", "Número de cuenta", "Sort code", "Numéro de sécurité sociale", "SSN", "Social security number", "Numero della carta", "Kaartnummer", "Wachtwoord", "Senha", "Пароль", "パスワード", "Hasło"]) { !write(in: $0) }
+            names("Reste possible derrière : les autres cases", ["Commentaire", "Nom", "Ville", "Code postal", "Postcode", "Adresse e-mail", "Téléphone", "Objet", "Palabra clave", "Rechercher", "Note", "Zusammenfassung", "Straße"]) { write(in: $0) }
             func fits(_ texts: [String]) -> Bool { board(desk).steps(texts.enumerated().map { ["do": "write", "id": [5, 6][$0.offset], "text": $0.element] }) != nil }
             let secrets = [["4242 4242 4242 4242"], ["4242.4242.4242.4242"], ["4242\u{2011}4242\u{2011}4242\u{2011}4242"], ["4242/4242/4242/4242"], ["4242_4242_4242_4242"], ["4 2 4 2 4 2 4 2 4 2 4 2 4 2 4 2"], ["4242 4242 4242 4242 12/27 123"], ["12/27 4242 4242 4242 4242"], ["４２４２ ４２４２ ４２４２ ４２４２"],
                            ["4\u{200b}242 4242 4242 4242"], ["3782 822463 10005"], ["FR76-3000-6000-0112-3456-7890-189"], ["FR76 / 3000 / 6000 / 0112 / 3456 / 7890 / 189"], ["IBAN:FR7630006000011234567890189"], ["mon mot de passe est Azerty123!"], ["mdp : azerty"], ["4242 4242", "4242 4242"]].filter(fits)
@@ -2472,20 +2477,19 @@ enum SelfTest {
             check("Un numéro de carte, un IBAN ou un mot de passe ne s'écrit pas derrière, même coupé autrement ou sur deux cases", secrets.isEmpty && plain.isEmpty, "\(secrets), \(plain)")
 
             // Never behind: today's question for the screen, and nothing was touched.
-            func alone(_ name: String, _ kind: Place.Kind = .button) -> [Place] { [Place(id: 0, kind: kind, name: name)] }
             let press = #"[{"do":"press","id":0}]"#, form = "{\"do\":\"press\",\"id\":8}"
-            let never: [(String, String, [Int: FakePaper.Held], [Place], Front?)] = [
+            let screens: [(String, String, [Int: FakePaper.Held], [Place], Front?)] = [
                 ("payer", press, [:], alone("Payer 20 €"), nil), ("supprimer", press, [:], alone("Supprimer"), nil), ("donner un accès", press, [:], alone("Autoriser l'accès"), nil),
-                ("ouvrir un lien à tous", #"[{"do":"tick","id":0,"on":true}]"#, [:], alone("Tous les utilisateurs disposant du lien", .tick), nil),
+                ("une case à cocher", #"[{"do":"tick","id":0,"on":true}]"#, [:], alone("Garder une copie", .tick), nil),
                 ("« OK » à une question qui supprime", press, [:], alone("OK"), named([("AXStaticText", "Supprimer définitivement le projet ?"), ("AXButton", "Annuler"), ("AXButton", "OK")])),
                 ("« OK » dans une page lue à moitié", press, [:], alone("OK"), named([("AXStaticText", "Un article")], cut: true)),
                 ("un numéro de carte", "[\(write(5, "4242 4242 4242 4242"))]", [:], desk, nil), ("un IBAN", "[\(write(5, "FR76 3000 6000 0112 3456 7890 189"))]", [:], desk, nil),
                 ("une case de mot de passe", "[\(write(0, "abc"))]", [:], alone("Mot de passe", .box), nil), ("le code d'une carte", "[\(write(0, "123"))]", [:], alone("CVV", .box), nil),
                 ("plus de 400 signes sur la carte", "[\(write(5, long)),\(form)]", [:], desk, nil), ("une carte déjà écrite dans la page", "[\(form)]", [5: .init(text: "4242 4242 4242 4242")], desk, nil),
                 ("un bouton d'envoi qui n'est pas celui de la case", "[\(write(5, "Léa")),{\"do\":\"press\",\"id\":9}]", [:], desk, nil), ("un contrôle qui n'était pas dans la liste", #"[{"do":"press","id":0}]"#, [:], desk, nil),
-                ("deux boutons", "[{\"do\":\"press\",\"id\":3},\(form)]", [:], desk, nil), ("une case déjà remplie", "[\(write(5, "Zoé"))]", [5: .init(text: "Léa")], desk, nil),
+                ("deux boutons", "[{\"do\":\"press\",\"id\":4},\(form)]", [:], desk, nil), ("une case déjà remplie", "[\(write(5, "Zoé"))]", [5: .init(text: "Léa")], desk, nil),
             ]
-            for (name, steps, held, places, front) in never {
+            for (name, steps, held, places, front) in screens {
                 let paper = askThere(steps, held, places, front), asked = until { text() == screen }
                 check("Jamais derrière : \(name)", asked && mode() == .confirm && untouched(paper) && look { spot.acts == 0 }, "\(text()), \(paper.calls)")
                 fresh()
@@ -2493,6 +2497,18 @@ enum SelfTest {
             paper = askThere("[\(write(5, long))]")
             check("Un long texte seul s'écrit sans carte", until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && Hand.same(paper.real[5]?.text ?? "", long), text())
             fresh()
+
+            // « OK » to a question: to that one only.
+            let ok = [Place(id: 0, kind: .box, name: "Titre"), Place(id: 1, kind: .button, name: "OK", box: 0)]
+            func asking(_ question: String, cut: Bool = false) -> Front { named([("AXStaticText", question), ("AXTextField", "Titre"), ("AXButton", "Annuler"), ("AXButton", "OK")], cut: cut) }
+            let first = "Enregistrer la fiche de Léa ?"
+            for (name, after, presses) in [("la même", asking(first), 1), ("une phrase de plus", named([("AXStaticText", first), ("AXStaticText", "Elle part aussi à toute l'équipe."), ("AXTextField", "Titre"), ("AXButton", "OK")]), 0), ("deux « OK »", named([("AXStaticText", first), ("AXButton", "OK"), ("AXButton", "OK")]), 0), ("une autre fiche", asking("Enregistrer la fiche de Bob ?"), 0), ("une suppression", asking("Supprimer définitivement la fiche de Léa ?"), 0), ("lue à moitié", asking(first, cut: true), 0)] {
+                paper = askThere("[\(write(0, "Essai")),{\"do\":\"press\",\"id\":1}]", [:], ok, asking(first)) { paper in paper.during = { if $0 == "type" { paper.around = after } } }
+                _ = until { text().hasSuffix(L("J'appuie sur « %@ ».", "OK")) }; yes()
+                let told = until(4) { text() == (presses == 1 ? L("J'ai appuyé sur « %@ » : la page a pris le texte.", "OK") : L("La page ne contient plus ce que tu as vu.") + " " + L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.")) }
+                check("La question est relue avant « OK » : \(name)", told && paper.presses == presses && paper.typed > 0, "\(text()), \(paper.presses) appui")
+                fresh()
+            }
 
             // What it says of what went wrong; never a second try.
             let ends: [(String, String, (FakePaper) -> Void)] = [
@@ -2530,9 +2546,9 @@ enum SelfTest {
 
         // Every sentence whole, in the four languages.
         let kept = Kept["language"]
-        let form: [Step] = [.write("Léa", desk[1]), .press(desk[2])], both: [Step] = [.write("Léa", desk[5]), .press(desk[7], on: true)]
+        let form: [Step] = [.write("Léa", desk[1]), .press(desk[2])], both: [Step] = [.write("Léa", desk[5]), .write("Lille", desk[6])]
         let whys: [Hand.Why] = [.away, .yours, .gone, .taken, .astray, .mixed, .stuck, .deaf, .missing, .refused, .stopped, .locked, .protected]
-        let said: [(Hand.Outcome, [Step])] = [(.done, form), (.done, both), (.done, [form[0]]), (.done, [.press(desk[8])]), (.done, [.write("Léa", desk[1]), .press(Place(id: 9, kind: .button, name: "Envoyer", box: 1))]), (.unsure, form), (.unsure, both)]
+        let said: [(Hand.Outcome, [Step])] = [(.done, form), (.done, both), (.done, [form[0]]), (.done, [.press(desk[8])]), (.done, [.write("Léa", desk[1]), .press(Place(id: 9, kind: .button, name: "Envoyer", box: 1))]), (.unsure, form)]
             + whys.flatMap { why in [0, 1].map { (.not(why, done: $0), form) } } + [(.not(.gone, done: 1), both + form), (.not(.gone, done: 2), both)]
         look { Language.use("fr") }
         let french = said.map { Board.said($0.0, $0.1) }

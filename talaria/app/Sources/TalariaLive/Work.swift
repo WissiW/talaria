@@ -362,7 +362,7 @@ final class Work {
             request.spot?.letGo()
             return askScreen(request)
         }
-        guard ask || Board.asks(steps) else { return act(request, steps, agreed: false) }
+        guard ask || Hand.asks(steps) else { return act(request, steps, agreed: false) }
         let shown = clock()
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: board.card(steps), button: .answers(Board.yes(steps), L("Annuler"))), folded: late(request.began)) { [weak self] reply in
             guard let self, reply == .yes else { spot.letGo(); return true }

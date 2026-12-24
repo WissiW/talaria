@@ -45,8 +45,9 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
 The held key (class Behind): a task with "behind": true, and "acts": true from an app that can act in their page, which then answers "look" with
-"controls": [{"id", "kind": "box" | "button" | "tick", "name", "of"?, "on"?}]. A "done" with "act": [{"do", "id", "text"? | "on"?}] is for the
-app to do there, after a yes when something is pressed or ticked, or with "ask": true. It then says itself what came of it.
+"controls": [{"id", "kind": "box" | "button", "name", "of"?}]: its empty boxes, and the few buttons it may press behind. A "done" with
+"act": [{"do", "id", "text"?}] is for the app to do there, after a yes when something is pressed, or with "ask": true. It then says itself
+what came of it.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -2234,20 +2235,19 @@ IN_PAGE = (
      "You have no hands on their screen: no click, no key, no scroll, no window or app to open. Only act_in_page does something, behind, in the "
      "window they were looking at."),
     ("- What has to be done or read on the screen (",
-     "- What they ask to do in the window they were looking at (write in a box, a reply, a comment, a note, a search, fill in a form, tick, press "
+     "- What they ask to do in the window they were looking at (write in a box, a reply, a comment, a note, a search, fill in a form, press "
      "a button): look, then act_in_page, when its list holds all it takes. Word for word what they dictated; else write it as they would, short, "
      "in the language it calls for. A button only when they asked for what it does.\n"
      "- What else has to be done or read on the screen, or takes anything that list does not hold ("),
 )
 MAX_STEPS_THERE, MAX_SHOWN = 8, 400   # what the app can do in one go, and the text its card can show whole
 ACT_IN_PAGE = {"type": "function", "function": {
-    "name": "act_in_page", "description": "Writes, ticks and presses behind, in the window look has just listed: every step at once, in order. Talaria "
+    "name": "act_in_page", "description": "Writes and presses behind, in the window look has just listed: every step at once, in order. Talaria "
                                           "waits for their yes when one is needed, and tells them itself how it went. Ends the request.",
     "parameters": {"type": "object", "properties": {"steps": {"type": "array", "maxItems": MAX_STEPS_THERE, "items": {"type": "object", "properties": {
-        "do": {"type": "string", "enum": ["write", "tick", "press"], "description": "press: one button at most, the last step"},
-        "id": {"type": "integer", "description": "Of the box, the button or what is ticked, in the list"},
-        "text": {"type": "string", "description": "write: all that goes in the box, on one line"},
-        "on": {"type": "boolean", "description": "tick: false to untick"}}, "required": ["do", "id"]}}}, "required": ["steps"]}}}
+        "do": {"type": "string", "enum": ["write", "press"], "description": "press: one button at most, the last step"},
+        "id": {"type": "integer", "description": "Of the box or the button, in the list"},
+        "text": {"type": "string", "description": "write: all that goes in the box, on one line"}}, "required": ["do", "id"]}}}, "required": ["steps"]}}}
 
 
 # Their words when they want something put in that page, not only told about it (gestures.fold). Without one, what the model would write is shown first.
@@ -2265,22 +2265,18 @@ def _there(controls: Any) -> dict[int, dict[str, Any]]:
 
 
 def _listed(there: dict[int, dict[str, Any]]) -> str:
-    lines = []
-    for n, c in there.items():
-        more = {"button": f" (of box {c['of']})" if "of" in c else "", "tick": " (on)" if c.get("on") else " (off)"}.get(str(c.get("kind")), "")
-        lines.append(f"{n} {'to tick' if c.get('kind') == 'tick' else c.get('kind')} « {' '.join(str(c.get('name') or '').split())} »{more}")
-    return "\n".join(lines)
+    return "\n".join(f"{n} {c.get('kind')} « {' '.join(str(c.get('name') or '').split())} »" + (f" (of box {c['of']})" if "of" in c else "") for n, c in there.items())
 
 
 def _steps_there(raw: Any, there: dict[int, dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
     """The steps as the app takes them, or what is wrong with them, for the model."""
-    raw, steps, kinds = _read_json(raw), [], {"write": "box", "press": "button", "tick": "tick"}
+    raw, steps, kinds = _read_json(raw), [], {"write": "box", "press": "button"}
     if not isinstance(raw, list) or not raw or len(raw) > MAX_STEPS_THERE:
         return [], f"steps is a list of 1 to {MAX_STEPS_THERE} steps."
     for step in raw:
         do, n = (step.get("do"), str(step.get("id"))) if isinstance(step, dict) else (None, "")
         if do not in kinds:
-            return [], "do is write, tick or press."
+            return [], "do is write or press."
         control = there.get(int(n)) if n.isdecimal() else None
         if control is None or control.get("kind") != kinds[do]:
             return [], f"There is no {kinds[do]} {n} in the list."
@@ -2291,10 +2287,6 @@ def _steps_there(raw: Any, there: dict[int, dict[str, Any]]) -> tuple[list[dict[
             made["text"] = str(step.get("text") or "")
             if not made["text"].strip():
                 return [], f"The text of {n} is missing."
-        if do == "tick":
-            made["on"] = {"true": True, "false": False}.get(str(step.get("on")).lower())
-            if made["on"] is None:
-                return [], f"on is true or false, for {n}."
         steps.append(made)
     if any(step["do"] == "press" for step in steps[:-1]):
         return [], "One button at most, and the last step."
@@ -2443,12 +2435,12 @@ class Behind(Brain):
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
             self.there = _there(window.get("controls")) if self.acts else {}
             if self.there:
-                title += f"\n\nIts empty boxes, its buttons and what can be ticked:\n{_listed(self.there)}"
+                title += f"\n\nIts empty boxes, and the buttons that can be pressed from here:\n{_listed(self.there)}"
             self._see(title)
             return _outside("look", "The window they had in front", title) + (
                 "\nOnly what shows of it: when it goes on, the rest of the page is not in the picture. If the request needs that rest "
                 "(a summary, a total), say in a few words that you only saw this part.") + (
-                "" if not self.acts else "\nact_in_page takes these ids. A box that is not in the list already holds a text, or is out of reach: use_screen."
+                "" if not self.acts else "\nact_in_page takes these ids. To press another button, change a box that holds a text or tick one: use_screen."
                 if self.there else "\nNothing can be done in it from here: use_screen for that.")
         return super()._hermes(call, task_id)
 

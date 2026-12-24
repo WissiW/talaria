@@ -1,4 +1,4 @@
-"""Linked accounts: reading goes through with nothing moving on screen, every other call is held (issue #15)."""
+"""Linked accounts: reading goes through with nothing moving on screen, every other call is a write (issue #15)."""
 import pytest
 
 from talaria import Talaria, connector_policy
@@ -73,11 +73,11 @@ def test_other_tools_are_not_ours():
     assert Talaria(Ctx()).pre_tool_call("mcp__fakecal__list_events", {}, session_id="a") is None
 
 
-def test_live_mode_reads_and_holds_the_rest():
+def test_live_mode_reads_and_holds_a_deletion():
     plugin = Talaria(Ctx())
     plugin.slash("on", session_id="a")
     assert plugin.pre_tool_call("connectors__gmail__GMAIL_FETCH_EMAILS", {}, session_id="a") is None
-    verdict = plugin.pre_tool_call("connectors__gmail__GMAIL_SEND_EMAIL", {"to": "alex@example.invalid"}, session_id="a")
+    verdict = plugin.pre_tool_call("connectors__gmail__GMAIL_MOVE_TO_TRASH", {"id": "m1"}, session_id="a")
     assert verdict["action"] == "block"
     assert verdict["message"].startswith("Talaria: ")
 

@@ -19,7 +19,7 @@ final class Activity: ObservableObject {
         var button = Button.none
         var field = false  // to be answered in writing
         var half = false   // without a notch, at work: the sphere alone, half under the menu bar
-        var hears = false  // a yes or a no can be said to it, without the key
+        var hears: Bool? = false  // a yes or a no can be said to it, without the key; nil: in a moment
         var asks: Bool { if case .answers = button { return true } else { return false } }
     }
     /// The capsule itself has none.

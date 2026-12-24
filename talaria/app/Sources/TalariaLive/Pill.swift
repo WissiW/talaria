@@ -795,11 +795,13 @@ struct PillView: View {
                         }
                         if let line = activity.line, line.asks, !sphere {
                             HStack(spacing: 6) {
-                                if line.hears { Image(systemName: "mic.fill").font(.system(size: 11)) }
-                                Text(line.hears ? L("Dis « oui » ou « non », ou clique.") : L("Clique, ou tiens %@ et dis « oui ».", HotKey.words ?? L("le raccourci")))
+                                if line.hears != false { Image(systemName: "mic.fill").font(.system(size: 11)) }
+                                Text(line.hears != false ? L("Dis « oui » ou « non », ou clique.") : L("Clique, ou tiens %@ et dis « oui ».", HotKey.words ?? L("le raccourci")))
                             }
                             .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.72))
+                            .opacity(line.hears == nil ? 0 : 1)
+                            .accessibilityHidden(line.hears == nil)
                             .padding(.leading, left ? 50 : 56)
                             .padding(.bottom, 10)
                         }

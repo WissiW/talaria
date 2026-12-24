@@ -3387,6 +3387,7 @@ enum SelfTest {
         line("37 hors d'atteinte", .init(mode: .confirm, text: L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"), button: screen))
         line("38 la fenêtre n'est plus là", .init(mode: .muted, text: L("Je ne retrouve plus la fenêtre dont tu parlais."), button: .close))
         line("39 à confier à ton agent", .init(mode: .confirm, text: L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander."), button: .answers(L("Oui"), L("Non"))), height: 170)
+        line("39 … elle entend un oui", .init(mode: .confirm, text: L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander."), button: .answers(L("Oui"), L("Non")), hears: true), height: 170)
         line("40 plus tard", .init(mode: .confirm))
         line("41 la deuxième demande", .init(mode: .behind, text: L("Je finis la demande d'avant, puis je m'occupe de celle-ci."), button: .stop))
         line("42 la troisième", .init(mode: .muted, text: L("J'en ai déjà deux. Redemande-moi dans un instant."), button: .close))

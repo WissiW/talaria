@@ -663,13 +663,14 @@ final class Behind {
         }
         answer.ear.onEnd = { [weak self, weak answer] _ in if let self, let answer, self.answering === answer { self.deafenAnswer() } }
         answer.ear.open()
+        if activity.line?.hears == false { activity.line?.hears = nil }
         judgeAnswer(slip, answer, until: end)
     }
 
     private func deafenAnswer() {
         answering?.ear.drop()
         answering = nil
-        if activity.line?.hears == true { activity.line?.hears = false }
+        if activity.line?.hears != false { activity.line?.hears = false }
     }
 
     /// What comes next is heard by itself.
@@ -693,12 +694,16 @@ final class Behind {
             if raw != answer.words {
                 if answer.words.isEmpty, there < 1.3 {  // written down a third of a second after it is said
                     answer.early = true
-                    if self.activity.line?.hears == true { self.activity.line?.hears = false }
+                    if self.activity.line?.hears == true { self.activity.line?.hears = nil }
                 }
                 (answer.words, answer.changed) = (raw, now)
             }
-            if !answer.early, there >= 1, answer.loudest > 0, self.activity.line?.hears == false { self.activity.line?.hears = true }
             let words = Activity.tidy(raw), still = now.timeIntervalSince(answer.changed)
+            // Said once it is true; a microphone that gives nothing is not waited for.
+            if !answer.early, there >= 1 {
+                if answer.loudest > 0, self.activity.line?.hears != true { self.activity.line?.hears = true }
+                if answer.loudest == 0, still >= 2.5, self.activity.line?.hears != false { self.activity.line?.hears = false }
+            }
             if !words.isEmpty, still >= 0.6 {
                 let said = FastPath.reply(words, kind: slip.kind)
                 if !answer.early, said == .yes && !FastPath.hangs(words) || said == .no, FastPath.plain(raw) {

@@ -28,6 +28,11 @@ class Ctx:
     "connectors__googlecalendar__FREE_BUSY_QUERY",      # the name Hermes gives it
     "connectors__googlecalendar__GOOGLECALENDAR_FREE_BUSY_QUERY",
     "connectors__bigquery__GET_QUERY_RESULTS",          # QUERY after the read verb names the thing
+    "connectors__googledocs__GOOGLEDOCS_GET_DOCUMENT",
+    "connectors__share_point__SHAREPOINT_LIST_FOLDERS",  # the vendor's name in its other spelling
+    "connectors__github__ACTIONS_LIST_WORKFLOW_RUNS",   # a thing before the read verb
+    "connectors__github__PULL_REQUEST_STACKS_LIST",
+    "connectors__googlecalendar__CALENDAR_LIST__GET",   # an empty word says nothing
 ])
 def test_reads_pass(name):
     assert classify(name) == "read"
@@ -59,6 +64,15 @@ def test_reads_pass(name):
     "connectors__googlecalendar__FREE_BUSY_QUERY_BATCH",
     "connectors__pg__QUERY_AND_FETCH",                  # a read word after QUERY does not make it a read
     "connectors__shop__CHECK_OUT_AND_GET_RECEIPT",
+    # Names a vendor really uses, where the act is a word this file does not know and LIST or EXPORT names the thing.
+    "connectors__googlecalendar__CALENDAR_LIST_WATCH",  # has every change sent to an address
+    "connectors__share_point__RECYCLE_LIST_ITEM",
+    "connectors__share_point__BREAK_ROLE_INHERITANCE_ON_LIST",
+    "connectors__share_point__CONFIGURE_LIST_VIEW",
+    "connectors__stripe__DELETEV1_SUBSCRIPTIONS_LIST_SUBSCRIPTIONS",
+    "connectors__posthog__PAUSE_BATCH_EXPORT",
+    "connectors__twitter__PIN_LIST",
+    "connectors__twitter__UNFOLLOW_LIST",
     "connectors__gmail",                                # malformed
     "connectors____GMAIL_LIST",
     "connectors__gmail__ GMAIL_LIST_EMAILS",            # whitespace in the name

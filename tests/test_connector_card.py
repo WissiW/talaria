@@ -148,6 +148,22 @@ REPLY = "connectors__gmail__GMAIL_REPLY_TO_THREAD"
     (SEND, {**MAIL, "draft": "r-1"}),
     (SEND, {**MAIL, "drive_file_ids": ["f-1"]}),
     (SEND, {**MAIL, "driveFileIDs": ["f-1"]}),
+    # Hermes uploads the local file a tool's schema asks for, whatever the argument's name: the card has its path only.
+    ("connectors__telegram__TELEGRAM_SEND_PHOTO", {"chat_id": "", "photo": "holiday.jpg"}),
+    ("connectors__telegram__TELEGRAM_SEND_DOCUMENT", {"document": "notes.pdf"}),
+    ("connectors__facebook__CREATE_VIDEO_POST", {"title": "Hi", "video": "clip.mp4"}),
+    ("connectors__linkedin__CREATE_LINKED_IN_POST", {"commentary": "Hi", "images": ["a.png", "b.png"]}),
+    ("connectors__googledrive__GOOGLEDRIVE_CREATE_FILE", {"name": "plan", "file_to_upload": "plan.pdf"}),
+    ("connectors__instagram__CREATE_MEDIA_CONTAINER", {"image_file": "a.png"}),
+    ("connectors__slack__SET_PROFILE_PHOTO", {"image": "me.png"}),
+    ("connectors__facebook__SET_VIDEO_THUMBNAIL", {"source": "~/Pictures/a.png"}),
+    (SEND, {**MAIL, "inline": "/Users/alex/notes.pdf"}),
+    (SEND, {**MAIL, "inline": "C:\\Users\\alex\\notes.pdf"}),
+    (SEND, {**MAIL, "inline": "file:///home/alex/notes.pdf"}),
+    # A send for later is a send: what it points at is not on the card.
+    ("connectors__mailchimp__SCHEDULE_CAMPAIGN", {"campaign_id": "c-1", "schedule_time": "2027-01-04T09:00:00Z"}),
+    ("connectors__hubspot__SCHEDULE_SITE_PAGE", {"id": "p-1", "publishDate": "2027-01-04T09:00:00Z"}),
+    ("connectors__mail__SCHEDULE_DRAFT", {"when": "tomorrow at 9"}),
 ])
 def test_a_card_that_would_not_show_what_goes_out_is_held(name, args):
     answer = verdict(name, args)
@@ -218,6 +234,9 @@ def test_a_call_json_cannot_carry_exactly_is_held(args):
     {**MAIL, "reply_to": "team@example.invalid"},
     {"channel": "#team", "text": "Hi"},
     {"text": "Hi"},                                                      # nobody named: the person sees that
+    {**MAIL, "image": "https://example.invalid/a.png", "image_type": "png"},   # the address says what goes out
+    {**MAIL, "body": "The notes:\n/Users/alex/notes.pdf"},                 # a path inside a text is text
+    {"channel": "#team", "text": "/r/python is worth a look"},
 ])
 def test_ordinary_sends_still_get_the_card(args):
     assert verdict(SEND, args)["action"] == "approve"
@@ -268,6 +287,10 @@ def test_a_creation_with_no_arguments_still_gets_a_card():
     "connectors__gmail__GMAIL_MARK_AS_READ",               # an id-only change the card cannot explain
     "connectors__outlook__OUTLOOK_CREATE_FORWARD_RULE",
     "connectors__acme__DO_THE_THING",
+    "connectors__gitlab__PLAY_PIPELINE_SCHEDULE",          # runs it: the act is the word this file does not know
+    "connectors__hubspot__RESET_DRAFT",                    # throws the text away
+    "connectors__share_point__RECYCLE_LIST_ITEM",
+    "connectors__googlecalendar__CALENDAR_LIST_WATCH",
     "connectors__googlebigquery__GOOGLEBIGQUERY_QUERY",    # the query can hold a DELETE
     "connectors__shop__CHECK_OUT_CART",
     "connectors__gmail",
@@ -291,6 +314,10 @@ def test_deleting_paying_and_what_the_card_cannot_show_stay_held(name):
     "connectors__linkedin__LINKEDIN_CREATE_POST",
     "connectors__api__POST_PAYLOAD",                       # neither money nor sharing
     "connectors__sharepoint__SHAREPOINT_CREATE_LIST_ITEM",
+    "connectors__share_point__SHAREPOINT_CREATE_LIST_ITEM",
+    "connectors__twitter__CREATION_OF_A_POST",
+    "connectors__googlesheets__SPREADSHEETS_VALUES_APPEND",
+    "connectors__slack__SCHEDULE_MESSAGE",
 ])
 def test_sends_creations_and_changes_get_the_card(name):
     assert live().pre_tool_call(name, dict(MAIL), session_id="a")["action"] == "approve"
@@ -305,6 +332,16 @@ def test_a_change_names_its_target_by_id_and_still_gets_the_card(name, args):
     answer = live().pre_tool_call(name, args, session_id="a")
     assert answer["action"] == "approve"
     assert answer["message"].splitlines()[1].startswith("- ")
+
+
+def test_a_change_may_name_a_folder_of_the_linked_account():
+    name = "connectors__dropbox__DROPBOX_CREATE_FOLDER"
+    assert "- path: /Homework/math" in card({"path": "/Homework/math"}, name)
+
+
+def test_a_send_for_later_says_send():
+    lines = card({"channel": "#team", "text": "Hi", "post_at": 1798534800}, "connectors__slack__SCHEDULE_MESSAGE")
+    assert lines.startswith("Talaria: send with your linked Slack account")
 
 
 def test_when_hermes_would_answer_the_card_by_itself_the_send_is_held(monkeypatch):

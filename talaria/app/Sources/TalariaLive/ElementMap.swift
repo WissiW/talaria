@@ -285,9 +285,9 @@ final class ElementMap {
 
     /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already.
     static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8) -> Front {
-        var asked: Set = [app.processIdentifier]
-        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: &asked, app: app, menus: false, whole: true, window: window)
-        return Front(app: app.processIdentifier, title: title, controls: found, cut: found.count >= 400 || Date().timeIntervalSince(start) >= budget)
+        var asked: Set = [app.processIdentifier], left = 0
+        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: &asked, app: app, menus: false, whole: true, window: window, left: &left)
+        return Front(app: app.processIdentifier, title: title, controls: found, cut: left > 0 || Date().timeIntervalSince(start) >= budget)
     }
 
     /// Self-test: a stand-in for the window in front.
@@ -376,7 +376,7 @@ final class ElementMap {
         let chosen = (found + extra).prefix(limit).sorted {
             abs($0.1.minY - $1.1.minY) > 6 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX
         }
-        left?.pointee = found.count + extra.count - chosen.count
+        left?.pointee = found.count + extra.count - chosen.count + (whole ? queue.count : 0)
         return chosen.enumerated().map { ScreenControl(id: $0.offset + 1, role: $0.element.0.role, label: $0.element.2,
                                                        frame: $0.element.1,
                                                        value: $0.element.0.value.prefix(80).replacingOccurrences(of: "\n", with: " "),

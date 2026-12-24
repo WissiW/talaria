@@ -355,14 +355,14 @@ final class Work {
         return true
     }
 
-    /// To do in the page they had, behind: at once when it only writes; else after their yes on the card that shows these very steps. What is
+    /// To do in the page they had, behind: at once when it only writes what holds no secret; else after their yes on the card that shows these very steps. What is
     /// not for behind takes the screen, as anything else does.
     private func act(_ request: Request, _ asked: [[String: Any]], ask: Bool) {
         guard let spot = request.spot, let board = spot.board, let steps = board.steps(asked, ask: ask) else {
             request.spot?.letGo()
             return askScreen(request)
         }
-        guard ask || Hand.asks(steps) else { return act(request, steps, agreed: false) }
+        guard ask || Board.asks(steps) else { return act(request, steps, agreed: false) }
         let shown = clock()
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: board.card(steps), button: .answers(Board.yes(steps), L("Annuler"))), folded: late(request.began)) { [weak self] reply in
             guard let self, reply == .yes else { spot.letGo(); return true }

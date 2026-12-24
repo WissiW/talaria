@@ -53,8 +53,10 @@ enum Trace {
     /// An address by its site, and no key: an error may hold them.
     private static func plain(_ text: String) -> String {
         text.replacingOccurrences(of: #"\b(https?|wss?)://(?:[^\s/?#@"'»]*@)?([^\s/?#"'»]+)[^\s"'»]*"#, with: "$1://$2", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|AIza[\w-]{16,}|AQ\.[\w.-]{16,}|eyJ[\w.-]{20,})"#, with: "[redacted]", options: .regularExpression)
+            .replacingOccurrences(of: keys, with: "[redacted]", options: .regularExpression)
     }
+    /// How the keys of the usual services begin.
+    static let keys = #"\bBearer\s+\S+|\b(?:sk-[\w-]{12,}|[sr]k_(?:live|test)_\w{10,}|gh[a-z]_\w{20,}|github_pat_\w{20,}|A[KS]IA[A-Z0-9]{12,}|xox[a-z]-[\w-]{10,}|AIza[\w-]{16,}|AQ\.[\w.-]{16,}|eyJ[\w.-]{20,})"#
 
     /// What is typed, said, answered, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }

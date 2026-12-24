@@ -490,6 +490,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Already there, “%@”: %@", "Ya escrito, «%@»: %@", "Steht schon da, „%@“: %@"),
     "Déjà coché : « %@ ».":
         ("Already ticked: “%@”.", "Ya marcado: «%@».", "Schon angehakt: „%@“."),
+    "La page dit : « %@ ».":
+        ("The page says: “%@”.", "La página dice: «%@».", "Auf der Seite steht: „%@“."),
     "J'appuie sur « %@ ».":
         ("I press “%@”.", "Pulso «%@».", "Ich drücke auf „%@“."),
     "Texte":

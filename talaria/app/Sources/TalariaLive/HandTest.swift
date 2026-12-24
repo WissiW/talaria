@@ -543,8 +543,8 @@ private final class HandStage {
         }
         let words = "Mardi me va, à 10 h 👩\u{200d}💻."
         guard ask(#"[{"do":"write","name":"Commentaire","text":"\#(words)"},{"do":"press","name":"Publier"}]"#) else { return SelfTest.row("Toute la chaîne", nil, "« Devant » n'est pas passée devant") }
-        let carded = until(15) { text() == L("Dans « %@ » :", "Ouvrage") + "\n" + L("« %@ » : %@", "Commentaire", words) + "\n" + L("J'appuie sur « %@ ».", "Publier") }
-        SelfTest.row("1. La carte montre la page, le texte et le bouton", carded, text().replacingOccurrences(of: "\n", with: " / "))
+        let carded = until(15) { text() == L("Dans « %@ » :", "Ouvrage") + "\n" + L("« %@ » : %@", "Commentaire", words) + "\n" + L("La page dit : « %@ ».", "Le café du matin ?") + "\n" + L("J'appuie sur « %@ ».", "Publier") }
+        SelfTest.row("1. La carte montre la page, le texte, la question au-dessus et le bouton", carded, text().replacingOccurrences(of: "\n", with: " / "))
         guard carded else { return }
         let pointer = CGEvent(source: nil)?.location, clips = NSPasteboard.general.changeCount, losses = DispatchQueue.main.sync { front.losses }
         usleep(900_000)
@@ -594,7 +594,7 @@ private final class HandStage {
         bring(app.processIdentifier)
         _ = until(8) { work = self.paper("fiche.html", app); return work != nil }
         for (row, title, moved) in [("8. « OK », sa question n'a pas bougé : fait derrière", "Printemps", false), ("9. « OK », sa question a changé pendant la carte : pas d'appui", "Automne", true)] {
-            guard ask(#"[{"do":"write","name":"Titre","text":"\#(title)"},{"do":"press","name":"OK"}]"#), until(15, { text() == L("Dans « %@ » :", "Fiche") + "\n" + L("« %@ » : %@", "Titre", title) + "\n" + L("J'appuie sur « %@ ».", "OK") }) else {
+            guard ask(#"[{"do":"write","name":"Titre","text":"\#(title)"},{"do":"press","name":"OK"}]"#), until(15, { text() == L("Dans « %@ » :", "Fiche") + "\n" + L("« %@ » : %@", "Titre", title) + "\n" + L("La page dit : « %@ ».", "Enregistrer la fiche de Léa ? · Vue par (Moi)") + "\n" + L("J'appuie sur « %@ ».", "OK") }) else {
                 SelfTest.row(row, nil, text()); continue
             }
             if moved { button("Changer de fiche") }

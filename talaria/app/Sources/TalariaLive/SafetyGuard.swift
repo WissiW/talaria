@@ -1072,14 +1072,14 @@ final class SafetyGuard {
         return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { known.contains(String($0)) })
     }
 
-    /// What a box for a password is called; and one for a code, a card or an account, where nothing is written behind (Board).
+    /// What a box for a password is called; and one for a code, a key, a card, an account or an identity, where nothing is written behind (Board): one such
+    /// word is enough.
     static let passwords = "mots? de passe|mdp|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin"
-    static let secrets = passwords + "|pwd|wachtwoord|senha|parola|otp|[2m]fa|\\w*token|jeton|iban|bic|swift|rib|cb|ssn|cryptogramme|cv[vc]2?|expir\\w*|ablauf\\w*|caducidad|vencimiento|gultig bis|mm (?:aa|yy|jj)(?:aa|yy|jj)?"
-        + "|(?:card|account|routing|security|verification|confirmation|access|login|recovery|backup|sort|sms|factor|time|auth\\w*) (?:number|no|code|key|phrase|answer|question)|(?:private|secret|api|seed) (?:key|phrase)"
-        + "|(?:credit|debit|bank|payment|name on) card|card ?holder|bank (?:account|details)|(?:numero|no?|num|code|titulaire|nom sur) (?:de |du |d )?(?:la |votre |ta |ma |mon )?(?:carte|compte)|carte (?:bancaire|bleue|de (?:credit|debit|paiement))"
-        + "|(?:compte|coordonnees) bancaires?|code (?:recu|(?:a|en) \\d+ chiffres|d (?:acces|activation|authentification)|de (?:la |votre |ta )?(?:carte|connexion|confirmation|securite|validation|verification))"
-        + "|cles? (?:api|privee?s?|secretes?)|phrase (?:secrete|de (?:passe|recuperation))|question (?:secrete|de securite)|securite sociale|tarjeta|cuenta bancaria|numero de cuenta|codigo de \\w+|(?<!palabra )clave|frase (?:secreta|de recuperacion)"
-        + "|karten(?:nummer|inhaber)|kreditkarte\\w*|konto(?:nummer|inhaber)|bankverbindung|bankleitzahl|\\w*schlussel|(?:bestatigungs|sicherheits|zugangs|einmal)code|pruf(?:nummer|ziffer)|kaartnummer|numero della carta"
+    static let secrets = passwords + "|(?!postcode)(?<!zip )\\w*(?:code|codigo)(?! postal)|m?tan|otp|[2m]fa|pwd|pass(?:e|wd|key|port|eport)?|mot ?de ?passe|reisepass\\w*|pasaporte|wachtwoord|senha|parola"
+        + "|\\w*secret[aeos]{0,2}|geheim\\w*|\\w*token|jeton|(?:api)?keys?|(?<!mots? )cles?|(?<!palabras? )claves?|\\w*schlussel|seed|mnemo\\w*|(?:word|pass|recovery) phrase|(?:frase|phrase) de recuperac?t?ion"
+        + "|securi(?:te|ty)|secu|seguridad|sicherheit\\w*|social security|ssn|nir|nif|dni|nie|identite|identifiants?|steuer\\w*|fiscal\\w*|tax|maiden|jeune fille|soltera|geburtsname"
+        + "|cards?|cardnum\\w*|carte|carta|tarjeta|\\w*karten?\\w*|kaartnummer|cc ?(?:num\\w*|csc|exp\\w*)|cb|cid|ccv|csc|cv[vc]|cryptogramme|pruf\\w*|expir\\w*|ablauf\\w*|caducidad|vencimiento|gultig bis|mm (?:aa|yy|jj)\\w*"
+        + "|comptes?(?! rendu)|accounts?|accountnumber|cuenta|konto\\w*|bank\\w*|bancaires?|iban|bic|swift|rib|clabe|cbu|blz|aba|routing"
 
     /// The text typed, as it may be shown: a password's field hides it.
     static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {

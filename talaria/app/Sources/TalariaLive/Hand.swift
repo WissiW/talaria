@@ -585,7 +585,7 @@ class WindowPaper: Paper {
             if Self.says(node) { return true }
             if Self.control(node)?.lit == true { return false }   // a page may have made it again since: that one is no longer there
         }
-        return places.contains { $0.kind == .button && kept[$0.id].map(Self.says) ?? false }
+        return places.contains { [.button, .tick].contains($0.kind) && kept[$0.id].map(Self.says) ?? false }
     }
 
     func press(_ place: Int) {

@@ -4,7 +4,7 @@
 <h2 id="ask">Enregistrer la fiche de Léa ?</h2>
 <p><label>Vue par <select><option>Moi<option>Tous</select></label></p>
 <label>Titre <input id="box"></label> <button id="ok" disabled>OK</button>
-<p><button id="turn">Changer de fiche</button></p><p id="journal"></p>
+<p><button id="turn" aria-pressed="false">Changer de fiche</button></p><p id="journal"></p>
 <script>
 const diary = { sent: [] };
 function tell() { journal.textContent = JSON.stringify(diary); }

@@ -2539,6 +2539,7 @@ enum SelfTest {
             for (lines, said) in [(["# Résilier mon abonnement", "[Motif→Voilà]", "(Valider)"], says("Résilier mon abonnement")), (["# Signature du bail", "En validant, vous signez le contrat.", "[Votre nom complet→Léa Exemple]", "(Valider)"], says("Signature du bail", "En validant, vous signez le contrat.")),
                                   (["# Webhooks", "[Payload URL→https://exemple.invalid/x]", "(Save)"], says("Webhooks")), (["# Rôle de Paul", "▾ Rôle=Administrateur", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul", "Rôle (Administrateur)")),
                                   (["Le café du matin ?", "(Suivre)", "[Commentaire→Bravo]", "(Publier)"], says("Le café du matin ?")),
+                                  (["Camille", ": on se voit vendredi ?", "[Commentaire→Oui]", "(Publier)"], says("on se voit vendredi ?")),   // a name in bold cuts the line
                                   (["# Répondre à Camille", "| # Tendances pour toi", "[Commentaire→Bravo]", "(Publier)"], says("Répondre à Camille")), (["| # Rôle de Paul", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul"))] {
                 pages("La carte dit ce que la page demande : \(lines[0])", [lines]) { $0?.contains("\n\(said)\n") == true }
             }
@@ -2644,6 +2645,11 @@ enum SelfTest {
                 check("Elle dit la vérité : \(name)", told && paper.presses == presses && presses <= 1 && look { spot.acts == 1 && spot.backs == 0 }, "\(text()), \(paper.presses) appui")
                 fresh()
             }
+            let dumb = askThere(publish); _ = until { text() == card2 }
+            dumb.says = { _ in false }
+            yes()
+            check("Un bouton qui ne dit pas qu'il se presse : elle demande l'écran au lieu de renoncer", until(4) { text() == screen && mode() == .confirm } && dumb.typed + dumb.presses == 0, "\(text())")
+            fresh()
             ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == "Le musée ouvre à 10 h demain." }
             check("Une réponse donnée, la page n'est plus gardée", look { spot.freed == 1 }, "\(look { spot.freed })")
             fresh()

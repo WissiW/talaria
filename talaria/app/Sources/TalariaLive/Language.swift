@@ -488,4 +488,56 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("The conversation is opening. Ask me again in a moment.", "La conversación se está abriendo. Pídemelo otra vez en un momento.", "Das Gespräch öffnet sich gerade. Frag mich gleich noch mal."),
     "mets le plugin Talaria à jour":
         ("update the Talaria plugin", "actualiza el plugin Talaria", "aktualisiere das Talaria-Plugin"),
+    "Dans « %@ » :":
+        ("In “%@”:", "En «%@»:", "In „%@“:"),
+    "« %@ » : %@":
+        ("“%@”: %@", "«%@»: %@", "„%@“: %@"),
+    "Déjà écrit, « %@ » : %@":
+        ("Already there, “%@”: %@", "Ya escrito, «%@»: %@", "Steht schon da, „%@“: %@"),
+    "Déjà coché : « %@ ».":
+        ("Already ticked: “%@”.", "Ya marcado: «%@».", "Schon angehakt: „%@“."),
+    "La page dit : « %@ ».":
+        ("The page says: “%@”.", "La página dice: «%@».", "Auf der Seite steht: „%@“."),
+    "J'appuie sur « %@ ».":
+        ("I press “%@”.", "Pulso «%@».", "Ich drücke auf „%@“."),
+    "Texte":
+        ("Text", "Texto", "Text"),
+    "Envoyer":
+        ("Send", "Enviar", "Senden"),
+    "Publier":
+        ("Publish", "Publicar", "Veröffentlichen"),
+    "C'est écrit. Je n'ai rien envoyé.":
+        ("It's written. I sent nothing.", "Está escrito. No he enviado nada.", "Es steht da. Ich habe nichts gesendet."),
+    "J'ai appuyé sur « %@ » : la page a pris le texte.":
+        ("I pressed “%@”: the page took the text.", "He pulsado «%@»: la página ha tomado el texto.", "Ich habe auf „%@“ gedrückt: Die Seite hat den Text übernommen."),
+    "C'est fait : j'ai appuyé sur « %@ ».":
+        ("It's done: I pressed “%@”.", "Hecho: he pulsado «%@».", "Erledigt: Ich habe auf „%@“ gedrückt."),
+    "J'ai appuyé sur « %@ », mais je n'ai pas vu le résultat. Regarde la page avant de recommencer.":
+        ("I pressed “%@”, but I didn't see the result. Check the page before trying again.", "He pulsado «%@», pero no he visto el resultado. Mira la página antes de repetir.", "Ich habe auf „%@“ gedrückt, aber das Ergebnis nicht gesehen. Sieh auf der Seite nach, bevor du es noch mal versuchst."),
+    "Je n'ai rien écrit ni envoyé.":
+        ("I wrote nothing and sent nothing.", "No he escrito ni enviado nada.", "Ich habe nichts geschrieben und nichts gesendet."),
+    "Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.":
+        ("The text is on the page, or on its way there. I sent nothing.", "El texto está en la página, o está llegando. No he enviado nada.", "Der Text ist auf der Seite oder kommt gleich. Ich habe nichts gesendet."),
+    "Une partie est faite : regarde la page. Je n'ai rien envoyé.":
+        ("Part of it is done: check the page. I sent nothing.", "Una parte está hecha: mira la página. No he enviado nada.", "Ein Teil ist erledigt: Sieh auf der Seite nach. Ich habe nichts gesendet."),
+    "« %@ » contient déjà un texte : je n'y touche pas.":
+        ("“%@” already holds some text: I leave it alone.", "«%@» ya tiene un texto: no lo toco.", "In „%@“ steht schon ein Text: Den lasse ich in Ruhe."),
+    "La page a changé, ou elle n'est plus là.":
+        ("The page changed, or it is gone.", "La página ha cambiado, o ya no está.", "Die Seite hat sich geändert oder ist weg."),
+    "Tu te sers de cette fenêtre : je te laisse la main.":
+        ("You are using this window: I leave it to you.", "Estás usando esta ventana: te la dejo.", "Du benutzt dieses Fenster gerade: Ich überlasse es dir."),
+    "Je n'y arrive plus d'ici : affiche la page, puis redemande-moi.":
+        ("I can't do it from here any more: show the page, then ask me again.", "Desde aquí ya no puedo: muestra la página y vuelve a pedírmelo.", "Von hier geht es nicht mehr: Zeig die Seite an und frag noch mal."),
+    "Le bouton « %@ » est éteint.":
+        ("The “%@” button is greyed out.", "El botón «%@» está desactivado.", "Der Knopf „%@“ ist ausgegraut."),
+    "Je n'arrive pas à appuyer d'ici.":
+        ("I can't press it from here.", "Desde aquí no consigo pulsar.", "Von hier aus kann ich nicht drücken."),
+    "Je ne vois pas encore le texte dans sa case.":
+        ("I can't see the text in its box yet.", "Todavía no veo el texto en su casilla.", "Ich sehe den Text noch nicht in seinem Feld."),
+    "La page ne contient plus ce que tu as vu.":
+        ("The page no longer holds what you saw.", "La página ya no tiene lo que has visto.", "Auf der Seite steht nicht mehr, was du gesehen hast."),
+    "Ton écran est verrouillé.":
+        ("Your screen is locked.", "Tu pantalla está bloqueada.", "Dein Bildschirm ist gesperrt."),
+    "Cette page est protégée : je n'y touche pas.":
+        ("This page is protected: I leave it alone.", "Esta página está protegida: no la toco.", "Diese Seite ist geschützt: Ich lasse sie in Ruhe."),
 ]

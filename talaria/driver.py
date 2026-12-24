@@ -114,7 +114,7 @@ PLAIN = set("envoyer envoie ecrire ecris send write enviar escribir escribe send
 BOX = PLAIN | set("entrez entrer saisissez saisir redigez rediger composez composer tapez taper compose type your votre ton texte text sms imessage "
                   "ecrivez envoyez ici here start aqui tu su eingeben verfassen deine ihre hier dans in en im".split())
 REPLIES = {"repondre", "repondez", "reply", "responder", "antworten"}
-_SECRET_RE = re.compile(r"\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\b")
+_SECRET_RE = re.compile(r"\b(?:mots? de passe|mdp|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\b")
 MASK = "••••"   # a password, as its own field shows it
 UNSURE = "\0"    # after a draft of the request before: the model knows of it
 _MARKED_RE = re.compile(r"(?i)[\[(]\s*masqu[ée]\s*[\])]")   # MARK, as a model writes it back

@@ -1077,10 +1077,18 @@ final class SafetyGuard {
         return (rest != text, others: place.contains("#") || !rest.split(separator: " ").allSatisfy { known.contains(String($0)) })
     }
 
+    /// What a box for a password is called; and one for a code, a key, a card, an account or an identity, where nothing is written behind (Board): one such
+    /// word is enough.
+    static let passwords = "mots? de passe|mdp|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin"
+    static let secrets = passwords + "|(?!postcode)(?<!zip )\\w*(?:code|codigo)(?! postal)|m?tan|otp|[2m]fa|pwd|pass(?:e|wd|key|port|eport)?|mot ?de ?passe|reisepass\\w*|pasaporte|wachtwoord|senha|parola"
+        + "|\\w*secret[aeos]{0,2}|geheim\\w*|\\w*token|jeton|(?:api)?keys?|(?<!mots? )cles?|(?<!palabras? )claves?|\\w*schlussel|seed|mnemo\\w*|(?:word|pass|recovery) phrase|(?:frase|phrase) de recuperac?t?ion"
+        + "|securi(?:te|ty)|secu|seguridad|sicherheit\\w*|social security|ssn|nir|nif|dni|nie|identite|identifiants?|steuer\\w*|fiscal\\w*|tax|maiden|jeune fille|soltera|geburtsname"
+        + "|cards?|cardnum\\w*|carte|carta|tarjeta|\\w*karten?\\w*|kaartnummer|cc ?(?:num\\w*|csc|exp\\w*)|cb|cid|ccv|csc|cv[vc]|cryptogramme|pruf\\w*|expir\\w*|ablauf\\w*|caducidad|vencimiento|gultig bis|mm (?:aa|yy|jj)\\w*"
+        + "|comptes?(?! rendu)|accounts?|accountnumber|cuenta|konto\\w*|bank\\w*|bancaires?|iban|bic|swift|rib|clabe|cbu|blz|aba|routing"
+
     /// The text typed, as it may be shown: a password's field hides it.
     static func shown(_ text: String, in field: String, at point: CGPoint?) -> String {
-        let secret = "\\b(?:mots? de passe|password|passwort|kennwort|contrasena|passphrase|passcode|code secret|(?:code )?pin)\\b"
-        return !text.isEmpty && (has(Snapper.normalize(field), secret) || Inspector.hidesText(at: point)) ? "••••" : text
+        !text.isEmpty && (has(Snapper.normalize(field), "\\b(?:\(passwords))\\b") || Inspector.hidesText(at: point)) ? "••••" : text
     }
 
     /// What a message's own box or a site's title says beside `plainWords`: that names no conversation.

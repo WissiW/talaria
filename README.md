@@ -57,7 +57,11 @@ hermes talaria app --open
 ```
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
-On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen.
+On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen. “Reply that Tuesday suits me”
+is written in the page you were looking at, behind what you are doing. Behind, it fills empty boxes and presses Send, Reply,
+Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled. Before it presses, a card shows you the
+exact text, the title or question above the button and its exact name, and waits for your yes. For any other button, to tick
+a box, or when the page speaks of money, of deleting or of giving an access there, it asks for your screen.
 
 ### Update
 
@@ -153,6 +157,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
   your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
   approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.
+- **It takes a page at its word.** Talaria knows a button by the name the page gives it, not by the word painted on it. A badly
+  made or dishonest page can show “Cancel” and call it “Send”: the question then says “Send”.
 - **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
 - **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the
@@ -160,8 +166,9 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   Your voice goes to the voice service you chose; Gemini Live on a Mac also gets pictures of your screen for as long as
   the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
-  your voice stays on your Mac; your request goes to the model you chose, the picture of the window in front only if the
-  request is about it, and what your agent knows about you only if it is needed. Nothing comes to us.
+  your voice stays on your Mac; your request goes to the model you chose. If the request is about the window in front, its
+  picture goes too, with the names of the empty boxes of the whole page, even those you have to scroll to, and of the few
+  buttons Talaria may press there. What your agent knows about you goes only if it is needed. Nothing comes to us.
 - **Your numbers and passwords are covered first:** the card numbers, IBANs, keys and passwords Talaria recognises, in what
   it reads on your screen, on a page or in your agent's notes. A number that looks like one of them may be covered too.
   Talaria can neither read a covered number out to you, nor copy it, nor type it.

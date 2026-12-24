@@ -165,14 +165,27 @@ enum Judge {
     /// name. No more than one sign over `limit`.
     static func shown(_ text: String, limit: Int = .max, marks: Bool = false) -> String {
         var out = "".unicodeScalars, count = 0, gap = false
-        for scalar in text.unicodeScalars where count <= limit {
-            if scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .privateUse || (0xfff9...0xfffb).contains(scalar.value) { continue }
+        let all = Array(text.unicodeScalars)
+        for (at, scalar) in all.enumerated() where count <= limit {
+            let hidden = scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .privateUse || (0xfff9...0xfffb).contains(scalar.value)
+            if hidden, gap || !draws(scalar, after: out.last, before: all.indices.contains(at + 1) ? all[at + 1] : nil) { continue }
             if blank(scalar) { gap = count > 0; continue }
             if gap { out.append(" "); count += 1; gap = false }
             out.append(marks ? scalar : ["[": "(", "]": ")", "«": "\"", "»": "\""][scalar] ?? scalar)
             count += 1
         }
         return String(out)
+    }
+
+    /// A sign that is part of the emoji it is in: it joins two into one, or gives one its colours. Without it, that is another drawing.
+    private static func draws(_ sign: Unicode.Scalar, after last: Unicode.Scalar?, before next: Unicode.Scalar?) -> Bool {
+        guard let last else { return false }
+        let emoji = { (scalar: Unicode.Scalar) in scalar.properties.isEmoji && !scalar.isASCII }
+        switch sign.value {
+        case 0xfe0f: return emoji(last) || last.properties.isEmoji && next?.value == 0x20e3
+        case 0x200d: return (emoji(last) || last.value == 0xfe0f) && next.map(emoji) ?? false
+        default: return false
+        }
     }
 
     private static func cut(_ text: String, _ length: Int) -> String {

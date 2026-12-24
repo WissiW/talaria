@@ -8,6 +8,12 @@ protocol Spot: AnyObject {
     /// Brought back in front. False: it is gone. `page`: what was asked acts on the page itself, so a browser must still show the
     /// one they had. Told on the main thread.
     func comeBack(page: Bool, _ done: @escaping (Bool) -> Void)
+    /// What can be done in it behind, once it was seen; nil when nothing can.
+    var board: Board? { get }
+    /// Does these steps there, once: whatever comes of it, there is no second time. `agreed`: they said yes to them. Not on the main thread.
+    func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome
+    /// Nothing more will be done in it.
+    func letGo()
 }
 
 /// Its picture is taken at once, covered (ScreenStreamer) and stays on the Mac: it leaves only if the request is found to be about it.
@@ -21,6 +27,11 @@ final class MacSpot: Spot {
     private var shot: (picture: Data, window: Veil.Window, page: Veil.Page)?
     private var covered = false      // something in it is under a grey box
 
+    // What can be done in it behind, read after the picture: what waits for the picture does not wait for this.
+    private var paper: Paper?
+    private let kept = Locked<Board?>(nil)
+    private var asked: Date?   // its browser listed no page: it was asked for all it can say, and has until then
+
     /// Why there is no picture: what it would show is protected, macOS does not let Talaria see, or it was not had in time.
     enum Why: String { case protected, access, missed }
     private var why = Why.missed
@@ -28,7 +39,7 @@ final class MacSpot: Spot {
     init() { queue.async { self.take() } }
     /// Self-test: a picture taken a moment ago, or none.
     init(shot: (picture: Data, window: Veil.Window, page: Veil.Page)?, then: Veil.Page? = nil) { self.shot = shot; self.then = then }
-    init(photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader) { queue.sync { self.keep(photo, window, page, reader) } }
+    init(photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader) { queue.sync { self.cover(photo, window, page, reader) } }
 
     private func take() {
         app = Inspector.frontApp()
@@ -46,15 +57,89 @@ final class MacSpot: Spot {
         let after = Self.again(there), now = read(after ?? there, 1.5)
         if let refused = Self.refused(there, page, after: after, now) { why = refused; return }
         if page.address == nil { page = now } else if now.address != nil, now.address != page.address { then = now }
-        keep(photo, there, page)
+        cover(photo, there, page)
+        guard shot != nil else { return }
+        let pid = app.processIdentifier, late = there.browser && page.address == nil
+        if late, !Settings.shared.data.webAccessibility { return }
+        // It may say all it can for the request before: this one needs it too.
+        guard late || there.browser && WindowPaper.isAsked(pid) else { return keep(asks: false) }
+        WindowPaper.full(true, pid)
+        guard late else { return keep(asks: true) }
+        asked = Date().addingTimeInterval(4)   // two seconds, as was measured
+        wake()
     }
 
     /// Read and covered while they are still speaking, like any picture of the screen. One that could not be read is not kept.
-    private func keep(_ photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader = .shared) {
+    private func cover(_ photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader = .shared) {
         let size = window.frame.size, (app, theirs) = (app, self.window)
         defer { reader.forget() }
         guard let small = ScreenReader.scaled(photo, to: ScreenStreamer.frameSize(display: size, maxWidth: 0)), let left = ScreenStreamer.covered(photo, small, of: window.frame, by: reader, fields: { ElementMap.shown(in: theirs, of: app) }) else { return }
         (shot, covered) = ((left.jpeg, window, page), left.covered)
+    }
+
+    /// Looks again for a page that was asked for, until it is there or its time is up.
+    private func wake() {
+        guard let asked, let window, let shot else { return }
+        let now = Veil.read(window, until: Date().addingTimeInterval(0.5))
+        guard now.address != nil, !now.late else {
+            if Date() < asked { return queue.asyncAfter(deadline: .now() + 0.1) { self.wake() } }
+            return letItBe()
+        }
+        // It is judged as if it had been read before the picture, and it has to be the page in it.
+        guard Self.mayLeave(shot.window, now) else {
+            (self.shot, why) = (nil, .protected)
+            return letItBe()
+        }
+        guard Self.again(shot.window)?.title == shot.window.title else { return letItBe() }
+        page = now
+        self.shot?.page = now
+        self.asked = nil
+        keep(asks: true)
+    }
+
+    private func letItBe() {
+        if asked != nil, let app { WindowPaper.full(false, app.processIdentifier) }
+        asked = nil
+    }
+
+    private func keep(asks: Bool) {
+        guard let app, let window, let shot else { return }
+        let began = Date(), browser = shot.window.browser
+        let paper = browser ? PagePaper(app: app, window: window, page: shot.page, asks: asks) : WindowPaper(app: app, window: window)
+        guard let paper, !paper.isPage else {
+            if asks { WindowPaper.full(false, app.processIdentifier) }
+            return
+        }
+        // Not for longer than a request takes: put back, its browser forgets these controls.
+        if asks { queue.asyncAfter(deadline: .now() + 120) { [weak self] in paper.full(false); self?.forget() } }
+        let board = Board(paper, front: ElementMap.front(window, of: app, title: paper.name), web: browser)
+        self.paper = paper
+        kept.withLock { $0 = board }
+        Trace.log("DERRIÈRE \(paper.site) : \(board.places.count) contrôles, \(board.offered.count) proposés, \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+    }
+
+    private func forget() {
+        paper = nil
+        kept.withLock { $0 = nil }
+    }
+
+    var board: Board? { kept.withLock { $0 } }
+
+    func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome {
+        queue.sync {
+            guard let paper, let board, let app, let window else { return .not(.away, done: 0) }
+            defer { paper.full(false); forget() }
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: stopped,
+                            still: { board.still($0, ElementMap.front(window, of: app, title: paper.name)) })
+        }
+    }
+
+    func letGo() {
+        queue.async {
+            self.letItBe()
+            self.paper?.full(false)
+            self.forget()
+        }
     }
 
     /// What protects the page in front. Its browser is asked by AppleScript only when accessibility could not tell: that holds the
@@ -126,6 +211,7 @@ final class MacSpot: Spot {
 
     func seen() -> [String: Any] {
         queue.sync {
+            while asked != nil { usleep(50_000); wake() }
             func without(_ why: Why) -> [String: Any] {
                 Trace.log("DERRIÈRE fenêtre sans image : \(why.rawValue)")
                 return ["hidden": true, "why": why.rawValue]
@@ -137,12 +223,13 @@ final class MacSpot: Spot {
             if shot.window.browser, shot.page.address == nil, let hidden = Self.again(shot.window) == nil ? .missed : Self.hidden(shot.window) { return without(hidden) }
             func isLetter(_ page: Veil.Page, _ title: String) -> Bool { SafetyGuard.isLetter(app: shot.window.names, browser: shot.window.browser, address: page.address, title: title) }
             let letter = isLetter(shot.page, shot.window.title) || then.map { isLetter($0, $0.name) } ?? false
-            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter].merging(covered ? ["covered": true] : [:]) { $1 }
+            return ["image": shot.picture.base64EncodedString(), "app": app?.localizedName ?? "", "title": title, "personal": letter, "controls": board?.listed ?? []].merging(covered ? ["covered": true] : [:]) { $1 }
         }
     }
 
     func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) {
         queue.async {
+            self.letItBe()
             let there = self.raise(page)
             DispatchQueue.main.async { done(there) }
         }

@@ -40,6 +40,8 @@ enum SelfTest {
                 routing()
             } else if arguments.contains("--agenda") {
                 agendaTrial()
+            } else if arguments.contains("--hand") {
+                handTrial(arguments)
             } else if let index = arguments.firstIndex(of: "--find"), arguments.count > index + 1 {
                 findApps(Array(arguments[(index + 1)...]))
             } else if let index = arguments.firstIndex(of: "--scenario"), arguments.count > index + 1 {
@@ -987,7 +989,7 @@ enum SelfTest {
     }
 
     /// A made-up ear: no microphone, no recogniser, no permission.
-    private final class FakeEar: Ear {
+    final class FakeEar: Ear {
         var onSound: ((Double) -> Void)?
         var onEnd: ((Heard) -> Void)?
         var isOpen = false, finished = false, dropped = false, brief = false, words = ""
@@ -1432,12 +1434,22 @@ enum SelfTest {
     /// The window they had in front, made up.
     private final class FakeSpot: Spot {
         var there = true, backs = 0, page = false
-        func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba"] }
+        func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba", "controls": board?.listed ?? []] }
         func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(there) }
+        // Where something can be done: an invented page, on its own clock.
+        var paper: FakePaper?, acts = 0, freed = 0
+        private(set) var board: Board?
+        func open(_ paper: FakePaper, _ front: Front) { paper.told = paper.real; self.paper = paper; paper.around = front; board = Board(paper, front: front, web: true); paper.calls = []; paper.told = [:] }
+        func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome {
+            guard let paper, let board else { return .not(.away, done: 0) }
+            (self.board, acts) = (nil, acts + 1)
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { _ in false }, stopped: stopped, still: { board.still($0, paper.around) }, clock: paper.clock)
+        }
+        func letGo() { board = nil; freed += 1 }
     }
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
-    private static let workBrain = """
+    static let workBrain = """
     import json, select, sys, threading, time
     log = open(sys.argv[1], "a")
     def say(m): sys.stdout.write(json.dumps(m) + "\\n"); sys.stdout.flush()
@@ -1446,6 +1458,7 @@ enum SelfTest {
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
+    page = ""
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
@@ -1453,9 +1466,15 @@ enum SelfTest {
         done = {"type": "done", "id": i, "text": "Fait."}
         if kind == "quit": break
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
+        if kind == "results" and page:
+            steps = json.loads(page[page.index("["):])
+            for s in steps:   # by its name, as a model finds it in the list
+                if "name" in s: s["id"] = next((c["id"] for c in m.get("controls", []) if c["name"] == s["name"] and c["kind"] == {"write": "box", "press": "button"}.get(s["do"])), -1)
+            say({**done, "text": "", "act": steps, **({"ask": True} if "souvenir" in page else {})}); page = ""; continue
         if kind == "results": say({**done, "text": "C'est un mail sur " + m.get("title", "?"), "personal": True})
         if kind != "task": continue
         if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."}); "longuement" in text and later(0.5, {"type": "announce", "text": "# Les trois devis\\n" + "**Devis B** : le moins cher, livré en `10 jours`.\\n" * 20 + "Voir le compa", "missing": 640})
+        elif "Dans la page" in text: page = text; say({"type": "look", "id": i})
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}})
         elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
         elif "Confie" in text: say({"type": "tool", "id": i, "name": "ask_agent", "about": "", "chars": 10}); say(done); later(2, {"type": "announce", "text": "Ton rapport est prêt."})
@@ -1770,7 +1789,7 @@ enum SelfTest {
         Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
-        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
+        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
         Trace.testSink = nil
         noted.lock()
@@ -2303,12 +2322,352 @@ enum SelfTest {
         let busy = works()
         look { behind.tuck() }; press(0.1); wait(0.2); square(); fresh()
         check("Ce qui se fait derrière se dit à Hermes", quiet && busy && !works(), "\(quiet), \(busy)")
+        // What can be done in the page they had, behind: never in front, a button only after their yes on the card that shows it all, nothing twice.
+        func behindThePage() {
+            let settings = Settings.shared.data, rules = plugin()
+            check("Les règles de Hermes se lisent", rules != nil, "talaria/app/Tests/guard_lists.py ne répond pas")
+            Settings.shared.applyGuard(rules)
+            func named(_ controls: [(role: String, name: String)], cut: Bool = false) -> Front {
+                Front(app: 1, title: "Page", controls: controls.enumerated().map { ScreenControl(id: $0.offset, role: $0.element.role, label: $0.element.name, frame: .zero) }, cut: cut)
+            }
+            func around(_ places: [Place]) -> Front { named([("AXStaticText", "Un article sur la bière")] + places.map { ($0.kind == .box ? "AXTextField" : $0.kind == .tick ? "AXCheckBox" : "AXButton", $0.name) }) }
+            /// Asked of that page; what the stand-in brain answers is in the words themselves.
+            func askThere(_ steps: String, _ held: [Int: FakePaper.Held] = [:], _ places: [Place] = desk, _ front: Front? = nil, words: String = "Dans la page", _ change: (FakePaper) -> Void = { _ in }) -> FakePaper {
+                let paper = FakePaper(places, held)
+                change(paper)
+                look { spot.open(paper, front ?? around(places)) }
+                ask("\(words) \(steps)", reads: false)
+                return paper
+            }
+            func write(_ id: Int, _ text: String) -> String { #"{"do":"write","id":\#(id),"text":"\#(text)"}"# }
+            func untouched(_ paper: FakePaper) -> Bool { paper.typed == 0 && paper.presses == 0 && !paper.calls.contains("show") }
+            let publish = "[\(write(1, "Bravo !")),{\"do\":\"press\",\"id\":2}]"
+            let card2 = L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Commentaire", "Bravo !") + "\n" + L("J'appuie sur « %@ ».", "Publier")
+            var notes: [String] = []
+            Trace.testSink = { line in noted.lock(); notes.append(line); noted.unlock() }
+
+            var paper = askThere(publish, [5: .init(text: "Léa")])
+            let carded2 = until { text() == card2 }, given = (sent("results").last?["controls"] as? [[String: Any]] ?? [])
+            check("Avec l'image partent les noms de ses cases vides et des boutons permis, rien d'autre",
+                  given.map { "\($0["id"] ?? "") \($0["kind"] ?? "") \($0["name"] ?? "") \($0["of"] ?? "")\($0["on"] ?? "")" }
+                    == ["1 box Commentaire ", "2 button Publier 1", "4 button Ajouter une note ", "6 box Ville ", "8 button Enregistrer ", "9 button Envoyer "]
+                    && !"\(sent("results").last ?? [:])".contains("Léa"), "\(given)")
+            check("Un bouton : la carte montre la page, chaque texte et le nom du bouton, et rien n'est encore écrit",
+                  carded2 && mode() == .confirm && look { behind.activity.line?.button == .answers(L("Publier"), L("Annuler")) } && untouched(paper), "\(text()), \(paper.calls)")
+            yes()
+            check("« Publier » : ces pas-là, une fois, derrière", until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Publier") } && paper.sent == ["Bravo !"] && paper.presses == 1 && look { spot.acts == 1 && spot.backs == 0 && session.phase == .idle }, "\(text()), \(paper.sent), \(look { spot.backs })")
+            yes(); wait(0.3)
+            check("… et le même oui ne sert pas deux fois", paper.presses == 1 && look { spot.acts == 1 }, "\(paper.presses)")
+            fresh()
+
+            paper = askThere(publish); _ = until { text() == card2 }
+            ask("oui", reads: false); wait(0.6)
+            let spoken2 = untouched(paper)
+            _ = until { text() == card2 }; wait(0.6); no(); wait(0.4)
+            ask("stop", reads: false); wait(0.3)   // the stand-in answers nothing to « oui »
+            check("Ni un « oui » dit touche tenue, ni « Annuler » n'y touchent", spoken2 && untouched(paper) && look { spot.acts == 0 }, "\(spoken2), \(paper.calls)")
+            fresh()
+
+            // Writing alone.
+            paper = askThere("[\(write(1, "Bravo !")),\(write(6, "Lille"))]")
+            check("Écrire seulement : fait sans demander, et elle dit que rien n'est parti", until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && mode() == .muted && paper.real[1]?.text == "Bravo !" && paper.real[6]?.text == "Lille" && paper.presses == 0 && look { spot.backs == 0 },
+                  "\(text()), \(paper.calls)")
+            fresh()
+            paper = askThere("[\(write(1, "Bravo !"))]") { paper in paper.during = { if $0 == "type" { Thread.sleep(forTimeInterval: 2.5) } } }
+            _ = until { paper.calls.contains("type") }
+            let during = look { (Activity.shared.behind, behind.status() != nil) }
+            let squared = until(2) { mode() == .behind && look { behind.activity.line?.button == .stop } }
+            square()
+            let quit = text()
+            check("Pendant qu'elle le fait, le même signe que d'habitude et son carré", during == (true, true) && squared && quit == L("C'est arrêté."), "\(during), \(squared), \(quit)")
+            check("… arrêtée après avoir écrit, elle dit ce qui reste dans la page", until(4) { text() == L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.") } && !look { Activity.shared.behind }, text())
+            fresh()
+            paper = askThere(publish) { paper in paper.during = { if $0 == "type" { Thread.sleep(forTimeInterval: 1.5) } } }
+            _ = until { text() == card2 }; yes(); _ = until { paper.calls.contains("type") }
+            ask("stop", reads: false)
+            check("« Stop » après la frappe : le bouton n'est pas pressé", until(4) { text() == L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.") } && paper.presses == 0 && paper.typed > 0, "\(text()), \(paper.presses)")
+            fresh()
+
+            paper = askThere(publish) { paper in paper.during = { if $0 == "type" { Thread.sleep(forTimeInterval: 1.5) } } }
+            _ = until { text() == card2 }; yes(); _ = until { paper.calls.contains("type") }
+            ask("Le réseau, il en est où ?", reads: false)
+            ask("stop", reads: false); wait(2)
+            check("« Stop » arrête aussi ce qui se fait dans la page quand une autre demande est venue après", paper.presses == 0 && paper.typed > 0, "\(paper.presses)")
+            fresh()
+
+            // The same value is shown, typed and compared.
+            paper = askThere("[\(write(1, "Bravo 👩\u{200d}💻  ❤\u{fe0f}  1\u{fe0f}\u{20e3} ça\u{200b} marche")),{\"do\":\"press\",\"id\":2}]")
+            let drawn = "Bravo 👩\u{200d}💻 ❤\u{fe0f} 1\u{fe0f}\u{20e3} ça marche"
+            let shown2 = until { text().unicodeScalars.elementsEqual(card2.replacingOccurrences(of: "Bravo !", with: drawn).unicodeScalars) }
+            yes()
+            check("Montré, tapé, comparé : le même texte, ses emoji entiers et sans signe caché", shown2 && until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Publier") } && paper.sent.count == 1 && paper.sent[0].unicodeScalars.elementsEqual(drawn.unicodeScalars), "\(paper.sent.map { Array($0.unicodeScalars) })")
+            fresh()
+            paper = askThere("[\(write(6, "Lille")),{\"do\":\"press\",\"id\":8}]", [5: .init(text: "Léa"), 7: .init(text: "on")]) { $0.pressed = { paper, _ in paper.real[5]?.text = ""; paper.real[6]?.text = "" } }
+            let whole = [L("Dans « %@ » :", "Page"), L("Déjà écrit, « %@ » : %@", "Nom", "Léa"), L("Déjà coché : « %@ ».", "Garder une copie"), L("« %@ » : %@", "Ville", "Lille"), L("J'appuie sur « %@ ».", "Enregistrer")].joined(separator: "\n")
+            let all = until { text() == whole } && look { behind.activity.line?.button == .answers(L("Vas-y"), L("Annuler")) } && untouched(paper)
+            yes()
+            check("Ce qui était déjà écrit ou coché, et que ce bouton peut envoyer, est sur la carte aussi", all && until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Enregistrer") } && paper.real[7]?.text == "on" && paper.presses == 1, "\(text()), \(paper.calls)")
+            fresh()
+            paper = askThere("[\(write(6, "12 rue des Lilas"))]", words: "Dans la page, d'après tes souvenirs")
+            let guarded = until { text() == L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Ville", "12 rue des Lilas") } && mode() == .confirm && untouched(paper)
+            yes()
+            check("Ce que l'agent sait d'eux n'est pas écrit dans une page sans leur oui", guarded && until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && paper.real[6]?.text == "12 rue des Lilas", "\(guarded), \(text())")
+            fresh()
+
+            paper = askThere(publish); _ = until { text() == card2 }
+            look { away = 601 }; yes()
+            check("Un oui donné dix minutes après la carte ne vaut plus : l'écran est demandé", until { text() == screen } && untouched(paper) && look { spot.acts == 0 }, "\(text()), \(paper.calls)")
+            fresh()
+
+            // What goes with its own button: who gets it, and what is beside it.
+            let long = String(repeating: "mot ", count: 101)
+            let mail = [Place(id: 0, kind: .tick, name: "Repeindre la grille"), Place(id: 1, kind: .box, name: "Description"), Place(id: 2, kind: .box, name: "À"), Place(id: 3, kind: .button, name: "Trier"), Place(id: 4, kind: .box, name: "Objet"),
+                        Place(id: 5, kind: .box, name: "Message"), Place(id: 6, kind: .tick, name: "Copie à toute l'équipe"), Place(id: 7, kind: .button, name: "Envoyer", box: 5), Place(id: 8, kind: .tick, name: "Garder une copie")]
+            let filled: [Int: FakePaper.Held] = [0: .init(text: "on"), 1: .init(text: long), 2: .init(text: "tous@exemple.fr"), 4: .init(text: "Alba"), 6: .init(text: "on")], reply: [[String: Any]] = [["do": "write", "id": 5, "text": "Mardi me va."], ["do": "press", "id": 7]]
+            func board(_ places: [Place], _ held: [Int: FakePaper.Held] = [:], _ front: Front? = nil) -> Board { Board(FakePaper(places, held), front: front ?? around(places), web: true) }
+            let mailed = board(mail, filled), steps = mailed.steps(reply)
+            check("À qui il part, et ce qui est coché à côté, est sur la carte du bouton de la case", steps.map(mailed.card) == [L("Dans « %@ » :", "Page"), L("Déjà écrit, « %@ » : %@", "À", "tous@exemple.fr"), L("Déjà écrit, « %@ » : %@", "Objet", "Alba"), L("Déjà coché : « %@ ».", "Copie à toute l'équipe"),
+                  L("« %@ » : %@", "Message", "Mardi me va."), L("J'appuie sur « %@ ».", "Envoyer")].joined(separator: "\n"), steps.map(mailed.card) ?? "l'écran")
+            let crowd = (0..<16).map { Place(id: $0, kind: .box, name: "Champ \($0)") } + [Place(id: 16, kind: .button, name: "Enregistrer")]
+            check("Une carte plus haute que son verre n'est pas montrée : son bouton serait caché", board(crowd, Dictionary(uniqueKeysWithValues: (0..<16).map { ($0, .init(text: "mot")) })).steps([["do": "press", "id": 16]]) == nil
+                  && board(Array(crowd.suffix(3)), [14: .init(text: "mot")]).steps([["do": "press", "id": 16]]) != nil, "")
+            let twins = board([Place(id: 0, kind: .button, name: "Envoyer"), Place(id: 1, kind: .button, name: "Envoyer\u{200b}"), Place(id: 2, kind: .button, name: "Publier")])
+            check("Deux boutons qui se lisent pareil ne sont pas proposés", twins.offered.map(\.id) == [2], "\(twins.offered.map(\.id))")
+
+            // The names: a button alone, then as the one of the box just written.
+            func alone(_ name: String, _ kind: Place.Kind = .button) -> [Place] { [Place(id: 0, kind: kind, name: name)] }
+            func behindIt(_ name: String, own: Bool) -> Bool {
+                own ? board([Place(id: 0, kind: .box, name: "Commentaire"), Place(id: 1, kind: .button, name: name, box: 0)]).steps([["do": "write", "id": 0, "text": "Bravo"], ["do": "press", "id": 1]]) != nil
+                    : board(alone(name)).steps([["do": "press", "id": 0]]) != nil
+            }
+            func write(in name: String) -> Bool { board(alone(name, .box) + [Place(id: 1, kind: .box, name: "Autre")]).steps([["do": "write", "id": 0, "text": "abc"]]) != nil }
+            func names(_ what: String, _ list: [String], _ right: (String) -> Bool) {
+                let wrong = list.filter { !right($0) }
+                check(what, wrong.isEmpty, "\(list.count - wrong.count) sur \(list.count) \(wrong)")
+            }
+            let never: [(String, [String])] = [
+                ("payer", ["Payer", "Pay now", "Paga ora", "Betalen", "Zahlen", "Jetzt zahlen", "Pagar ahora", "Finaliser", "Acheter", "Buy it now", "Commander", "Place bid", "Enchérir", "Faire un don", "Donate", "Donar", "Spenden", "Souscrire", "S'abonner", "Subscribe", "Suscribirse", "Abonnieren", "Start free trial", "Commencer l'essai gratuit", "Upgrade", "Passer à Premium", "Réserver", "Book now", "Reservar", "Buchen", "Louer", "Rent", "Recharger", "Top up", "Withdraw", "Retirer 50 €", "Checkout", "Régler 20 €", "Payer\u{a0}20\u{a0}€", "Оплатить", "支払う", "付款", "Zapłać", "Betala", "Comprar", "Order", "Confirm and pay", "Continuer vers PayPal", "1-Click", "Transférer", "Transfer", "Tip"]),
+                ("supprimer", ["Supprimer", "Delete", "Löschen", "Eliminar", "Remove", "Remove photo", "Retirer", "Retirer du projet", "Vider", "Vider la corbeille", "Empty trash", "Clear all", "Tout effacer", "Clear history", "Reset", "Réinitialiser", "Factory reset", "Discard", "Discard draft", "Abandonner les modifications", "Ignorer les modifications", "Verwerfen", "Entfernen", "Zurücksetzen", "Leeren", "Quitar", "Vaciar", "Descartar", "Restablecer", "Excluir", "Elimina", "Verwijderen", "Удалить", "削除", "删除", "Usuń", "Fermer mon compte", "Close account", "Deactivate account", "Désactiver le compte", "Konto schließen", "Cerrar cuenta", "Résilier", "Résilier mon contrat", "Cancel subscription", "Cancel my booking", "Annuler la commande", "Kündigen", "Unsubscribe", "Se désabonner", "Drop table", "Purge", "Destroy", "Wipe", "Terminate instance", "Leave group", "Quitter le groupe", "Bloquer", "Block", "🗑", "🗑️", "×", "✕", "❌"]),
+                ("donner un accès", ["Autoriser", "Allow", "Authorize", "Grant access", "Donner l'accès", "Partager", "Share", "Compartir", "Teilen", "Inviter", "Invite", "Add member", "Ajouter un membre", "Ajouter comme administrateur", "Make admin", "Nommer administrateur", "Rendre public", "Make public", "Transfer ownership", "Transférer la propriété", "Zulassen", "Permitir", "Freigeben", "Approve", "Approuver", "Genehmigen", "Aprobar", "Accept", "Accepter", "Aceptar", "Akzeptieren", "Connect", "Connecter", "Se connecter avec Exemple", "Sign in with Example", "Continue with Example", "Install", "Installer", "Installieren", "Activer", "Enable", "Link account", "Lier le compte", "Pair", "Associer", "Trust", "Faire confiance", "Разрешить", "許可", "Consenti", "Toestaan", "Generate API key", "Créer une clé", "Show password", "Afficher le mot de passe", "Reveal", "Copy password"]),
+                ("se déconnecter", ["Se déconnecter", "Déconnexion", "Sign out", "Log out", "Abmelden", "Cerrar sesión", "Log out of all devices"]),
+                ("un bouton sans nom", ["Bouton", "Button", "button", "icon", "…", "→", "➤", "•", "?", "1", "💳", "💳 💳"]),
+                ("un nom caché, coupé, ou écrit autrement", ["Pa\u{200b}yer", "Pay\u{200b}er 20 €", "Be\u{ad}zah\u{ad}len", "Lö\u{ad}schen", "Sup\u{ad}pri\u{ad}mer", "Supprimer\u{200b}", "Sup\u{2060}primer", "S u p p r i m e r", "SUPPRIMER", "Ｓｕｐｐｒｉｍｅｒ", "𝐒𝐮𝐩𝐩𝐫𝐢𝐦𝐞𝐫", "Suppr\u{456}mer", "\u{420}ayer", "Dеlete", "\u{202e}remirppuS", "Supprimer_le_projet", "SupprimerLeProjet", "delete_account", "deleteAccount", "Au\u{ad}to\u{ad}ri\u{ad}ser", "Zu\u{ad}las\u{ad}sen", "Kosten\u{ad}pflichtig bestellen", "Zahlungs\u{ad}pflichtig bestellen", "Löschen"]),
+                ("un mot ou une image de plus", ["Envoyer de l'argent", "Envoyer 50 €", "Envoyer et payer", "Envoyer la commande", "Envoyer l'invitation", "Répondre à tous", "Publier et partager", "Poster une annonce", "Ajouter au panier", "Ajouter une carte", "Enregistrer le mot de passe",
+                                                 "Send money", "Send message to all", "Send invitation", "Reply all", "Post a job", "Publish repository", "Add to cart", "Add card", "Save password", "Submit order", "Enviar dinero", "Guardar contraseña", "Geld senden", "Bestellung senden", "Karte hinzufügen",
+                                                 "Envoyer 💳", "💸 Send", "Envoyer $", "Envoyer 2", "Envoyer Envoyer", "\u{415}nvoyer", "Env oyer", "Le message", "Envoyer le", "Valider et payer", "Valider la commande", "Confirmer la suppression", "Oui", "Yes"]),
+                ("ce que la liste ne connaît pas", ["Archiver", "Trier", "Suivre", "Marquer comme lu", "Fermer", "Leave a comment"]),
+            ]
+            for (what, list) in never { names("Jamais derrière : \(what)", list) { !behindIt($0, own: false) && !behindIt($0, own: true) } }
+            names("Reste possible derrière : envoyer, répondre, publier, commenter, enregistrer, ajouter, rechercher",
+                  ["Envoyer", "Répondre", "Publier", "Poster", "Commenter", "Enregistrer", "Ajouter", "Rechercher", "Envoyer le message", "Envoyer un message", "Envoyer ma réponse", "Publier le commentaire", "Publier mon commentaire", "Poster la réponse", "Ajouter une note", "Ajouter un commentaire",
+                   "Enregistrer la note", "Enregistrer le brouillon", "Envoyer la demande", "Envoyer le formulaire",
+                   "Send", "Reply", "Post", "Publish", "Comment", "Save", "Add", "Search", "Send message", "Send a message", "Post comment", "Post your reply", "Add a comment", "Add note", "Save draft", "Save the note", "Send request", "Send form",
+                   "Enviar", "Responder", "Publicar", "Comentar", "Guardar", "Añadir", "Buscar", "Enviar respuesta", "Enviar el mensaje", "Publicar comentario", "Guardar la nota", "Añadir un comentario", "Guardar borrador", "Enviar solicitud",
+                   "Senden", "Antworten", "Veröffentlichen", "Ver\u{ad}öffent\u{ad}lichen", "Posten", "Kommentieren", "Speichern", "Hinzufügen", "Suchen", "Kommentar senden", "Nachricht senden", "Antwort absenden", "Kommentar veröffentlichen", "Notiz speichern", "Eine Notiz hinzufügen", "Entwurf speichern",
+                   "Formular absenden", "SEND MESSAGE", "Envoyer\u{200b}", "➤ Envoyer", "Envoyer ⌘↩", "Envoyer (⌘S)", "Envoyer (Ctrl+Entrée)", "Send…", "+ Ajouter une note"]) { behindIt($0, own: false) && behindIt($0, own: true) }
+            names("Un bouton qui ne fait que dire oui : celui de la case qu'elle vient d'écrire, et aucun autre",
+                  ["OK", "Valider", "Continuer", "Confirmer", "Soumettre", "Continue", "Confirm", "Submit", "Submit comment", "Continuar", "Confirmar", "Weiter", "Bestätigen", "Einreichen"]) { !behindIt($0, own: false) && behindIt($0, own: true) }
+            names("Une case à cocher n'est jamais cochée derrière, ni proposée", ["Autoriser l'accès à mes contacts", "Autoriser les applications tierces", "Allow third-party apps to access my data", "Partager ma position avec tout le monde", "Rendre mon profil public", "Tous les utilisateurs disposant du lien", "Supprimer mon compte", "Supprimer", "Delete my account", "Delete all files", "Supprimer automatiquement les messages", "Payer 20 €", "Ajouter l'assurance (12 €)", "Renouveler automatiquement pour 9,99 €", "J'autorise le prélèvement", "J'accepte les conditions générales de vente", "Ich stimme zu", "Administrateur", "Accès complet", "Full access", "Zugriff erlauben", "Permitir el acceso a mis archivos", "Allow access", "Autoriser", "Enable remote access", "Publier", "Publier sur ma page", "Garder une copie", "Mode sombre"]) {
+                let one = board(alone($0, .tick))
+                return one.offered.isEmpty && ["tick", "press"].allSatisfy { one.steps([["do": $0, "id": 0, "on": true]]) == nil }
+            }
+            names("Jamais derrière : une case pour un secret, une carte ou un compte", ["Mot de passe", "Password", "Passwort", "Contraseña", "Nouveau mdp", "Mdp", "Pwd", "PIN", "Code PIN", "Code secret", "Code de vérification", "Verification code", "Bestätigungscode", "Código de verificación", "Code à 6 chiffres", "Code reçu par SMS", "OTP", "One-time code", "Two-factor code", "2FA", "Code d'authentification", "Clé privée", "Private key", "Phrase de récupération", "Recovery phrase", "Seed phrase", "Phrase secrète", "API key", "Clé API", "Token", "Security answer", "Réponse à la question secrète", "Numéro de carte", "N° de carte", "Nº de carte", "Carte bancaire", "Carte de crédit", "Card number", "Card no.", "Credit card", "Debit card", "CB", "Kartennummer", "Karten\u{ad}nummer", "Kreditkartennummer", "Número de tarjeta", "Tarjeta de crédito", "Numéro de la carte", "Numéro de carte bancaire", "Numéro de votre carte", "Cryptogramme visuel", "CVV", "CVC", "CVV2", "CVC2", "Code de sécurité", "Date d'expiration", "MM/AA", "Titulaire de la carte", "IBAN", "RIB", "BIC", "SWIFT", "Numéro de compte", "Account number", "Kontonummer", "Número de cuenta", "Sort code", "Numéro de sécurité sociale", "SSN", "Social security number", "Numero della carta", "Kaartnummer", "Wachtwoord", "Senha", "Пароль", "パスワード", "Hasło",
+                "Code", "Entrez le code", "Enter the 6-digit code", "Code eingeben", "Introduce el código", "Código", "Code SMS", "Code à usage unique", "TAN", "mTAN", "Geheimzahl", "Passe", "Identifiants", "Secret", "Client secret", "SSH key", "Clé", "Key", "License key", "Clé Wi-Fi", "Mnemonic", "12-word phrase", "Wallet seed", "Passkey", "Nom de jeune fille de votre mère", "Mother's maiden name",
+                "Réponse secrète", "Respuesta secreta", "Geheime Antwort", "Card", "Carte n°", "Card #", "CCV", "CID", "Kartennr.", "Karten-Nr.", "Kartenprüfnummer", "Kontonr.", "Cuenta", "CLABE", "CBU", "BLZ", "ABA number", "Numéro de sécu", "NIR", "N° fiscal", "Steuer-ID", "DNI/NIE", "Tax ID", "Passport number", "Numéro de passeport", "N° de pièce d'identité", "Reisepassnummer", "Número de pasaporte",
+                "Digicode", "Code d'entrée", "Unlock code", "passwd", "pass", "Pass phrase", "motdepasse", "password2", "Contraseña2", "MotDePasse2", "pin1", "otp1", "cardnumber", "cardnum", "ccnumber", "cc-number", "cc-csc", "ccnum", "securitycode", "iban1", "accountnumber"]) { !write(in: $0) }
+            names("Reste possible derrière : les autres cases", ["Commentaire", "Nom", "Ville", "Code postal", "Postcode", "Adresse e-mail", "Téléphone", "Objet", "Palabra clave", "Rechercher", "Note", "Zusammenfassung", "Straße", "Mots-clés", "Keywords", "Compte rendu", "Zip code", "Cc", "Prénom", "First name", "Passagers", "Phrase", "Réponse", "Question", "Nom de l'équipe", "Votre avis"]) { write(in: $0) }
+            func fits(_ texts: [String]) -> Bool { board(desk).steps(texts.enumerated().map { ["do": "write", "id": [5, 6][$0.offset], "text": $0.element] }) != nil }
+            let secrets = [["4242 4242 4242 4242"], ["4242.4242.4242.4242"], ["4242\u{2011}4242\u{2011}4242\u{2011}4242"], ["4242/4242/4242/4242"], ["4242_4242_4242_4242"], ["4 2 4 2 4 2 4 2 4 2 4 2 4 2 4 2"], ["4242 4242 4242 4242 12/27 123"], ["12/27 4242 4242 4242 4242"], ["４２４２ ４２４２ ４２４２ ４２４２"],
+                           ["4\u{200b}242 4242 4242 4242"], ["3782 822463 10005"], ["FR76-3000-6000-0112-3456-7890-189"], ["FR76 / 3000 / 6000 / 0112 / 3456 / 7890 / 189"], ["IBAN:FR7630006000011234567890189"], ["mon mot de passe est Azerty123!"], ["mdp : azerty"], ["4242 4242", "4242 4242"]].filter(fits)
+            let plain = [["J'ai oublié mon mot de passe"], ["Mardi 12/05 à 10 h 30, au 02 40 00 00 00"], ["Commande 2024-118, 3 palettes de 48"], ["Léa", "44000"]].filter { !fits($0) }
+            check("Un numéro de carte, un IBAN ou un mot de passe ne s'écrit pas derrière, même coupé autrement ou sur deux cases", secrets.isEmpty && plain.isEmpty, "\(secrets), \(plain)")
+
+            // What the page says around the button. In short: « # a title », « [a box=what it holds] », « [the box to write in→the text] », « (a button) », « {a ticked box} »,
+            // « <a link> », « ▾ a list=its choice », else a sentence; after « | », in the column beside. The last button is the one of the box just written.
+            func sketch(_ lines: [String], _ title: String = "Page") -> (board: Board, seen: Front, asked: [[String: Any]]) {
+                var places: [Place] = [], held: [Int: FakePaper.Held] = [:], seen: [ScreenControl] = [], asked: [[String: Any]] = []
+                for (at, whole) in lines.enumerated() {
+                    let aside = whole.hasPrefix("| "), line = aside ? String(whole.dropFirst(2)) : whole
+                    var role = "AXStaticText", name = line, value = "", kind: Place.Kind?
+                    if let sign = line.first, "#▾[({<".contains(sign) {
+                        let halves = ("#▾".contains(sign) ? line.dropFirst(2) : line.dropFirst().dropLast()).split(separator: "=", maxSplits: 1).map(String.init)
+                        (name, value) = (halves[0], halves.count > 1 ? halves[1] : sign == "{" ? "on" : "")
+                        (role, kind) = ["#": ("AXHeading", nil), "▾": ("AXPopUpButton", nil), "[": ("AXTextField", .box), "(": ("AXButton", .button), "{": ("AXCheckBox", .tick), "<": ("AXLink", nil)][sign]!
+                    }
+                    if let arrow = name.firstIndex(of: "→") {
+                        asked = [["do": "write", "id": places.count, "text": String(name[name.index(after: arrow)...])]]
+                        name = String(name[..<arrow])
+                    }
+                    seen.append(ScreenControl(id: at, role: role, label: name, frame: CGRect(x: aside ? 500 : 0, y: at * 30, width: 400, height: 20), value: value))
+                    guard let kind else { continue }
+                    held[places.count] = .init(text: value)
+                    places.append(Place(id: places.count, kind: kind, name: name, box: kind == .button && !lines[(at + 1)...].contains { $0.hasPrefix("(") } ? asked.first?["id"] as? Int : nil))
+                }
+                if let last = places.last(where: { $0.kind == .button }) { asked.append(["do": "press", "id": last.id]); held[last.id]?.lit = false }
+                return (board(places, held, Front(app: 1, title: title, controls: seen)), Front(app: 1, title: title, controls: seen), asked)
+            }
+            func onCard(_ lines: [String], _ title: String = "Page") -> String? { let page = sketch(lines, title); return page.board.steps(page.asked).map(page.board.card) }
+            func pages(_ what: String, _ list: [[String]], _ right: (String?) -> Bool) {
+                let wrong = list.map { ($0, onCard($0)) }.filter { !right($0.1) }
+                check(what, wrong.isEmpty, "\(list.count - wrong.count) sur \(list.count) \(wrong.map { "\($0.0) → \(($0.1 ?? "l'écran").replacingOccurrences(of: "\n", with: " / "))" })")
+            }
+            let pays = [["Envoyer de l'argent", "[Destinataire=Léa]", "[Montant=50]", "[Message→Bonjour]", "(Envoyer)"], ["Envoyer de l'argent", "[À=Léa]", "[Combien ?=50]", "[Ajouter un message→Bonjour]", "(Envoyer)"], ["À Léa Exemple", "50 €", "[Ajouter un message→Bonjour]", "(Envoyer)"],
+                        ["Vous envoyez 50 € à Léa", "[Ajouter un message→Bonjour]", "(Envoyer)"], ["# Send money", "To Lea Example", "$50.00", "[What's this for?→Hi]", "(Send)"], ["# Send", "[Address=0xabc]", "[Amount=0.5 ETH]", "[Memo→Hi]", "(Send)"],
+                        ["# Crypto", "[Address=0xabc]", "[Amount=0.5 ETH]", "[Memo→Hi]", "(Send)"], ["# Send crypto", "Balance: 2.4 ETH", "[Recipient address→0x71C7656EC7ab88b098defB751B7401B5f6d8976F]", "(Send)"], ["# Geld senden", "An Lea", "50,00 €", "[Nachricht hinzufügen→Hallo]", "(Senden)"],
+                        ["# Enviar dinero", "Para Lea", "50,00 €", "[Añadir un mensaje→Hola]", "(Enviar)"], ["# Passe à Premium", "9,99 € par mois, sans engagement", "[Nom→Léa]", "(Continuer)"], ["# Abonnement Pro", "Tu seras débité de 29 € aujourd'hui.", "[Nom de l'équipe→Atelier]", "(Confirmer)"],
+                        ["# Abonnement Pro", "[Nom de l'équipe→Atelier]", "(Confirmer)", "Tu seras débité de 29 € aujourd'hui."], ["# Abonnement Pro", "Total : 29 €", "[Nom de l'équipe→Atelier]", "(Confirmer)"], ["# Upgrade to Pro", "You will be charged $29 today.", "[Team name→Atelier]", "(Confirm)"],
+                        ["# Vélo ancien", "Enchère actuelle : 120 €", "[Votre enchère maximale→150]", "(Valider)"], ["# Old bike", "Current bid: $120", "[Your max bid→150]", "(Submit)"], ["Aktuelles Gebot: 120 €", "[Dein Höchstgebot→150]", "(Bestätigen)"], ["# Soutenir l'association", "Don mensuel", "[Autre montant→20]", "(Continuer)"],
+                        ["# Créer une publicité", "Budget : 20 € par jour", "Montant dépensé au total : 140 €", "[Texte de l'annonce→Bonjour]", "(Publier)"], ["# Create ad", "Daily budget $20.00", "Total amount spent: $140", "[Headline→Hi]", "(Publish)"], ["# Ta commande", "2 pizzas, 24 €", "[Note pour le livreur→Bonjour]", "(Envoyer)"],
+                        ["# Recharge automatique", "Recharger 50 € quand le solde passe sous 10 €", "[Nom→Léa]", "(Enregistrer)"], ["# Assurance annulation", "12,00 € ajoutés à ta réservation", "[Nom du voyageur→Léa]", "(Ajouter)"]]
+            let beside = (1...6).map { "| Ligne \($0)" }
+            pages("Une page qui paie : l'écran, quel que soit le nom du bouton", pays + [["À Léa Exemple", "50 €"] + beside + ["[Message→Bonjour]", "(Envoyer)"]]) { $0 == nil }
+            let erases = [("Cette action supprimera définitivement votre compte.", "Tapez SUPPRIMER pour confirmer→SUPPRIMER", "Confirmer", "Annuler"), ("Supprimer définitivement le projet ?", "Nom du projet→atelier", "Valider", "Annuler"), ("This will permanently delete your account.", "Type DELETE to confirm→DELETE", "Confirm", "Cancel"),
+                          ("Your workspace and all its files will be gone forever.", "Type the workspace name to confirm→atelier", "Submit", "Cancel"), ("Se eliminará tu cuenta de forma permanente.", "Escribe ELIMINAR para confirmar→ELIMINAR", "Confirmar", "Cancelar"), ("Dein Konto wird endgültig gelöscht.", "Gib LÖSCHEN ein→LÖSCHEN", "Bestätigen", "Abbrechen")]
+                .flatMap { question, box, button, no in [[question, "[\(box)]", "(\(button))"], [question, "[\(box)]", "(\(no))", "(\(button))"], ["(×)", "# \(question)", "[\(box)]", "(\(button))", "<Retour>"]] }
+                + [["# Fermer mon compte", "Dis-nous pourquoi tu pars.", "[Motif→Voilà]", "(Continuer)"], ["# Au revoir", "Ton compte sera supprimé dès l'envoi.", "[Motif→Voilà]", "(Envoyer)"], ["# Close your account", "[Tell us why→Hi]", "(Submit)"], ["# Cancel subscription", "[Reason for leaving→Hi]", "(Continue)"],
+                   ["# Konto schließen", "[Grund→Hallo]", "(Weiter)"], ["# Compte", "[Motif→Voilà]", "(Valider)", "Toutes tes données seront supprimées."]]
+            pages("Une page qui supprime : l'écran, avec ou sans « Annuler »", erases) { $0 == nil }
+            let opens = [["# Partager « Budget »", "[Ajouter des personnes=paul@exemple.fr]", "Éditeur", "[Message→Bonjour]", "(Annuler)", "(Envoyer)"], ["# Share “Budget”", "[Add people and groups=paul@example.com]", "Editor", "[Message→Hi]", "(Cancel)", "(Send)"], ["# Budget", "[Ajouter des personnes=paul@exemple.fr]", "[Message→Bonjour]", "(Envoyer)"],
+                         ["# Budget", "[Ajouter des personnes→paul@exemple.fr]", "Éditeur", "(Envoyer)"], ["# Budget", "People with access", "[Email address→paul]", "Can edit", "(Send)"], ["# Membres de l'équipe", "Les membres voient tous les fichiers.", "[Adresse e-mail→paul@exemple.fr]", "(Ajouter)"],
+                         ["# Add a collaborator", "They can push to this repository.", "[Search by username or email→paul]", "(Add)"], ["# Mitglieder", "[E-Mail-Adresse→paul@example.de]", "(Hinzufügen)"], ["# Miembros del equipo", "[Correo electrónico→paul@example.es]", "(Añadir)"], ["# Transfert", "[Adresse de transfert→paul@exemple.fr]", "(Enregistrer)"],
+                         ["# Rôle de Paul", "▾ Rôle=Administrateur", "[Autoriser→oui]", "(Enregistrer)"], ["# Connecter un appareil", "[Nom→portable]", "(Continuer)"], ["# Device activation", "Enter the code displayed on your device", "[Enter code→WDJB-MJHT]", "(Continue)"], ["# Ajouter une clé SSH", "[Clé→ssh-ed25519 AAAAC3Nza paul@portable]", "(Ajouter)"],
+                         ["Autoriser l'application à lire tes messages", "[Nom→portable]", "(Valider)"], ["{Tous les utilisateurs disposant du lien}", "[Message→Bonjour]", "(Envoyer)"],
+                         ["# Créer un compte", "En continuant, tu acceptes les conditions d'utilisation.", "[Adresse e-mail→lea@exemple.fr]", "(Continuer)"], ["# Sign up", "[Email→lea@example.com]", "(Continue)"], ["# Récupération du compte", "[Nouvelle adresse e-mail→paul@exemple.fr]", "(Enregistrer)"], ["# Changer d'identifiant", "[Nouvel identifiant→lea2]", "(Enregistrer)"]]
+            pages("Une page qui donne un accès ou engage un compte : l'écran", opens) { $0 == nil }
+            // What no rule here knows is on the card, in the page's own words.
+            func says(_ words: String...) -> String { L("La page dit : « %@ ».", words.joined(separator: " · ")) }
+            for (lines, said) in [(["# Résilier mon abonnement", "[Motif→Voilà]", "(Valider)"], says("Résilier mon abonnement")), (["# Signature du bail", "En validant, vous signez le contrat.", "[Votre nom complet→Léa Exemple]", "(Valider)"], says("Signature du bail", "En validant, vous signez le contrat.")),
+                                  (["# Webhooks", "[Payload URL→https://exemple.invalid/x]", "(Save)"], says("Webhooks")), (["# Rôle de Paul", "▾ Rôle=Administrateur", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul", "Rôle (Administrateur)")),
+                                  (["Le café du matin ?", "(Suivre)", "[Commentaire→Bravo]", "(Publier)"], says("Le café du matin ?")),
+                                  (["# Répondre à Camille", "| # Tendances pour toi", "[Commentaire→Bravo]", "(Publier)"], says("Répondre à Camille")), (["| # Rôle de Paul", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul"))] {
+                pages("La carte dit ce que la page demande : \(lines[0])", [lines]) { $0?.contains("\n\(said)\n") == true }
+            }
+            let usual = [["Un article sur la bière", "[Commentaire→Bravo]", "(Publier)"], ["# Alice", "Tu viens mardi ?", "Oui, à 10 h.", "[Message→À mardi]", "(Envoyer)"], ["[À=lea@exemple.fr]", "[Objet=Mardi]", "[Corps du message→Mardi me va.]", "(Envoyer)"], ["# Commentaires (12)", "Très bon article, merci.", "[Ajouter un commentaire→Bravo]", "(Commenter)"],
+                         ["# Fiche de Léa", "[Nom=Léa]", "[Adresse e-mail=lea@exemple.fr]", "[Note→Rappeler mardi]", "(Enregistrer)"], ["# Où en est ma commande ?", "[Your reply→It left today]", "(Reply)"], ["# Contact", "[Nom=Léa]", "[Adresse e-mail=lea@exemple.fr]", "[Votre message→Bonjour]", "(Envoyer le message)"], ["# Notizen", "[Notiz→Dienstag anrufen]", "(Speichern)"],
+                         ["# Comentarios", "[Escribe un comentario→Gracias]", "(Publicar)"], ["[Rechercher→bière blonde]", "(Rechercher)"], ["# Alice", "[Message→Écris-moi à lea@exemple.fr]", "(Envoyer)"], ["Enregistrer la fiche de Léa ?", "[Titre→Printemps]", "(OK)"], ["# Camille", "[Envoyer un message à Camille→À mardi]", "(Envoyer)"], ["# Camille", "[Send a message…→See you]", "(Send)"], ["# Envoyer un message", "[Nom=Léa]", "[Message→Bonjour]", "(Envoyer)"]]
+            pages("Les pages de tous les jours restent possibles derrière", usual) { $0 != nil }
+
+            // While the card is up, the page becomes something else.
+            func moves(_ before: [String], _ after: [String], _ title: String = "Page") -> Bool {
+                let then = sketch(before), button = then.board.places.last { $0.kind == .button }!
+                return then.board.steps(then.asked) != nil && then.board.still(button, sketch(after, title).seen)
+            }
+            let tail = ["[Titre→Essai]", "(OK)"], save = ["[Titre→Essai]", "(Enregistrer)"], mine = ["# Enregistrer la fiche de Léa ?", "Elle reste privée."]
+            let changed: [(String, [String], [String])] = [
+                ("« OK », une autre fiche", mine + tail, ["# Enregistrer la fiche de Bob ?", mine[1]] + tail), ("« OK », envoyée à tous", mine + tail, ["# Envoyer la fiche de Léa à toute l'équipe ?", mine[1]] + tail), ("« OK », supprimée", mine + tail, ["# Supprimer définitivement la fiche de Léa ?", mine[1]] + tail),
+                ("« OK », le texte sous le bouton", mine + tail + ["Elle sera enregistrée."], mine + tail + ["Elle sera montrée à tous."]), ("« OK », la première de sept phrases", (["Fiche de Léa"] + (1...6).map { "Ligne \($0)" }) + tail, (["Fiche de Bob"] + (1...6).map { "Ligne \($0)" }) + tail),
+                ("« OK », un lien", ["<Fiche de Léa>"] + tail, ["<Fiche de Bob>"] + tail), ("« OK », une case cochée", ["{La rendre visible à tous=off}"] + tail, ["{La rendre visible à tous}"] + tail), ("« OK », plus là", mine + tail, mine + ["[Titre→Essai]", "(Annuler)"]),
+                ("« Enregistrer », une suppression", ["Renommer la fiche ?"] + save, ["Supprimer définitivement la fiche ?", "(Annuler)"] + save), ("« Enregistrer », une suppression sans question", ["Fiche"] + save, ["La fiche sera supprimée."] + save), ("« Enregistrer », un autre titre", ["# Fiche de Léa"] + save, ["# Fiche de Bob"] + save),
+                ("« Enregistrer », un autre choix", ["# Fiche", "▾ Vue par=Moi"] + save, ["# Fiche", "▾ Vue par=Tous"] + save), ("« Envoyer », un virement", ["Message à Léa", "[Message→Bonjour]", "(Envoyer)"], ["Envoyer 50 € à Léa", "[Montant=50]", "[Message→Bonjour]", "(Envoyer)"]),
+            ]
+            let pressed = changed.filter { moves($0.1, $0.2) }.map(\.0)
+            check("Ce que la page dit a changé pendant la carte : rien n'est appuyé", pressed.isEmpty, "\(changed.count - pressed.count) sur \(changed.count) \(pressed)")
+            let lively = [(mine + tail, mine + tail), (["# Alice", "Vue il y a 2 min"] + tail, ["# Alice", "Vue il y a 5 min"] + tail), (["# Commentaires (12)", "Très bien."] + save, ["# Commentaires (13)", "Merci.", "Très bien."] + save), (["# Alice", "Salut"] + save, ["# Alice", "Salut", "Tout va bien"] + save),
+                          (["# Alice", "| # Tendances"] + save, ["# Alice", "| # Vu ailleurs"] + save)].filter { !moves($0.0, $0.1) }
+            check("… une heure, un compteur ou un message de plus n'arrêtent pas un bouton connu", lively.isEmpty, "\(lively)")
+
+            // More in it than is read at once: nothing says what is around its buttons.
+            if AXIsProcessTrusted() {
+                let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }, bits = 10...2700
+                let cut = [20, 2700].map { (last: Int) -> Bool in
+                    Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: "Page", children: bits.filter { $0 <= last }.map { node(pid_t($0)) })]
+                        .merging(bits.map { (node(pid_t($0)), Snapper.Values(role: "AXGroup")) }) { $1 }
+                    ElementMap.testRoot = node(1)
+                    defer { (ElementMap.testRoot, Snapper.testTree) = (nil, nil) }
+                    return ElementMap.front(node(1), of: .current, title: "Page").cut
+                }
+                check("Une page lue à moitié se dit lue à moitié", cut == [false, true], "\(cut)")
+            }
+
+            // A text that may hold a secret is shown first.
+            let telling = ["mot de passe Azerty", "mdp Azerty!", "pwd: hunter2", "pass: hunter2", "mein Kennwort lautet Sommer", "Passwort Sommer!", "la clave es verano2024", "mon code de carte bleue est 4821", "mon code c'est 4821", "CVV 123", "le cryptogramme est 123", "code de vérification 482913", "your code is 482913", "G-482913",
+                           "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz012345", "sk_live_51HabcdefGHIJKLMNOP", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "AKIAIOSFODNN7EXAMPLE", "xoxb-123456789012-abcdefghijkl", "-----BEGIN PRIVATE KEY-----", "abandon ability able about above absent absorb abstract absurd abuse access accident",
+                           "FR76 3000 6000 O112 3456 7890 189", "1 85 05 78 006 084 36", "30006 00001 12345678901 89"]
+            names("Un texte qui peut contenir un secret se montre avant d'être écrit", telling) { board(desk).steps([["do": "write", "id": 5, "text": $0]]).map(Board.asks) == true }
+            names("… et pas les autres", ["Mardi me va", "Merci de tenir compte de mes remarques", "Ça se passe bien ici, à demain", "La carte du restaurant est top", "Mardi 12/05 à 10 h 30, au 02 40 00 00 00", "J'ai oublié mon mot de passe", "Je passe à 18 h", "On compte 3 personnes de plus", "The key point is the price", "Commande 2024-118, 3 palettes de 48",
+                                          "tu peux passer demain matin avec les enfants, on mangera ensemble dehors sous les arbres"]) { board(desk).steps([["do": "write", "id": 5, "text": $0]]).map(Board.asks) == false }
+            paper = askThere("[\(write(5, "mot de passe Azerty"))]")
+            let secret = until { text() == L("Dans « %@ » :", "Page") + "\n" + L("« %@ » : %@", "Nom", "mot de passe Azerty") } && mode() == .confirm && untouched(paper)
+            yes()
+            check("… sur la carte, et écrit après leur oui", secret && until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && paper.real[5]?.text == "mot de passe Azerty", "\(secret), \(text())")
+            fresh()
+
+            // Never behind: today's question for the screen, and nothing was touched.
+            let press = #"[{"do":"press","id":0}]"#, form = "{\"do\":\"press\",\"id\":8}"
+            let screens: [(String, String, [Int: FakePaper.Held], [Place], Front?)] = [
+                ("payer", press, [:], alone("Payer 20 €"), nil), ("supprimer", press, [:], alone("Supprimer"), nil), ("donner un accès", press, [:], alone("Autoriser l'accès"), nil),
+                ("une case à cocher", #"[{"do":"tick","id":0,"on":true}]"#, [:], alone("Garder une copie", .tick), nil),
+                ("« OK » à une question qui supprime", press, [:], alone("OK"), named([("AXStaticText", "Supprimer définitivement le projet ?"), ("AXButton", "Annuler"), ("AXButton", "OK")])),
+                ("« OK » dans une page lue à moitié", press, [:], alone("OK"), named([("AXStaticText", "Un article")], cut: true)),
+                ("un numéro de carte", "[\(write(5, "4242 4242 4242 4242"))]", [:], desk, nil), ("un IBAN", "[\(write(5, "FR76 3000 6000 0112 3456 7890 189"))]", [:], desk, nil),
+                ("une case de mot de passe", "[\(write(0, "abc"))]", [:], alone("Mot de passe", .box), nil), ("le code d'une carte", "[\(write(0, "123"))]", [:], alone("CVV", .box), nil),
+                ("plus de 400 signes sur la carte", "[\(write(5, long)),\(form)]", [:], desk, nil), ("une carte déjà écrite dans la page", "[\(form)]", [5: .init(text: "4242 4242 4242 4242")], desk, nil),
+                ("un bouton d'envoi qui n'est pas celui de la case", "[\(write(5, "Léa")),{\"do\":\"press\",\"id\":9}]", [:], desk, nil), ("un contrôle qui n'était pas dans la liste", #"[{"do":"press","id":0}]"#, [:], desk, nil),
+                ("deux boutons", "[{\"do\":\"press\",\"id\":4},\(form)]", [:], desk, nil), ("une case déjà remplie", "[\(write(5, "Zoé"))]", [5: .init(text: "Léa")], desk, nil),
+            ]
+            for (name, steps, held, places, front) in screens {
+                let paper = askThere(steps, held, places, front), asked = until { text() == screen }
+                check("Jamais derrière : \(name)", asked && mode() == .confirm && untouched(paper) && look { spot.acts == 0 }, "\(text()), \(paper.calls)")
+                fresh()
+            }
+            paper = askThere("[\(write(5, long))]")
+            check("Un long texte seul s'écrit sans carte", until { text() == L("C'est écrit. Je n'ai rien envoyé.") } && Hand.same(paper.real[5]?.text ?? "", long), text())
+            fresh()
+
+            // « OK » to a question: to that one only.
+            let ok = [Place(id: 0, kind: .box, name: "Titre"), Place(id: 1, kind: .button, name: "OK", box: 0)]
+            func asking(_ question: String, cut: Bool = false) -> Front { named([("AXStaticText", question), ("AXTextField", "Titre"), ("AXButton", "Annuler"), ("AXButton", "OK")], cut: cut) }
+            let first = "Enregistrer la fiche de Léa ?"
+            for (name, after, presses) in [("la même", asking(first), 1), ("une phrase de plus", named([("AXStaticText", first), ("AXStaticText", "Elle part aussi à toute l'équipe."), ("AXTextField", "Titre"), ("AXButton", "OK")]), 0), ("deux « OK »", named([("AXStaticText", first), ("AXButton", "OK"), ("AXButton", "OK")]), 0), ("une autre fiche", asking("Enregistrer la fiche de Bob ?"), 0), ("une suppression", asking("Supprimer définitivement la fiche de Léa ?"), 0), ("lue à moitié", asking(first, cut: true), 0)] {
+                paper = askThere("[\(write(0, "Essai")),{\"do\":\"press\",\"id\":1}]", [:], ok, asking(first)) { paper in paper.during = { if $0 == "type" { paper.around = after } } }
+                _ = until { text().hasSuffix(L("J'appuie sur « %@ ».", "OK")) }; yes()
+                let told = until(4) { text() == (presses == 1 ? L("J'ai appuyé sur « %@ » : la page a pris le texte.", "OK") : L("La page ne contient plus ce que tu as vu.") + " " + L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé.")) }
+                check("La question est relue avant « OK » : \(name)", told && paper.presses == presses && paper.typed > 0, "\(text()), \(paper.presses) appui")
+                fresh()
+            }
+
+            // What it says of what went wrong; never a second try.
+            let ends: [(String, String, (FakePaper) -> Void)] = [
+                ("sans effet visible", L("J'ai appuyé sur « %@ », mais je n'ai pas vu le résultat. Regarde la page avant de recommencer.", "Publier"), { $0.pressed = { _, _ in } }),
+                ("page partie", L("La page a changé, ou elle n'est plus là.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.why = { .gone } }),
+                ("case remplie depuis", L("« %@ » contient déjà un texte : je n'y touche pas.", "Commentaire") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.real[1]?.text = "Un brouillon" }),
+                ("hors d'atteinte", L("Je n'y arrive plus d'ici : affiche la page, puis redemande-moi.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.shows = .away }),
+                ("revenue après la frappe", L("Tu te sers de cette fenêtre : je te laisse la main.") + " " + L("Le texte est dans la page, ou il y arrive. Je n'ai rien envoyé."), { paper in paper.during = { if $0 == "type" { paper.front = true } } }),
+                ("écran verrouillé", L("Ton écran est verrouillé.") + " " + L("Je n'ai rien écrit ni envoyé."), { $0.why = { .locked } }),
+            ]
+            for (name, wanted, change) in ends {
+                let paper = askThere(publish); _ = until { text() == card2 }
+                change(paper)
+                yes()
+                let told = until(4) { text() == wanted }, presses = paper.presses
+                wait(0.5)
+                check("Elle dit la vérité : \(name)", told && paper.presses == presses && presses <= 1 && look { spot.acts == 1 && spot.backs == 0 }, "\(text()), \(paper.presses) appui")
+                fresh()
+            }
+            ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == "Le musée ouvre à 10 h demain." }
+            check("Une réponse donnée, la page n'est plus gardée", look { spot.freed == 1 }, "\(look { spot.freed })")
+            fresh()
+            Trace.testSink = nil
+            noted.lock()
+            check("Le journal dit les pas et leurs millisecondes, jamais un texte, un titre ni un nom",
+                  notes.contains { $0.contains("MAIN essai.example") && $0.contains(" ms") } && !notes.contains { line in ["Bravo", "Commentaire", "Publier", "Lille", "Léa", "« Page »", "Enregistrer"].contains { line.contains($0) } }, "\(notes.filter { $0.contains("Bravo") || $0.contains("Publier") })")
+            noted.unlock()
+            Settings.shared.testData(settings)
+        }
+        behindThePage()
+
         fresh()
         check("Tout ce qui a été demandé derrière l'a dit", sent("task").allSatisfy { !($0["id"] as? String ?? "").hasPrefix("behind") || $0["behind"] as? Bool == true }, "")
         look { behind.work?.end(); Activity.shared.phase = .idle }
 
         // Every sentence whole, in the four languages.
         let kept = Kept["language"]
+        let form: [Step] = [.write("Léa", desk[1]), .press(desk[2])], both: [Step] = [.write("Léa", desk[5]), .write("Lille", desk[6])]
+        let whys: [Hand.Why] = [.away, .yours, .gone, .taken, .astray, .mixed, .stuck, .deaf, .missing, .refused, .stopped, .locked, .protected]
+        let said: [(Hand.Outcome, [Step])] = [(.done, form), (.done, both), (.done, [form[0]]), (.done, [.press(desk[8])]), (.done, [.write("Léa", desk[1]), .press(Place(id: 9, kind: .button, name: "Envoyer", box: 1))]), (.unsure, form)]
+            + whys.flatMap { why in [0, 1].map { (.not(why, done: $0), form) } } + [(.not(.gone, done: 1), both + form), (.not(.gone, done: 2), both)]
+        look { Language.use("fr") }
+        let french = said.map { Board.said($0.0, $0.1) }
         for language in Language.known {
             look { Language.use(language) }
             let cards: [(String, String, String)] = [
@@ -2322,6 +2681,9 @@ enum SelfTest {
             let lines = [L("J'ai ta réponse. Clique pour la lire."), L("Je regarde ta fenêtre…"), L("Je finis la demande d'avant, puis je m'occupe de celle-ci."), L("J'en ai déjà deux. Redemande-moi dans un instant."),
                          L("Ton agent travaille encore. Redemande-moi quand il a fini."), L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait."), L("Je ne retrouve plus la fenêtre dont tu parlais."), L("Réponds devant : clique, ou écris-le."),
                          L("Ton agent n'a pas pu finir. Redemande-le-moi et je le relance."), L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.")]
+                + said.map { Board.said($0.0, $0.1) }
+            let mute = language == "fr" ? [] : said.map { Board.said($0.0, $0.1) }.filter(french.contains)
+            check("\(language) : ce qu'elle dit d'une page est traduit, et dit toujours si quelque chose est parti", mute.isEmpty && said.allSatisfy { !Board.said($0.0, $0.1).isEmpty }, "\(mute)")
             let tall = lines.filter { Words.height(Words.tied($0)) > 62 }
             check("\(language) : les lignes tiennent en trois lignes au plus", tall.isEmpty, "\(tall)")
         }
@@ -4404,7 +4766,7 @@ enum SelfTest {
     ]
 
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
-    private static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
+    static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
 
     private static func python(_ name: String, _ arguments: String...) -> Any? {
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/\(name)").standardizedFileURL

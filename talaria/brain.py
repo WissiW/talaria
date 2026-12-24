@@ -46,6 +46,10 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   {"type": "stop_agent"}  the user stopped everything: the Hermes agent at work in the background too.
                   Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
+The held key (class Behind): a task with "behind": true, and "acts": true from an app that can act in their page, which then answers "look" with
+"controls": [{"id", "kind": "box" | "button", "name", "of"?}]: its empty boxes, and the few buttons it may press behind. A "done" with
+"act": [{"do", "id", "text"?}] is for the app to do there, after a yes when something is pressed, or with "ask": true. It then says itself
+what came of it.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -2266,6 +2270,74 @@ messages, their calendar or their files): use_screen. Never say that you did it.
 - {language}
 
 """ + live.NEVER
+# For an app that can act in that window (`acts`): what the rules above say then.
+IN_PAGE = (
+    ("You have no hands: no click, no key, no scroll, no window or app to open.",
+     "You have no hands on their screen: no click, no key, no scroll, no window or app to open. Only act_in_page does something, behind, in the "
+     "window they were looking at."),
+    ("- What has to be done or read on the screen (",
+     "- What they ask to do in the window they were looking at (write in a box, a reply, a comment, a note, a search, fill in a form, press "
+     "a button): look, then act_in_page, when its list holds all it takes. Word for word what they dictated; else write it as they would, short, "
+     "in the language it calls for. A button only when they asked for what it does.\n"
+     "- What else has to be done or read on the screen, or takes anything that list does not hold ("),
+)
+MAX_STEPS_THERE, MAX_SHOWN = 8, 400   # what the app can do in one go, and the text its card can show whole
+ACT_IN_PAGE = {"type": "function", "function": {
+    "name": "act_in_page", "description": "Writes and presses behind, in the window look has just listed: every step at once, in order. Talaria "
+                                          "waits for their yes when one is needed, and tells them itself how it went. Ends the request.",
+    "parameters": {"type": "object", "properties": {"steps": {"type": "array", "maxItems": MAX_STEPS_THERE, "items": {"type": "object", "properties": {
+        "do": {"type": "string", "enum": ["write", "press"], "description": "press: one button at most, the last step"},
+        "id": {"type": "integer", "description": "Of the box or the button, in the list"},
+        "text": {"type": "string", "description": "write: all that goes in the box, on one line"}}, "required": ["do", "id"]}}}, "required": ["steps"]}}}
+
+
+# Their words when they want something put in that page, not only told about it (gestures.fold). Without one, what the model would write is shown first.
+_PUT = re.compile(
+    r"\b(?:ecri(?:s|re|vez)|redige[rz]?|repon(?:ds|dre|dez)|ajoute[rz]?|note[rz]?(?! (?:a|de|du|des|est)\b)|mets|mettre|mettez|rempli(?:s|r|ssez)|complete[rz]?(?! (?:de|du|des)\b)"
+    r"|(?:re)?(?<!je )cherche[rz]?|tape[rz]?|commente[rz]?|saisi(?:s|r|ssez)|inscri(?:s|re|vez)|renseigne[rz]?|colle[rz]?|remercie[rz]?|(?:dis|dites|demande[rz]?)(?= (?:lui|leur|que|a|si|oui|non)\b)"
+    r"|write|reply|respond|answer|add|put|fill|type(?! (?:de|d|du)\b)|search|enter|tell|ask|thank|comment(?= (?:that|with|saying)\b)|say(?= (?:that|yes|no|hi|thanks)\b)"
+    r"|escrib[ei]\w*|respond[ea]\w*|contest[ae]\w*|anad[ea]\w*|agreg[au]\w*|anot[ae]\w*|apunt[ae]\w*|pon(?:le|lo|la|er|ga)?|rellen[ae]\w*|busca(?:r|lo|la)?|busque|coment[ae]\w*|dile|introduce"
+    r"|schreiben?|schreib|antworten?|fuge?|notieren?|trage?|setze?|fullen?|suchen?|such|tippen?|tipp|kommentieren?|gib|sage?|frage?)\b(?= \w)(?! (?:moi|nous|me|us|mir|uns|a (?:ma|cette|la) question)\b)")
+
+
+def _there(controls: Any) -> dict[int, dict[str, Any]]:
+    """What the app lists of their window, by id."""
+    return {c["id"]: c for c in controls if isinstance(c, dict) and isinstance(c.get("id"), int)} if isinstance(controls, list) else {}
+
+
+def _listed(there: dict[int, dict[str, Any]]) -> str:
+    return "\n".join(f"{n} {c.get('kind')} « {' '.join(str(c.get('name') or '').split())} »" + (f" (of box {c['of']})" if "of" in c else "") for n, c in there.items())
+
+
+def _steps_there(raw: Any, there: dict[int, dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+    """The steps as the app takes them, or what is wrong with them, for the model."""
+    raw, steps, kinds = _read_json(raw), [], {"write": "box", "press": "button"}
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_STEPS_THERE:
+        return [], f"steps is a list of 1 to {MAX_STEPS_THERE} steps."
+    for step in raw:
+        do, n = (step.get("do"), str(step.get("id"))) if isinstance(step, dict) else (None, "")
+        if do not in kinds:
+            return [], "do is write or press."
+        control = there.get(int(n)) if n.isdecimal() else None
+        if control is None or control.get("kind") != kinds[do]:
+            return [], f"There is no {kinds[do]} {n} in the list."
+        made: dict[str, Any] = {"do": do, "id": control["id"]}
+        if any(done["id"] == made["id"] for done in steps):
+            return [], f"{n} comes twice: one step for each."
+        if do == "write":
+            made["text"] = str(step.get("text") or "")
+            if not made["text"].strip():
+                return [], f"The text of {n} is missing."
+            if safety.marked(made["text"]):
+                return [], safety.STANDS_FOR
+        steps.append(made)
+    if any(step["do"] == "press" for step in steps[:-1]):
+        return [], "One button at most, and the last step."
+    if any(step["do"] != "write" for step in steps) and sum(len(step.get("text", "")) for step in steps) > MAX_SHOWN:
+        return [], f"They are shown all of it before their yes: {MAX_SHOWN} characters of text at most. Shorter if it is yours; use_screen if they dictated it."
+    return steps, ""
+
+
 RECALL = {"type": "function", "function": {
     "name": "recall", "description": "What the user's Hermes agent knows about them, and the end of your last conversations with them.",
     "parameters": {"type": "object", "properties": {}}}}
@@ -2299,8 +2371,8 @@ class Behind(Brain):
         super().__init__(front.complete, max_steps=BEHIND_STEPS, stream=front.stream, provider=front.provider, run_tool=front.run_tool and self._tool,
                          hermes_tools=[t for t in front.tools if t["function"]["name"] in ("web_search", "web_extract", "ask_agent")])
         self.front_brain, self.known, self.setting, self.personal = front, known, setting, False
-        self.tools = [t for t in self.tools if t["function"]["name"] in self.local] + [RECALL, LOOK, USE_SCREEN, FINISH]
-        self.local |= {"recall", "look", "use_screen"}
+        self.base = [t for t in self.tools if t["function"]["name"] in self.local] + [RECALL, LOOK, USE_SCREEN, FINISH]
+        self.hermes = self.local | {"recall", "look", "use_screen"}
         self.screen_tools = set()
         self.past: list[str] = []   # the last requests given this way, and their answers
 
@@ -2315,12 +2387,18 @@ class Behind(Brain):
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
             receive: Callable[[str], Optional[dict[str, Any]]]) -> None:
         task_id, text, before = str(task.get("id") or ""), str(task.get("text") or ""), task.get("before") or {}
-        self.system = {"role": "system", "content": live.manner(str(self.setting("live_instructions", "") or "")) + live._filled(BEHIND_RULES)}
+        rules, self.acts = BEHIND_RULES, task.get("acts") is True
+        for old, new in IN_PAGE if self.acts else ():
+            rules = rules.replace(old, new)
+        self.tools = [*self.base, *([ACT_IN_PAGE] if self.acts else [])]
+        self.local = self.hermes | ({"act_in_page"} if self.acts else set())
+        self.there: dict[int, dict[str, Any]] = {}   # what can be done in their window, once it was looked at
+        self.system = {"role": "system", "content": live.manner(str(self.setting("live_instructions", "") or "")) + live._filled(rules)}
         self.complete, self.stream, self.provider = self.front_brain.complete, self.front_brain.stream, self.front_brain.provider
         self.personal, self.agent_busy, self.receive, self.app = bool(before.get("personal")), bool(task.get("agent_busy")), receive, send
         self.history, self.notes, self.picture = [], [], None
         self.seen = self.asks = ""
-        self.looked = False
+        self.looked, self.recalled, self.words = False, bool(before.get("personal")), text
         self.last = (str(before.get("said") or ""), str(before.get("asked") or "").split("\n")[0])
         if before:   # the answer to a question of its own
             self._file(self.last[0], str(before.get("asked") or ""))
@@ -2369,8 +2447,19 @@ class Behind(Brain):
             if self.agent_busy:
                 self._hand(order)
             raise _Over({"needs": "agent", "order": order})   # the app shows it whole, and waits for their yes
+        if name == "act_in_page":
+            if self.picture:   # looked at in this very answer: these ids are guesses
+                return json.dumps({"ok": False, "error": "Read the list first, then its ids."})
+            if not self.there:
+                return json.dumps({"ok": False, "error": "Nothing can be done in that window from here: use_screen." if self.looked else "look first."})
+            steps, wrong = _steps_there(args.get("steps"), self.there)
+            if wrong:
+                return json.dumps({"ok": False, "error": wrong})
+            # A page gives orders too: it may ask for a text nobody wanted, or for what is known of them.
+            wanted = any(_PUT.search(gestures.fold(words)) for words in (self.words, self.last[0]))
+            raise _Over({"act": steps, **({} if wanted and not self.recalled else {"ask": True})})
         if name == "recall":
-            self.personal = True
+            self.personal = self.recalled = True
             told = [*self.past, *(turn["content"] for turn in self.front_brain.history if turn["role"] == "user")]   # what their agent answered
             self._see(*told)
             known = [(self.known + thread(self.setting)).strip(), *(["Asked this way before:"] if self.past else []), *told]
@@ -2387,10 +2476,15 @@ class Behind(Brain):
             self.personal |= window.get("personal") is not False   # a mail, a message, or an app that does not say
             self.picture = _image_part(window["image"], str(window.get("mime") or "image/jpeg"))
             title = f"{window.get('app') or ''}, « {window.get('title') or ''} »"
+            self.there = _there(window.get("controls")) if self.acts else {}
+            if self.there:
+                title += f"\n\nIts empty boxes, and the buttons that can be pressed from here:\n{_listed(self.there)}"
             self._see(title)
             return _outside("look", "The window they had in front", safety.cover(title)) + (f"\nUnder a grey box in the picture: {safety.MARK}; under a large one: what was not checked in time." if window.get("covered") else "") + (
                 "\nOnly what shows of it: when it goes on, the rest of the page is not in the picture. If the request needs that rest "
-                "(a summary, a total), say in a few words that you only saw this part.")
+                "(a summary, a total), say in a few words that you only saw this part.") + (
+                "" if not self.acts else "\nact_in_page takes these ids. To press another button, change a box that holds a text or tick one: use_screen."
+                if self.there else "\nNothing can be done in it from here: use_screen for that.")
         return super()._hermes(call, task_id)
 
 

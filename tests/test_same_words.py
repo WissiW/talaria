@@ -32,8 +32,8 @@ def test_what_tells_one_person_from_several_and_a_password_is_the_same_on_the_ma
     assert words("ElementMap.swift", "static let addressWords") == driver.ADDRESSED | driver.COPIED
     assert words("SafetyGuard.swift", "static let plainWords") == driver.PLAIN
     assert set(swift("SafetyGuard.swift", "return [\"objet\"", "].contains(first)")) | {"objet"} == driver.SUBJECT
-    mac = (MAC / "SafetyGuard.swift").read_text(encoding="utf-8").split('let secret = "', 1)[1].split('"\n', 1)[0]
-    assert mac.replace("\\\\", "\\") == driver._SECRET_RE.pattern
+    mac = (MAC / "SafetyGuard.swift").read_text(encoding="utf-8").split('static let passwords = "', 1)[1].split('"\n', 1)[0]
+    assert rf"\b(?:{mac})\b" == driver._SECRET_RE.pattern
 
 
 def test_what_only_looks_like_such_a_button_is_the_same_on_the_mac():

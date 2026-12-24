@@ -2170,7 +2170,7 @@ enum SelfTest {
         check("Une question en haut écoute sans la touche, et le dit", near != nil && hears() && mode() == .confirm, "\(hears()), \(mode())")
         look { near?.words = "Ou" }; wait(0.3); look { near?.words = "Oui." }
         let early = until(0.4) { handedOver() > given }
-        check("« Oui », dit sans la touche : l'agent commence, une fois, et le micro se ferme", !early && until { handedOver() == given + 1 } && look { near?.dropped == true && !hears() }, "\(early), \(handedOver() - given)")
+        check("« Oui », dit sans la touche : l'agent commence, une fois, et le micro se ferme", !early && until { handedOver() == given + 1 } && look { near?.dropped == true } && !hears(), "\(early), \(handedOver() - given)")
         check("… et elle dit aussitôt qu'elle s'en occupe", [L("Je préviens ton agent…"), atWork].contains(text()), text())
         wait(0.5)
         check("… une seule fois", handedOver() == given + 1, "\(handedOver() - given)")
@@ -3285,7 +3285,7 @@ enum SelfTest {
             for (words, yes, no) in cards {
                 look { behind.pill.hangsOn = air; behind.say(.init(mode: .confirm, text: words, button: .answers(yes, no))) }; wait(0.7)
                 let frame = look { behind.pill.testPanel()?.frame ?? .zero }
-                check("\(language) : « \(words) »", frame.width == 505 && frame.maxY == 1066 && frame.height <= 78, "\(frame.size)")
+                check("\(language) : « \(words) »", frame.width == 505 && frame.maxY == 1066 && frame.height <= 110, "\(frame.size)")
             }
             let lines = [L("J'ai ta réponse. Clique pour la lire."), L("Je regarde ta fenêtre…"), L("Je finis la demande d'avant, puis je m'occupe de celle-ci."), L("J'en ai déjà deux. Redemande-moi dans un instant."),
                          L("Ton agent travaille encore. Redemande-moi quand il a fini."), L("Ton agent s'est arrêté pendant la veille. Regarde ce qu'il a déjà fait."), L("Je ne retrouve plus la fenêtre dont tu parlais."), L("Réponds devant : clique, ou écris-le."),

@@ -60,7 +60,8 @@ Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on 
 On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen. “Reply that Tuesday suits me”
 is written in the page you were looking at, behind what you are doing. Behind, it fills empty boxes and presses Send, Reply,
 Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled. Before it presses, a card shows you the
-exact text and the exact button, and waits for your yes. For any other button, or to tick a box, it asks for your screen.
+exact text, the title or question above the button and its exact name, and waits for your yes. For any other button, to tick
+a box, or when the page speaks of money, of deleting or of giving an access there, it asks for your screen.
 
 ### Update
 
@@ -156,6 +157,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
   your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
   approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.
+- **It takes a page at its word.** Talaria knows a button by the name the page gives it, not by the word painted on it. A badly
+  made or dishonest page can show “Cancel” and call it “Send”: the question then says “Send”.
 - **You keep the controls.** Say “stop”, press the shortcut again, or simply take the mouse on a Mac: whatever
   needs it waits until you are done. Opening an app or pressing a button there leaves your pointer alone.
 - **What leaves your computer:** at each step, the model you chose gets a picture of your screen, the names of the

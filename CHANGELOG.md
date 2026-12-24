@@ -77,17 +77,23 @@ What changes for the person using Talaria, version by version. Dates are when th
 - "Reply that Tuesday suits me", "add this note": Talaria can now write in the page or the window you were looking at,
   behind what you are doing, even if you have changed app or tab since. It only fills empty boxes, and says when it is
   written. Before it presses a button, a card at the top shows the page, each text, what is already filled in or ticked
-  beside it and the exact name of the button; nothing is written before you click. The card also comes first when you
-  only asked something about the page. One yes is for those steps, once, and no longer counts ten minutes later.
+  beside it, the title or question above the button and its exact name; nothing is written before you click. The card also
+  comes first when you only asked something about the page, or when the text may hold a password, a code or a key. One yes
+  is for those steps, once, and no longer counts ten minutes later.
 - Behind, it presses a button only if its whole name says send, reply, publish, post, comment, save, add or search, with
   at most what it is about: "Send", "Publish my comment", "Add a note". "OK", "Confirm", "Continue" or "Submit" only right
-  after writing in their own box, and if what the page says above them has not changed. Any other button, and any box to
-  tick, asks for your screen.
+  after writing in their own box. Any other button, one it could not see when you spoke, and any box to tick ask for your
+  screen.
+- Just before it presses, it reads the window again. If the title or question above the button is no longer the one you were
+  shown, it does not press; for "OK" and the like, nothing the page says above it may have changed.
+- It goes by the name the page gives a button. A page that shows one word and gives another can mislead it, and the card too.
 - If you are typing in that same browser, it waits until you pause, and gives up after twenty seconds.
 - It then says what it saw, no more: that the page took the text when the button was pressed, or that nothing was sent.
   Whether the site then published it, only the page says. It never tries again by itself.
-- It still needs your screen, and asks, to pay, delete or give an access, for a password, a card number or an IBAN, for more
-  than the card can show, and in an ordinary form whose send button is always lit.
+- It still needs your screen, and asks, to pay, delete or give an access, even when only the page says so and the button is
+  just called "Send"; to add somebody or give an e-mail address outside a mail; for a password, a card number or an IBAN; for
+  a box that wants a code, a key or an identity number; for more than the card can show; and in an ordinary form whose send
+  button is always lit.
 - For this, when your request is about your window, the model you chose also gets the names of the empty boxes of the whole
   page and of the few buttons it may press there, with its picture. Never those of a protected app or site.
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech

@@ -1111,10 +1111,50 @@ enum SelfTest {
         keyCases()
         let edge = DispatchQueue.main.sync { NotchEdge() }
         topCapsule(edge)
+        realTop(photos)
         behindTrial(edge, photos: photos)
         hushTrial()
         workTrial(edge)
         if let photos { topPhotos(edge, photos) }
+    }
+
+    /// On the screen itself, for two seconds: a view drawn on its own can look right and be wrong in a window. macOS has no picture of one that is off the screen.
+    private static func realTop(_ photos: String?) {
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        let skipped = "  – Le halo sur l'écran : sauté (écran en veille)"
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, let real = look({ NSScreen.screens.first.map { ($0.frame, $0.visibleFrame) } }) else { return line(skipped) }
+        let top = real.0.maxY - 37.5, left = real.0.midX - 104
+        let screen = TopScreen(frame: real.0, visible: real.1, safeTop: 37.5, left: NSRect(x: real.0.minX, y: top, width: left - real.0.minX, height: 37.5),
+                               right: NSRect(x: left + 208, y: top, width: real.0.maxX - left - 208, height: 37.5), bar: 37.5)
+        let edge = look { NotchEdge() }, pill = look { Pill(edge: edge) }, shared = Activity.shared
+        func shot(_ name: String, _ windows: @escaping () -> [NSWindow?]) -> NSBitmapImageRep? {
+            let numbers = look { windows().compactMap { $0.map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) } } }
+            var values = numbers
+            guard let list = CFArrayCreate(nil, &values, values.count, nil),
+                  let image = CGImage(windowListFromArrayScreenBounds: .null, windowArray: list, imageOption: [.boundsIgnoreFraming, .bestResolution]) else { return nil }
+            let map = NSBitmapImageRep(cgImage: image)
+            if let photos { try? map.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: photos).appendingPathComponent("à l'écran, \(name).png")) }
+            return map
+        }
+        look {
+            edge.screens = { [screen] }; pill.mainScreen = { screen }; pill.allScreens = { [screen] }
+            shared.atTop = true; shared.dropChoices(); shared.begin(); shared.phase = .live; shared.micOn = true
+        }
+        pill.show()
+        Thread.sleep(forTimeInterval: 1)
+        let halo = shot("le halo") { [edge.panel] }
+        _ = shot("la bulle") { [edge.panel, pill.testPanel()] }
+        look { shared.asked("x"); shared.says("Ton appel avec Sarah est demain à 16 h.") }
+        Thread.sleep(forTimeInterval: 1)
+        _ = shot("la barre") { [edge.panel, pill.testPanel()] }
+        look { pill.hide(); shared.atTop = false; shared.phase = .idle }
+        Thread.sleep(forTimeInterval: 0.6)
+        guard let halo else { return line(skipped) }
+        let width = halo.pixelsWide, height = halo.pixelsHigh, scale = CGFloat(width) / (208 + 2 * EdgeView.margin)
+        func ink(_ x: Int, _ y: Int) -> CGFloat { halo.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
+        let side = Int((EdgeView.margin - 0.75) * scale), corners = [ink(0, height - 1), ink(width - 1, height - 1)], sides = [ink(side, height / 3), ink(width - 1 - side, height / 3)]
+        check("À l'écran, le halo est un liseré, le même des deux côtés, rien dans les coins ni sur l'encoche",
+              corners.allSatisfy { $0 >= 0 && $0 < 0.1 } && sides.allSatisfy { $0 > 0.5 } && ink(width / 2, height / 3) == 0, "coins \(corners), côtés \(sides), encoche \(ink(width / 2, height / 3))")
     }
 
     private static func placeCases() {

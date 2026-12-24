@@ -123,26 +123,28 @@ struct EdgeView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
             let turn = !still ? (time.date.timeIntervalSinceReferenceDate / 12).truncatingRemainder(dividingBy: 1) : 0.55
-            let paint = AngularGradient(colors: Rim.rainbow, center: .center, angle: .degrees(360 * turn))
-            ZStack {
-                NotchShape(grown: 4).fill(paint).blur(radius: 4).opacity(0.75)
-                NotchShape(grown: 1.5).fill(paint).opacity(0.95)
+            // Drawn point by point: given to macOS as shapes to fill, a window on the screen spread the light to its right and lower edges.
+            Canvas { drawing, size in
+                let rect = CGRect(origin: .zero, size: size)
+                let paint = GraphicsContext.Shading.conicGradient(Gradient(colors: Rim.rainbow), center: CGPoint(x: rect.midX, y: rect.midY), angle: .degrees(360 * turn))
+                // Nothing over the notch itself: a shared screen shows what is drawn there.
+                drawing.clip(to: Self.notch(grown: 0, in: rect, outside: true), style: FillStyle(eoFill: true))
+                drawing.drawLayer { soft in
+                    soft.opacity = 0.75
+                    soft.addFilter(.blur(radius: 4))
+                    soft.fill(Self.notch(grown: 4, in: rect), with: paint)
+                }
+                drawing.opacity = 0.95
+                drawing.fill(Self.notch(grown: 1.5, in: rect), with: paint)
             }
-            // Nothing over the notch itself: a shared screen shows what is drawn there.
-            .mask { NotchShape(grown: 0, outside: true).fill(style: FillStyle(eoFill: true)) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
-}
 
-/// The notch in its view, that many points larger; or all that is outside it.
-private struct NotchShape: Shape {
-    let grown: CGFloat
-    var outside = false
-
-    func path(in rect: CGRect) -> Path {
-        let side = EdgeView.margin - grown
+    /// The notch in its view, that many points larger; or all that is outside it.
+    private static func notch(grown: CGFloat, in rect: CGRect, outside: Bool = false) -> Path {
+        let side = margin - grown
         let box = CGRect(x: side, y: 0, width: rect.width - 2 * side, height: rect.height - side)
         // macOS gives the notch's size, not its corners: 10 points, by eye.
         var path = UnevenRoundedRectangle(bottomLeadingRadius: 10 + grown, bottomTrailingRadius: 10 + grown).path(in: box)

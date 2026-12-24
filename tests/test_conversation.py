@@ -146,6 +146,13 @@ def test_the_controls_past_the_first_forty_are_read_in_the_file_hermes_keeps(tmp
     assert len(parse_capture(json.dumps({"app": "Firefox", "elements": controls[:3], "elements_file": str(file)})).labels) == 85
 
 
+def test_a_kind_in_two_words_is_read():
+    """As Linux writes it. Hermes shows no position when it has none."""
+    screen = parse_capture("capture mode=som 500x900 app=Firefox\n2 interactable element(s):\n  #1 push button 'Buy now' @ bounds-unknown (click by element index)\n"
+                           "  #2 push button \"Not now, it's late\" @ (0, 40, 80, 20)")
+    assert screen.kinds == {1: "bouton", 2: "bouton"} and asks(screen) == "pay" and asks(screen, {"action": "click", "element": 2}) is None
+
+
 def test_something_dropped_on_the_bin_asks():
     screen = seen("Corbeille", "Rapport.pdf", app="Finder")
     assert asks(screen, {"action": "drag", "from_element": 2, "to_element": 1}) == "delete"

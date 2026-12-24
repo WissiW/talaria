@@ -16,7 +16,7 @@ from .safety import kind
 
 _HEADER_RE = re.compile(
     r"^capture mode=\S+ \d+x\d+(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
-_ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>\S+) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+_ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>\S.*?) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 _BOX_RE = re.compile(r"@ [\[(]\s*(-?[\d.]+),\s*(-?[\d.]+),\s*([\d.]+),\s*([\d.]+)\s*[\])]")
 _SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
 _FILE_RE = re.compile(r"\belement tree\b.* saved to (?P<path>.*?elements_\w+\.json)\b")

@@ -273,7 +273,7 @@ enum Inspector {
     static var testFocus: (() -> (name: String, roles: [String])?)?
     static var testUnder: ((CGPoint) -> (names: [Consent.Named], roles: [String]))?   // what is at a point, and whose window it is
     static var testAppUnder: ((CGPoint) -> [String]?)?
-    static var testTitle: String?
+    @Locked static var testTitle: String? = nil
     static var testToggle: Bool?   // whether the switch at a point is on
     static var testPress: (() -> Press)?   // what an app answers when it is asked to press its button
 
@@ -431,7 +431,7 @@ enum Inspector {
 
     /// Address of the page in front, for browsers that answer AppleScript (Safari and the Chrome family).
     static func frontURL() -> String? {
-        guard let bundle = frontApp()?.bundleIdentifier else { return nil }
+        guard testTitle == nil, let bundle = frontApp()?.bundleIdentifier else { return nil }   // an invented window: the real browser is not asked
         let script: String
         if bundle == "com.apple.Safari" {
             script = "tell application \"Safari\" to return URL of front document"
@@ -492,7 +492,8 @@ enum Verdict {
 /// Talaria Live's rails: protected apps and sites stay hidden and untouched; a send, a publication, a payment, a deletion or an
 /// access waits for the user's yes; a form or a shortcut waits a few seconds, so they can cancel with Esc.
 final class SafetyGuard {
-    private var cachedPage: (at: Date, pid: Int32, title: String, url: String?, browser: Bool)?
+    // Asked for a picture, for the controls and for a gesture, on a thread each. `at` is a number: Tests/threads.sh sees no value that holds a Date.
+    @Locked private var cachedPage: (at: TimeInterval, pid: Int32, title: String, url: String?, browser: Bool)? = nil
 
     private var settings: SettingsData { Settings.shared.data }
 
@@ -587,11 +588,11 @@ final class SafetyGuard {
 
     private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool) {
         let pid = app.processIdentifier, title = Inspector.frontWindowTitle()   // another title is another page
-        if let cached = cachedPage, cached.pid == pid, cached.title == title, Date().timeIntervalSince(cached.at) < 2 { return (cached.url, cached.browser) }
+        if let cached = cachedPage, cached.pid == pid, cached.title == title, Date.timeIntervalSinceReferenceDate - cached.at < 2 { return (cached.url, cached.browser) }
         let told = Inspector.frontURL()
         let browser = told != nil || Inspector.browses(app.bundleURL)
         let url = told ?? (browser ? Inspector.pageURL() : nil)
-        cachedPage = (Date(), pid, title, url, browser)
+        cachedPage = (Date.timeIntervalSinceReferenceDate, pid, title, url, browser)
         return (url, browser)
     }
 

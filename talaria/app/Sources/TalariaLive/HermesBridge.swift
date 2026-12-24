@@ -91,7 +91,7 @@ enum HermesBridge {
         }
         while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         if process.isRunning { process.terminate() }
-        _ = group.wait(timeout: .now() + 2)
+        guard group.wait(timeout: .now() + 2) == .success else { return "" }   // `collected` is the reader's until then
         return String(data: collected, encoding: .utf8) ?? ""
     }
 }

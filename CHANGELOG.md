@@ -104,9 +104,15 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes,
   then says that the agent is at work, and when it is done. To stop it, hold the shortcut and say "stop": that
   stops all that runs in the background. "Cancel" only takes back the last thing you asked.
-- Say yes the way you like: click, or hold the shortcut and say "yes". If a conversation is open, it asks you itself, aloud
-  and one question at a time, and a plain "yes" is enough (with the Gemini voice, click or hold the shortcut). "Yes, but…"
-  changes the order, and it asks again. While you hold the shortcut, an open conversation goes quiet.
+- Say yes the way you like: just say it, click, or hold the shortcut and say "yes". When a question comes up at the top, the
+  microphone opens by itself, ten seconds at most, and the line under it says so. Only a "yes" or a "no" on its own counts;
+  anything else is thrown away, written down on your Mac and sent nowhere. While another app plays sound nothing is heard,
+  and a microphone you cut stays cut. Somebody next to you who says "yes" counts too.
+- If a conversation is open, it asks you itself, aloud and one question at a time, and a plain "yes" is enough (with the
+  Gemini voice, click or hold the shortcut). "Yes, but…", there or with the shortcut held down, changes the order, and it
+  asks again. While you hold the shortcut, an open conversation goes quiet.
+- After your yes, it says at once that it is handing the job over. A text you open with a click stays there: the window no
+  longer goes away for a moment.
 - A short press always opens or closes the conversation, whatever is being done in the background.
 - An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
   sees your screen. These requests are kept neither in Hermes nor in the history on

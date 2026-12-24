@@ -1161,9 +1161,20 @@ enum SelfTest {
             }
         }
         let kept = look { pill.testPanel()?.isKeyWindow == true }
+        // The other glass was being written in: it has the keyboard again, and then gives it to the app in front.
+        let other = look { () -> Pill in let other = Pill(activity: Activity(), second: true); other.mainScreen = pill.mainScreen; other.allScreens = pill.allScreens; other.say(.init(mode: .muted, text: "essai")); return other }
+        Thread.sleep(forTimeInterval: 0.6)
+        let wrote = look { pill.testTakeKeys() }
+        _ = look { other.testTakeKeys() }
+        look { other.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
+        let back = look { pill.testPanel()?.isKeyWindow == true && other.testPanel()?.isKeyWindow == false }
+        look { pill.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
+        let gave = look { pill.testPanel()?.isKeyWindow == false && other.testPanel()?.isKeyWindow == false }
+        look { other.say(nil) }
         look { pill.hide(); shared.atTop = false; shared.phase = .idle }
         Thread.sleep(forTimeInterval: 0.6)
         guard let halo else { return line(skipped) }
+        check("On écrivait dans l'autre verre : il retrouve le clavier, puis l'app de devant", !wrote || back && gave, "clavier pris \(wrote), retrouvé \(back), rendu \(gave)")
         check("Un clic lui a donné le clavier : elle le rend sans quitter l'écran", away == 0 && !kept, "clavier pris \(took) fois sur 5, absente \(away) fois sur 200, gardé : \(kept)")
         let width = halo.pixelsWide, height = halo.pixelsHigh, scale = CGFloat(width) / (208 + 2 * EdgeView.margin)
         func ink(_ x: Int, _ y: Int) -> CGFloat { halo.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
@@ -2137,6 +2148,10 @@ enum SelfTest {
         ask("oui vas-y", reads: false)
         check("« Oui, vas-y », dit touche tenue : l'agent commence, une fois", until { handedOver() == given + 1 } && sent("task").last?["agent"] as? String == "Compare les trois devis", "\(handedOver() - given), \(sent("task").last ?? [:])")
         ask("Compare les trois devis"); _ = until { !text().isEmpty }; fresh()
+        ask("ferme la fenêtre"); _ = until { text() == screen }; wait(0.6)
+        ask("arrête tout", reads: false)
+        check("« Arrête tout », touche tenue, devant une question : l'agent s'arrête aussi", text() == L("J'ai arrêté ton agent."), text())
+        wait(1.2); fresh()
 
         // Said without the key, while the question is there.
         func hears() -> Bool { look { behind.activity.line?.hears == true } }
@@ -2145,9 +2160,11 @@ enum SelfTest {
             fresh(); given = handedOver()
             ask(words, reads: false); _ = until(8) { text() == card ?? devis }
             let ear = look { ears.last }
-            look { ear?.onSound?(0.02) }; wait(0.3)
+            look { ear?.onSound?(0.02) }; wait(1.4)  // the time to read it
             return ear?.isOpen == true ? ear : nil
         }
+        /// Another ear than this one, once it is there.
+        func newer(_ than: FakeEar?) -> FakeEar? { _ = until(3) { look { ears.last !== than } }; wait(0.1); return look { ears.last?.onSound?(0.02); return ears.last } }
         look { deaf = nil }
         var near = question()
         check("Une question en haut écoute sans la touche, et le dit", near != nil && hears() && mode() == .confirm, "\(hears()), \(mode())")
@@ -2161,23 +2178,39 @@ enum SelfTest {
         near = question()
         look { near?.words = "Non." }
         check("« Non », dit sans la touche : rien ne se fait, la question s'en va", until { gone() } && handedOver() == given && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
-        for words in ["Oui mais seulement ceux de mai", "Tu veux du café ?", "Oui, il vient demain", "Attends, je lis", "Envoie-le à Paul"] {
+        for words in ["Oui mais seulement ceux de mai", "Tu veux du café ?", "Oui, il vient demain", "Attends, je lis", "Envoie-le à Paul", "D'accord", "Vas-y", "Demande-lui", "Si", "Annule"] {
             near = question(); let tasks = sent("task").count
             look { near?.words = words }; wait(2)
             check("« \(words) », dit autour : ni oui, ni demande ; la question reste", text() == devis && handedOver() == given && sent("task").count == tasks, "\(handedOver() - given), \(text())")
         }
         near = question()
+        look { near?.words = "Oui" }; wait(0.4); look { near?.words = "Oui, euh" }; wait(0.4); look { near?.words = "Oui, euh, non attends" }; wait(1)
+        check("« Oui, euh… non, attends » : elle attend la suite, et n'accorde rien", handedOver() == given, "\(handedOver() - given), \(text())")
+        near = question()
+        look { near?.words = "Oui" }
+        for _ in 0..<9 { look { near?.onSound?(0.02) }; wait(0.1) }
+        let hasty = handedOver() - given
+        check("… et tant que la voix continue, même sans mot écrit ; ensuite son oui compte", hasty == 0 && until { handedOver() == given + 1 }, "\(hasty), \(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        fresh(); given = handedOver()
+        ask("Compare les trois devis", reads: false); _ = until(8) { text() == devis }
+        look { near = ears.last; near?.onSound?(0.02); near?.words = "Oui" }; wait(0.9)
+        check("Dit avant d'avoir pu lire la question : ce « oui » était pour autre chose", handedOver() == given && text() == devis && !hears() && look { near?.dropped == true }, "\(handedOver() - given), \(hears())")
+        let repeated = newer(near); wait(0.4)
+        look { repeated?.words = "Oui" }
+        check("… redit, il compte", hears() && until { handedOver() == given + 1 }, "\(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        near = question()
         look { near?.words = "Tu veux du café ?" }
-        _ = until(3) { look { ears.last !== near } }; wait(0.1)
-        let next = look { ears.last }
+        let next = newer(near)
         look { next?.words = "Oui" }
         check("Après d'autres mots, un « oui » seul compte", next !== near && until { handedOver() == given + 1 }, "\(handedOver() - given)")
         ask("stop", reads: false); wait(1.2)
         near = question()
         look { noise = true; near?.words = "Oui" }; wait(0.2); look { noise = false }; wait(1.2)
         check("Un son du Mac, même bref : le « oui » qu'il dit n'en est pas un", handedOver() == given && text() == devis && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
-        let after = look { ears.last }
-        look { after?.onSound?(0.02); after?.words = "Oui" }
+        let after = newer(near)
+        look { after?.words = "Oui" }
         check("… une fois ce son fini, le leur compte", after !== near && until { handedOver() == given + 1 }, "\(handedOver() - given)")
         ask("stop", reads: false); wait(1.2)
         look { noise = true }
@@ -2190,25 +2223,34 @@ enum SelfTest {
         near = question()
         look { down = true; behind.key(down: true, at: clock) }
         check("La touche descend : ce micro se ferme avant l'autre", look { near?.dropped == true } && !hears(), "")
-        press(0.6); look { ears.last?.onEnd?(.words("oui")) }
+        look { for _ in 0..<22 { clock += 0.05; behind.tick() }; down = false; behind.key(down: false, at: clock); ears.last?.onEnd?(.words("oui")) }
         check("… et « oui », touche tenue, compte comme avant", until { handedOver() == given + 1 }, "\(handedOver() - given)")
         ask("stop", reads: false); wait(1.2)
         near = question()
         look { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }; wait(0.3)
         look { near?.words = "Oui" }; wait(1)
         check("Plus personne devant l'écran : le micro se ferme", look { near?.dropped == true } && handedOver() == given, "\(handedOver() - given)")
+        look { behind.pace = 1 }
         near = question()
-        wait(10)
+        wait(8.5)
         check("Dix secondes, et il se ferme ; la question reste, et dit comment répondre", look { near?.dropped == true } && !hears() && text() == devis, "\(hears()), \(text())")
+        near = question()
+        for number in 0..<18 { look { near?.words += " mot\(number)" }; wait(0.5) }
+        check("On parle à côté sans s'arrêter : il se ferme quand même", look { near?.dropped == true } && !hears() && text() == devis, "\(hears()), \(text())")
+        let usual = look { behind.front }
+        near = question()
+        look { behind.front = { (true, false) } }; wait(0.3)
+        check("Une conversation s'ouvre : ce micro se ferme", look { near?.dropped == true } && !hears(), "")
+        look { behind.front = usual }
+        look { session.testPill().setMic(on: false) }; wait(0.1)
+        check("La capsule muette d'un travail à l'écran n'est pas un micro coupé par la personne", look { session.micWanted && !behind.micOff() }, "")
+        look { session.testPill().setMic(on: true) }
+        look { behind.pace = 0.2 }
         near = question()
         look { near?.onEnd?(.noMicrophone("essai")) }; wait(0.2)
         check("Son micro ne s'ouvre pas : la question reste, sans un mot de plus", !hears() && text() == devis && mode() == .confirm, text())
         look { deaf = "essai" }; fresh()
 
-        ask("ferme la fenêtre"); _ = until { text() == screen }; wait(0.6)
-        ask("arrête tout", reads: false)
-        check("« Arrête tout », touche tenue, devant une question : l'agent s'arrête aussi", text() == L("J'ai arrêté ton agent."), text())
-        wait(1.2); fresh()
         ask("Compare les trois devis"); _ = until { text() == devis }; wait(0.6)
         ask("Tu peux me dire quand ouvre le musée ?")
         check("« Tu peux me dire… » : une autre demande, sans rien de la question", sent("task").last?["before"] == nil && until { text() == "Le musée ouvre à 10 h demain." }, "\(sent("task").last ?? [:]), \(text())")

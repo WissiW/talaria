@@ -194,6 +194,7 @@ final class SessionController {
     private var micOn = true {
         didSet { heeds() }
     }
+    var micWanted: Bool { micOn }
     /// What is said while the key is held is for the top of the screen: this conversation does not hear it.
     private var hushed = false { didSet { if hushed != oldValue { heeds() } } }
     private func heeds() {

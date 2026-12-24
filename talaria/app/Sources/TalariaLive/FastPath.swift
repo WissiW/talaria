@@ -223,6 +223,11 @@ enum FastPath {
         guard lead.isEmpty || agrees(lead, kind) else { return nil }
         return said[at...].drop { holds.contains($0) || afterHolds.contains($0) }.joined(separator: " ")
     }
+    /// It has the word itself, « oui » or « non »: said near an open microphone, « d'accord » or « vas-y » is for anybody. « Si » is no Spanish yes.
+    static func plain(_ words: String) -> Bool {
+        words.lowercased().split { !$0.isLetter }.contains { ["oui", "ouais", "non", "yes", "yeah", "yep", "no", "nope", "sí", "ja", "nein"].contains($0) }
+    }
+
     private static let readings: [String] = ["que je", "je", "laisse moi"].flatMap { who in
         (who == "laisse moi" ? ["lire", "relire", "voir", "regarder", "verifier", "reflechir"] : ["lis", "lise", "relis", "relise", "regarde", "verifie", "reflechis", "reflechisse"]).map { "\(who) \($0)" }
     } + ["je vais lire", "je vais regarder", "je vais voir", "je finis de lire", "je suis en train de lire", "il faut", "faut", "je le lis", "je la lis", "je les lis", "je le relis", "je la relis",

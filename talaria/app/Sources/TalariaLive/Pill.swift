@@ -384,13 +384,14 @@ final class Pill: NSObject, NSWindowDelegate {
     private func giveKeysBack() {
         guard let panel, hasKeys else { return }
         testKeys = nil
+        KeyablePanel.passing = true  // else it would come back here
+        defer { KeyablePanel.passing = false }
+        if let from = (panel as? KeyablePanel)?.tookFrom, from.isVisible { return from.takeBack() }  // they were writing in the other glass
         let relay = Pill.relay
         relay.setFrameOrigin(NSPoint(x: panel.frame.midX, y: panel.frame.midY))
-        KeyablePanel.passing = true  // else it would come back here
         relay.orderFrontRegardless()
         relay.makeKey()
         relay.orderOut(nil)
-        KeyablePanel.passing = false
     }
 
     private final class Relay: NSPanel { override var canBecomeKey: Bool { true } }
@@ -609,7 +610,21 @@ final class Pill: NSObject, NSWindowDelegate {
 final class KeyablePanel: NSPanel {
     /// The keyboard is on its way back to another app.
     static var passing = false
-    override var canBecomeKey: Bool { !KeyablePanel.passing }
+    override var canBecomeKey: Bool { !KeyablePanel.passing || takesBack }
+    private var takesBack = false
+    func takeBack() { takesBack = true; makeKey(); takesBack = false }
+    /// The other glass, when it had the keyboard until a click gave it to this one.
+    private(set) weak var tookFrom: KeyablePanel?
+    private static weak var left: KeyablePanel?
+    private static var leftAt = 0.0
+    override func resignKey() {
+        super.resignKey()
+        (KeyablePanel.left, KeyablePanel.leftAt) = (self, ProcessInfo.processInfo.systemUptime)
+    }
+    override func becomeKey() {
+        super.becomeKey()
+        tookFrom = !KeyablePanel.passing && KeyablePanel.left !== self && ProcessInfo.processInfo.systemUptime - KeyablePanel.leftAt < 0.1 ? KeyablePanel.left : nil
+    }
     override var canBecomeMain: Bool { false }
     /// The mouse on the capsule, seen before anything handles it. True: nothing else has to.
     var onMouse: ((NSEvent) -> Bool)?

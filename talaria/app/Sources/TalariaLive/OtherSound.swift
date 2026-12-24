@@ -4,11 +4,7 @@ import Foundation
 /// Whether another app plays sound on this Mac: a film, a call, a page. The microphone hears it as it hears the person.
 enum OtherSound {
     static var plays: Bool {
-        guard #available(macOS 14.2, *) else {
-            // Who plays is not told: any sound counts.
-            guard let output: AudioObjectID = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, 0) else { return false }
-            return read(output, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0
-        }
+        guard #available(macOS 14.2, *) else { return true }  // who plays is not told
         let own = getpid()
         return processes().contains { read($0, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 && read($0, kAudioProcessPropertyPID, pid_t(0)) != own }
     }

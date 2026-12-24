@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if session.phase == .idle { session.toggle() }
         case "stop": if session.phase != .idle { session.toggle() }
         case "mic": session.toggleMic()
-        case "cancel": session.cancelCurrent()
+        case "cancel": session.refuse()
         case "guided": toggleGuided()
         case "autostart":
             guard LoginItem.installed else { return ["ok": false, "error": "not_installed"] }

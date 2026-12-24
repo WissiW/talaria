@@ -448,6 +448,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Your agent has been working for %@ min: “%@”", "Tu agente lleva %@ min trabajando: «%@»", "Dein Agent arbeitet seit %@ min: „%@“"),
     "La suite est dans Hermes.":
         ("The rest is in Hermes.", "El resto está en Hermes.", "Der Rest steht in Hermes."),
+    "Ton agent a fini. Clique pour lire sa réponse.":
+        ("Your agent is done. Click to read its answer.", "Tu agente ha terminado. Haz clic para leer su respuesta.", "Dein Agent ist fertig. Klick, um seine Antwort zu lesen."),
     "J'ai ta réponse. Clique pour la lire.":
         ("I have your answer. Click to read it.", "Tengo tu respuesta. Haz clic para leerla.", "Ich habe deine Antwort. Klick, um sie zu lesen."),
     "J'ai besoin de l'écran quelques secondes.":

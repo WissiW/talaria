@@ -106,7 +106,7 @@ enum FastPath {
         "para", "parar", "cancela", "stopp", "abbrechen"]
     private static let stopFiller: Set<String> = [
         "non", "mais", "bon", "toi", "t", "te", "ca", "tout", "ok", "attends", "attend", "c", "est", "no", "wait",
-        "now", "maintenant", "merci", "thanks", "thank", "you", "gracias", "danke"]
+        "now", "maintenant", "merci", "thanks", "thank", "you", "gracias", "danke", "nein", "talaria"]
     /// Said while something is about to be done, sent, paid, deleted or published: any of these stops it (four languages).
     private static let refusals = stopWords.union([
         "non", "pas", "attends", "attend", "attendez", "laisse", "jamais", "moment", "instant", "seconde", "no",
@@ -138,6 +138,55 @@ enum FastPath {
     static func isBareRefusal(_ utterance: String) -> Bool {
         isRefusal(utterance) && Snapper.normalize(utterance).split(separator: " ").allSatisfy { refusals.contains(String($0)) || aroundRefusal.contains(String($0)) }
     }
+
+    // MARK: What they answer to a question of what is done behind: said, typed or with the key held, the same words mean the same
+
+    enum Reply: Equatable {
+        case yes, no
+        case waits      // « attends, je lis »
+        case more       // « oui, mais… », and not the rest yet
+        case otherwise  // « oui, mais à Paul »: what was asked, changed
+        case other
+    }
+
+    /// The words of the question are no part of it: « oui, sans ton agent » repeats some of them, and is not a yes.
+    static func reply(_ utterance: String, kind: String = "") -> Reply {
+        if let rest = afterYesBut(utterance, kind: kind) {
+            if isHum(rest) { return .more }
+            let said = reply(rest, kind: kind)
+            return said == .other ? .otherwise : said
+        }
+        if let rest = afterHold(utterance) { return rest.isEmpty ? .waits : reply(rest, kind: kind) }
+        return isYes(utterance, kind: kind) ? .yes : isBareRefusal(utterance) ? .no : .other
+    }
+
+    /// What follows « oui, mais », « vas-y, envoie-le, mais ». Nil: it does not begin so.
+    private static func afterYesBut(_ utterance: String, to question: String = "", kind: String, naming who: String = "", language: String = Language.code) -> String? {
+        let words = Snapper.normalize(utterance).split(separator: " ").map(String.init)
+        guard let but = words.firstIndex(where: buts.contains), isYes(words[..<but].joined(separator: " "), to: question, kind: kind, naming: who, language: language) else { return nil }
+        return words[(but + 1)...].joined(separator: " ")
+    }
+    private static let buts: Set<String> = ["mais", "but", "pero", "aber"]
+
+    /// « Mais seulement ceux de juin », just after a yes.
+    static func corrects(_ words: String) -> Bool { Snapper.normalize(words).split(separator: " ").first.map { buts.contains(String($0)) } ?? false && !isYes(words) }
+
+    /// What follows « attends », « non, attends », « une petite seconde », « je lis ». Nil: it does not begin so.
+    private static func afterHold(_ utterance: String) -> String? {
+        var text = " \(Snapper.normalize(utterance)) "
+        for reading in readings { text = text.replacingOccurrences(of: " \(reading) ", with: " attends ") }
+        let words = text.split(separator: " ").map(String.init)
+        guard let at = words.firstIndex(where: holds.contains), words[..<at].allSatisfy(aroundHold.contains) else { return nil }
+        return words[at...].drop { holds.contains($0) || aroundHold.contains($0) && $0 != "non" && $0 != "no" && $0 != "nein" }.joined(separator: " ")
+    }
+    private static let readings = ["que je", "je", "laisse moi"].flatMap { who in
+        (who == "laisse moi" ? ["lire", "relire", "voir", "regarder", "verifier", "reflechir"] : ["lis", "lise", "relis", "relise", "regarde", "verifie", "reflechis", "reflechisse"]).map { "\(who) \($0)" }
+    } + ["let me read", "let me see", "let me check", "let me look", "let me think", "i m reading", "dejame leer", "dejame ver", "estoy leyendo", "lass mich lesen", "lass mich sehen", "ich lese"]
+    private static let holds: Set<String> = [
+        "attends", "attend", "attendez", "moment", "instant", "seconde", "secondes", "minute", "minutes", "wait", "hold", "second", "seconds", "espera", "esperate", "momento", "segundo",
+        "warte", "warten", "sekunde"]
+    private static let aroundHold: Set<String> = [
+        "un", "une", "deux", "petite", "petit", "juste", "euh", "oh", "bon", "non", "just", "one", "a", "on", "no", "ein", "eine", "einen", "nein", "mal", "bitte", "please", "s", "il", "te", "plait"]
 
     // MARK: A yes to a payment, a deletion, an access or a send, and what stops the agent (these lists are those of words.js)
 
@@ -221,7 +270,8 @@ enum FastPath {
     /// politeness, a hum, the question's own words or, to a send, who the question said gets it (`who`).
     static func isYes(_ words: String, to question: String = "", kind: String = "", naming who: String = "", language: String = Language.code) -> Bool {
         let (yes, beside) = verbs(kind)
-        guard !isRefusal(words), !Activity.isQuestion(words), !speaksOfTheOther(words, kind, language),
+        // « Oui, mais… » is not said to the end, even when the question has a « mais » of its own.
+        guard afterYesBut(words, to: question, kind: kind, naming: who, language: language) == nil, !isRefusal(words), !Activity.isQuestion(words), !speaksOfTheOther(words, kind, language),
               let rest = without(Snapper.normalize(words), yeses + yes, language) else { return false }
         return onlyThese(rest.trimmingCharacters(in: .whitespaces), besideYes + hesitations + beside + naming(who), question, language)
     }

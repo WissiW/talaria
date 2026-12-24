@@ -63,7 +63,7 @@ final class Behind {
     private static let voice = 0.005
     /// The last hold was let go so soon that it is a short press, unless a word comes of what was heard.
     private var brief = false
-    private var before = (told: false, own: false, open: false)  // what a short press would have found, had it not been held
+    private var before = (own: false, open: false)  // what a short press would have found, had it not been held
     private var holds: [Int: Double] = [:]  // those whose end is not in the trace yet: how long, 0 while the key is down
     private var early: String?            // it was over before the key came up
     private var turn = 0                  // the last hold: what an older one still says is not shown
@@ -97,11 +97,16 @@ final class Behind {
         listens = { [weak session] on in session?.behindListens = on }
         aside = { [weak session] on in session?.stepAside(on) }
         session.onNobody = { [weak self] in self?.nobody() }
+        canAsk = { [weak session] in session?.canAsk() }
+        ask = { [weak session] slip, tell in session?.askBehind(slip.line.text, kind: slip.kind, tell) }
+        unask = { [weak session] in session?.leaveBehind() }
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words in session?.inFront(words) }
         work.stopFront = { [weak session] in session?.stopWork() ?? false }
         work.agreesInFront = { [weak session] words in session?.agrees(words) ?? false }
+        work.agreeInFront = { [weak session] in session?.agreeBehind() ?? false }
+        work.refuseInFront = { [weak session] in session?.refuse() }
         session.agentBehind = { [weak work] in work?.agentAtWork ?? false }
         session.onLeaving = { [weak work] brain, words in work?.adopt(brain, words) }
         self.work = work
@@ -147,6 +152,7 @@ final class Behind {
             tuck()
         }
         waiting.removeAll(where: \.consent)
+        handed = nil
         if out?.slip.consent == true { tuck() }
     }
 
@@ -154,7 +160,7 @@ final class Behind {
         if ![.pressed, .hold].contains(step), holds[turn] == 0 { holds[turn] = key.lasted }
         switch step {
         case .pressed:
-            if brief { brief = false; turn += 1; toldStatus = before.told }  // pressed again without waiting: one press, not two
+            if brief { brief = false; turn += 1 }  // pressed again without waiting: one press, not two
             pill.hangsOn = pill.mainScreen()  // the screen of the window in use when the key goes down
             hush(true, false)
         case .short: shortPress(clears: own || Activity.shared.atTop)
@@ -193,19 +199,22 @@ final class Behind {
         }
     }
 
-    /// The short press. `clears`: something of ours is where the capsule comes.
+    /// The short press opens or closes the conversation, whatever is done behind. `clears`: something of ours is where it comes.
     private func shortPress(clears: Bool) {
-        if !glance() {
-            if clears { putBack(); putAway() }
-            press(Date(timeIntervalSinceNow: key.began - now()))
-            poll()
+        if clears {
+            // A question stays whole: the conversation that opens asks it.
+            if let slip = out?.slip, slip.consent, !slip.folded { out = nil; waiting.append(slip) } else { putBack() }
+            putAway()
         }
+        press(Date(timeIntervalSinceNow: key.began - now()))
+        poll()
         hush(false, true)
     }
 
     private func wasShort() {
         ended(turn, "compté comme un appui court (son \(String(format: "%.4f", loudest)))")
-        (toldStatus, own) = (before.told, before.own)
+        own = before.own
+        if let faced, faced.read { bring(faced.id) }  // it was there when the key went down
         // The capsule opened or closed meanwhile: what they wanted is done, and a press would undo it.
         if front().open == before.open { shortPress(clears: true) } else { tuck() }
     }
@@ -231,7 +240,11 @@ final class Behind {
         ears[mine] = ear
         listening = ear
         holds[mine] = 0
-        (loudest, early, before) = (0, nil, (toldStatus, own || out != nil, front().open))
+        (loudest, early, before) = (0, nil, (own || out != nil, front().open))
+        // « Je n'ai rien entendu », or « attends »: the question from before is still the one they answer.
+        let still = own && out == nil ? faced.flatMap { old in waiting.contains { $0.id == old.id && !$0.folded } ? old : nil } : nil
+        covered = out?.open == true
+        faced = still ?? out.flatMap { $0.slip.consent ? ($0.slip.id, $0.open && Date().timeIntervalSince(since) > 0.5) : nil }
         hush(true, true)
         say(.init(mode: .idle, text: L("Relâche quand tu as fini.")))  // grey until the microphone really hears
         ear.onSound = { [weak self, weak ear] level in
@@ -259,6 +272,7 @@ final class Behind {
             if words.isEmpty { return wasShort() }
         }
         ended(hold, Self.outcome(heard, words))
+        if words.isEmpty, current, let faced, faced.read { bring(faced.id) }
         switch heard {
         case .words:
             if !words.isEmpty { understood(words, of: hold, shows: current) }
@@ -302,7 +316,6 @@ final class Behind {
     // MARK: What is written at the top
 
     private var own = false               // it is about what they are asking, not something that comes back
-    private var toldStatus = false        // it is where the work stands
 
     /// `stops`: what the square beside it stops, and what is said then.
     func say(_ line: Activity.Line, stops: (() -> String)? = nil) {
@@ -314,7 +327,6 @@ final class Behind {
     private func write(_ line: Activity.Line, _ choices: [Choice] = [], stops: (() -> String)? = nil) {
         shown += 1
         self.stops = stops
-        toldStatus = false
         aside(true)
         if choices.isEmpty { activity.dropChoices() } else { activity.offer(line.text, choices) }
         pill.say(line)
@@ -347,7 +359,6 @@ final class Behind {
     private func putAway() {
         shown += 1
         own = false
-        toldStatus = false
         activity.dropChoices()
         aside(false)
         edge.working = status() != nil && hasNotch
@@ -396,8 +407,19 @@ final class Behind {
         /// An answer shown as it is, that asks nothing: only the last one waits for a click.
         var plain = false
         var shown = false  // its text has been at the top
-        /// It took too long to show itself, or it was put off: its sphere alone, until a click.
+        /// It has been a while since they asked: it does not come over a whole screen, where others may be watching.
+        var late = false
+        /// It has had its time at the top, or it was put off: its sphere alone, until a click.
         var folded = false
+        var again = false  // the open conversation has asked it, and they spoke of something else
+        /// What is written before the click, when it is personal.
+        var teaser = L("J'ai ta réponse. Clique pour la lire.")
+        /// What they had asked, when it is a question about that.
+        var about = ""
+        /// What a yes may repeat: « Envoie-le » answers a send only.
+        var kind = ""
+        /// The window it is about, for « oui, mais… ».
+        var spot: Spot?
         var stops: (() -> String)?
         /// It is a question. False: it is put off, not over.
         var answer: ((Reply) -> Bool)?
@@ -406,6 +428,19 @@ final class Behind {
     }
     private var waiting: [Slip] = []
     private var out: (slip: Slip, open: Bool)?
+    /// An open conversation asks for the yes itself: one voice, one question, one place to answer. Nil: none is open. False: not now.
+    var canAsk: () -> Bool? = { nil }
+    var ask: (Slip, @escaping (SessionController.Told) -> Void) -> Void = { _, _ in }
+    var unask: () -> Void = {}
+    private(set) var handed: Slip?  // the one it asks
+    /// Something could be read at the top when the key went down: a « oui » may be for that, not for what the conversation asks.
+    private(set) var covered = false
+    /// « Oui, mais… », said to the one it asked.
+    var amended: (Slip, String) -> Void = { _, _ in }
+    /// They took back the yes they had just given to this one.
+    var takenBack: (_ id: String) -> Void = { _ in }
+    /// The one that was at the top when the key went down, and whether it could be read.
+    private var faced: (id: String, read: Bool)?
     private var resting: Bool { out.map { $0.slip.folded && !$0.open } ?? false }
 
     /// In the place of what its request said before.
@@ -415,26 +450,47 @@ final class Behind {
 
     func withdraw(_ id: String, for new: Slip? = nil) {
         waiting.removeAll { $0.id == id }
+        if handed?.id == id { handed = nil; unask() }
         if let new { waiting.append(new) }
         if out?.slip.id == id { tuck() } else { next() }
     }
 
     /// « Stop »: put off, a question would only come back.
-    func forget() { waiting.removeAll { $0.answer != nil } }
+    @discardableResult func forget() -> Bool {
+        let some = handed != nil || waiting.contains { $0.answer != nil }
+        waiting.removeAll { $0.answer != nil }
+        if handed != nil { handed = nil; unask() }
+        return some
+    }
 
     /// The question their next words may answer.
     var asking: Slip? { ([out?.slip].compactMap { $0 } + waiting.reversed()).first { !$0.choices.isEmpty } }
 
+    /// The one the words said with the key held may answer.
+    var card: (slip: Slip, read: Bool)? { faced.flatMap { faced in waiting.first { $0.id == faced.id }.map { ($0, faced.read) } } }
+
+    /// Their answer, said and not clicked. One they could not read yet comes back to be read.
+    func answer(_ id: String, _ reply: Reply) {
+        if out?.slip.id == id { return self.reply(reply) }
+        guard let at = waiting.firstIndex(where: { $0.id == id }), let answer = waiting[at].answer else { return }
+        var slip = waiting.remove(at: at)
+        if reply == .yes && front().busy || !answer(reply) { slip.folded = true; waiting.append(slip) }
+    }
+
+    /// Asked again, whole.
+    func bring(_ id: String) { waiting.firstIndex { $0.id == id }.map { waiting[$0].folded = false } }
+
     /// Whether it may come out by itself now.
     private func may(_ slip: Slip) -> Bool {
+        if slip.consent, !slip.folded, let free = canAsk() { return free && handed == nil }
         if front().busy, slip.consent || capsuleAtTop { return false }
-        return !slip.folded || !capsuleAtTop && !fullScreen()
+        return slip.folded ? !capsuleAtTop && !fullScreen() : !slip.late || !fullScreen()
     }
 
     /// The capsule in front asks, or acts: a yes would be for the one they look at, and a card here could hide the other. It
     /// comes back by itself. A sphere that waits goes too where it may not be.
     @discardableResult private func giveWay() -> Bool {
-        guard let slip = out?.slip, resting ? !may(slip) : slip.consent && front().busy else { return false }
+        guard let slip = out?.slip, resting ? !may(slip) : slip.consent && (front().busy || canAsk() != nil) else { return false }
         out = nil
         waiting.append(slip)
         return true
@@ -445,8 +501,29 @@ final class Behind {
         defer { poll() }
         guard !key.active, ears.isEmpty, !own, out == nil || resting,
               let at = waiting.firstIndex(where: { !$0.folded && may($0) }) ?? (out == nil ? waiting.lastIndex(where: may) : nil) else { return false }
+        if waiting[at].consent, !waiting[at].folded, canAsk() != nil {
+            let slip = waiting.remove(at: at)
+            handed = slip
+            ask(slip) { [weak self] in self?.told($0, slip.id) }
+            return false  // nothing of it is up here
+        }
         come(at)
         return true
+    }
+
+    /// What they said to the question that the conversation asked.
+    private func told(_ told: SessionController.Told, _ id: String) {
+        if told == .takenBack { return takenBack(id) }
+        guard var slip = handed, slip.id == id else { return }  // it is over
+        handed = nil
+        switch told {
+        case .closed: waiting.append(slip)
+        case .left where !slip.again: slip.again = true; waiting.append(slip)  // asked once more, after that
+        case .left, .silence: slip.folded = true; waiting.append(slip)
+        case .amended(let words): amended(slip, words)
+        default: if slip.answer?(told == .yes ? .yes : .no) == false { slip.folded = true; waiting.append(slip) }
+        }
+        works()
     }
 
     private func come(_ at: Int) {
@@ -475,15 +552,16 @@ final class Behind {
         since = presented
         if open {
             out?.slip.shown = true
+            out?.slip.folded = false
             write(slip.line, slip.choices, stops: slip.stops)
             later(slip.answer != nil ? 30 : Self.reading(slip.line.text), expire)
         } else if slip.folded {
             write(.init(mode: slip.line.mode))
         } else {
-            let text = L("J'ai ta réponse. Clique pour la lire.")
-            write(.init(mode: .muted, text: text, button: .close))
-            later(Self.reading(text), expire)
+            write(.init(mode: .muted, text: slip.teaser, button: .close))
+            later(12, expire)  // they are doing something else: time to look up
         }
+        Trace.log("DERRIÈRE \(slip.id) : \(!open ? slip.folded ? "sa sphère seule" : "annoncée, à ouvrir d'un clic" : slip.consent ? "sa question à l'écran" : "à l'écran")")
     }
     private var presented = Date()
     private var since = Date()  // when this one took the place of what was there
@@ -516,7 +594,14 @@ final class Behind {
     /// A click on the glass, not on its buttons.
     private func opened() {
         if let out {
-            if !out.open { present(open: true) }
+            if !out.open {
+                if out.slip.consent, canAsk() != nil {
+                    self.out?.slip.folded = false
+                    if giveWay() { tuck() }
+                } else {
+                    present(open: true)
+                }
+            }
             presented = .distantPast  // they are here: it will have been read
         } else if activity.line?.half == true { tellStatus() }
         if activity.line?.field != true { pill.releaseKeys() }  // they go on typing where they were
@@ -533,27 +618,19 @@ final class Behind {
         if case .pick(let number) = reply { activity.pick(number); picked = 0.35 }
         later(picked) { [weak self] in self?.tuck() }
         // Talaria is already acting in front: it is asked again after that.
-        if slip.consent && reply == .yes && front().busy || !answer(reply) { putOff(slip) }
-    }
-
-    /// A short press while something is done behind says where it stands; the next one opens the capsule. In a full screen, it
-    /// brings out what waits.
-    private func glance() -> Bool {
-        guard !front().open, !toldStatus else { return false }
-        if out == nil, !own, fullScreen(), !waiting.isEmpty {
-            waiting[waiting.count - 1].folded = false
-            come(waiting.count - 1)
-            if out?.open == true { presented = .distantPast }  // they asked for it: it will have been read
-            return true
+        if slip.consent && reply == .yes && front().busy || !answer(reply) {
+            putOff(slip)
+            if reply == .no { waiting.insert(waiting.removeLast(), at: 0) }  // « Plus tard »: what waits under it is seen first
         }
-        return tellStatus()
     }
 
-    @discardableResult private func tellStatus() -> Bool {
-        guard let status = status() else { return false }
+    /// Where the work stands, with its square.
+    func tellStatus() {
+        guard let status = status() else { return }
         say(.init(mode: .behind, text: status.text, button: .stop), stops: status.stop)
         later(Self.reading(status.text), leave)
-        toldStatus = true
-        return true
     }
+
+    /// It has just begun: said, unless they are speaking or something else is there to be read.
+    func tellBegun() { if !key.active, ears.isEmpty, out == nil, activity.line?.field != true { tellStatus() } }
 }

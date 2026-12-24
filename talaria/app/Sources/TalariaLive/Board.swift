@@ -236,6 +236,9 @@ struct Board {
         return Consent.goes([("bouton", Judge.shown(button.name))], waits: steps.contains { !text($0).isEmpty } ? "text" : "")
     }
 
+    /// What a yes said aloud may be about (FastPath.isYes).
+    static func kind(_ steps: [Step]) -> String { ["send", "publish"].contains(goes(steps)) ? "send" : "" }
+
     /// The word that says yes.
     static func yes(_ steps: [Step]) -> String { ["send": L("Envoyer"), "publish": L("Publier")][goes(steps)] ?? L("Vas-y") }
 

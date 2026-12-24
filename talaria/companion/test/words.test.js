@@ -24,7 +24,7 @@ test('an order said as a question replaces the task; a plain question leaves it 
 })
 
 test('a polite stop is a stop', () => {
-  for (const words of ['Tu peux arrêter ?', "Est-ce que tu peux t'arrêter s'il te plaît ?", 'Can you stop?', 'Non, stop']) {
+  for (const words of ['Tu peux arrêter ?', "Est-ce que tu peux t'arrêter s'il te plaît ?", 'Can you stop?', 'Non, stop', 'Talaria, stop.', 'Nein, stopp!']) {
     assert.ok(isStop(words), words)
   }
   for (const words of ["N'arrête pas de défiler", 'Tu peux arrêter de défiler ?']) assert.ok(!isStop(words), words)
@@ -142,6 +142,8 @@ test('« envoie-le » is a yes to a send only, in the four languages', () => {
   }
   useLanguage('fr')
   for (const words of ['Envoie', 'Send', 'Supprime-le', 'Paie-le', 'Oui, mardi', 'Oui, envoie-le à Marie', 'Yes, send it to Marie', "Ne l'envoie pas", 'Tu l’envoies ?']) assert.ok(!isYes(words, "J'envoie", 'send'), words)
+  // « Oui, mais… » sends nothing, even when the message has a « mais » of its own.
+  for (const words of ['Oui, mais', 'Oui mais…', 'Vas-y, mais', 'Oui, envoie-le, mais…', 'Yes, but', 'Ja, aber']) assert.ok(!isYes(words, "J'envoie « Merci, mais je ne suis pas là. Yes, but no. Ja, aber nein »", 'send'), words)
   for (const [words, stays] of [['Envoie', true], ['Merci', true], ['Euh', true], ['Oui, mardi', false], ['Ok, Paul', false], ['Supprime-le', false]]) assert.equal(leavesQuestion(words, "J'envoie", 'send'), stays, words)
   assert.ok(leavesQuestion('Oui, envoie-le', 'Je clique sur « Envoyer 50 € » ?', 'pay'), 'over a transfer, sending is paying: the question stays')
 })

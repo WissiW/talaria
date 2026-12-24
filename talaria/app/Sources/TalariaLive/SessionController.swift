@@ -163,6 +163,8 @@ final class SessionController {
         let kind: String                   // "pay", "delete", "allow", "send" or "": « Supprime-le » says yes to one only
         let to: String                     // of a send, who it says gets it: a yes may too
         let kept: Bool                     // turned down, a text stays where it was typed
+        let behind: Bool                   // of what is done behind: no task of this conversation waits for it
+        var opensAt = Date()               // of what is done behind: a yes said before then is for something else
         let since = Date()
         var answer: Bool?                  // none yet; a refusal, or anything else to do, is a no
         var hand = Consent.Hand.away       // what they did with it meanwhile
@@ -172,7 +174,9 @@ final class SessionController {
         var voiced = ""                    // what it said since
         var early: Date?                   // first words that came before anyone could have heard it, and what they said
         var tooEarly = ""
-        var words = ""                     // the user's, not judged yet
+        var words = "" { didSet { if words.isEmpty { waited = 0 } } }  // the user's, not judged yet
+        var waited = 0                     // how many of those only said « attends »
+        var wordsAt = Date.distantPast     // the last of them
         var mark = 0
     }
     private var question: Question?                 // under talk
@@ -194,9 +198,16 @@ final class SessionController {
     private func heeds() {
         audio.muted = !micOn || hushed
         voice.setMuted(!micOn || hushed)
+        // Nor is it heard: the key's microphone would take its words for theirs.
+        audio.silent = hushed
+        voice.setSilent(hushed)
     }
     /// They speak to the top, or what they said there is being written. Main thread; read by what counts the seconds.
-    var behindListens = false
+    var behindListens = false { didSet { if behindListens { talk.lock(); movedOn = Date(); talk.unlock() } } }
+    private var movedOn = Date.distantPast          // they went on to something else than what was asked (under talk)
+    private var voiceAsked = Date.distantPast       // the voice said a question, its own maybe (under talk)
+    private var saidAt = Date.distantPast           // it was given something to say, which is heard a moment later (under talk)
+    private var amended: String?                    // « oui, mais… », said to a question of what is done behind (under talk)
     /// `shown`: its capsule says « Micro coupé » meanwhile; a short press goes by without a word. Main thread.
     func hush(_ on: Bool, shown: Bool) {
         guard on || hushed else { return }
@@ -277,6 +288,7 @@ final class SessionController {
     func testMute() { micOn = false }
     func testMicOn() -> Bool { micOn }
     func testVoiceMuted() -> Bool { voice.muted }
+    func testVoiceSilent() -> Bool { voice.silent && audio.silent }
     func testConnecting() { written = false; phase = .connecting; voiceTrying = true }
     func testNoRoute() { voice.onError?(GPTLive.noRoute) }
     func testVoiceFails(_ reason: String, quota: Bool = false, provider: String? = nil) {
@@ -731,7 +743,9 @@ final class SessionController {
         monitor.onDoubleEscape = { [weak self] in self?.stop(reason: L("Arrêté (Échap).")) }
         monitor.onEscape = { [weak self] in
             guard let self else { return }
-            // Pressed in an app for the app's own sake, it leaves the agent in the background to its work.
+            // Pressed in an app for the app's own sake, it leaves the agent in the background to its work, and a question of what is done there.
+            self.talk.lock(); let behind = self.question?.behind ?? false; self.talk.unlock()
+            if behind { if self.pill.hasKeys { self.refuse() }; return }
             let mine = Activity.shared.busy || Activity.shared.countdown != nil || self.pill.hasKeys
             self.cancelCurrent()
             if mine { self.stopAgent() }
@@ -747,7 +761,7 @@ final class SessionController {
         pill.onYes = { [weak self] number in self?.clickedYes(number) }
         pill.onStop = { [weak self] in self?.pressStop() }
         pill.onToggleMic = { [weak self] in self?.toggleMic() }
-        pill.onCancel = { [weak self] in self?.cancelCurrent() }
+        pill.onCancel = { [weak self] in self?.refuse() }
         pill.onChoose = { [weak self] number in self?.choose(number) }
     }
 
@@ -805,6 +819,7 @@ final class SessionController {
     /// A request typed on the Talaria page in Hermes: as if typed in the capsule.
     func ask(_ text: String) {
         if answers(text) { return }  // it never says yes to a question: only the user's own words do
+        leaveBehind()
         pill.typed(text)
         request(text)
     }
@@ -823,6 +838,7 @@ final class SessionController {
         monitor.sent()
         let open = asking
         if answers(text, asked) { return }
+        leaveBehind()
         if open { pill.typed(text) }
         request(text)
     }
@@ -832,8 +848,20 @@ final class SessionController {
         talk.lock(); let open = question?.answer == nil ? question : nil, agent = agentRuns, runs = activeTask != nil || open != nil; talk.unlock()
         let stop = FastPath.parse(text) == .stop
         if FastPath.stopsAgent(text), agent || stop && runs {
-            if open != nil || stop { cancelCurrent() }
+            if open != nil || stop { refuse() }
             stopAgent()
+            return true
+        }
+        if let open, open.behind {
+            switch FastPath.reply(text, kind: open.kind) {
+            case .yes: if asked == open.number { agree(open.number) }
+            case .waits, .more: break
+            case .no: refuse()
+            case .otherwise where asked == open.number: amend(open.number, text)
+            default:
+                guard stop || FastPath.isHum(text) else { return false }
+                if stop { refuse() }
+            }
             return true
         }
         guard let open else {
@@ -849,8 +877,14 @@ final class SessionController {
         }
         if FastPath.leavesQuestion(text, to: open.about, kind: open.kind, naming: open.to) { return true }
         guard FastPath.isBareRefusal(text) || stop else { return false }
-        cancelCurrent()
+        refuse()
         return true
+    }
+
+    /// « Non », with its button, in writing or with the key held.
+    func refuse() {
+        talk.lock(); if question?.behind == true { refusedAt = Date() }; talk.unlock()
+        cancelCurrent()
     }
 
     /// Cancels what is running or about to run; the session goes on.
@@ -882,6 +916,7 @@ final class SessionController {
         // A Gemini session has no brain to do it: the agent is told at once, and uses its own computer tools.
         if phase == .connecting || (phase == .live && !useGPT) { return ["ok": false, "error": "busy"] }
         if locked() { return ["ok": false, "error": Self.asleep] }
+        leaveBehind()  // one question at a time: this one may have its own
         errandCount += 1
         let id = "hermes-\(errandCount)"
         if phase == .idle {
@@ -1402,23 +1437,28 @@ final class SessionController {
             return
         }
         let previous = activeTask
-        if let previous, let open = question, open.answer == nil {
+        if let open = question, open.answer == nil, previous != nil || open.behind {
             // Talaria itself waits for a yes, and judges the words: the voice hands over nothing with them.
             let words = FastPath.cleaned(utterance)
-            if !open.words.isEmpty || words.isEmpty && Date().timeIntervalSince(opened) < 1.5 {
+            let judged = open.behind && Date().timeIntervalSince(open.wordsAt) > 1  // « attends » stays in its words
+            if !open.words.isEmpty && !judged || words.isEmpty && Date().timeIntervalSince(opened) < 1.5 {
                 talk.unlock()
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.1) {
                     if !self.stopRequested { self.delegated(id, since: opened) }
                 }
                 return
             }
-            if FastPath.leavesQuestion(words, to: open.about, kind: open.kind, naming: open.to) || FastPath.isYes(words, to: open.about, kind: open.kind, naming: open.to) {
+            if words.isEmpty && previous == nil || FastPath.leavesQuestion(words, to: open.about, kind: open.kind, naming: open.to) || FastPath.isYes(words, to: open.about, kind: open.kind, naming: open.to) {
                 utterance = ""
-                voiceFor[previous] = id
-                claims.removeAll { $0 == previous }
+                if let previous {
+                    voiceFor[previous] = id
+                    claims.removeAll { $0 == previous }
+                }
                 talk.unlock()
+                if previous == nil { voice.note("[Talaria] That was about the question on the screen. Say nothing.", delegation: id) }
                 return
             }
+            if open.behind { question!.answer = false; cancelAll() }  // they ask for something else
         }
         if let previous {
             // A task is running. Only new words can replace it: the voice also delegates when the user just reacts
@@ -1887,6 +1927,7 @@ final class SessionController {
     var testCalls = 0  // times the voice was called
 
     private func say(_ text: String, delegation: String?) {
+        if !written, !quiet { talk.lock(); saidAt = Date(); talk.unlock() }
         if written || quiet { pill.appendTalaria(text + " ") } else if let testSpoken { testSpoken(text, delegation) } else { voice.speak(text, delegation: delegation) }
     }
 
@@ -4085,10 +4126,11 @@ final class SessionController {
         let open = question.map { $0.answer == nil } ?? false
         guard counting || open || agreedWords != nil else { talk.unlock(); return }
         let now = Date()
+        if open, question!.behind, !counting { saidToBehind(delta, at: now); return talk.unlock() }
         countdownWords += delta
         if !counting, !open { agreedWords! += delta }
         let words = counting || open ? countdownWords : agreedWords!
-        let refused = FastPath.isRefusal(words)
+        let refused = FastPath.isRefusal(words) || !counting && !open && FastPath.corrects(words)  // « oui… mais pas à Paul »: too late to change it, not to stop it
         if refused {
             refusedAt = now
             refusedSend = question?.kept ?? false
@@ -4168,17 +4210,151 @@ final class SessionController {
         return Self.moved()
     }
 
+    /// What came of a question of what is done behind. `silence`: no answer; `left`: they went on to something else; `closed`: with
+    /// the conversation; `amended`: « oui, mais… »; `takenBack`: a no just after the yes.
+    enum Told: Equatable { case yes, no, silence, left, closed, amended(String), takenBack }
+
+    /// Whether this conversation can ask for a yes to what is done behind. Nil: none is open, or its voice is Gemini, which hears by
+    /// itself and cannot be asked to wait. False: not now, something runs, is being said, or waits for their answer. Main thread.
+    func canAsk() -> Bool? {
+        guard phase != .idle, !quiet, useGPT else { return nil }
+        lock.lock(); let counting = countingDown; lock.unlock()
+        let now = Date(), shared = Activity.shared
+        talk.lock(); defer { talk.unlock() }
+        guard phase == .live, !helloDue || written || now.timeIntervalSince(startedAt) > 6, !counting, question == nil, activeTask == nil, !toolsRunning, !shared.busy, shared.countdown == nil, shared.choices.isEmpty,
+              now.timeIntervalSince(voiceUntil) > 1.5, now.timeIntervalSince(lastUserWords) > 1.5 else { return false }
+        // What answers them is heard a moment after it is ready, or read: a « d'accord » would be for that.
+        let due = max(saidAt, lastUserWords, lastOutcome.at)
+        if due > voiceUntil, now.timeIntervalSince(due) < 5 { return false }
+        let own = voiceAsked > max(lastUserWords, movedOn) && now.timeIntervalSince(voiceAsked) < 20
+        return !own && !(justAsked() && lastOutcome.at > movedOn && lastOutcome.text != Self.unheard)
+    }
+
+    /// It asks for it itself, as one of its own questions: one at a time, so that a yes is never for another one. Read aloud without
+    /// saying what it is about: somebody may be there.
+    func askBehind(_ text: String, kind: String, _ tell: @escaping (Told) -> Void) {
+        let began = Date(), stops = currentStops
+        DispatchQueue.global(qos: .userInitiated).async {
+            func closed() -> Bool { self.stopRequested || self.phase != .live }
+            func stopped() -> Bool { self.currentStops != stops || closed() }
+            self.talk.lock(); self.amended = nil; let free = self.question == nil && self.activeTask == nil; self.talk.unlock()
+            let yes = free && self.put(text, about: "", to: "", control: "", kind: kind, kept: false, behind: true, stopped: stopped).yes
+            self.talk.lock()
+            self.movedOn = Date()  // what the voice read was this question, not one of its own
+            let refused = self.refusedAt >= began, number = self.agreedNumber, otherwise = self.amended
+            self.talk.unlock()
+            if yes || refused && !self.pill.writing { self.pill.releaseKeys() }  // a click on its button gave the capsule the keyboard
+            let told: Told = yes ? .yes : otherwise.map { .amended($0) } ?? (refused ? .no : closed() ? .closed : stopped() || !free ? .left : .silence)
+            Trace.log("DERRIÈRE la conversation demande : \(otherwise == nil ? "\(told)" : "oui, mais autrement")")
+            DispatchQueue.main.async { tell(told) }
+            guard yes else { return }
+            // « Oui… non, attends »: for a moment still, or until something else is asked, which a no is for.
+            let limit = Date().addingTimeInterval(3)
+            var back = false, other = false
+            while !back, !other, Date() < limit, !closed() {
+                usleep(100_000)
+                self.talk.lock(); (back, other) = (self.agreedNumber == number && self.refusedAt > self.agreedAt, self.questionCount != number); self.talk.unlock()
+            }
+            self.talk.lock(); if self.agreedNumber == number { self.agreedWords = nil }; self.talk.unlock()
+            if back, !other { DispatchQueue.main.async { tell(.takenBack) } }
+        }
+    }
+
+    /// « Oui, mais seulement ceux de juin »: it is asked again, that way.
+    private func amend(_ number: Int, _ words: String) {
+        talk.lock()
+        let mine = question.map { $0.number == number && $0.behind && $0.answer == nil } ?? false
+        if mine { question!.answer = false; amended = Activity.tidy(words); utterance = ""; acknowledgedAt = Date() }
+        talk.unlock()
+        if mine { cancelAll() }
+    }
+
+    /// Something else is asked for, or what it was about is over: it goes.
+    func leaveBehind() {
+        talk.lock()
+        let mine = question.map { $0.behind && $0.answer == nil } ?? false
+        if mine { question!.answer = false }
+        talk.unlock()
+        if mine { cancelAll() }
+    }
+
+    /// A yes said with the key held, to a question of what is done behind that waits here.
+    func agreeBehind() -> Bool {
+        talk.lock(); let open = question; talk.unlock()
+        guard let open, open.behind, open.answer == nil, Date().timeIntervalSince(open.since) > 0.5 else { return false }
+        agree(open.number)
+        return true
+    }
+
+    /// Words said over it (under talk). Nothing runs before a yes, so they are judged whole, once settled: « oui… mais pas ceux de mai ».
+    private func saidToBehind(_ delta: String, at now: Date) {
+        countdownHeld = now  // its minute waits for them
+        let since = now.timeIntervalSince(question!.wordsAt)
+        if since > 4, FastPath.reply(question!.words, kind: question!.kind) != .more { question!.words = "" }  // « attends » was long ago
+        if since > 1 { question!.early = now < question!.opensAt || pill.unseen ? now : nil }
+        question!.words += (since > 0.6 ? " " : "") + delta  // after a pause, another word
+        question!.wordsAt = now
+        question!.mark += 1
+        let number = question!.number, mark = question!.mark
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) { self.judgeBehind(number, mark) }
+    }
+
+    private func judgeBehind(_ number: Int, _ mark: Int) {
+        talk.lock()
+        guard phase == .live, let open = question, open.number == number, open.mark == mark, open.answer == nil else { return talk.unlock() }
+        let said = FastPath.reply(open.words, kind: open.kind)
+        let known = Set(Snapper.normalize(open.reads + " " + open.voiced).split(separator: " "))
+        let own = Date() < voiceUntil.addingTimeInterval(1.5) && Snapper.normalize(open.words).split(separator: " ").allSatisfy(known.contains)  // the voice, heard by the microphone
+        let unclear = said == .other && !own && !Activity.isQuestion(open.words) && FastPath.leavesQuestion(open.words, kind: open.kind)
+        if said == .no || said == .other && !own && !unclear {
+            if said == .no { refusedAt = Date() }
+            question!.answer = false
+            endpointTicket += 1
+            let ticket = endpointTicket
+            talk.unlock()
+            Trace.log("\(said == .no ? "REFUSÉ" : "AUTRE CHOSE pendant la question") : \(Trace.size(open.words))")
+            cancelAll()
+            cancelTask(say: nil)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket) }
+            return
+        }
+        if said == .waits { question!.waited = open.words.count } else if said != .more { question!.words = "" }  // those two go on with what comes next
+        (utterance, acknowledgedAt) = ("", Date())
+        talk.unlock()
+        if said == .otherwise {  // without the « attends » said before
+            let last = String(open.words.dropFirst(open.waited))
+            return amend(number, FastPath.reply(last, kind: open.kind) == .otherwise ? last : open.words)
+        }
+        if said == .yes, open.early == nil, !FastPath.holdsYes(open.voiced) { return agree(number) }
+        // A yes that came too early, that the voice may have said itself, or that is not a clear one: it is asked again, for them to know.
+        if said == .yes || unclear && !FastPath.isHum(open.words) { askAgain(number, mark) }
+    }
+
+    /// Unless the voice has just asked, or they speak.
+    private func askAgain(_ number: Int, _ mark: Int) {
+        let asked = Date()
+        func ask() {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.3) {
+                self.talk.lock(); let open = self.question, speaking = Date() < self.voiceUntil; self.talk.unlock()
+                guard let open, open.number == number, open.mark == mark, open.answer == nil, open.readAt.map({ $0 < asked }) ?? true else { return }
+                if speaking || Date().timeIntervalSince(asked) < 1.5 { ask() } else { self.read(number) }
+            }
+        }
+        ask()
+    }
+
     /// The question in the capsule, with its two buttons, and read aloud. A minute without an answer is a no.
-    private func put(_ text: String, about: String, to: String, control: String, kind: String, kept: Bool, stopped: () -> Bool) -> (yes: Bool, hand: Consent.Hand) {
+    private func put(_ text: String, about: String, to: String, control: String, kind: String, kept: Bool, behind: Bool = false, stopped: () -> Bool) -> (yes: Bool, hand: Consent.Hand) {
         talk.lock()
         questionCount += 1
         let number = questionCount
-        question = Question(number: number, text: text, about: about, kind: kind, to: to, kept: kept)
+        question = Question(number: number, text: text, about: about, kind: kind, to: to, kept: kept, behind: behind)
+        question!.opensAt = Date().addingTimeInterval(written ? 1 : 6)
         countdownWords = ""; countdownHeld = .distantPast
         talk.unlock()
         defer {
-            talk.lock(); question = nil; talk.unlock()
-            pill.countdown(nil)
+            talk.lock(); let mine = question?.number == number; if mine { question = nil }; talk.unlock()
+            if mine { pill.countdown(nil) }
         }
         Trace.log("QUESTION : \(Trace.size(text))" + (control.isEmpty ? "" : " (\(Trace.size(control)))"))
         var tenths = 0
@@ -4188,9 +4364,9 @@ final class SessionController {
         while tenths < testAskSeconds * 10 {
             usleep(100_000)
             talk.lock()
-            let answer = question?.answer, hand = question?.hand ?? .used, held = Date().timeIntervalSince(countdownHeld) < 1.5
+            let mine = question?.number == number, answer = question?.answer, hand = question?.hand ?? .used, held = Date().timeIntervalSince(countdownHeld) < 1.5
             talk.unlock()
-            if stopped() { break }
+            if stopped() || !mine { break }  // another one took its place: its yes is not for this one
             if answer == true { return (true, hand) }
             if hidden, !pill.unseen { again(number) }
             hidden = pill.unseen
@@ -4204,7 +4380,10 @@ final class SessionController {
     /// Hidden for a while, it is there again: it is read again, and only what is said from now on answers it.
     private func again(_ number: Int) {
         talk.lock()
-        if question?.number == number, question?.answer == nil { (question!.asked, question!.words, question!.tooEarly, question!.early, question!.readAt) = (Date(), "", "", nil, nil) }
+        if question?.number == number, question?.answer == nil { 
+            (question!.asked, question!.words, question!.tooEarly, question!.early, question!.readAt) = (Date(), "", "", nil, nil)
+            question!.opensAt = Date().addingTimeInterval(written ? 1 : 6)
+        }
         talk.unlock()
         read(number)
     }
@@ -4214,7 +4393,7 @@ final class SessionController {
         guard !quiet, !written else { return }
         talk.lock()
         guard var open = question, open.number == number else { talk.unlock(); return }
-        open.reads = !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : Mask.cover(open.text)
+        open.reads = open.behind || !open.reads.isEmpty || FastPath.holdsYes(open.text) ? L("Regarde l'écran : je le fais ?") : Mask.cover(open.text)
         open.asked = Date(); open.readAt = nil; open.voiced = ""; open.early = nil; open.tooEarly = ""
         question = open
         talk.unlock()
@@ -4231,11 +4410,15 @@ final class SessionController {
     /// What the voice says, its own words told apart from the user's.
     private func voiceSaid(_ delta: String) {
         talk.lock()
+        if delta.contains("?") { voiceAsked = Date() }
         if var open = question {
             open.voiced += delta
             // It may still be on its last sentence: the reading begins with a word of the question.
             let reads = Set(Snapper.normalize(open.reads).split(separator: " "))
-            if open.readAt == nil, Snapper.normalize(open.voiced).split(separator: " ").contains(where: { $0.count > 3 && reads.contains($0) }) { open.readAt = Date() }
+            if open.readAt == nil, !hushed, Snapper.normalize(open.voiced).split(separator: " ").contains(where: { $0.count > 3 && reads.contains($0) }) {
+                open.readAt = Date()
+                open.opensAt = min(open.opensAt, Date().addingTimeInterval(1))
+            }
             question = open
         }
         talk.unlock()

@@ -80,6 +80,13 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         call("setMuted(\(muted))")
     }
 
+    /// The voice is not heard for now, though it goes on.
+    private(set) var silent = false
+    func setSilent(_ silent: Bool) {
+        self.silent = silent
+        call("setSilent(\(silent))")
+    }
+
     // MARK: Talking to GPT-Live
 
     /// Words the voice says next, for a delegation (or for the conversation when `delegation` is nil).
@@ -128,7 +135,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     // MARK: WebKit
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        call("setMuted(\(muted)); startCall(\(withMicrophone), \(echoCancellation))")
+        call("setMuted(\(muted)); setSilent(\(silent)); startCall(\(withMicrophone), \(echoCancellation))")
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -309,6 +316,7 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
     }
     function sendEvent(json) { if (dc && dc.readyState === 'open') { dc.send(json); return true; } return false; }
     function setMuted(m) { muted = m; if (mic) mic.getAudioTracks().forEach(t => { t.enabled = !m; }); }
+    function setSilent(s) { document.getElementById('a').muted = s; }
     function endCall() {
       try { if (mic) mic.getTracks().forEach(t => t.stop()); if (pc) pc.close(); if (ctx) ctx.close(); } catch (e) {}
       pc = null; dc = null; mic = null; ctx = null; micMeter = null; voiceMeter = null;

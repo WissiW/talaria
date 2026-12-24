@@ -101,8 +101,13 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
   Recognition the first time, and Dictation must be on: Talaria says where to turn it on. If your Mac cannot do it in
   your language, you type the request instead.
-- A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes.
-  A short press says where the job stands, with a button to stop it.
+- A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes,
+  then says that the agent is at work, and when it is done. To stop it, hold the shortcut and say "stop": that
+  stops all that runs in the background. "Cancel" only takes back the last thing you asked.
+- Say yes the way you like: click, or hold the shortcut and say "yes". If a conversation is open, it asks you itself, aloud
+  and one question at a time, and a plain "yes" is enough (with the Gemini voice, click or hold the shortcut). "Yes, but…"
+  changes the order, and it asks again. While you hold the shortcut, an open conversation goes quiet.
+- A short press always opens or closes the conversation, whatever is being done in the background.
 - An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
   sees your screen. These requests are kept neither in Hermes nor in the history on
   your Mac; a job given to your agent shows in Hermes, like any other.
@@ -147,6 +152,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Giving an access waits for your yes too: "Allow", "Always allow", "Trust", or the OK of a window that asks for one,
   with the mouse or the keyboard. The question says who asks and for what, in the window's own words ("Zoom would like
   to access the microphone. Shall I allow it?"), and your yes holds for that window only.
+- "Yes, but…" followed by a pause sends nothing, even when the message has a "but" of its own.
+- "Talaria, stop" is a stop, like "stop" alone.
 - A yes to a command, a payment or a deletion never covers an access asked by a window that came up meanwhile: that one
   has its own question.
 - Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes.

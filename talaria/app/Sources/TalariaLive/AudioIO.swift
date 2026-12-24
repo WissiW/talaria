@@ -6,6 +6,8 @@ final class AudioIO {
     var onMicChunk: ((Data) -> Void)?
     var onLevel: ((Double) -> Void)?   // how loud the microphone is (RMS, 0-1)
     var muted = false
+    /// The voice is not heard for now, though it goes on.
+    var silent = false { didSet { player.volume = silent ? 0 : 1 } }
 
     // Rebuilt at each start: an engine that failed to start keeps its tap, and a second tap crashes the app.
     private var engine = AVAudioEngine()
@@ -40,6 +42,7 @@ final class AudioIO {
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         self.engine = engine
         self.player = player
+        player.volume = silent ? 0 : 1
         var tapped = false
         do {
             if echoCancellation {

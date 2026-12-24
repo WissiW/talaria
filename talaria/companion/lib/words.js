@@ -173,7 +173,7 @@ function unwrap (words) {
 const STOPS = new Set(['stop', 'arrete', 'arretes', 'arreter', 'stoppe', 'stopper', 'annule', 'annuler', 'pause', 'halt',
   'cancel', 'para', 'parar', 'cancela', 'stopp', 'abbrechen'])
 const STOP_FILLER = new Set(['non', 'mais', 'bon', 'toi', 't', 'te', 'ca', 'tout', 'ok', 'attends', 'attend', 'c', 'est', 'no',
-  'wait', 'now', 'maintenant', 'merci', 'thanks', 'thank', 'you', 'gracias', 'danke'])
+  'wait', 'now', 'maintenant', 'merci', 'thanks', 'thank', 'you', 'gracias', 'danke', 'nein', 'talaria'])
 
 /** Talaria asked something, with or without choices: the capsule stays open for the answer. */
 function isQuestion (text) {
@@ -290,7 +290,9 @@ function speaksOfTheOther (words, kind) {
 /** A real yes to `question`, about a payment (`kind` "pay"), a deletion ("delete"), an access ("allow") or a send ("send"): short and whole, nothing else in it
  * but a politeness, a hum, the question's own words or, to a send, who the question said gets it (`to`). */
 function isYes (words, question = '', kind = '', to = '') {
-  if (isRefusal(words) || isQuestion(words) || speaksOfTheOther(words, kind)) return false
+  // « Oui, mais… », « envoie-le, mais… » is not said to the end, even when the question has a « mais » of its own.
+  const said = fold(words).split(' '), but = said.findIndex(word => ['mais', 'but', 'pero', 'aber'].includes(word))
+  if ((but > 0 && isYes(said.slice(0, but).join(' '), question, kind, to)) || isRefusal(words) || isQuestion(words) || speaksOfTheOther(words, kind)) return false
   const [yes, beside] = KINDS[kind] || [[], []]
   const rest = without(fold(words), [...YES, ...yes])
   return rest !== null && onlyThese(rest.trim(), [...BESIDE_YES, ...HESITATIONS, ...beside, ...naming(to)], question)

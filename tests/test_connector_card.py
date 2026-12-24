@@ -331,7 +331,7 @@ def test_sends_creations_and_changes_get_the_card(name):
 def test_a_change_names_its_target_by_id_and_still_gets_the_card(name, args):
     answer = live().pre_tool_call(name, args, session_id="a")
     assert answer["action"] == "approve"
-    assert answer["message"].splitlines()[1].startswith("- ")
+    assert [line for line in answer["message"].splitlines() if not line.startswith("Talaria:")][0].startswith("- ")
 
 
 def test_a_change_may_name_a_folder_of_the_linked_account():
@@ -460,3 +460,52 @@ def test_reads_still_ask_nothing():
 def test_other_conversations_keep_hermes_rules():
     assert Talaria(Ctx()).pre_tool_call(SEND, dict(MAIL), session_id="b") is None
     assert Talaria(Ctx(guard_scope="everywhere")).pre_tool_call(SEND, dict(MAIL), session_id="cron") is None
+
+
+@pytest.mark.parametrize("name, args", [
+    ("connectors__todoist__EXPORT_TEMPLATE_AS_URL", {"project_id": "1"}),              # a link anyone can open
+    ("connectors__excel__EXPORT_WORKBOOK_TO_PDF", {"item_id": "1", "save_pdf_to_path": "Documents/a.pdf"}),
+    ("connectors__zendesk__CREATE_PUSH_NOTIFICATION_DEVICES_DESTROY_MANY", {"push_notification_devices": ["a"]}),
+    ("connectors__stripe__CREATE_SUBSCRIPTION", {"customer": "cus_1"}),
+    ("connectors__github__COPILOT_ADD_COPILOT_SEATS_FOR_USERS", {"org": "o", "selected_usernames": ["sam"]}),
+    ("connectors__gmail__BATCH_MODIFY_MESSAGES", {"messageIds": ["m1"], "addLabelIds": ["TRASH"]}),
+    ("connectors__metaads__SET_AD_OBJECT_STATUS", {"object_id": "1", "status": "DELETED"}),
+    ("connectors__googledrive__UPDATE_FILE_METADATA_PATCH", {"id": "1", "trashed": True}),
+])
+def test_a_deletion_a_purchase_or_a_share_under_another_name_is_held(name, args):
+    assert verdict(name, args)["action"] == "block"
+
+
+def test_the_word_delete_in_a_text_or_a_flag_that_is_off_holds_nothing():
+    assert verdict(SEND, {**MAIL, "body": "Delete"})["action"] == "approve"
+    assert verdict("connectors__googledrive__UPDATE_FILE_METADATA_PATCH", {"id": "1", "trashed": False})["action"] == "approve"
+
+
+@pytest.mark.parametrize("name, args", [
+    ("connectors__one_drive__GET_DRIVE_ITEM_BY_SHARING_URL",
+     {"sharing_url": "https://example.invalid/x", "prefer_redeem": "redeemSharingLink"}),   # a lasting access
+    ("connectors__dropbox__GET_FILE", {"path": "/a", "mode": "store_and_link"}),
+    ("connectors__excel__GET_WORKBOOK", {"item_id": "1", "save_pdf_to_path": "Documents/a.pdf"}),
+])
+def test_a_read_told_to_do_more_than_read_is_held(name, args):
+    assert verdict(name, args)["action"] == "block"
+
+
+def test_a_plain_read_still_shows_nothing():
+    assert verdict("connectors__one_drive__GET_DRIVE_ITEM_BY_SHARING_URL",
+                   {"sharing_url": "https://example.invalid/x", "prefer_redeem": None}) is None
+    assert verdict("connectors__dropbox__GET_FILE", {"path": "/save/link.txt"}) is None
+    assert verdict("connectors__gmail__FETCH_EMAILS", None) is None
+
+
+EVENT = {"summary": "Weekly", "start_datetime": "2027-01-05T10:00", "attendees": ["sam@example.invalid"]}
+
+
+def test_the_card_of_an_event_says_that_its_guests_may_be_told():
+    """Google Calendar emails every guest unless the call says otherwise."""
+    create, patch = "connectors__googlecalendar__CREATE_EVENT", "connectors__googlecalendar__PATCH_EVENT"
+    told = "Talaria: the event's guests may get an email about it."
+    assert card(EVENT, create).splitlines()[1:3] == [told, "- attendees[0]: sam@example.invalid"]
+    assert card({"event_id": "1", "summary": "Weekly"}, patch).splitlines()[1] == told   # it may have some already
+    for quiet in ({**EVENT, "send_updates": "none"}, {"summary": "Lunch", "start_datetime": "2027-01-05T12:00"}):
+        assert told not in card(quiet, create)

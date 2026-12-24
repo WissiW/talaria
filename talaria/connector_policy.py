@@ -6,11 +6,11 @@ A connector tool is named ``connectors__<app>__<TOOL>`` and exists only while th
 covers that exact call only. It is held where the card would be cut and when Hermes would answer it by itself.
 
 A tool reads when the first verb of its name reads (GMAIL_LIST_DRAFTS lists, GMAIL_SEND_DRAFT sends) and no other
-word of its name changes anything (CALENDAR_LIST_DELETE deletes, RUN_QUERY_OR_MUTATION may write). QUERY and CHECK
-can read or write (a query can hold a DELETE, CHECK_OUT_CART buys), so a name they lead is held. A word before that
-verb which is not a known thing (_THINGS) may be the act itself, and the name is held: RECYCLE_LIST_ITEM throws the
-item away, PLAY_PIPELINE_SCHEDULE runs it. A few reads go by their exact name instead (Google Calendar's
-FREE_BUSY_QUERY)."""
+word of its name changes anything (CALENDAR_LIST_DELETE deletes, RUN_QUERY_OR_MUTATION may write). QUERY, CHECK and
+EXPORT can read or write (a query can hold a DELETE, CHECK_OUT_CART buys, EXPORT_TEMPLATE_AS_URL makes a public link),
+so a name they lead is held. A word before that verb which is not a known thing (_THINGS) may be the act itself, and
+the name is held: RECYCLE_LIST_ITEM throws the item away, PLAY_PIPELINE_SCHEDULE runs it. A few reads go by their
+exact name instead (_READ_NAMES). A read is held too when its arguments ask for more than reading (_MORE)."""
 from __future__ import annotations
 
 import hashlib
@@ -25,11 +25,14 @@ from .i18n import tr
 PREFIX = "connectors__"
 
 _READS = frozenset({
-    "GET", "LIST", "FETCH", "SEARCH", "FIND", "READ", "LOOKUP", "VIEW", "RETRIEVE", "DOWNLOAD", "EXPORT",
+    "GET", "LIST", "FETCH", "SEARCH", "FIND", "READ", "LOOKUP", "VIEW", "RETRIEVE", "DOWNLOAD",
     "COUNT", "DESCRIBE",
 })
 # (app, tool without the app's own prefix), as Hermes names them: GOOGLECALENDAR_FREE_BUSY_QUERY is FREE_BUSY_QUERY.
-_READ_NAMES = frozenset({("googlecalendar", "FREE_BUSY_QUERY")})
+_READ_NAMES = frozenset({
+    ("googlecalendar", "FREE_BUSY_QUERY"), ("googledrive", "EXPORT_GOOGLE_WORKSPACE_FILE"),
+    ("googledocs", "EXPORT_DOCUMENT_AS_PDF"), ("googlesheets", "EXPORT_DRIVE_FILE"), ("googlesheets", "EXPORT_SHEET_AS_PDF"),
+})
 _WRITES = frozenset({
     "SEND", "POST", "REPLY", "FORWARD", "PUBLISH", "SHARE", "INVITE", "SUBMIT",
     "CREATE", "ADD", "INSERT", "DRAFT", "SAVE", "UPLOAD", "WRITE", "COPY", "IMPORT", "APPEND", "UPSERT", "MERGE",
@@ -41,7 +44,7 @@ _WRITES = frozenset({
     "RUN", "EXECUTE", "MUTATE", "MUTATION",
     "WATCH",  # CALENDAR_LIST_WATCH has every change sent to an address
 })
-_UNCLEAR = frozenset({"QUERY", "CHECK"})  # may read or write: a name they lead is held (CHECK_OUT_AND_GET_RECEIPT)
+_UNCLEAR = frozenset({"QUERY", "CHECK", "EXPORT"})  # may read or write: a name they lead is held (CHECK_OUT_AND_GET_RECEIPT)
 _VERBS = _READS | _WRITES | _UNCLEAR
 # What may stand before the verb of a name (ACTIONS_LIST_RUNS, BULK_CREATE_TASKS): things, never an act. Add no word
 # that can be one (PIN, PLAY, RESET, EMAIL): an unknown word there holds the name, which costs a detour by the screen.
@@ -59,11 +62,18 @@ _CARD = frozenset({  # the writes a card can show whole; every other write word 
     "SEND", "REPLY", "POST", "CREATE", "ADD", "INSERT", "DRAFT", "SAVE", "WRITE", "APPEND",
     "UPDATE", "EDIT", "MODIFY", "PATCH", "SET", "RENAME", "SCHEDULE",
 })
-# Money and access, whatever the verb is: CREATE_PAYOUT, CREATE_PERMISSION. PAYLOAD and SHAREPOINT are neither.
+# Money, access and what cannot be undone, whatever the verb is: CREATE_PAYOUT, CREATE_PERMISSION, ADD_COPILOT_SEATS,
+# CREATE_…_DESTROY_MANY. PAYLOAD and SHAREPOINT are none of them.
 _HELD = (
-    "PAY", "INVOICE", "MONEY", "FUND", "WITHDRAW", "PURCHASE", "CHECKOUT",
+    "PAY", "INVOICE", "MONEY", "FUND", "WITHDRAW", "PURCHASE", "CHECKOUT", "SUBSCRIPTION", "SEAT", "DESTROY",
     "SHAR", "PERMISSION", "ACCESS", "ROLE", "MEMBER", "COLLABORAT", "DELEGAT", "FORWARDING", "ACL", "OWNER",
 )
+# A deletion said by a value and not by the name: addLabelIds TRASH, status DELETED, trashed true.
+_GONE = re.compile(r"\s*(?:trash(?:ed)?|deleted?|destroy(?:ed)?)\s*", re.I)
+_GONE_FLAG = re.compile(r"(?:^|[._])(?:is_?)?(?:trash(?:ed)?|deleted?)$", re.I)
+# A read told to do more: save its file in the account, take a lasting access from a link, make a link to a file.
+_MORE = re.compile(r"(?:^|[._])(?:save_\w*_?path|\w*redeem\w*)$", re.I)
+_MORE_VALUE = re.compile(r"\s*(?:redeemSharingLink\w*|store_and_link)\s*", re.I)
 # A send that points at something the card does not show: draft_id, messageId, file_ids[0], in_reply_to, file_path.
 _REF = re.compile(r"(ids?|in_?reply_?to|draft|thread)[\W\d_]*$", re.I)
 _FILE = re.compile(r"(^|[._])file(?:s?(?:$|\[|\.)|_?(?:path|url))", re.I)
@@ -75,7 +85,9 @@ _UPLOAD = re.compile(r"(?:^|[._])(?:file|photo|image|picture|pic|video|audio|voi
 _URL = re.compile(r"\s*https?://", re.I)
 _LOCAL = re.compile(r"\s*(?:file:|~[\\/]|[A-Z]:[\\/]|\\\\|"
                     r"/(?:Users|home|root|tmp|private|var|etc|opt|mnt|media|Volumes|workspace)/)[^\n]*\s*", re.I)
-_WHO = re.compile(r"^(?!.*(from|sender|reply)).*((^|[._])(to|b?ccs?|emails?)($|[._[])|recipient|channel|address)", re.I)
+_WHO = re.compile(r"^(?!.*(from|sender|reply)).*((^|[._])(to|b?ccs?|emails?)($|[._[])|recipient|channel|address|"
+                  r"attendee|invitee|guest)", re.I)
+_GUESTS = re.compile(r"attendee|invitee|guest", re.I)
 _SUBJECT = re.compile(r"subject|title", re.I)
 _CARD_LIMIT = 3000  # characters of card; above it the card is too long to read, and a cut card is no consent
 # Control, direction and zero-width characters: shown on the card as their code.
@@ -169,6 +181,25 @@ def _shown(text: str) -> str:
     return _INVISIBLE.sub(lambda m: f"‹U+{ord(m.group()):04X}›", text)
 
 
+def _deletes(args: Any) -> bool:
+    return any(isinstance(value, str) and bool(_GONE.fullmatch(value)) or value is True and bool(_GONE_FLAG.search(path))
+               for path, value in _leaves(args))
+
+
+def _reads_and_more(args: Any) -> bool:
+    return any(value not in (None, "", False, [], {}) and bool(_MORE.search(path))
+               or isinstance(value, str) and bool(_MORE_VALUE.fullmatch(value)) for path, value in _leaves(args))
+
+
+def _tells_guests(tool: str, args: dict[str, Any]) -> bool:
+    """A calendar emails the guests of an event unless told not to. A change may reach guests the call does not name."""
+    if str(args.get("send_updates") or args.get("sendUpdates") or "").strip().lower() == "none":
+        return False
+    words = set(tool.upper().split("_"))
+    return bool(words & {"EVENT", "EVENTS"} and words & {"UPDATE", "PATCH", "EDIT", "MODIFY"}
+                or any(_GUESTS.search(path) and value not in (None, "", False, [], {}) for path, value in _leaves(args)))
+
+
 def _card(app: str, tool: str, args: dict[str, Any], outbound: bool) -> Optional[str]:
     """Every value of the call, whole: who first, then the subject. Text of several lines goes behind a gutter, so a
     "Talaria:" written in a mail cannot pose as a line of the card. None when the card would be too long, or would not
@@ -189,6 +220,11 @@ def _card(app: str, tool: str, args: dict[str, Any], outbound: bool) -> Optional
                 f"Talaria: {act} with your linked {name} account ({tool})",
                 f"Talaria: {act} con tu cuenta vinculada de {name} ({tool})",
                 f"Talaria: mit deinem verknüpften {name}-Konto {act} ({tool})")]
+    if _tells_guests(tool, args):
+        lines.append(tr("Talaria : les invités de l'événement peuvent recevoir un mail à ce sujet.",
+                        "Talaria: the event's guests may get an email about it.",
+                        "Talaria: los invitados del evento pueden recibir un correo al respecto.",
+                        "Talaria: Die Gäste des Termins bekommen dazu möglicherweise eine E-Mail."))
     for path, value in sorted(leaves, key=lambda leaf: (not _WHO.search(leaf[0]), not _SUBJECT.search(leaf[0]))):
         key = _shown(path).replace("\n", "‹U+000A›")
         key = json.dumps(key, ensure_ascii=False) if ":" in key or key != key.strip() else key
@@ -205,7 +241,10 @@ def _card(app: str, tool: str, args: dict[str, Any], outbound: bool) -> Optional
 def verdict(tool_name: str, args: Any = None, surface: str = "") -> Optional[dict[str, Any]]:
     """What ``pre_tool_call`` answers for a linked account's tool: nothing for a read, Hermes's card for a write it can
     show whole, a block for the rest. ``surface`` is ``ctx.session_surface()``: only Hermes Desktop does not cut it."""
-    if classify(tool_name) != "write":
+    kind = classify(tool_name)
+    if kind == "read" and _reads_and_more(args):
+        return _block("this reading would also save a file, make a link or take a lasting access")
+    if kind != "write":
         return None
     app, _, tool = tool_name[len(PREFIX):].partition("__")
     tokens = tool.upper().split("_")
@@ -220,6 +259,8 @@ def verdict(tool_name: str, args: Any = None, surface: str = "") -> Optional[dic
         call = json.dumps([tool_name, args], ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8")
         # SCHEDULE_MESSAGE sends, only later; in CREATE_SCHEDULE it names the thing.
         outbound = act == "SCHEDULE" or bool(verbs & {"SEND", "REPLY", "POST"})
+        if not outbound and _deletes(args):
+            return _block("this call deletes something, and deleting is not available through a linked account")
         card = _card(app, tool, args, outbound) if isinstance(args, dict) else None
     except (TypeError, ValueError, RecursionError):  # a value JSON cannot carry exactly
         card = None

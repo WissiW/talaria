@@ -33,6 +33,11 @@ class Ctx:
     "connectors__github__ACTIONS_LIST_WORKFLOW_RUNS",   # a thing before the read verb
     "connectors__github__PULL_REQUEST_STACKS_LIST",
     "connectors__googlecalendar__CALENDAR_LIST__GET",   # an empty word says nothing
+    "connectors__googledrive__EXPORT_GOOGLE_WORKSPACE_FILE",  # these four hand back the content and do nothing else
+    "connectors__googledocs__EXPORT_DOCUMENT_AS_PDF",
+    "connectors__googlesheets__GOOGLESHEETS_EXPORT_DRIVE_FILE",
+    "connectors__googlesheets__EXPORT_SHEET_AS_PDF",
+    "connectors__posthog__LIST_BATCH_EXPORT_RUNS",      # EXPORT names the thing
 ])
 def test_reads_pass(name):
     assert classify(name) == "read"
@@ -73,6 +78,11 @@ def test_reads_pass(name):
     "connectors__posthog__PAUSE_BATCH_EXPORT",
     "connectors__twitter__PIN_LIST",
     "connectors__twitter__UNFOLLOW_LIST",
+    # An export may act: a public link, a file dropped in the account, a machine stopped.
+    "connectors__todoist__EXPORT_TEMPLATE_AS_URL",
+    "connectors__excel__EXPORT_WORKBOOK_TO_PDF",
+    "connectors__github__EXPORT_A_CODESPACE_FOR_THE_AUTHENTICATED_USER",
+    "connectors__acme__EXPORT_DOCUMENT_AS_PDF",         # read by its exact name on Google Docs only
     "connectors__gmail",                                # malformed
     "connectors____GMAIL_LIST",
     "connectors__gmail__ GMAIL_LIST_EMAILS",            # whitespace in the name

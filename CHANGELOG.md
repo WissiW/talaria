@@ -2,7 +2,7 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## 0.17.1 — not published yet
+## 0.17.1 — 2026-12-24
 
 - Opening a session plays a soft sound, then Talaria says hello. You can talk over it. An errand handed by Hermes stays
   silent. On the Mac the sound comes when Talaria is really listening, so that your first word is not lost, and there is no

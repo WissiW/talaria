@@ -1165,12 +1165,15 @@ enum SelfTest {
         // The other glass was being written in: it has the keyboard again, and then gives it to the app in front.
         let other = look { () -> Pill in let other = Pill(activity: Activity(), second: true); other.mainScreen = pill.mainScreen; other.allScreens = pill.allScreens; other.say(.init(mode: .muted, text: "essai")); return other }
         Thread.sleep(forTimeInterval: 0.6)
-        let wrote = look { pill.testTakeKeys() }
-        _ = look { other.testTakeKeys() }
-        look { other.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
-        let back = look { pill.testPanel()?.isKeyWindow == true && other.testPanel()?.isKeyWindow == false }
-        look { pill.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
-        let gave = look { pill.testPanel()?.isKeyWindow == false && other.testPanel()?.isKeyWindow == false }
+        var (wrote, back, gave) = (false, false, false)
+        for _ in 0..<3 where !(back && gave) {  // another app of this Mac may take the keyboard in the middle
+            wrote = look { pill.testTakeKeys() }
+            _ = look { other.testTakeKeys() }
+            look { other.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
+            back = look { pill.testPanel()?.isKeyWindow == true && other.testPanel()?.isKeyWindow == false }
+            look { pill.releaseKeys() }; Thread.sleep(forTimeInterval: 0.2)
+            gave = look { pill.testPanel()?.isKeyWindow == false && other.testPanel()?.isKeyWindow == false }
+        }
         look { other.say(nil) }
         look { pill.hide(); shared.atTop = false; shared.phase = .idle }
         Thread.sleep(forTimeInterval: 0.6)
@@ -1743,7 +1746,8 @@ enum SelfTest {
         func sphere() -> Bool { look { behind.pill.testVisible() && behind.activity.words.text.isEmpty && behind.pill.testLayout().glass.width == 58 } }
         func gone() -> Bool { !look { behind.pill.testVisible() } }
         func click() { look { _ = behind.pill.testDrag(from: 0, up: 29, by: .zero) }; wait(0.3) }
-        func square() { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }; wait(0.2) }
+        /// A button is there once it is drawn, a few hundredths of a second after its card: nobody clicks before.
+        func square() { wait(0.15); look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - 29 - Pill.size.width / 2, up: glass.height - 29, by: .zero) }; wait(0.2) }
         /// The mouse, that far from the right end of the glass, whatever is there.
         func tap(_ right: CGFloat) { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - right - Pill.size.width / 2, up: glass.height - 29, by: .zero) } }
         func yes() { wait(0.9); look { behind.pill.onYes?(0) } }  // the card has been there a moment

@@ -135,6 +135,7 @@ enum Veil {
     /// Those on the screen, front to back; Talaria's own are never in a picture.
     static func windows() -> [Window] {
         if let testWindows { return testWindows }
+        if !SessionController.heedsMac { return [] }   // a trial never depends on what this Mac shows
         let own = ProcessInfo.processInfo.processIdentifier
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { info in

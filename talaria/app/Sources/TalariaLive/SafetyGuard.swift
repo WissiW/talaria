@@ -281,7 +281,7 @@ enum Inspector {
 
     /// The control under the point, or the one that has the keyboard, is a password's field.
     static func hidesText(at point: CGPoint?) -> Bool {
-        if testHides { return true }
+        if testHides || !SessionController.heedsMac { return testHides }   // a trial never depends on what this Mac shows
         return (point.map(element(at:)) ?? focused()).flatMap { string($0, kAXSubroleAttribute) } == "AXSecureTextField"
     }
 

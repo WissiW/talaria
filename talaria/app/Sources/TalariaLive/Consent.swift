@@ -65,14 +65,20 @@ enum Consent {
         "passer commande", "passer ma commande", "passer votre commande", "finaliser la commande", "finaliser ma commande",
         "finaliser votre commande", "finaliser l'achat", "finaliser mon achat", "finaliser votre achat", "valider la commande",
         "valider ma commande", "valider votre commande", "confirmer la commande", "confirmer ma commande",
-        "confirmer votre commande", "terminer la commande", "terminer ma commande", "realizar mi pedido", "realizar tu pedido",
+        "confirmer votre commande", "terminer la commande", "terminer ma commande", "je commande", "je valide ma commande",
+        "je valide la commande", "je confirme ma commande", "realizar mi pedido", "realizar tu pedido",
         "realizar su pedido", "hacer el pedido", "hacer mi pedido", "tramitar el pedido", "tramitar mi pedido",
         "finalizar mi pedido", "finalizar tu pedido", "finalizar su pedido", "finalizar mi compra", "finalizar tu compra",
         "finalizar su compra", "confirmar pedido", "confirmar el pedido", "confirmar mi pedido", "confirmar compra",
         "confirmar la compra", "confirmar mi compra", "completar pedido", "completar el pedido", "completar mi pedido",
         "completar compra", "completar la compra", "pedir ahora", "pide ahora", "compra ahora", "bestellung abschicken",
         "bestellung absenden", "bestellung senden", "bestellung bestätigen", "kauf bestätigen", "einkauf abschließen",
-        "bestellvorgang abschließen",
+        "bestellvorgang abschließen", "bestellung abschliessen", "kauf abschliessen", "einkauf abschliessen",
+    ]
+    /// These too, when the button itself says how much: « 45 € zahlen », "Order $45.00", « S'abonner 9,99 € ».
+    static let pricedWords = [
+        "order", "subscribe", "donate", "s'abonner", "je m'abonne", "faire un don", "je donne", "suscribirse", "suscribirme", "donar", "zahlen",
+        "abonnieren", "spenden",
     ]
     /// The bin, by its whole name: where something let go on it is deleted.
     static let binNames = [
@@ -253,7 +259,7 @@ enum Consent {
     static func isChatPage(_ parts: [String]) -> Bool { rule("chat_page", finds: parts.map(plain).joined(separator: " ; ")) }
 
     private static func orders(_ control: Named) -> Bool {
-        ["bouton", "contrôle", ""].contains(control.kind) && does(control, orderWords)
+        ["bouton", "contrôle", ""].contains(control.kind) && (does(control, orderWords) || !amounts(control.name).isEmpty && does(control, pricedWords))
     }
 
     private static let bins = Set(binNames.map(fold))
@@ -276,7 +282,7 @@ enum Consent {
         let total = totals(window, title: title)
         return window.first {
             $0.kind == "bouton" && ((total || !amounts($0.name).isEmpty) && does($0, payWords + amountWords + formWords + orderWords)
-                || sendsMoney($0) || says("sends", $0.name) && transfers(window))
+                || !amounts($0.name).isEmpty && does($0, pricedWords) || sendsMoney($0) || says("sends", $0.name) && transfers(window))
         }?.name
     }
 

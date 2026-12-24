@@ -189,8 +189,8 @@ final class Pill: NSObject, NSWindowDelegate {
     private var back = Date.distantPast
     /// Nobody can see what it asks, or is about to do. Read as it is by what counts the seconds, away from the main thread.
     private(set) var unseen = false
-    /// Nor could they half a second ago: a click is meant for what was there.
-    var justBack: Bool { unseen || layout.top && Date().timeIntervalSince(back) < 0.5 }
+    /// Nor could they a moment ago: a click is meant for what was there.
+    var justBack: Bool { unseen || layout.top && Date().timeIntervalSince(back) < Pill.settled }
 
     /// Its place was changed on the page.
     func changePlace() {

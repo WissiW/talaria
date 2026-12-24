@@ -9,13 +9,18 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
+
+from .safety import kind
 
 _HEADER_RE = re.compile(
     r"^capture mode=\S+ \d+x\d+(?: app=(?P<app>.*?))?(?: window=(?P<win>'.*'|\".*\"))?\s*$")
-_ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) \S+ (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+_ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>\S+) (?P<label>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 _BOX_RE = re.compile(r"@ [\[(]\s*(-?[\d.]+),\s*(-?[\d.]+),\s*([\d.]+),\s*([\d.]+)\s*[\])]")
 _SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
+_FILE_RE = re.compile(r"\belement tree\b.* saved to (?P<path>.*?elements_\w+\.json)\b")
+_MAX_FILE = 8_000_000   # bytes
 _MAX_SESSIONS = 64
 
 
@@ -27,10 +32,21 @@ class ScreenState:
     device: str = ""   # computer_use `device` of the capture ("user" = the Mac the Desktop app runs on)
     boxes: dict[int, tuple[float, float, float, float]] = field(default_factory=dict)  # x, y, width, height
     scale: float = 1.0  # screenshot position x scale ≈ element coordinate (HiDPI)
+    kinds: dict[int, str] = field(default_factory=dict)   # "bouton", "lien", "texte"… (safety.kind)
+
+    def control(self, index: int) -> tuple[str, str]:
+        return self.kinds.get(index, "contrôle"), self.labels.get(index, "")
+
+    def controls(self) -> list[tuple[str, str]]:
+        return [self.control(index) for index, label in self.labels.items() if label]
 
     def labels_at(self, point: Any) -> Optional[list[str]]:
-        """Labels of the elements under a clicked point, smallest first; None when nothing known is there.
-        The point may be in screenshot or element coordinates, so both readings are tried."""
+        """Labels of the elements under a clicked point, smallest first; None when nothing known is there."""
+        found = self.found(point)
+        return None if found is None else [self.labels.get(index, "") for index in found]
+
+    def found(self, point: Any) -> Optional[list[int]]:
+        """The elements under that point. It may be in screenshot or element coordinates, so both readings are tried."""
         try:
             x, y = float(point[0]), float(point[1])
         except (TypeError, ValueError, IndexError, KeyError):
@@ -40,14 +56,15 @@ class ScreenState:
             px, py = x * factor, y * factor
             for index, (bx, by, bw, bh) in self.boxes.items():
                 if bw > 0 and bh > 0 and bx <= px <= bx + bw and by <= py <= by + bh:
-                    found.append((bw * bh, self.labels.get(index, "")))
-        return [label for _, label in sorted(found)] if found else None
+                    found.append((bw * bh, index))
+        return list(dict.fromkeys(index for _, index in sorted(found))) or None
 
 
 @dataclass
 class SessionState:
     live: Optional[bool] = None          # None = follow the always_on setting
     guided: bool = False
+    typed: bool = False                  # something typed since the last send may still be there
     behind: bool = False                 # called with the key held down: the user has not given it their screen
     screen: ScreenState = field(default_factory=ScreenState)
 
@@ -71,21 +88,41 @@ def parse_capture(result: Any) -> Optional[ScreenState]:
         return None
     if isinstance(payload.get("elements"), list):
         state = ScreenState(app=str(payload.get("app") or ""), title=str(payload.get("window_title") or ""))
-        for element in payload["elements"]:
-            if isinstance(element, dict) and isinstance(element.get("index"), int):
-                state.labels[element["index"]] = str(element.get("label") or "")
-                box = element.get("bounds")
-                if isinstance(box, list) and len(box) == 4:
-                    try:
-                        state.boxes[element["index"]] = tuple(float(v) for v in box)  # type: ignore[assignment]
-                    except (TypeError, ValueError):
-                        pass
+        _add(state, payload["elements"])
         if isinstance(payload.get("bounds_scale"), (int, float)) and payload["bounds_scale"] > 0:
             state.scale = float(payload["bounds_scale"])
+        _rest(state, str(payload.get("elements_file") or ""))
         return state
     if isinstance(payload.get("summary"), str):
         return _parse_summary(payload["summary"])
     return None
+
+
+def _add(state: ScreenState, elements: Any) -> None:
+    for element in elements if isinstance(elements, list) else []:
+        if isinstance(element, dict) and isinstance(element.get("index"), int):
+            index = element["index"]
+            state.labels[index] = " ".join(str(element.get("label") or "").split())
+            state.kinds[index] = kind(str(element.get("role") or ""))
+            box = element.get("bounds")
+            if isinstance(box, list) and len(box) == 4:
+                try:
+                    state.boxes[index] = tuple(float(v) for v in box)  # type: ignore[assignment]
+                except (TypeError, ValueError):
+                    pass
+
+
+def _rest(state: ScreenState, path: str) -> None:
+    """Hermes shows the first controls, their names cut short, and keeps them all in a file: a click may be on any of them."""
+    try:
+        file = Path(path)
+        if not re.fullmatch(r"elements_\w+\.json", file.name) or file.stat().st_size > _MAX_FILE:
+            return
+        whole = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return   # those it does not show are asked about
+    if isinstance(whole, dict):
+        _add(state, whole.get("elements"))
 
 
 def _text(quoted: str) -> str:
@@ -97,16 +134,22 @@ def _text(quoted: str) -> str:
 
 def _parse_summary(text: str) -> Optional[ScreenState]:
     state: Optional[ScreenState] = None
+    path = ""
     for line in text.splitlines():
         if (header := _HEADER_RE.match(line)) is not None:
             state = ScreenState(app=(header.group("app") or "").strip(), title=_text(header.group("win") or "''"))
             continue
         if state is not None and (element := _ELEMENT_RE.match(line)) is not None:
-            state.labels[int(element.group("index"))] = _text(element.group("label"))
+            state.labels[int(element.group("index"))] = " ".join(_text(element.group("label")).split())
+            state.kinds[int(element.group("index"))] = kind(element.group("role"))
             if (box := _BOX_RE.search(line[element.end():])) is not None:
                 state.boxes[int(element.group("index"))] = tuple(float(v) for v in box.groups())  # type: ignore[assignment]
         elif state is not None and (scale := _SCALE_RE.search(line)) is not None:
             state.scale = float(scale.group("scale"))
+        elif state is not None and (file := _FILE_RE.search(line)) is not None:
+            path = file.group("path")
+    if state is not None and path:
+        _rest(state, path)
     return state
 
 

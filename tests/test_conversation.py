@@ -1,0 +1,207 @@
+"""In a Hermes conversation, what waits for a yes: the same steps as in Talaria Live, whatever the shape of the call."""
+import json
+
+import pytest
+from test_plugin import Ctx
+
+from talaria import Talaria
+from talaria.conversation import check
+from talaria.safety import Policy
+from talaria.tracker import ScreenState, parse_capture
+
+POLICY = Policy()
+CLICK = {"action": "click", "element": 1}
+KEYS = [{"action": "key", "keys": "return"}, {"action": "key", "keys": "space"}, {"action": "type", "text": "\n"}]
+
+
+def seen(*controls, app="Firefox", title=""):
+    """The first control is the one that is clicked."""
+    pairs = [c if isinstance(c, tuple) else ("bouton", c) for c in controls]
+    return ScreenState(app=app, title=title, labels={i: label for i, (_, label) in enumerate(pairs, 1)}, kinds={i: kind for i, (kind, _) in enumerate(pairs, 1)},
+                       boxes={i: (0, 100 * i, 50, 20) for i in range(1, len(pairs) + 1)})
+
+
+def text(words):
+    return ("texte", words)
+
+
+def asks(screen, args=CLICK, typed=False):
+    said = check(args, screen, POLICY, typed)
+    return None if said is None else said.about if said.kind == "approve" else said.kind
+
+
+# ── Orders ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("label", ["Place your order", "Order now", "Complete order", "Passer commande", "Finaliser la commande", "Tramitar mi pedido",
+                                   "Bestellung abschicken", "Place  your\norder"])
+def test_a_button_that_orders_asks(label):
+    screen = parse_capture(json.dumps({"app": "Firefox", "elements": [{"index": 1, "role": "AXButton", "label": label, "bounds": [0, 0, 50, 20]}]}))
+    assert asks(screen) == "pay" and asks(screen, {"action": "click", "coordinate": [10, 10]}) == "pay"
+
+
+@pytest.mark.parametrize("control", [("lien", "How to place your order"), ("lien", "Comment passer commande"), ("lien", "Place your order online | Shop"),
+                                     "My orders", "Mes commandes passées", "Track your order", "Search", "Suivant", "Home"])
+def test_what_only_speaks_of_an_order_asks_nothing(control):
+    assert asks(seen(control, text("Total 45 €"))) is None
+
+
+@pytest.mark.parametrize("step", KEYS)
+def test_return_on_a_page_that_pays_asks(step):
+    for screen in (seen("Place your order", text("Checkout"), text("Order total: $45.00"), app="Google Chrome"), seen("Payer 45 €", text("Total 45 €"), app="Safari"),
+                   seen("Passer commande", text("Total 45 €"), app="Boutique")):
+        assert asks(screen, step) == "pay"
+    assert asks(seen("Envoyer", text("Aucun total ici"), app="Notes"), step) is None
+
+
+# ── A window that asks ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("question,button", [('Remove "Laptop" from your account? This cannot be undone.', "Remove"), ("Discard draft? It will be permanently deleted.", "Discard"),
+                                             ("Vider la corbeille ?", "Vider"), ("Gerät entfernen?", "Entfernen"), ("Voulez-vous supprimer ces 3 fichiers ?", "Poursuivre"),
+                                             ("Supprimer 3 fichiers ? Cette action est irréversible.", "OK")])
+@pytest.mark.parametrize("app", ["Réglages", "Firefox"])
+def test_the_button_that_agrees_to_a_deletion_asks_whatever_its_name(question, button, app):
+    screen = seen(button, text(question), "Annuler", app=app)
+    said = check(CLICK, screen, POLICY)
+    assert said.kind == "approve" and said.about == "delete" and question in said.message
+    assert asks(seen("Annuler", text(question), button, app=app)) is None
+
+
+@pytest.mark.parametrize("keeps", ["Not now", "Go back", "Keep files", "Retour", "Enregistrer", "Fermer", "Aide"])
+def test_the_button_that_lets_things_be_asks_nothing(keeps):
+    assert asks(seen(keeps, text("Supprimer ces 3 fichiers ?"), "Annuler", "Supprimer", app="Réglages")) is None
+
+
+@pytest.mark.parametrize("question,yes,no", [("Pay $45.00 to Shop?", "OK", "Cancel"), ("Vous allez payer 45 €. Continuer ?", "OK", "Annuler"),
+                                             ("¿Pagar 45 €?", "Aceptar", "Cancelar"), ("45 € bezahlen?", "OK", "Abbrechen")])
+def test_the_ok_of_a_payment_asks_on_a_page_too(question, yes, no):
+    for screen in (seen(yes, text(question), no), seen(yes, text(question), no, app="Boutique"), seen(yes, text(question), no, *map(text, map(str, range(20))), app="Boutique")):
+        assert asks(screen) == "pay" and all(asks(screen, step) == "pay" for step in KEYS)
+    assert asks(seen(no, text(question), yes)) is None
+
+
+def test_the_question_may_be_in_the_title():
+    screen = seen("OK", "Annuler", app="Explorateur", title="Supprimer 3 fichiers ?")
+    assert asks(screen) == "delete" and all(asks(screen, step) == "delete" for step in KEYS)
+
+
+def test_a_form_with_a_delete_button_is_no_question():
+    form = seen("OK", ("champ", "Titre"), ("champ", "Début"), "Supprimer", "Annuler", app="Agenda")
+    assert asks(form) is None and all(asks(form, step) is None for step in KEYS) and asks(form, {"action": "key", "keys": "a"}) is None
+
+
+def test_a_page_far_from_its_question_asks_nothing():
+    page = seen("Mon compte", *map(text, map(str, range(12))), text("Supprimer ces 3 fichiers ?"), "Annuler", "OK")
+    assert asks(page) is None
+
+
+# ── Sends ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("label", ["Reply", "Répondre", "Antworten", "Tweet", "Poster", "Comment", "Commenter", "Share", "Partager", "Teilen"])
+def test_what_sends_the_text_just_typed_asks(label):
+    assert asks(seen(label), typed=True) in ("send", "publish")
+    assert asks(seen(label), {"action": "run_steps", "steps": [{"action": "type", "text": "Bonjour"}, CLICK]}) == ""
+
+
+def test_opening_a_reply_asks_nothing():
+    assert asks(seen("Reply")) is None and asks(seen("Répondre")) is None
+
+
+# ── The shape of the call ───────────────────────────────────────────────────
+
+def test_grouped_steps_are_judged_one_by_one():
+    def steps(*done):
+        return {"action": "run_steps", "steps": list(done)}
+    screen = seen("Place your order", "Suivant")
+    assert check(steps(CLICK), screen, POLICY).kind == "approve"
+    assert check(steps({"action": "click", "element": 2}), screen, POLICY) is None
+    assert check(steps({"action": "scroll"}, {"action": "type", "text": "4242 4242 4242 4242"}, CLICK), screen, POLICY).kind == "block"
+    assert check(steps(CLICK, {"action": "type", "text": "4242 4242 4242 4242"}), screen, POLICY).kind == "block", "a refusal is stronger than a question"
+    assert check(steps({"action": "scroll"}), seen("Payer", app="Google Chrome", title="PayPal"), POLICY).kind == "block"
+    for odd in (None, "click", [None, "x"], [{}]):
+        assert check({"action": "run_steps", "steps": odd}, screen, POLICY) is None
+
+
+def test_a_program_cannot_be_read_so_it_is_not_run_in_a_live_conversation():
+    screen = seen("Suivant")
+    assert check({"action": "program", "code": "shot();"}, screen, POLICY) is None
+    assert check({"action": "program", "code": "click(1)"}, screen, POLICY).kind == "unread"
+    assert check({"action": "program", "code": "type('4242 4242 4242 4242')"}, screen, POLICY).kind == "block"
+    assert check({"action": "program", "code": "click(1)"}, seen("Payer", app="Google Chrome", title="PayPal"), POLICY).kind == "block"
+
+
+def test_a_control_that_was_not_shown_asks():
+    assert check({"action": "click", "element": 72}, seen("Suivant"), POLICY).kind == "approve"
+    assert check({"action": "right_click", "element": 72}, seen("Suivant"), POLICY) is None
+
+
+def test_the_controls_past_the_first_forty_are_read_in_the_file_hermes_keeps(tmp_path):
+    controls = [{"index": i, "role": "AXButton", "label": "Place your order" if i == 72 else f"Bouton {i}", "bounds": [0, 30 * i, 80, 20]} for i in range(1, 86)]
+    file = tmp_path / "elements_0a1b2c.json"
+    file.write_text(json.dumps({"app": "Firefox", "elements": controls}), encoding="utf-8")
+    listed = "\n".join(f"  #{c['index']} AXButton {c['label']!r} @ (0, {30 * c['index']}, 80, 20)" for c in controls[:40])
+    for where, wanted in ((file, "pay"), (tmp_path / "elements_gone.json", ""), (tmp_path / "secret.json", "")):
+        screen = parse_capture(f"capture mode=som 500x900 app=Firefox\n85 interactable element(s):\n{listed}\n  ... +45 more (call capture with app= to narrow)\n"
+                               f"  (full element tree with untruncated labels saved to {where} — read_file/search_files it if you need dropped label text)")
+        assert asks(screen, {"action": "click", "element": 72}) == wanted and asks(screen, {"action": "click", "element": 3}) is None
+    assert len(parse_capture(json.dumps({"app": "Firefox", "elements": controls[:3], "elements_file": str(file)})).labels) == 85
+
+
+def test_something_dropped_on_the_bin_asks():
+    screen = seen("Corbeille", "Rapport.pdf", app="Finder")
+    assert asks(screen, {"action": "drag", "from_element": 2, "to_element": 1}) == "delete"
+    assert asks(screen, {"action": "drag", "from_coordinate": [10, 210], "to_coordinate": [10, 110]}) == "delete"
+    assert asks(screen, {"action": "drag", "from_element": 1, "to_element": 2}) is None
+
+
+# ── What a yes is for ───────────────────────────────────────────────────────
+
+def plugin_seeing(**settings):
+    return Talaria(Ctx(**settings or {"guard_scope": "everywhere"}))
+
+
+def key(plugin, screen, args=CLICK):
+    plugin.tracker.get("a").screen = screen
+    return plugin.pre_tool_call("computer_use", dict(args), session_id="a")["rule_key"]
+
+
+def test_an_always_never_covers_another_window():
+    plugin = plugin_seeing()
+    pairs = [(seen("Valider", text("Adresse de livraison")), seen("Valider", text("Total 1 900 €"))), (seen("Payer", text("2 €")), seen("Payer", text("1 900 €"))),
+             (seen("Delete", text("Delete draft?")), seen("Delete", text("Delete your account?")))]
+    for one, other in pairs:
+        assert key(plugin, one) == key(plugin, one) != key(plugin, other)
+
+
+def test_an_always_on_an_icon_covers_neither_a_payment_nor_a_deletion():
+    plugin, at = plugin_seeing(), {"action": "click", "coordinate": [10, 10]}
+
+    def under(icon, name):
+        return ScreenState(app="Google Chrome", labels={1: icon, 2: name}, kinds={1: "image", 2: "bouton"}, boxes={1: (0, 0, 20, 20), 2: (0, 0, 80, 40)})
+    for icon in ("", "Icône"):
+        assert len({key(plugin, under(icon, name), at) for name in ("Envoyer", "Payer 1 900 €", "Supprimer le compte")}) == 3
+
+
+def test_an_always_on_a_send_is_for_that_button():
+    plugin = plugin_seeing()
+    assert key(plugin, seen("Envoyer", text("Bonjour"))) == key(plugin, seen("Envoyer", text("À demain")))
+
+
+def test_what_was_typed_waits_until_a_click_has_sent_it():
+    plugin = plugin_seeing()
+    state = plugin.tracker.get("a")
+    state.screen = seen("Reply")
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a") is None
+    plugin.post_tool_call("computer_use", {"action": "type", "text": "Bonjour"}, json.dumps({"ok": True}), session_id="a")
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a")["action"] == "approve"
+    plugin.post_tool_call("computer_use", CLICK, json.dumps({"error": "denied"}), session_id="a")
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a")["action"] == "approve"
+    plugin.post_tool_call("computer_use", CLICK, json.dumps({"ok": True}), session_id="a")
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a") is None
+
+
+def test_a_program_is_refused_live_and_left_to_hermes_elsewhere():
+    plugin = Talaria(Ctx())
+    plugin.slash("on", session_id="a")
+    program = {"action": "program", "code": "click(1)"}
+    assert plugin.pre_tool_call("computer_use", program, session_id="a")["action"] == "block"
+    assert plugin.pre_tool_call("computer_use", program, session_id="b") is None

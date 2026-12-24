@@ -724,7 +724,7 @@ final class Behind {
     }
 
     private func clicked(_ choice: Reply, _ how: String = "") {
-        if Date().timeIntervalSince(since) >= Pill.settled { reply(choice, how) }
+        if Date().timeIntervalSince(since) >= Pill.settled { reply(choice, how) } else { pill.releaseKeys() }   // the click took the keys, for nothing
     }
 
     private func reply(_ reply: Reply, _ how: String = "") {

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from talaria import safety
+from talaria.conversation import check
+from talaria.tracker import ScreenState
 from test_yes import BIN, Desk, french  # noqa: F401 - the fixture
 
 CASES = json.loads(Path(__file__).with_name("ring_cases.json").read_text(encoding="utf-8"))["cases"]
@@ -448,7 +450,7 @@ def test_a_long_sentence_is_shown_whole():
                                          ("Don’t Allow", False), ("Nicht erlauben", False), ("Allow all cookies", False), ("Autorisations", False)])
 def test_hermes_asks_for_that_button_too(label, asked):
     def verdict(window, **step):
-        return POLICY.check_computer_use({"action": "click", **step}, target_app="Firefox", label_for={1: label}.get, labels_at=lambda p: [label], window=[label, *window])
+        return check({"action": "click", **step}, ScreenState(app="Firefox", labels=dict(enumerate([label, *window], 1)), boxes={1: (0, 0, 9, 9)}), POLICY)
     for step in ({"element": 1}, {"coordinate": [1, 1]}):
         said = verdict([], **step)
         assert (said is not None and said[0] == "approve" and "access" in said[1]) == asked
@@ -462,7 +464,7 @@ def test_hermes_asks_for_that_button_too(label, asked):
 @pytest.mark.parametrize("button", ["OK", "Continuer", "Partager", "Autoriser"])
 def test_hermes_asks_in_that_dialog_whatever_presses_its_button(step, button):
     def verdict(*labels, app=None):
-        return POLICY.check_computer_use(step, target_app=app, label_for=dict(enumerate(labels, 1)).get, labels_at=lambda p: [labels[2]], window=list(labels))
+        return check(step, ScreenState(app=app or "", labels=dict(enumerate(labels, 1)), boxes={3: (0, 0, 9, 9)}), POLICY)
     said = verdict(ZOOM, "Refuser", button)
     assert said and said[0] == "approve" and "access" in said[1]
     assert verdict("Choisissez un format.", "Annuler", "OK") is None

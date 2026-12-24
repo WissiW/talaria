@@ -15,6 +15,7 @@ import time
 from typing import Any, Callable, Optional
 
 from .driver import _ELEMENT_RE, UNCHECKED, painted, parse_capture
+from .conversation import check, writes
 from .safety import Policy, cover, covered
 from .tracker import ScreenState
 
@@ -131,7 +132,7 @@ def validate_steps(steps: Any, max_steps: int) -> Optional[str]:
 def run_batch(
     args: dict[str, Any], *, dispatch: Dispatch, policy: Policy, screen: Callable[[], ScreenState],
     record_capture: Callable[[Any], None], interrupted: Callable[[], bool], hooks_active: bool,
-    max_steps: int = 12, guided: bool = False, guided_delay: float = 1.2, stop_on_unverified: bool = False,
+    max_steps: int = 12, guided: bool = False, guided_delay: float = 1.2, stop_on_unverified: bool = False, typed: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Any:
     """``hooks_active``: the dispatch path runs Hermes's pre_tool_call hooks (Talaria's included), so a step that
@@ -171,10 +172,9 @@ def run_batch(
         if device and "device" not in step:
             step["device"] = device
         current = screen()
-        verdict = policy.check_computer_use(step, target_app=current.app or None, target_title=current.title, label_for=current.labels.get, labels_at=current.labels_at,
-                                            window=current.labels.values())
-        if verdict is not None and (verdict[0] == "block" or not hooks_active):
-            kind, message = verdict
+        verdict = check(step, current, policy, typed or any(writes(earlier) for earlier in steps[:i - 1]))
+        if verdict is not None and (verdict.kind == "block" or not hooks_active):
+            kind, message = verdict.kind, verdict.message
             reports.append({"step": i, "action": step["action"], "ok": False, "refused": kind, "error": message})
             stopped = "blocked" if kind == "block" else "needs_confirmation"
             detail = message if kind == "block" else (

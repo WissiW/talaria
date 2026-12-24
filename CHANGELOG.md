@@ -70,8 +70,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 **Hold the key and talk, on a Mac**
 
 - Hold the shortcut, say what you want, let go. Talaria does it in the background: the answer is written at the top of
-  your screen and nothing is said aloud. It touches neither your mouse, nor your keyboard, nor your windows. A short press
-  opens the capsule as before. Held a little too long but let go within a second without a word, it is still a short press; a
+  your screen and nothing is said aloud. It touches neither your mouse, nor your keyboard, nor your windows, except for a tab
+  it brings back for a moment, as said below. A short press opens the capsule as before. Held a little too long but let go within a second without a word, it is still a short press; a
   quick "stop" is still heard.
 - When it needs your screen, it says so and asks first. Your yes starts it in front, with the same questions as any request.
 - "What does this mail say?" is about the window you have in front. Its picture only leaves your Mac for a request of that
@@ -211,12 +211,15 @@ What changes for the person using Talaria, version by version. Dates are when th
   shown for three seconds waits for a yes too (not with approvals off).
 - A task handed by Hermes is refused where nobody can say yes, whatever Hermes's approvals are set to: a scheduled job,
   `hermes chat -q`, a webhook or an API call, a helper of another agent.
+- In a live conversation in Hermes, what the agent does itself on the screen is now judged as in the app: the button, the
+  window around it, Return and Space, several steps sent in one call. "Always" on a payment, a deletion or an access is for
+  that very window. A `computer_use` program is refused there, since it cannot be read before it runs.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
 - In a Hermes conversation, an account linked in Hermes (mail, calendar, files) is read with nothing moving on screen. In
   a live conversation in Hermes Desktop, a send, a creation or a change through it first shows you the whole call and
-  waits for your yes. A call that says it deletes, pays, shares or sends a file is refused, as is what the card could not
-  show whole (#16, #17, WissiW).
+  waits for your yes. A call that says it deletes, pays, shares or sends a file is refused (one whose name says it sends
+  gets the card), as is what the card could not show whole (#16, #17, WissiW).
 
 **Nothing half done**
 

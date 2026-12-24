@@ -187,14 +187,19 @@ ORDER_WORDS: tuple[str, ...] = (
     "passer commande", "passer ma commande", "passer votre commande", "finaliser la commande", "finaliser ma commande",
     "finaliser votre commande", "finaliser l'achat", "finaliser mon achat", "finaliser votre achat", "valider la commande",
     "valider ma commande", "valider votre commande", "confirmer la commande", "confirmer ma commande", "confirmer votre commande",
-    "terminer la commande", "terminer ma commande",
+    "terminer la commande", "terminer ma commande", "je commande", "je valide ma commande", "je valide la commande", "je confirme ma commande",
     "realizar mi pedido", "realizar tu pedido", "realizar su pedido", "hacer el pedido", "hacer mi pedido", "tramitar el pedido",
     "tramitar mi pedido", "finalizar mi pedido", "finalizar tu pedido", "finalizar su pedido", "finalizar mi compra", "finalizar tu compra",
     "finalizar su compra", "confirmar pedido", "confirmar el pedido", "confirmar mi pedido", "confirmar compra", "confirmar la compra",
     "confirmar mi compra", "completar pedido", "completar el pedido", "completar mi pedido", "completar compra", "completar la compra",
     "pedir ahora", "pide ahora", "compra ahora",
     "bestellung abschicken", "bestellung absenden", "bestellung senden", "bestellung bestätigen", "kauf bestätigen",
-    "einkauf abschließen", "bestellvorgang abschließen",
+    "einkauf abschließen", "bestellvorgang abschließen", "bestellung abschliessen", "kauf abschliessen", "einkauf abschliessen",
+)
+# These too, when the button itself says how much: « 45 € zahlen », "Order $45.00", « S'abonner 9,99 € ».
+PRICED_WORDS: tuple[str, ...] = (
+    "order", "subscribe", "donate", "s'abonner", "je m'abonne", "faire un don", "je donne", "suscribirse", "suscribirme", "donar", "zahlen",
+    "abonnieren", "spenden",
 )
 # The bin, by its whole name: where something let go on it is deleted.
 BIN_NAMES: tuple[str, ...] = (
@@ -491,6 +496,10 @@ def _squeeze(text: str) -> str:
 
 def _plain(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", _fold(text)).strip()
+
+
+def plain(text: str) -> str:
+    return _plain(text)
 
 
 def _is_browser(name: str) -> bool:
@@ -1374,7 +1383,7 @@ def is_screen(app: str) -> bool:
 
 
 def _orders(kind: str, label: str) -> bool:
-    return kind in ("bouton", "contrôle", "") and _does(kind, label, ORDER_WORDS)
+    return kind in ("bouton", "contrôle", "") and (_does(kind, label, ORDER_WORDS) or bool(amounts(label)) and _does(kind, label, PRICED_WORDS))
 
 
 def is_bin(name: str) -> bool:
@@ -1547,6 +1556,37 @@ def _other_dialog(window: list[tuple[str, str]], title: str, app: str) -> tuple[
     return "", ""
 
 
+KINDS = (("button", "bouton"), ("link", "lien"), ("menu", "menu"), ("text_field", "champ"), ("textfield", "champ"),
+         ("edit", "champ"), ("entry", "champ"), ("combo", "champ"), ("search", "champ"), ("textarea", "champ"),
+         ("check", "case"), ("radio", "onglet"), ("tab", "onglet"), ("row", "ligne"), ("cell", "ligne"),
+         ("listitem", "ligne"), ("item", "ligne"), ("image", "image"), ("heading", "texte"), ("text", "texte"),
+         ("label", "texte"))
+
+
+def kind(role: str) -> str:
+    folded = role.lower().replace("ax", "", 1) if role.startswith("AX") else role.lower()
+    folded = folded.replace(" ", "").replace("-", "")
+    for needle, word in KINDS:
+        if needle.replace("_", "") in folded:
+            return word
+    return "contrôle"
+
+
+def small_window(window: list[tuple[str, str]], title: str, app: str) -> bool:
+    """A dialog, or an app's small window: all of it is about one thing."""
+    return not on_web(app, title) and len(window) <= _SMALL_WINDOW
+
+
+def for_good(text: str) -> bool:
+    """« Cette action est irréversible. »"""
+    return _FOR_GOOD_RE.search(_fold(text)) is not None
+
+
+def way_out(label: str) -> bool:
+    """« Annuler », « Fermer », « Aide »: this button agrees to nothing."""
+    return _plain(label) in NO_WORDS or any(_says(rule, label) for rule in ("refuses", "closes", "aside"))
+
+
 def _agrees(kind: str, label: str) -> bool:
     return kind != "champ" and _plain(label).split(" ")[0] in {_plain(word) for word in ANSWER_WORDS}
 
@@ -1594,21 +1634,16 @@ def yes_for(names: Iterable[tuple[str, str]], *, waits: bool, intent: str = "non
     return intent if intent in ("pay", "delete") else ""
 
 
-def yes_by_name(label: Optional[str], window: Iterable[str], app: str = "", keys: str = "") -> str:
-    """The same, for who knows the names in front and not what kind of controls they are."""
-    kind = "contrôle"
-    return yes_for([] if keys else [(kind, label or "")], waits=False, keys=keys, window=[(kind, text) for text in window], app=app)
-
-
-def pays_here(window: Iterable[tuple[str, str]], title: str, app: str) -> str:
-    """The button of the page in front that pays an amount, "" when there is none: Return in a field could be that button."""
-    if not on_web(app, title):
+def pays_here(window: Iterable[tuple[str, str]], title: str, app: str, anywhere: bool = False) -> str:
+    """The button of the page in front that pays an amount, "" when there is none: Return in a field could be that button.
+    ``anywhere``: an app's own window counts too."""
+    if not anywhere and not on_web(app, title):
         return ""
     window = list(window)
     texts = [title, *(label for _, label in window)]
     total = any(amounts(text) for text in texts) and any(_match_word(_fold(text), word) for text in texts for word in TOTAL_WORDS)
     return next((label for kind, label in window if kind == "bouton" and (
-        (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS + ORDER_WORDS) or _sends_money(kind, label) or _says("sends", label) and _transfer(window))), "")
+        (total or amounts(label)) and _does(kind, label, PAY_WORDS + AMOUNT_WORDS + ORDER_WORDS) or amounts(label) and _does(kind, label, PRICED_WORDS) or _sends_money(kind, label) or _says("sends", label) and _transfer(window))), "")
 
 
 _BANK_APPS = frozenset(map(_squeeze, BANK_APPS))
@@ -1757,12 +1792,12 @@ class Policy:
 
     # ── decisions ───────────────────────────────────────────────────────────
     def check_computer_use(self, args: dict[str, Any], *, target_app: Optional[str] = None,
-                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None, window: Optional[Iterable[str]] = None) -> Verdict:
+                           target_title: Optional[str] = None, label_for: Any = None, labels_at: Any = None) -> Verdict:
         """Decide on one computer_use call. ``target_app`` is the app of the last capture (where input lands),
         ``target_title`` its window's title;
         ``label_for(index)`` returns that capture's label for an element index, or None;
-        ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there;
-        ``window``: all the labels of that capture, to ask for what gives an access too. Talaria's own hands do it with yes_for."""
+        ``labels_at(point)`` the labels under a clicked point, or None when nothing known is there.
+        What waits for a yes is judged after this: by the driver in Talaria Live, by conversation.check in a Hermes conversation."""
         action = str(args.get("action") or "").strip().lower()
         named_app = args.get("app") if isinstance(args.get("app"), str) else None
         if named_app and self.app_blocked(named_app):
@@ -1786,16 +1821,6 @@ class Policy:
                 and self.in_chat(target_app, target_title):
             return ("approve", f"Talaria: Return sends the message in {target_app or target_title}. "
                                "Confirm before it runs.")
-        # What presses the button of a dialog: Return, a space, or either typed.
-        window = None if window is None else list(window)
-
-        def asks(label: Optional[str]) -> str:
-            needs = yes_by_name(label, window or (), target_app or "")
-            return "" if needs == "allow" and window is None else needs  # a cookie banner says « Allow » too: only the window tells
-
-        if window is not None and (pressed := pressed_keys(args)) and (needs := yes_by_name(None, window, target_app or "", pressed)):
-            return ("approve", "Talaria: the dialog in front asks for an access, and this may give it. Confirm before it runs." if needs == "allow" else
-                    "Talaria: the dialog in front asks for a payment or a deletion, and this may do it. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is not None and callable(label_for):
             try:
                 label = label_for(int(args["element"]))
@@ -1804,9 +1829,6 @@ class Policy:
             if (word := self.confirm_word_in(label)) is not None:
                 return ("approve", f"Talaria: “{label}” looks like a send, payment or deletion "
                                    f"(matched “{word}”). Confirm before it runs.")
-            if needs := asks(label):
-                return ("approve", f"Talaria: “{label}” gives an access. Confirm before it runs." if needs == "allow" else
-                        f"Talaria: “{label}” looks like a payment or a deletion. Confirm before it runs.")
         if action in CLICK_ACTIONS and args.get("element") is None and args.get("coordinate") is not None:
             under = labels_at(args["coordinate"]) if callable(labels_at) else None
             if under is None:
@@ -1816,9 +1838,6 @@ class Policy:
                 if (word := self.confirm_word_in(label)) is not None:
                     return ("approve", f"Talaria: the click lands on “{label}”, which looks like a send, payment or "
                                        f"deletion (matched “{word}”). Confirm before it runs.")
-                if needs := asks(label):
-                    return ("approve", f"Talaria: the click lands on “{label}”, which gives an access. Confirm before it runs." if needs == "allow" else
-                            f"Talaria: the click lands on “{label}”, which looks like a payment or a deletion. Confirm before it runs.")
         if action == "key":
             if canon_keys(str(args.get("keys") or "")) in {canon_keys(c) for c in CONFIRM_KEYS}:
                 return ("approve", f"Talaria: the shortcut {args.get('keys')} usually sends or deletes. "

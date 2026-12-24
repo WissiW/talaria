@@ -54,7 +54,7 @@ def test_the_mac_asks_a_yes_on_the_very_same_words():
     for name, words in (("formWords", safety.FORM_WORDS), ("payWords", safety.PAY_WORDS), ("deleteWords", safety.DELETE_WORDS), ("placeWords", safety.PLACE_WORDS),
                         ("amountWords", safety.AMOUNT_WORDS), ("totalWords", safety.TOTAL_WORDS), ("answerWords", safety.ANSWER_WORDS), ("noWords", safety.NO_WORDS),
                         ("littleWords", safety.LITTLE_WORDS), ("deleteKeys", safety.DELETE_KEYS), ("textKeys", safety.TEXT_KEYS),
-                        ("orderWords", safety.ORDER_WORDS), ("binNames", safety.BIN_NAMES), ("sendWords", safety.SEND_WORDS), ("publishWords", safety.PUBLISH_WORDS)):
+                        ("orderWords", safety.ORDER_WORDS), ("pricedWords", safety.PRICED_WORDS), ("binNames", safety.BIN_NAMES), ("sendWords", safety.SEND_WORDS), ("publishWords", safety.PUBLISH_WORDS)):
         form = set(safety.FORM_WORDS) if name in ("amountWords", "answerWords") else set()   # added in the code there
         assert here[name] == set(words) - form, name
     # The questions are the ones the brain asks on Windows and Linux.

@@ -33,7 +33,7 @@ from typing import Any, Callable, Optional
 
 from .companion_setup import own_environment
 from .i18n import short, tr
-from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks,
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks, kind,
                      ends_line, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
                      names_a_thing, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, password_title, pays_here, plain_address, presses, program, receives, risky,
                      says_enough, sends_out, site_in_front, things, titled, typed_keys, writes_to, yes_for)
@@ -124,22 +124,6 @@ _ELEMENT_RE = re.compile(r"^\s+#(?P<index>\d+) (?P<role>.+?) (?P<label>'(?:[^'\\
                          r"(?: @ [\[(]\s*(?P<x>-?[\d.]+),\s*(?P<y>-?[\d.]+),\s*(?P<bw>[\d.]+),\s*(?P<bh>[\d.]+)\s*[\])])?")
 _TOTAL_RE = re.compile(r"^(\d+) interactable element")   # all of them: the lines below it stop at a limit
 _SCALE_RE = re.compile(r"scale ~(?P<scale>[\d.]+)x")
-
-KINDS = (("button", "bouton"), ("link", "lien"), ("menu", "menu"), ("text_field", "champ"), ("textfield", "champ"),
-         ("edit", "champ"), ("entry", "champ"), ("combo", "champ"), ("search", "champ"), ("textarea", "champ"),
-         ("check", "case"), ("radio", "onglet"), ("tab", "onglet"), ("row", "ligne"), ("cell", "ligne"),
-         ("listitem", "ligne"), ("item", "ligne"), ("image", "image"), ("heading", "texte"), ("text", "texte"),
-         ("label", "texte"))
-
-
-def kind(role: str) -> str:
-    folded = role.lower().replace("ax", "", 1) if role.startswith("AX") else role.lower()
-    folded = folded.replace(" ", "").replace("-", "")
-    for needle, word in KINDS:
-        if needle.replace("_", "") in folded:
-            return word
-    return "contrôle"
-
 
 def fold(text: str) -> str:
     text = unicodedata.normalize("NFKD", str(text or "").replace("’", "'")).encode("ascii", "ignore").decode().lower()

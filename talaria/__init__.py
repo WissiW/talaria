@@ -25,10 +25,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import commands, connector_policy
+from . import commands, connector_policy, conversation
 from .batch import run_batch
 from .context import BEHIND, NO_SCREEN, build_context
-from .safety import Policy, off_limits, pressed_keys, yes_by_name
+from .safety import Policy, off_limits
 from .errand import run_errand
 from .i18n import tr
 from .schemas import TALARIA_DO, batch_schema
@@ -177,7 +177,7 @@ class Talaria:
                 interrupted=self._interrupted, hooks_active=pipeline is not None,
                 max_steps=self.batch_max_steps(), guided=state.guided,
                 guided_delay=float(self.setting("follow_along_delay", 1.2)),
-                stop_on_unverified=bool(self.setting("stop_on_unverified", False)),
+                stop_on_unverified=bool(self.setting("stop_on_unverified", False)), typed=state.typed,
             )
         except Exception as exc:  # handlers never raise
             logger.exception("talaria_batch failed")
@@ -219,47 +219,37 @@ class Talaria:
         args = args if isinstance(args, dict) else {}
         state = self.tracker.get(key)
         if tool_name == "computer_use":
-            verdict = self.policy().check_computer_use(
-                args, target_app=state.screen.app or None, target_title=state.screen.title, label_for=state.screen.labels.get, labels_at=state.screen.labels_at,
-                window=state.screen.labels.values())
+            verdict = conversation.check(args, state.screen, self.policy(), state.typed)
+            if verdict is not None and verdict.kind == "unread" and not whole:
+                return None
         else:
             verdict = self.policy().check_browser(tool_name, args)
         if verdict is None:
             return None
-        kind, message = verdict
-        if kind == "approve":
+        if verdict[0] == "approve":
             if not whole:   # nobody is in front of that agent to say yes: Hermes's own rules decide, as before
                 return None
-            return {"action": "approve", "message": message, "rule_key": self._confirm_key(args, state)}
-        return {"action": "block", "message": message}
+            return {"action": "approve", "message": verdict[1], "rule_key": self._confirm_key(args, state.screen, verdict)}
+        return {"action": "block", "message": verdict[1]}
 
     @staticmethod
-    def _confirm_key(args: dict[str, Any], state: Any) -> str:
-        """One approval grain per button (app + label) or per shortcut, so a "Session" or "Always" answer
-        to one confirmation never covers a different send, payment or deletion."""
-        what = args.get("keys") if args.get("action") == "key" else None
-        if what is None:
-            try:
-                what = state.screen.labels.get(int(args.get("element")))
-            except (TypeError, ValueError):
-                what = None
-        under = [what]
-        if what is None and args.get("coordinate") is not None:
-            under = state.screen.labels_at(args["coordinate"]) or []
-            what = under[0] if under else "point-" + "-".join(str(v) for v in args["coordinate"])
-        raw = f"{state.screen.app or 'app'}:{what or args.get('action') or 'action'}"
-        slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower())
-        window = sorted(state.screen.labels.values())
-        # « Autoriser », « OK » or Return is the same in every dialog: what the window says goes with it.
-        gives = any(yes_by_name(label, window, state.screen.app or "", pressed_keys(args)) for label in under)
-        said = "-" + hashlib.sha256("\n".join(window).encode()).hexdigest()[:16] if gives else ""
-        return "talaria:" + slug.strip("-")[:60] + said
+    def _confirm_key(args: dict[str, Any], screen: Any, asked: conversation.Asked) -> str:
+        """What a "Session" or "Always" answer is for: that button for a send, that very window for anything else,
+        so that it never covers another payment, deletion or access."""
+        what = conversation.key(screen.app, screen.title, screen, args, asked)
+        name = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", " ".join(what.split("\n")[:2])).encode("ascii", "ignore").decode().lower())
+        return f"talaria:{name.strip('-')[:40]}-{hashlib.sha256(what.encode()).hexdigest()[:16]}"
 
     def post_tool_call(self, tool_name: str = "", args: Any = None, result: Any = None, task_id: str = "",
                        **kwargs: Any) -> None:
         if tool_name != "computer_use":
             return
         args = args if isinstance(args, dict) else {}
+        state = self.tracker.get(session_key({"task_id": task_id, **kwargs}))
+        if conversation.writes(args):
+            state.typed = True
+        elif state.typed and conversation.sends(args, state.screen) and conversation.done(result):
+            state.typed = False
         if args.get("action") == "capture" or args.get("capture_after"):
             self.tracker.record_capture(session_key({"task_id": task_id, **kwargs}), result,
                                         device=str(args.get("device") or ""))

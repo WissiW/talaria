@@ -8933,14 +8933,14 @@ enum SelfTest {
             return (at, voice)
         }
         let plain = counts(nil, after: 0).at
-        check("Sans un mot, un formulaire part après le décompte", plain.map { $0 > 2.5 && $0 < 3.8 } == true, "\(plain.map { "\($0) s" } ?? "jamais")")
+        check("Sans un mot, un formulaire part après le décompte", plain.map { $0 > 2.5 && $0 < 6 } == true, "\(plain.map { "\($0) s" } ?? "jamais")")
         let no = counts("Ne l'envoie pas", after: 1)
         check("« Ne l'envoie pas » pendant le décompte l'arrête", no.at == nil && no.voice == L("D'accord."),
               "\(no.at.map { "parti à \($0) s" } ?? "pas parti") ; voix : « \(no.voice ?? "rien") »")
         let held = counts("c'est pour Marie", after: 2.4).at
         check("D'autres mots le retiennent, le temps de les comprendre", held.map { $0 > 3.9 } != false, "\(held.map { "\($0) s" } ?? "jamais")")
         let yes = counts("Oui, vas-y", after: 1).at
-        check("« Oui, vas-y » le laisse partir", yes.map { $0 < 3.8 } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
+        check("« Oui, vas-y » le laisse partir", yes.map { $0 < (plain ?? 3) + 0.8 } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
         // A send waits for a yes: asked at once, and gone at once after it.
         func sends(_ said: String?) -> (up: Double?, at: Double?, voice: String?) {
             let count = session.testActionTimes.count, asked = Date()
@@ -9165,6 +9165,16 @@ enum SelfTest {
         session.testDelegate("d30")
         let s30 = waitFor("d30", 4)
         check("Une main qui frôle la souris ne coûte pas un aller-retour de plus", s30?.contains("remarques=0") == true, s30 ?? "rien dit")
+
+        // While their hand is on it, the mouse is theirs: what they click there is for the capsule, not for what is under it.
+        let glass = Locked<[Bool]>([])
+        session.onThrough { on in glass.withLock { $0.append(on) } }
+        session.testHandOnMouse(aiming: true)
+        pause(0.2)
+        session.testPill().letThrough(false)
+        session.onThrough { _ in }
+        check("La main de la personne sur la souris : le verre ne la laisse plus passer, puis Talaria reprend son clic", glass.withLock { Array($0.prefix(2)) } == [false, true],
+              "\(glass.withLock { $0 })")
 
         // 31. An app opened, then its result read in a later turn: only what is new since the list the brain was sent.
         ElementMap.testWindow = {

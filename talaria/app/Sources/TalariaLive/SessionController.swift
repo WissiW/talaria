@@ -2031,7 +2031,7 @@ final class SessionController {
     func testWaitForUser() { _ = waitForUser(needsMouse: true) }
     func testPressStop() { pressStop() }
     /// The user's hand moves the mouse, then comes an action that needs it.
-    func testHandOnMouse() { monitor.testMoved(); _ = waitForUser(needsMouse: true) }
+    func testHandOnMouse(aiming: Bool = false) { monitor.testMoved(); aims = aiming; _ = waitForUser(needsMouse: true); aims = false }
     /// The user presses a key in the app in front.
     func testPersonKey(_ event: NSEvent) { monitor.testPressed(event); actions.sync {} }
     func testShowCapsule() { pill.show() }
@@ -3241,6 +3241,7 @@ final class SessionController {
         [number(args["element"]).flatMap { elements.control(Int($0)) }, elements.sentNamed((args["label"] as? String) ?? "")].contains { $0?.typed == true }
     }
     private var aimsAtTyped = false   // the same, for the step under way
+    private var aims = false   // the step under way goes through the capsule
 
     /// The one way to the Mac, whoever asks. What was asked with the key held down stops here, whatever it is: its place is in
     /// front, once the person has given their screen.
@@ -3249,14 +3250,16 @@ final class SessionController {
         let began = Date(), args = elements.uncovered(args)
         aimsAtTyped = namesTyped(args)
         if !dryRun { Activity.main { $0.action = Activity.describe(name, args) } }
-        let aims = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
-        if aims { pill.letThrough(true) }  // what it aims at may be under the capsule
+        let aiming = !dryRun && ["click", "double_click", "right_click", "drag", "scroll"].contains(name)
+        aims = aiming
+        if aiming { pill.letThrough(true) }  // what it aims at may be under the capsule
         let result = perform(name, args, generation: started)
         if (args["_baseline"] as? Bool) == true, (result["ok"] as? Bool) == true {
             readBaseline = elements.texts()   // the plan may read a result later: what the app just opened shows before
         }
         talk.lock(); agreedWords = nil; talk.unlock()  // one yes, one step
-        if aims { pill.letThrough(false) }
+        if aiming { pill.letThrough(false) }
+        aims = false
         if !dryRun {
             let ok = (result["ok"] as? Bool) == true, typed = aimsAtTyped
             Activity.main {
@@ -4104,6 +4107,8 @@ final class SessionController {
     /// The user is using the mouse or keyboard: wait for them to pause (they keep control).
     private func waitForUser(needsMouse: Bool) -> [String: Any]? {
         guard monitor.holds(needsMouse: needsMouse) else { return nil }
+        if aims { pill.letThrough(false) }   // the hand is theirs: what they click here is for the capsule
+        defer { if aims { pill.letThrough(true) } }
         if !userTookOver {
             userTookOver = true
             // Not to the brain: it has nothing to do about it, and would take one more look, without a picture.
@@ -4510,7 +4515,7 @@ final class SessionController {
     /// The button: not just after it appeared, meant for what was there before.
     private func clickedYes(_ number: Int) {
         talk.lock(); let early = question.map { Date().timeIntervalSince($0.since) < Pill.settled } ?? true; talk.unlock()
-        if !early, !pill.justBack { agree(number) }
+        if !early, !pill.justBack { agree(number) } else { pill.releaseKeys() }   // the click took the keys, for nothing
     }
 
     private func agree(_ number: Int) {

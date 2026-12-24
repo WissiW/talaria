@@ -4,7 +4,7 @@
 <article><b>Camille Fictive</b><p>Le café du matin ?</p><button>Publier</button> <button>Suivre</button></article>
 <div id="compose"></div>
 <article><b>Paul Inventé</b><p>Moi non.</p><button>Publier</button> <button>Suivre</button></article>
-<p><button id="alone">Archiver</button> <button id="opens">Ajouter une note</button> <button id="view">Aperçu</button></p>
+<p><button id="alone">Archiver</button> <button id="opens">Ajouter une note</button> <button id="view">Aperçu</button> <button id="turn">Changer de titre</button> <button id="stuck">Occuper la page</button></p>
 <div id="note"></div>
 <form><label>Nom <input id="name"></label> <label>Ville <input id="town"></label> <label><input id="copy" type="checkbox"> Garder une copie</label></form>
 <div id="again" class="box" role="textbox" aria-label="Mes notes" contenteditable="true"></div>
@@ -43,6 +43,8 @@ document.addEventListener("input", e => { if (e.target.id === "again") { diary.m
 document.querySelectorAll("article button").forEach(b => b.onclick = () => { diary.others++; tell(); });
 alone.onclick = e => { diary.archived.push(e.isTrusted); alone.textContent = "Archivé"; alone.disabled = true; tell(); };
 view.onclick = () => { view.disabled = true; const own = window.open("about:blank", "", "width=300,height=200"); setTimeout(() => own.close(), 900); };
+turn.onclick = () => { document.title = document.title === "Ouvrage" ? "Un autre" : "Ouvrage"; };
+stuck.onclick = () => setTimeout(() => { const end = performance.now() + 1500; while (performance.now() < end); }, 700);
 opens.onclick = e => {
   diary.opened.push(e.isTrusted); tell();
   setTimeout(() => {   // it comes a little later, as from a server

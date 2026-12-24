@@ -488,6 +488,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("“%@”: %@", "«%@»: %@", "„%@“: %@"),
     "Déjà écrit, « %@ » : %@":
         ("Already there, “%@”: %@", "Ya escrito, «%@»: %@", "Steht schon da, „%@“: %@"),
+    "Déjà coché : « %@ ».":
+        ("Already ticked: “%@”.", "Ya marcado: «%@».", "Schon angehakt: „%@“."),
     "Je coche « %@ ».":
         ("I tick “%@”.", "Marco «%@».", "Ich hake „%@“ an."),
     "Je décoche « %@ ».":
@@ -504,10 +506,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("It's written. I sent nothing.", "Está escrito. No he enviado nada.", "Es steht da. Ich habe nichts gesendet."),
     "C'est fait. Je n'ai rien envoyé.":
         ("It's done. I sent nothing.", "Hecho. No he enviado nada.", "Erledigt. Ich habe nichts gesendet."),
-    "C'est envoyé.":
-        ("It's sent.", "Enviado.", "Es ist gesendet."),
-    "C'est publié.":
-        ("It's published.", "Publicado.", "Es ist veröffentlicht."),
+    "J'ai appuyé sur « %@ » : la page a pris le texte.":
+        ("I pressed “%@”: the page took the text.", "He pulsado «%@»: la página ha tomado el texto.", "Ich habe auf „%@“ gedrückt: Die Seite hat den Text übernommen."),
     "C'est fait : j'ai appuyé sur « %@ ».":
         ("It's done: I pressed “%@”.", "Hecho: he pulsado «%@».", "Erledigt: Ich habe auf „%@“ gedrückt."),
     "J'ai appuyé sur « %@ », mais je n'ai pas vu le résultat. Regarde la page avant de recommencer.":
@@ -524,8 +524,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("“%@” already holds some text: I leave it alone.", "«%@» ya tiene un texto: no lo toco.", "In „%@“ steht schon ein Text: Den lasse ich in Ruhe."),
     "La page a changé, ou elle n'est plus là.":
         ("The page changed, or it is gone.", "La página ha cambiado, o ya no está.", "Die Seite hat sich geändert oder ist weg."),
-    "Je n'atteins plus la page : affiche-la, puis redemande-moi.":
-        ("I can't reach the page any more: show it, then ask me again.", "Ya no llego a la página: muéstrala y vuelve a pedírmelo.", "Ich komme nicht mehr an die Seite: Zeig sie an und frag noch mal."),
+    "Tu te sers de cette fenêtre : je te laisse la main.":
+        ("You are using this window: I leave it to you.", "Estás usando esta ventana: te la dejo.", "Du benutzt dieses Fenster gerade: Ich überlasse es dir."),
+    "Je n'y arrive plus d'ici : affiche la page, puis redemande-moi.":
+        ("I can't do it from here any more: show the page, then ask me again.", "Desde aquí ya no puedo: muestra la página y vuelve a pedírmelo.", "Von hier geht es nicht mehr: Zeig die Seite an und frag noch mal."),
     "Le bouton « %@ » est éteint.":
         ("The “%@” button is greyed out.", "El botón «%@» está desactivado.", "Der Knopf „%@“ ist ausgegraut."),
     "Je n'arrive pas à appuyer d'ici.":

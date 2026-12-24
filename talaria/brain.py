@@ -2242,12 +2242,21 @@ IN_PAGE = (
 MAX_STEPS_THERE, MAX_SHOWN = 8, 400   # what the app can do in one go, and the text its card can show whole
 ACT_IN_PAGE = {"type": "function", "function": {
     "name": "act_in_page", "description": "Writes, ticks and presses behind, in the window look has just listed: every step at once, in order. Talaria "
-                                          "waits for their yes before it ticks or presses, and tells them itself how it went. Ends the request.",
+                                          "waits for their yes when one is needed, and tells them itself how it went. Ends the request.",
     "parameters": {"type": "object", "properties": {"steps": {"type": "array", "maxItems": MAX_STEPS_THERE, "items": {"type": "object", "properties": {
         "do": {"type": "string", "enum": ["write", "tick", "press"], "description": "press: one button at most, the last step"},
         "id": {"type": "integer", "description": "Of the box, the button or what is ticked, in the list"},
         "text": {"type": "string", "description": "write: all that goes in the box, on one line"},
         "on": {"type": "boolean", "description": "tick: false to untick"}}, "required": ["do", "id"]}}}, "required": ["steps"]}}}
+
+
+# Their words when they want something put in that page, not only told about it (gestures.fold). Without one, what the model would write is shown first.
+_PUT = re.compile(
+    r"\b(?:ecri(?:s|re|vez)|redige[rz]?|repon(?:ds|dre|dez)|ajoute[rz]?|note[rz]?(?! (?:a|de|du|des|est)\b)|mets|mettre|mettez|rempli(?:s|r|ssez)|complete[rz]?(?! (?:de|du|des)\b)"
+    r"|(?:re)?(?<!je )cherche[rz]?|tape[rz]?|commente[rz]?|saisi(?:s|r|ssez)|inscri(?:s|re|vez)|renseigne[rz]?|colle[rz]?|remercie[rz]?|(?:dis|dites|demande[rz]?)(?= (?:lui|leur|que|a|si|oui|non)\b)"
+    r"|write|reply|respond|answer|add|put|fill|type(?! (?:de|d|du)\b)|search|enter|tell|ask|thank|comment(?= (?:that|with|saying)\b)|say(?= (?:that|yes|no|hi|thanks)\b)"
+    r"|escrib[ei]\w*|respond[ea]\w*|contest[ae]\w*|anad[ea]\w*|agreg[au]\w*|anot[ae]\w*|apunt[ae]\w*|pon(?:le|lo|la|er|ga)?|rellen[ae]\w*|busca(?:r|lo|la)?|busque|coment[ae]\w*|dile|introduce"
+    r"|schreiben?|schreib|antworten?|fuge?|notieren?|trage?|setze?|fullen?|suchen?|such|tippen?|tipp|kommentieren?|gib|sage?|frage?)\b(?= \w)(?! (?:moi|nous|me|us|mir|uns|a (?:ma|cette|la) question)\b)")
 
 
 def _there(controls: Any) -> dict[int, dict[str, Any]]:
@@ -2354,7 +2363,7 @@ class Behind(Brain):
         self.personal, self.agent_busy, self.receive, self.app = bool(before.get("personal")), bool(task.get("agent_busy")), receive, send
         self.history, self.notes, self.picture = [], [], None
         self.seen = self.asks = ""
-        self.looked, self.recalled = False, bool(before.get("personal"))
+        self.looked, self.recalled, self.words = False, bool(before.get("personal")), text
         self.last = (str(before.get("said") or ""), str(before.get("asked") or "").split("\n")[0])
         if before:   # the answer to a question of its own
             self._file(self.last[0], str(before.get("asked") or ""))
@@ -2411,8 +2420,9 @@ class Behind(Brain):
             steps, wrong = _steps_there(args.get("steps"), self.there)
             if wrong:
                 return json.dumps({"ok": False, "error": wrong})
-            # A page may have asked for what is known of them, and it reads what is written in it.
-            raise _Over({"act": steps, **({"ask": True} if self.recalled else {})})
+            # A page gives orders too: it may ask for a text nobody wanted, or for what is known of them.
+            wanted = any(_PUT.search(gestures.fold(words)) for words in (self.words, self.last[0]))
+            raise _Over({"act": steps, **({} if wanted and not self.recalled else {"ask": True})})
         if name == "recall":
             self.personal = self.recalled = True
             told = [*self.past, *(turn["content"] for turn in self.front_brain.history if turn["role"] == "user")]   # what their agent answered

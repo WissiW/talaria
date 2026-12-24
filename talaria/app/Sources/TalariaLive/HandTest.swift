@@ -116,7 +116,7 @@ extension SelfTest {
         let words = "Dix minutes, pas d'écran, et chacun repart tranquille.", box = desk[1], send = desk[2], note = Place(id: 50, kind: .box, name: "Note")
         let publish: [Step] = [.write(words, box), .press(send)]
         /// Agreed to as it is shown, unless said otherwise.
-        func go(_ steps: [Step], _ paper: FakePaper, agreed: [Step]? = nil, touched: @escaping () -> Bool = { false }, stopped: @escaping () -> Bool = { false }) -> Hand.Outcome {
+        func go(_ steps: [Step], _ paper: FakePaper, agreed: [Step]? = nil, touched: @escaping (TimeInterval) -> Bool = { _ in false }, stopped: @escaping () -> Bool = { false }) -> Hand.Outcome {
             Hand.act(steps, agreed: agreed ?? steps, on: paper, touched: touched, stopped: stopped, clock: paper.clock)
         }
         func paper(_ held: [Int: FakePaper.Held] = [:], _ change: (FakePaper) -> Void = { _ in }) -> FakePaper { let paper = FakePaper(desk, held); change(paper); return paper }
@@ -138,11 +138,22 @@ extension SelfTest {
         check("Une vieille lecture, ou une autre fenêtre qui a le clavier : zéro lettre", outs == [.not(.away, done: 0), .not(.away, done: 0)] && old.typed + other.typed + old.presses + other.presses == 0
                 && old.tabGiven == 1 && other.tabGiven == 1, "\(outs), \(old.typed + other.typed) lettres")
         let mine = paper { $0.front = true }, apart = paper()
-        let hands = [go(publish, mine, touched: { true }), go(publish, apart, touched: { true })]
-        check("Sa main dans ce navigateur : zéro lettre ; dans une autre app : ça continue", hands == [.not(.away, done: 0), .done] && mine.typed == 0 && mine.course == ["stop"], "\(hands), \(mine.typed) lettres")
+        let hands = [go(publish, mine, touched: { _ in true }), go(publish, apart, touched: { _ in true })]
+        check("Sa main dans ce navigateur, sans arrêt : zéro lettre au bout de vingt secondes ; dans une autre app : ça continue", hands == [.not(.yours, done: 0), .done] && mine.typed == 0 && mine.course == ["stop"]
+                && (20..<21).contains(mine.time), "\(hands), \(mine.typed) lettres, \(mine.time) s")
+        // They are typing in the same browser: their letters would go to our page while it is shown.
+        var shownAt = [Double](), typing = [FakePaper]()
+        for end in [1.0, 3.0] {
+            let paper = paper { $0.front = true }, keys = stride(from: 0, through: end, by: 0.2)
+            paper.during = { if $0 == "show" { shownAt.append(paper.time - end) } }
+            typing.append(paper)
+            let out = go(publish, paper, touched: { since in keys.contains { $0 >= since && $0 <= paper.time } }, stopped: { end == 3 && paper.time > 2 })
+            check("Elle écrit dans ce navigateur : \(end == 1 ? "sa pause d'une seconde est attendue avant de toucher à quoi que ce soit" : "« stop » pendant cette attente")", out == (end == 1 ? .done : .not(.stopped, done: 0)), "\(out)")
+        }
+        check("… et rien n'est montré plus tôt", shownAt.count == 1 && (0.9..<1.2).contains(shownAt[0]) && typing[1].typed == 0 && !typing[1].calls.contains("show"), "\(shownAt)")
         let caught = paper { $0.front = true }
-        let took = go(publish, caught, touched: { caught.typed > 0 })
-        check("Sa main revient après la frappe : pas d'appui", took == .not(.away, done: 1) && caught.presses == 0 && caught.typed == words.count, "\(took), \(caught.presses) appui")
+        let took = go(publish, caught, touched: { _ in caught.typed > 0 })
+        check("Sa main revient après la frappe : pas d'appui", took == .not(.yours, done: 1) && caught.presses == 0 && caught.typed == words.count, "\(took), \(caught.presses) appui")
 
         // 3. Nothing is pressed when the box does not hold what was agreed to.
         let cases: [(String, Hand.Outcome, FakePaper)] = [
@@ -185,10 +196,17 @@ extension SelfTest {
         blink.during = { if $0 == "text", blink.calls.filter({ $0 == "text" }).count == 3 { blink.told[7]?.there = false } }
         let hidden = paper { $0.real[7]?.there = false }, kept = [go(copy, blink), go(copy, hidden)]
         check("Une case à cocher qui ne se lit plus n'est pas pressée", kept == [.done, .not(.gone, done: 0)] && blink.presses + hidden.presses == 0, "\(kept), \(blink.presses + hidden.presses) appui")
+        let renamed = paper { $0.real[7]?.lit = false }, called = go(copy, renamed)
+        check("Une case à cocher qui a changé de nom n'est pas pressée", called == .not(.gone, done: 0) && renamed.presses == 0, "\(called)")
         let swapped = paper(), pair: [Step] = [.write("Léa", desk[5]), .write("Lille", desk[6]), .press(desk[8])]
         swapped.arrives = { text in if text == "Lille" { swapped.real[5]?.text = "Zoé" }; return text }
         let swap = go(pair, swapped)
         check("Le premier texte a changé pendant le deuxième : pas d'appui", swap == .not(.mixed, done: 2) && swapped.presses == 0, "\(swap), \(swapped.presses) appui")
+
+        // What goes with it, and was on the card.
+        let along: [Step] = [.read(desk[5], "Léa"), .read(desk[7], "on")] + publish, around: [Int: FakePaper.Held] = [5: .init(text: "Léa"), 7: .init(text: "on")]
+        let sentAll = paper(around), undone = paper(around) { paper in paper.arrives = { text in paper.real[7]?.text = "off"; return text } }, bothWays = [go(along, sentAll), go(along, undone)]
+        check("Ce qui part avec le texte est relu avant l'appui, et peut rester après", bothWays == [.done, .not(.mixed, done: 3)] && sentAll.sent == [words] && undone.presses == 0, "\(bothWays)")
 
         // 4. What came of the press: only the page says it, and it is never pressed again.
         let back = paper { $0.pressed = { paper, place in let text = paper.real[1]!.text; paper.publish(place); paper.after(0.5) { paper.real[1]?.text = text } } }
@@ -301,14 +319,16 @@ extension SelfTest {
         // They come back to its app. Nothing they touched says so: a notice may have brought it in front.
         let seenBack = paper { paper in paper.during = { if $0 == "has" { paper.front = true } } }, seenLate = paper { paper in paper.during = { if $0 == "type" { paper.front = true } } }
         let returns = [go(publish, seenBack), go(publish, seenLate)]
-        check("L'app passe devant pendant le geste : zéro lettre ; après la frappe, pas d'appui", returns == [.not(.away, done: 0), .not(.away, done: 1)] && seenBack.typed == 0 && seenLate.presses == 0, "\(returns), \(seenBack.typed) lettres, \(seenLate.presses) appui")
+        check("L'app passe devant pendant le geste : zéro lettre ; après la frappe, pas d'appui", returns == [.not(.yours, done: 0), .not(.yours, done: 1)] && seenBack.typed == 0 && seenLate.presses == 0, "\(returns), \(seenBack.typed) lettres, \(seenLate.presses) appui")
         let flying: [(FakePaper) -> Void] = [{ paper in paper.during = { if $0 == "type" { paper.front = true } } }, { paper in paper.why = { paper.typed > 0 ? .locked : nil } }]
-        let landed = flying.map { change -> FakePaper in let paper = paper { $0.flight = 0.3; change($0) }; _ = go(publish, paper, touched: { true }); paper.clock.sleep(1); return paper }
+        let landed = flying.map { change -> FakePaper in let paper = paper { $0.flight = 0.3; change($0) }; _ = go(publish, paper, touched: { _ in true }); paper.clock.sleep(1); return paper }
         check("Rien ne leur est rendu avant que le texte soit dans sa case : il tomberait chez eux", landed.allSatisfy { $0.strayed.isEmpty && $0.real[1]?.text == words && $0.tabGiven == 1 && $0.presses == 0 },
               "tombé ailleurs : \(landed.map(\.strayed.count)) lettres")
-        let swift = flying.map { change -> FakePaper in let paper = paper { $0.landed = true; $0.flight = 0.5; change($0) }; _ = go(publish, paper, touched: { true }); paper.clock.sleep(1); return paper }
+        let swift = flying.map { change -> FakePaper in let paper = paper { $0.landed = true; $0.flight = 0.5; change($0) }; _ = go(publish, paper, touched: { _ in true }); paper.clock.sleep(1); return paper }
         check("Revenue pendant qu'une page tarde : sa place lui est rendue tout de suite, dès que le navigateur a passé le texte à la page",
               swift.allSatisfy { $0.givenAt < 0.25 && $0.strayed.isEmpty && $0.real[1]?.text == words && $0.presses == 0 }, "rendue à \(swift.map(\.givenAt)) s, tombé ailleurs \(swift.map(\.strayed.count)) lettres")
+        let titles = [("Bob", "Alice"), ("(3) Alice", "Alice"), ("Alice est en train d'écrire…", "Bob"), ("", "Alice"), ("Alice", "")].map { PagePaper.other($0.0, than: $0.1) }
+        check("Même adresse, un autre titre : une autre discussion ; un compteur ou un titre muet n'en est pas une", titles == [true, false, false, false, false], "\(titles)")
         let joined = paper(), joint = go([.write("Bravo 👩\u{200d}💻", desk[5])], joined), hollow = paper([5: .init(text: "\u{feff}")]), hollowed = go([.write("Léa", desk[5])], hollow)
         check("Un emoji fait de plusieurs s'écrit comme les autres", joint == .done && joined.real[5]?.text == "Bravo 👩\u{200d}💻", "\(joint)")
         let near = paper([5: .init(text: "\u{feff}\n")]), beside = go(alone, near, agreed: []), blank = go([.write("\u{feff}\u{200b}", desk[5])], paper())
@@ -548,7 +568,7 @@ private final class HandStage {
         let pointer = CGEvent(source: nil)?.location, clips = NSPasteboard.general.changeCount, losses = DispatchQueue.main.sync { front.losses }
         usleep(900_000)
         DispatchQueue.main.sync { behind.pill.onYes?(0) }
-        let done = until(15) { text() == L("C'est publié.") }, said = text(), still = frontmost == getpid() && DispatchQueue.main.sync { front.window.isKeyWindow && front.losses == losses }
+        let done = until(15) { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Publier") }, said = text(), still = frontmost == getpid() && DispatchQueue.main.sync { front.window.isKeyWindow && front.losses == losses }
         SelfTest.row("2. « Publier » : fait derrière, et elle le dit", done, said)
         SelfTest.row("3. Ni le clavier, ni le pointeur, ni le presse-papiers n'ont bougé", still && CGEvent(source: nil)?.location == pointer && NSPasteboard.general.changeCount == clips, "")
         guard ask(#"[{"do":"write","name":"Nom","text":"Léa Exemple"}]"#) else { return SelfTest.row("4. Écrire seulement", nil, "« Devant » n'est pas passée devant") }
@@ -563,6 +583,31 @@ private final class HandStage {
         SelfTest.row("5. Le journal de la page : une fois, exact", told.isEmpty ? nil : given.count == 1 && given[0][0] as? String == words && (told["form"] as? [Any])?[0] as? String == "Léa Exemple" && (told["stray"] as? [String])?.isEmpty == true,
                      "\(given), \(told["form"] ?? "?")")
         let list = ((try? String(contentsOf: sent, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.first { $0["type"] as? String == "results" }
+        // The card waits, and the page changes meanwhile. Whatever its window shows, a button of it can be pressed from here.
+        func button(_ name: String) { work?.places.first { $0.name == name }.map { work?.press($0.id) } }
+        let again = { text().hasPrefix(L("Dans « %@ » :", "Ouvrage")) }, twice = #"[{"do":"write","name":"Commentaire","text":"Deuxième"},{"do":"press","name":"Publier"}]"#
+        if ask(twice), until(15, again) {
+            button("Changer de titre")
+            usleep(900_000)
+            DispatchQueue.main.sync { behind.pill.onYes?(0) }
+            SelfTest.row("6. Un autre titre à la même adresse : rien n'est écrit", until(15) { text() == L("La page a changé, ou elle n'est plus là.") + " " + L("Je n'ai rien écrit ni envoyé.") }, text())
+            button("Changer de titre")
+        } else { SelfTest.row("6. Un autre titre à la même adresse", nil, text()) }
+        bring(app.processIdentifier)
+        if let work, let notes = work.places.first(where: { $0.name == "Mes notes" }), ask(twice), until(15, again) {
+            usleep(700_000)
+            button("Occuper la page")   // in 0.7 s: pressed, it has the keyboard, and they are elsewhere in the page
+            _ = caret(in: work, notes.id, at: 0)
+            usleep(500_000)
+            DispatchQueue.main.sync { behind.pill.onYes?(0) }
+            let told = until(15) { text().hasSuffix(L("Je n'ai rien écrit ni envoyé.")) }, said = text()
+            usleep(1_300_000)   // the page is free again, and has done all that was asked of it
+            bring(app.processIdentifier)
+            letter(app)
+            let after = diary(of: work) ?? [:], ours = work.places.first { $0.name == "Commentaire" }.flatMap { work.text($0.id) } ?? "?"
+            SelfTest.row("7. La page est bloquée : rien n'est écrit, et sa lettre va où elle écrivait", told && after["mine"] as? String == "Z" && Hand.same(ours, ""),
+                         "\(said) La sienne « \(after["mine"] ?? "?") », la nôtre « \(ours) », hors de toute case \(after["stray"] ?? "?")")
+        } else { SelfTest.row("7. La page est bloquée", nil, text()) }
         SelfTest.line("      liste envoyée : \((list?["controls"] as? [[String: Any]] ?? []).map { "\($0["id"] ?? "") \($0["kind"] ?? "") « \($0["name"] ?? "") »" }.joined(separator: ", "))")
     }
 
@@ -686,17 +731,17 @@ private final class HandStage {
                 self.letter(app)
                 come.signal()
             }
-            let out = Hand.act(steps, agreed: steps, on: work, touched: { false }, stopped: { self.over })
+            let out = Hand.act(steps, agreed: steps, on: work, touched: { _ in false }, stopped: { self.over })
             come.wait()
             letters += 1
             usleep(300_000)
             let left = work.text(box.id) ?? "?", form = (diary(of: work)?["form"] as? [Any])?[1] as? String ?? "?", written = Hand.same(left, text)
             // All of the text or none of it; and what is there is not sent under their eyes.
-            good = good && [.done, .not(.away, done: written ? 1 : 0)].contains(out) && (written || Hand.same(left, "")) && form == "Li\(String(repeating: "Z", count: letters))lle"
+            good = good && [.done, .not(.away, done: written ? 1 : 0), .not(.yours, done: written ? 1 : 0)].contains(out) && (written || Hand.same(left, "")) && form == "Li\(String(repeating: "Z", count: letters))lle"
             said.append("\(Int(wait * 1000)) ms : \(out == .done ? "fini avant" : written ? "écrit, pas envoyé" : Hand.same(left, "") ? "rien d'écrit" : "« \(left) »"), « \(form) »")
             if out == .done || written { sent.append(text) }
             // They are in it now, and say yes to what is there.
-            if written, case let rest = [Step.read(box, text), .press(send)], Hand.act(rest, agreed: rest, on: work, touched: { false }, stopped: { self.over }) != .done { good = false; said.append("puis pas envoyé") }
+            if written, case let rest = [Step.read(box, text), .press(send)], Hand.act(rest, agreed: rest, on: work, touched: { _ in false }, stopped: { self.over }) != .done { good = false; said.append("puis pas envoyé") }
         }
         SelfTest.row(row, good, said.joined(separator: " ; "))
         return (sent, letters)
@@ -716,7 +761,7 @@ private final class HandStage {
             slides.append((start, up))
         }
         let done = DispatchSemaphore(value: 0)
-        Thread.detachNewThread { out = Hand.act([.press(place)], agreed: [.press(place)], on: work, touched: { false }, stopped: { self.over }); done.signal() }
+        Thread.detachNewThread { out = Hand.act([.press(place)], agreed: [.press(place)], on: work, touched: { _ in false }, stopped: { self.over }); done.signal() }
         while done.wait(timeout: .now() + 0.002) == .timedOut {
             if frontmost == getpid() { away += from.map { up - $0 } ?? 0; from = nil } else { from = from ?? up }
         }
@@ -733,7 +778,7 @@ private final class HandStage {
             bring(app.processIdentifier)
             guard let now = paper("ouvrage.html", app), let box = now.places.first(where: { $0.kind == .box && $0.name == name }), let send = now.places.first(where: { $0.box == box.id }),
                   let own = now.places.first(where: { $0.name == "Mes notes" }) else { SelfTest.row(row, nil, "la page ne se lit pas"); return sent }
-            func act(_ steps: [Step]) -> Hand.Outcome { Hand.act(steps, agreed: steps, on: now, touched: { false }, stopped: { self.over }) }
+            func act(_ steps: [Step]) -> Hand.Outcome { Hand.act(steps, agreed: steps, on: now, touched: { _ in false }, stopped: { self.over }) }
             if sent.isEmpty { _ = act([.write("Mes notes", own)]) }
             guard caret(in: now, own.id, at: 3) != nil, toFront() else { SelfTest.row(row, nil, "sa case ne se vise pas"); return sent }
             let out = act([.write(text, box)])
@@ -753,7 +798,7 @@ private final class HandStage {
         guard !over else { return nil }
         let start = up, pointer = CGEvent(source: nil)?.location, app = frontmost, (losses, takers) = DispatchQueue.main.sync { (front.losses, front.takers.count) }
         let clips = NSPasteboard.general.changeCount, place = seat(paper), window = DispatchQueue.main.sync { front.window.isKeyWindow }
-        let out = Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { Hand.touched(since: start) }, stopped: { self.over })
+        let out = Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: { self.over })
         let took = up - start
         var moved: [String] = []
         // Their own hand may move it.

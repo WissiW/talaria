@@ -14,7 +14,7 @@ enum Step: Equatable {
     case write(String, Place)            // a text, in an empty box
     case press(Place, on: Bool? = nil)   // a button; or a box to tick or to untick, left alone when it already is so
     case wait(Place)                     // until it is there: nothing was called so before, and it goes by this id from there on
-    case read(Place, String)             // the box holds this
+    case read(Place, String)             // the box holds this; one to tick is "on"
 }
 
 /// The page or the window acted on, kept since they spoke of it. Never on the main thread.
@@ -62,7 +62,8 @@ protocol Paper: AnyObject {
 enum Hand {
     /// Why it stopped.
     enum Why: String {
-        case away        // out of reach now: another window of its app has the keyboard, its tab did not come, they took their hand back
+        case away        // out of reach now: another window of its app has the keyboard, its tab did not come
+        case yours       // they are in its app with their own hands: they came back to it, or they never stop typing there
         case gone        // the page, or the box, is no longer there, or no longer the same
         case taken       // the box already held a text
         case astray      // the text was typed, and the box is still empty
@@ -89,8 +90,8 @@ enum Hand {
     static let most = 3.0
 
     /// `agreed`: the steps as they were shown to the person, who said yes; none when nothing was asked. `touched`: they typed or
-    /// clicked since; `stopped`: they said stop. Not on the main thread.
-    static func act(_ steps: [Step], agreed: [Step] = [], on paper: Paper, touched: @escaping () -> Bool, stopped: @escaping () -> Bool,
+    /// clicked since then; `stopped`: they said stop. Not on the main thread.
+    static func act(_ steps: [Step], agreed: [Step] = [], on paper: Paper, touched: @escaping (TimeInterval) -> Bool, stopped: @escaping () -> Bool,
                     clock: Clock = Clock()) -> Outcome {
         guard fit(steps, paper.places), agreed == steps || !asks(steps) else {
             Trace.log("MAIN \(paper.site) : \(Why.refused.rawValue), 0 ms")
@@ -157,9 +158,9 @@ enum Hand {
                 guard !place.name.isEmpty, !there.contains(where: { $0.id == place.id || !own && $0.kind == place.kind && $0.name == place.name }) else { return false }
                 there.append(place)
                 return true
-            case .read(let box, _):
-                held.insert(box.id)
-                return box.kind == .box && there.contains(box)
+            case .read(let place, _):
+                held.insert(place.id)
+                return place.kind != .button && there.contains(place)
             }
         }
     }
@@ -169,16 +170,15 @@ enum Hand {
     private enum End: Error { case why(Why), unsure }
 
     private final class Gesture {
-        private let paper: Paper, agreed: Bool, touched: () -> Bool, stopped: () -> Bool, clock: Clock
-        private let inFront: Bool                             // they were in its app when it began
+        private let paper: Paper, agreed: Bool, touched: (TimeInterval) -> Bool, stopped: () -> Bool, clock: Clock
+        private var since: TimeInterval?, inFront = false     // when the page was first moved, and whether they were in its app then
         private var limit: TimeInterval
-        private var held: [(box: Place, text: String)] = []   // read in its box, since the last button
+        private var held: [(box: Place, text: String, typed: Bool)] = []   // read in its box, since the last button
         private var shown: Set<Int> = []                      // every box whose text they agreed to
         private var begun = 0, pressed: Int?, given = false, asked = false
 
-        init(_ paper: Paper, agreed: Bool, _ touched: @escaping () -> Bool, _ stopped: @escaping () -> Bool, _ clock: Clock) {
+        init(_ paper: Paper, agreed: Bool, _ touched: @escaping (TimeInterval) -> Bool, _ stopped: @escaping () -> Bool, _ clock: Clock) {
             (self.paper, self.agreed, self.touched, self.stopped, self.clock) = (paper, agreed, touched, stopped, clock)
-            inFront = paper.front
             limit = clock.now() + Hand.most
         }
 
@@ -193,6 +193,7 @@ enum Hand {
                 defer { if asked { paper.full(false) } }   // last: a browser may then forget the controls that were kept
                 try ready(for: steps)
                 if asked { trace("tout demandé") }
+                if try pause() { trace("sa pause") }
                 limit = clock.now() + Hand.most   // nothing of theirs has moved until now
                 defer { giveBack() }
                 if let why = paper.show() { throw End.why(why) }
@@ -228,7 +229,21 @@ enum Hand {
         private func clear() throws {
             if let why = paper.stop() { throw End.why(why) }
             if stopped() { throw End.why(.stopped) }
-            if paper.front, !inFront || touched() { throw End.why(.away) }
+            if let since, paper.front, !inFront || touched(since) { throw End.why(.yours) }
+        }
+
+        /// In the app they are typing in, their next letters would go to our page: it waits for a second without a key or a click.
+        private func pause() throws -> Bool {
+            let end = clock.now() + 20
+            var waited = false
+            while paper.front, touched(clock.now() - 1) {
+                guard clock.now() < end else { throw End.why(.yours) }
+                waited = true
+                clock.sleep(0.05)
+                try clear()
+            }
+            (since, inFront) = (clock.now(), paper.front)
+            return waited
         }
 
         /// Known before a letter is written: what does not say that it can be pressed answers yes, and does nothing. Some browsers say it
@@ -286,12 +301,12 @@ enum Hand {
             guard paper.type(text) else { throw End.why(.away) }   // once: a second time, it could be there twice
             begun += 1
             try look(at: box, typed: true) { against(box, text) }
-            held.append((box, text))
+            held.append((box, text, true))
         }
 
         private func read(_ text: String, _ box: Place) throws {
             try look(at: box, aims: 2) { against(box, text).map { $0 == .astray ? .mixed : $0 } }
-            held.append((box, text))
+            held.append((box, text, false))
         }
 
         private func tick(_ place: Place, _ on: Bool) throws {
@@ -299,7 +314,7 @@ enum Hand {
             var now: String?
             try look(at: place, aims: 2) {
                 now = paper.text(place.id)
-                return now == nil ? .gone : now == wanted || paper.pressable(place.id) ? nil : .deaf
+                return now == nil || !paper.lit(place.id) ? .gone : now == wanted || paper.pressable(place.id) ? nil : .deaf
             }
             guard now != wanted else { return }
             try push(place)
@@ -308,10 +323,10 @@ enum Hand {
 
         private func press(_ place: Place, before next: Step?) throws {
             if agreed { shown.formUnion(held.map(\.box.id)) }
-            let own = place.box.map(shown.contains) ?? false, sent = held.map(\.box)
+            let own = place.box.map(shown.contains) ?? false, typed = held.filter(\.typed).map(\.box), sent = typed.isEmpty ? held.map(\.box).filter { $0.kind == .box } : typed
             // What it could send, read last: the texts are still the ones agreed to, and there is no other.
             try look(at: sent.last ?? place, aims: sent.isEmpty ? 2 : 1) {
-                for (box, text) in held { if let why = against(box, text) { return why } }
+                for (box, text, _) in held { if let why = against(box, text) { return why } }
                 if !own, !paper.filled().isSubset(of: shown) { return .refused }
                 return !paper.lit(place.id) ? .stuck : paper.pressable(place.id) ? nil : .deaf
             }
@@ -465,11 +480,12 @@ class WindowPaper: Paper {
     fileprivate var place: (box: AXUIElement, text: String?, caret: CFTypeRef?)?
     fileprivate var named: AXUIElement?   // the box the app last said that the keys go to
     private var behind = false   // they were in another app when it began
+    private var late = false     // asked to give the keyboard to a box of ours, and not yet seen to have done it
 
     fileprivate var focused: AXUIElement? { Self.element(root, kAXFocusedUIElementAttribute) }
 
     fileprivate func keep() {
-        behind = !front
+        (behind, named, late) = (!front, nil, false)
         before = behind ? NSWorkspace.shared.frontmostApplication : nil
         place = focused.map { ($0, Self.text($0, kAXValueAttribute), Self.control($0)?.kind == .box ? Self.ask($0, kAXSelectedTextRangeAttribute).value : nil) }
     }
@@ -481,14 +497,15 @@ class WindowPaper: Paper {
         let limit = Date().addingTimeInterval(1)   // a busy page takes it late
         var given: Date?
         while Date() < limit {
-            let now = focused
-            if let now, CFEqual(now, place.box) {
+            let now = focused, there = now.map { CFEqual($0, place.box) } ?? false
+            // A page that is stuck still says theirs, and will take what it was asked in turn: ours, unless theirs is asked for after it.
+            if let now, there, given != nil || !late {
                 // Given the keyboard again, some boxes put the caret at the start, or take all of their text.
                 if given != nil, let caret = place.caret, Self.text(now, kAXValueAttribute) == place.text { AXUIElementSetAttributeValue(now, kAXSelectedTextRangeAttribute as CFString, caret) }
                 return
             }
             let ours = now.map { now in kept.values.contains { CFEqual($0, now) } } ?? false
-            if front, !ours {
+            if front, !ours, !there {
                 if now != nil { return }   // they are back, and chose another
                 usleep(5000)
                 continue
@@ -514,7 +531,7 @@ class WindowPaper: Paper {
         // In a chat, the same box by another name writes to somebody else.
         guard let node = kept[place], Self.control(node)?.name == places.first(where: { $0.id == place })?.name,
               let holder = focused, CFEqual(holder, node) else { return false }
-        named = holder
+        (named, late) = (holder, false)
         return true
     }
 
@@ -565,6 +582,7 @@ class WindowPaper: Paper {
 
     func aim(_ place: Int) {
         guard let node = kept[place], !(behind && front) else { return }   // they came back to it: the keyboard is theirs
+        if named.map({ !CFEqual($0, node) }) ?? true { late = true }
         Self.focus(node)
     }
 
@@ -778,7 +796,7 @@ final class PagePaper: WindowPaper {
     private let page: AXUIElement, address: String
     private var tab: AXUIElement?      // its own, when its window has tabs
     private var theirs: AXUIElement?   // the one they had, while its own is shown
-    private var shown = false
+    private var shown = false, begun = false   // begun: something was written or pressed in it
 
     /// `page`: as it was read when they spoke. Nil when it is protected, could not be read, or is not the one shown. `asks`: its browser was
     /// asked for all it can say, and is to be put back.
@@ -838,7 +856,15 @@ final class PagePaper: WindowPaper {
         let now = Self.ask(page, kAXURLAttribute)
         if now.error == .cannotComplete { return .away }
         guard (now.value as? URL)?.absoluteString ?? now.value as? String == address else { return .gone }
-        return Veil.reason(title: "", browser: true, page: Veil.Page(address: address, name: Self.text(page, kAXTitleAttribute) ?? "")) == nil ? nil : .protected
+        let title = Self.text(page, kAXTitleAttribute) ?? ""
+        if Veil.reason(title: "", browser: true, page: Veil.Page(address: address, name: title)) != nil { return .protected }
+        return !begun && Self.other(title, than: name) ? .gone : nil   // after that, its title may follow what was done
+    }
+
+    /// Two conversations may have the same address: another title is somebody else. One that says nothing is no proof.
+    static func other(_ title: String, than before: String) -> Bool {
+        let now = Consent.talk(title), then = Consent.talk(before)
+        return !now.isEmpty && !then.isEmpty && now != then
     }
 
     /// A page takes a text only while its browser believes that it is the active app. It is told so, alone, for as long as the text takes.
@@ -846,7 +872,11 @@ final class PagePaper: WindowPaper {
         let ready = { [self] in named.map { box in hasKeys && focused.map { CFEqual($0, box) } ?? false } ?? false }
         passed = false
         // On its way to the front, or out of it: neither way is sure.
-        guard !front else { return holds && ready() && super.type(text) }
+        guard !front else {
+            guard holds, ready(), super.type(text) else { return false }
+            begun = true
+            return true
+        }
         let active = { [root] in Self.ask(root, kAXFrontmostAttribute).value as? Bool }
         var left = false, limit = Date().addingTimeInterval(0.2)
         told = true
@@ -854,6 +884,7 @@ final class PagePaper: WindowPaper {
         while Date() < limit, !front, !left {
             if active() == true, ready() { left = super.type(text) } else { usleep(2000) }
         }
+        begun = begun || left
         tell(.applicationDeactivated)
         if front { tell(.applicationActivated) }   // they came back meanwhile
         // It takes these in turn: once it says that it is no longer active, it has passed the text to the page.
@@ -863,6 +894,11 @@ final class PagePaper: WindowPaper {
             if !passed { usleep(2000) }
         }
         return left
+    }
+
+    override func press(_ place: Int) {
+        begun = true
+        super.press(place)
     }
 
     override var landed: Bool { passed }

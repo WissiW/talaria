@@ -118,8 +118,7 @@ final class MacSpot: Spot {
         queue.sync {
             guard let paper else { return .not(.away, done: 0) }
             defer { paper.full(false); forget() }
-            let start = ProcessInfo.processInfo.systemUptime
-            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { Hand.touched(since: start) }, stopped: stopped)
+            return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: stopped)
         }
     }
 

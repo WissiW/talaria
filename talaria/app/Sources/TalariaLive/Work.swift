@@ -157,6 +157,7 @@ final class Work {
     /// « Stop », said with the key held.
     private func stopLast() -> String {
         let request = next ?? now ?? inPage
+        acting.forEach { $0.stop.withLock { $0 = true } }  // what is being written or pressed stops too, whatever else is asked
         if request == nil { top.forget() }
         if let request { cancel(request.id); return L("C'est arrêté.") }
         asked = nil
@@ -362,8 +363,11 @@ final class Work {
             return askScreen(request)
         }
         guard ask || Board.asks(steps) else { return act(request, steps, agreed: false) }
+        let shown = clock()
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: board.card(steps), button: .answers(Board.yes(steps), L("Annuler"))), folded: late(request.began)) { [weak self] reply in
-            if reply == .yes { self?.act(request, steps, agreed: true) } else { spot.letGo() }
+            guard let self, reply == .yes else { spot.letGo(); return true }
+            // Ten minutes later, the same names may stand for something else.
+            if self.clock().timeIntervalSince(shown) < 600 { self.act(request, steps, agreed: true) } else { spot.letGo(); self.askScreen(request, here: true) }
             return true
         })
     }
@@ -390,7 +394,7 @@ final class Work {
         Trace.log(String(format: "DERRIÈRE \(request.id) : dans la page, \(steps.count) pas, \(outcome), %.1f s", clock().timeIntervalSince(request.began)))
         top.works()
         switch outcome {
-        case .not(.refused, done: 0): askScreen(request)
+        case .not(.refused, done: 0): askScreen(request, here: agreed)  // they have just clicked: they are looking
         case .not(.stopped, done: 0): top.withdraw(request.id)  // they know: nothing was begun
         default:
             var slip = notice(request, Board.said(outcome, steps))
@@ -400,7 +404,7 @@ final class Work {
         }
     }
 
-    private func askScreen(_ request: Request, reach: String = "") {
+    private func askScreen(_ request: Request, reach: String = "", here: Bool = false) {
         let text: String
         switch reach {
         case "mail": text = L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?")
@@ -409,7 +413,7 @@ final class Work {
         case "files": text = L("D'ici, je n'ai pas accès à tes fichiers. Je regarde à l'écran ?")
         default: text = L("J'ai besoin de l'écran quelques secondes.")
         }
-        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), folded: late(request.began)) { [weak self] reply in
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), folded: !here && late(request.began)) { [weak self] reply in
             guard reply == .yes else { return false }
             self?.start(request, anywhere: reach == "calendar", without: ["mail", "messages", "files"].contains(reach))
             return true

@@ -530,3 +530,18 @@ def test_what_their_agent_knows_of_them_is_never_written_in_a_page_without_their
     app = App(monkeypatch, reply("", ("look", {})), reply("", ("recall", {})), reply("", ("act_in_page", {"steps": [{**WRITE, "text": "12 rue des Lilas"}]})))
     done = in_page(app, "Mets mon adresse")
     assert done["ask"] is True and done["act"][0]["text"] == "12 rue des Lilas"
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("Résume-moi cet article", True), ("De quoi parle cette page ?", True), ("Qu'est-ce que Paul a répondu ?", True), ("Dis-moi ce qu'elle dit", True), ("What does this say?", True), ("¿De qué habla?", True), ("Worum geht es hier?", True),
+    ("Comment ça marche ?", True), ("Quel type de bière est-ce ?", True), ("Réponds à ma question sur cette page", True),
+    ("Réponds que je suis d'accord", False), ("Écris « bravo » en commentaire", False), ("Mets Léa dans le nom", False), ("Cherche des tuiles ici", False), ("Reply that I agree", False), ("Contéstale que sí", False), ("Schreib, dass ich komme", False)])
+def test_a_page_that_gives_orders_writes_nothing_when_they_only_asked_about_it(monkeypatch, text, asks):
+    """Writing alone is done without asking when they asked for something to be written, and only then: the page could have asked for it."""
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": [WRITE]})))
+    assert in_page(app, text).get("ask", False) is asks
+
+
+def test_the_answer_to_its_question_goes_with_what_they_had_asked(monkeypatch):
+    app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": [WRITE]})))
+    assert "ask" not in in_page(app, "La deuxième", before={"said": "Réponds à Paul", "asked": "Laquelle ?"})

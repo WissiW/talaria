@@ -58,8 +58,9 @@ hermes talaria app --open
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
 On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen. “Reply that Tuesday suits me”
-is written in the page you were looking at, behind what you are doing; before it presses or ticks anything, a card shows
-you the exact text and the exact button, and waits for your yes.
+is written in the page you were looking at, behind what you are doing. Behind, it fills empty boxes and presses Send, Reply,
+Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled. Before it presses, a card shows you the
+exact text and the exact button, and waits for your yes. For any other button, or to tick a box, it asks for your screen.
 
 ### Update
 
@@ -163,8 +164,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   the session is open. A password app or a bank's page beside your window is taken out of the picture on a Mac; on Windows
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
   your voice stays on your Mac; your request goes to the model you chose. If the request is about the window in front, its
-  picture goes too, with the names of the empty boxes, the buttons and the tick boxes of the whole page, even those you
-  have to scroll to. What your agent knows about you goes only if it is needed. Nothing comes to us.
+  picture goes too, with the names of the empty boxes of the whole page, even those you have to scroll to, and of the few
+  buttons Talaria may press there. What your agent knows about you goes only if it is needed. Nothing comes to us.
 
 ### What Talaria installs and runs
 

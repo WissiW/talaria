@@ -76,17 +76,20 @@ What changes for the person using Talaria, version by version. Dates are when th
   kind, and never when the window shows a protected app or site.
 - "Reply that Tuesday suits me", "add this note": Talaria can now write in the page or the window you were looking at,
   behind what you are doing, even if you have changed app or tab since. It only fills empty boxes, and says when it is
-  written. Before it presses a button or ticks a box, a card at the top shows the page, each text, what is already filled
-  in beside it and the exact name of the button; nothing is written before you click. The card also comes first when you
+  written. Before it presses a button, a card at the top shows the page, each text, what is already filled in or ticked
+  beside it and the exact name of the button; nothing is written before you click. The card also comes first when you
   only asked something about the page. One yes is for those steps, once, and no longer counts ten minutes later.
+- Behind, it presses a button only if its whole name says send, reply, publish, post, comment, save, add or search, with
+  at most what it is about: "Send", "Publish my comment", "Add a note". "OK", "Confirm", "Continue" or "Submit" only right
+  after writing in their own box, and if what the page says above them has not changed. Any other button, and any box to
+  tick, asks for your screen.
 - If you are typing in that same browser, it waits until you pause, and gives up after twenty seconds.
 - It then says what it saw, no more: that the page took the text when the button was pressed, or that nothing was sent.
   Whether the site then published it, only the page says. It never tries again by itself.
-- It still needs your screen, and asks, to pay, delete or give an access, for a password, a card number or an IBAN, for a
-  button whose name it cannot judge or that only says "OK", for more than the card can show, and in an ordinary form whose
-  send button is always lit.
-- For this, when your request is about your window, the model you chose also gets the names of the empty boxes, the buttons
-  and the tick boxes of the whole page, with its picture. Never those of a protected app or site.
+- It still needs your screen, and asks, to pay, delete or give an access, for a password, a card number or an IBAN, for more
+  than the card can show, and in an ordinary form whose send button is always lit.
+- For this, when your request is about your window, the model you chose also gets the names of the empty boxes of the whole
+  page and of the few buttons it may press there, with its picture. Never those of a protected app or site.
 - Your Mac writes down what you say: your voice does not leave it. macOS asks for the microphone and for Speech
   Recognition the first time, and Dictation must be on: Talaria says where to turn it on. If your Mac cannot do it in
   your language, you type the request instead.

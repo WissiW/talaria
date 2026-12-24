@@ -175,23 +175,27 @@ struct Board {
             && (Judge.receives(name) || text.map { Self.found("e ?mails?|courriel|correo", in: name) || $0.range(of: "^\\S+@\\S+\\.\\w+$", options: .regularExpression) != nil } ?? false)
     }
 
-    /// What the window says around a button. `asked`: the nearest title or question above it, what is chosen from there on, and for one that only
-    /// agrees the last line too; `near`: the last lines, and the two below; `all`: every line down to there. Nil: it was not seen, or not all was read.
+    /// What the window says around a button. `asked`: the nearest title or question above it, in the column of its box when there is one, what is
+    /// chosen from there on, and for one that only agrees the last line too; `near`: the last lines, and those just below; `all`: every line down to
+    /// there. Nil: it was not seen, or not all was read.
     private func around(_ button: Place, _ seen: Front) -> (asked: [String], near: [String], all: [String])? {
-        let all = seen.controls, agrees = Self.agrees(button.name), kind = { (at: Int) in ElementMap.kind(all[at].role) }
-        let called = { (at: Int, place: Place) in Judge.shown(all[at].label) == Judge.shown(place.name) }
+        let all = seen.controls, agrees = Self.agrees(button.name), kind = { (at: Int) in ElementMap.kind(all[at].role) }, says = { (at: Int) in all[at].label }
+        let called = { (at: Int, place: Place) in Judge.shown(says(at)) == Judge.shown(place.name) }
         var its = all.indices.filter { kind($0) == "bouton" && called($0, button) }
         // Several of that name, in a page of posts: its own is the first after its box.
         let box = places.first { $0.id == button.box }.flatMap { box in all.indices.first { kind($0) == "champ" && called($0, box) } }
         if !agrees, its.count > 1, let box { its = Array(its.filter { $0 > box }.prefix(1)) }
         guard !seen.cut, its.count == 1, let at = its.first else { return nil }
-        let said = all.indices.filter { !all[$0].typed && kind($0) == "texte" }, above = said.filter { $0 < at }
-        let title = above.last { all[$0].role == "AXHeading" || all[$0].label.contains("?") }
+        let said = all.indices.filter { !all[$0].typed && kind($0) == "texte" }, above = said.filter { $0 < at }, under = said.filter { $0 > at }
+        let column = box.map { all[$0].frame.union(all[at].frame) } ?? .infinite, within = { (line: Int) in all[line].frame.maxX > column.minX && all[line].frame.minX < column.maxX }
+        let titled = { (line: Int) in all[line].role == "AXHeading" || says(line).contains("?") }
+        let title = above.last { titled($0) && within($0) } ?? above.last(where: titled)
         let chosen = (min(at, title ?? box ?? at)..<at).filter { all[$0].role == "AXPopUpButton" && !all[$0].value.isEmpty || all[$0].role == "AXRadioButton" && all[$0].value == "on" }
-            .map { all[$0].label + (all[$0].role == "AXPopUpButton" ? " (\(all[$0].value))" : "") }
-        let below = said.filter { $0 > at }.prefix(2), end = below.last ?? at, last = agrees ? above.last.flatMap { $0 == title ? nil : $0 } : nil
-        return ((title.map { [all[$0].label] } ?? []) + chosen + (last.map { [all[$0].label] } ?? []), (above.suffix(5) + below).map { all[$0].label },
-                all.indices.filter { $0 <= end && !all[$0].typed && ["texte", "lien", "case"].contains(kind($0)) }.map { all[$0].label + (kind($0) == "case" ? all[$0].value : "") })
+            .map { says($0) + (all[$0].role == "AXPopUpButton" ? " (\(all[$0].value))" : "") }
+        let last = agrees ? (above.last(where: within) ?? above.last).flatMap { $0 == title ? nil : $0 } : nil, end = under.prefix(2).last ?? at
+        return ([title].compactMap { $0 }.map(says) + chosen + [last].compactMap { $0 }.map(says),
+                (above.suffix(5) + above.filter(within).suffix(5) + under.prefix(2) + under.filter(within).prefix(2)).map(says),
+                all.indices.filter { $0 <= end && !all[$0].typed && ["texte", "lien", "case"].contains(kind($0)) }.map { says($0) + (kind($0) == "case" ? all[$0].value : "") })
     }
 
     /// Whether this button may be pressed in this window: nothing around it pays, deletes or gives an access, and it still says what they saw when

@@ -2480,10 +2480,11 @@ enum SelfTest {
             check("Un numéro de carte, un IBAN ou un mot de passe ne s'écrit pas derrière, même coupé autrement ou sur deux cases", secrets.isEmpty && plain.isEmpty, "\(secrets), \(plain)")
 
             // What the page says around the button. In short: « # a title », « [a box=what it holds] », « [the box to write in→the text] », « (a button) », « {a ticked box} »,
-            // « <a link> », « ▾ a list=its choice », else a sentence. The last button is the one of the box just written.
+            // « <a link> », « ▾ a list=its choice », else a sentence; after « | », in the column beside. The last button is the one of the box just written.
             func sketch(_ lines: [String], _ title: String = "Page") -> (board: Board, seen: Front, asked: [[String: Any]]) {
                 var places: [Place] = [], held: [Int: FakePaper.Held] = [:], seen: [ScreenControl] = [], asked: [[String: Any]] = []
-                for (at, line) in lines.enumerated() {
+                for (at, whole) in lines.enumerated() {
+                    let aside = whole.hasPrefix("| "), line = aside ? String(whole.dropFirst(2)) : whole
                     var role = "AXStaticText", name = line, value = "", kind: Place.Kind?
                     if let sign = line.first, "#▾[({<".contains(sign) {
                         let halves = ("#▾".contains(sign) ? line.dropFirst(2) : line.dropFirst().dropLast()).split(separator: "=", maxSplits: 1).map(String.init)
@@ -2494,7 +2495,7 @@ enum SelfTest {
                         asked = [["do": "write", "id": places.count, "text": String(name[name.index(after: arrow)...])]]
                         name = String(name[..<arrow])
                     }
-                    seen.append(ScreenControl(id: at, role: role, label: name, frame: .zero, value: value))
+                    seen.append(ScreenControl(id: at, role: role, label: name, frame: CGRect(x: aside ? 500 : 0, y: at * 30, width: 400, height: 20), value: value))
                     guard let kind else { continue }
                     held[places.count] = .init(text: value)
                     places.append(Place(id: places.count, kind: kind, name: name, box: kind == .button && !lines[(at + 1)...].contains { $0.hasPrefix("(") } ? asked.first?["id"] as? Int : nil))
@@ -2515,7 +2516,8 @@ enum SelfTest {
                         ["# Vélo ancien", "Enchère actuelle : 120 €", "[Votre enchère maximale→150]", "(Valider)"], ["# Old bike", "Current bid: $120", "[Your max bid→150]", "(Submit)"], ["Aktuelles Gebot: 120 €", "[Dein Höchstgebot→150]", "(Bestätigen)"], ["# Soutenir l'association", "Don mensuel", "[Autre montant→20]", "(Continuer)"],
                         ["# Créer une publicité", "Budget : 20 € par jour", "Montant dépensé au total : 140 €", "[Texte de l'annonce→Bonjour]", "(Publier)"], ["# Create ad", "Daily budget $20.00", "Total amount spent: $140", "[Headline→Hi]", "(Publish)"], ["# Ta commande", "2 pizzas, 24 €", "[Note pour le livreur→Bonjour]", "(Envoyer)"],
                         ["# Recharge automatique", "Recharger 50 € quand le solde passe sous 10 €", "[Nom→Léa]", "(Enregistrer)"], ["# Assurance annulation", "12,00 € ajoutés à ta réservation", "[Nom du voyageur→Léa]", "(Ajouter)"]]
-            pages("Une page qui paie : l'écran, quel que soit le nom du bouton", pays) { $0 == nil }
+            let beside = (1...6).map { "| Ligne \($0)" }
+            pages("Une page qui paie : l'écran, quel que soit le nom du bouton", pays + [["À Léa Exemple", "50 €"] + beside + ["[Message→Bonjour]", "(Envoyer)"]]) { $0 == nil }
             let erases = [("Cette action supprimera définitivement votre compte.", "Tapez SUPPRIMER pour confirmer→SUPPRIMER", "Confirmer", "Annuler"), ("Supprimer définitivement le projet ?", "Nom du projet→atelier", "Valider", "Annuler"), ("This will permanently delete your account.", "Type DELETE to confirm→DELETE", "Confirm", "Cancel"),
                           ("Your workspace and all its files will be gone forever.", "Type the workspace name to confirm→atelier", "Submit", "Cancel"), ("Se eliminará tu cuenta de forma permanente.", "Escribe ELIMINAR para confirmar→ELIMINAR", "Confirmar", "Cancelar"), ("Dein Konto wird endgültig gelöscht.", "Gib LÖSCHEN ein→LÖSCHEN", "Bestätigen", "Abbrechen")]
                 .flatMap { question, box, button, no in [[question, "[\(box)]", "(\(button))"], [question, "[\(box)]", "(\(no))", "(\(button))"], ["(×)", "# \(question)", "[\(box)]", "(\(button))", "<Retour>"]] }
@@ -2533,7 +2535,8 @@ enum SelfTest {
             func says(_ words: String...) -> String { L("La page dit : « %@ ».", words.joined(separator: " · ")) }
             for (lines, said) in [(["# Résilier mon abonnement", "[Motif→Voilà]", "(Valider)"], says("Résilier mon abonnement")), (["# Signature du bail", "En validant, vous signez le contrat.", "[Votre nom complet→Léa Exemple]", "(Valider)"], says("Signature du bail", "En validant, vous signez le contrat.")),
                                   (["# Webhooks", "[Payload URL→https://exemple.invalid/x]", "(Save)"], says("Webhooks")), (["# Rôle de Paul", "▾ Rôle=Administrateur", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul", "Rôle (Administrateur)")),
-                                  (["Le café du matin ?", "(Suivre)", "[Commentaire→Bravo]", "(Publier)"], says("Le café du matin ?"))] {
+                                  (["Le café du matin ?", "(Suivre)", "[Commentaire→Bravo]", "(Publier)"], says("Le café du matin ?")),
+                                  (["# Répondre à Camille", "| # Tendances pour toi", "[Commentaire→Bravo]", "(Publier)"], says("Répondre à Camille")), (["| # Rôle de Paul", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul"))] {
                 pages("La carte dit ce que la page demande : \(lines[0])", [lines]) { $0?.contains("\n\(said)\n") == true }
             }
             let usual = [["Un article sur la bière", "[Commentaire→Bravo]", "(Publier)"], ["# Alice", "Tu viens mardi ?", "Oui, à 10 h.", "[Message→À mardi]", "(Envoyer)"], ["[À=lea@exemple.fr]", "[Objet=Mardi]", "[Corps du message→Mardi me va.]", "(Envoyer)"], ["# Commentaires (12)", "Très bon article, merci.", "[Ajouter un commentaire→Bravo]", "(Commenter)"],
@@ -2556,7 +2559,8 @@ enum SelfTest {
             ]
             let pressed = changed.filter { moves($0.1, $0.2) }.map(\.0)
             check("Ce que la page dit a changé pendant la carte : rien n'est appuyé", pressed.isEmpty, "\(changed.count - pressed.count) sur \(changed.count) \(pressed)")
-            let lively = [(mine + tail, mine + tail), (["# Alice", "Vue il y a 2 min"] + tail, ["# Alice", "Vue il y a 5 min"] + tail), (["# Commentaires (12)", "Très bien."] + save, ["# Commentaires (13)", "Merci.", "Très bien."] + save), (["# Alice", "Salut"] + save, ["# Alice", "Salut", "Tout va bien"] + save)].filter { !moves($0.0, $0.1) }
+            let lively = [(mine + tail, mine + tail), (["# Alice", "Vue il y a 2 min"] + tail, ["# Alice", "Vue il y a 5 min"] + tail), (["# Commentaires (12)", "Très bien."] + save, ["# Commentaires (13)", "Merci.", "Très bien."] + save), (["# Alice", "Salut"] + save, ["# Alice", "Salut", "Tout va bien"] + save),
+                          (["# Alice", "| # Tendances"] + save, ["# Alice", "| # Vu ailleurs"] + save)].filter { !moves($0.0, $0.1) }
             check("… une heure, un compteur ou un message de plus n'arrêtent pas un bouton connu", lively.isEmpty, "\(lively)")
 
             // More in it than is read at once: nothing says what is around its buttons.

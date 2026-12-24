@@ -115,7 +115,9 @@ What changes for the person using Talaria, version by version. Dates are when th
   slow, it offers to use your screen. When only part of a page was visible, the model is asked to tell you.
 - A list of ideas, or a post that ends with a question, comes back whole.
 - If the model stops answering, stopping your request frees the next one at once.
-- The capsule can stay at the top of the screen, under the notch or below the menu bar: drag it there, or choose it on the
+- On a Mac with a notch, Talaria comes out from it: a rainbow lights up around the notch, and the sphere or the bar comes
+  down from there. Drag it anywhere else and it stays where you put it.
+- Without a notch, the capsule can stay at the top of the screen, below the menu bar: drag it there, or choose it on the
   Talaria page.
 
 **Your day, on a Mac**

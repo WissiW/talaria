@@ -59,18 +59,18 @@ struct TopScreen: Equatable {
     }
 }
 
-/// The thread of light around the notch. It turns while Talaria works behind, or when the capsule is brought close enough
-/// to stay there; still and pale, it says that the capsule is kept there and does not listen. Clicks go through it.
+/// The thread of light around the notch, while Talaria is out under it, works behind, or is brought close enough to stay
+/// there. The rest of the time the notch is left alone. Clicks go through it.
 final class NotchEdge: NSObject {
     static let shared = NotchEdge()
-    enum Look { case off, rest, turning }
+    enum Look { case off, turning }
 
     var screens: () -> [TopScreen] = { NSScreen.screens.map(TopScreen.init) }
     /// The capsule is being dragged close enough.
     var near = false { didSet { if near != oldValue { update() } } }
     /// Something works behind, on the screen of the notch.
     var working = false { didSet { if working != oldValue { update() } } }
-    /// The glasses that are out at the top: they say more than the edge does.
+    /// The glasses that are out under the notch.
     private var out = Set<ObjectIdentifier>()
     private(set) var panel: NSPanel?
 
@@ -79,25 +79,21 @@ final class NotchEdge: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(update), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    func glass(_ glass: AnyObject, out there: Bool) {
-        if there { out.insert(ObjectIdentifier(glass)) } else { out.remove(ObjectIdentifier(glass)) }
+    /// `there`: the screen it hangs from, if any. Another screen's has no notch to light.
+    func glass(_ glass: AnyObject, out there: TopScreen?) {
+        if there?.notch != nil { out.insert(ObjectIdentifier(glass)) } else { out.remove(ObjectIdentifier(glass)) }
         update()
     }
 
-    var look: Look {
-        if near { return .turning }
-        if !out.isEmpty { return .off }
-        return working ? .turning : Activity.shared.atTop ? .rest : .off
-    }
+    var look: Look { near || working || !out.isEmpty ? .turning : .off }
 
     /// Main thread.
     @objc func update() {
-        let look = look
         guard look != .off, let notch = screens().compactMap(\.notch).first else { panel?.orderOut(nil); return }
         let panel = self.panel ?? build()
         self.panel = panel
         let around = NSRect(x: notch.minX - EdgeView.margin, y: notch.minY - EdgeView.margin, width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin)
-        panel.contentView = NSHostingView(rootView: EdgeView(turning: look == .turning))
+        panel.contentView = NSHostingView(rootView: EdgeView())
         panel.setFrame(around, display: true)
         panel.orderFrontRegardless()
     }
@@ -117,17 +113,16 @@ final class NotchEdge: NSObject {
 
 /// The capsule's rainbow, along the notch: sharp on 1.5 points, soft around.
 struct EdgeView: View {
-    let turning: Bool
     @Environment(\.accessibilityReduceMotion) private var still
     static let margin: CGFloat = 14
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still || !turning)) { time in
-            let turn = turning && !still ? (time.date.timeIntervalSinceReferenceDate / 12).truncatingRemainder(dividingBy: 1) : 0.55
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
+            let turn = !still ? (time.date.timeIntervalSinceReferenceDate / 12).truncatingRemainder(dividingBy: 1) : 0.55
             let paint = AngularGradient(colors: Rim.rainbow, center: .center, angle: .degrees(360 * turn))
             ZStack {
-                NotchShape(grown: 4).fill(paint).blur(radius: 4).opacity(turning ? 0.75 : 0.25)
-                NotchShape(grown: 1.5).fill(paint).opacity(turning ? 0.95 : 0.42)
+                NotchShape(grown: 4).fill(paint).blur(radius: 4).opacity(0.75)
+                NotchShape(grown: 1.5).fill(paint).opacity(0.95)
             }
             // Nothing over the notch itself: a shared screen shows what is drawn there.
             .mask { NotchShape(grown: 0, outside: true).fill(style: FillStyle(eoFill: true)) }

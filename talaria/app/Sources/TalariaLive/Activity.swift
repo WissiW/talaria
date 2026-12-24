@@ -24,7 +24,11 @@ final class Activity: ObservableObject {
     /// The capsule itself has none.
     @Published var line: Line?
     /// The capsule is kept at the top of the screen instead of where it was put down.
-    @Published var atTop = Kept["capsuleAtTop"] != nil { didSet { Kept["capsuleAtTop"] = atTop ? "yes" : nil } }
+    @Published var atTop = Activity.startsAtTop(Kept["capsuleAtTop"], notch: NSScreen.screens.contains { $0.safeAreaInsets.top > 0 }) {
+        didSet { Kept["capsuleAtTop"] = atTop ? "yes" : "no" }
+    }
+    /// On a Mac with a notch it comes out from there, until it is put down somewhere else.
+    static func startsAtTop(_ kept: String?, notch: Bool) -> Bool { kept.map { $0 == "yes" } ?? notch }
 
     struct Item: Identifiable {
         let id: Int

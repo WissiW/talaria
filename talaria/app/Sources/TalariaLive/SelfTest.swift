@@ -1163,10 +1163,15 @@ enum SelfTest {
             shared.atTop = true
             edge.update()
         }
-        let rest = look { (edge.look, edge.panel) }
-        check("Gardée en haut et repliée : le bord de l'encoche, pâle, sous lequel les clics passent",
-              rest.0 == .rest && look { rest.1?.ignoresMouseEvents == true && rest.1?.level == .statusBar && rest.1?.frame.insetBy(dx: 14, dy: 0).minX == air.notch?.minX && rest.1?.frame.maxY == 1112 },
-              "\(rest.0), \(look { rest.1?.frame ?? .zero })")
+        check("Sur un Mac à encoche, elle en descend d'office ; tirée ailleurs, elle y reste ; sans encoche, rien ne change",
+              Activity.startsAtTop(nil, notch: true) && !Activity.startsAtTop("no", notch: true) && !Activity.startsAtTop(nil, notch: false) && Activity.startsAtTop("yes", notch: false), "")
+        check("Repliée, l'encoche reste noire", look { edge.look == .off && edge.panel?.isVisible != true }, "\(look { edge.look })")
+        look { edge.working = true }
+        let halo = look { (edge.look, edge.panel) }
+        check("Le halo de l'encoche laisse passer les clics",
+              halo.0 == .turning && look { halo.1?.ignoresMouseEvents == true && halo.1?.level == .statusBar && halo.1?.frame.insetBy(dx: 14, dy: 0).minX == air.notch?.minX && halo.1?.frame.maxY == 1112 },
+              "\(halo.0), \(look { halo.1?.frame ?? .zero })")
+        look { edge.working = false }
         look { edge.screens = { [plainScreen(-9_000)] }; edge.update() }
         check("Sans encoche, aucun bord", look { edge.panel?.isVisible != true }, "")
         look { edge.screens = { [air] }; edge.update() }
@@ -1175,7 +1180,7 @@ enum SelfTest {
         pill.host(voice)
         let sphere = after { $0.phase = .live; $0.micOn = true }
         check("En haut, sa fenêtre est la sphère et rien d'autre : tout le reste se clique", sphere == air.hang(NSSize(width: 58, height: 58)), "\(sphere)")
-        check("Le bord s'éteint quand la capsule est là", look { edge.look == .off && edge.panel?.isVisible != true }, "")
+        check("Le halo s'allume quand la bulle est descendue", look { edge.look == .turning && edge.panel?.isVisible == true }, "\(look { edge.look })")
         let voiced = { look { voice.window.map { voice.convert(voice.bounds, to: nil).intersects(NSRect(origin: .zero, size: $0.frame.size)) } ?? false } }
         check("La voix qu'elle héberge reste dans sa fenêtre", voiced(), "")
         var tops = Set<CGFloat>(), spheres = Set<CGFloat>(), widths = Set<CGFloat>()
@@ -1230,18 +1235,25 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 0.6)
         let free = look { (pill.testSphere(), pill.testPanel()?.frame.size ?? .zero, shared.atTop) }
         check("Tirée vers le bas, elle est libre, sa sphère là où on l'a lâchée", !free.2 && abs(free.0.x - before.x - 40) <= 1 && abs(free.0.y - before.y + 400) <= 1 && free.1 == Pill.size
-              && look { Kept["capsuleAtTop"] == nil }, "\(before) puis \(free)")
+              && look { Kept["capsuleAtTop"] == "no" && edge.look == .off }, "\(before) puis \(free)")
         let place = look { Kept["capsulePosition"] }
         look { looks = []; _ = pill.testDrag(from: 0, up: 29, by: NSSize(width: -30, height: 400)) }
         Thread.sleep(forTimeInterval: 0.6)
-        check("Remontée assez près, le bord s'allume ; lâchée, elle s'y range", looks.contains(.turning) && look { shared.atTop && Kept["capsuleAtTop"] != nil && pill.testPanel()?.frame.maxY == 1066 && edge.look == .off },
+        check("Remontée assez près, le bord s'allume ; lâchée, elle s'y range", looks.contains(.turning) && look { shared.atTop && Kept["capsuleAtTop"] == "yes" && pill.testPanel()?.frame.maxY == 1066 && edge.look == .turning },
               "\(looks), \(look { pill.testPanel()?.frame ?? .zero })")
         check("Son autre place n'est pas perdue", place != nil && look { Kept["capsulePosition"] } == place, "\(place ?? "rien")")
         let said = look { shared.snapshot()["place"] as? String }
         check("La page sait où elle est", said == "top", "\(said ?? "rien")")
         look { pill.hide() }
         Thread.sleep(forTimeInterval: 0.6)
-        check("Repliée, le bord de l'encoche revient", look { edge.look == .rest && pill.testPanel()?.isVisible == false }, "\(look { edge.look })")
+        check("Repliée, le halo s'éteint", look { edge.look == .off && pill.testPanel()?.isVisible == false }, "\(look { edge.look })")
+        let beside = plainScreen(-7_000)
+        look { edge.screens = { [air, beside] }; pill.mainScreen = { beside }; pill.show() }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Descendue sur l'écran d'à côté, elle n'allume pas l'encoche de celui-ci", look { edge.look == .off && pill.testPanel()?.frame.maxY == beside.hang(NSSize(width: 58, height: 58)).maxY }, "\(look { edge.look })")
+        look { pill.hide() }
+        Thread.sleep(forTimeInterval: 0.6)
+        look { edge.screens = { [air] }; pill.mainScreen = { air } }
         look { edge.working = true }
         check("Un travail derrière : le bord tourne", look { edge.look == .turning && edge.panel?.isVisible == true }, "")
         look { edge.working = false; shared.atTop = false; edge.update() }
@@ -2816,7 +2828,7 @@ enum SelfTest {
                 }
                 if let notch = screen.notch {
                     UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10).fill(.black).frame(width: notch.width, height: notch.height)
-                    if light != .off { EdgeView(turning: light == .turning).frame(width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin) }
+                    if light != .off { EdgeView().frame(width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin) }
                 }
             }
             .frame(width: 720, height: height, alignment: .top).clipped()
@@ -2843,7 +2855,7 @@ enum SelfTest {
             Thread.sleep(forTimeInterval: 0.3)
             photo(name, edge: edge, half: line.half, height: height, screens: screens) { AnyView(told.0.testView(typing: typing)) }
         }
-        photo("01 gardée en haut, au repos", edge: .rest, height: 110, screens: [air]) { nil }
+        photo("01 au repos", height: 110, screens: [air]) { nil }
         photo("02 au travail, bord qui tourne", edge: .turning, height: 110, screens: [air]) { nil }
         line("03 au travail, sans encoche", .init(mode: .behind, half: true), height: 110, screens: [plain])
         line("04 tenue, le micro s'ouvre", .init(mode: .idle, text: L("Relâche quand tu as fini.")))

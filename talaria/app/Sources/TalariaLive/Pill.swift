@@ -195,7 +195,7 @@ final class Pill: NSObject, NSWindowDelegate {
         guard let panel, onScreen else { return }
         place(panel)
         panel.alphaValue = unseen ? 0 : 1
-        edge.glass(self, out: layout.top)
+        edge.glass(self, out: layout.top ? hangsOn : nil)
     }
 
     var isUnderMouse: Bool { layout.hover }
@@ -220,7 +220,7 @@ final class Pill: NSObject, NSWindowDelegate {
             panel.alphaValue = unseen ? 0 : 1
             hangsOn = screen
             hang(exact: true)
-            edge.glass(self, out: true)
+            edge.glass(self, out: screen)
             return
         }
         if layout.top {
@@ -229,7 +229,7 @@ final class Pill: NSObject, NSWindowDelegate {
             release(panel)
             panel.setFrameOrigin(NSPoint(x: sphere.x - Pill.size.width / 2, y: sphere.y - 53))
             Kept[Pill.positionKey] = NSStringFromPoint(NSPoint(x: sphere.x, y: panel.frame.minY))
-            edge.glass(self, out: false)
+            edge.glass(self, out: nil)
         }
         keepOnScreen()
     }
@@ -503,7 +503,7 @@ final class Pill: NSObject, NSWindowDelegate {
         if !second { activity.begin() }
         sliding = false
         place(panel)
-        edge.glass(self, out: layout.top)
+        edge.glass(self, out: layout.top ? hangsOn : nil)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         guard layout.top else { return NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 } }
@@ -527,7 +527,7 @@ final class Pill: NSObject, NSWindowDelegate {
         guard let panel else { return }
         let mine = showing
         onScreen = false
-        edge.glass(self, out: false)
+        edge.glass(self, out: nil)
         if layout.top { return slide(panel, out: false) }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
             if self.showing == mine { panel.orderOut(nil) }

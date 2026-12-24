@@ -94,9 +94,11 @@ final class ScreenStreamer {
 
     /// The display without these apps, whatever they open later, and without these windows of the others.
     static func filter(_ display: SCDisplay, without apps: [SCRunningApplication], and windows: [SCWindow]) -> SCContentFilter {
-        let pids = Set(apps.map(\.processID))   // an excepted window of an app that is left out would be shown
-        return SCContentFilter(display: display, excludingApplications: apps,
-                               exceptingWindows: windows.filter { !pids.contains($0.owningApplication?.processID ?? 0) })
+        // macOS leaves out every copy of an app at once, and would show a window « excepted » from one it leaves out.
+        let pids = Set(apps.map(\.processID)), names = Set(apps.map(\.bundleIdentifier)).subtracting([""])
+        return SCContentFilter(display: display, excludingApplications: apps, exceptingWindows: windows.filter {
+            !pids.contains($0.owningApplication?.processID ?? 0) && !names.contains($0.owningApplication?.bundleIdentifier ?? "")
+        })
     }
 
     private func leaveOut(_ cover: Veil.Cover, of content: SCShareableContent) {

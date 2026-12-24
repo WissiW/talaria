@@ -3860,12 +3860,13 @@ enum SelfTest {
             defer { done.signal() }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { return }
-            let me = ProcessInfo.processInfo.processIdentifier, others = content.applications.filter { $0.processID != me }
+            let me = ProcessInfo.processInfo.processIdentifier, mine = Bundle.main.bundleIdentifier ?? "", others = content.applications.filter { $0.processID != me }
+            let strangers = others.filter { $0.bundleIdentifier != mine }, twins = others.filter { $0.bundleIdentifier == mine }   // macOS leaves out every copy of an app at once
             let red = content.windows.filter { $0.windowID == CGWindowID(windows[1].windowNumber) }
             let shape = SCStreamConfiguration()
             (shape.width, shape.height, shape.showsCursor) = (300, 200, false)
             shape.sourceRect = CGRect(x: 100, y: height - 300, width: 300, height: 200)
-            for (apps, left) in [(others, []), (others, red), (content.applications, [])] {
+            for (apps, left) in [(strangers, []), (strangers, red), (content.applications, [])] + (twins.isEmpty ? [] : [(others, red)]) {
                 let image = try? await SCScreenshotManager.captureImage(contentFilter: ScreenStreamer.filter(display, without: apps, and: left), configuration: shape)
                 let color = image.flatMap { NSBitmapImageRep(cgImage: $0).colorAt(x: 100, y: 100) }
                 hidden.append(image.flatMap { ScreenReader.shared.places(in: $0, of: CGSize(width: 300, height: 200)) })
@@ -3873,9 +3874,10 @@ enum SelfTest {
             }
         }
         _ = done.wait(timeout: .now() + 10)
-        check("Image réelle : la fenêtre laissée de côté n'y est pas, celle de derrière si ; une app entière non plus", colors == ["rouge", "bleu", "rien"], "\(colors)")
+        check("Image réelle : la fenêtre laissée de côté n'y est pas, celle de derrière si ; une app entière non plus", colors.prefix(3) == ["rouge", "bleu", "rien"], "\(colors)")
+        if colors.count > 3 { check("Image réelle : une fenêtre à cacher reste cachée quand une autre copie de son app est laissée de côté", colors[3] == "rien", colors[3]) }
         let card = CGRect(x: 25, y: 20, width: 100, height: 14)
-        check("Image réelle : le numéro de carte d'une vraie fenêtre est trouvé, et rien une fois l'app laissée de côté", hidden.count == 3 && hidden[0]?.contains { $0.insetBy(dx: -4, dy: -3).contains(card) } == true && hidden[2] == [], "\(hidden)")
+        check("Image réelle : le numéro de carte d'une vraie fenêtre est trouvé, et rien une fois l'app laissée de côté", hidden.count > 2 && hidden[0]?.contains { $0.insetBy(dx: -4, dy: -3).contains(card) } == true && hidden[2] == [], "\(hidden)")
     }
 
     /// A text field in front, filled by what the hands send. `late`: seconds before a text shows. `taken`: seconds after a

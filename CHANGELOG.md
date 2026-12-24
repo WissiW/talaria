@@ -155,6 +155,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 - "Yes, but…" followed by a pause sends nothing, even when the message has a "but" of its own.
 - "Let me read, ok?" and "wait a second" keep the question there and start nothing; "uh, no" and "no, later" are a no.
 - "Talaria, stop" is a stop, like "stop" alone.
+- A command that copies, moves, links or downloads something onto a file of SSH keys or a file read at every start waits for
+  your yes, like one that writes there. So does one that formats a volume of a disk group.
+- Windows: the PowerShell that Talaria runs for the clipboard and the list of apps no longer gets the keys in Hermes's
+  environment.
 - A yes to a command, a payment or a deletion never covers an access asked by a window that came up meanwhile: that one
   has its own question.
 - Mac: a click that was on its way when a question comes up under the mouse (to stop Talaria, say) is not a yes.

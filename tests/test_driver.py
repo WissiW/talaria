@@ -591,6 +591,26 @@ def test_windows_clipboard_reads_stdin_as_utf8_without_flashing_a_console(monkey
     assert kw["stdout"] is drv.subprocess.DEVNULL and kw["stderr"] is drv.subprocess.DEVNULL
 
 
+def test_the_powershell_that_talaria_starts_gets_none_of_hermes_keys(monkeypatch):
+    """Hermes loads its profile's keys in the environment: the clipboard and the list of apps have no use for them."""
+    from talaria import driver as drv
+    seen = []
+
+    def fake_run(command, **kw):
+        seen.append(kw.get("env"))
+        return NS(returncode=0, stdout=b"" if not kw.get("text") else "[]")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-essai")
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(drv.sys, "platform", "win32")
+    monkeypatch.setattr(drv.subprocess, "run", fake_run)
+    drv._copy("a")
+    drv._clipboard()
+    drv.windows_apps(run=fake_run)
+    assert len(seen) == 3
+    assert all(env and "OPENAI_API_KEY" not in env and "SystemRoot" in env for env in seen)
+
+
 def test_linux_clipboard_does_not_pass_windows_creationflags(monkeypatch):
     from talaria import driver as drv
     seen = []

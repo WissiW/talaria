@@ -7,10 +7,11 @@ description: >-
   Talaria Live (installed from its page in Hermes) gives you a capsule, a shortcut and a live voice from any app;
   its brain runs on your Hermes access and acts on the screen (on Windows and Linux through Hermes computer_use).
   Inside Hermes, for any model, Talaria adds a fast multi-step action tool, a way to hand on-screen errands to the
-  app, a live-control mode, a guided "show me" mode and safety rails (banking and password apps blocked;
-  sends, publications, payments and deletions put to Hermes's approvals). In the app, sending, publishing, paying,
+  app, a live-control mode, a guided "show me" mode and safety rails (the banking and password apps of a list blocked;
+  sends, publications, payments and deletions made with computer_use put to Hermes's approvals). In the app, sending, publishing, paying,
   deleting, giving an access or starting your Hermes agent waits for your yes, and no answer means no, whatever
-  Hermes's approvals are set to. Terminal commands follow Hermes's approvals: with approvals off, they run without a
+  Hermes's approvals are set to; Talaria knows these steps by the button's name (English, French, Spanish, German) or by
+  what the model says the click does. Terminal commands follow Hermes's approvals: with approvals off, they run without a
   question. A first install turns on Hermes's computer_use and browser tools (and installs its
   desktop driver on Windows and Linux when it is missing); it changes no other Hermes setting.
 author: Otsoa Dubief
@@ -39,7 +40,7 @@ config_schema:
     choices: [nous, api_key, auto]
     default: nous
     label: "GPT-Live account"
-    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key only without a Nous account or when Nous does not answer."
+    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key without a Nous account, or when Nous does not answer or refuses the call (not when its credits are used up)."
   brain_model:
     type: str
     default: openai/gpt-5.4-mini
@@ -95,7 +96,7 @@ config_schema:
     choices: [natural, snappy, balanced, patient]
     default: natural
     label: "Talaria Live reaction speed"
-    description: "How soon Talaria answers once you stop talking: natural (lets you pause), snappy (answers at once), balanced, or patient if it cuts you off."
+    description: "Gemini Live only: how soon Talaria answers once you stop talking: natural (lets you pause), snappy (answers at once), balanced, or patient if it cuts you off."
   live_instructions:
     type: str
     default: ""
@@ -130,7 +131,7 @@ config_schema:
   blocked_apps:
     type: list
     label: "Blocked apps"
-    description: "Apps the agent may never look at or drive (names or bundle IDs), added to the built-in list."
+    description: "Apps Talaria never looks at or drives (names or bundle IDs), added to the built-in list. In a Hermes conversation, the agent's own picture of the whole screen may still show them."
     default: []
   blocked_domains:
     type: list

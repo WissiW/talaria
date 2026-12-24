@@ -209,7 +209,7 @@ def _copy(text: str) -> bool:
                      "$ErrorActionPreference = 'Stop'; "
                      "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
                      "Set-Clipboard -Value ([Console]::In.ReadToEnd())"]]
-        extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+        extra: dict[str, Any] = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0), "env": own_environment()}
     else:
         commands = [c for c in (["wl-copy"], ["xclip", "-selection", "clipboard"]) if shutil.which(c[0])]
         extra = {"env": own_environment()}   # they stay, for as long as the text can be pasted
@@ -237,7 +237,7 @@ def _clipboard() -> Optional[str]:
                        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $t = Get-Clipboard -Raw; "
                        "if ($null -ne $t) { [Console]::Out.Write($t) } "
                        "elseif ((Get-Clipboard -Format Image) -or (Get-Clipboard -Format FileDropList)) { exit 3 }",
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env=own_environment())
         for kinds, text in ((["wl-paste", "--list-types"], ["wl-paste", "--no-newline", "--type", "text"]),
                             (["xclip", "-selection", "clipboard", "-o", "-t", "TARGETS"], ["xclip", "-selection", "clipboard", "-o"])):
             held = ask(*kinds) if shutil.which(kinds[0]) else None
@@ -566,7 +566,7 @@ def windows_apps(run: Callable[..., Any] = subprocess.run) -> dict[str, str]:
         done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                     "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env=own_environment())
         items = json.loads(done.stdout or "[]")
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}

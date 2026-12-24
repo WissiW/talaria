@@ -872,6 +872,8 @@ EDITORS = (_CODE + r"|^$|mstsc|msrdc|remote desktop|bureau à distance|escritori
 _AT = (r"(?:^|[\n;&|(`{]|\b(?:sudo|doas|xargs|env|nohup|then|do|command|exec|time|busybox|wsl|powershell|pwsh)(?:\.exe)?\s+(?:-\S+\s+(?:\w+\s+)??|\w+=\S+\s+)*|-exec(?:dir)?\s+"
        r"|\s(?:-c|/c|/k|-command)\s+[\"']?)"
        r"[ \t]*[\\\"']?(?:[^\s;&|\"'`()]*[/\\])?")
+# Files read each time a session starts, or that say who may come in: who writes there stays.
+_KEPT = r"(?:\.ssh/|\w+_keys\b|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
 _GETS = r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
 # What erases or formats, sends a file out, runs what was just downloaded, or hides what it runs.
 RISKY: tuple[str, ...] = (
@@ -881,7 +883,7 @@ RISKY: tuple[str, ...] = (
           r"|(?:del|erase|rd|trash)\s+(?:(?:/\w+\s+)+\S|[\"']?[^\s\[\]()]*(?:[\\/*:~]|\.\w)[^\s\[\]()]*(?=[\"'\s;&|)]|$)))",
     r"^[ \t]*(?::[ \t]*)?>[ \t]*[^\s>&]+\.\w+[ \t]*$",
     # Anything that is given a whole disk, whatever its name, but what only looks at it or mounts it.
-    r"^(?![ \t]*(?:sudo\s+)?(?:ls|lsblk|blkid|df|stat|file|smartctl|mount|umount|diskutil\s+(?:info|list))\b).*[\s=]/dev/(?:r?disk\d|[shv]d[a-z]|nvme\d|mmcblk\d)",
+    r"^(?![ \t]*(?:sudo\s+)?(?:ls|lsblk|blkid|df|stat|file|smartctl|mount|umount|diskutil\s+(?:info|list))\b).*[\s=]/dev/(?:r?disk\d|[shv]d[a-z]|xvd[a-z]|nvme\d|mmcblk\d|mapper/|md\d|dm-\d|disk/)",
     r"\bfind\b.*\s-delete\b|\brsync\b.*(?:--delete|\s[\w.@-]{2,}:)|\bdrop\s+(?:table|database|schema)\s|\bdelete\s+from\s+\S+\s*(?:where\b|;|$)|\btruncate\s+(?:table\s|-s)|\brobocopy\b.*\s/mir\b",
     r"\bgit\b.*\b(?:push\b.*\s(?:--force\S*|-f)(?:\s|$)|reset\s+--hard|clean\s+-\w*f|stash\s+(?:drop|clear)|checkout\s+--\s|restore\s+(?!--staged)\S)|\b(?:kubectl\s+delete|terraform\s+destroy|gh\s+repo\s+delete)\b"
     r"|\bdocker\s+(?:system|volume)\s+(?:prune|rm)\b|\breg\s+(?:add|delete|import)\s|\b(?:npm|yarn|pnpm|cargo)\s+publish\b|\btwine\s+upload\b",
@@ -894,7 +896,11 @@ RISKY: tuple[str, ...] = (
     r"|\biex\s*[(\"$]|invoke-expression\s|\b(?:powershell|pwsh)(?:\.exe)?\b.*\s[-/](?:e|ec|enc\w*|w|windowstyle)\s",
     r"\b(?:python[\d.]*|perl|ruby|node|php)\b.{0,60}?\s-[cer]\b.*(?:rmtree|remove|unlink|rmdir|rmSync|urlopen|urlretrieve|exec\(|system|subprocess)"
     r"|\bcertutil\b.*[-/](?:urlcache|decode|encode)|\bmsiexec\b.*https?:|\bosascript\b.*delete|\bdo\s?shell\s?script\b|\btell\s+app(?:lication)?\b[\s\S]{0,300}?\b(?:delete|empty(?:\s+the)?\s+trash)\b",
-    r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|\w+_keys\b|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
+    r"(?:>|\btee\b(?:\s+-a)?)\s*\S*" + _KEPT +
+    # Copied, moved or linked onto one: the last name is where it goes. Downloaded or edited in place.
+    r"|" + _AT + r"(?:cp|mv|install|ln|rsync|ditto|copy|move|copy-item|move-item)(?:\.exe)?\s[^\n;|&]*\s[\"']?[^\s;|&]*" + _KEPT + r"[^\s;|&]*[ \t]*(?:$|[;|&])"
+    r"|" + _GETS + r"[^\n;|&]*\s(?:-o|--output(?:-document)?|-outfile)[\s=]*\S*" + _KEPT +
+    r"|" + _AT + r"sed\b(?=[^\n;|&]*\s(?:-i|--in-place))[^\n;|&]*" + _KEPT +
     r"|\bcrontab\s+(?!-l)\S|\blaunchctl\s+(?:load|bootstrap|submit)\b|\bschtasks\s.*/create\b",
     # Downloaded, then run, however far behind.
     _GETS + r"[\s\S]*?(?:;|&&|\n)\s*(?:sudo\s+)?(?:chmod\s|(?:ba|z)?sh\s|python[\d.]*\s|node\s|open\s|start(?:-process)?\s|source\s|&\s|\.?[\\/]|\.\s|~|\S*/|[\w-]+\.(?:exe|bat|cmd|msi|ps1)\b)",

@@ -112,7 +112,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   Gemini voice, click or hold the shortcut). "Yes, but…", there or with the shortcut held down, changes the order, and it
   asks again. While you hold the shortcut, an open conversation goes quiet.
 - After your yes, it says at once that it is handing the job over. A text you open with a click stays there: the window no
-  longer goes away for a moment.
+  longer goes away for a moment. The first click on a button always counts, even while you type in another app.
 - A short press always opens or closes the conversation, whatever is being done in the background.
 - An answer about a page shows by itself. One about you, a mail or a message waits for a click, in case somebody else
   sees your screen. These requests are kept neither in Hermes nor in the history on

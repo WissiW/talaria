@@ -22,6 +22,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: Talaria Live has its own icon.
 - Mac: calling Talaria, stopping it and calling it again before it has answered no longer opens two voice calls.
 - Mac: after an errand handed by Hermes, the next session no longer starts with the microphone off.
+- Mac: Talaria no longer closes by itself when a picture, the list of buttons and a gesture ask for the same page at once,
+  and no longer freezes when macOS holds back its question to the browser.
 
 **Its page in Hermes**
 

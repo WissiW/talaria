@@ -32,12 +32,13 @@ final class Behind {
 
     // The Mac; the self-test puts its own.
     var makeEar: () -> Ear = { MacEar() }
-    /// Why a yes cannot be said without the key now. Nil: it can.
+    /// Why a yes cannot be said without the key here. Nil: it can.
     var deaf: () -> String? = {
         if !Activity.shared.micOn { return "micro coupé" }  // they do not want to be heard
-        if OtherSound.plays { return "le Mac joue du son" }  // a page, a film or a call could say « oui »
         return MacEar.ready ? nil : "pas de reconnaissance vocale ici"
     }
+    /// A page, a film or a call could say « oui »: what is heard while the Mac plays sound is nobody's.
+    var noisy: () -> Bool = { OtherSound.plays }
     var now: () -> TimeInterval = { GetCurrentEventTime() }  // the clock of the key's own events
     var isDown: () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(Settings.shared.data.hotKeyCode)) }
     /// The person has just let go of the key and waits for the field: it takes the keyboard.
@@ -106,6 +107,7 @@ final class Behind {
         canAsk = { [weak session] in session?.canAsk() }
         ask = { [weak session] slip, tell in session?.askBehind(slip.line.text, kind: slip.kind, tell) }
         unask = { [weak session] in session?.leaveBehind() }
+        DispatchQueue.global(qos: .utility).async { _ = OtherSound.plays }  // the first time is slow
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words in session?.inFront(words) }
@@ -629,8 +631,15 @@ final class Behind {
     private var answerEar: Ear?
 
     private func hearAnswer(_ slip: Slip, until end: Date) {
-        guard !front().open else { return }  // the conversation has the microphone
+        let mine = shown
+        guard !front().open, !key.active, ears.isEmpty, Date() < end else { return }  // the conversation or the key has the microphone
         if let why = deaf() { return Trace.log("DERRIÈRE \(slip.id) : n'écoute pas sans la touche, \(why)") }
+        guard !noisy() else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                if let self, self.shown == mine, self.answerEar == nil, self.out?.slip.id == slip.id { self.hearAnswer(slip, until: end) }
+            }
+            return
+        }
         let ear = makeEar()
         answerEar = ear
         ear.onSound = { [weak self, weak ear] _ in
@@ -651,14 +660,15 @@ final class Behind {
     private func judgeAnswer(_ slip: Slip, _ ear: Ear, _ last: String, _ since: Date, until end: Date) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak ear] in
             guard let self, let ear, self.answerEar === ear else { return }
+            guard !self.noisy() else {  // it may have said what was heard
+                Trace.log("DERRIÈRE \(slip.id) : n'écoute plus, le Mac joue du son")
+                self.deafenAnswer()
+                return self.hearAnswer(slip, until: end)
+            }
             let words = Activity.tidy(ear.words), now = Date(), since = words == last ? since : now, still = now.timeIntervalSince(since)
             if !words.isEmpty, still >= 0.6 {
                 let said = FastPath.reply(words, kind: slip.kind)
-                if said == .yes && !FastPath.hangs(words) || said == .no {
-                    // The sound that began meanwhile may have said it.
-                    guard self.deaf() == nil else { return self.deafenAnswer() }
-                    return self.reply(said == .yes ? .yes : .no, "dit sans la touche")
-                }
+                if said == .yes && !FastPath.hangs(words) || said == .no { return self.reply(said == .yes ? .yes : .no, "dit sans la touche") }
                 // Something else: what comes next is heard by itself.
                 if ![.waits, .more].contains(said), still >= 1.5 {
                     self.answerEar = nil

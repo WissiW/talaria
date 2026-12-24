@@ -1695,7 +1695,7 @@ enum SelfTest {
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
             return session
         }
-        var deaf: String? = "essai"
+        var deaf: String? = "essai", noise = false
         let behind = look { () -> Behind in
             let behind = Behind(session, edge: edge)
             behind.pill.mainScreen = { air }
@@ -1709,6 +1709,7 @@ enum SelfTest {
             behind.openField = {}  // the keyboard stays where it is
             behind.fullScreen = { full }
             behind.deaf = { deaf }
+            behind.noisy = { noise }
             behind.pace = 0.2
             behind.work?.look = { spot }
             behind.work?.clock = { Date(timeIntervalSinceNow: away) }
@@ -2173,10 +2174,18 @@ enum SelfTest {
         check("Après d'autres mots, un « oui » seul compte", next !== near && until { handedOver() == given + 1 }, "\(handedOver() - given)")
         ask("stop", reads: false); wait(1.2)
         near = question()
-        look { deaf = "le Mac joue du son"; near?.words = "Oui" }; wait(1.2)
-        check("Un son du Mac s'y met : son « oui » n'en est pas un, et elle n'écoute plus", handedOver() == given && text() == devis && !hears() && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
+        look { noise = true; near?.words = "Oui" }; wait(0.2); look { noise = false }; wait(1.2)
+        check("Un son du Mac, même bref : le « oui » qu'il dit n'en est pas un", handedOver() == given && text() == devis && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
+        let after = look { ears.last }
+        look { after?.onSound?(0.02); after?.words = "Oui" }
+        check("… une fois ce son fini, le leur compte", after !== near && until { handedOver() == given + 1 }, "\(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        look { noise = true }
         near = question()
         check("Du son joue déjà : aucun micro ne s'ouvre", near == nil && !hears() && text() == devis, "\(hears())")
+        look { noise = false; deaf = "micro coupé" }
+        near = question()
+        check("Son micro est coupé : elle n'écoute pas non plus", near == nil && !hears() && text() == devis, "\(hears())")
         look { deaf = nil }
         near = question()
         look { down = true; behind.key(down: true, at: clock) }

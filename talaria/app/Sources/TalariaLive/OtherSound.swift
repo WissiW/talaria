@@ -15,11 +15,11 @@ enum OtherSound {
 
     @available(macOS 14.2, *)
     private static func processes() -> [AudioObjectID] {
-        var address = address(kAudioHardwarePropertyProcessObjectList), size = UInt32(0)
+        var list = address(kAudioHardwarePropertyProcessObjectList), size = UInt32(0)
         let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr, size > 0 else { return [] }
         var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &all) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &all) == noErr else { return [] }
         return Array(all.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
@@ -28,7 +28,7 @@ enum OtherSound {
     }
 
     private static func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ start: T) -> T? {
-        var address = address(selector), value = start, size = UInt32(MemoryLayout<T>.size)
-        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
+        var wanted = address(selector), value = start, size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(object, &wanted, 0, nil, &size, &value) == noErr ? value : nil
     }
 }

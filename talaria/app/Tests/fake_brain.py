@@ -32,6 +32,8 @@ With `--gestures`, it does the everyday gestures as the real one does, with the 
 with `--openings` too, it understands what the Mac opens itself.
 """
 import base64
+import heapq
+import itertools
 import json
 import os
 import re
@@ -48,6 +50,9 @@ notes = []
 cancelled = set()
 plans = {}
 handed = []
+due = []
+turns = itertools.count()
+woken = threading.Condition()
 
 
 def send(message):
@@ -79,11 +84,24 @@ if "--gestures" in sys.argv:
 
 
 def later(seconds, task_id, message):
-    def go():
-        time.sleep(seconds)
+    with woken:
+        heapq.heappush(due, (time.monotonic() + seconds, next(turns), task_id, message))
+        woken.notify()
+
+
+def deliver():
+    """What `later` keeps, in the order it is due, as the real brain sends it: with a thread for each, a Mac that stalls wakes two
+    at once, and the end of a turn goes out before its action."""
+    while True:
+        with woken:
+            while not due or due[0][0] > time.monotonic():
+                woken.wait(max(0, due[0][0] - time.monotonic()) if due else None)
+            _, _, task_id, message = heapq.heappop(due)
         if task_id not in cancelled:
             send(message)
-    threading.Thread(target=go, daemon=True).start()
+
+
+threading.Thread(target=deliver, daemon=True).start()
 
 
 def act(task_id, label, n, **args):

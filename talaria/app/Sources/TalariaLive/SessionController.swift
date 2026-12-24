@@ -4040,7 +4040,7 @@ final class SessionController {
             let seen = waitOpened(browser, before: before, seconds: 3)
             if args["_try"] != nil {   // a known site, without the model: open once the page there is its own, 3 s at most in all
                 let stops = currentStops
-                func there() -> Bool { Self.sameSite(testMac.map { $0.page() } ?? Inspector.pageURL(), url) }
+                func there() -> Bool { Self.sameSite(testMac.map { $0.page() } ?? Inspector.frontApp().flatMap { Inspector.page(of: $0).address }, url) }
                 var shown = there()
                 while !shown, Date() < limit, !stopRequested, currentStops == stops { usleep(100_000); shown = there() }
                 return opened(["ok": true], seen: seen && shown)

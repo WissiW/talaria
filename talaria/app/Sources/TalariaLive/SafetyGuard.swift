@@ -421,32 +421,35 @@ enum Inspector {
     /// Browsers, where "retour" means the previous page.
     static func frontIsBrowser() -> Bool {
         guard let id = frontApp()?.bundleIdentifier else { return false }
-        return id == "com.apple.Safari" || chromeFamily[id] != nil || id == "org.mozilla.firefox"
+        return id == "com.apple.Safari" || chromeFamily.contains(id) || id == "org.mozilla.firefox"
     }
 
-    private static let chromeFamily: [String: String] = [
-        "com.google.Chrome": "Google Chrome", "com.brave.Browser": "Brave Browser", "com.microsoft.edgemac": "Microsoft Edge",
-        "company.thebrowser.Browser": "Arc", "com.vivaldi.Vivaldi": "Vivaldi", "org.chromium.Chromium": "Chromium",
+    private static let chromeFamily: Set<String> = [
+        "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "org.chromium.Chromium",
     ]
 
-    /// Address of the page in front, for browsers that answer AppleScript (Safari and the Chrome family).
-    static func frontURL() -> String? {
-        guard testTitle == nil, let bundle = frontApp()?.bundleIdentifier else { return nil }   // an invented window: the real browser is not asked
-        let script: String
-        if bundle == "com.apple.Safari" {
-            script = "tell application \"Safari\" to return URL of front document"
-        } else if let name = chromeFamily[bundle] {
-            script = "tell application \"\(name)\" to return URL of active tab of front window"
-        } else {
-            return nil
+    /// Address of a browser's page, asked of the browser itself (Safari and the Chrome family), on whatever thread this is called: a second at
+    /// most, and only when macOS already lets Talaria ask. Its question « wants to control the browser » would hold everything until it is answered.
+    static func frontURL(of app: NSRunningApplication) -> String? {
+        guard testTitle == nil, let bundle = app.bundleIdentifier else { return nil }   // an invented window: the real browser is not asked
+        let safari = bundle == "com.apple.Safari"
+        guard safari || chromeFamily.contains(bundle) else { return nil }
+        func code(_ text: String) -> FourCharCode { text.utf8.reduce(0) { $0 << 8 + FourCharCode($1) } }
+        func part(_ kind: String, _ form: Int, _ key: NSAppleEventDescriptor, of whole: NSAppleEventDescriptor) -> NSAppleEventDescriptor {
+            let record = NSAppleEventDescriptor.record()
+            record.setDescriptor(.init(typeCode: code(kind)), forKeyword: AEKeyword(keyAEDesiredClass))
+            record.setDescriptor(.init(enumCode: OSType(form)), forKeyword: AEKeyword(keyAEKeyForm))
+            record.setDescriptor(key, forKeyword: AEKeyword(keyAEKeyData))
+            record.setDescriptor(whole, forKeyword: AEKeyword(keyAEContainer))
+            return record.coerce(toDescriptorType: typeObjectSpecifier) ?? record
         }
-        var result: String?
-        let work = {
-            var error: NSDictionary?
-            result = NSAppleScript(source: script)?.executeAndReturnError(&error).stringValue
-        }
-        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
-        return result
+        func property(_ name: String, of whole: NSAppleEventDescriptor) -> NSAppleEventDescriptor { part("prop", formPropertyID, .init(typeCode: code(name)), of: whole) }
+        let first = part(safari ? "docu" : "cwin", formAbsolutePosition, .init(int32: 1), of: .null())   // the front window, or its document
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData), targetDescriptor: .init(processIdentifier: app.processIdentifier),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(safari ? property("pURL", of: first) : property("URL ", of: property("acTa", of: first)), forKeyword: AEKeyword(keyDirectObject))
+        let silent = NSAppleEventDescriptor.SendOptions(rawValue: 0x20000)   // kAEDoNotPromptForUserConsent
+        return try? event.sendEvent(options: [.waitForReply, .neverInteract, silent], timeout: 1).paramDescriptor(forKeyword: AEKeyword(keyAEResult))?.stringValue
     }
 }
 
@@ -459,17 +462,15 @@ extension Inspector {
         return NSWorkspace.shared.urlsForApplications(toOpen: web).contains { $0.resolvingSymlinksInPath().path == path }
     }
 
-    /// Address of the page in front as its browser gives it to accessibility: for Firefox and the others that answer no
-    /// AppleScript, and for all of them when macOS was told not to let Talaria control the browser.
-    static func pageURL() -> String? {
-        guard let app = frontApp() else { return nil }
+    /// The page in front as its browser gives it to accessibility, whatever browser it is.
+    static func page(of app: NSRunningApplication) -> Veil.Page {
         var window: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute as CFString,
-                                            &window) == .success, let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
-        return pageURL(in: unsafeBitCast(window, to: AXUIElement.self))
+                                            &window) == .success, let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return .init() }
+        return page(in: unsafeBitCast(window, to: AXUIElement.self))
     }
 
-    static func pageURL(in window: AXUIElement) -> String? { Veil.read(window, until: Date().addingTimeInterval(0.4)).address }
+    static func page(in window: AXUIElement) -> Veil.Page { Veil.read(window, until: Date().addingTimeInterval(0.4)) }
 }
 
 enum Verdict {
@@ -589,11 +590,15 @@ final class SafetyGuard {
     private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool) {
         let pid = app.processIdentifier, title = Inspector.frontWindowTitle()   // another title is another page
         if let cached = cachedPage, cached.pid == pid, cached.title == title, Date.timeIntervalSinceReferenceDate - cached.at < 2 { return (cached.url, cached.browser) }
-        let told = Inspector.frontURL()
-        let browser = told != nil || Inspector.browses(app.bundleURL)
-        let url = told ?? (browser ? Inspector.pageURL() : nil)
+        let browser = Inspector.browses(app.bundleURL), page = browser ? Inspector.page(of: app) : .init()
+        let url = Self.address(page) { browser ? Inspector.frontURL(of: app) : nil }
         cachedPage = (Date.timeIntervalSinceReferenceDate, pid, title, url, browser)
         return (url, browser)
+    }
+
+    /// What accessibility says of the page, and what the browser itself says only when that is no page of the web, or came too late to be sure.
+    static func address(_ page: Veil.Page, asking browser: () -> String?) -> String? {
+        !page.late && fromWeb(page.address) ? page.address : browser() ?? page.address
     }
 
     func blockedDomain(in text: String) -> String? {
@@ -800,6 +805,12 @@ final class SafetyGuard {
         return Here(app: Judge.names(of: app), web: page?.browser ?? false, url: page?.url, title: Inspector.frontWindowTitle())
     }
 
+    /// « Tout effacer » on a calculator empties what it shows: nothing is lost, and every calculation starts with it.
+    private static func empties(_ name: String, in app: [String]) -> Bool {
+        app.contains { fold($0) == "calculator" }
+            && ["tout effacer", "effacer", "supprimer", "all clear", "clear", "clear all", "delete", "alles loschen", "loschen", "borrar todo", "borrar", "eliminar"].contains(fold(name))
+    }
+
     /// Delete alone erases what is selected there: a mail, a photo, a file.
     private func erasesHere() -> Bool {
         let here = here
@@ -931,6 +942,7 @@ final class SafetyGuard {
             return ((target.map { [(ElementMap.kind($0.role), $0.label == ElementMap.unnamed ? "" : $0.label)] } ?? []) + under.names, under.roles)
         }
         switch tool {
+        case "click" where Self.empties(aimed?.name ?? target?.label ?? "", in: here.app): return .allow   // the control itself, never the model's word for it
         case "click":
             let read = point.map(Inspector.label(at:)) ?? "", word = confirmWord(in: [called, read].joined(separator: " "), field: field)
             let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it

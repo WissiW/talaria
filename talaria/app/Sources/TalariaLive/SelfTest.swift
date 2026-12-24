@@ -343,6 +343,16 @@ enum SelfTest {
                   && !sends("type_text", ["text": "Paul", "submit": true], "AXTextField", "Rechercher ou démarrer une discussion")
                   && sends("type_text", ["text": "ok", "submit": true], "AXTextArea", "Écrire dans #recherche")
                   && sends("type_text", ["text": "ok", "submit": true, "label": "Rechercher"]), "")
+        // Emptying what a calculator shows loses nothing; anywhere else, and for anything else in it, the question stays.
+        func deletes(_ app: [String], _ name: String) -> Bool {
+            guardian.testHere = .init(app: app)
+            if case .allow = guardian.check(tool: "click", args: ["label": name], at: nil, aimed: ("AXButton", name)) { return false }; return true
+        }
+        guardian.testChat = false
+        let sums = ["Calculatrice", "Calculator"]
+        let still = ["Tout effacer", "Effacer", "Supprimer", "All Clear", "Clear", "Delete", "Alles löschen", "Borrar todo"].filter { deletes(sums, $0) }
+        let notThere = deletes(["Notes"], "Tout effacer") && deletes(sums, "Supprimer le compte") && deletes(sums, "Payer")
+        check("Garde-fous : « Tout effacer » de la Calculatrice ne demande rien ; ailleurs, ou pour autre chose, si", still.isEmpty && notThere, "\(still), \(notThere)")
         (guardian.testChat, guardian.testHere) = (nil, nil)
         // Return in a page: what its address and the field that has the keyboard say of it.
         let area = ["AXTextArea", "AXWebArea", "AXWindow"], line = ["AXTextField", "AXWebArea", "AXWindow"]
@@ -2349,7 +2359,7 @@ enum SelfTest {
             let left = [article, unanswered].map { MacSpot(shot: (Data([1]), shop, $0)).seen()["why"] as? String }
             Veil.testWindows = [work, shop]
             check("Sa fenêtre est dans un autre bureau : l'image d'une page jamais lue ne part pas", left == [nil, "missed"], "\(left)")
-            // Its address is asked by AppleScript only when accessibility could not tell.
+            // The browser itself is asked only when accessibility could not tell.
             var scripts = 0
             let word = fold(Settings.shared.data.blockedTitleWords.first ?? "")
             func asks(_ page: Veil.Page, _ title: String = "Boutique", browser: Bool = true) -> String? { MacSpot.guarded(title, page, browser: browser) { scripts += 1; return nil } }
@@ -2357,7 +2367,12 @@ enum SelfTest {
             let slow = [Veil.Page(), unanswered, .init(address: "https://journal.example/article", late: true), .init(address: "chrome-extension://abcd/panel.html")]
             slow.forEach { _ = asks($0) }
             _ = asks(.init(), browser: false)
-            check("Le navigateur a déjà dit sa page : pas d'AppleScript ; sinon, comme avant", plainly && banks && scripts == 5, "\(plainly), \(banks), \(scripts)")
+            check("Le navigateur a déjà dit sa page : on ne la lui redemande pas ; sinon, comme avant", plainly && banks && scripts == 5, "\(plainly), \(banks), \(scripts)")
+            var told = 0
+            func address(_ page: Veil.Page, _ said: String?) -> String? { SafetyGuard.address(page) { told += 1; return said } }
+            let known = address(article, "https://autre.example") == article.address && told == 0
+            check("Son adresse vient de l'accessibilité ; le navigateur n'est interrogé que si elle ne dit rien de sûr",
+                  known && address(.init(), "https://paypal.com") == "https://paypal.com" && address(slow[2], "https://paypal.com") == "https://paypal.com" && address(slow[2], nil) == slow[2].address && told == 3, "\(known), \(told)")
             // « Vas-y » is for their window, and for a command on the page, their page.
             let one = AXUIElementCreateApplication(1), two = AXUIElementCreateApplication(2)
             func isBack(_ page: Veil.Page?, _ now: AXUIElement?, _ pageNow: Veil.Page, _ titleNow: String = "Boutique") -> Bool { MacSpot.isBack(one, page, "Boutique", now: now, pageNow, titleNow) }
@@ -3554,8 +3569,8 @@ enum SelfTest {
         check("Un menu garde le vrai clic", Inspector.pressable(menu) == nil, "")
         var own: CFTypeRef?
         AXUIElementCopyAttributeValue(plain, kAXWindowAttribute as CFString, &own)
-        let address = own.flatMap { Inspector.pageURL(in: unsafeBitCast($0, to: AXUIElement.self)) }
-        check("L'adresse d'une page se lit sans AppleScript", address == "https://www.paypal.com/signin", address ?? "rien")
+        let address = own.flatMap { Inspector.page(in: unsafeBitCast($0, to: AXUIElement.self)).address }
+        check("L'adresse d'une page se lit sans rien demander à son navigateur", address == "https://www.paypal.com/signin", address ?? "rien")
         DispatchQueue.main.sync { window.close() }
     }
 

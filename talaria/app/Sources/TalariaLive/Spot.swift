@@ -142,8 +142,8 @@ final class MacSpot: Spot {
         }
     }
 
-    /// What protects the page in front. Its browser is asked by AppleScript only when accessibility could not tell: that holds the
-    /// main thread, and the key that is let go waits for it.
+    /// What protects the page in front. The rest of the rules, which may ask the browser itself, only when accessibility
+    /// could not tell: that can take a second.
     static func guarded(_ title: String, _ page: Veil.Page, browser: Bool, asking front: () -> String?) -> String? {
         guard browser, !page.late, SafetyGuard.fromWeb(page.address) else { return front() }
         return Veil.rules.guards(title: title, url: page.address, browser: true)

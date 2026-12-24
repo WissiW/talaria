@@ -536,7 +536,8 @@ def linux_apps(folders: Optional[list[Path]] = None) -> dict[str, str]:
             if re.search(r"^NoDisplay\s*=\s*true", entry, re.M | re.I):
                 continue
             for name in re.findall(r"^(?:Name|GenericName|X-GNOME-FullName)(?:\[[^\]]+\])?\s*=\s*(.+)$", entry, re.M):
-                out.setdefault(fold(name), file.stem)
+                if known := fold(name):   # none for a name with no Latin letter: any other such name would be taken for it
+                    out.setdefault(known, file.stem)
     return out
 
 
@@ -571,7 +572,7 @@ def windows_apps(run: Callable[..., Any] = subprocess.run) -> dict[str, str]:
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
     items = [items] if isinstance(items, dict) else items
-    return {fold(i.get("Name") or ""): str(i.get("AppID") or "") for i in items if isinstance(i, dict) and i.get("AppID")}
+    return {known: str(i["AppID"]) for i in items if isinstance(i, dict) and i.get("AppID") and (known := fold(i.get("Name") or ""))}
 
 
 _APP_CACHE: dict[str, dict[str, str]] = {}

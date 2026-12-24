@@ -143,6 +143,7 @@ def test_nor_does_it_see_it(capture):
 def protects(monkeypatch):
     """What the person protects, that changes at any time."""
     from talaria import driver
+    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {})   # not the apps of the computer that runs this: slow on Windows
     kept = {}
     real = driver.their_policy
     monkeypatch.setattr(driver, "their_policy", lambda setting, *a: real(lambda key, default: kept.get(key, default), *a))

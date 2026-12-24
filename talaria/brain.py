@@ -2544,7 +2544,7 @@ class Direct:
         clock.daemon = True
 
         def job() -> None:
-            if asked <= self.gave_up:
+            if asked < self.gave_up:
                 out = volume.Moved("failed", nowhere, nowhere)
             else:
                 try:

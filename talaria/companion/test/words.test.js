@@ -261,7 +261,7 @@ test('a stop stops everything, « annule » only what is being asked, and the ag
 })
 
 test('no sentence Talaria says itself around a question holds a yes', () => {
-  const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8')
+  const spoken = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'brain.py'), 'utf8').replace(/\r\n/g, '\n')
   const wanted = ['ask_hermes', 'ask_delete', 'ask_pay', 'ask_pay_any', 'ask_allow', 'ask_allow_in', 'ask_click', 'ask_keys', 'no_yes', 'unsent', 'moved', 'agent_stopped',
     'ask_run', 'ask_type', 'ask_paste', 'ask_agent', 'ask_send_keys', 'ask_delete_keys', 'ask_site', 'ask_return']
   const texts = Object.values(WORDS).flatMap(w => [w.look, w.kept])

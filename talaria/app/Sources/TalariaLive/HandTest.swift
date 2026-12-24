@@ -854,8 +854,14 @@ private final class HandStage {
         let keys = all.map(\.at).filter { $0 >= start }
         guard held, keys.count > 20 else { return SelfTest.row("Ses propres lettres pendant ce temps", nil, "la touche K n'a pas été tenue") }
         // The slide to a full screen, or out of it, holds the letters back for 600 ms with no gesture at all: that part of a hole does not count.
-        let holes = zip(keys, keys.dropFirst()).map { from, to in (whole: to - from, counted: to - from - slides.map { max(0, min(to, $0.to) - max(from, $0.from)) }.reduce(0, +)) }
-        let usual = holes.map(\.whole).sorted()[holes.count / 2], longest = holes.map(\.counted).max() ?? 0
+        var holes: [(whole: TimeInterval, counted: TimeInterval)] = []
+        for (from, to) in zip(keys, keys.dropFirst()) {
+            var slid: TimeInterval = 0
+            for slide in slides { slid += max(0, min(to, slide.to) - max(from, slide.from)) }
+            holes.append((whole: to - from, counted: to - from - slid))
+        }
+        let usual: TimeInterval = holes.map { $0.whole }.sorted()[holes.count / 2]
+        let longest: TimeInterval = holes.map { $0.counted }.max() ?? 0
         for hole in holes where hole.whole > 0.15 { SelfTest.line("      un trou de \(Int(hole.whole * 1000)) ms, dont \(Int(hole.counted * 1000)) hors du glissement du plein écran") }
         // Nor does a letter that comes in the middle of a slide, while no window has the keyboard. Any other is in what they write.
         let sliding = { (at: TimeInterval) in self.slides.contains { at > $0.from && at < $0.to } }

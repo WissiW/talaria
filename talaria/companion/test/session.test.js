@@ -2167,7 +2167,7 @@ test('Gemini is given the question to read word for word, the rest in its own wo
 test('the app lets the capsule say yes, and gives it to the session', () => {
   const fs = require('fs')
   const path = require('path')
-  const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8')
+  const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8').replace(/\r\n/g, '\n')
   assert.match(read('preload.js'), /const OUT = [^\n]*'ui:yes'/)
   assert.match(read('main.js'), /'ui:yes', \(event, ask\) => session\.yes\(ask\)/)
   assert.match(read('main.js'), /session\.ask\(text, \{ mine: true, ask \}\)/)

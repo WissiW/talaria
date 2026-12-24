@@ -275,7 +275,9 @@ def test_linux_apps_are_found_by_any_of_their_names(tmp_path):
     (tmp_path / "org.gnome.Calculator.desktop").write_text(
         "[Desktop Entry]\nName=Calculator\nName[fr]=Calculatrice\nExec=gnome-calculator\n")
     (tmp_path / "hidden.desktop").write_text("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
+    (tmp_path / "wechat.desktop").write_text("[Desktop Entry]\nName=微信\n", encoding="utf-8")
     names = linux_apps([tmp_path])
+    assert "" not in names   # a name with no Latin letter is found by none: « . » is not that app
     assert best_name(names, "calculatrice") == "org.gnome.Calculator" and best_name(names, "Hidden") is None
     assert best_name({"aside": "aside.desktop"}, "A-Side") == "aside.desktop"
     started = []
@@ -285,8 +287,9 @@ def test_linux_apps_are_found_by_any_of_their_names(tmp_path):
 
 
 def test_windows_apps_come_from_the_start_menu():
-    reply = NS(stdout=json.dumps([{"Name": "Bloc-notes", "AppID": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"}]))
+    reply = NS(stdout=json.dumps([{"Name": "Bloc-notes", "AppID": "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"}, {"Name": "微信", "AppID": "WeChat"}]))
     names = windows_apps(run=lambda *a, **k: reply)
+    assert "" not in names
     started = []
     out = open_app("bloc notes", platform="win32", run=lambda argv, **k: started.append(argv), sleep=lambda s: None,
                    apps=lambda: names)
@@ -608,7 +611,7 @@ def test_the_powershell_that_talaria_starts_gets_none_of_hermes_keys(monkeypatch
     drv._clipboard()
     drv.windows_apps(run=fake_run)
     assert len(seen) == 3
-    assert all(env and "OPENAI_API_KEY" not in env and "SystemRoot" in env for env in seen)
+    assert all(env and "OPENAI_API_KEY" not in env and "SYSTEMROOT" in map(str.upper, env) for env in seen)
 
 
 def test_linux_clipboard_does_not_pass_windows_creationflags(monkeypatch):

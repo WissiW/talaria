@@ -316,8 +316,11 @@ def test_the_reader_never_waits_for_the_sound(app):
     assert mac.wait("gesture_said") == told(2, "Son : 44 %", 50, 44)
 
 
-def test_orders_given_while_the_sound_does_not_answer_are_not_all_done_when_it_does(app, monkeypatch):
+@pytest.mark.parametrize("tick", [0, 0.2])   # the clock of Windows goes by steps: two moments may read the same
+def test_orders_given_while_the_sound_does_not_answer_are_not_all_done_when_it_does(app, monkeypatch, tick):
     monkeypatch.setattr(brain, "SOUND_WAIT", 0.4)
+    if tick:
+        monkeypatch.setattr(brain, "time", NS(monotonic=lambda: time.monotonic() // tick * tick, sleep=time.sleep))
     device = Slow(20)
     mac = app(device)
     for n in (1, 2, 3):

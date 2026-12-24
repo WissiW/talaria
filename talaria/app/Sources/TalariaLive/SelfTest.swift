@@ -2239,9 +2239,10 @@ enum SelfTest {
         let noted = NSLock()
         var traces: [String] = []
         Trace.testSink = { line in noted.lock(); traces.append(line); noted.unlock() }
+        var looked = sent("results").count
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
-        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").isEmpty, "\(told.keys.sorted())")
+        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").count == looked, "\(told.keys.sorted()), \(sent("results").count - looked)")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
         Trace.testSink = nil
         noted.lock()
@@ -2268,13 +2269,14 @@ enum SelfTest {
             click()
             check("Deux demandes de suite : la première réponse, pas lue, n'efface pas la seconde qui attend derrière", second && text() == train, "\(second), \(text())")
             fresh()
+            look { full = true }
             ask("À quelle heure ouvre le musée demain ?", reads: false)
-            look { away = 40 }; _ = until { sphere() }
+            look { away = 40 }; wait(1.4)
+            let unseen = gone()
             look { away = 0 }
-            ask("Quand part le train ?"); _ = until { text() == train }; _ = until(3) { sphere() }
-            look { behind.tuck() }; wait(0.5)
-            click()
-            check("… ni celle qui, arrivée trop tard, ne s'est jamais montrée", text() == museum, text())
+            ask("Quand part le train ?"); let other = until { text() == train }; _ = until { gone() }
+            look { full = false }
+            check("… ni celle qui, arrivée trop tard devant un plein écran, ne s'est pas encore montrée", unseen && other && until { text() == museum }, "\(unseen), \(other), \(text())")
             fresh()
             ask("À quelle heure ouvre le musée demain ?"); _ = until { sphere() }
             ask("C'est quoi mon adresse ?"); _ = until { text() == L("J'ai ta réponse. Clique pour la lire.") }
@@ -2362,11 +2364,12 @@ enum SelfTest {
         check("… et rend le clavier à l'app où ils écrivent", !look { behind.pill.testHasKeys() } && look { behind.pill.testVisible() }, "")
         look { behind.pill.testKeys = nil }
         fresh()
+        looked = sent("results").count
         ask("Que dit cette fenêtre ?")
         let looking = until { text() == L("Je regarde ta fenêtre…") } || !sent("results").isEmpty
         _ = until { text() == neutral }
         let picture = sent("results").last ?? [:]
-        check("Elle regarde la fenêtre seulement si la demande en parle, et le dit", looking && picture["title"] as? String == "Projet Alba" && picture["image"] != nil && sent("results").count == 1, "\(picture.keys.sorted())")
+        check("Elle regarde la fenêtre seulement si la demande en parle, et le dit", looking && picture["title"] as? String == "Projet Alba" && picture["image"] != nil && sent("results").count == looked + 1, "\(looking), \(sent("results").count - looked), \(picture.keys.sorted())")
         click()
         check("… puis sa réponse attend un clic", text() == "C'est un mail sur Projet Alba", text())
         fresh()
@@ -2431,10 +2434,11 @@ enum SelfTest {
         fresh()
 
         // The agent.
+        let orders = sent("task").filter { $0["agent"] != nil }.count
         ask("Compare les trois devis")
         let honest = until { text() == carded("Compare les trois devis") }
         no(); wait(0.4)
-        check("Un long travail : la question d'abord ; non, c'est non", honest && gone() && sent("task").allSatisfy { $0["agent"] == nil }, text())
+        check("Un long travail : la question d'abord ; non, c'est non", honest && gone() && sent("task").filter { $0["agent"] != nil }.count == orders, "\(honest), \(text())")
         ask("Compare les trois devis"); _ = until { text().hasPrefix(card) }
         yes()
         check("Oui : ton agent commence, elle l'écrit, le bord tourne", until { sent("task").last?["agent"] as? String == "Compare les trois devis" && look { edge.look == .turning } && text() == L("Ton agent travaille : « %@ »", "Compare les trois devis") }, "\(sent("task").last ?? [:]), \(text())")

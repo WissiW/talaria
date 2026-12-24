@@ -120,7 +120,8 @@ enum SelfTest {
         check("La page de devant, lue pour l'image et pour les contrôles", pages && Inspector.frontApp() != nil, "\(titles.withLock { $0 }) pages")
 
         let map = ElementMap()
-        check("Les contrôles, lus pour la demande et pour un geste", together(60, [{ map.capture() }, { _ = map.texts() }, { _ = map.addressed() }, { _ = map.front() }]) && map.controls.count == 1, "\(map.controls.count) contrôle")
+        check("Les contrôles, lus pour la demande et pour un geste", together(60, [{ map.capture() }, { _ = map.texts() }, { _ = map.addressed() }, { _ = map.front() },
+            { _ = ElementMap.shown() }, { _ = map.describe { _ in (0, 0) } }, { _ = map.covered("Valider"); _ = map.uncovered(["element": 1, "label": "Valider"]) }]) && map.controls.count == 1, "\(map.controls.count) contrôle")
 
         let brain = BrainProcess(), said = Locked(0)
         brain.testCommand = ["/bin/cat"]   // it says what it is told
@@ -158,6 +159,10 @@ enum SelfTest {
             },
             { _ = screen.waitForChange(maxWait: 0.001) },
         ]), "sans regarder le vrai")
+
+        let reader = ScreenReader { _, _ in [] }, blank = ScreenReader.canvas(CGSize(width: 80, height: 60), CGColorSpace(name: CGColorSpace.sRGB))?.makeImage()
+        let look = { _ = blank.flatMap { reader.places(in: $0, of: CGSize(width: 40, height: 30)) }; reader.forget() }
+        check("La lecture d'une image, oubliée pendant une autre", together(60, [look, look, { _ = reader.ready; usleep(500) }]) && reader.readings > 1, "\(reader.readings) lectures")
 
         let live = GeminiLive(), ticket = LiveTicket(engine: "gemini", token: "essai", wsURL: "ws://127.0.0.1:9", model: "essai", guardLists: nil, approvals: nil)
         check("La voix Gemini fermée des deux côtés", together(60, [{ live.connect(ticket: ticket); live.close() }, { live.close() }, { live.forget(); usleep(100) }, { _ = live.resumeHandle; usleep(100) }]), "aucune connexion hors de ce Mac")

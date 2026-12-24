@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import commands
+from . import commands, connector_policy
 from .batch import run_batch
 from .context import BEHIND, NO_SCREEN, build_context
 from .safety import Policy, gives_access, off_limits, pressed_keys
@@ -199,6 +199,12 @@ class Talaria:
             return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.casefold().encode()).hexdigest()[:16],
                     "message": tr(f"Talaria va faire ça sur ton écran : {task}", f"Talaria will do this on your screen: {task}",
                                   f"Talaria va a hacer esto en tu pantalla: {task}", f"Talaria macht das auf deinem Bildschirm: {task}")}
+        if connector_policy.classify(tool_name):
+            # Only Talaria's own work, whatever guard_scope says: holding every Hermes send would stop a night task
+            # that mails a report. Protecting all of Hermes comes later, as its own switch (issue #15).
+            hold = connector_policy.verdict(tool_name)
+            mine = _IN_BATCH.get() or self.live_for(key)
+            return hold if hold and mine else None
         if tool_name != "computer_use" and tool_name not in _BROWSER_TOOLS:
             return None
         whole = self.guards_apply(key)
@@ -266,7 +272,7 @@ class Talaria:
         self.tracker.get(key).behind = isinstance(asked, str) and any(line in asked for line in BEHIND.values())
         if not self.live_for(key):
             return None
-        return {"context": build_context(guided=self.tracker.get(key).guided)}
+        return {"context": build_context(guided=self.tracker.get(key).guided) + "\n" + connector_policy.LIVE_NOTE}
 
     def on_session_finalize(self, session_id: str = "", **kwargs: Any) -> None:
         if session_id:

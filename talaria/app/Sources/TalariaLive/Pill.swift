@@ -511,6 +511,8 @@ final class Pill: NSObject, NSWindowDelegate {
         return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
+    /// Self-test on a Mac with no GPU: nothing is put on the screen, macOS ends an app that draws there.
+    static var unseen = false
     func show() { DispatchQueue.main.async { self.open() } }
     private func open() {
         showing += 1
@@ -524,7 +526,7 @@ final class Pill: NSObject, NSWindowDelegate {
         if !second { activity.follow(notch: allScreens().contains { $0.notch != nil }) }
         place(panel)
         panel.alphaValue = 0
-        panel.orderFrontRegardless()
+        if !Pill.unseen { panel.orderFrontRegardless() }
         guard layout.top else { return NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 } }
         let mine = showing
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {  // once its views have their size

@@ -23,6 +23,7 @@ enum SelfTest {
         Settings.shared.load()
         History.enabled = false
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
+        Pill.unseen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] != nil
         // With a stand-in brain: this Mac's screen may go dark in the middle, and the trial goes on.
         SessionController.heedsMac = !["--session", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
         Thread.detachNewThread {
@@ -9575,7 +9576,7 @@ enum SelfTest {
         ScreenStreamer.testStart = 0.3
         DispatchQueue.main.sync { session.testVoiceBack() }  // the capture starts
         pause(0.6)
-        let seen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil  // the capsule cannot be drawn there
+        let seen = !Pill.unseen
         if seen { DispatchQueue.main.sync { session.testShowCapsule() }; pause(0.1) }
         let desk = DispatchQueue.main.sync { NSScreen.screens.first?.frame ?? .zero }
         DispatchQueue.main.sync { session.testOverlay().testLeave(at: NSRect(x: 0, y: 0, width: 640, height: 400)) }

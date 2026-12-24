@@ -31,9 +31,9 @@ jobs:
     # Talaria Live on a fresh Mac: the build users run, then its offline self-tests (stand-in brain, nothing installed).
     # Intel: GitHub's Apple silicon Macs are often too busy to take the job (cancelled after 15 min in the queue).
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 90  # these Macs are slow: twenty minutes to build it
     env:
-      TALARIA_NO_GPU: "1"  # no Metal device on these Macs: the capsule's pictures are taken on a real Mac
+      TALARIA_NO_GPU: "1"  # no Metal device on these Macs: the capsule is shown and drawn on a real Mac only
     steps:
       - uses: actions/checkout@v7
       - run: bash scripts/check_mac.sh

@@ -99,7 +99,7 @@ final class NotchEdge: NSObject {
         let around = NSRect(x: notch.minX - EdgeView.margin, y: notch.minY - EdgeView.margin, width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin)
         panel.contentView = NSHostingView(rootView: EdgeView())
         panel.setFrame(around, display: true)
-        panel.orderFrontRegardless()
+        if !Pill.unseen { panel.orderFrontRegardless() }
     }
 
     private func build() -> NSPanel {

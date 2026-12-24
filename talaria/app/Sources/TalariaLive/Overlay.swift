@@ -11,7 +11,7 @@ final class Overlay {
         DispatchQueue.main.async {
             self.build()
             self.fit()
-            self.window?.orderFrontRegardless()
+            if !Pill.unseen { self.window?.orderFrontRegardless() }
         }
     }
 

@@ -191,6 +191,10 @@ What changes for the person using Talaria, version by version. Dates are when th
   `hermes chat -q`, a webhook or an API call, a helper of another agent.
 - The background agent and the Windows and Linux app no longer inherit a "yes to everything" from the conversation that
   started them.
+- An account linked in Hermes (mail, calendar, files) is read with nothing moving on screen. In a live conversation in
+  Hermes Desktop, a send, a creation or a change through it first shows you the whole call and waits for your yes.
+  Deleting, paying, sharing or sending a file that way is refused, as is what the card could not show whole (#16, #17,
+  WissiW).
 
 **Nothing half done**
 

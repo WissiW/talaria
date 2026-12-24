@@ -157,9 +157,9 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
   with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live conversation first shows
   every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Open the card rather
-  than answering a system notification, which shows only the tool's name. Deleting, paying or sharing through it is not
-  available, nor is any write where the card would be cut (the terminal, chat apps), where Hermes would mask part of it
-  (a phone number, a key) or where Hermes would answer it by itself (approvals off, `/yolo`).
+  than answering a system notification, which shows only the tool's name. Deleting, paying, sharing or sending a file
+  through it is not available, nor is any write where the card would be cut (the terminal, chat apps), where Hermes would
+  mask part of it (a phone number, a key) or where Hermes would answer it by itself (approvals off, `/yolo`).
 - **Every click is checked.** The control under a click is identified first. One that could send what you wrote waits for
   your yes, even when it has no name. Others with no name are shown for three seconds, for you to stop them (not with
   approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows and Linux, a spot where nothing is known.

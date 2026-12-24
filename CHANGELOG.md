@@ -104,10 +104,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A long job can go to your Hermes agent, told to leave your screen alone. Talaria shows the order and waits for your yes,
   then says that the agent is at work, and when it is done. To stop it, hold the shortcut and say "stop": that
   stops all that runs in the background. "Cancel" only takes back the last thing you asked.
-- Say yes the way you like: just say it, click, or hold the shortcut and say "yes". When a question comes up at the top, the
-  microphone opens by itself, ten seconds at most, and the line under it says so. Only a "yes" or a "no" on its own counts;
-  anything else is thrown away, written down on your Mac and sent nowhere. While another app plays sound nothing is heard,
-  and a microphone you cut stays cut. Somebody next to you who says "yes" counts too.
+- Say yes the way you like: just say it, click, or hold the shortcut and say "yes". When a question comes up at the top,
+  the microphone opens by itself, ten seconds at most, and the line under it says so (macOS 14.2 or later). Only a "yes"
+  or a "no" on its own counts; anything else is thrown away, written down on your Mac and sent nowhere. While another
+  app plays sound nothing is heard, and a microphone you cut stays cut. Somebody next to you who says "yes" counts too.
 - If a conversation is open, it asks you itself, aloud and one question at a time, and a plain "yes" is enough (with the
   Gemini voice, click or hold the shortcut). "Yes, but…", there or with the shortcut held down, changes the order, and it
   asks again. While you hold the shortcut, an open conversation goes quiet.

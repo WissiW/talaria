@@ -89,7 +89,7 @@ final class NotchEdge: NSObject {
 
     /// Main thread.
     @objc func update() {
-        guard look != .off, let notch = screens().compactMap(\.notch).first else {
+        guard look != .off, !Pill.unseen, let notch = screens().compactMap(\.notch).first else {
             panel?.orderOut(nil)
             panel?.contentView = nil  // put away, it would still be drawn thirty times a second
             return
@@ -99,7 +99,7 @@ final class NotchEdge: NSObject {
         let around = NSRect(x: notch.minX - EdgeView.margin, y: notch.minY - EdgeView.margin, width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin)
         panel.contentView = NSHostingView(rootView: EdgeView())
         panel.setFrame(around, display: true)
-        if !Pill.unseen { panel.orderFrontRegardless() }
+        panel.orderFrontRegardless()
     }
 
     private func build() -> NSPanel {

@@ -63,8 +63,9 @@ final class Pill: NSObject, NSWindowDelegate {
                             choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() },
                             dismiss: { [weak self] in if let close = self?.onClose { close() } else { self?.hide() } })
-        let content = ClickedHost(rootView: view)
-        content.sizingOptions = []
+        let host = Pill.unseen ? nil : ClickedHost(rootView: view)
+        host?.sizingOptions = []
+        let content = host ?? NSView()
         content.frame = NSRect(origin: .zero, size: Pill.size)
         let window = NSView(frame: content.frame)  // at the top it shows only the glass
         window.autoresizesSubviews = false
@@ -512,7 +513,7 @@ final class Pill: NSObject, NSWindowDelegate {
         return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
-    /// Self-test on a Mac with no GPU: nothing is put on the screen, macOS ends an app that draws there.
+    /// Self-test on a Mac with no GPU: nothing is drawn nor put on the screen, macOS would end the app.
     static var unseen = false
     func show() { DispatchQueue.main.async { self.open() } }
     private func open() {

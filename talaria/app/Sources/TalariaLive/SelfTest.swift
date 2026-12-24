@@ -2533,7 +2533,7 @@ enum SelfTest {
         fresh()
 
         // A list, and the words that answer it.
-        ask("Quand ouvrent les musées ?")
+        ask("Quand ouvrent les musées ?", reads: false)
         _ = until { look { behind.activity.choices.count == 2 } }
         let choosing = sent("task").count
         wait(0.5); look { behind.pill.onChoose?(2) }; wait(0.5)

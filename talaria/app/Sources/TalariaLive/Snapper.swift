@@ -186,7 +186,7 @@ enum Snapper {
     static func value(of text: String, in role: String) -> String { String(text.prefix(role == "AXStaticText" ? longText : 80)) }
 
     private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
-                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXSubroleAttribute] as CFArray
+                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXPlaceholderValueAttribute] as CFArray
 
     /// Self-test: an invented window, read instead of the screen; a page's address is its value.
     static var testTree: [AXUIElement: Values]?
@@ -208,7 +208,7 @@ enum Snapper {
     /// What macOS answers for `fetched`, in its order.
     static func read(_ list: [AnyObject]) -> Values {
         var values = Values()
-        guard list.count == 8 else { return values }
+        guard list.count == 9 else { return values }
         values.role = (list[0] as? String) ?? ""
         let secret = (list[7] as? String) == kAXSecureTextFieldSubrole   // a password: neither read nor counted, only that there is one
         (values.name, values.held) = naming([list[1], list[2], secret ? "" as NSString : list[3]].map { ($0 as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -216,6 +216,8 @@ enum Snapper {
             values.value = (list[3] as? String ?? "").isEmpty ? "" : "••••"
         } else if let held = list[3] as? String {
             let text = held.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A password that is shown takes the place of the words that asked for it, the field's only title: macOS still has them.
+            if values.held || values.name.isEmpty, !text.isEmpty, let asked = list[8] as? String, Mask.isPasswordLabel(asked) { (values.name, values.held) = (asked, false) }
             if text != values.name { values.value = value(of: text, in: values.role) }
         } else if let state = list[3] as? NSNumber, Inspector.toggleRoles.contains(values.role) {
             values.value = state.intValue != 0 ? "on" : "off"  // a box, a switch or a choice: whether it is on

@@ -4771,12 +4771,15 @@ enum SelfTest {
 
         // A password's own field, as macOS describes it.
         var origin = CGPoint(x: 10, y: 10), size = CGSize(width: 200, height: 24)
-        func field(_ kind: String, _ title: String) -> Snapper.Values {
-            Snapper.read(["AXTextField" as NSString, title as NSString, "" as NSString, "MirabelleExemple" as NSString, AXValueCreate(.cgPoint, &origin)!, AXValueCreate(.cgSize, &size)!, [] as NSArray, kind as NSString])
+        func field(_ kind: String, _ title: String, asks: String = "") -> Snapper.Values {
+            Snapper.read(["AXTextField" as NSString, title as NSString, "" as NSString, "MirabelleExemple" as NSString, AXValueCreate(.cgPoint, &origin)!, AXValueCreate(.cgSize, &size)!, [] as NSArray, kind as NSString, asks as NSString])
         }
         let hidden = [field("AXSecureTextField", ""), field("AXSecureTextField", "Code")], plain = field("AXUnknown", "Nom")
         check("Ce que contient un champ de mot de passe n'est jamais lu", hidden.allSatisfy { !"\($0.name) \($0.value)".contains("Mirabelle") } && hidden[1].name == "Code" && !hidden[1].value.isEmpty && plain.value == "MirabelleExemple" && plain.frame != nil,
               "\(hidden.map { "\($0.name) = \($0.value)" }), \(plain.value)")
+        // Shown by its eye button, in a field whose only title was in it, « Mot de passe » in grey.
+        let eye = ["Mot de passe", "Your password", "Rechercher"].map { field("AXUnknown", "", asks: $0) }, eyes = listed(eye.enumerated().map { control($0 + 1, "AXTextField", $1.name, $1.value) })
+        check("Un mot de passe affiché dans un champ dont le seul titre était écrit dedans ne part pas", eyes.contains("«Mot de passe» = «[masqué]»") && eyes.contains("«Your password» = «[masqué]»") && eyes.contains("3 champ «MirabelleExemple» 500") && eyes.components(separatedBy: "Mirabelle").count == 2, eyes)
 
         // A covered name, as the model gives it back.
         let accounts = [control(1, "AXButton", "Compte \(mine)"), control(2, "AXButton", "Compte \(other)"), control(3, "AXButton", "Masquer"), control(4, "AXButton", "Carte 4242 4242 4242 4242"), control(5, "AXButton", "Canal (masqué)")]
@@ -5083,6 +5086,81 @@ enum SelfTest {
         check("Un mot de passe affiché n'est pas pris pour un mot de la page", shownOnes == [true, true, true, false, false, false], "\(shownOnes)")
         let halves = [("2026-12-11;FR2330006000", "010925961634834;137,50"), ("2026-12-11;FR23300", "O0010925961634834;137,50"), ("TVA FR40123456824", "2026"), ("Total FR", "2330006000010925961634834")].map { left, right in Mask.torn(left, right).map { "\(left[$0.0]) \(right[$0.1])" } ?? "" }
         check("Et un IBAN que la lecture coupe en deux", halves == ["FR2330006000 010925961634834", "FR23300 O0010925961634834", "", ""], "\(halves)")
+
+        // What macOS reads of a line whose foot or head is hidden, of a font where I and l are the same, of a card's row under something.
+        let worn = ["Clé sk test " + "su1zQRYI rntcWOYQ77NhYfCf", "Clé ck test " + "nelOHFy4hK1RARnnPw", "Google : " + "AlzaMGwpCnrDixoMRv3HH67", "whsec " + "d5aExemple0Invente0123", "Compte NI 91 ABNA 0417 1643 00", "Compte Al 61 1904 3002 3457 3201", "Compte FR14 2004 1010 05", "GB82 WEST 1234 5",
+                    "Carte 1000 0566 5566 5556", "Carte 3566 0020 2036 050", "1000 2000 3000 4000", "TVA FR 12 2026", "Taille A4 80 2026 2027 2028", "2024 2025 2026 2027", "Le risk test 2026 est fini", "Alzamora 2026", "TOTAL DU MOIS 1 249,90 €"].map { !Mask.read($0).isEmpty }
+        check("Un numéro ou une clé dont la ligne est coupée ou mal lue aussi, pas une ligne ordinaire", worn == Array(repeating: true, count: 10) + Array(repeating: false, count: 7), "\(worn)")
+
+        // A line whose foot is under the edge of what scrolls, then one whose end is past the edge of the screen.
+        let stripe = "sk_" + "test_su1zQBYLrntcW0YQ7zNhYfCf", google = "AIza" + "MGwpCnrDixoMRv3HH67tuMkCCvPiADqzUQm", system = NSFont.systemFont(ofSize: 14)
+        func cut(_ d: Drawn, _ text: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont, _ seen: CGFloat) {   // what is seen of its capitals, from their top
+            d.text(text, x, y, font)
+            NSColor.white.setFill(); NSRect(x: x - 4, y: y + font.ascender - font.capHeight * (1 - seen), width: 700, height: font.capHeight + 8).fill()
+        }
+        let accountsCut = ["CH93 0076 2011 6238 5295 7", "NL91 ABNA 0417 1643 00", "AT61 1904 3002 3457 3201", "PT50 0002 0123 1234 5678 9015 4"], cardsCut = ["4000 0566 5566 5556", "5200 8282 8282 8210", "3566 0020 2036 0505"]
+        let edges = Drawn(macbook, 2) { d in
+            let sizes: [CGFloat] = [13, 15, 17]
+            for (i, size) in sizes.enumerated() {
+                let font = NSFont.systemFont(ofSize: size), y = CGFloat(60 + i * 300)
+                cut(d, "Clé " + stripe, 60, y, font, 0.72); cut(d, "Clé " + stripe, 780, y, font, 0.8)
+                for (j, one) in accountsCut.enumerated() { cut(d, "Compte " + one, 60 + CGFloat(j % 2) * 720, y + 50 + CGFloat(j / 2) * 40, font, 0.72) }
+                for (j, one) in cardsCut.enumerated() { cut(d, "Carte " + one, 60 + CGFloat(j) * 460, y + 150, font, 0.65) }
+                d.text("Google : " + google, 60, y + 200, font); d.text("Une ligne ordinaire de décembre, vue en entier.", 780, y + 200, font)
+            }
+            d.text("Carte 4242 4242 4242 4242", 1360, 910, .systemFont(ofSize: 15)); d.text("Google : " + "AIza" + "UCqmLK8MJuIZbXziccRJi2oDLGl2a8FNJMf", 1330, 940, system)   // and past the right edge
+        }
+        ElementMap.testWindow = nil
+        let away = look(screen(macbook, 2), edges), bare = ([stripe, google, "4242 4242 42", "UCqmLK8"] + accountsCut + cardsCut).filter { edges.hidden($0, in: away?.jpeg) < 0.9 }
+        check("Un numéro ou une clé dont le bas de la ligne est caché aussi", bare.isEmpty && (0...0.3).contains(edges.hidden("Une ligne ordinaire", in: away?.jpeg)), bare.map { "\($0) \(Int(edges.hidden($0, in: away?.jpeg) * 100)) %" }.joined(separator: " | "))
+
+        // A card in four boxes: another piece of the page read one of them wrong, and it is not the end of the row.
+        let fours = ["4242 4242 4242 4242", "3566 0020 2036 0505", "5105 1051 0510 5100", "4000 0025 0000 3155", "6011 1111 1111 1117", "4111 1111 1111 1111"].map { $0.components(separatedBy: " ") }
+        func boxed(_ size: CGFloat, _ wide: CGFloat, _ scale: CGFloat = 2) -> Drawn {   // `wide`: a box, for the size of its figures
+            Drawn(macbook, scale) { d in
+                NSColor.gray.setStroke()
+                for (i, card) in fours.enumerated() {
+                    for (j, four) in card.enumerated() {
+                        let x = 60 + CGFloat(i % 2) * 740 + CGFloat(j) * size * (wide + 1), y = 80 + CGFloat(i / 2) * 260
+                        NSBezierPath(rect: NSRect(x: x, y: y, width: size * wide, height: size * 2.4)).stroke()
+                        d.text(four, x + size * 0.6, y + size * 0.6, .systemFont(ofSize: size))
+                    }
+                }
+            }
+        }
+        let forms = [boxed(12, 5), boxed(14, 5), boxed(18, 5), boxed(21, 5), boxed(12, 8), boxed(14, 8), boxed(16, 8), boxed(18, 7)]
+        let blurs = [boxed(10, 7, 1), boxed(10.4, 7, 1), boxed(10.8, 7, 1), boxed(11, 5, 1)]   // one pixel a point: a 1 is read as a 7
+        func bared(_ pages: [Drawn], _ streamer: ScreenStreamer) -> [String] {
+            pages.enumerated().flatMap { n, page -> [String] in let sent = look(streamer, page)?.jpeg; return Set(fours.joined()).filter { page.hidden($0, in: sent) < 0.97 }.map { "\(n) : \($0)" } }
+        }
+        let open4 = bared(forms, screen(macbook, 2)) + bared(blurs, screen(macbook, 1)).map { "flou " + $0 }
+        check("Une carte tapée dans quatre cases, quelle que soit leur taille", open4.isEmpty, open4.joined(separator: " | "))
+
+        // macOS gives nothing at all of a part of the page, twice, and no error.
+        let missed = Drawn(wide, 1) { d in d.text("Carte 6011 1111 1111 1117, à régler", 60, 100); d.text("Ligne ordinaire : le brassin est prêt.", 60, 140); d.text("Compte \(iban) (Paul)", 60, 180) }
+        let hushed = ScreenReader { image, least in
+            let read = ScreenReader.vision(image, least)
+            if image.height < 90 { return read }
+            return least == 0 && image.width == 2000 ? [] : read?.filter { !($0.1.first?.string.contains(where: \.isNumber) ?? false) }
+        }
+        let gone = look(screen(wide, 1, hushed), missed)
+        check("Une ligne qu'il tait avec toutes les autres est relue seule", ["6011 1111 1111 1117", iban].allSatisfy { missed.hidden($0, in: gone?.jpeg) >= 0.97 } && (0...0.3).contains(missed.hidden("Ligne ordinaire", in: gone?.jpeg)), "\(["6011 1111 1111 1117", iban, "Ligne ordinaire"].map { Int(missed.hidden($0, in: gone?.jpeg) * 100) }) %")
+
+        // A shown password is a word like another in a picture: macOS says which field it is in.
+        let word = "MirabelleExemple", sign = Drawn(wide, 1) { d in
+            d.text("Connexion", 60, 60, .boldSystemFont(ofSize: 18)); d.text(word, 70, 106); d.text("Mot de passe", 60, 170); d.text(word + "s", 70, 196); d.text("Bonjour Mirabelle, une ligne ordinaire.", 60, 300); d.text("Paris", 70, 346)
+        }
+        func fields(_ dx: CGFloat, _ dy: CGFloat) -> [ScreenControl] {
+            [("Mot de passe", word, 100), ("Mot de passe", word + "s", 190), ("Ville", "Paris", 340)].enumerated().map { i, one in ScreenControl(id: i, role: "AXTextField", label: one.0, frame: CGRect(x: 60 + dx, y: one.2 + dy, width: 260, height: 28), value: one.1) }
+        }
+        func told(_ jpeg: Data?) -> [Int] { [word, word + "s", "Bonjour Mirabelle", "Paris"].map { Int(sign.hidden($0, in: jpeg) * 100) } }
+        ElementMap.testWindow = { fields(0, 0) }
+        let shownPassword = told(look(desk, sign)?.jpeg)
+        let theirs2 = Veil.Window(id: 1, pid: 77, names: ["Atelier Exemple"], title: "Atelier Exemple", frame: CGRect(origin: CGPoint(x: 40, y: 30), size: wide))
+        ElementMap.testWindow = { fields(40, 30) }
+        let heldPassword = told((MacSpot(photo: sign.image, theirs2, .init(), ScreenReader()).seen()["image"] as? String).flatMap { Data(base64Encoded: $0) })
+        ElementMap.testWindow = nil
+        check("Un mot de passe affiché part sous un cache même s'il n'a que des lettres, et rien d'autre", [shownPassword, heldPassword].allSatisfy { $0[0] >= 97 && $0[1] >= 97 && $0[2] < 30 && $0[3] < 30 }, "\(shownPassword), \(heldPassword)")
 
         // The same screen again, then one place of it changed.
         func mail(_ word: String) -> Drawn { Drawn(wide, 1) { d in d.text("Carte : \(card)", 60, 100); d.text(word, 1500, 900); for i in 0..<20 { d.text("Ligne ordinaire numéro \(i) : le brassin est prêt.", 620, 100 + CGFloat(i) * 24) } } }

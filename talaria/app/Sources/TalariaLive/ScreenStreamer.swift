@@ -347,9 +347,17 @@ final class ScreenStreamer {
     }
 
     /// The only way a picture becomes one that may leave: it is read at the screen's own pixels, and covered at the size it leaves at, `small`.
-    /// `size`: what it shows, in points. nil: it could not be read, and goes nowhere. Waits: never on the main thread.
-    static func covered(_ image: CGImage, _ small: CGImage, of size: CGSize, by reader: ScreenReader) -> (jpeg: Data, covered: Bool)? {
-        guard let places = reader.places(in: image, of: size), let jpeg = ScreenReader.painted(small, places, of: size).flatMap(jpeg) else { return nil }
+    /// `area`: what it shows, in screen points; `fields`: those of its fields that show a password. nil: it could not be read, and goes nowhere.
+    /// Waits: never on the main thread.
+    static func covered(_ image: CGImage, _ small: CGImage, of area: CGRect, by reader: ScreenReader, fields shown: @escaping () -> [CGRect] = { ElementMap.shown() }) -> (jpeg: Data, covered: Bool)? {
+        // They are asked for at once, for a page moves, and while it is read; an app that does not answer is not waited for.
+        let done = DispatchSemaphore(value: 0), lock = NSLock()
+        var fields: [CGRect] = []
+        DispatchQueue.global(qos: .userInitiated).async { let found = shown(); lock.withLock { fields = found }; done.signal() }
+        guard var places = reader.places(in: image, of: area.size) else { return nil }
+        _ = done.wait(timeout: .now() + 0.4)
+        places += lock.withLock { fields }.map { $0.offsetBy(dx: -area.minX, dy: -area.minY) }
+        guard let jpeg = ScreenReader.painted(small, places, of: area.size).flatMap(jpeg) else { return nil }
         return (jpeg, !places.isEmpty)
     }
 
@@ -357,7 +365,7 @@ final class ScreenStreamer {
     /// that picture goes nowhere and another is to be taken, for something protected came up meanwhile, or the filter was made again for it,
     /// by another look: this one was taken with the old one. Not on `queue`.
     private func send(_ image: CGImage, _ shot: Small, _ filter: SCContentFilter, at: Date) -> Bool {
-        let began = Date(), left = Self.covered(image, shot.image, of: displayBounds.size, by: reader)
+        let began = Date(), left = Self.covered(image, shot.image, of: displayBounds, by: reader)
         return queue.sync {
             reading = Date().timeIntervalSince(began)
             restUntil = Date().addingTimeInterval(reading * 4)   // the timer's pictures leave the Mac some air

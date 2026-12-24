@@ -220,9 +220,11 @@ What changes for the person using Talaria, version by version. Dates are when th
   A number that looks like one of them may be covered too. Nothing changes on your screen. A question shows the number when
   it is sure which one it is about; otherwise it says that the number is hidden. What you say or type to Talaria goes to the
   model as it is.
-- On a Mac the picture is read on the Mac: very small text may be missed. What there was no time to read is covered in plain
-  grey, and a picture that could not be read does not leave. For up to a minute after an install or a macOS update, Talaria
-  works without a picture while the Mac gets ready to read it.
+- On a Mac the picture is read on the Mac: very small or pale text may be missed, and so may a line that an edge hides in
+  part. A password shown in a field is covered in the window in front; in a window behind, or the first times Talaria looks
+  at an app, it may be missed. What there was no time to read is covered in plain grey, and a picture that could not be read
+  does not leave. For up to a minute after an install or a macOS update, Talaria works without a picture while the Mac gets
+  ready to read it.
 - On Windows and Linux, the picture is covered only in the window in front, and only where the app declares its text. While
   the title of a window holds such a number, no picture leaves, and the capsule says so.
 - The mark that stands for a hidden number is never typed, nor put in an address.

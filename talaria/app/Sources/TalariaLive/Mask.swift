@@ -37,7 +37,11 @@ enum Mask {
         + "|(?<![A-Za-z0-9])(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|SG\\.|hf_|npm_|pypi-|gsk_|GOCSPX-|shp)[\\w\\-.]*)(?=\\W{0,3}$)")
     private static let twoOfEight = re("^\\d{8}\\D+\\d{8}$")
     // Read off a picture, where a sign may be taken for another.
-    private static let keyRead = re("(?<![A-Za-z0-9])(?:sk[-_ ](?:proj|ant|live|test)|gh[pousr][_ ]|github_pat|glpat|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|ya29|xkeysib|gsk_|GOCSPX|shpat)(?=\\S*\\d)\\S{10,}")
+    private static let keyRead = re("(?<![A-Za-z0-9])(?:(?:sk[-_ ](?:proj|ant|live|test)|gh[pousr][_ ]|github_pat|glpat|xox[abeprs]-|A[KS][Il1|]A|eyJ|ya29|xkeysib|gsk_|GOCSPX|shpat|hf_|npm_|pypi-|whsec[_ ])(?=\\S*\\d)\\S{10,}"
+        + "|A[Il1|]za(?=\\S*[A-Z0-9])\\S{8,}|[SsCcEe][Kk][-_ ](?:proj|ant|live|[Tt][eao][SsCc][Tt])[-_ ](?:\\S+ )?(?=\\S*[A-Z0-9])\\S{8,})")   // « Alza… », « ck test su1z… »
+    // An IBAN whose country is misread, or that is cut short by what is over it: « NI 91 ABNA 0417 1643 00 », « FR14 2004 1010 05 ».
+    private static let ibanRead = re("(?<![A-Za-z0-9])(?:[A-Z][A-Z1l|] ?\\d{2}(?: [A-Z0-9/]{4}){3,}|([A-Z]{2})\\d{2}(?: [A-Z0-9/]{4}){2})(?: [A-Z0-9/]{1,4}(?![A-Za-z0-9]))*")
+    private static let cutCard = re("(?<!\\d)(?<!\\d{4} )\\d{4} \\d{4} \\d{4} \\d{1,3}(?![\\d.,/:])")
     private static let keyStart = re("(?<![A-Za-z0-9])(?:sk[-_ ]|[rp]k_|gh[pousr][_ ]|github_pat|glpat|xox|AKIA|ASIA|AIza|eyJ|ya29|xkeysib|gsk_|GOCSPX|shpat|hf_|npm_|pypi-|whsec_|SG\\.)")
     private static let fourSigns = re("(?<![A-Za-z0-9À-ɏ])[A-Za-z0-9À-ɏ]{4}(?![A-Za-z0-9À-ɏ])")
     private static let blurred = re("(?<![A-Za-z0-9])(?=\\d{10,}[À-ɏ])[2-6][\\dÀ-ɏ]{12,18}(?![A-Za-z0-9])")   // a card whose last figures were taken for « Øîš »
@@ -120,7 +124,10 @@ enum Mask {
                 if digits.count > 19 { break }
                 let alone = sizes.count == 1
                 let shaped = alone || cardGroups.contains(sizes) || sizes == [8, 8] && !joined && !broken(a, b) || sizes.count > 3 && Set(sizes) == [1]
-                guard digits.count >= 13, shaped, issuer(digits), luhn(digits) || read && !joined && sizes == [4, 4, 4, 4] && row(a, b) == (a, b) else { continue }
+                let four = read && !joined && sizes == [4, 4, 4, 4] && row(a, b) == (a, b)
+                // A 4 whose foot is hidden is read as a 1; an axis (« 1000 1500 2000 2500 ») or a list of measures goes up.
+                func value(_ group: Int) -> Int { digits[(group * 4)..<(group * 4 + 4)].reduce(0) { $0 * 10 + $1 } }
+                guard digits.count >= 13, shaped, issuer(digits) && (luhn(digits) || four) || four && digits[0] == 1 && !(0..<3).allSatisfy({ value($0) < value($0 + 1) }) else { continue }
                 if digits.count == 14, alone {   // a SIRET is made the same way
                     let from = max(0, groups[a].from - 30)
                     guard has(cardWord, String(decoding: u[from..<groups[a].from], as: UTF16.self)) else { continue }
@@ -205,14 +212,23 @@ enum Mask {
     }
 
     /// Where one is written in a line read off a picture. `joined`: this is several lines put end to end, the first of which begins as a key
-    /// when `key`.
-    static func read(_ text: String, joined: Bool = false, key: Bool = false) -> [Range<String.Index>] {
+    /// when `key`. `cut`: it goes on past the edge of the screen.
+    static func read(_ text: String, joined: Bool = false, key: Bool = false, cut: Bool = false) -> [Range<String.Index>] {
         let u = Array(text.utf16), all = NSRange(location: 0, length: u.count)
         var found = joined ? [] : hidden(text)
         if u.lazy.filter(digit).count >= 8 { found += cards(u, read: true, joined: joined) + ibans(u, read: true) }
         if key { found += keys.matches(in: text, range: all).map(\.range) }
         if key || !joined { found += keyRead.matches(in: text, range: all).map(\.range) }
         if !joined { found += (u.count >= 19 ? lettered(text, u) : []) + blurred.matches(in: text, range: all).map(\.range) }
+        if !joined, u.count >= 14 {
+            let s = text as NSString
+            found += ibanRead.matches(in: text, range: all).filter { one in
+                let signs = s.substring(with: one.range).filter { $0 != " " }, country = one.range(at: 1)
+                return signs.filter(\.isNumber).count * 2 > signs.count && (country.location == NSNotFound || ibanSizes[s.substring(with: country)] != nil)
+            }.map(\.range)
+            found += cutCard.matches(in: text, range: all).map(\.range).filter { issuer(Array(u[$0.location..<$0.location + 4].map { Int($0) - 48 }) + Array(repeating: 0, count: 12)) }
+        }
+        if cut { found += cutOpen(text, all) }
         return found.compactMap { Range($0, in: text) }
     }
 
@@ -236,6 +252,13 @@ enum Mask {
             return run.count == 4 && words < 2 && groups.contains { $0.contains { letter($0) || accented($0) } && !$0.allSatisfy { (65...90).contains($0) } }
                 && groups.joined().filter { digit($0) || alike.contains($0) || accented($0) }.count >= 14 && !run.allSatisfy { has(measure, (text as NSString).substring(with: $0)) }
         }.map { NSUnionRange($0[0], $0[3]) }
+    }
+
+    /// A line that macOS could hardly read, cut by an edge or very pale: whether it may be a number or a key, mostly figures and capitals, or a long
+    /// word that mixes them.
+    static func mayHide(_ text: String) -> Bool {
+        let signs = text.filter { !$0.isWhitespace }, high = signs.filter { !$0.isLowercase }.count
+        return high >= 10 && high * 2 > signs.count || text.split(separator: " ").contains { $0.count >= 16 && $0.dropFirst().contains { !$0.isLowercase } }
     }
 
     /// The beginning of a key, whose end may be on the line below.

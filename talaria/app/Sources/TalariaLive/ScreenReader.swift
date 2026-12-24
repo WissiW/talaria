@@ -15,6 +15,8 @@ final class ScreenReader {
     private struct Line {
         var text: String, others: [String]
         var box: CGRect, slanted: Bool   // in points, from the top left
+        var piece: Int, fine: Bool       // where it was read; at two pixels a point
+        var sure: Bool                   // of what it says: macOS is not, of a line cut by an edge or very pale
         var part: (Range<String.Index>) -> CGRect?
     }
     /// A row of signs, seen before anything is read. `even`: all of one height, as figures are.
@@ -112,7 +114,7 @@ final class ScreenReader {
         begun {
             let now = zip(parts, some.withLock { found }), rest = now.filter { $1 == nil }.map(\.0)
             guard rest.allSatisfy({ $0.scale == 2 }), rest.count < parts.filter({ $0.scale == 2 }).count else { return nil }
-            return Self.covers(now.map(\.1)).map { $0 + rest.map(\.at) }
+            return Self.covers(now.map(\.1), size).map { $0 + rest.map(\.at) }
         }
         DispatchQueue.concurrentPerform(iterations: pieces.count) { i in
             let at = pieces[i].at
@@ -129,23 +131,31 @@ final class ScreenReader {
             guard let piece = image.cropping(to: cut),
                   let scaled = Self.scaled(piece, to: CGSize(width: (at.width * pieces[i].scale).rounded(), height: (at.height * pieces[i].scale).rounded())),
                   let seen = recognize(scaled, pieces[i].least) else { return }
-            var lines = seen.compactMap { Self.line($0, $1, in: at) }, unread: [Row] = []
+            var lines = seen.compactMap { Self.line($0, $1, in: at, i, fine: pieces[i].scale == 2) }, unread: [Row] = []
             if pieces[i].scale == 2 {   // what is larger is read in the next sizes too
                 guard let written = Self.written(scaled, in: at) else { return }
                 unread = written.filter { Self.missing($0, lines) > 0 }
-                if !unread.isEmpty {   // a bare list of numbers can come back empty, or with holes, and no error: read on its own, it does not
-                    let part = unread.reduce(CGRect.null) { $0.union($1.box) }.insetBy(dx: -12, dy: -8).intersection(at)
+                /// Reads that part on its own.
+                func again(_ part: CGRect) -> Bool {
+                    let part = part.insetBy(dx: -12, dy: -8).intersection(at)
                     let pixels = CGRect(x: (part.minX - at.minX) * 2, y: (part.minY - at.minY) * 2, width: part.width * 2, height: part.height * 2).integral
-                    guard let cut = scaled.cropping(to: pixels), let more = recognize(cut, 0) else { return }
+                    guard let cut = scaled.cropping(to: pixels), let more = recognize(cut, 0) else { return false }
                     let real = CGRect(x: at.minX + pixels.minX / 2, y: at.minY + pixels.minY / 2, width: CGFloat(cut.width) / 2, height: CGFloat(cut.height) / 2)
-                    lines += more.compactMap { Self.line($0, $1, in: real) }
+                    lines += more.compactMap { Self.line($0, $1, in: real, i, fine: true) }
+                    return true
+                }
+                if !unread.isEmpty {   // a bare list of numbers can come back empty, or with holes, and no error: read on its own, it does not
+                    guard again(unread.reduce(CGRect.null) { $0.union($1.box) }) else { return }
+                    // Nor one row alone, when even that came back empty; for half a second at most: a page in another writing has many.
+                    let end = Date().addingTimeInterval(0.5)
+                    for row in unread where Date() < end && Self.missing(row, lines) > 0 { _ = again(row.box) }
                 }
             }
             some.withLock { found[i] = (lines, unread); readings += 1 }
         }
         guard !found.contains(where: { $0 == nil }) else { return nil }
         if start != nil, let last, last.marks == marks { return last.places }
-        guard let places = Self.covers(found) else { return nil }
+        guard let places = Self.covers(found, size) else { return nil }
         self.known = [:]
         last = nil
         if start != nil {
@@ -156,11 +166,11 @@ final class ScreenReader {
     }
 
     /// What is to be covered in these pieces.
-    private static func covers(_ found: [(lines: [Line], unread: [Row])?]) -> [CGRect]? {
+    private static func covers(_ found: [(lines: [Line], unread: [Row])?], _ size: CGSize) -> [CGRect]? {
         let lines = found.flatMap { $0?.lines ?? [] }, unread = found.flatMap { $0?.unread ?? [] }
         guard !lines.isEmpty || unread.isEmpty else { return nil }   // it read nothing at all of what is written there
         // Still unread, and as even as figures: covered. Another writing (Arabic, Chinese) is left as it is.
-        return places(lines) + unread.filter { $0.even && missing($0, lines) > 3 }.map(\.box)
+        return places(lines, size) + unread.filter { $0.even && missing($0, lines) > 3 }.map(\.box)
     }
 
     private static func cuts(_ all: Int, _ most: Int, overlap: Int) -> [(from: Int, size: Int)] {
@@ -169,7 +179,7 @@ final class ScreenReader {
         return (0..<count).map { (Int((Double($0) * step).rounded()), most) }
     }
 
-    private static func line(_ seen: VNRecognizedTextObservation, _ texts: [VNRecognizedText], in piece: CGRect) -> Line? {
+    private static func line(_ seen: VNRecognizedTextObservation, _ texts: [VNRecognizedText], in piece: CGRect, _ number: Int, fine: Bool) -> Line? {
         guard let best = texts.first else { return nil }
         func place(_ corners: [CGPoint]) -> CGRect {
             let xs = corners.map(\.x), ys = corners.map(\.y), left = xs.min() ?? 0, top = ys.max() ?? 0
@@ -178,7 +188,7 @@ final class ScreenReader {
         }
         let slope = abs(seen.topRight.y - seen.topLeft.y), tall = abs(seen.topLeft.y - seen.bottomLeft.y)
         return Line(text: best.string, others: texts.dropFirst().map(\.string), box: place([seen.topLeft, seen.topRight, seen.bottomLeft, seen.bottomRight]),
-                    slanted: slope > tall * 0.5 || seen.topRight.x < seen.topLeft.x) { range in
+                    slanted: slope > tall * 0.5 || seen.topRight.x < seen.topLeft.x, piece: number, fine: fine, sure: best.confidence > 0.4) { range in
             (try? best.boundingBox(for: range)).map { place([$0.topLeft, $0.topRight, $0.bottomLeft, $0.bottomRight]) }
         }
     }
@@ -209,12 +219,17 @@ final class ScreenReader {
     // MARK: Finding
 
     /// Line by line, then those that follow each other on a row, or stand one under the other: a number may be written in several.
-    private static func places(_ all: [Line]) -> [CGRect] {
+    private static func places(_ all: [Line], _ size: CGSize) -> [CGRect] {
         var out: [CGRect] = [], lines: [Line] = [], met: [String: [CGRect]] = [:]
         for line in all {   // two pieces share a strip: what both read is kept once
             if met[line.text]?.contains(where: { abs($0.minX - line.box.minX) < 4 && abs($0.midY - line.box.midY) < 4 }) == true { continue }
             met[line.text, default: []].append(line.box)
             lines.append(line)
+        }
+        /// Four boxes of four figures by themselves: a card's, even if one of them is misread. Not a table's, which has others above or below, nor what goes up.
+        func boxes(_ row: [Line]) -> Bool {
+            guard row.count == 4, row.allSatisfy({ Mask.isFour($0.text) }), !zip(row, row.dropFirst()).allSatisfy({ $0.text < $1.text }) else { return false }
+            return !lines.contains { one in Mask.isFour(one.text) && row.contains { abs(one.box.minX - $0.box.minX) < $0.box.height * 1.5 && (0.6...4).contains(abs(one.box.midY - $0.box.midY) / $0.box.height) } }
         }
         func search(_ parts: [Line], _ glue: String = " ", key: Bool = false) {
             var text = "", starts: [Int] = []
@@ -223,7 +238,7 @@ final class ScreenReader {
                 starts.append(text.count)
                 text += part.text
             }
-            for range in Mask.read(text, joined: parts.count > 1, key: key) {
+            for range in Mask.read(text, joined: parts.count > 1 && !boxes(parts), key: key, cut: parts.last.map { $0.box.maxX > size.width - $0.box.height } ?? false) {
                 let from = text.distance(from: text.startIndex, to: range.lowerBound), to = text.distance(from: text.startIndex, to: range.upperBound)
                 for (part, start) in zip(parts, starts) {
                     let a = max(from, start) - start, b = min(to, start + part.text.count) - start
@@ -239,33 +254,52 @@ final class ScreenReader {
             // The reader's second thoughts, for numbers only.
             if out.count == before, line.text.filter(\.isNumber).count >= 8, line.others.contains(where: { !Mask.read($0, joined: true).isEmpty }) { out.append(line.box) }
         }
+        // Hardly read, and by no other piece better.
+        out += lines.filter { a in a.fine && !a.sure && Mask.mayHide(a.text) && !all.contains { $0.sure && $0.box.intersects(a.box) && $0.box.intersection(a.box).height > a.box.height / 2 && $0.box.intersection(a.box).width > a.box.width / 2 } }.map(\.box)
         // Only a line that holds a figure, or begins as a key, goes on in another.
-        let some = lines.map { (line: $0, key: Mask.startsKey($0.text)) }.filter { $0.key || $0.line.text.contains(where: \.isNumber) }.sorted { $0.line.box.minX < $1.line.box.minX }
-        var next: [Int: Int] = [:], led = Set<Int>()
-        for i in some.indices {
-            let a = some[i].line.box
-            for j in some.indices[(i + 1)...] {
-                let b = some[j].line.box
-                if b.minX - a.maxX >= 7 * a.height { break }
-                if abs(a.midY - b.midY) < min(a.height, b.height) * 0.5, b.minX > a.midX, b.minX >= a.maxX - a.height { next[i] = j; led.insert(j); break }
+        typealias Some = (line: Line, key: Bool, four: Bool)
+        func able(_ lines: [Line]) -> [Some] { lines.map { (line: $0, key: Mask.startsKey($0.text), four: Mask.isFour($0.text)) }.filter { $0.key || $0.line.text.contains(where: \.isNumber) }.sorted { $0.line.box.minX < $1.line.box.minX } }
+        /// Each with the one that follows it on its row, and the rows they make.
+        func follow(_ some: [Some]) -> (next: [Int: Int], rows: [[Line]]) {
+            var next: [Int: Int] = [:], led = Set<Int>()
+            for i in some.indices {
+                let a = some[i].line.box
+                for j in some.indices[(i + 1)...] {
+                    let b = some[j].line.box
+                    if b.minX - a.maxX >= (some[i].four && some[j].four ? 10 : 7) * a.height { break }
+                    if abs(a.midY - b.midY) < min(a.height, b.height) * 0.5, b.minX > a.midX, b.minX >= a.maxX - a.height { next[i] = j; led.insert(j); break }
+                }
             }
+            return (next, some.indices.filter { !led.contains($0) && next[$0] != nil }.map { i in
+                var row = [some[i].line], at = i
+                while let after = next[at], row.count < 40 { row.append(some[after].line); at = after }
+                return row
+            })
         }
+        let some = able(lines), (next, rows) = follow(some)
         for (i, j) in next where some[j].line.box.minX - some[i].line.box.maxX < some[i].line.box.height * 1.5 {
             guard let parts = Mask.torn(some[i].line.text, some[j].line.text) else { continue }
             out += [some[i].line.part(parts.0) ?? some[i].line.box, some[j].line.part(parts.1) ?? some[j].line.box]
         }
-        for i in some.indices where !led.contains(i) && next[i] != nil {
-            var row = [some[i].line], at = i
-            while let after = next[at], row.count < 40 { row.append(some[after].line); at = after }
-            search(row)
+        for row in rows { search(row) }
+        // Then as each piece read it, for one wrong figure in another's breaks the row; not where another saw it go on: a table's.
+        for own in Dictionary(grouping: all, by: \.piece).values {
+            for row in follow(able(own)).rows {
+                let from = row[0].box, to = row[row.count - 1].box
+                let goesOn = some.contains { one in
+                    let b = one.line.box
+                    return abs(b.midY - from.midY) < min(b.height, from.height) * 0.5 && (b.maxX <= from.minX && from.minX - b.maxX < 7 * from.height || b.minX >= to.maxX && b.minX - to.maxX < 7 * to.height)
+                }
+                if !goesOn { search(row) }
+            }
         }
         func near(_ a: CGRect, _ b: CGRect) -> Bool { b.midY > a.maxY && b.minY - a.maxY < a.height * 1.2 }
         func under(_ a: Line) -> Line? {
             some.first { near(a.box, $0.line.box) && abs($0.line.box.minX - a.box.minX) < a.box.height * 1.5 && abs($0.line.box.height - a.box.height) < a.box.height * 0.6 }?.line
         }
-        for (a, key) in some {
+        for (a, key, _) in some {
             func together(_ column: [Line]) { search(column); if key { search(column, "", key: true) } }
-            for (b, _) in some where near(a.box, b.box) && b.box.minX < a.box.maxX && b.box.maxX > a.box.minX { together([a, b]) }
+            for (b, _, _) in some where near(a.box, b.box) && b.box.minX < a.box.maxX && b.box.maxX > a.box.minX { together([a, b]) }
             guard let b = under(a), let c = under(b) else { continue }
             together([a, b, c])
             guard let d = under(c) else { continue }

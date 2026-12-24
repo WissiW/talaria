@@ -51,9 +51,9 @@ final class MacSpot: Spot {
 
     /// Read and covered while they are still speaking, like any picture of the screen. One that could not be read is not kept.
     private func keep(_ photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader = .shared) {
-        let size = window.frame.size
+        let size = window.frame.size, (app, theirs) = (app, self.window)
         defer { reader.forget() }
-        guard let small = ScreenReader.scaled(photo, to: ScreenStreamer.frameSize(display: size, maxWidth: 0)), let left = ScreenStreamer.covered(photo, small, of: size, by: reader) else { return }
+        guard let small = ScreenReader.scaled(photo, to: ScreenStreamer.frameSize(display: size, maxWidth: 0)), let left = ScreenStreamer.covered(photo, small, of: window.frame, by: reader, fields: { ElementMap.shown(in: theirs, of: app) }) else { return }
         (shot, covered) = ((left.jpeg, window, page), left.covered)
     }
 

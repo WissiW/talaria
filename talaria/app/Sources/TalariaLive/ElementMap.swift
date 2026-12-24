@@ -224,6 +224,18 @@ final class ElementMap {
         }
     }
 
+    /// Where the window in front shows a password, or a number typed in boxes, by what macOS says of its fields: a picture alone does not tell a
+    /// word from a password. In screen points.
+    static func shown(in window: AXUIElement? = nil, of app: NSRunningApplication? = nil) -> [CGRect] {
+        if testWindow == nil, ScreenStreamer.testShot != nil { return [] }   // self-test: an invented screen
+        var pages = asked.withLock { webShown }
+        let list = read(budget: 0.3, limit: 400, webEnabled: &pages, app: app, menus: false, window: window)
+        asked.withLock { webShown.formUnion(pages) }
+        return zip(list, covered(list)).filter { kind($0.role) == "champ" && ($1.value == Mask.mark || $1.label == Mask.mark) }.map(\.0.frame)
+    }
+    private static let asked = NSLock()
+    private static var webShown = Set<pid_t>()
+
     private func remember(_ list: [ScreenControl], anew: Bool = false) {
         var found: [String: String] = [:]
         for (control, sent) in zip(list, ElementMap.covered(list)) {

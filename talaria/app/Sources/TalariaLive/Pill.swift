@@ -379,13 +379,30 @@ final class Pill: NSObject, NSWindowDelegate {
         return NSPoint(x: point.x + place.minX, y: place.maxY - point.y)
     }
 
-    /// The field closed: the keyboard goes back to the app in front. A panel gives it up only by leaving the screen.
+    /// The field closed, or a button was pressed: the keyboard goes back to the app in front. A panel gives it up only by leaving the screen,
+    /// and one that leaves and returns at once can stay away for seconds (macOS 27): an empty one takes the keyboard, and leaves instead.
     private func giveKeysBack() {
         guard let panel, hasKeys else { return }
         testKeys = nil
-        panel.orderOut(nil)
-        panel.orderFrontRegardless()
+        let relay = Pill.relay
+        relay.setFrameOrigin(NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+        KeyablePanel.passing = true  // else it would come back here
+        relay.orderFrontRegardless()
+        relay.makeKey()
+        relay.orderOut(nil)
+        KeyablePanel.passing = false
     }
+
+    private final class Relay: NSPanel { override var canBecomeKey: Bool { true } }
+    private static let relay: NSPanel = {
+        let panel = Relay(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        return panel
+    }()
 
     var hasKeys: Bool { testKeys ?? panel?.isKeyWindow ?? false }
     /// Self-test: a click gave it the keyboard; behind a locked screen no window can take it.
@@ -590,7 +607,9 @@ final class Pill: NSObject, NSWindowDelegate {
 
 /// A non-activating panel that can still take keyboard focus for the request field.
 final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// The keyboard is on its way back to another app.
+    static var passing = false
+    override var canBecomeKey: Bool { !KeyablePanel.passing }
     override var canBecomeMain: Bool { false }
     /// The mouse on the capsule, seen before anything handles it. True: nothing else has to.
     var onMouse: ((NSEvent) -> Bool)?
@@ -758,6 +777,16 @@ struct PillView: View {
                                 .foregroundStyle(.white.opacity(0.72))
                                 .padding(.leading, left ? 50 : 56)
                                 .padding(.bottom, 10)
+                        }
+                        if let line = activity.line, line.asks, !sphere {
+                            HStack(spacing: 6) {
+                                if line.hears { Image(systemName: "mic.fill").font(.system(size: 11)) }
+                                Text(line.hears ? L("Dis « oui » ou « non », ou clique.") : L("Clique, ou tiens %@ et dis « oui ».", HotKey.words ?? L("le raccourci")))
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .padding(.leading, left ? 50 : 56)
+                            .padding(.bottom, 10)
                         }
                         if !beside && !sphere && activity.line == nil && activity.countdown == nil && !activity.failed && live && (layout.hover || layout.typing || !activity.micOn) {
                             HStack(spacing: 2) { Spacer(minLength: 0); extraButtons }.padding(.trailing, 6).frame(width: hung - 12)

@@ -527,6 +527,7 @@ private final class HandStage {
             let behind = Behind(session, edge: NotchEdge())
             (behind.now, behind.isDown, behind.press) = ({ clock }, { down }, { _ in })
             behind.makeEar = { ears.append(SelfTest.FakeEar()); return ears[ears.count - 1] }
+            behind.deaf = { "essai" }
             behind.work?.makeBrain = { let brain = BrainProcess(); brain.testCommand = ["/usr/bin/python3", "-u", script.path, sent.path]; return brain }
             return behind
         }

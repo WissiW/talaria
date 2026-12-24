@@ -223,7 +223,7 @@ enum FastPath {
         guard lead.isEmpty || agrees(lead, kind) else { return nil }
         return said[at...].drop { holds.contains($0) || afterHolds.contains($0) }.joined(separator: " ")
     }
-    private static let readings = ["que je", "je", "laisse moi"].flatMap { who in
+    private static let readings: [String] = ["que je", "je", "laisse moi"].flatMap { who in
         (who == "laisse moi" ? ["lire", "relire", "voir", "regarder", "verifier", "reflechir"] : ["lis", "lise", "relis", "relise", "regarde", "verifie", "reflechis", "reflechisse"]).map { "\(who) \($0)" }
     } + ["je vais lire", "je vais regarder", "je vais voir", "je finis de lire", "je suis en train de lire", "il faut", "faut", "je le lis", "je la lis", "je les lis", "je le relis", "je la relis",
          "je vois pas", "je vois rien", "laisse moi le temps de lire", "laisse moi le temps", "laisse moi le lire", "laisse moi un", "laisse moi une", "laisse moi deux", "donne moi un", "donne moi une", "donne moi deux",

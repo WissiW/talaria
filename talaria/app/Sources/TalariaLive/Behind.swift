@@ -32,6 +32,12 @@ final class Behind {
 
     // The Mac; the self-test puts its own.
     var makeEar: () -> Ear = { MacEar() }
+    /// Why a yes cannot be said without the key now. Nil: it can.
+    var deaf: () -> String? = {
+        if !Activity.shared.micOn { return "micro coupé" }  // they do not want to be heard
+        if OtherSound.plays { return "le Mac joue du son" }  // a page, a film or a call could say « oui »
+        return MacEar.ready ? nil : "pas de reconnaissance vocale ici"
+    }
     var now: () -> TimeInterval = { GetCurrentEventTime() }  // the clock of the key's own events
     var isDown: () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(Settings.shared.data.hotKeyCode)) }
     /// The person has just let go of the key and waits for the field: it takes the keyboard.
@@ -79,8 +85,8 @@ final class Behind {
         pill.onStop = { [weak self] in self?.stop() }
         pill.onClose = { [weak self] in self?.tuck(); self?.pill.releaseKeys() }  // a sphere that waits may take its place
         pill.onOpen = { [weak self] in self?.opened() }
-        pill.onYes = { [weak self] _ in self?.reply(.yes) }
-        pill.onCancel = { [weak self] in self?.reply(.no) }
+        pill.onYes = { [weak self] _ in self?.reply(.yes, "d'un clic") }
+        pill.onCancel = { [weak self] in self?.reply(.no, "d'un clic") }
         pill.onChoose = { [weak self] number in self?.reply(.pick(number)) }
         pill.onSubmit = { [weak self] text, _ in if let self { self.understood(text, of: self.turn) } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -160,6 +166,7 @@ final class Behind {
         if ![.pressed, .hold].contains(step), holds[turn] == 0 { holds[turn] = key.lasted }
         switch step {
         case .pressed:
+            deafenAnswer()  // one microphone at a time: this key's, or the conversation's
             if brief { brief = false; turn += 1 }  // pressed again without waiting: one press, not two
             pill.hangsOn = pill.mainScreen()  // the screen of the window in use when the key goes down
             hush(true, false)
@@ -325,6 +332,7 @@ final class Behind {
     }
 
     private func write(_ line: Activity.Line, _ choices: [Choice] = [], stops: (() -> String)? = nil) {
+        deafenAnswer()
         shown += 1
         self.stops = stops
         aside(true)
@@ -357,6 +365,7 @@ final class Behind {
     }
 
     private func putAway() {
+        deafenAnswer()
         shown += 1
         own = false
         activity.dropChoices()
@@ -427,7 +436,12 @@ final class Behind {
         var consent: Bool { line.asks }
     }
     private var waiting: [Slip] = []
-    private var out: (slip: Slip, open: Bool)?
+    private var out: (slip: Slip, open: Bool)? {
+        didSet {
+            guard let old = oldValue, old.open, out?.slip.id != old.slip.id else { return }
+            Trace.log(String(format: "DERRIÈRE \(old.slip.id) : quitte l'écran, %.1f s après", Date().timeIntervalSince(since)))
+        }
+    }
     /// An open conversation asks for the yes itself: one voice, one question, one place to answer. Nil: none is open. False: not now.
     var canAsk: () -> Bool? = { nil }
     var ask: (Slip, @escaping (SessionController.Told) -> Void) -> Void = { _, _ in }
@@ -562,6 +576,7 @@ final class Behind {
             later(12, expire)  // they are doing something else: time to look up
         }
         Trace.log("DERRIÈRE \(slip.id) : \(!open ? slip.folded ? "sa sphère seule" : "annoncée, à ouvrir d'un clic" : slip.consent ? "sa question à l'écran" : "à l'écran")")
+        if open, slip.consent { hearAnswer(slip, until: Date().addingTimeInterval(10)) }
     }
     private var presented = Date()
     private var since = Date()  // when this one took the place of what was there
@@ -607,9 +622,62 @@ final class Behind {
         if activity.line?.field != true { pill.releaseKeys() }  // they go on typing where they were
     }
 
-    private func reply(_ reply: Reply) {
+    // MARK: A yes said without the key
+
+    /// While their question is there, ten seconds at most: a « oui » or a « non » by itself, written down on this Mac. Whatever else is said is
+    /// thrown away, and never asks for anything. The line under the question says when it hears.
+    private var answerEar: Ear?
+
+    private func hearAnswer(_ slip: Slip, until end: Date) {
+        guard !front().open else { return }  // the conversation has the microphone
+        if let why = deaf() { return Trace.log("DERRIÈRE \(slip.id) : n'écoute pas sans la touche, \(why)") }
+        let ear = makeEar()
+        answerEar = ear
+        ear.onSound = { [weak self, weak ear] _ in
+            if let self, let ear, self.answerEar === ear, self.activity.line?.hears == false { self.activity.line?.hears = true }
+        }
+        ear.onEnd = { [weak self, weak ear] _ in if let self, let ear, self.answerEar === ear { self.deafenAnswer() } }
+        ear.open()
+        judgeAnswer(slip, ear, "", Date(), until: end)
+    }
+
+    private func deafenAnswer() {
+        answerEar?.drop()
+        answerEar = nil
+        if activity.line?.hears == true { activity.line?.hears = false }
+    }
+
+    /// Its words, once they have stopped coming: 0.6 s for an answer, as in the conversation, and longer for what is none.
+    private func judgeAnswer(_ slip: Slip, _ ear: Ear, _ last: String, _ since: Date, until end: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak ear] in
+            guard let self, let ear, self.answerEar === ear else { return }
+            let words = Activity.tidy(ear.words), now = Date(), since = words == last ? since : now, still = now.timeIntervalSince(since)
+            if !words.isEmpty, still >= 0.6 {
+                let said = FastPath.reply(words, kind: slip.kind)
+                if said == .yes && !FastPath.hangs(words) || said == .no {
+                    // The sound that began meanwhile may have said it.
+                    guard self.deaf() == nil else { return self.deafenAnswer() }
+                    return self.reply(said == .yes ? .yes : .no, "dit sans la touche")
+                }
+                // Something else: what comes next is heard by itself.
+                if ![.waits, .more].contains(said), still >= 1.5 {
+                    self.answerEar = nil
+                    ear.drop()
+                    if now < end { return self.hearAnswer(slip, until: end) }
+                    self.activity.line?.hears = false
+                    return
+                }
+            }
+            if now >= end, words.isEmpty || still >= 1.5 { return self.deafenAnswer() }
+            self.judgeAnswer(slip, ear, words, since, until: end)
+        }
+    }
+
+    private func reply(_ reply: Reply, _ how: String = "") {
         guard let (slip, open) = out, open, let answer = slip.answer else { return }
         if reply == .yes, Date().timeIntervalSince(since) < 0.5 { return }  // meant for what was there before
+        deafenAnswer()
+        if !how.isEmpty { Trace.log("DERRIÈRE \(slip.id) : \(reply == .yes ? "oui" : "non"), \(how)") }
         out = nil  // answered once
         pill.releaseKeys()
         own = true

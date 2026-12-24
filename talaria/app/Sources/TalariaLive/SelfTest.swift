@@ -1148,9 +1148,23 @@ enum SelfTest {
         look { shared.asked("x"); shared.says("Ton appel avec Sarah est demain à 16 h.") }
         Thread.sleep(forTimeInterval: 1)
         _ = shot("la barre") { [edge.panel, pill.testPanel()] }
+        // A click gave it the keyboard: it gives it back and stays there. macOS alone knows whether a window is on the screen.
+        var away = 0, took = 0
+        for _ in 0..<5 {
+            if look({ pill.testTakeKeys() }) { took += 1 }
+            Thread.sleep(forTimeInterval: 0.2)
+            look { pill.releaseKeys() }
+            for _ in 0..<40 {
+                let number = CGWindowID(look { pill.testPanel()?.windowNumber ?? 0 })
+                if (CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [[String: Any]])?.first?[kCGWindowIsOnscreen as String] as? Bool != true { away += 1 }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+        let kept = look { pill.testPanel()?.isKeyWindow == true }
         look { pill.hide(); shared.atTop = false; shared.phase = .idle }
         Thread.sleep(forTimeInterval: 0.6)
         guard let halo else { return line(skipped) }
+        check("Un clic lui a donné le clavier : elle le rend sans quitter l'écran", away == 0 && !kept, "clavier pris \(took) fois sur 5, absente \(away) fois sur 200, gardé : \(kept)")
         let width = halo.pixelsWide, height = halo.pixelsHigh, scale = CGFloat(width) / (208 + 2 * EdgeView.margin)
         func ink(_ x: Int, _ y: Int) -> CGFloat { halo.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
         let side = Int((EdgeView.margin - 0.75) * scale), corners = [ink(0, height - 1), ink(width - 1, height - 1)], sides = [ink(side, height / 3), ink(width - 1 - side, height / 3)]
@@ -1359,7 +1373,8 @@ enum SelfTest {
         pill.countdown(nil); wait(0.8)
         ask(903)
         let moved = click(x + 10)
-        check("« Oui » venu sous une souris immobile : le clic qui partait ne le dit pas, le suivant oui (\(place))", x != 999 && [first, double, again, moved] == [0, 0, 1, 1], "\(x) : \(first), \(double), \(again), \(moved)")
+        let counted: [Int] = [first, double, again, moved], wanted: [Int] = [0, 0, 1, 1]
+        check("« Oui » venu sous une souris immobile : le clic qui partait ne le dit pas, le suivant oui (\(place))", x != 999 && counted == wanted, "\(x) : \(first), \(double), \(again), \(moved)")
         pill.countdown(nil)
         look { pill.onYes = nil; pill.mouse = real }
         wait(0.5)
@@ -1680,6 +1695,7 @@ enum SelfTest {
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
             return session
         }
+        var deaf: String? = "essai"
         let behind = look { () -> Behind in
             let behind = Behind(session, edge: edge)
             behind.pill.mainScreen = { air }
@@ -1692,6 +1708,7 @@ enum SelfTest {
             behind.touched = { idle }
             behind.openField = {}  // the keyboard stays where it is
             behind.fullScreen = { full }
+            behind.deaf = { deaf }
             behind.pace = 0.2
             behind.work?.look = { spot }
             behind.work?.clock = { Date(timeIntervalSinceNow: away) }
@@ -2119,6 +2136,66 @@ enum SelfTest {
         ask("oui vas-y", reads: false)
         check("« Oui, vas-y », dit touche tenue : l'agent commence, une fois", until { handedOver() == given + 1 } && sent("task").last?["agent"] as? String == "Compare les trois devis", "\(handedOver() - given), \(sent("task").last ?? [:])")
         ask("Compare les trois devis"); _ = until { !text().isEmpty }; fresh()
+
+        // Said without the key, while the question is there.
+        func hears() -> Bool { look { behind.activity.line?.hears == true } }
+        /// The question, and the ear that is open for it.
+        func question(_ words: String = "Compare les trois devis", _ card: String? = nil) -> FakeEar? {
+            fresh(); given = handedOver()
+            ask(words, reads: false); _ = until(8) { text() == card ?? devis }
+            let ear = look { ears.last }
+            look { ear?.onSound?(0.02) }; wait(0.3)
+            return ear?.isOpen == true ? ear : nil
+        }
+        look { deaf = nil }
+        var near = question()
+        check("Une question en haut écoute sans la touche, et le dit", near != nil && hears() && mode() == .confirm, "\(hears()), \(mode())")
+        look { near?.words = "Ou" }; wait(0.3); look { near?.words = "Oui." }
+        let early = until(0.4) { handedOver() > given }
+        check("« Oui », dit sans la touche : l'agent commence, une fois, et le micro se ferme", !early && until { handedOver() == given + 1 } && look { near?.dropped == true && !hears() }, "\(early), \(handedOver() - given)")
+        check("… et elle dit aussitôt qu'elle s'en occupe", [L("Je préviens ton agent…"), atWork].contains(text()), text())
+        wait(0.5)
+        check("… une seule fois", handedOver() == given + 1, "\(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        near = question()
+        look { near?.words = "Non." }
+        check("« Non », dit sans la touche : rien ne se fait, la question s'en va", until { gone() } && handedOver() == given && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
+        for words in ["Oui mais seulement ceux de mai", "Tu veux du café ?", "Oui, il vient demain", "Attends, je lis", "Envoie-le à Paul"] {
+            near = question(); let tasks = sent("task").count
+            look { near?.words = words }; wait(2)
+            check("« \(words) », dit autour : ni oui, ni demande ; la question reste", text() == devis && handedOver() == given && sent("task").count == tasks, "\(handedOver() - given), \(text())")
+        }
+        near = question()
+        look { near?.words = "Tu veux du café ?" }
+        _ = until(3) { look { ears.last !== near } }; wait(0.1)
+        let next = look { ears.last }
+        look { next?.words = "Oui" }
+        check("Après d'autres mots, un « oui » seul compte", next !== near && until { handedOver() == given + 1 }, "\(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        near = question()
+        look { deaf = "le Mac joue du son"; near?.words = "Oui" }; wait(1.2)
+        check("Un son du Mac s'y met : son « oui » n'en est pas un, et elle n'écoute plus", handedOver() == given && text() == devis && !hears() && look { near?.dropped == true }, "\(handedOver() - given), \(text())")
+        near = question()
+        check("Du son joue déjà : aucun micro ne s'ouvre", near == nil && !hears() && text() == devis, "\(hears())")
+        look { deaf = nil }
+        near = question()
+        look { down = true; behind.key(down: true, at: clock) }
+        check("La touche descend : ce micro se ferme avant l'autre", look { near?.dropped == true } && !hears(), "")
+        press(0.6); look { ears.last?.onEnd?(.words("oui")) }
+        check("… et « oui », touche tenue, compte comme avant", until { handedOver() == given + 1 }, "\(handedOver() - given)")
+        ask("stop", reads: false); wait(1.2)
+        near = question()
+        look { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil) }; wait(0.3)
+        look { near?.words = "Oui" }; wait(1)
+        check("Plus personne devant l'écran : le micro se ferme", look { near?.dropped == true } && handedOver() == given, "\(handedOver() - given)")
+        near = question()
+        wait(10)
+        check("Dix secondes, et il se ferme ; la question reste, et dit comment répondre", look { near?.dropped == true } && !hears() && text() == devis, "\(hears()), \(text())")
+        near = question()
+        look { near?.onEnd?(.noMicrophone("essai")) }; wait(0.2)
+        check("Son micro ne s'ouvre pas : la question reste, sans un mot de plus", !hears() && text() == devis && mode() == .confirm, text())
+        look { deaf = "essai" }; fresh()
+
         ask("ferme la fenêtre"); _ = until { text() == screen }; wait(0.6)
         ask("arrête tout", reads: false)
         check("« Arrête tout », touche tenue, devant une question : l'agent s'arrête aussi", text() == L("J'ai arrêté ton agent."), text())
@@ -3033,8 +3110,12 @@ enum SelfTest {
             ]
             let pressed = changed.filter { moves($0.1, $0.2) }.map(\.0)
             check("Ce que la page dit a changé pendant la carte : rien n'est appuyé", pressed.isEmpty, "\(changed.count - pressed.count) sur \(changed.count) \(pressed)")
-            let lively = [(mine + tail, mine + tail), (["# Alice", "Vue il y a 2 min"] + tail, ["# Alice", "Vue il y a 5 min"] + tail), (["# Commentaires (12)", "Très bien."] + save, ["# Commentaires (13)", "Merci.", "Très bien."] + save), (["# Alice", "Salut"] + save, ["# Alice", "Salut", "Tout va bien"] + save),
-                          (["# Alice", "| # Tendances"] + save, ["# Alice", "| # Vu ailleurs"] + save)].filter { !moves($0.0, $0.1) }
+            let alike: [([String], [String])] = [
+                (mine + tail, mine + tail), (["# Alice", "Vue il y a 2 min"] + tail, ["# Alice", "Vue il y a 5 min"] + tail),
+                (["# Commentaires (12)", "Très bien."] + save, ["# Commentaires (13)", "Merci.", "Très bien."] + save), (["# Alice", "Salut"] + save, ["# Alice", "Salut", "Tout va bien"] + save),
+                (["# Alice", "| # Tendances"] + save, ["# Alice", "| # Vu ailleurs"] + save),
+            ]
+            let lively = alike.filter { !moves($0.0, $0.1) }
             check("… une heure, un compteur ou un message de plus n'arrêtent pas un bouton connu", lively.isEmpty, "\(lively)")
 
             // More in it than is read at once: nothing says what is around its buttons.
@@ -6682,10 +6763,12 @@ enum SelfTest {
         room.copy("ls")
         let chosen = "? " + L("Je colle dans le terminal ce qui est sélectionné ?")
         func pick(_ name: String) -> String { room.front(["Terminal"], [("AXMenuItem", name)]); return room.ask([("click", ["label": name])]).shown }
-        all("Un collage se reconnaît sous tous ses noms", ["cmd+vkey", "cmd+v_", "cmd+-v", "cmd+v key", "ctrl+cmd+v"].map { ($0, room.ask([press($0)]).shown, pastes("ls")) }
-            + ["Coller", "Coller le texte échappé", "Einsetzen", "Text mit Steuerzeichen einsetzen", "Pegar texto escapado"].map { ($0, pick($0), pastes("ls")) }
-            + ["Coller la sélection", "Paste Selection", "Pegar la selección", "Auswahl einsetzen"].map { ($0, pick($0), chosen) }
-            + [("cmd+shift+v", room.ask([press("cmd+shift+v", asked: true), press("return")]).shown, chosen + " ; " + lost("(…)"))])
+        var pastings: [(String, String, String)] = []
+        for keys in ["cmd+vkey", "cmd+v_", "cmd+-v", "cmd+v key", "ctrl+cmd+v"] { pastings.append((keys, room.ask([press(keys)]).shown, pastes("ls"))) }
+        for name in ["Coller", "Coller le texte échappé", "Einsetzen", "Text mit Steuerzeichen einsetzen", "Pegar texto escapado"] { pastings.append((name, pick(name), pastes("ls"))) }
+        for name in ["Coller la sélection", "Paste Selection", "Pegar la selección", "Auswahl einsetzen"] { pastings.append((name, pick(name), chosen)) }
+        pastings.append(("cmd+shift+v", room.ask([press("cmd+shift+v", asked: true), press("return")]).shown, chosen + " ; " + lost("(…)")))
+        all("Un collage se reconnaît sous tous ses noms", pastings)
         hermes(room, approvals: "off")
         let unsaid = room.ask([press("cmd+shift+v")]), copiedOff = room.ask([type("echo MIRABELLE", "screen")])
         hermes(room, approvals: "manual")
@@ -6929,31 +7012,52 @@ enum SelfTest {
         defer { nameless([]) }
 
         // 1. Every way to do it: one question, nothing leaves on a no and the words stay; on a yes it leaves.
-        let ways: [(String, () -> Void, [Step])] = [
-            ("le bouton", slack, [type("ok"), click("Envoyer")]), ("« Clique sur Envoyer »", slack, [type("ok"), click("Envoyer", ["_mark": ["asked": true]])]),
-            ("Entrée", slack, [type("ok"), press("return")]), ("tapé et envoyé d'un coup", slack, [type("ok", enter: true)]), ("⌃↩", slack, [type("ok"), press("ctrl+return")]),
-            ("⌘↩ dans un mail", mail, [type("ok"), press("cmd+return")]), ("⌘⇧D dans un mail", mail, [type("ok"), press("cmd+shift+d")]),
-            ("⌘↩ sur une page", issue, [type("ok"), press("cmd+return")]), ("⌘↩ dans une app inconnue", app("Suivi", "Commentaire"), [type("ok"), press("cmd+return")]), ("⌘↩ dans une app inconnue, champ sans rapport", app("Suivi", "Description"), [type("ok"), press("cmd+return")]),
-            ("Publier", issue, [type("ok"), click("Publier")]), ("Submit", page("https://suivi.example/", "Contact", "Submit"), [type("ok"), click("Submit")]),
-            ("un bouton annoncé", page("https://suivi.example/", "Contact", "OK"), [type("ok"), click("OK", send)]), ("Entrée annoncée", issue, [type("ok"), press("return", send)]),
-            ("tapé et envoyé d'un coup, annoncé", issue, [type("ok", enter: true, send)]), ("« publier » annoncé", issue, [type("ok"), press("return", ["intent": "publish"])]),
-            ("un texte à envoyer, puis Entrée", issue, [type("ok", send), press("return")]),
-            ("un texte à envoyer, puis un bouton sans nom", { issue(); nameless(["AXButton", "AXWebArea", "AXWindow"]) }, [type("ok", send), icon]),
-            ("un bouton sans nom d'une messagerie", { slack(); nameless(["AXButton", "AXWindow"]) }, [type("ok"), icon]), ("rien de lisible sous le clic", slack, [type("ok"), icon]),
-            ("espace sur le bouton", { room.front(["Mail"], [("AXButton", "Envoyer")], focus: ("Envoyer", ["AXButton", "AXWindow"])) }, [press("space")]),
-            ("taper « dans » le bouton", slack, [type("ok", ["label": "Envoyer"])]),
-            ("une question à un assistant", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok", enter: true, send)]), ("son bouton", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok"), click("Envoyer le message")]),
-            ("Entrée dans l'app d'un assistant", app("ChatGPT", "Message ChatGPT"), [type("ok"), press("return")]),
-            ("un choix qui ouvre un lien à tous", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXRadioButton", "Anyone with the link")]) }, [click("Anyone with the link")]),
-            ("espace sur ce choix", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXCheckBox", "Anyone with the link")], focus: ("Anyone with the link", ["AXCheckBox", "AXWebArea", "AXWindow"])) }, [press("space")]),
-            ("Répondre", box("Votre réponse", "Répondre"), [type("ok"), click("Répondre")]), ("Poster", box("Quoi de neuf ?", "Poster"), [type("ok"), click("Poster")]), ("Tweeter", box("Quoi de neuf ?", "Tweeter"), [type("ok"), click("Tweeter")]),
-            ("Antworten", box("Deine Antwort", "Antworten"), [type("ok"), click("Antworten")]), ("Responder", box("Tu respuesta", "Responder"), [type("ok"), click("Responder")]), ("Mettre en ligne", issue2, [type("ok"), click("Mettre en ligne")]),
-            ("un commentaire qu'on enregistre", box("Ajouter un commentaire", "Enregistrer"), [type("ok"), click("Enregistrer")]), ("Entrée dans un commentaire", box("Ajouter un commentaire", "OK"), [type("ok"), press("return")]),
-            ("Entrée dans un champ qui sert à deux choses", app("Slack", "Rechercher ou écrire un message", chat: true), [type("ok"), press("return")]),
-            ("une flèche", { room.front(["Slack"], title: "Paul Martin", chat: true, [("AXTextArea", "Message"), ("AXButton", "Arrow up")], focus: ("Message", area)) }, [type("ok"), click("Arrow up")])]
-            + ["Mattermost", "Element", "Skype", "LINE", "Beeper"].map { name in ("Entrée dans \(name)", { room.front([name], title: "Paul Martin", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", area)) }, [type("ok"), press("return")]) }
-            + ["https://x.com/messages/12", "https://app.element.io/#/room/x", "https://messages.google.com/web/conversations/1"].map { url in
-                ("Entrée sur \(url)", { room.front(["Google Chrome"], page: url, title: "Paul", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", inPage)) }, [type("ok"), press("return")]) }
+        // One at a time: an older compiler gives up on all of them at once.
+        var ways: [(String, () -> Void, [Step])] = []
+        func way(_ name: String, _ before: @escaping () -> Void, _ steps: [Step]) { ways.append((name, before, steps)) }
+        way("le bouton", slack, [type("ok"), click("Envoyer")])
+        way("« Clique sur Envoyer »", slack, [type("ok"), click("Envoyer", ["_mark": ["asked": true]])])
+        way("Entrée", slack, [type("ok"), press("return")])
+        way("tapé et envoyé d'un coup", slack, [type("ok", enter: true)])
+        way("⌃↩", slack, [type("ok"), press("ctrl+return")])
+        way("⌘↩ dans un mail", mail, [type("ok"), press("cmd+return")])
+        way("⌘⇧D dans un mail", mail, [type("ok"), press("cmd+shift+d")])
+        way("⌘↩ sur une page", issue, [type("ok"), press("cmd+return")])
+        way("⌘↩ dans une app inconnue", app("Suivi", "Commentaire"), [type("ok"), press("cmd+return")])
+        way("⌘↩ dans une app inconnue, champ sans rapport", app("Suivi", "Description"), [type("ok"), press("cmd+return")])
+        way("Publier", issue, [type("ok"), click("Publier")])
+        way("Submit", page("https://suivi.example/", "Contact", "Submit"), [type("ok"), click("Submit")])
+        way("un bouton annoncé", page("https://suivi.example/", "Contact", "OK"), [type("ok"), click("OK", send)])
+        way("Entrée annoncée", issue, [type("ok"), press("return", send)])
+        way("tapé et envoyé d'un coup, annoncé", issue, [type("ok", enter: true, send)])
+        way("« publier » annoncé", issue, [type("ok"), press("return", ["intent": "publish"])])
+        way("un texte à envoyer, puis Entrée", issue, [type("ok", send), press("return")])
+        way("un texte à envoyer, puis un bouton sans nom", { issue(); nameless(["AXButton", "AXWebArea", "AXWindow"]) }, [type("ok", send), icon])
+        way("un bouton sans nom d'une messagerie", { slack(); nameless(["AXButton", "AXWindow"]) }, [type("ok"), icon])
+        way("rien de lisible sous le clic", slack, [type("ok"), icon])
+        way("espace sur le bouton", { room.front(["Mail"], [("AXButton", "Envoyer")], focus: ("Envoyer", ["AXButton", "AXWindow"])) }, [press("space")])
+        way("taper « dans » le bouton", slack, [type("ok", ["label": "Envoyer"])])
+        way("une question à un assistant", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok", enter: true, send)])
+        way("son bouton", page("https://chatgpt.com/", "ChatGPT", "Envoyer le message"), [type("ok"), click("Envoyer le message")])
+        way("Entrée dans l'app d'un assistant", app("ChatGPT", "Message ChatGPT"), [type("ok"), press("return")])
+        way("un choix qui ouvre un lien à tous", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXRadioButton", "Anyone with the link")]) }, [click("Anyone with the link")])
+        way("espace sur ce choix", { room.front(["Google Chrome"], page: "https://drive.example/", title: "Partager", chat: nil, [("AXCheckBox", "Anyone with the link")], focus: ("Anyone with the link", ["AXCheckBox", "AXWebArea", "AXWindow"])) }, [press("space")])
+        way("Répondre", box("Votre réponse", "Répondre"), [type("ok"), click("Répondre")])
+        way("Poster", box("Quoi de neuf ?", "Poster"), [type("ok"), click("Poster")])
+        way("Tweeter", box("Quoi de neuf ?", "Tweeter"), [type("ok"), click("Tweeter")])
+        way("Antworten", box("Deine Antwort", "Antworten"), [type("ok"), click("Antworten")])
+        way("Responder", box("Tu respuesta", "Responder"), [type("ok"), click("Responder")])
+        way("Mettre en ligne", issue2, [type("ok"), click("Mettre en ligne")])
+        way("un commentaire qu'on enregistre", box("Ajouter un commentaire", "Enregistrer"), [type("ok"), click("Enregistrer")])
+        way("Entrée dans un commentaire", box("Ajouter un commentaire", "OK"), [type("ok"), press("return")])
+        way("Entrée dans un champ qui sert à deux choses", app("Slack", "Rechercher ou écrire un message", chat: true), [type("ok"), press("return")])
+        way("une flèche", { room.front(["Slack"], title: "Paul Martin", chat: true, [("AXTextArea", "Message"), ("AXButton", "Arrow up")], focus: ("Message", area)) }, [type("ok"), click("Arrow up")])
+        for name in ["Mattermost", "Element", "Skype", "LINE", "Beeper"] {
+            way("Entrée dans \(name)", { room.front([name], title: "Paul Martin", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", area)) }, [type("ok"), press("return")])
+        }
+        for url in ["https://x.com/messages/12", "https://app.element.io/#/room/x", "https://messages.google.com/web/conversations/1"] {
+            way("Entrée sur \(url)", { room.front(["Google Chrome"], page: url, title: "Paul", chat: nil, [("AXTextArea", "Écrire")], focus: ("Écrire", inPage)) }, [type("ok"), press("return")])
+        }
         var wrong: [String] = []
         for (what, front, steps) in ways {
             for yes in [false, true] {

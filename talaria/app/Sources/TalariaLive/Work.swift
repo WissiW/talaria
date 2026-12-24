@@ -510,6 +510,7 @@ final class Work {
             request.more["agent"] = order
             self.latest = request.id
             self.starting[request.id] = request
+            self.top.show(self.doing(request, L("Je préviens ton agent…")))  // until it has begun, or cannot
             self.post(request)
             return true
         })

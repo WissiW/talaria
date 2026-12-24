@@ -68,6 +68,9 @@ final class MacEar: Ear {
         }
     }
 
+    /// It can listen at once: nothing to ask macOS for, and this Mac knows the language.
+    static var ready: Bool { missing == nil && recognizer() != nil }
+
     enum Missing { case microphone, speech, refusedMicrophone, refusedSpeech }
     private static var missing: Missing? { missing(AVCaptureDevice.authorizationStatus(for: .audio), SFSpeechRecognizer.authorizationStatus()) }
 

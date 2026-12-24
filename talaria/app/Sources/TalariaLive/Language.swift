@@ -472,6 +472,12 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I can't find the window you were talking about any more.", "Ya no encuentro la ventana de la que hablabas.", "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."),
     "Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.":
         ("Shall I give this to your agent? It can use your accounts without asking you again.", "¿Se lo paso a tu agente? Puede usar tus cuentas sin volver a preguntarte.", "Soll ich das deinem Agenten geben? Er kann deine Konten nutzen, ohne noch mal zu fragen."),
+    "Dis « oui » ou « non », ou clique.":
+        ("Say “yes” or “no”, or click.", "Di «sí» o «no», o haz clic.", "Sag „ja“ oder „nein“, oder klick."),
+    "Clique, ou tiens %@ et dis « oui ».":
+        ("Click, or hold %@ and say “yes”.", "Haz clic, o mantén %@ y di «sí».", "Klick, oder halt %@ und sag „ja“."),
+    "Je préviens ton agent…":
+        ("I'm telling your agent…", "Aviso a tu agente…", "Ich sage deinem Agenten Bescheid…"),
     "Clique, ou tiens %@ et dis son numéro.":
         ("Click, or hold %@ and say its number.", "Haz clic, o mantén %@ y di su número.", "Klick, oder halt %@ und sag die Nummer."),
     "Je finis la demande d'avant, puis je m'occupe de celle-ci.":

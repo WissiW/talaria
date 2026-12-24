@@ -27,6 +27,12 @@ class Kept(dict):
         return commands.choose(self.read, self.__setitem__, **fields)
 
 
+@pytest.fixture(autouse=True)
+def no_apps(monkeypatch):
+    """Not the apps of the computer that runs this: Windows can take more than ten seconds to list them."""
+    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {})
+
+
 @pytest.fixture
 def hermes_voices(monkeypatch):
     Hermes(monkeypatch)
@@ -175,7 +181,6 @@ def test_an_address_protects_its_whole_site(typed, site):
                                    "localhost", "192.168.1.1", "file:///etc/hosts", ".", "x" * 300 + ".fr"])
 def test_what_names_no_site_is_refused(monkeypatch, typed):
     monkeypatch.setenv("TALARIA_LANG", "fr")
-    monkeypatch.setattr(driver, "_cached_apps", lambda platform: {})   # not the apps of the computer that runs this
     kept = Kept()
     assert kept.choose(protect=typed) == {"ok": False, "error": "Pour un site, colle son adresse, par exemple mabanque.fr."}
     assert kept == {}

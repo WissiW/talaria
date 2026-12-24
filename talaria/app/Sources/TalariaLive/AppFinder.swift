@@ -156,11 +156,14 @@ enum AppFinder {
 }
 
 
-/// A value shared between threads, behind a lock.
-final class Locked<Value>: @unchecked Sendable {
+/// A value shared between threads, behind a lock. `@Locked var`: read by some while others replace it.
+@propertyWrapper final class Locked<Value>: @unchecked Sendable {
     private var value: Value
     private let lock = NSLock()
     init(_ value: Value) { self.value = value }
+    convenience init(wrappedValue: Value) { self.init(wrappedValue) }
+    var wrappedValue: Value { get { withLock { $0 } } set { withLock { $0 = newValue } } }
+    var projectedValue: Locked<Value> { self }
     func withLock<T>(_ body: (inout Value) -> T) -> T { lock.lock(); defer { lock.unlock() }; return body(&value) }
 }
 

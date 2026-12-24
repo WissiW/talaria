@@ -10,9 +10,9 @@ final class ScreenStreamer {
     var onHidden: (() -> Void)?
 
     private(set) var displayBounds = CGDisplayBounds(CGMainDisplayID())
-    private var filter: SCContentFilter?
+    @Locked private var filter: SCContentFilter? = nil   // emptied by stop() on any thread, like the timer, while others read it
     private let configuration = SCStreamConfiguration()
-    private var timer: DispatchSourceTimer?
+    @Locked private var timer: DispatchSourceTimer? = nil
     private let queue = DispatchQueue(label: "talaria.screen")
     private var busy = false
     private var lastSignature = 0
@@ -58,12 +58,14 @@ final class ScreenStreamer {
             }
             throw TalariaError(L("Aucun écran à partager."))
         }
-        leaveOut(Veil.Cover(), of: content)
-        displays = content.displays
-        widest = maxWidth
-        show(display)
-        configuration.showsCursor = true
-        configuration.capturesAudio = false
+        queue.sync {   // a picture begun before may still be reading them
+            leaveOut(Veil.Cover(), of: content)
+            displays = content.displays
+            widest = maxWidth
+            show(display)
+            configuration.showsCursor = true
+            configuration.capturesAudio = false
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.2, repeating: interval)

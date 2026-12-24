@@ -4,11 +4,12 @@ import Foundation
 /// and decides the actions, on the user's own model access in Hermes (the Hermes subscription by default).
 /// JSON lines in and out; the model's credential never leaves Hermes.
 final class BrainProcess {
-    var onMessage: (([String: Any]) -> Void)?
-    var onExit: ((String) -> Void)?
+    // It is asked, told, stopped and handed over on several threads, while two more listen to it.
+    @Locked var onMessage: (([String: Any]) -> Void)? = nil
+    @Locked var onExit: ((String) -> Void)? = nil
 
-    private var process: Process?
-    private var input: FileHandle?
+    @Locked private var process: Process? = nil
+    @Locked private var input: FileHandle? = nil
     private let writes = DispatchQueue(label: "talaria.brain.write")
     private let lock = NSLock()
     private var pending = Data()

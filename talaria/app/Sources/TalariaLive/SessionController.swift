@@ -31,7 +31,7 @@ final class SessionController {
     private let brainLock = NSLock()
     private var currentBrain = BrainProcess()
     var agenda = Agenda()   // the self-test gives it a stand-in calendar
-    private var engine = "gemini"
+    @Locked private var engine = "gemini"   // asked on every thread
     private var called = false   // the brain has a voice session open, or is opening it
     private let talk = NSLock()
     private var utterance = "" { didSet { if !utterance.hasPrefix(oldValue) { (judged, ownFrom) = (0, 0) } } }
@@ -124,7 +124,7 @@ final class SessionController {
     var frontPID: () -> pid_t? = { Inspector.frontApp()?.processIdentifier }
     private let safety = SafetyGuard()
     // Gemini Live: the numbered controls go with the frames, when nobody is talking and nothing runs.
-    private var controlsTold = ""
+    @Locked private var controlsTold = ""
     private var toolsRunning = false
     private var agentUntil = Date.distantPast   // the Hermes agent works on what it was handed, until then at most (under talk)
     private var heardAt = Date.distantPast
@@ -1310,7 +1310,8 @@ final class SessionController {
     private func endGPT(waitForRelease: Bool) {
         guard useGPT else { return }
         if agentWorks, !waitForRelease, let onLeaving {
-            let old = brain, fresh = BrainProcess(), words = agentWords
+            talk.lock(); let words = agentWords; talk.unlock()
+            let old = brain, fresh = BrainProcess()
             fresh.testCommand = old.testCommand
             brain = fresh
             wireBrain()
@@ -2492,8 +2493,7 @@ final class SessionController {
         // The one taken while the user spoke will do, unless the Mac has tried something itself since (`note`).
         let frame = picture(since: note == nil ? asked.addingTimeInterval(-1.5) : asked)
         _ = reading.wait(timeout: .now() + 0.6)
-        _ = behindRead.wait(timeout: .now() + 0.6)
-        let behind = behindBox.value
+        let behind = behindRead.wait(timeout: .now() + 0.6) == .success ? behindBox.value : nil   // late, it may be writing it now
         // "marks": these hands show what the brain marks, and start no order for the agent before it is agreed to.
         // "agenda": the user's calendar can be read here, but not for an errand, whose answer goes back to a model.
         var task: [String: Any] = ["type": "task", "id": id, "text": text, "context": contextLine(), "marks": true, "agenda": !errand]

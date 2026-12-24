@@ -50,6 +50,8 @@ enum SelfTest {
                 audioTrial(file: arguments[index + 1])
             } else if arguments.contains("--turns") {
                 turnsTrial()
+            } else if arguments.contains("--threads") {
+                threadsTrial()
             } else if let index = arguments.firstIndex(of: "--replay"), arguments.count > index + 1 {
                 replay(arguments[index + 1], offscreen: !arguments.contains("--visible"))
             } else if arguments.contains("--capsule") {
@@ -88,6 +90,74 @@ enum SelfTest {
     static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
         if !ok && counts { failures += 1 }
         line("  \(ok ? "✓" : (counts ? "✗" : "–")) \(name) : \(detail)")
+    }
+
+    /// What several threads share, used by all of them at once, as when a picture is taken while the controls are read and the capsule
+    /// closes: a text or an object replaced under the one who reads it closes the app. Built as usual, it falls or it does not;
+    /// Tests/threads.sh builds a copy that sees every such crossing. No screen is read, nothing leaves this Mac.
+    private static func threadsTrial() {
+        line("\nPlusieurs fils à la fois")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-threads-\(UUID().uuidString)")
+        Trace.testSink = { _ in }
+        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Valider", frame: CGRect(x: 0, y: 0, width: 20, height: 20))] }
+        ScreenStreamer.testShot = { _ in nil }
+        /// Each on a thread of its own, so many times.
+        func together(_ times: Int, _ work: [() -> Void]) -> Bool {
+            let group = DispatchGroup()
+            for one in work { DispatchQueue.global().async(group: group) { for _ in 0..<times { one() } } }
+            return group.wait(timeout: .now() + 90) == .success
+        }
+
+        let safety = SafetyGuard(), titles = Locked(0)
+        let pages = together(60, Array(repeating: {
+            Inspector.testTitle = "Page \(titles.withLock { $0 += 1; return $0 })"   // another each time: each of them keeps the page it has read
+            _ = safety.frontIsProtected()
+        }, count: 4))
+        check("La page de devant, lue pour l'image et pour les contrôles", pages && Inspector.frontApp() != nil, "\(titles.withLock { $0 }) pages")
+
+        let map = ElementMap()
+        check("Les contrôles, lus pour la demande et pour un geste", together(60, [{ map.capture() }, { _ = map.texts() }, { _ = map.addressed() }, { _ = map.front() }]) && map.controls.count == 1, "\(map.controls.count) contrôle")
+
+        let brain = BrainProcess(), said = Locked(0)
+        brain.testCommand = ["/bin/cat"]   // it says what it is told
+        let came = together(60, [
+            { _ = brain.start(); brain.send(["type": "note"]); usleep(8_000); brain.stop() },
+            { if brain.isRunning { brain.send(["type": "note"]) }; usleep(1_000) },
+            { brain.onMessage = { _ in said.withLock { $0 += 1 } }; brain.onExit = { _ in said.withLock { $0 += 1 } }; usleep(2_000) },   // left to its agent
+            { usleep(9_000); brain.stop() },
+        ])
+        brain.stop()
+        check("Le cerveau qui part, parle, change de mains et s'arrête", came && !brain.isRunning, "\(said.withLock { $0 }) messages")
+
+        let settings = Settings()
+        settings.testFolder = folder
+        let lists: [String: Any] = ["blocked_apps": ["Coffre un"], "blocked_domains": ["banque.example"], "confirm_words": ["envoyer"], "bank_apps": ["Banque un"],
+                                    "risky": ["rm -rf"], "consent": ["access": "autoriser"]]
+        let kept = together(60, [
+            { settings.applyGuard(lists) }, { settings.applyGuard(lists) },
+            { _ = settings.keep { $0.confirmSeconds += 1 } },
+            { _ = settings.data.blockedApps.joined().count + settings.data.blockedDomains.count },
+            { _ = settings.rules.risky.count + settings.rules.consent.count },
+        ])
+        let data = settings.data
+        check("Les listes que Hermes envoie, pendant un choix fait sur la page", kept && data.blockedApps.first == "Coffre un" && data.bankApps == ["Banque un"] && data.confirmSeconds == 63 && settings.rules.risky.count == 1,
+              "\(data.blockedApps.first ?? ""), \(data.bankApps.count) banque, \(data.confirmSeconds) s")
+
+        let screen = ScreenStreamer()
+        check("L'écran qui s'arrête pendant qu'on l'attend", together(60, [
+            {
+                screen.willStart()
+                let ready = DispatchSemaphore(value: 0)
+                Task { try? await screen.start(interval: 30, maxWidth: 1280); ready.signal() }
+                ready.wait()
+                screen.stop()
+            },
+            { _ = screen.waitForChange(maxWait: 0.001) },
+        ]), "sans regarder le vrai")
+
+        let live = GeminiLive(), ticket = LiveTicket(engine: "gemini", token: "essai", wsURL: "ws://127.0.0.1:9", model: "essai", guardLists: nil, approvals: nil)
+        check("La voix Gemini fermée des deux côtés", together(60, [{ live.connect(ticket: ticket); live.close() }, { live.close() }, { live.forget(); usleep(100) }, { _ = live.resumeHandle; usleep(100) }]), "aucune connexion hors de ce Mac")
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// The real mic and speakers, opened several times in a row, with a voice played out loud to measure

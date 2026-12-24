@@ -14,9 +14,10 @@ final class GeminiLive: NSObject {
     var onGoAway: (() -> Void)?
     var onClosed: ((String?) -> Void)?
 
-    private(set) var resumeHandle: String?
+    // Closed by the user on one thread, by Google on another.
+    @Locked private(set) var resumeHandle: String? = nil
     private(set) var isReady = false
-    private var task: URLSessionWebSocketTask?
+    @Locked private var task: URLSessionWebSocketTask? = nil
     private lazy var session = URLSession(configuration: .default)
     private let sendQueue = DispatchQueue(label: "talaria.live.send")
     private var closedOnPurpose = false

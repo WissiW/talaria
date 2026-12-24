@@ -207,6 +207,12 @@ struct Board {
         return Self.agrees(button.name) ? same(was.all) == same(here.all) : same(was.asked) == same(here.asked)
     }
 
+    /// A name in bold cuts a line, and leaves « : on se voit vendredi ? ». A sign before a number is part of it.
+    private static func bare(_ line: String) -> String {
+        let bare = line.drop { " :;,.-–—·•|".contains($0) }
+        return bare.first?.isNumber ?? true ? line : String(bare)
+    }
+
     /// What the card says: where, each text whole, what the page says around the button, and the exact name of what is pressed.
     func card(_ steps: [Step]) -> String {
         let page = Judge.shown(name, limit: 60, marks: true)
@@ -217,7 +223,7 @@ struct Board {
             case .read(let box, let text): return L("Déjà écrit, « %@ » : %@", Self.called(box), Judge.shown(text, marks: true))
             case .press(let place), .wait(let place):
                 let asked = around(place, front)?.asked.map { Judge.shown($0, limit: 80) }.map { $0.count > 80 ? $0.prefix(78) + "…" : $0 } ?? []
-                return (asked.isEmpty ? "" : L("La page dit : « %@ ».", asked.map { String($0.drop { " :;,.-–—·•|".contains($0) }) }.joined(separator: " · ")) + "\n") + L("J'appuie sur « %@ ».", Self.called(place))
+                return (asked.isEmpty ? "" : L("La page dit : « %@ ».", asked.map(Self.bare).joined(separator: " · ")) + "\n") + L("J'appuie sur « %@ ».", Self.called(place))
             }
         }).joined(separator: "\n")
     }

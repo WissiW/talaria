@@ -29,6 +29,12 @@ final class Activity: ObservableObject {
     }
     /// On a Mac with a notch it comes out from there, until it is put down somewhere else.
     static func startsAtTop(_ kept: String?, notch: Bool) -> Bool { kept.map { $0 == "yes" } ?? notch }
+    /// Nobody chose yet, and the lid may have been opened or closed since.
+    func follow(notch: Bool) {
+        guard Kept["capsuleAtTop"] == nil, atTop != notch else { return }
+        atTop = notch
+        Kept["capsuleAtTop"] = nil
+    }
 
     struct Item: Identifiable {
         let id: Int

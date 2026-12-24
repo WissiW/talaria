@@ -87,8 +87,10 @@ final class Pill: NSObject, NSWindowDelegate {
         if layout.top {
             if !second || hangsOn == nil { hangsOn = mainScreen() }
             hang(exact: true)
+            edge.glass(self, out: onScreen ? hangsOn : nil)
             return
         }
+        edge.glass(self, out: nil)
         release(panel)
         let size = Pill.size
         if let saved = Kept[Pill.positionKey] {
@@ -195,7 +197,6 @@ final class Pill: NSObject, NSWindowDelegate {
         guard let panel, onScreen else { return }
         place(panel)
         panel.alphaValue = unseen ? 0 : 1
-        edge.glass(self, out: layout.top ? hangsOn : nil)
     }
 
     var isUnderMouse: Bool { layout.hover }
@@ -220,11 +221,11 @@ final class Pill: NSObject, NSWindowDelegate {
             panel.alphaValue = unseen ? 0 : 1
             hangsOn = screen
             hang(exact: true)
-            edge.glass(self, out: screen)
+            edge.glass(self, out: onScreen ? screen : nil)
             return
         }
+        activity.atTop = false  // their choice, on a Mac with a notch too
         if layout.top {
-            activity.atTop = false
             layout.top = false
             release(panel)
             panel.setFrameOrigin(NSPoint(x: sphere.x - Pill.size.width / 2, y: sphere.y - 53))
@@ -502,8 +503,8 @@ final class Pill: NSObject, NSWindowDelegate {
         self.panel = panel
         if !second { activity.begin() }
         sliding = false
+        if !second { activity.follow(notch: allScreens().contains { $0.notch != nil }) }
         place(panel)
-        edge.glass(self, out: layout.top ? hangsOn : nil)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         guard layout.top else { return NSAnimationContext.runAnimationGroup { $0.duration = 0.22; panel.animator().alphaValue = 1 } }

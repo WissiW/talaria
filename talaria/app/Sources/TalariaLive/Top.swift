@@ -81,15 +81,19 @@ final class NotchEdge: NSObject {
 
     /// `there`: the screen it hangs from, if any. Another screen's has no notch to light.
     func glass(_ glass: AnyObject, out there: TopScreen?) {
-        if there?.notch != nil { out.insert(ObjectIdentifier(glass)) } else { out.remove(ObjectIdentifier(glass)) }
-        update()
+        let changed = there?.notch != nil ? out.insert(ObjectIdentifier(glass)).inserted : out.remove(ObjectIdentifier(glass)) != nil
+        if changed { update() }
     }
 
     var look: Look { near || working || !out.isEmpty ? .turning : .off }
 
     /// Main thread.
     @objc func update() {
-        guard look != .off, let notch = screens().compactMap(\.notch).first else { panel?.orderOut(nil); return }
+        guard look != .off, let notch = screens().compactMap(\.notch).first else {
+            panel?.orderOut(nil)
+            panel?.contentView = nil  // put away, it would still be drawn thirty times a second
+            return
+        }
         let panel = self.panel ?? build()
         self.panel = panel
         let around = NSRect(x: notch.minX - EdgeView.margin, y: notch.minY - EdgeView.margin, width: notch.width + 2 * EdgeView.margin, height: notch.height + EdgeView.margin)

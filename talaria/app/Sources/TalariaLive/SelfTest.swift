@@ -353,6 +353,17 @@ enum SelfTest {
         let still = ["Tout effacer", "Effacer", "Supprimer", "All Clear", "Clear", "Delete", "Alles löschen", "Borrar todo"].filter { deletes(sums, $0) }
         let notThere = deletes(["Notes"], "Tout effacer") && deletes(sums, "Supprimer le compte") && deletes(sums, "Payer")
         check("Garde-fous : « Tout effacer » de la Calculatrice ne demande rien ; ailleurs, ou pour autre chose, si", still.isEmpty && notThere, "\(still), \(notThere)")
+        // A calculator is a small window: what shows around it is another app's, and may be a mail.
+        func deletesUnder(_ under: [String]?) -> Bool {
+            guardian.testHere = .init(app: sums)
+            Inspector.testAppUnder = { _ in under }; Inspector.testUnder = { _ in ([], []) }
+            defer { Inspector.testAppUnder = nil; Inspector.testUnder = nil }
+            if case .allow = guardian.check(tool: "click", args: ["label": "Supprimer"], at: CGPoint(x: -9_000, y: -9_000), aimed: ("AXButton", "Supprimer")) { return false }; return true
+        }
+        check("… et c'est l'app sous le clic qui compte, pas celle de devant", !deletesUnder(sums) && deletesUnder(["Mail"]) && deletesUnder(["Finder"]) && deletesUnder(nil), "")
+        check("Un navigateur qui vient de s'ouvrir ne dit que sa barre d'adresse : elle protège déjà",
+              guardian.guards(title: "Accueil - Google Chrome", url: nil, browser: true, typed: "paypal.com/fr") == "paypal.com" && guardian.guards(title: "Accueil", url: nil, browser: true, typed: "journal.example") == nil
+                  && guardian.guards(title: "Journal", url: "https://journal.example/", browser: true, typed: "paypal.com") == nil, "")
         (guardian.testChat, guardian.testHere) = (nil, nil)
         // Return in a page: what its address and the field that has the keyboard say of it.
         let area = ["AXTextArea", "AXWebArea", "AXWindow"], line = ["AXTextField", "AXWebArea", "AXWindow"]
@@ -1246,14 +1257,28 @@ enum SelfTest {
         check("La page sait où elle est", said == "top", "\(said ?? "rien")")
         look { pill.hide() }
         Thread.sleep(forTimeInterval: 0.6)
-        check("Repliée, le halo s'éteint", look { edge.look == .off && pill.testPanel()?.isVisible == false }, "\(look { edge.look })")
+        check("Repliée, le halo s'éteint, et plus rien ne se dessine", look { edge.look == .off && pill.testPanel()?.isVisible == false && edge.panel?.contentView == nil }, "\(look { edge.look })")
         let beside = plainScreen(-7_000)
         look { edge.screens = { [air, beside] }; pill.mainScreen = { beside }; pill.show() }
         Thread.sleep(forTimeInterval: 0.6)
         check("Descendue sur l'écran d'à côté, elle n'allume pas l'encoche de celui-ci", look { edge.look == .off && pill.testPanel()?.frame.maxY == beside.hang(NSSize(width: 58, height: 58)).maxY }, "\(look { edge.look })")
+        look { edge.screens = { [air] }; pill.mainScreen = { air }; pill.allScreens = { [air] }; pill.comeBack() }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Cet écran débranché, elle revient sous l'encoche et l'allume", look { edge.look == .turning && pill.testPanel()?.frame.maxY == 1066 }, "\(look { edge.look })")
         look { pill.hide() }
         Thread.sleep(forTimeInterval: 0.6)
-        look { edge.screens = { [air] }; pill.mainScreen = { air } }
+        // Opened with the lid closed, nobody chose a place: it follows the Mac.
+        look { Kept["capsuleAtTop"] = nil; pill.mainScreen = { beside }; pill.allScreens = { [beside] }; pill.show() }
+        Thread.sleep(forTimeInterval: 0.6)
+        let closed = look { shared.atTop }
+        look { pill.hide() }
+        Thread.sleep(forTimeInterval: 0.6)
+        look { pill.mainScreen = { air }; pill.allScreens = { [air] }; pill.show() }
+        Thread.sleep(forTimeInterval: 0.6)
+        check("Tant que personne n'a choisi sa place, elle suit le Mac : capot fermé, en bas ; rouvert, sous l'encoche",
+              !closed && look { shared.atTop && Kept["capsuleAtTop"] == nil && edge.look == .turning }, "\(closed), \(look { Kept["capsuleAtTop"] ?? "rien" })")
+        look { pill.hide(); shared.atTop = true }
+        Thread.sleep(forTimeInterval: 0.6)
         look { edge.working = true }
         check("Un travail derrière : le bord tourne", look { edge.look == .turning && edge.panel?.isVisible == true }, "")
         look { edge.working = false; shared.atTop = false; edge.update() }
@@ -2637,6 +2662,7 @@ enum SelfTest {
                                   (["# Webhooks", "[Payload URL→https://exemple.invalid/x]", "(Save)"], says("Webhooks")), (["# Rôle de Paul", "▾ Rôle=Administrateur", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul", "Rôle (Administrateur)")),
                                   (["Le café du matin ?", "(Suivre)", "[Commentaire→Bravo]", "(Publier)"], says("Le café du matin ?")),
                                   (["Camille", ": on se voit vendredi ?", "[Commentaire→Oui]", "(Publier)"], says("on se voit vendredi ?")),   // a name in bold cuts the line
+                                  (["# Ajuster le stock", "-12 pièces", "[Motif→Casse]", "(Valider)"], says("Ajuster le stock", "-12 pièces")),   // less, not more
                                   (["# Répondre à Camille", "| # Tendances pour toi", "[Commentaire→Bravo]", "(Publier)"], says("Répondre à Camille")), (["| # Rôle de Paul", "[Note→Bonjour]", "(Enregistrer)"], says("Rôle de Paul"))] {
                 pages("La carte dit ce que la page demande : \(lines[0])", [lines]) { $0?.contains("\n\(said)\n") == true }
             }
@@ -2744,8 +2770,9 @@ enum SelfTest {
             }
             let dumb = askThere(publish); _ = until { text() == card2 }
             dumb.says = { _ in false }
+            look { away = 40; full = true }   // a while to read the card, in a whole screen: they have just said yes
             yes()
-            check("Un bouton qui ne dit pas qu'il se presse : elle demande l'écran au lieu de renoncer", until(4) { text() == screen && mode() == .confirm } && dumb.typed + dumb.presses == 0, "\(text())")
+            check("Un bouton qui ne dit pas qu'il se presse : elle demande l'écran au lieu de renoncer, même en plein écran et plus tard", until(4) { text() == screen && mode() == .confirm } && dumb.typed + dumb.presses == 0, "\(text())")
             fresh()
             ask("À quelle heure ouvre le musée demain ?", reads: false); _ = until { text() == "Le musée ouvre à 10 h demain." }
             check("Une réponse donnée, la page n'est plus gardée", look { spot.freed == 1 }, "\(look { spot.freed })")

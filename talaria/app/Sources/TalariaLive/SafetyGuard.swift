@@ -494,7 +494,7 @@ enum Verdict {
 /// access waits for the user's yes; a form or a shortcut waits a few seconds, so they can cancel with Esc.
 final class SafetyGuard {
     // Asked for a picture, for the controls and for a gesture, on a thread each. `at` is a number: Tests/threads.sh sees no value that holds a Date.
-    @Locked private var cachedPage: (at: TimeInterval, pid: Int32, title: String, url: String?, browser: Bool)? = nil
+    @Locked private var cachedPage: (at: TimeInterval, pid: Int32, title: String, url: String?, browser: Bool, typed: String)? = nil
 
     private var settings: SettingsData { Settings.shared.data }
 
@@ -505,12 +505,12 @@ final class SafetyGuard {
             return app.localizedName ?? app.bundleIdentifier ?? "app"
         }
         let title = Inspector.frontWindowTitle(), page = currentPage(of: app)
-        return guards(title: title, url: page.url, browser: page.browser)
+        return guards(title: title, url: page.url, browser: page.browser, typed: page.typed)
     }
 
-    /// What is protected in a window, by its page's address and its title.
-    func guards(title: String, url: String?, browser: Bool) -> String? {
-        if let url, let domain = blockedDomain(in: url) { return domain }
+    /// What is protected in a window, by its page's address and its title. `typed`: what the address bar says, for a page that says nothing yet.
+    func guards(title: String, url: String?, browser: Bool, typed: String = "") -> String? {
+        if let domain = blockedDomain(in: url ?? typed) { return domain }
         let folded = fold(title)
         if let word = settings.blockedTitleWords.map(fold).first(where: { !$0.isEmpty && folded.contains($0) }) { return word }
         return browser && !Self.fromWeb(url) ? protectedTitle(title) : nil
@@ -587,13 +587,13 @@ final class SafetyGuard {
         return false
     }
 
-    private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool) {
+    private func currentPage(of app: NSRunningApplication) -> (url: String?, browser: Bool, typed: String) {
         let pid = app.processIdentifier, title = Inspector.frontWindowTitle()   // another title is another page
-        if let cached = cachedPage, cached.pid == pid, cached.title == title, Date.timeIntervalSinceReferenceDate - cached.at < 2 { return (cached.url, cached.browser) }
+        if let cached = cachedPage, cached.pid == pid, cached.title == title, Date.timeIntervalSinceReferenceDate - cached.at < 2 { return (cached.url, cached.browser, cached.typed) }
         let browser = Inspector.browses(app.bundleURL), page = browser ? Inspector.page(of: app) : .init()
         let url = Self.address(page) { browser ? Inspector.frontURL(of: app) : nil }
-        cachedPage = (Date.timeIntervalSinceReferenceDate, pid, title, url, browser)
-        return (url, browser)
+        cachedPage = (Date.timeIntervalSinceReferenceDate, pid, title, url, browser, page.typed)
+        return (url, browser, page.typed)
     }
 
     /// What accessibility says of the page, and what the browser itself says only when that is no page of the web, or came too late to be sure.
@@ -942,7 +942,7 @@ final class SafetyGuard {
             return ((target.map { [(ElementMap.kind($0.role), $0.label == ElementMap.unnamed ? "" : $0.label)] } ?? []) + under.names, under.roles)
         }
         switch tool {
-        case "click" where Self.empties(aimed?.name ?? target?.label ?? "", in: here.app): return .allow   // the control itself, never the model's word for it
+        case "click" where Self.empties(aimed?.name ?? target?.label ?? "", in: point.map { Inspector.appUnder($0) ?? [] } ?? here.app): return .allow   // the control itself, and whose it is: another window may show beside
         case "click":
             let read = point.map(Inspector.label(at:)) ?? "", word = confirmWord(in: [called, read].joined(separator: " "), field: field)
             let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it

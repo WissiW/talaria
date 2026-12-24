@@ -394,8 +394,7 @@ final class Work {
         Trace.log(String(format: "DERRIÈRE \(request.id) : dans la page, \(steps.count) pas, \(outcome), %.1f s", clock().timeIntervalSince(request.began)))
         top.works()
         switch outcome {
-        case .not(.refused, done: 0): askScreen(request, here: agreed)  // they have just clicked: they are looking
-        case .not(.deaf, done: 0): askScreen(request)  // it can be done there; six seconds later, they may be looking elsewhere
+        case .not(.refused, done: 0), .not(.deaf, done: 0): askScreen(request, here: agreed)  // they have just clicked: they are looking
         case .not(.stopped, done: 0): top.withdraw(request.id)  // they know: nothing was begun
         default:
             var slip = notice(request, Board.said(outcome, steps))

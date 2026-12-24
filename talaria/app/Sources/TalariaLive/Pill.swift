@@ -63,7 +63,7 @@ final class Pill: NSObject, NSWindowDelegate {
                             choose: { [weak self] number in self?.onChoose?(number) },
                             focus: { [weak panel] in panel?.makeKey() },
                             dismiss: { [weak self] in if let close = self?.onClose { close() } else { self?.hide() } })
-        let content = NSHostingView(rootView: view)
+        let content = ClickedHost(rootView: view)
         content.sizingOptions = []
         content.frame = NSRect(origin: .zero, size: Pill.size)
         let window = NSView(frame: content.frame)  // at the top it shows only the glass
@@ -433,6 +433,7 @@ final class Pill: NSObject, NSWindowDelegate {
 
     /// Self-test: what the mouse and the keyboard opened, and a request sent from the field.
     func testLayout() -> PillLayout { layout }
+    func testFirstClick() -> Bool { contentHost?.acceptsFirstMouse(for: nil) == true }
     func testSubmit(_ text: String, asked: Int = 0) { submitted(text, asked) }
     func testTakeKeys() -> Bool { panel?.makeKey(); return panel?.isKeyWindow ?? false }
     /// The mouse pressed on the sphere, moved, released: through the panel, as the real one. `up`: from the bottom of
@@ -606,6 +607,12 @@ final class Pill: NSObject, NSWindowDelegate {
             self.hosted = nil
         }
     }
+}
+
+/// The person is in another app: the first click on a button presses it. Else macOS may use that click to give the panel the
+/// keyboard, and nothing more.
+private final class ClickedHost: NSHostingView<PillView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// A non-activating panel that can still take keyboard focus for the request field.

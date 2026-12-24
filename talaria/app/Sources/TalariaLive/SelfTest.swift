@@ -1176,6 +1176,7 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 0.6)
         guard let halo else { return line(skipped) }
         check("On écrivait dans l'autre verre : il retrouve le clavier, puis l'app de devant", !wrote || back && gave, "clavier pris \(wrote), retrouvé \(back), rendu \(gave)")
+        check("Le premier clic compte, même quand ils écrivent dans une autre app", look { pill.testFirstClick() && other.testFirstClick() }, "")
         check("Un clic lui a donné le clavier : elle le rend sans quitter l'écran", away == 0 && !kept, "clavier pris \(took) fois sur 5, absente \(away) fois sur 200, gardé : \(kept)")
         let width = halo.pixelsWide, height = halo.pixelsHigh, scale = CGFloat(width) / (208 + 2 * EdgeView.margin)
         func ink(_ x: Int, _ y: Int) -> CGFloat { halo.colorAt(x: x, y: y)?.alphaComponent ?? -1 }

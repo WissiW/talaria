@@ -875,11 +875,13 @@ _AT = (r"(?:^|[\n;&|(`{]|\b(?:sudo|doas|xargs|env|nohup|then|do|command|exec|tim
 _GETS = r"\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b"
 # What erases or formats, sends a file out, runs what was just downloaded, or hides what it runs.
 RISKY: tuple[str, ...] = (
-    _AT + r"(?:(?:rm|rmdir|unlink|shred|srm|rimraf|remove-item|ri|clear-content|clear-recyclebin|format-volume|mkfs\S*|wipefs|diskpart|mshta|regsvr32|rundll32|bitsadmin|scp|sftp)"
+    _AT + r"(?:(?:rm|rmdir|unlink|shred|srm|rimraf|remove-item|ri|clear-content|clear-recyclebin|format-volume|wipefs|diskpart|mshta|regsvr32|rundll32|bitsadmin|scp|sftp)"
           r"(?:\.exe)?[\"']?\s+\S|format(?:\.com)?\s+\w:|dd\s.*\bof=|diskutil\s+(?:(?:apfs|cs)\s+)?(?:erase|partition|zero|secure|reformat|delete)|tmutil\s+delete|trash-(?:put|empty)\b|gio\s+trash\s"
           # "Del 3 al 5" and "del users[name]" are no files.
           r"|(?:del|erase|rd|trash)\s+(?:(?:/\w+\s+)+\S|[\"']?[^\s\[\]()]*(?:[\\/*:~]|\.\w)[^\s\[\]()]*(?=[\"'\s;&|)]|$)))",
     r"^[ \t]*(?::[ \t]*)?>[ \t]*[^\s>&]+\.\w+[ \t]*$",
+    # Anything that is given a whole disk, whatever its name, but what only looks at it or mounts it.
+    r"^(?![ \t]*(?:sudo\s+)?(?:ls|lsblk|blkid|df|stat|file|smartctl|mount|umount|diskutil\s+(?:info|list))\b).*[\s=]/dev/(?:r?disk\d|[shv]d[a-z]|nvme\d|mmcblk\d)",
     r"\bfind\b.*\s-delete\b|\brsync\b.*(?:--delete|\s[\w.@-]{2,}:)|\bdrop\s+(?:table|database|schema)\s|\bdelete\s+from\s+\S+\s*(?:where\b|;|$)|\btruncate\s+(?:table\s|-s)|\brobocopy\b.*\s/mir\b",
     r"\bgit\b.*\b(?:push\b.*\s(?:--force\S*|-f)(?:\s|$)|reset\s+--hard|clean\s+-\w*f|stash\s+(?:drop|clear)|checkout\s+--\s|restore\s+(?!--staged)\S)|\b(?:kubectl\s+delete|terraform\s+destroy|gh\s+repo\s+delete)\b"
     r"|\bdocker\s+(?:system|volume)\s+(?:prune|rm)\b|\breg\s+(?:add|delete|import)\s|\b(?:npm|yarn|pnpm|cargo)\s+publish\b|\btwine\s+upload\b",
@@ -892,7 +894,7 @@ RISKY: tuple[str, ...] = (
     r"|\biex\s*[(\"$]|invoke-expression\s|\b(?:powershell|pwsh)(?:\.exe)?\b.*\s[-/](?:e|ec|enc\w*|w|windowstyle)\s",
     r"\b(?:python[\d.]*|perl|ruby|node|php)\b.{0,60}?\s-[cer]\b.*(?:rmtree|remove|unlink|rmdir|rmSync|urlopen|urlretrieve|exec\(|system|subprocess)"
     r"|\bcertutil\b.*[-/](?:urlcache|decode|encode)|\bmsiexec\b.*https?:|\bosascript\b.*delete|\bdo\s?shell\s?script\b|\btell\s+app(?:lication)?\b[\s\S]{0,300}?\b(?:delete|empty(?:\s+the)?\s+trash)\b",
-    r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|authorized_keys|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
+    r"(?:>|\btee\b(?:\s+-a)?)\s*\S*(?:\.ssh/|\w+_keys\b|\.(?:bash|zsh)rc|\.(?:bash_|z)?profile|\.zshenv|LaunchAgents|/etc/|sudoers|Startup)"
     r"|\bcrontab\s+(?!-l)\S|\blaunchctl\s+(?:load|bootstrap|submit)\b|\bschtasks\s.*/create\b",
     # Downloaded, then run, however far behind.
     _GETS + r"[\s\S]*?(?:;|&&|\n)\s*(?:sudo\s+)?(?:chmod\s|(?:ba|z)?sh\s|python[\d.]*\s|node\s|open\s|start(?:-process)?\s|source\s|&\s|\.?[\\/]|\.\s|~|\S*/|[\w-]+\.(?:exe|bat|cmd|msi|ps1)\b)",
@@ -1038,7 +1040,8 @@ def _read(text: str, said: str, seen: str) -> bool:
     same three words there (the first by its stem: « demandez-lui de supprimer… », « Supprime… »)."""
     there = _plain(seen)
     for part in re.split(r"[\n;|&]+|[.,:]\s|\s(?:puis|et|then|and|luego|y|dann|und)\s", text):
-        words = re.sub(r"^sudo ", "", _plain(part)).split()[:3]
+        words = _plain(part).split()
+        words = words[words[:1] in (["sudo"], ["doas"]):][:3]
         if len(words) > 1 and re.search(rf"\b{words[0][:4]}\w* {' '.join(words[1:])}\b", there) and not _told(" ".join(words), said):
             return True
     return False
@@ -1050,7 +1053,7 @@ _SEARCH_RE = re.compile(r"(?i)(?:www\.)?google\.(?:com|fr|es|de|at|ch|be|lu|it|p
                         r"|search\.brave\.com/|(?:www\.)?youtube\.com/results\b|(?:[a-z-]+\.)?wikipedia\.org/")
 # Where anybody has a page of their own under a known name: the name before it is the site.
 _SHARED_HOSTS = frozenset("""github.io gitlab.io pages.dev workers.dev vercel.app netlify.app web.app firebaseapp.com herokuapp.com onrender.com fly.dev blogspot.com
-    wordpress.com wixsite.com weebly.com webflow.io notion.site myshopify.com azurewebsites.net cloudfront.net amazonaws.com ngrok.io ngrok.app surge.sh glitch.me repl.co""".split())
+    wordpress.com wixsite.com weebly.com webflow.io notion.site myshopify.com azurewebsites.net cloudfront.net amazonaws.com surge.sh glitch.me repl.co""".split())
 _ANYBODY_S_RE = re.compile(r"(?i)(?:script|sites)\.google\.com/|docs\.google\.com/forms\b|(?:www\.)?google\.[a-z.]+/(?:url|amp)\b")
 # Whose every address says what it is before their name (outlook.live.com), and names a site no longer has.
 _OWNERS = frozenset({"google", "live", "office", "office365", "microsoft", "apple", "icloud"})

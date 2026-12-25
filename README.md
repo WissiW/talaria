@@ -62,8 +62,8 @@ To ask without leaving your window, hold it while you talk on a Mac; on Windows 
 <kbd>Shift</kbd> <kbd>Space</kbd>, talk, then press it again. You carry on, and the answer comes at the top of your screen.
 Windows and Linux do not read or write in the page behind yet: there, Talaria offers to do it in front of you, or asks you
 to open it when it cannot tell which window you meant. While Talaria runs there, these keys are its own in every app, even
-where they did something else, such as a non-breaking space: the Talaria page lets you pick others, or none. Under Wayland,
-your desktop gives the keys and places the answer: it may open elsewhere, or take the keyboard.
+where they did something else, such as a non-breaking space: the Talaria page lets you pick others, or none. Not under Wayland:
+there, your desktop gives the keys and places the answer, which may open elsewhere, or take the keyboard.
 
 On a Mac, “Reply that Tuesday suits me” is written in the page you were looking at, behind what you are doing. Behind, it
 fills empty boxes and presses Send, Reply, Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled.

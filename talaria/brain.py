@@ -53,7 +53,8 @@ what came of it.
 On Windows and Linux the task brings their voice, "audio" (base64) and "mime" (audio/webm), in the place of "text": Hermes transcribes it, on this
 computer or online as it is set there. brain → app {"type": "heard", "id", "text"}, then the answer; with "" nothing was said, and that is all.
 "look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known: the app
-then asks nothing. After a yes, its own task takes it along: with another one in front, nothing is done.
+then asks nothing. After a yes, its own task takes it along: with another one in front, nothing is done. "before": {"said", "asked", "personal"}, the
+question of its own that these words answer, in both tasks.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -2255,6 +2256,13 @@ class Brain:
             self._file(_outside("ask_agent", "The user's agent has answered, and they were told", f"Asked: {message.get('task')}\nAnswer: {safety.cover(answer)}"), "")
             self.last = ("", "")
 
+    def answering(self, before: dict[str, Any]) -> None:
+        """The words that follow were said to the bubble: they answer its own question, or none, never one that waits in the conversation."""
+        self.last, self.served = (str(before.get("said") or ""), str(before.get("asked") or "").split("\n")[0]), 0
+        if before:
+            self._file(self.last[0], str(before.get("asked") or ""))
+            self._see(before.get("asked"))
+
     def _remember(self, request: str, outcome: str, gesture: bool = False) -> None:
         """The end of a request. What the agent answered meanwhile was heard before it: a yes is for the last question."""
         self.agent_said()
@@ -2465,10 +2473,7 @@ class Behind(Brain):
         self.history, self.notes, self.picture = [], [], None
         self.seen = self.asks = ""
         self.looked, self.recalled, self.words = False, bool(before.get("personal")), text
-        self.last = (str(before.get("said") or ""), str(before.get("asked") or "").split("\n")[0])
-        if before:   # the answer to a question of its own
-            self._file(self.last[0], str(before.get("asked") or ""))
-            self._see(before.get("asked"))
+        self.answering(before)
 
         def tell(message: dict[str, Any]) -> None:
             if message["type"] in ("done", "error") and self.personal:
@@ -3612,6 +3617,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 send({"type": "done", "id": task_id, "text": spoken("window_gone")})
                 task = None
             else:
+                if "window" in task:
+                    brain.answering(task.get("before") or {})
                 task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
         if "sound" in direct.kinds and direct.known:
             brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)

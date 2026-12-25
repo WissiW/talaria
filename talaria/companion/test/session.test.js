@@ -2740,7 +2740,7 @@ test('done in front after a yes: without a voice, on the window they spoke of, a
   const r = rig()
   r.session.front('Mets le titre en gras', { app: 'Writer', title: 'Lettre' })
   const task = r.sent.find(m => m.type === 'task')
-  assert.deepEqual([task.text, task.window, task.sends, task.errand], ['Mets le titre en gras', { app: 'Writer', title: 'Lettre' }, true, undefined])
+  assert.deepEqual([task.text, task.window, task.sends, task.errand, 'before' in task], ['Mets le titre en gras', { app: 'Writer', title: 'Lettre' }, true, undefined, false])
   r.session.onBrain({ type: 'done', id: task.id, text: 'C’est fait.' })
   assert.deepEqual([r.spoken.length, r.ui.chimes, r.session.phase], [0, 0, 'live'])
   r.tick(6000)

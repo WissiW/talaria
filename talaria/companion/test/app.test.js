@@ -469,6 +469,17 @@ test('the bubble: its answers stay out of the conversation, and a yes opens the 
   assert.equal(r.capsule.ignored, true)
 })
 
+test('the bubble: after a yes, the question their words were for goes with them', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  const ask = (text, done) => { const id = r.speak(); r.brain.tell({ type: 'heard', id, text }); r.brain.tell({ type: 'done', id, ...done }) }
+  ask('Le site du musée', { text: 'musee.fr. Tu veux que je l’ouvre ?' })
+  ask('Oui', { text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } })
+  r.pass(1)
+  r.electron.ipcMain.emit('top:yes', {})
+  const { text, before } = r.brain.sent.at(-1)
+  assert.deepEqual([text, before], ['Oui', { said: 'Le site du musée', asked: 'musee.fr. Tu veux que je l’ouvre ?', personal: false }])
+})
+
 test('a conversation that opens closes the bubble and its microphone; the keys do nothing during it', async t => {
   const r = await launch(t, { platform: 'win32' })
   r.held[BEHIND]()

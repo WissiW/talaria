@@ -788,6 +788,31 @@ def test_after_their_yes_it_acts_in_that_window_or_not_at_all(monkeypatch, windo
     assert app.wait("done", task_id="t2")["text"] != GONE
 
 
+@pytest.mark.parametrize("before", [{"said": "Quel est le site du musée ?", "asked": "musee.fr. Tu veux que je l'ouvre ?"}, None])
+def test_after_their_yes_their_words_answer_the_bubble_and_never_the_conversation(monkeypatch, before):
+    """« oui », said to the bubble: a question left without an answer in the capsule does not take it for its own."""
+    hands = Hands()
+    hands.windows = windows(tuple(INBOX.values()))
+    forget = ("memory", {"action": "remove", "old_text": "12 rue des Lilas"})
+    app = App(monkeypatch, reply("", ("finish", {"text": "Tu veux que j'oublie ton adresse ?"})), reply("", forget), hands=hands)
+    app.say(type="task", id="t1", text="J'ai déménagé")
+    app.wait("done", task_id="t1")
+    app.say(type="task", id="t2", text="oui", window=INBOX, **({"before": before} if before else {}))
+    app.wait("done", task_id="t2")
+    told = [turn["content"] for turn in app.asked[1][0][1:]]
+    assert app.ran == [] and told[-1][0]["text"] == "oui"
+    assert told[-3:-1] == (list(before.values()) if before else ["J'ai déménagé", "Tu veux que j'oublie ton adresse ?"])
+
+
+def test_a_yes_to_the_bubble_s_own_question_about_their_memory_counts(monkeypatch):
+    hands = Hands()
+    hands.windows = windows(tuple(INBOX.values()))
+    app = App(monkeypatch, reply("", ("memory", {"action": "remove", "old_text": "12 rue des Lilas"})), hands=hands)
+    app.say(type="task", id="t1", text="oui", window=INBOX, before={"said": "J'ai déménagé", "asked": "Tu veux que j'oublie ton adresse ?"})
+    app.wait("done")
+    assert app.ran == ["memory"]
+
+
 BUBBLE = """
 const { Behind } = require(process.argv[1] + '/behind'), { Session } = require(process.argv[1] + '/session')
 const nothing = () => {}, some = own => new Proxy(own, { get: (_, name) => own[name] || nothing })

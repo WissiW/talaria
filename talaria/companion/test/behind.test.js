@@ -68,6 +68,12 @@ test('a minute is the most it listens', () => {
   assert.equal(r.state.phase, 'listening')
   r.pass(1000)
   assert.deepEqual([r.state.phase, r.mic.at(-1)], ['thinking', true])
+  r.behind.onAudio('behind-1', 'GkXf')
+  r.pass(1500)
+  r.behind.press()
+  assert.deepEqual([r.state.phase, r.sent.length], ['thinking', 1], 'that press was to end it: what they said is not lost')
+  r.press()
+  assert.equal(r.state.phase, 'listening', 'the next one is a new request')
 })
 
 test('nothing said, or nothing understood', () => {
@@ -111,7 +117,22 @@ test('it needs the screen: a yes does it in front, on the window they spoke of',
   r.pass(500)
   r.behind.yes()
   r.behind.yes()
-  assert.deepEqual([r.front, r.shown], [[['Mets le titre en gras', window]], false])
+  assert.deepEqual([r.front, r.shown], [[['Mets le titre en gras', window, undefined]], false])
+})
+
+test('a yes takes along the question their words were for', () => {
+  const r = rig()
+  const window = { app: 'Photos', title: 'plage.jpg' }
+  r.ask('Ouvre cette photo dans un logiciel de dessin', { text: 'Lequel ?', choices: [{ title: 'Paint' }, { title: 'Krita' }] })
+  r.ask('Le deuxième', { text: '', needs: 'screen', window })
+  r.pass(500)
+  r.behind.yes()
+  r.ask('Mets le titre en gras', { text: '', needs: 'screen', window })
+  r.pass(500)
+  r.behind.yes()
+  assert.deepEqual(r.front, [
+    ['Le deuxième', window, { said: 'Ouvre cette photo dans un logiciel de dessin', asked: 'Lequel ?\n1. Paint\n2. Krita', personal: false }],
+    ['Mets le titre en gras', window, undefined]])
 })
 
 test('nobody knows which window they spoke of: no question, a yes could do nothing', () => {

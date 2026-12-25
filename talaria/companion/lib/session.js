@@ -690,7 +690,7 @@ class Session {
   undoes (words) { return this.afterGesture() && isStop(words) && !stopsAll(words) }
 
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
-  sendTask (id, text, { typed = false, errand = false, said, window } = {}) {
+  sendTask (id, text, { typed = false, errand = false, said, window, before } = {}) {
     this.plan.clear()
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     const words = said === undefined ? text : said
@@ -707,17 +707,17 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}), ...(window ? { window } : {}) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}), ...(window ? { window } : {}), ...(before ? { before } : {}) })
     this.changed()
   }
 
-  /** A yes in the bubble (behind.js): their words, done here in front, on the `window` they spoke of. */
-  front (words, window) {
+  /** A yes in the bubble (behind.js): their words, done here in front, on the `window` they spoke of. `before`: its question they answered. */
+  front (words, window, before) {
     if (this.phase !== 'idle') return
     this.start({ quiet: true })
     this.given = true
     this.typedCount += 1
-    this.sendTask(`typed-${this.typedCount}`, words, { typed: true, window })
+    this.sendTask(`typed-${this.typedCount}`, words, { typed: true, window, before })
   }
 
   /** Their answer is awaited, and there is no voice to give it to: only the capsule takes it. */

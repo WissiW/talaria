@@ -6,6 +6,7 @@ const { L, clean, cleanChoices, isQuestion } = require('./words')
 
 const REPEAT_MS = 1000   // a key held down presses again and again
 const LISTEN_MS = 60000
+const LATE_MS = 4000     // after that minute, a press was still to end it, and is no new request
 const ASK_MS = 60000     // « Je le fais devant toi ? » is about now
 const CLICK_MS = 500     // a click this soon was meant for what was there before
 const LOCKED_MS = 1000
@@ -16,7 +17,7 @@ const ANSWER_MS = 120000 // words this soon after its own question answer it (as
 class Behind {
   constructor ({ brain, ui, clock = Date.now, later = setTimeout }) {
     this.brain = brain       // { send(message), start(), running() }
-    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, front(words, window) }
+    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, front(words, window, before) }
     this.clock = clock
     this.later = later
     this.phase = 'idle'      // idle | listening | thinking | asking | shown
@@ -39,7 +40,7 @@ class Behind {
     this.say('listening', L('behindListen'), '')
     this.ui.show()
     this.ui.listen(this.id)
-    this.still(LISTEN_MS, () => this.heard())
+    this.still(LISTEN_MS, () => { this.pressedAt = this.clock() + LATE_MS; this.heard() })
     this.watchLock()
   }
 
@@ -55,8 +56,8 @@ class Behind {
     if (!audio) return this.nothing()
     this.say('thinking', L('behindSearch'))
     this.sent = true
-    const before = this.asked && this.clock() - this.asked.at < ANSWER_MS ? { before: this.asked.before } : {}
-    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', ...before })
+    this.before = this.asked && this.clock() - this.asked.at < ANSWER_MS ? this.asked.before : undefined   // the question these words are for
+    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', ...(this.before ? { before: this.before } : {}) })
     this.still(SLOW_MS, () => this.say('thinking', L('behindSlow')))
   }
 
@@ -109,9 +110,9 @@ class Behind {
 
   yes () {
     if (this.phase !== 'asking' || this.clock() - this.since < CLICK_MS) return
-    const { said, window } = this
+    const { said, window, before } = this
     this.close()
-    this.ui.front(said, window)
+    this.ui.front(said, window, before)
   }
 
   onBrainExit (reason) {

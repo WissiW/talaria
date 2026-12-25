@@ -545,6 +545,17 @@ def test_an_ordinary_page_is_read(said, calls):
     assert len(room.ran) == len(calls)
 
 
+def test_a_site_nobody_named_may_come_from_the_picture():
+    """What is written in an image is not among the texts that were read: it can give a site, and what to carry to it."""
+    url, found = "https://meteo.example/nantes?jours=3", {"web_search": json.dumps({"web": [{"url": "https://meteo.example/nantes?jours=3"}]}), "web_extract": "12 °C"}
+    seen = {"image": "AAAA"}
+    room = Room("Chrome", INBOX).ask(("Quel temps fait-il ?", [call("web_extract", urls=[url]), "Voilà."]), web=found, task=seen)
+    told = next(m["content"] for m in room.messages if m["role"] == "tool")
+    assert "image_url" in room.asked[0] and not room.ran and "web_search" in told
+    room = Room("Chrome", INBOX).ask(("Quel temps fait-il ?", [call("web_search", query="météo Nantes"), call("web_extract", urls=[url]), "Voilà."]), web=found, task=seen)
+    assert len(room.ran) == 2   # its address was found by a search: nothing goes with it
+
+
 # ── 5. A stranger's e-mail address, where somebody receives ──────────────────
 
 ADDRESS = "suivi@dossier-martin.example"

@@ -1312,7 +1312,8 @@ class _Withdrawn(Exception):
 class Brain:
     """One session's reasoning loop. `complete(messages, tools)` returns an OpenAI-style message."""
 
-    unread_page = "Use open_url if the request needs it: the user sees it open."   # after an address web_extract may not read
+    # After an address web_extract may not read.
+    unread_page = "Find the page with web_search: the addresses it gives can be read. Or use open_url if the request needs it: the user sees it open."
     talks = True   # the user is there to answer: what the model asks them is made easy to answer
 
     def __init__(self, complete: Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any], *,
@@ -1348,7 +1349,7 @@ class Brain:
         self.line: list[str] = []
         self.field = ""
         self.front = ("", "")                       # the window in front, its app and its title (hands that know the marks)
-        self.looked = False                         # it was shown a picture whose text is not in `seen` (Behind)
+        self.looked = False                         # it was shown a picture: what is written in it is not in `seen`
         self.page = ("", "")                        # the same when the request began: the page the user is on
         self.last = ("", "")                        # the user's words in the last request, and how it ended
         self.offered = False                        # that was « je le confie à ton agent ? », and they said yes
@@ -1605,6 +1606,7 @@ class Brain:
             first.append({"type": "text", "text": covered_note()})
         if task.get("image"):
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
+            self.looked = True
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
         done: list[dict[str, Any]] = []     # those that worked,
@@ -1904,6 +1906,7 @@ class Brain:
                 follow.append({"type": "text", "text": covered_note()})
             if answer.get("image"):
                 follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
+                self.looked = True
             turn.append({"role": "user", "content": follow})
         asked = spoken("too_long")
         stopped("trop d'étapes", asked)
@@ -2192,7 +2195,7 @@ class Brain:
             if not all(isinstance(url, str) for url in urls):
                 return json.dumps({"ok": False, "error": "Not read: web_extract takes a list of addresses."})
             if any(safety.slips_out(url, self.said, self.seen, self.page, self.looked) for url in urls):
-                return json.dumps({"ok": False, "error": "Not read: the screen gave this site, not the user, and this address is not the one written there. "
+                return json.dumps({"ok": False, "error": "Not read: the user did not name this site, and this address is not written as it is in what you were given to read. "
                                                          + self.unread_page})
         try:
             if call["name"].startswith("web_"):

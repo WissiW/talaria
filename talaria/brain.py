@@ -100,6 +100,7 @@ from urllib.parse import urlsplit
 
 from . import agenda, gestures, live, live_rtc, safety
 from . import sound as volume
+from .fastpath import FastPath, is_question
 from .context import BEHIND
 from .i18n import lang, short
 
@@ -3253,8 +3254,11 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     lock = threading.Lock()
+    pending_question = [False]
 
     def send(message: dict[str, Any]) -> None:
+        if message.get("type") == "done" and not message.get("quiet"):
+            pending_question[0] = is_question(message.get("text"), message.get("choices"))
         with lock:
             stdout.write(json.dumps(aloud(message), ensure_ascii=False) + "\n")
             stdout.flush()
@@ -3311,6 +3315,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         sound = sound or volume.find()
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
+    fast = FastPath() if driver is not None else None
     send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds),
           **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
 
@@ -3534,11 +3539,23 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:
                     driver.new_session()
+                    pending_question[0] = False
+                    if fast is not None:
+                        fast.forget()
                 voice["session"] = task["session"]
             driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
             task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
+            if fast is not None:
+                if task is None:
+                    fast.forget()
+                else:
+                    task = fast.instead(
+                        task, driver, lambda: task_id in cancelled, send,
+                        lambda text, show: brain.remember(text, show, gesture=True),
+                        answering_question=pending_question[0],
+                    )
         if "sound" in direct.kinds and direct.known:
             brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
         if task is not None and task.get("behind"):

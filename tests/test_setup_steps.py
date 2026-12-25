@@ -342,6 +342,58 @@ def test_the_page_is_told_the_tools_are_off_even_once_the_app_runs(monkeypatch):
     assert asyncio.run(page.state()) == app
 
 
+def test_the_press_is_answered_with_what_is_being_done(monkeypatch):
+    """Without a step, the page says that the Mac builds the app, several minutes of it: it is about to be downloaded."""
+    import asyncio
+    page = page_backend(monkeypatch)
+    monkeypatch.setattr(page, "installed", lambda: None)
+    monkeypatch.setattr(page, "_build", lambda: None)
+    state = asyncio.run(page.install())["state"]
+    assert state["install_step"] == "hermes"
+
+
+def test_the_page_is_told_each_step_of_an_install_and_its_end(monkeypatch):
+    """The app is closed all along: what was sent once was all the page knew for the next fifteen seconds."""
+    import asyncio
+    import json
+    page, sent = page_backend(monkeypatch), []
+
+    class Task:
+        over = False
+
+        def done(self):
+            return self.over
+    first, again = Task(), Task()
+    again.over = True   # it failed between two looks: the answer to that press still said « installing »
+
+    def ends():
+        first.over = True
+        page.INSTALL["error"] = "download"
+    then = [lambda: page.INSTALL.update(task=first, step="hermes"), lambda: None, lambda: page.INSTALL.update(step="get"), ends, lambda: None,
+            lambda: page.INSTALL.update(task=again)]
+
+    class Socket:
+        async def send_text(self, text):
+            state = json.loads(text)
+            sent.append((state["installing"], state["install_step"], state["install_error"]))
+
+    class Over(Exception):
+        pass
+
+    async def closed(timeout):
+        raise OSError
+
+    async def sleep(seconds):
+        if not then:
+            raise Over
+        then.pop(0)()
+    monkeypatch.setattr(page.link, "connect", closed)
+    monkeypatch.setattr(page, "asyncio", types.SimpleNamespace(sleep=sleep))
+    with pytest.raises(Over):
+        asyncio.run(page._feed(Socket()))
+    assert sent == [(False, "", ""), (True, "hermes", ""), (True, "get", ""), (False, "get", "download"), (False, "get", "download")]
+
+
 def test_the_note_goes_once_the_tools_are_on(monkeypatch):
     """The user runs the command the page gives: a line that stays would read as « it failed again »."""
     import asyncio

@@ -172,7 +172,7 @@ async def install() -> dict[str, Any]:
         return {"ok": True, "state": closed_state()}
     task = INSTALL["task"]
     if task is None or task.done():
-        INSTALL.update(error="", step="", why="", note="")
+        INSTALL.update(error="", step="hermes", why="", note="")
         INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, _build)
     return {"ok": True, "state": closed_state()}
 
@@ -181,7 +181,6 @@ def _build() -> None:
     """This file is loaded on its own by Hermes: it runs the steps and the build script itself rather than
     importing the plugin's commands."""
     cli = steps.hermes()
-    INSTALL["step"] = "hermes"
     if not steps.enable_tools(cli):  # the app works without them; Hermes conversations need them
         INSTALL["note"] = "setup"
     if sys.platform != "darwin":
@@ -373,7 +372,7 @@ async def _until_gone(socket: WebSocket) -> None:
 
 
 async def _feed(socket: WebSocket) -> None:
-    closed_sent = False
+    told: Any = None   # where an install was when the page was last sent the closed app's state
     while True:
         writer = None
         try:
@@ -381,14 +380,15 @@ async def _feed(socket: WebSocket) -> None:
             writer.write(json.dumps({"cmd": "watch", **extra}).encode() + b"\n")
             await writer.drain()
             while line := await reader.readline():
-                closed_sent = False
+                told = None
                 await socket.send_text(json.dumps(with_note(json.loads(line))))
         except (OSError, ValueError):
             pass  # the app is closed, or just quit
         finally:
             if writer is not None:
                 writer.close()
-        if not closed_sent:
+        now = [*INSTALL.values(), INSTALL["task"] is not None and INSTALL["task"].done()]
+        if now != told:
             await socket.send_text(json.dumps(closed_state()))
-            closed_sent = True
+            told = now
         await asyncio.sleep(1.5)

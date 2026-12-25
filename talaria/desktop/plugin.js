@@ -2147,7 +2147,8 @@ export default {
     ctx.socket('/events', frame => {
       const next = typeof frame === 'string' ? JSON.parse(frame) : frame
       if (direct && elsewhere() !== $away.get()) return void refresh()
-      if (next && typeof next === 'object' && 'phase' in next && (direct || (!route && here(next)))) {
+      // No route: the agent on screen is the one shown, unless this computer's just stopped answering.
+      if (next && typeof next === 'object' && 'phase' in next && (direct || (!route && (here(next) || !here($state.get()))))) {
         $state.set(next)
         $down.set('')
       }

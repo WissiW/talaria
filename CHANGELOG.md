@@ -11,6 +11,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac: when the download is cut, refused, or when you changed the app's sources, your Mac builds the app as before if it has
   Apple's tools. If not, the page and the terminal say what happened, and the app you had stays as it was.
 - Mac: a slow Mac that has to build the app from the Talaria page now has 45 minutes for it, instead of 15.
+- The Talaria page shows each step of an install, and why it stopped, as it happens. It could be up to 15 seconds late.
 - Mac: running the update twice in a row no longer removes Talaria from the apps that open with your Mac.
 
 ## 0.17.1 — 2026-12-24

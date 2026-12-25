@@ -6,10 +6,12 @@
 
 .github/workflows/mac-app.yml runs `build` and publishes what comes out: what people download is built there, from this public
 code. Run by hand, it is only a trial. For a version:
+  0. the first time only: put .github/workflows/mac-app.yml on main, alone. GitHub only runs by hand a workflow that main has;
   1. push its sources on a branch, run the workflow there, then publish the draft release it makes;
   2. commit its prebuilt.json as talaria/app/prebuilt.json, and nothing else;
   3. run the workflow again: it builds the same app, or fails, and attests it for that commit too;
-  4. only then let main have it: until the archive is online, everybody builds the app.
+  4. run `mac_release.py check` on that branch, and only then let main have it: without prebuilt.json or its archive, everybody
+     builds the app, while the page and the README say that it is downloaded.
 An archive that was published is never replaced nor deleted: an older plugin still asks for it.
 """
 from __future__ import annotations

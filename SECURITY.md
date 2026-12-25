@@ -30,7 +30,9 @@ gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria
 shasum -a 256 Talaria-Live-mac.zip      # the sha256 of prebuilt.json
 ```
 
-Or build the app yourself: `bash ~/.hermes/plugins/talaria/app/build.sh`, with Apple's command line tools.
+Or build the app yourself: `bash ~/.hermes/plugins/talaria/app/build.sh`, with Apple's command line tools (`build.sh /Applications`
+if your app is there). To keep the app you built, run this line again after each update of the plugin: the page's **Update** and
+`hermes talaria app` put the downloaded app in place of one built on your Mac, and macOS then asks for the permissions again.
 
 ## In scope
 

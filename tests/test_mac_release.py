@@ -125,6 +125,14 @@ def test_what_builds_the_app_is_pinned():
     assert re.search(r"/Applications/Xcode_\d+\.\d+\.app", flow) and "on:\n  workflow_dispatch:\n" in flow
 
 
+def test_the_first_version_can_be_published_as_it_is_written(release):
+    """GitHub only runs by hand a workflow that the main branch has: sent with the rest, it would come after what it has to build."""
+    steps = dict(re.findall(r"^  (\d)\. (.+(?:\n     .+)*)", release.__doc__, re.M))
+    assert list(steps) == ["0", "1", "2", "3", "4"]
+    assert ".github/workflows/mac-app.yml" in steps["0"] and "main" in steps["0"] and "alone" in steps["0"]
+    assert "mac_release.py check" in steps["4"]   # before main has it, not after
+
+
 def test_what_the_docs_say_is_true():
     readme, security, page = ((ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "SECURITY.md", "talaria/desktop/plugin.js"))
     for gone in ("Nothing prebuilt is downloaded", "built on your Mac |", "signed for your Mac alone"):
@@ -133,3 +141,6 @@ def test_what_the_docs_say_is_true():
         assert "SHA-256" in text and "ad-hoc" in text and "talaria/app/build.sh" in text and "prebuilt.json" in text
     assert "gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria" in security and mac_app.ARCHIVE == "Talaria-Live-mac.zip"
     assert "One or two minutes: the app is built on your Mac" not in page
+    for text in (readme, security):   # who builds it because they do not want the download would get it at the next command
+        said = " ".join(text.split())
+        assert "put the downloaded app in place of one built on your Mac" in said and "build.sh /Applications" in said

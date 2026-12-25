@@ -399,6 +399,24 @@ test('the Mac app comes already built: the page says it downloads, and nothing o
   }
 })
 
+test('an install shows each step as it goes, though there is no app yet, and never takes the place of the Talaria that is shown', async () => {
+  const missing = { ...CLOSED, installed: false, computer: 'Air' }
+  for (const linked of ['local', undefined, 'conn-1']) {
+    for (const mine of [null, missing]) {
+      const page = await between({ linked, screen: missing, mine })
+      page.view()
+      await settle()   // it asks once when it opens; from there, only what is pushed
+      for (const [now, said] of [[{ installing: true, install_step: 'hermes' }, 'stepHermes'], [{ installing: true, install_step: 'get' }, 'stepGet'], [{ install_step: 'get', install_error: 'download' }, 'getFailed']]) {
+        await page.push({ ...missing, ...now })
+        assert.ok(page.text().includes(plain(page.words[said])), `${linked} ${said}: ${page.text().slice(0, 200)}`)
+      }
+    }
+  }
+  const page = await between({ linked: 'conn-1', screen: MINI, mine: AIR })
+  await page.push({ ...missing, computer: 'Mac mini', installing: true })
+  assert.equal(page.now().computer, 'Air')
+})
+
 test('a ready app that did not come: its own reason, never raw nor blamed on Apple, and two ways out', async () => {
   const missing = { ...CLOSED, installed: false }
   for (const language of LANGUAGES) {

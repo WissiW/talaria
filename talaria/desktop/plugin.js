@@ -19,17 +19,23 @@ const LOCALES = {
     readyButton: "Talk to it",
     starting: "Starting…",
     installTitle: "Talaria is not installed yet",
-    installText: "Allow one to two minutes. Your Mac will then ask you to let Talaria see the screen and use it.",
+    installText: "The app is downloaded, then it opens. Your Mac will then ask you to let Talaria see the screen and use it.",
     installTextPc: "Allow one to two minutes, the time to download it.",
     installButton: "Install",
     installNote: "Install also turns on, in Hermes, the tools that act on the screen and on the web.",
     installing: "Installing…",
-    installingSub: "One or two minutes: the app is built on your Mac.",
+    installingSub: "Your Mac builds the app: allow several minutes.",
     installingSubPc: "One or two minutes: the app is downloading.",
     installFailed: "The installation did not finish.",
     stepHermes: "Turning on, in Hermes, the tools that act on the screen and on the web…",
     stepDriver: "Hermes is installing what it needs to act on the screen. A few minutes the first time.",
+    stepGet: "The app is downloading…",
     stepTools: "The app is built with Apple's developer tools: Apple's window has opened. Click Install there, Talaria goes on by itself.",
+    getFailed: "The app could not be downloaded.",
+    getWrong: "The downloaded file was not the expected app: it was deleted.",
+    getMarked: "macOS marked the downloaded app as coming from the internet and would not open it: it was not installed.",
+    buildInstead: "Try again. Or run this in a terminal, then try again: your Mac will build the app itself.",
+    oldMac: "Talaria needs macOS 14 or later.",
     noTools: "Apple's developer tools did not install. Try again to reopen Apple's window, or run this in a terminal:",
     driverFailed: "Hermes could not install what it needs to act on the screen. Run this in a terminal, then try again:",
     toolsOff: "In Hermes, the tools that act on the screen and on the web could not be turned on. Run this in a terminal:",
@@ -40,11 +46,11 @@ const LOCALES = {
     closedSettings: "The settings show here when Talaria is open.",
     takenText: "[KEY] is already used for something else on this computer. Call it with this button, or [>pick another shortcut].",
     takenAlone: "[KEY] does not work on this computer. Call it with this button.",
-    updateText: "A new version is waiting. Allow one to two minutes. Talaria closes and opens again, and your Mac asks for the permissions again: don't do it just before showing it to someone.",
+    updateText: "A new version is waiting. Talaria closes and opens again, and your Mac asks for the permissions again: don't do it just before showing it to someone.",
     updateTextPc: "A new version is waiting. Talaria closes, updates and opens again.",
     updateButton: "Update",
     updateBusy: "Updating…",
-    updatingText: "Allow one to two minutes. Talaria opens again by itself, then your Mac asks for the permissions again.",
+    updatingText: "Talaria opens again by itself when it is done, then your Mac asks for the permissions again.",
     updatingTextPc: "Talaria opens again by itself when it is done.",
     noToolsUpdate: "Apple's developer tools are missing. Run this in a terminal, then try again:",
     updateFailed: "The update did not finish.",
@@ -247,17 +253,23 @@ const LOCALES = {
     readyButton: "Lui parler",
     starting: "Démarrage…",
     installTitle: "Talaria n'est pas encore installée",
-    installText: "Compte une à deux minutes. Ton Mac te demandera ensuite de la laisser voir l'écran et s'en servir.",
+    installText: "L'app est téléchargée, puis elle s'ouvre. Ton Mac te demandera ensuite de la laisser voir l'écran et s'en servir.",
     installTextPc: "Compte une à deux minutes, le temps de la télécharger.",
     installButton: "Installer",
     installNote: "Installer active aussi, dans Hermes, les outils qui agissent à l'écran et sur le web.",
     installing: "Installation…",
-    installingSub: "Une à deux minutes : l'app est construite sur ton Mac.",
+    installingSub: "Ton Mac construit l'app : compte plusieurs minutes.",
     installingSubPc: "Une à deux minutes : l'app est téléchargée.",
     installFailed: "L'installation n'a pas abouti.",
     stepHermes: "Activation, dans Hermes, des outils qui agissent à l'écran et sur le web…",
     stepDriver: "Hermes installe ce qu'il lui faut pour agir à l'écran. Quelques minutes la première fois.",
+    stepGet: "Téléchargement de l'app…",
     stepTools: "L'app se construit avec les outils de développement d'Apple : la fenêtre d'Apple s'est ouverte. Clique sur Installer, Talaria continue toute seule.",
+    getFailed: "L'app n'a pas pu être téléchargée.",
+    getWrong: "Le fichier téléchargé n'était pas l'app attendue : il a été supprimé.",
+    getMarked: "macOS a marqué l'app téléchargée comme venant d'internet et refuserait de l'ouvrir : elle n'a pas été installée.",
+    buildInstead: "Réessaie. Ou lance ceci dans un terminal, puis réessaie : ton Mac construira l'app lui-même.",
+    oldMac: "Talaria demande macOS 14 ou plus récent.",
     noTools: "Les outils de développement d'Apple ne se sont pas installés. Réessaie pour rouvrir la fenêtre d'Apple, ou lance ceci dans un terminal :",
     driverFailed: "Hermes n'a pas pu installer ce qu'il lui faut pour agir à l'écran. Lance ceci dans un terminal, puis réessaie :",
     toolsOff: "Dans Hermes, les outils qui agissent à l'écran et sur le web n'ont pas pu être activés. Lance ceci dans un terminal :",
@@ -268,11 +280,11 @@ const LOCALES = {
     closedSettings: "Les réglages s'affichent ici quand Talaria est ouverte.",
     takenText: "[KEY] sert déjà à autre chose sur cet ordinateur. Appelle-la avec ce bouton, ou [>choisis un autre raccourci].",
     takenAlone: "[KEY] ne marche pas sur cet ordinateur. Appelle-la avec ce bouton.",
-    updateText: "Une nouvelle version t'attend. Compte une à deux minutes. Talaria se ferme puis se rouvre, et ton Mac te redemande les accès : ne le fais pas juste avant de la montrer.",
+    updateText: "Une nouvelle version t'attend. Talaria se ferme puis se rouvre, et ton Mac te redemande les accès : ne le fais pas juste avant de la montrer.",
     updateTextPc: "Une nouvelle version t'attend. Talaria se ferme, se met à jour et se rouvre.",
     updateButton: "Mettre à jour",
     updateBusy: "Mise à jour…",
-    updatingText: "Compte une à deux minutes. Talaria se rouvre toute seule, puis ton Mac te redemande les accès.",
+    updatingText: "Talaria se rouvre toute seule dès que c'est fini, puis ton Mac te redemande les accès.",
     updatingTextPc: "Talaria se rouvre toute seule dès que c'est fini.",
     noToolsUpdate: "Il manque les outils de développement d'Apple. Lance ceci dans un terminal, puis réessaie :",
     updateFailed: "La mise à jour n'a pas abouti.",
@@ -475,17 +487,23 @@ const LOCALES = {
     readyButton: "Hablarle",
     starting: "Iniciando…",
     installTitle: "Talaria aún no está instalada",
-    installText: "Calcula uno o dos minutos. Luego tu Mac te pedirá que la dejes ver la pantalla y usarla.",
+    installText: "La app se descarga y se abre. Luego tu Mac te pedirá que la dejes ver la pantalla y usarla.",
     installTextPc: "Calcula uno o dos minutos, el tiempo de descargarla.",
     installButton: "Instalar",
     installNote: "Instalar también activa, en Hermes, las herramientas que actúan en la pantalla y en la web.",
     installing: "Instalando…",
-    installingSub: "Uno o dos minutos: la app se construye en tu Mac.",
+    installingSub: "Tu Mac construye la app: calcula varios minutos.",
     installingSubPc: "Uno o dos minutos: se descarga la app.",
     installFailed: "La instalación no ha terminado.",
     stepHermes: "Activando, en Hermes, las herramientas que actúan en la pantalla y en la web…",
     stepDriver: "Hermes instala lo que necesita para actuar en la pantalla. Unos minutos la primera vez.",
+    stepGet: "Descargando la app…",
     stepTools: "La app se construye con las herramientas de desarrollo de Apple: se ha abierto la ventana de Apple. Haz clic en Instalar, Talaria sigue sola.",
+    getFailed: "No se ha podido descargar la app.",
+    getWrong: "El archivo descargado no era la app esperada: se ha borrado.",
+    getMarked: "macOS ha marcado la app descargada como procedente de internet y no la abriría: no se ha instalado.",
+    buildInstead: "Vuelve a intentarlo. O ejecuta esto en un terminal y vuelve a intentarlo: tu Mac construirá la app él mismo.",
+    oldMac: "Talaria necesita macOS 14 o posterior.",
     noTools: "Las herramientas de desarrollo de Apple no se han instalado. Vuelve a intentarlo para reabrir la ventana de Apple, o ejecuta esto en un terminal:",
     driverFailed: "Hermes no ha podido instalar lo que necesita para actuar en la pantalla. Ejecuta esto en un terminal y vuelve a intentarlo:",
     toolsOff: "En Hermes, no se han podido activar las herramientas que actúan en la pantalla y en la web. Ejecuta esto en un terminal:",
@@ -496,11 +514,11 @@ const LOCALES = {
     closedSettings: "Los ajustes aparecen aquí cuando Talaria está abierta.",
     takenText: "[KEY] ya sirve para otra cosa en este ordenador. Llámala con este botón, o [>elige otro atajo].",
     takenAlone: "[KEY] no funciona en este ordenador. Llámala con este botón.",
-    updateText: "Hay una nueva versión. Calcula uno o dos minutos. Talaria se cierra y se vuelve a abrir, y tu Mac vuelve a pedirte los permisos: no lo hagas justo antes de enseñarla.",
+    updateText: "Hay una nueva versión. Talaria se cierra y se vuelve a abrir, y tu Mac vuelve a pedirte los permisos: no lo hagas justo antes de enseñarla.",
     updateTextPc: "Hay una nueva versión. Talaria se cierra, se actualiza y se vuelve a abrir.",
     updateButton: "Actualizar",
     updateBusy: "Actualizando…",
-    updatingText: "Calcula uno o dos minutos. Talaria se vuelve a abrir sola y tu Mac vuelve a pedirte los permisos.",
+    updatingText: "Talaria se vuelve a abrir sola en cuanto termina y tu Mac vuelve a pedirte los permisos.",
     updatingTextPc: "Talaria se vuelve a abrir sola en cuanto termina.",
     noToolsUpdate: "Faltan las herramientas de desarrollo de Apple. Ejecuta esto en un terminal y vuelve a intentarlo:",
     updateFailed: "La actualización no ha terminado.",
@@ -703,17 +721,23 @@ const LOCALES = {
     readyButton: "Mit ihr sprechen",
     starting: "Startet…",
     installTitle: "Talaria ist noch nicht installiert",
-    installText: "Rechne mit ein bis zwei Minuten. Danach bittet dein Mac dich, sie den Bildschirm sehen und bedienen zu lassen.",
+    installText: "Die App wird heruntergeladen und öffnet sich. Danach bittet dein Mac dich, sie den Bildschirm sehen und bedienen zu lassen.",
     installTextPc: "Rechne mit ein bis zwei Minuten, bis sie heruntergeladen ist.",
     installButton: "Installieren",
     installNote: "Installieren schaltet in Hermes auch die Werkzeuge ein, die auf dem Bildschirm und im Web handeln.",
     installing: "Installation…",
-    installingSub: "Ein bis zwei Minuten: Die App wird auf deinem Mac gebaut.",
+    installingSub: "Dein Mac baut die App: Rechne mit mehreren Minuten.",
     installingSubPc: "Ein bis zwei Minuten: Die App wird heruntergeladen.",
     installFailed: "Die Installation wurde nicht abgeschlossen.",
     stepHermes: "In Hermes werden die Werkzeuge eingeschaltet, die auf dem Bildschirm und im Web handeln…",
     stepDriver: "Hermes installiert, was es braucht, um auf dem Bildschirm zu handeln. Beim ersten Mal ein paar Minuten.",
+    stepGet: "Die App wird heruntergeladen…",
     stepTools: "Die App wird mit Apples Entwicklerwerkzeugen gebaut: Apples Fenster ist offen. Klicke dort auf Installieren, Talaria macht von selbst weiter.",
+    getFailed: "Die App konnte nicht heruntergeladen werden.",
+    getWrong: "Die heruntergeladene Datei war nicht die erwartete App: Sie wurde gelöscht.",
+    getMarked: "macOS hat die heruntergeladene App als aus dem Internet stammend markiert und würde sie nicht öffnen: Sie wurde nicht installiert.",
+    buildInstead: "Versuche es erneut. Oder führe dies im Terminal aus und versuche es dann erneut: Dein Mac baut die App dann selbst.",
+    oldMac: "Talaria braucht macOS 14 oder neuer.",
     noTools: "Die Entwicklerwerkzeuge von Apple wurden nicht installiert. Versuche es erneut, um Apples Fenster wieder zu öffnen, oder führe dies im Terminal aus:",
     driverFailed: "Hermes konnte nicht installieren, was es braucht, um auf dem Bildschirm zu handeln. Führe dies im Terminal aus und versuche es erneut:",
     toolsOff: "In Hermes ließen sich die Werkzeuge nicht einschalten, die auf dem Bildschirm und im Web handeln. Führe dies im Terminal aus:",
@@ -724,11 +748,11 @@ const LOCALES = {
     closedSettings: "Die Einstellungen erscheinen hier, wenn Talaria offen ist.",
     takenText: "[KEY] ist auf diesem Computer schon für etwas anderes da. Ruf sie mit diesem Knopf, oder [>nimm ein anderes Tastenkürzel].",
     takenAlone: "[KEY] geht auf diesem Computer nicht. Ruf sie mit diesem Knopf.",
-    updateText: "Eine neue Version ist da. Rechne mit ein bis zwei Minuten. Talaria schließt und öffnet sich wieder, und dein Mac fragt wieder nach den Zugriffen: Mach es nicht, kurz bevor du sie jemandem zeigst.",
+    updateText: "Eine neue Version ist da. Talaria schließt und öffnet sich wieder, und dein Mac fragt wieder nach den Zugriffen: Mach es nicht, kurz bevor du sie jemandem zeigst.",
     updateTextPc: "Eine neue Version ist da. Talaria schließt sich, aktualisiert sich und öffnet sich wieder.",
     updateButton: "Aktualisieren",
     updateBusy: "Wird aktualisiert…",
-    updatingText: "Rechne mit ein bis zwei Minuten. Talaria öffnet sich von selbst wieder, dann fragt dein Mac erneut nach den Zugriffen.",
+    updatingText: "Talaria öffnet sich von selbst wieder, sobald es fertig ist, dann fragt dein Mac erneut nach den Zugriffen.",
     updatingTextPc: "Talaria öffnet sich von selbst wieder, sobald es fertig ist.",
     noToolsUpdate: "Die Entwicklerwerkzeuge von Apple fehlen. Führe dies im Terminal aus und versuch es dann noch einmal:",
     updateFailed: "Die Aktualisierung wurde nicht abgeschlossen.",
@@ -1573,8 +1597,13 @@ function Dock({ state, t, settings }) {
 // ── Before a session ──
 
 /** What the page's Install is doing (one press does it all), and what to run by hand when a step fails. */
-const INSTALL_STEPS = { hermes: 'stepHermes', driver: 'stepDriver', tools: 'stepTools' }
+const INSTALL_STEPS = { hermes: 'stepHermes', driver: 'stepDriver', get: 'stepGet', tools: 'stepTools' }
 const INSTALL_ERRORS = {
+  // The Mac app that is already built, and did not come.
+  download: { text: 'getFailed', more: 'buildInstead', code: 'xcode-select --install' },
+  bad_download: { text: 'getWrong', more: 'buildInstead', code: 'xcode-select --install' },
+  quarantined: { text: 'getMarked', more: 'buildInstead', code: 'xcode-select --install' },
+  old_macos: { text: 'oldMac' },
   no_tools: { text: 'noTools', code: 'xcode-select --install' },
   driver: { text: 'driverFailed', code: 'hermes computer-use install' }
 }
@@ -1620,7 +1649,8 @@ const noKeys = state => state.shortcuts?.length === 0
 
 /** What a failed install or update says: its sentence, then what to run or what was answered. */
 function failure(error, otherwise, t, known = INSTALL_ERRORS[error]) {
-  return [t(known?.text || otherwise), known ? code(known.code, 'code') : error === 'failed' ? null : soft(error, 'error')]
+  const said = t(known?.text || otherwise)
+  return [known?.more ? `${said} ${t(known.more)}` : said, known ? known.code ? code(known.code, 'code') : null : error === 'failed' ? null : soft(error, 'error')]
 }
 
 /** One title, one sentence, one button. */
@@ -1650,7 +1680,10 @@ function Home({ state, t, models, onShortcut }) {
   }
   switch (now) {
     case 'install': {
-      if (state.installing) return top(t('installing'), t(INSTALL_STEPS[state.install_step] || 'installingSub'))
+      if (state.installing) {
+        const why = INSTALL_ERRORS[state.install_why], doing = t(INSTALL_STEPS[state.install_step] || 'installingSub')
+        return top(t('installing'), why ? `${t(why.text)} ${doing}` : doing)   // built here although a ready app exists
+      }
       const [text, more] = state.install_error ? failure(state.install_error, 'installFailed', t) : [t('installText')]
       return top(t('installTitle'), text, more, go(t(more === undefined ? 'installButton' : 'retry'), () => void command('install')), more === undefined ? soft(t('installNote'), 'note') : null)
     }

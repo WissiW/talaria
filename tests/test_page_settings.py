@@ -566,6 +566,15 @@ def test_an_update_that_fails_says_why_and_blames_apples_tools_only_when_they_ar
     assert after["update_error"] == error and after["update"] == brain.plugin_version() and "updating" not in after
 
 
+@pytest.mark.parametrize("tools", [True, False])
+def test_an_update_whose_ready_app_did_not_come_says_that_and_not_apples_tools(page, monkeypatch, tools):
+    monkeypatch.setattr(page.sys, "platform", "darwin")
+    page.app["version"], page.steps.apple_tools_ready = "0.9.0", lambda: tools
+    for error, code in page.mac_app.STOPPED.items():
+        _, (_, _, after) = update(page, monkeypatch, code=code, wrong="a warning of Hermes's\nIt was not put in place (No space left on device).\n")
+        assert after["update_error"] == ("It was not put in place (No space left on device)." if error == "failed" else error)
+
+
 @pytest.mark.parametrize("there", [True, False])
 def test_in_a_terminal_too_apples_tools_are_blamed_only_when_they_are_missing(monkeypatch, tmp_path, there):
     from talaria import setup_steps

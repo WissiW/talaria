@@ -385,6 +385,41 @@ test('an install that stopped says what to run, or what was answered', async () 
   assert.match(await shown({ ...failed, installing: true, install_step: 'driver' }), /Hermes installe ce qu'il lui faut/)
 })
 
+test('the Mac app comes already built: the page says it downloads, and nothing of a build nor of Apple', async () => {
+  const builds = { en: /buil[dt]/i, fr: /constr/i, es: /constru/i, de: /gebaut|baut/i }
+  for (const language of LANGUAGES) {
+    const page = await open({ ...CLOSED, installed: false }, { language })
+    const words = page.words
+    assert.ok(page.text().includes(plain(words.installText)))
+    page.state({ ...CLOSED, installed: false, installing: true, install_step: 'get' })
+    assert.ok(page.text().includes(plain(words.stepGet)) && !page.text().includes(plain(words.installingSub)))
+    for (const said of [words.installText, words.stepGet, words.updateText, words.updatingText]) assert.doesNotMatch(said, builds[language], said)
+    page.state({ ...CLOSED, installed: false, installing: true, install_step: 'app' })
+    assert.ok(page.text().includes(plain(words.installingSub)) && builds[language].test(words.installingSub))
+  }
+})
+
+test('a ready app that did not come: its own reason, never raw nor blamed on Apple, and two ways out', async () => {
+  const missing = { ...CLOSED, installed: false }
+  for (const language of LANGUAGES) {
+    for (const [error, key] of [['download', 'getFailed'], ['bad_download', 'getWrong'], ['quarantined', 'getMarked']]) {
+      const page = await open({ ...missing, install_error: error }, { language })
+      const words = page.words
+      for (const [state, button] of [[{ ...missing, install_error: error }, words.retry], [{ ...RUNNING, update: '0.18.0', update_error: error }, words.updateButton]]) {
+        page.state(state)
+        assert.ok(page.text().includes(plain(`${words[key]} ${words.buildInstead}`)) && page.text().includes('xcode-select --install') && page.button(button), page.text())
+        assert.ok(!/bad_download|quarantined/.test(page.text()) && ![words.noTools, words.noToolsUpdate].some(said => page.text().includes(plain(said))))
+      }
+      // Built here instead: why stays on the page all along.
+      page.state({ ...missing, installing: true, install_step: 'app', install_why: error })
+      assert.ok(page.text().includes(plain(`${words[key]} ${words.installingSub}`)), page.text())
+    }
+    const page = await open({ ...missing, install_error: 'old_macos' }, { language })
+    assert.ok(page.text().includes(plain(page.words.oldMac)) && !page.text().includes('old_macos') && !page.text().includes(plain(page.words.buildInstead)))
+    assert.equal(page.find(node => node.type === 'code').length, 0, 'no empty command')
+  }
+})
+
 test('a question waits for a yes, a countdown counts: each says how to answer', async () => {
   for (const language of LANGUAGES) {
     const asking = { ...LIVE, mode: 'confirm', countdown: { ask: 7, left: 58, total: 60, text: 'Je supprime « Rapport.pdf » ?' } }

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import brain, link, live, live_rtc, safety
+from . import brain, link, live, live_rtc, mac_app, safety
 from .companion_setup import mac_app_runs, own_environment
 from .i18n import tr
 from .safety import Policy
@@ -121,7 +121,7 @@ def setup_cli(subparser: Any) -> None:
     look.add_argument("--do", default="", help='Gestures to do before looking, e.g. \'[{"name":"open_app","args":{"name":"Notes"}}]\'')
     journal = sub.add_parser("journal", help="Écrit une session de l'app dans une discussion Hermes (JSON)")
     journal.add_argument("session", help="Identifiant de la session dans l'app")
-    app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : la compile ; Windows, Linux : l'app compagnon)")
+    app = sub.add_parser("app", help="Installe l'app Talaria Live (Mac : déjà construite, sinon il la compile ; Windows, Linux : l'app compagnon)")
     app.add_argument("--dest", default="", help="Dossier d'installation (sinon là où est l'app, ou ~/Applications)")
     app.add_argument("--open", action="store_true", help="Open the app after installing it")
 
@@ -355,9 +355,8 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
 
 
 def prepare_first_install(*, out: Callable[[str], None] = print, steps: Any = None) -> bool:
-    """A first install, so that one command does it all: Hermes's computer_use and browser tools on, and what the
-    system needs to run the app (Windows, Linux: computer_use's driver, from Hermes; the Mac: Apple's command line
-    tools, from Apple's own installer window). False when the app cannot be installed yet."""
+    """A first install, so that one command does it all: Hermes's computer_use and browser tools on, and on Windows and
+    Linux computer_use's driver, from Hermes. False when the app cannot be installed yet."""
     if steps is None:
         from . import setup_steps as steps  # noqa: PLC0415
     cli = steps.hermes()
@@ -370,7 +369,12 @@ def prepare_first_install(*, out: Callable[[str], None] = print, steps: Any = No
             out(tr("  ⚠ échec : lance hermes computer-use install, puis réessaie",
                    "  ⚠ failed: run hermes computer-use install, then try again"))
             return False
-        return True
+    return True
+
+
+def get_apple_tools(*, out: Callable[[str], None] = print) -> bool:
+    """A first install that builds the app here: Apple's command line tools, from Apple's own installer window."""
+    from . import setup_steps as steps  # noqa: PLC0415
     if not steps.apple_tools_ready():
         out(tr("Les outils de développement d'Apple manquent : la fenêtre d'installation d'Apple s'ouvre. Clique sur "
                "Installer ; la suite se fait toute seule.",
@@ -402,6 +406,53 @@ def app_present(dest: str) -> bool:
     return (Path(dest) / "Talaria Live.app").exists()
 
 
+def _no_ready_app(done: dict[str, Any], out: Callable[[str], None]) -> int:
+    """The app already built did not come (mac_app.install): says why. 0 when it is built here instead."""
+    from . import setup_steps  # noqa: PLC0415
+    error = str(done.get("error") or "")
+    if not error:
+        return 0   # these sources have none: built here, as ever
+    why = {"download": tr("L'app n'a pas pu être téléchargée", "The app could not be downloaded",
+                          "No se ha podido descargar la app", "Die App konnte nicht heruntergeladen werden"),
+           "bad_download": tr("Le fichier téléchargé n'était pas l'app attendue : il a été supprimé", "The downloaded file was not the expected app: it was deleted",
+                              "El archivo descargado no era la app esperada: se ha borrado", "Die heruntergeladene Datei war nicht die erwartete App: Sie wurde gelöscht"),
+           "quarantined": tr("macOS a marqué l'app téléchargée comme venant d'internet et refuserait de l'ouvrir : elle n'a pas été installée",
+                             "macOS marked the downloaded app as coming from the internet and would not open it: it was not installed",
+                             "macOS ha marcado la app descargada como procedente de internet y no la abriría: no se ha instalado",
+                             "macOS hat die heruntergeladene App als aus dem Internet stammend markiert und würde sie nicht öffnen: Sie wurde nicht installiert"),
+           "old_macos": tr("Talaria demande macOS 14 ou plus récent", "Talaria needs macOS 14 or later", "Talaria necesita macOS 14 o posterior", "Talaria braucht macOS 14 oder neuer"),
+           "failed": tr("L'app n'a pas pu être mise en place, rien n'a été remplacé", "The app could not be put in place, nothing was replaced",
+                        "No se ha podido colocar la app, no se ha reemplazado nada", "Die App konnte nicht eingesetzt werden, nichts wurde ersetzt")}[error]
+    why += f" ({done['detail']})." if done.get("detail") else "."
+    if error in mac_app.FINAL:
+        print(why, file=sys.stderr)   # the page shows the last line of it
+        return mac_app.STOPPED[error]
+    out(why)
+    if setup_steps.apple_tools_ready():
+        out(tr("Ton Mac la construit lui-même : compte plusieurs minutes.", "Your Mac builds it itself: allow several minutes.",
+               "Tu Mac la construye él mismo: calcula varios minutos.", "Dein Mac baut sie selbst: Rechne mit mehreren Minuten."))
+        return 0
+    out(tr("Réessaie. Ou installe les outils de développement d'Apple (xcode-select --install), puis réessaie : ton Mac la construira lui-même.",
+           "Try again. Or install Apple's developer tools (xcode-select --install), then try again: your Mac will build it itself.",
+           "Vuelve a intentarlo. O instala las herramientas de desarrollo de Apple (xcode-select --install) y vuelve a intentarlo: tu Mac la construirá él mismo.",
+           "Versuch es noch einmal. Oder installiere Apples Entwicklerwerkzeuge (xcode-select --install) und versuch es dann noch einmal: Dein Mac baut sie dann selbst."))
+    return mac_app.STOPPED[error]
+
+
+def _installed(dest: str, first: bool, same: bool, out: Callable[[str], None]) -> None:
+    if same:   # macOS's permissions stay with it
+        return out(tr("✓ Talaria Live est déjà à jour.", "✓ Talaria Live is already up to date.", "✓ Talaria Live ya está al día.", "✓ Talaria Live ist schon aktuell."))
+    out(tr("✓ Talaria Live est installée : ", "✓ Talaria Live is installed: ", "✓ Talaria Live está instalada: ", "✓ Talaria Live ist installiert: ") + str(Path(dest) / mac_app.NAME))
+    out(tr("  Au premier lancement, une petite fenêtre te guide dans les autorisations de macOS. Puis Contrôle-Espace pour démarrer.",
+           "  On first launch, a small card guides you through macOS's permissions. Then Control-Space to start.",
+           "  En el primer inicio, una pequeña ventana te guía por los permisos de macOS. Luego Control-Espacio para empezar.",
+           "  Beim ersten Start führt dich ein kleines Fenster durch die Zugriffe von macOS. Dann Control-Leertaste zum Starten.") if first else
+        tr("  Après une mise à jour, retire Talaria Live des listes d'autorisations avec −, puis remets-la. La petite fenêtre te guide.",
+           "  After an update, remove Talaria Live from the permission lists with −, then add it again. The small card guides you.",
+           "  Después de una actualización, quita Talaria Live de las listas de permisos con − y vuelve a añadirla. La pequeña ventana te guía.",
+           "  Nach einem Update entferne Talaria Live mit − aus den Listen der Zugriffe und füge sie wieder hinzu. Das kleine Fenster führt dich."))
+
+
 def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[str]], int]] = None,
               out: Callable[[str], None] = print, pause: Callable[[float], None] = time.sleep,
               prepare: Optional[Callable[[], bool]] = None) -> int:
@@ -410,7 +461,8 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         out(tr("Sources de l'app introuvables dans le plugin.", "The app's sources are missing from the plugin."))
         return 2
     # A first install also prepares Hermes and the system; an update never touches Hermes's settings again.
-    if prepare is None and runner is None and not app_present(dest):
+    first = not app_present(dest)
+    if prepare is None and runner is None and first:
         prepare = lambda: prepare_first_install(out=out)  # noqa: E731
     if prepare is not None and not prepare():
         return 1
@@ -418,11 +470,18 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
         return install_companion(open_after=open_after, out=out)
     run = runner or (lambda argv: subprocess.run(argv, check=False, env=own_environment()).returncode)   # the app gets that of `open`
     hermes = shutil.which("hermes") or sys.argv[0] or ""
-    # macOS may tell one build of an app from the next and keep both among those it opens at login: once it has compiled,
-    # the script asks the app it replaces to leave that list; the new one takes its place when it opens.
+    # macOS may tell one build of an app from the next and keep both among those it opens at login: once the new one is
+    # there, the app it replaces is asked to leave that list; the new one takes its place when it opens.
     leave = {"cmd": "autostart", "which": "update", "app": str(Path(dest).resolve() / "Talaria Live.app")}
-    code = run(["/bin/bash", str(script), dest, hermes, sys.executable, "-I", link.__file__, json.dumps(leave)])
-    if code != 0:
+    done = mac_app.install(Path(dest), hermes, support=link.support_dir("darwin"), env=own_environment(), leave=lambda: link.ask(leave),
+                           on_get=lambda: out(tr("→ Téléchargement de Talaria Live…", "→ Downloading Talaria Live…", "→ Descargando Talaria Live…", "→ Talaria Live wird heruntergeladen…")))
+    if done["ok"]:
+        _installed(dest, first, bool(done.get("same")), out)
+    elif code := _no_ready_app(done, out):
+        return code
+    elif runner is None and first and not get_apple_tools(out=out):
+        return 1
+    elif code := run(["/bin/bash", str(script), dest, hermes, sys.executable, "-I", link.__file__, json.dumps(leave)]):
         from . import setup_steps  # noqa: PLC0415
         out(tr("La compilation a échoué. Le détail est juste au-dessus.", "The build failed. Details are just above.") + (
             "" if setup_steps.apple_tools_ready() else

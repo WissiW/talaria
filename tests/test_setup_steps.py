@@ -4,6 +4,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 from talaria import commands, setup_steps
 
 ROOT = Path(__file__).resolve().parent.parent / "talaria"
@@ -93,7 +95,7 @@ def test_a_first_install_from_a_terminal_prepares_hermes_and_the_system(monkeypa
     monkeypatch.setattr(commands.sys, "platform", "darwin")
     steps = Steps(apple=False)
     assert commands.prepare_first_install(out=lambda s: None, steps=steps)
-    assert steps.done == ["tools", "apple"]
+    assert steps.done == ["tools"]   # Apple's are asked for later, and only if the app is built here
     monkeypatch.setattr(commands.sys, "platform", "win32")
     steps = Steps(driver=False)
     assert not commands.prepare_first_install(out=lambda s: None, steps=steps) and steps.done == ["tools", "driver"]
@@ -116,6 +118,72 @@ def test_an_update_never_touches_hermess_settings_again(tmp_path, monkeypatch):
     assert prepared == []
 
 
+# ── The Mac app, already built or not ──────────────────────────────────────
+WRONG = ["download", "bad_download", "quarantined"]
+
+
+def terminal(monkeypatch, tmp_path, ready, *, tools, present=False):
+    """`hermes talaria app` on a Mac, every program a stand-in. What was asked of Apple and run, what was said, and its exit code."""
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    steps, ran, said = Steps(apple=tools), [], []
+    for name in ("hermes", "enable_tools", "apple_tools_ready", "get_apple_tools"):
+        monkeypatch.setattr(setup_steps, name, getattr(steps, name))
+    monkeypatch.setattr(commands.mac_app, "install", lambda dest, hermes, **k: k["on_get"]() or {"detail": "", **ready})
+    monkeypatch.setattr(commands.subprocess, "run", lambda argv, **k: ran.append(argv[0]) or types.SimpleNamespace(returncode=int(argv[0] == "/usr/bin/pgrep")))
+    if present:
+        (tmp_path / "Talaria Live.app").mkdir()
+    code = commands.build_app(str(tmp_path), open_after=True, out=said.append, pause=lambda s: None)
+    return types.SimpleNamespace(code=code, steps=steps.done, ran=ran, said="\n".join(said))
+
+
+def test_a_first_install_from_a_terminal_asks_apple_nothing_when_the_app_is_ready(monkeypatch, tmp_path):
+    done = terminal(monkeypatch, tmp_path, {"ok": True}, tools=False)
+    assert done.code == 0 and done.steps == ["tools"] and done.ran == ["/usr/bin/pgrep", "/usr/bin/open"]
+    assert str(tmp_path / "Talaria Live.app") in done.said and "uild" not in done.said
+
+
+def test_the_permissions_are_only_spoken_of_when_macos_asks_for_them_again(monkeypatch, tmp_path):
+    """The very same app keeps them: taken off the lists for nothing, it would lose them."""
+    assert "permission lists with −" in terminal(monkeypatch, tmp_path, {"ok": True, "same": False}, tools=True, present=True).said
+    (tmp_path / "Talaria Live.app").rmdir()
+    assert "permission" not in terminal(monkeypatch, tmp_path, {"ok": True, "same": True}, tools=True, present=True).said
+
+
+def test_other_sources_are_still_built_with_apples_tools(monkeypatch, tmp_path):
+    done = terminal(monkeypatch, tmp_path, {"ok": False, "error": ""}, tools=False)
+    assert done.code == 0 and done.steps == ["tools", "apple"] and done.ran == ["/bin/bash", "/usr/bin/pgrep", "/usr/bin/open"]
+
+
+@pytest.mark.parametrize("error", WRONG)
+def test_a_ready_app_that_does_not_come_is_built_here_or_said(monkeypatch, tmp_path, error):
+    """Without Apple's tools, their window would open for a network that is down, and the wait last forty-five minutes."""
+    built = terminal(monkeypatch, tmp_path, {"ok": False, "error": error}, tools=True)
+    assert built.code == 0 and built.ran[0] == "/bin/bash" and built.steps == ["tools"]
+    stopped = terminal(monkeypatch, tmp_path, {"ok": False, "error": error}, tools=False)
+    assert stopped.code == commands.mac_app.STOPPED[error] and stopped.ran == [] and stopped.steps == ["tools"]
+    assert "xcode-select --install" in stopped.said and "The build failed" not in stopped.said
+    why = [line for line in stopped.said.splitlines() if line in built.said]
+    assert any(word in why[-1] for word in ("downloaded", "expected", "internet")), why
+
+
+@pytest.mark.parametrize("error, detail, words", [("old_macos", "", "macOS 14"), ("failed", "No space left on device", "No space left on device")])
+@pytest.mark.parametrize("tools", [True, False])
+def test_what_a_build_would_not_mend_stops_there(monkeypatch, tmp_path, capsys, error, detail, words, tools):
+    done = terminal(monkeypatch, tmp_path, {"ok": False, "error": error, "detail": detail}, tools=tools, present=True)
+    assert done.code == commands.mac_app.STOPPED[error] and done.ran == [] and done.steps == []
+    assert words in capsys.readouterr().err.splitlines()[-1] and "xcode-select" not in done.said   # the page reads that line
+
+
+def test_the_copy_that_runs_is_told_which_app_is_replaced(monkeypatch, tmp_path):
+    told = []
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    monkeypatch.setattr(commands.link, "ask", lambda request, **k: told.append(request))
+    monkeypatch.setattr(commands.mac_app, "install", lambda dest, hermes, **k: k["leave"]() or {"ok": True})
+    commands.build_app(str(tmp_path), open_after=False, runner=lambda argv: 1, out=lambda s: None)
+    assert told == [{"cmd": "autostart", "which": "update", "app": str(tmp_path.resolve() / "Talaria Live.app")}]
+
+
 def page_backend(monkeypatch):
     """The page's backend, loaded the way Hermes loads it (by its path), with web stand-ins."""
     fastapi = types.ModuleType("fastapi")
@@ -134,6 +202,7 @@ def page_backend(monkeypatch):
     spec.loader.exec_module(module)
     module.companion.autostart_state = lambda *a: ""   # not this computer's own setting
     module.NAME["computer"] = ""   # nor its name
+    module.mac_app.APP = Path("/nowhere")   # nor the app that is published
     return module
 
 
@@ -147,6 +216,58 @@ def test_one_press_on_install_does_it_all_on_the_mac(monkeypatch):
     page._build()
     assert steps.done == ["tools", "apple"] and ran == ["/bin/bash", "/usr/bin/open"]
     assert page.INSTALL["error"] == "" and page.INSTALL["step"] == "app"
+
+
+def page_install(monkeypatch, ready, *, tools):
+    page = page_backend(monkeypatch)
+    page.steps, ran = Steps(apple=tools), []
+    monkeypatch.setattr(page.sys, "platform", "darwin")
+    page.seen = []
+
+    def install(dest, hermes, *, on_get, **k):
+        on_get()
+        page.seen.append(page.closed_state()["install_step"])
+        return {"detail": "", **ready}
+    page.mac_app.install = install
+
+    def run(argv, **k):
+        ran.append(argv[0])
+        page.seen.append((page.closed_state()["install_step"], page.closed_state().get("install_why", "")))
+        return types.SimpleNamespace(returncode=0, stderr="", stdout="")
+    monkeypatch.setattr("subprocess.run", run)
+    page._build()
+    return page, ran
+
+
+def test_one_press_without_apples_tools_opens_no_window_of_apple(monkeypatch):
+    page, ran = page_install(monkeypatch, {"ok": True}, tools=False)
+    assert page.steps.done == ["tools"] and ran == ["/usr/bin/open"] and page.INSTALL["error"] == "" and page.seen[0] == "get"
+
+
+@pytest.mark.parametrize("error", WRONG)
+def test_on_the_page_a_ready_app_that_does_not_come_is_built_here_or_said(monkeypatch, error):
+    page, ran = page_install(monkeypatch, {"ok": False, "error": error}, tools=True)
+    assert ran == ["/bin/bash", "/usr/bin/open"] and page.seen[1] == ("app", error) and page.INSTALL["error"] == ""
+    page, ran = page_install(monkeypatch, {"ok": False, "error": error}, tools=False)
+    assert ran == [] and page.steps.done == ["tools"] and page.closed_state()["install_error"] == error
+
+
+def test_on_the_page_what_a_build_would_not_mend_stops_there(monkeypatch):
+    for tools in (True, False):
+        page, ran = page_install(monkeypatch, {"ok": False, "error": "old_macos"}, tools=tools)
+        assert ran == [] and page.INSTALL["error"] == "old_macos"
+        page, ran = page_install(monkeypatch, {"ok": False, "error": "failed", "detail": "No space left"}, tools=tools)
+        assert ran == [] and page.INSTALL["error"] == "No space left"
+
+
+def test_a_slow_mac_has_the_time_to_build(monkeypatch):
+    """Twenty minutes on GitHub's Intel ones."""
+    page, given = page_backend(monkeypatch), []
+    page.steps = Steps()
+    monkeypatch.setattr(page.sys, "platform", "darwin")
+    monkeypatch.setattr("subprocess.run", lambda argv, **k: given.append(k.get("timeout")) or types.SimpleNamespace(returncode=0, stderr=""))
+    page._build()
+    assert given[0] >= 45 * 60
 
 
 def test_a_build_that_fails_with_apples_tools_there_says_its_own_error(monkeypatch):

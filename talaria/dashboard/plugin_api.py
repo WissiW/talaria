@@ -35,6 +35,7 @@ def _load(name: str) -> Any:
 link = _load("link")
 companion = _load("companion_setup")
 steps = _load("setup_steps")
+mac_app = _load("mac_app")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "place", "permissions", "say", "choose",
                       "history", "conversation", "forget", "install", "autostart", "update", "quit", "hello", "shortcut"})
@@ -49,9 +50,10 @@ def installed() -> Optional[Path]:
     return next((path for path in APPS if path.exists()), None)
 
 
-# The page's Install, one at a time: its step (hermes: Hermes's tools; driver: computer_use's driver; tools: Apple's
-# command line tools; app: the app itself), what stopped it, and what is left to do by hand.
-INSTALL: dict[str, Any] = {"task": None, "error": "", "step": "", "note": ""}
+# The page's Install, one at a time: its step (hermes: Hermes's tools; driver: computer_use's driver; get: the Mac app, already
+# built; tools: Apple's command line tools; app: the app itself, built here on a Mac), why it is built here although a ready one
+# exists, what stopped it, and what is left to do by hand.
+INSTALL: dict[str, Any] = {"task": None, "error": "", "step": "", "why": "", "note": ""}
 UPDATE: dict[str, Any] = {"task": None, "error": ""}   # the page's Update, one at a time
 
 
@@ -61,7 +63,7 @@ def closed_state() -> dict[str, Any]:
     supported = sys.platform == "darwin" or companion.target() is not None
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
-            "install_step": INSTALL["step"], "install_note": INSTALL["note"],
+            "install_step": INSTALL["step"], "install_note": INSTALL["note"], **({"install_why": INSTALL["why"]} if INSTALL["why"] else {}),
             "mode": "idle", "phase": "idle", "items": [], **named_computer(), **opens_with(), **keys(), **updates(), **approvals()}
 
 
@@ -164,13 +166,13 @@ def with_note(state: dict[str, Any]) -> dict[str, Any]:
 
 async def install() -> dict[str, Any]:
     """The page's "Install" button, everything in one press (as `hermes talaria app --open` on a first install):
-    Hermes's tools, the driver or Apple's tools the system needs, then the app, opened. In the background; the page
-    follows it through its state."""
+    Hermes's tools, the driver the system needs, then the app, opened. In the background; the page follows it through its
+    state."""
     if installed() is not None:
         return {"ok": True, "state": closed_state()}
     task = INSTALL["task"]
     if task is None or task.done():
-        INSTALL.update(error="", step="", note="")
+        INSTALL.update(error="", step="", why="", note="")
         INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, _build)
     return {"ok": True, "state": closed_state()}
 
@@ -192,32 +194,49 @@ def _build() -> None:
         if not done.get("ok"):
             INSTALL["error"] = str(done.get("error") or "install failed")
         return
+    done = mac_app.install(APPS[0].parent, cli, support=link.support_dir("darwin"), env=companion.own_environment(),
+                           on_get=lambda: INSTALL.update(step="get"))
+    if done["ok"] or _built_here(cli, done):
+        subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False, env=companion.own_environment())
+
+
+def _built_here(cli: str, ready: dict[str, Any]) -> bool:
+    """The Mac app built from its sources, when none is ready for them or it did not come. Without Apple's tools, a ready one that
+    did not come is tried again: their window would only add a longer download to the one that failed."""
+    why = ready["error"]
+    if why in mac_app.FINAL or why and not steps.apple_tools_ready():
+        INSTALL["error"] = ready["detail"] if why == "failed" else why
+        return False
+    INSTALL["why"] = why
     if not steps.apple_tools_ready():
         INSTALL["step"] = "tools"   # Apple's window is open: the user confirms it there, the rest follows by itself
         if not steps.get_apple_tools():
             INSTALL["error"] = "no_tools"
-            return
+            return False
     INSTALL["step"] = "app"
     script = HERE / "app" / "build.sh"
     if not script.exists():
         INSTALL["error"] = "unsupported"
-        return
+        return False
     try:
         done = subprocess.run(["/bin/bash", str(script), str(APPS[0].parent), cli],
-                              check=False, capture_output=True, text=True, timeout=900, env=companion.own_environment())
+                              check=False, capture_output=True, text=True, timeout=45 * 60, env=companion.own_environment())   # twenty on a slow Intel
     except (OSError, subprocess.TimeoutExpired) as exc:
         INSTALL["error"] = str(exc)[:300]
-        return
+        return False
     if done.returncode != 0:
         INSTALL["error"] = failure(done.stderr) or "build failed"
-        return
-    subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False, env=companion.own_environment())
+    return done.returncode == 0
 
 
 def failure(*said: str) -> str:
     """Why a build failed: Apple's tools when they are missing, else its own words, the line that names the error first."""
     if sys.platform == "darwin" and not steps.apple_tools_ready():
         return "no_tools"
+    return _words(*said)
+
+
+def _words(*said: str) -> str:
     lines = next(([line.strip() for line in text.splitlines() if line.strip()] for text in said if text.strip()), [""])
     return next((line for line in reversed(lines) if "error:" in line), lines[-1])[-300:]
 
@@ -241,7 +260,9 @@ def _update() -> None:
     except OSError as exc:
         UPDATE["error"] = str(exc)[:300]
         return
-    if done.returncode != 0:
+    if why := {code: error for error, code in mac_app.STOPPED.items()}.get(done.returncode):   # the Mac app, already built
+        UPDATE["error"] = _words(done.stderr) or why if why == "failed" else why
+    elif done.returncode != 0:
         # The Mac's compiler speaks on stderr, and what the command says after it is no reason; elsewhere the reason is that command's.
         UPDATE["error"] = failure(*([done.stderr] if sys.platform == "darwin" else [done.stdout, done.stderr])) or "failed"
 

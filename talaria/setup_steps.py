@@ -1,7 +1,7 @@
 """What a first install needs besides the app, done by one button (Install, on the Talaria page in Hermes) or one
 command (`hermes talaria app`): Hermes's computer_use and browser tools turned on; on Windows and Linux the driver
-computer_use acts through (Hermes installs its own pinned one); on the Mac, Apple's command line tools the app is
-built with (Apple's own installer window, no password).
+computer_use acts through (Hermes installs its own pinned one); on a Mac that has to build the app, because none is ready
+for its sources (mac_app.py), Apple's command line tools (Apple's own installer window, no password).
 
 Standalone, with no import from the package: the page's backend loads this file by its path.
 """

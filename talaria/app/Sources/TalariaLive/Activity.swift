@@ -96,6 +96,7 @@ final class Activity: ObservableObject {
     /// A result was just handed to the voice: the next words it says answer that request.
     private var answerTurn = 0
     private var answerUntil = Date.distantPast
+    private var early = (id: "", turn: 0)   // the last request that ended before the voice confirmed it
     private var sayingTurn = 0
     /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
     /// Kept from one launch to the next: at start-up there is no brain yet to say it. Not Hermes's approvals, a safety
@@ -191,7 +192,7 @@ final class Activity: ObservableObject {
         items = []; dates = [:]; titles = []; datedAt = .distantFuture; hush = false
         plan = Plan()
         dropChoices()
-        workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; sayingTurn = 0; agent = false
+        workTurn = 0; workID = ""; answerTurn = 0; answerUntil = .distantPast; early = ("", 0); sayingTurn = 0; agent = false
         currentTurn = 0; shownTurn = 0; lastHeard = .distantPast; lastSaid = .distantPast
         let now = Date()
         startedAt = now
@@ -305,9 +306,21 @@ final class Activity: ObservableObject {
 
     /// It ended; `answering` when the voice is about to say its result.
     func worked(_ id: String, answering: Bool = true) {
-        guard id == workID else { return }
+        guard id == workID else { if answering { early = (id, currentTurn) }; return }   // the exchange `dated` has just told it by
         if answering, workTurn != 0 { answerTurn = workTurn; answerUntil = Date().addingTimeInterval(8) }
         workTurn = 0; workID = ""; waiting = ""
+    }
+
+    /// It ended before the voice confirmed it, which is given its answer only now: the next words are that answer. Not when they may still
+    /// be about the calendar, its own answer yet to be said or cut in the middle of a sentence.
+    func handed(_ id: String) {
+        guard id == early.id, answerUntil < Date() || dates[answerTurn] == nil, !(hush && midSentence) else { return }
+        (answerTurn, answerUntil) = (early.turn, Date().addingTimeInterval(8))
+    }
+
+    /// The voice's last words do not end a sentence.
+    private var midSentence: Bool {
+        !".!?…".contains(items.last { $0.kind == "talaria" }?.text.trimmingCharacters(in: .whitespacesAndNewlines).last ?? ".")
     }
 
     func waits(_ id: String, _ text: String) { if id == workID { waiting = text } }
@@ -404,8 +417,7 @@ final class Activity: ObservableObject {
         // Two answers (before and after the action, or after a silence) are two paragraphs, not one run-on line.
         let due = answerUntil > now
         if due || sayingTurn == 0 || now.timeIntervalSince(lastSaid) > 2.5 || items.last?.kind == "action" {
-            let before = items.last { $0.kind == "talaria" }?.text.trimmingCharacters(in: .whitespacesAndNewlines).last ?? "."
-            let goesOn = hush && now.timeIntervalSince(lastSaid) < 2.5 && !".!?…".contains(before)   // the same sentence, another answer ready meanwhile
+            let goesOn = hush && now.timeIntervalSince(lastSaid) < 2.5 && midSentence   // the same sentence, another answer ready meanwhile
             for index in items.indices where items[index].kind == "talaria" { items[index].open = false }
             said = ""
             sayingTurn = due ? answerTurn : currentTurn

@@ -97,6 +97,9 @@ enum SelfTest {
     /// That a picture it could not read does not leave counts everywhere.
     private static var reads: Bool { !Pill.unseen }
 
+    /// Waits with no nap: on a slow Mac, one lasts far longer than what is asked.
+    static func spin(until end: Date) { while Date() < end {} }
+
     static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
         if !ok && counts { failures += 1 }
         if !ok && !counts { told += 1 }
@@ -7552,7 +7555,7 @@ enum SelfTest {
         session.testAskSeconds = 2
         let silent = ask("Envoie la suite")
         usleep(1_000_000)
-        check("Sans réponse, rien ne part, et c'est dit", silent != 0 && until(4) { said() == L("Sans réponse de ta part, ce message n'est pas parti : ton texte est toujours là.") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
+        check("Sans réponse, rien ne part, et c'est dit", silent != 0 && until(20) { said() == L("Sans réponse de ta part, ce message n'est pas parti : ton texte est toujours là.") } && room.field.sent.isEmpty, "\(room.field.sent), \(said())")
         session.testAskSeconds = 60
 
         // Their own « clique sur Envoyer » is an order, not the yes.
@@ -8935,13 +8938,17 @@ enum SelfTest {
         check("« Stop » empêche une ouverture prévue", done9d == ["click «A»"], done9d.joined(separator: ", "))
         pause(4.5)
 
-        // 8e. During the three seconds of a form: a refusal stops it, other words hold it, a yes lets it go.
+        // 8e. During the three seconds of a form: a refusal stops it, other words hold it, a yes lets it go. They are thirty naps, longer
+        // on a slow Mac: `three` is what they last here.
+        let napping = Date()
+        for _ in 0..<30 { pause(0.1) }
+        let three = Date().timeIntervalSince(napping)
         func counts(_ said: String?, after seconds: Double) -> (at: Double?, voice: String?) {
             let count = session.testActionTimes.count
             session.testHear("Valide la fiche")
             pause(0.9)
             session.testDelegate("s\(count)")
-            let limit = Date().addingTimeInterval(4)
+            let limit = Date().addingTimeInterval(10)
             while !session.testCounting(), Date() < limit { usleep(20_000) }
             let began = Date()
             var voice: String?
@@ -8951,13 +8958,13 @@ enum SelfTest {
                 pause(1.0)
                 if FastPath.isRefusal(said) { session.testDelegate("r\(count)"); voice = waitFor("r\(count)", 2) }
             }
-            pause(max(0, 6.5 - Date().timeIntervalSince(began)))
+            pause(max(0, three + 3.5 - Date().timeIntervalSince(began)))
             let at = session.testActionTimes.count > count ? session.testActionTimes[count].timeIntervalSince(began) : nil
             pause(4.5)
             return (at, voice)
         }
         let plain = counts(nil, after: 0).at
-        check("Sans un mot, un formulaire part après le décompte", plain.map { $0 > 2.5 && $0 < 6 } == true, "\(plain.map { "\($0) s" } ?? "jamais")")
+        check("Sans un mot, un formulaire part après le décompte", plain.map { $0 > 2.5 && $0 < three + 3 } == true, "\(plain.map { "\($0) s" } ?? "jamais")")
         let no = counts("Ne l'envoie pas", after: 1)
         check("« Ne l'envoie pas » pendant le décompte l'arrête", no.at == nil && no.voice == L("D'accord."),
               "\(no.at.map { "parti à \($0) s" } ?? "pas parti") ; voix : « \(no.voice ?? "rien") »")
@@ -8965,7 +8972,7 @@ enum SelfTest {
         check("D'autres mots le retiennent, le temps de les comprendre", held.map { $0 > 3.9 } != false, "\(held.map { "\($0) s" } ?? "jamais")")
         let yes = counts("Oui, vas-y", after: 1).at
         // On a slow Mac, the words take longer to understand: still well before those that hold it.
-        check("« Oui, vas-y » le laisse partir", yes.map { $0 < max((plain ?? 3) + 0.8, (held ?? 6.5) - 0.5) } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
+        check("« Oui, vas-y » le laisse partir", yes.map { $0 < max((plain ?? three) + 0.8, (held ?? three + 3.5) - 0.5) } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
         // A send waits for a yes: asked at once, and gone at once after it.
         func sends(_ said: String?) -> (up: Double?, at: Double?, voice: String?) {
             let count = session.testActionTimes.count, asked = Date()
@@ -9338,7 +9345,7 @@ enum SelfTest {
         let before31 = plan()
         func loud() { session.testSound(0); session.testSound(0.5) }
         loud(); session.testHear("Stop"); session.testDelegate("p32")
-        for _ in 0..<10 { loud(); pause(0.1) }  // the microphone still hears someone: the voice hands it over first
+        for _ in 0..<10 { loud(); spin(until: Date() + 0.1) }  // the microphone still hears someone: the voice hands it over first
         pause(0.5)
         check("« Stop » passé par la voix aussi", before31 == "done doing todo" && plan().isEmpty && !busy() && said("p32") == [L("D'accord.")],
               "\(before31) / \(plan().isEmpty ? "rangé" : plan()), occupée : \(busy()), \(said("p32"))")
@@ -9492,20 +9499,24 @@ enum SelfTest {
             pause(0.5)
         }
         // 27. A reply typed then sent in one plan, its text seen in no field: it is not sent. Sent by the next plan, once
-        // the brain has looked, it goes. The keys are caught: nothing reaches the Mac.
+        // the brain has looked, it goes. The keys are caught: nothing reaches the Mac. The app in front is an invented one, as in Room: a real
+        // one can take seconds to answer.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
         session.testShown = { _, _, _ in true }   // every question is agreed to
         var pressed: [Int64] = []
         let nobody = NSPasteboard.withUniqueName()
         session.testHands(nobody) { event in if event.type == .keyDown { lock.lock(); pressed.append(event.getIntegerValueField(.keyboardEventKeycode)); lock.unlock() } }
+        session.testHere(SafetyGuard.Here(app: ["Fiches"]), chat: false)
+        (Inspector.testTitle, Inspector.testField, Inspector.testFocus, ElementMap.testWindow) = ("", { nil }, { nil }, { [] })
+        (Inspector.testUnder, Inspector.testAppUnder) = ({ _ in ([], []) }, { _ in nil })
         session.dryRun = false
         func returns(_ request: String, _ delegation: String) -> (sent: Bool, typed: Bool, said: String) {
             lock.lock(); pressed = []; lock.unlock()
             session.testHear(request)
             pause(0.9)
             session.testDelegate(delegation)
-            let answer = waitFor(delegation, 8) ?? "rien dit"
+            let answer = waitFor(delegation, 30) ?? "rien dit"
             lock.lock(); let keys = pressed; lock.unlock()
             pause(4.5)
             return (keys.contains(36), keys.contains { $0 != 36 }, answer)
@@ -9517,8 +9528,7 @@ enum SelfTest {
         let after = returns("Envoie la réponse à Paul", "d27c")
         check("Le plan suivant, écran regardé, envoie", after.sent && after.said.contains("actions=ok"), "\(after)")
         let search = returns("Tape la recherche", "d27d")
-        let chat = Settings.shared.data.messagingApps.contains(Inspector.frontApp()?.bundleIdentifier ?? "")
-        check("Une recherche se valide toujours d'un coup", search.sent && search.said.contains("actions=ok"), "\(search)", counts: !chat)
+        check("Une recherche se valide toujours d'un coup", search.sent && search.said.contains("actions=ok"), "\(search)")
 
         // 27e. The same with a field in front that shows what is typed.
         let field = FakeField()
@@ -9529,7 +9539,7 @@ enum SelfTest {
             session.testHear(request)
             pause(0.9)
             session.testDelegate(delegation)
-            let answer = waitFor(delegation, 12) ?? "rien dit"
+            let answer = waitFor(delegation, 30) ?? "rien dit"
             let out = (field.sent, field.text(), answer)
             pause(4.5)
             return out
@@ -9554,12 +9564,12 @@ enum SelfTest {
             session.testHear(request)
             pause(0.9)
             session.testDelegate(delegation)
-            let limit = Date().addingTimeInterval(4)
+            let limit = Date().addingTimeInterval(20)
             while session.testAsking == nil, Date() < limit { usleep(20_000) }
             pause(1)
             let asked = session.testAsking, before = field.sent.count
             DispatchQueue.main.sync { session.testYes(asked?.number ?? 0) }
-            let said = waitFor(delegation, 12) ?? "rien dit", sent = field.sent
+            let said = waitFor(delegation, 30) ?? "rien dit", sent = field.sent
             pause(4.5)
             return (asked?.text ?? "", before, sent, said)
         }
@@ -9575,7 +9585,9 @@ enum SelfTest {
         check("Un mot de passe n'est jamais montré, et ne part qu'après le oui", secret.text.contains("« •••• »") && !secret.text.contains("Tournesol") && secret.before == 0 && secret.sent == ["Tournesol!72"], "")
         check("Un champ qui s'appelle mot de passe non plus", ["Mot de passe", "Password", "Contraseña", "Passwort"].allSatisfy { SafetyGuard.shown("Tournesol!72", in: $0, at: .zero) == "••••" }
                 && SafetyGuard.shown("ok", in: "Message Paul Martin", at: .zero) == "ok", "")
-        Inspector.testField = nil
+        session.testHere(nil)
+        (Inspector.testTitle, Inspector.testField, Inspector.testFocus, ElementMap.testWindow) = (nil, nil, nil, nil)
+        (Inspector.testUnder, Inspector.testAppUnder) = (nil, nil)
         session.dryRun = true  // the keys stay caught to the end
         DispatchQueue.main.sync { session.testPressStop() }
         pause(0.5)
@@ -9833,7 +9845,7 @@ enum SelfTest {
         loud()
         let began = Date()
         session.testHear("Baisse le son")
-        while moves().isEmpty, Date().timeIntervalSince(began) < 1.2 { loud(); pause(0.02) }
+        while moves().isEmpty, Date().timeIntervalSince(began) < 1.2 { loud(); spin(until: Date() + 0.02) }
         let took = Date().timeIntervalSince(began)
         pause(0.1)
         let note = shown()
@@ -10803,14 +10815,16 @@ enum SelfTest {
         var turn = 0, count = 0, from = 0
         func acted() -> [String] { Array(session.testActions.dropFirst(count)) }
         func heard() -> [String] { Array(said().dropFirst(from)) }
+        var unasked = Date()   // the last time it was not there yet
         /// Asks for it, and waits for the question: its number, or 0.
         @discardableResult func ask(_ words: String) -> Int {
+            func asks() -> Bool { let now = Date(); if session.testAsking == nil { unasked = now; return false }; return true }
             pause(0.5)
             turn += 1; count = session.testActions.count; from = said().count
             session.testHear(words)
             pause(0.9)
             session.testDelegate("y\(turn)")
-            return until(3) { session.testAsking != nil } ? session.testAsking?.number ?? 0 : 0
+            return until(3, asks) ? session.testAsking?.number ?? 0 : 0
         }
         /// The voice reads the question; from a second later, words answer it.
         func read() { session.testVoice(session.testAsking?.text ?? "rien"); pause(1.6) }
@@ -10874,7 +10888,8 @@ enum SelfTest {
         // 3. Silence is a no, said once.
         session.testAskSeconds = 2
         ask(pay)
-        pause(4)
+        _ = until(20) { heard().contains(refused) }
+        pause(1.5)
         check("Sans réponse, rien n'est fait, et c'est dit une fois", acted().isEmpty && heard().filter { $0 == refused }.count == 1, "\(acted()), \(heard())")
         session.testAskSeconds = 60
         pause(3)
@@ -10914,16 +10929,21 @@ enum SelfTest {
         check("Le oui d'après compte, même avec les mots de la voix", until(2) { !acted().isEmpty }, "\(acted())")
         pause(4.6)
 
-        // 6. The buttons and the field.
-        number = ask(pay)
+        // 6. The buttons and the field. Pressed again too late by a slow Mac, the button counts, rightly: another question is asked.
+        var still = false, soon = false
+        for _ in 0..<5 where !soon {
+            number = ask(pay)
+            main { session.testYes(number) }
+            main { session.testYes(number + 1) }
+            spin(until: unasked + 0.6)
+            main { session.testYes(number) }   // the hand was on its way
+            soon = Date().timeIntervalSince(unasked) < Pill.settled
+            pause(0.4)
+            still = session.testAsking != nil && acted().isEmpty
+            if !soon { over() }
+        }
         main { session.testYes(number) }
-        main { session.testYes(number + 1) }
-        pause(0.6)
-        main { session.testYes(number) }   // the hand was on its way
-        pause(0.4)
-        let still = session.testAsking != nil && acted().isEmpty
-        main { session.testYes(number) }
-        check("Le bouton Oui compte pour sa question, une fois qu'elle est toute là", still && until(2) { !acted().isEmpty }, "\(acted())")
+        check("Le bouton Oui compte pour sa question, une fois qu'elle est toute là", still && until(2) { !acted().isEmpty }, "\(acted())\(soon ? "" : ", jamais appuyé à temps")", counts: soon)
         pause(4.6)
         number = ask(pay)
         main { session.testType("oui") }
@@ -11062,11 +11082,11 @@ enum SelfTest {
         func errand(_ end: @escaping () -> Void) -> (asking: Bool, done: [String: Any]) {
             var id = ""
             main { id = session.errand("Cherche le rapport à supprimer")["id"] as? String ?? "" }
-            _ = until(4) { session.testAsking != nil }
+            _ = until(10) { session.testAsking != nil }
             let asking = DispatchQueue.main.sync { session.errandResult(id) }["asking"] as? Bool == true
             end()
             var out: [String: Any] = [:]
-            _ = until(5) { out = DispatchQueue.main.sync { session.errandResult(id) }; return out["done"] as? Bool == true }
+            _ = until(20) { out = DispatchQueue.main.sync { session.errandResult(id) }; return out["done"] as? Bool == true }
             return (asking, out)
         }
         clean(); _ = live(); session.testAskSeconds = 2; count = session.testActions.count

@@ -1432,6 +1432,7 @@ final class SessionController {
             gate?.open()
             if done { handedOver(id); return }
             if let held {
+                Activity.main { $0.handed(task) }
                 say(held, delegation: id)
             } else if running {
                 working(task)

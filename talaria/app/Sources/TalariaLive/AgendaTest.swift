@@ -184,6 +184,54 @@ extension SelfTest {
                 && added.last == "talaria : " + hidden && added.contains("you : Combien font deux et deux ?"), "\(across) / \(added)")
         check("Une réponse sur autre chose reste écrite", six.last == "talaria : Six.", "\(six), \(said("b5"))")
 
+        // The voice hands over a request whose answer is already there, however slow this Mac is. None of these words is a title.
+        func marks(_ mark: String) -> Int { lock.withLock { traces.value.filter { $0.contains(mark) }.count } }
+        func overdue(_ words: String, _ to: String, meanwhile: () -> Void = {}) -> Bool {
+            let before = marks("FIN spec-")
+            session.testPicture(0)
+            session.testHear(words)
+            let ready = until(6) { marks("FIN spec-") > before }
+            usleep(200_000)
+            meanwhile()
+            session.testDelegate(to)
+            return until(3) { !said(to).isEmpty } && ready && marks("FIN \(to) ") == 0   // else its answer was not kept until then
+        }
+        let doctor = "Demain, tu vois le médecin à 14 heures."
+        func secret(_ lines: [String]) -> Bool { lines.contains("talaria : " + hidden) && !lines.contains { $0.contains("médecin") || $0.contains("Martin") } }
+        _ = hear("J'ai quoi demain ?", "c1", after: 0.75)
+        _ = voice(doctor)
+        usleep(2_500_000)
+        let sums = overdue("Combien font trois et trois ?", "c2"), counted = voice("Six.")
+        check("Même quand la voix passe la main après cette réponse", sums && counted == ["you : J'ai quoi demain ?", "talaria : " + hidden, "you : Combien font trois et trois ?", "talaria : Six."],
+              "\(sums), \(counted)")
+        main { Activity.shared.begin() }
+        let plain = overdue("J'ai quoi demain ?", "c3"), straight = voice(doctor)
+        main { Activity.shared.begin() }
+        let cut = overdue("J'ai quoi demain ?", "c4") {
+            _ = voice("Voyons.")
+            usleep(1_000_000)
+            let before = marks("simple réaction")
+            session.testHear("Ah oui")   // another exchange
+            _ = until(2) { marks("simple réaction") > before }
+        }
+        let between = voice(doctor)
+        check("Celle de l'agenda reste cachée alors, un mot dit entre-temps ou non", plain && secret(straight) && cut && secret(between) && between.last == "you : Ah oui", "\(plain), \(straight) / \(cut), \(between)")
+        // The voice was cut while it said it; or has not begun to.
+        _ = hear("J'ai quoi demain ?", "c5", after: 0.75)
+        _ = voice("Demain, tu vois le Dr.")
+        usleep(2_500_000)
+        let next = overdue("Combien font un et un ?", "c6"), resumes = voice(" Martin à 14 heures.")
+        main { Activity.shared.begin() }
+        session.testPicture(0)
+        session.testHear("J'ai quoi demain ?")
+        session.testVoice("Je regarde.")
+        usleep(750_000)
+        session.testDelegate("c7")
+        _ = until(6) { !said("c7").isEmpty }
+        usleep(8_300_000)   // the person is still speaking
+        let waits = overdue("Combien font deux et deux ?", "c8"), begins = voice(doctor)
+        check("Et quand la voix a encore à en parler", next && secret(resumes) && waits && secret(begins) && begins.contains("you : Combien font deux et deux ?"), "\(next), \(resumes) / \(waits), \(begins)")
+
         // What stays: the trace, and the conversation that is kept and copied into Hermes.
         main { Activity.shared.begin() }
         _ = ask("J'ai quoi demain ?")

@@ -11,6 +11,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The Talaria page shows each step of an install as it happens.
 - A locked Mac does nothing more.
 - Fixes for updates and for web pages read in the background.
+- Mac: after a question about your calendar, answers about something else are no longer hidden in the conversation.
 
 ## 0.17.1 — 2026-12-24
 

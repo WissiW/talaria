@@ -61,6 +61,7 @@ APP_BEHIND = 1.0          # of them, for a window that shows but stays behind an
 APP_THERE = 0.3           # and for a second window, when the first was in front already
 PAGE_WAIT = 1.0           # seconds an address is given to show in a window, and its page to come before anything is done there
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
+GLIDE_SLICES = 7          # splits GLIDE into equal slices so cancellation is noticed within GLIDE / GLIDE_SLICES
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
 _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
 _CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
@@ -1362,9 +1363,11 @@ class Driver:
             hidden = [c for c in hidden if c.index == was.index] or hidden[:1]
         return {**args, "element": hidden[0].index, "label": hidden[0].label} if len(hidden) == 1 else None
 
-    def _glide(self, control: Optional[Control], args: dict[str, Any], to: Optional[tuple[Any, Any]] = None) -> None:
+    def _glide(self, control: Optional[Control], args: dict[str, Any], to: Optional[tuple[Any, Any]] = None,
+               cancelled: Optional[Callable[[], bool]] = None) -> None:
         """The companion draws Talaria's cursor gliding to where it acts: computer_use acts in the background and
-        the real mouse does not move on Windows and Linux."""
+        the real mouse does not move on Windows and Linux. Sleeps in slices so cancellation is checked at every
+        slice without shortening the visual warning."""
         where = to or (self.screen.position(control) if control is not None else (args.get("x"), args.get("y")))
         if not where or where[0] is None or where[1] is None:
             return
@@ -1372,8 +1375,14 @@ class Driver:
             x, y = float(where[0]), float(where[1])
         except (TypeError, ValueError):
             return
+        if cancelled and cancelled():
+            raise Stopped()
         self.show({"type": "overlay", "name": "cursor", "args": {"x": round(x), "y": round(y), "ms": int(GLIDE * 1000)}})
-        self.sleep(GLIDE)
+        step = GLIDE / GLIDE_SLICES
+        for _ in range(GLIDE_SLICES):
+            self.sleep(step)
+            if cancelled and cancelled():
+                raise Stopped()
 
     def _paste(self, text: str) -> Any:
         """Put the text in at once through the clipboard, then give the user back what they had copied. None when the
@@ -2172,7 +2181,7 @@ class Driver:
                 self._ended(ran=False)
             elif where == "terminal" and (role == "onglet" or role in ("", "menu", "bouton") and _TABS_RE.search(on)):
                 self._elsewhere()
-            self._glide(control, args)
+            self._glide(control, args, cancelled=cancelled)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
             out = self.call(cu)
@@ -2243,7 +2252,7 @@ class Driver:
                 if (refused := self._guard(click, "none", what, cancelled, called, rails, sends, said if submit else self._leaving(args, sends, what))):
                     return refused
                 control = self.screen.controls.get(click["element"]) if control else None
-                self._glide(control, args)
+                self._glide(control, args, cancelled=cancelled)
                 if cancelled():
                     raise Stopped()
                 if not _ok(out := self.call(click)):
@@ -2396,7 +2405,9 @@ class Driver:
                 return {"ok": False, "error": "Positions missing."}
             if self._bin_at(start, end):
                 self._throw_away(start, end, cancelled)
-            self._glide(None, args)
+            self._glide(None, args, cancelled=cancelled)
+            if cancelled():
+                raise Stopped()
             self.show({"type": "overlay", "name": "cursor", "args": {"x": args.get("to_x"), "y": args.get("to_y"), "ms": int(GLIDE * 2000)}})
             if self._runs() == "terminal":   # a text let go there is typed on the line
                 self._unknown("drag")

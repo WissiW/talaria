@@ -111,7 +111,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
-from . import agenda, gestures, live, live_rtc, safety
+from . import agenda, gestures, live, live_rtc, local_voice, safety
 from . import sound as volume
 from .context import BEHIND
 from .i18n import lang, short
@@ -3511,9 +3511,21 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 direct.did(message)
             elif kind == "note":
                 brain.note(str(message.get("text") or ""))
+            elif kind == "transcribe":
+                ref = str(message.get("ref") or "")
+                latest_stt[0] = ref
+                t = threading.Thread(target=transcribe_here, args=(message,), daemon=True)
+                voice_threads[:] = [w for w in voice_threads if w.is_alive()] + [t]
+                t.start()
+            elif kind == "speak":
+                if str(setting("local_tts", "off") or "off").strip().lower() != "off":
+                    t = threading.Thread(target=speak_here, args=(message,), daemon=True)
+                    voice_threads[:] = [w for w in voice_threads if w.is_alive()] + [t]
+                    t.start()
             elif kind == "quit":
                 leaving.set()
                 cancelled.add(str(current.get("id")))
+                local_voice.cancel_active()
                 brain.abort()
                 break
         tasks.put(None)
@@ -3530,6 +3542,45 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     voice: dict[str, Any] = {}     # the voice session the last request came from
     current: dict[str, str] = {}   # the request being thought about, for abort
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
+    stt_lock = threading.Lock()
+    tts_lock = threading.Lock()
+    latest_stt: list[str] = [""]
+    swept_stt: list[bool] = [False]
+    voice_threads: list[threading.Thread] = []
+
+    def transcribe_here(message: dict[str, Any]) -> None:
+        ref = str(message.get("ref") or "")
+        audio_b64 = str(message.get("audio") or "")
+        language = str(message.get("lang") or "")
+        with stt_lock:
+            if not swept_stt[0]:
+                swept_stt[0] = True
+                local_voice.sweep_stale_temp()
+            if leaving.is_set() or (ref and latest_stt[0] and latest_stt[0] != ref):
+                return
+            try:
+                res = local_voice.transcribe_b64(audio_b64, setting, language=language, cancelled=leaving.is_set)
+            except Exception as exc:  # noqa: BLE001 - reported back to companion
+                res = {"ok": False, "error": live_rtc._scrub(exc)}
+            if not res.get("ok") and res.get("error"):
+                res = {**res, "error": live_rtc._scrub(str(res["error"]))}
+            if not leaving.is_set():
+                send({"type": "transcribed", "ref": ref, **res})
+
+    def speak_here(message: dict[str, Any]) -> None:
+        ref = str(message.get("ref") or "")
+        words = str(message.get("text") or "")
+        with tts_lock:
+            if leaving.is_set():
+                return
+            try:
+                res = local_voice.synthesize(words, setting)
+            except Exception as exc:  # noqa: BLE001
+                res = {"ok": False, "error": live_rtc._scrub(exc)}
+            if not res.get("ok") and res.get("error"):
+                res = {**res, "error": live_rtc._scrub(str(res["error"]))}
+            if not leaving.is_set():
+                send({"type": "spoken", "ref": ref, **res})
 
     def choose_here(message: dict[str, Any]) -> None:
         fields = commands.choice(message)
@@ -3629,68 +3680,77 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         brain.front = (driver.screen.app, driver.screen.title)
         return None if task_id in cancelled else {"results": results, **seen}
 
-    while True:
-        task = tasks.get()
-        if task is None or leaving.is_set():
-            return 0
-        brain.agent_said()
-        if task.get("type") == "remember":
-            brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""), bool(task.get("gesture")))
-            continue
-        task_id = str(task.get("id") or "")
-        if task_id in cancelled:
-            continue
-        current["id"] = task_id
-        if leaving.is_set():   # said between the two lines above
-            return 0
-        if swap.get("complete") is not None:
-            brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
-            brain.stream = getattr(brain.complete, "stream", None)
-        if (manner := str(setting("live_instructions", "") or "")) != brain.manner:
-            brain.speak(manner)
-        # Hermes's approvals can be turned back on while this process lives (days, on Windows and Linux).
-        if (mode := commands.approvals_mode()) != approvals:
-            approvals = mode
-            send({"type": "approvals", "mode": mode})
-        if driver is not None and not task.get("behind"):   # done behind, it leaves the hands as they are
-            driver.approvals = mode
-            driver.policy = their_policy(setting)   # the user's lists of now
-            if task.get("session") and task["session"] != voice.get("session"):
-                if "session" in voice:
-                    driver.new_session()
-                voice["session"] = task["session"]
-            driver.quotes = bool(task.get("sends"))
-            driver.person(task.get("idle"), errand=bool(task.get("errand")))
-            driver.target = ""   # each request starts from the window in front
-            if "window" in task and not still_in_front(task["window"], driver.call):   # their yes to a request done behind was for that one
-                send({"type": "done", "id": task_id, "text": spoken("window_gone")})
+    def _cleanup_voice() -> None:
+        leaving.set()
+        local_voice.cancel_active()
+        for w in list(voice_threads):
+            w.join(timeout=5)
+
+    try:
+        while True:
+            task = tasks.get()
+            if task is None or leaving.is_set():
+                return 0
+            brain.agent_said()
+            if task.get("type") == "remember":
+                brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""), bool(task.get("gesture")))
+                continue
+            task_id = str(task.get("id") or "")
+            if task_id in cancelled:
+                continue
+            current["id"] = task_id
+            if leaving.is_set():   # said between the two lines above
+                return 0
+            if swap.get("complete") is not None:
+                brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
+                brain.stream = getattr(brain.complete, "stream", None)
+            if (manner := str(setting("live_instructions", "") or "")) != brain.manner:
+                brain.speak(manner)
+            # Hermes's approvals can be turned back on while this process lives (days, on Windows and Linux).
+            if (mode := commands.approvals_mode()) != approvals:
+                approvals = mode
+                send({"type": "approvals", "mode": mode})
+            if driver is not None and not task.get("behind"):   # done behind, it leaves the hands as they are
+                driver.approvals = mode
+                driver.policy = their_policy(setting)   # the user's lists of now
+                if task.get("session") and task["session"] != voice.get("session"):
+                    if "session" in voice:
+                        driver.new_session()
+                    voice["session"] = task["session"]
+                driver.quotes = bool(task.get("sends"))
+                driver.person(task.get("idle"), errand=bool(task.get("errand")))
+                driver.target = ""   # each request starts from the window in front
+                if "window" in task and not still_in_front(task["window"], driver.call):   # their yes to a request done behind was for that one
+                    send({"type": "done", "id": task_id, "text": spoken("window_gone")})
+                    task = None
+                else:
+                    if "window" in task or "before" in task:   # on the Mac, the app brings that window back itself
+                        brain.answering(task.get("before") or {})
+                    task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
+            if "sound" in direct.kinds and direct.known:
+                brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
+            if task is not None and task.get("behind"):
+                if behind is not None:
+                    behind.run(task, send, receive)
                 task = None
+            if task is not None:   # an errand's answer goes back to a model: no title in it
+                calendars = [] if task.get("errand") else [*([app_calendar] if task.get("agenda") else []), *agenda.sources(dispatch)]
+                brain.calendar = None
+                if calendars:
+                    brain.offer_calendar(lambda start, end, calendars=calendars: their_calendar(calendars, start, end))
+            if task is None or brain.plain(task, send):
+                pass   # done behind, a gesture, or a plain question
+            elif driver is not None:
+                if not task.get("image"):
+                    task = {**task, **driver.look()}
+                brain.front = (driver.screen.app, driver.screen.title)
+                brain.run({**task, "marks": True}, tell, run_here)
+                pending.pop(task_id, None)
+                ran.pop(task_id, None)
             else:
-                if "window" in task or "before" in task:   # on the Mac, the app brings that window back itself
-                    brain.answering(task.get("before") or {})
-                task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
-        if "sound" in direct.kinds and direct.known:
-            brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
-        if task is not None and task.get("behind"):
-            if behind is not None:
-                behind.run(task, send, receive)
-            task = None
-        if task is not None:   # an errand's answer goes back to a model: no title in it
-            calendars = [] if task.get("errand") else [*([app_calendar] if task.get("agenda") else []), *agenda.sources(dispatch)]
-            brain.calendar = None
-            if calendars:
-                brain.offer_calendar(lambda start, end, calendars=calendars: their_calendar(calendars, start, end))
-        if task is None or brain.plain(task, send):
-            pass   # done behind, a gesture, or a plain question
-        elif driver is not None:
-            if not task.get("image"):
-                task = {**task, **driver.look()}
-            brain.front = (driver.screen.app, driver.screen.title)
-            brain.run({**task, "marks": True}, tell, run_here)
-            pending.pop(task_id, None)
-            ran.pop(task_id, None)
-        else:
-            brain.run(task, send, receive)
-        replies.pop(task_id, None)
-        brain.more.pop(task_id, None)
-        cancelled.discard(task_id)
+                brain.run(task, send, receive)
+            replies.pop(task_id, None)
+            brain.more.pop(task_id, None)
+            cancelled.discard(task_id)
+    finally:
+        _cleanup_voice()

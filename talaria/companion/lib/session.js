@@ -168,11 +168,31 @@ class Session {
     this.voiceTrying = true
     this.rules = []
     this.voiceWatch = {}
-    this.giveUpVoice(25000)
-    this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
+    this.voiceAttempt = (this.voiceAttempt || 0) + 1
+    this.engine = this.about.engine === 'gemini' ? 'gemini' : (this.about.engine === 'local' ? 'local' : 'gpt-live')
     this.voice.use(this.engine)
+    if (this.engine === 'local') {
+      this.localGen = (this.localGen || 0) + 1
+      this.localEpoch = 0
+      this.localRef = ''
+      this.localSpeakRef = ''
+      this.localTake = null
+      this.localDiscardPending = false
+      this.localState = 'listening'
+      this.localPushToTalk = this.about.local_hands_free !== true
+      this.voiceTrying = false
+      this.writing = false
+      if (this.voice.localStart) {
+        this.voice.localStart({ mic: this.mic, pushToTalk: this.localPushToTalk, gen: this.localGen })
+      }
+      if (this.phase === 'connecting') this.goLive()
+      else if (!this.active) { this.mode = this.rest(); this.status = '' }
+      this.changed()
+      return
+    }
+    this.giveUpVoice(25000)
     if (this.engine === 'gpt-live') { this.voice.start(this.mic); return }
-    this.openGemini('')
+    this.openGemini('', this.voiceAttempt)
   }
 
   /** Still no voice after that long: in writing. Only this attempt, not a later one. */
@@ -190,10 +210,12 @@ class Session {
     if (this.phase === 'idle' || this.writing && !this.voiceTrying) return
     const again = this.writing  // the microphone button tried once more
     this.voiceTrying = false
+    this.voiceAttempt = (this.voiceAttempt || 0) + 1
     // The voice and the brain on the same Hermes quota: neither answers.
     if (this.quiet || !this.brainInfo || (quota && this.about.provider === 'nous')) { this.fail(reason); return }
     this.writing = true
     this.reconnecting = false
+    this.localPushToTalk = false
     this.voiceFor = {}  // that call will not say the answer under way
     this.calls = {}
     this.voice.close()
@@ -214,12 +236,15 @@ class Session {
   /** What the session does when nothing runs. */
   rest () { return this.quiet || (this.mic && !this.writing) ? 'listening' : 'muted' }
 
-  openGemini (handle) {
+  openGemini (handle, attempt = this.voiceAttempt) {
     Promise.resolve(this.hermes.token(handle)).then(ticket => {
-      if (this.phase === 'idle') return
+      if (this.phase === 'idle' || this.engine !== 'gemini' || attempt !== this.voiceAttempt) return
       if (!ticket || !ticket.ok || !ticket.token) { this.voiceFailed('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
       this.voice.gemini(ticket, this.mic)
-    }, error => this.voiceFailed('Gemini Live : ' + String((error && error.message) || error)))
+    }, error => {
+      if (this.phase === 'idle' || this.engine !== 'gemini' || attempt !== this.voiceAttempt) return
+      this.voiceFailed('Gemini Live : ' + String((error && error.message) || error))
+    })
   }
 
   goLive () {
@@ -251,7 +276,10 @@ class Session {
 
   /** Something is under way. */
   held () {
-    return Boolean(this.active || this.countdown || this.typing || this.writing) || this.clock() < this.agentUntil
+    return Boolean(
+      this.active || this.countdown || this.typing || this.writing ||
+      (this.engine === 'local' && (this.localState === 'recording' || this.localState === 'transcribing'))
+    ) || this.clock() < this.agentUntil
   }
 
   /** Choices are on screen, or the last request ended on a question and nothing was said since: five minutes to answer
@@ -282,6 +310,15 @@ class Session {
     this.question = ''
     this.ui.escape(false)
     this.voice.close()
+    this.voiceAttempt = (this.voiceAttempt || 0) + 1
+    this.localGen = (this.localGen || 0) + 1
+    this.localEpoch = 0
+    this.localRef = ''
+    this.localSpeakRef = ''
+    this.localTake = null
+    this.localDiscardPending = false
+    this.localPushToTalk = false
+    this.localState = 'idle'
     this.voiceWaiting = false
     this.voiceTrying = false
     this.writing = false
@@ -364,10 +401,135 @@ class Session {
       this.changed()
       return
     }
+    if (!this.quiet && this.engine === 'local' && this.localPushToTalk) {
+      if (this.phase !== 'live' || !this.voice.localRecord || this.localState === 'transcribing') return
+      const next = this.localState !== 'recording'
+      this.localState = next ? 'recording' : 'transcribing'
+      if (next) {
+        this.localDiscardPending = false
+        this.localSpeakRef = ''
+        this.localTake = { ask: this.countdown ? (this.countdown.ask || null) : null, at: this.clock() }
+        this.holdLocalCountdown()
+      }
+      this.voice.localRecord(next)
+      this.changed()
+      return
+    }
     this.mic = !this.mic
     this.voice.mute(!this.mic)
     if (this.phase === 'live' && (this.mode === 'listening' || this.mode === 'muted')) this.mode = this.rest()
     this.changed()
+  }
+
+  discardLocal () {
+    if (this.engine !== 'local') return
+    this.localEpoch = (this.localEpoch || 0) + 1
+    this.localRef = ''
+    this.localSpeakRef = ''
+    this.localTake = null
+    this.localHoldWatch = null
+    if (this.localState === 'recording' || this.localState === 'transcribing') {
+      this.localDiscardPending = true
+    }
+    if (this.phase === 'live') this.localState = 'listening'
+    if (this.voice.localDiscard) this.voice.localDiscard(this.localEpoch)
+  }
+
+  holdLocalCountdown () {
+    if (!this.countdown || this.engine !== 'local') return
+    const watch = this.localHoldWatch = { started: this.clock() }
+    const tick = () => {
+      if (this.localHoldWatch !== watch || this.phase !== 'live' || !this.countdown) return
+      if (this.localState !== 'recording' && this.localState !== 'transcribing') return
+      if (this.clock() - watch.started > 15000) return
+      this.brain.send({ type: 'hold' })
+      this.later(tick, 1000)
+    }
+    tick()
+  }
+
+  speakLocal (text, delegation = null, exact = false) {
+    if (this.engine === 'local') {
+      this.localSpeakSeq = (this.localSpeakSeq || 0) + 1
+      const ref = `sp-${this.localGen || 0}-${this.localSpeakSeq}`
+      this.localSpeakRef = ref
+      this.voice.speak(text, delegation, exact, ref)
+      return
+    }
+    this.voice.speak(text, delegation, exact)
+  }
+
+  onLocalState (payload = {}) {
+    if (this.engine !== 'local' || this.phase !== 'live') return
+    if (payload.gen !== undefined && payload.gen !== null && payload.gen !== this.localGen) return
+    if (payload.epoch !== undefined && payload.epoch !== null && Number(payload.epoch) < (this.localEpoch || 0)) return
+    const next = String(payload.state || 'listening')
+    this.localState = next
+    if (next === 'listening' && !this.localRef) {
+      this.localTake = null
+    } else if (next === 'recording' && !this.localTake) {
+      const now = this.clock()
+      const onset = Number.isFinite(Number(payload.startedAt)) ? Math.min(now, Number(payload.startedAt)) : now
+      this.localDiscardPending = false
+      this.localSpeakRef = ''
+      const ask = this.countdown && this.countdown.ask && onset >= (this.countdown.from || 0) ? this.countdown.ask : null
+      this.localTake = { ask, at: onset }
+      this.holdLocalCountdown()
+    }
+    this.changed()
+  }
+
+  onLocalAudio (payload = {}) {
+    if (this.engine !== 'local' || this.phase !== 'live') return
+    if (payload.gen !== undefined && payload.gen !== null && payload.gen !== this.localGen) return
+    const hasEpoch = payload.epoch !== undefined && payload.epoch !== null
+    if (hasEpoch) {
+      if (Number(payload.epoch) < (this.localEpoch || 0)) {
+        if (this.voice.localReady) this.voice.localReady()
+        return
+      }
+      this.localDiscardPending = false
+    } else if (this.localDiscardPending) {
+      this.localDiscardPending = false
+      if (this.voice.localReady) this.voice.localReady()
+      return
+    }
+    const audio = String(payload.audio || '')
+    if (!audio) { if (this.voice.localReady) this.voice.localReady(); return }
+    const ref = `loc-${this.localGen}-${payload.take || Date.now()}`
+    this.localRef = ref
+    this.localState = 'transcribing'
+    const now = this.clock()
+    const onset = Number.isFinite(Number(payload.startedAt)) ? Math.min(now, Number(payload.startedAt)) : now
+    if (!this.localTake) {
+      const ask = this.countdown && this.countdown.ask && onset >= (this.countdown.from || 0) ? this.countdown.ask : null
+      this.localTake = { ask, at: onset }
+    } else if (Number.isFinite(Number(payload.startedAt))) {
+      this.localTake.at = Math.min(this.localTake.at, onset)
+      if (this.countdown && this.countdown.ask && this.localTake.at < (this.countdown.from || 0)) this.localTake.ask = null
+    }
+    this.holdLocalCountdown()
+    this.brain.send({ type: 'transcribe', ref, audio, lang: String(payload.lang || '') })
+    const mineGen = this.localGen
+    this.later(() => {
+      if (this.localGen === mineGen && this.localRef === ref) {
+        this.localRef = ''
+        this.localTake = null
+        this.localState = 'listening'
+        if (this.voice.localReady) this.voice.localReady()
+        this.changed()
+      }
+    }, 35000)
+  }
+
+  onLocalError (message, gen) {
+    if (this.engine !== 'local' || this.phase === 'idle') return
+    if (gen !== undefined && gen !== null && gen !== this.localGen) return
+    this.localRef = ''
+    this.localSpeakRef = ''
+    this.localTake = null
+    this.localState = 'idle'
+    this.voiceFailed(String(message || L('voiceNoWay')))
   }
 
   // ── Items (what the capsule and the page show; also the session's history) ──
@@ -453,8 +615,8 @@ class Session {
   onGeminiRenew (handle) { if (this.phase !== 'idle' && this.engine === 'gemini') this.openGemini(handle || '') }
 
   /** Gemini Live handed a request to its hands (`do`) or asked to stop. Each call is answered with the outcome. */
-  onGeminiCall (id, name, args = {}, opened = this.clock()) {
-    if (this.phase !== 'live' || !id) return
+  onGeminiCall (id, name, args = {}, opened = this.clock(), mine = this.sessionId) {
+    if (this.phase !== 'live' || !id || this.engine === 'local' || mine !== this.sessionId) return
     if (name === 'stop' && !this.undoes(this.utterance)) {
       if (this.meansAgent(this.utterance)) this.stopAgent()
       this.cancelCurrent()
@@ -464,7 +626,7 @@ class Session {
     // A question is up, or was just answered: only the user's own words count, and they come beside the call. The
     // request is the model's: it is never a yes.
     if (this.countdown && this.countdown.ask) {
-      if (this.countdown.answer || this.clock() - opened < 1500) { this.later(() => this.onGeminiCall(id, name, args, opened), 50); return }
+      if (this.countdown.answer || this.clock() - opened < 1500) { this.later(() => this.onGeminiCall(id, name, args, opened, mine), 50); return }
       const { text, kind } = this.countdown  // all of its words here: the same send asked for again is no correction
       if (leavesQuestion(args.request, text, kind) || isYes(args.request, text, kind)) { this.voice.respond(id, name, 'Not yet: Talaria waits for the user to say yes. Say nothing.'); return }
     }
@@ -536,7 +698,7 @@ class Session {
   readQuestion (c) {
     c.reads = c.reads || holdsYes(c.text) ? L('look') : c.aloud || c.text
     Object.assign(c, { voiced: '', readAt: 0, from: this.clock(), early: 0, tooEarly: '' })
-    this.voice.speak(c.reads, null, true)
+    this.speakLocal(c.reads, null, true)
   }
 
   /** Words said while a question is up. Those from before it was read answer nothing, nor does the end of their breath; a
@@ -594,6 +756,7 @@ class Session {
     const { ask, kind, to } = this.countdown
     this.brain.send({ type: 'yes', ask })
     this.countdown = null
+    if (this.engine === 'local') this.discardLocal()
     this.agreed = { at: this.clock(), said: '', over: false, kind, to }
     if (this.mode === 'confirm') this.mode = 'acting'
     this.changed()
@@ -627,13 +790,13 @@ class Session {
   }
 
   /** GPT-Live decided the user asked for something: wait for the words to settle, then hand them to the brain. */
-  onDelegation (delegation, opened = this.clock()) {
-    if (this.phase !== 'live') return
+  onDelegation (delegation, opened = this.clock(), mine = this.sessionId) {
+    if (this.phase !== 'live' || this.engine === 'local' || mine !== this.sessionId) return
     const quiet = this.clock() - this.lastWords
     const heard = this.utterance.trim().length > 0
     const waited = this.clock() - opened
     if (waited < DELEGATION_WAIT_MS && !(quiet >= SETTLE_MS && (heard || waited > 1500))) {
-      this.later(() => this.onDelegation(delegation, opened), 50)
+      this.later(() => this.onDelegation(delegation, opened, mine), 50)
       return
     }
     if (this.countdown && this.countdown.answer) this.judge()
@@ -691,6 +854,10 @@ class Session {
 
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
   sendTask (id, text, { typed = false, errand = false, said, window, before } = {}) {
+    if (this.engine === 'local') {
+      if (this.localRef || this.localState === 'recording' || this.localState === 'transcribing') this.discardLocal()
+      else this.localSpeakRef = ''
+    }
     this.plan.clear()
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     const words = said === undefined ? text : said
@@ -834,6 +1001,7 @@ class Session {
   /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. A no to a send
    * is always told that nothing left. */
   cancelCurrent ({ said = false } = {}) {
+    this.discardLocal()
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active
@@ -841,9 +1009,10 @@ class Session {
     const send = Boolean(ask) && kind === 'send'
     if (ask && this.errands[id]) this.errands[id].unanswered = true
     this.cancelTask(id)
-    this.unsent = send && said && !this.calls[id]
+    const localSend = send && said && this.engine === 'local'
+    this.unsent = send && said && !this.calls[id] && !localSend
     if (this.unsent) this.later(() => this.tellUnsent(), KEPT_MS)
-    this.finish(id, L(send ? 'kept' : 'stopped'), { silent: said || !send, said })
+    this.finish(id, L(send ? 'kept' : 'stopped'), { silent: (said && !localSend) || !send, said: said && !localSend })
   }
 
   /** What answers a refusal: `word`, or once, after a no to a send, that nothing left. */
@@ -889,7 +1058,7 @@ class Session {
       // The voice reads only the question; the list is for it to know what « le deuxième » means.
       if (listed) this.voice.note(`Choices shown on screen, not said:\n${list(c => c.reads || whole(c))}\nThe user's answer is a request.`, delegation || null)
       if (mute) this.voice.note('Done. Say nothing.', delegation || null)
-      else this.voice.speak(reads, delegation || null)
+      else this.speakLocal(reads, delegation || null)
     }
     if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
     if (this.quiet && this.phase === 'live') this.closeQuietSoon(text)
@@ -907,7 +1076,7 @@ class Session {
         this.brainInfo = message
         this.agentRuns = false
         this.agentUntil = 0
-        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive', 'heard', 'heard_start', 'voices', 'rules', 'protected']
+        const keys = ['model', 'provider', 'engine', 'local_hands_free', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive', 'heard', 'heard_start', 'voices', 'rules', 'protected']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
         if (this.pendingOffer) { this.offer(this.pendingOffer); this.pendingOffer = null }
@@ -926,6 +1095,60 @@ class Session {
         this.rules = message.instructions || []
         this.voiceNote = message.note || ''
         this.voice.answer(message.sdp)
+        break
+      case 'transcribed': {
+        if (this.engine !== 'local' || !message.ref || message.ref !== this.localRef) break
+        const take = this.localTake
+        this.localRef = ''
+        this.localTake = null
+        this.localHoldWatch = null
+        this.localState = 'listening'
+        if (this.voice.localReady) this.voice.localReady()
+        if (!message.ok) {
+          this.problem = L('failed', String(message.error || 'erreur').replace(/\.$/, ''))
+          this.add('talaria', this.problem, this.turn, false)
+          this.changed()
+          break
+        }
+        const words = String(message.text || '').trim()
+        if (!words || this.phase !== 'live') break
+        const c = this.countdown
+        if (c) {
+          if (isRefusal(words) || isStop(words)) {
+            if (this.stopsOne(words)) this.stopAgent()
+            this.cancelCurrent({ said: true })
+            if (!isBareRefusal(words) && !isStop(words)) this.ask(words)
+            break
+          }
+          const matchesYes = isYes(words, c.about, c.kind, c.to)
+          if (c.ask) {
+            // Bind yes strictly to the same question that was already shown when capture started.
+            if (matchesYes) {
+              if (take && take.ask === c.ask && take.at >= (c.from || 0)) this.agree()
+              break
+            }
+            if (this.leaves(words)) break
+            // Correction or new request spoken during a question cancels it and runs via ask().
+          } else if (matchesYes || isAcknowledgement(words)) {
+            this.agreed = { at: this.clock(), said: '', over: true, kind: '' }
+            break
+          }
+        } else if (this.active && isStop(words)) {
+          if (this.stopsOne(words)) this.stopAgent()
+          this.cancelCurrent({ said: true })
+          break
+        }
+        this.ask(words)
+        break
+      }
+      case 'spoken':
+        if (
+          this.engine === 'local' && this.phase === 'live' &&
+          message.ok && message.audio && message.ref && message.ref === this.localSpeakRef &&
+          this.localState !== 'recording' && this.voice.localPlay
+        ) {
+          this.voice.localPlay(String(message.audio))
+        }
         break
       case 'rtc_closed':
         if (this.call === 'closing') this.call = ''
@@ -988,9 +1211,17 @@ class Session {
           this.readQuestion(c)
           this.voice.note('[Talaria] Talaria itself just asked the user a yes/no question and reads the answer. Do not answer it, do not delegate it.', null)
         }
+        if (this.engine === 'local' && (this.localState === 'recording' || this.localState === 'transcribing')) {
+          this.holdLocalCountdown()
+        }
         const tick = () => {
           if (this.countdown !== c) return
-          if (c.said && !this.letsGo(c) && this.clock() - this.lastWords < HOLD_MS) { this.later(tick, 1000); return }
+          const localHolding = Boolean(
+            this.localHoldWatch &&
+            (this.localState === 'recording' || this.localState === 'transcribing') &&
+            (this.clock() - this.localHoldWatch.started <= 15000)
+          )
+          if (localHolding || (c.said && !this.letsGo(c) && this.clock() - this.lastWords < HOLD_MS)) { this.later(tick, 1000); return }
           c.left = Math.max(0, c.left - 1)
           if (c.left > 0) this.later(tick, 1000)
           else if (!c.ask) { this.countdown = null; if (this.mode === 'confirm') this.mode = 'acting' }  // a question ends with its step
@@ -1033,7 +1264,8 @@ class Session {
         this.agentRuns = false
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
-        if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(String(message.reads || text), null)
+        if (this.writing || this.quiet || this.engine === 'local') this.add('talaria', clean(text))
+        if (!this.writing && !this.quiet) this.speakLocal(String(message.reads || text), null)
         if (this.given) this.closeQuietSoon(text)
         this.changed()
         break
@@ -1072,7 +1304,7 @@ class Session {
     const parts = String(value || '').split(' ')
     let args = null
     let input
-    if (which === 'voice' && ['gpt-live', 'gemini'].includes(value)) args = ['--voice', value]
+    if (which === 'voice' && ['gpt-live', 'gemini', 'local'].includes(value)) args = ['--voice', value]
     else if (which === 'brain' && parts.length === 2 && !parts[0].startsWith('-')) args = ['--provider=' + parts[0], '--model=' + parts[1]]
     else if (which === 'effort' && ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)) args = ['--effort', value]
     else if (which === 'journal' && ['on', 'one', 'off'].includes(value)) args = ['--journal', value]
@@ -1162,7 +1394,8 @@ class Session {
     return {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
-      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
+      model: 'gpt-live', engine: this.engine, local_state: this.localState || 'idle', local_push_to_talk: Boolean(!this.quiet && this.engine === 'local' && this.localPushToTalk),
+      turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
       form: this.form(), writing: this.writing, quiet: this.quiet, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
       problem: this.problem, hello: this.hello, keys: this.keys, behind_keys: this.behindKeys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
@@ -1181,6 +1414,7 @@ class Session {
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
   form () {
     if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic || this.writing) return 'open'
+    if (this.engine === 'local' && (this.localState === 'recording' || this.localState === 'transcribing')) return 'open'
     if (this.reconnecting) return 'open'
     if (!this.items.length) return 'sphere'
     if (this.asking()) return 'open'

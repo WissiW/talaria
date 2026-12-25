@@ -32,10 +32,37 @@ provides_hooks:
 config_schema:
   live_engine:
     type: str
-    choices: ["", gpt-live, gemini]
+    choices: ["", gpt-live, gemini, local]
     default: ""
     label: "Talaria Live engine"
-    description: "Empty: gemini when Talaria has its own key, else gpt-live. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
+    description: "Empty: gemini when Talaria has its own key, else gpt-live. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key; local runs open-source speech-to-text on your computer on Windows and Linux (private, zero voice credits, slower than a live voice)."
+  local_hands_free:
+    type: bool
+    default: false
+    label: "Local voice hands-free mode"
+    description: "When using local voice: false (default) records push-to-talk via the mic button; true listens continuously with automatic pause detection."
+  local_stt:
+    type: str
+    choices: [auto, whisper, parakeet]
+    default: auto
+    label: "Local speech-to-text engine"
+    description: "auto (default) picks parakeet when installed with its model, else whisper (MIT whisper.cpp or Hermes local faster-whisper)."
+  local_stt_model:
+    type: str
+    default: ""
+    label: "Local speech-to-text model path"
+    description: "Optional custom path to a local GGML Whisper or Parakeet model file."
+  local_tts:
+    type: str
+    choices: ["off", auto, piper, kittentts]
+    default: "off"
+    label: "Local spoken replies"
+    description: "off (default): replies stay written in the capsule; auto/piper/kittentts: optional open-source local speech via Hermes."
+  local_language:
+    type: str
+    default: ""
+    label: "Local voice language"
+    description: "Optional ISO language code (fr, en, es, de) for local transcription; empty uses Talaria's language."
   rtc_auth:
     type: str
     choices: [nous, api_key, auto]

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import brain, link, live, live_rtc, mac_app, safety
+from . import brain, link, live, live_rtc, local_voice, mac_app, safety
 from .companion_setup import mac_app_runs, own_environment
 from .i18n import tr
 from .safety import Policy
@@ -107,7 +107,7 @@ def setup_cli(subparser: Any) -> None:
     token.add_argument("--hands", default="app", choices=["app", "brain"],
                        help="brain: the voice hands each task to Talaria's brain (Windows and Linux)")
     pick = sub.add_parser("choose", help="Keep Talaria's voice or model (asked by its page in Hermes, JSON)")
-    pick.add_argument("--voice", default="", help="gpt-live ou gemini")
+    pick.add_argument("--voice", default="", help="gpt-live, gemini or local")
     pick.add_argument("--provider", default="", help="Hermes provider of the model that looks at the screen")
     pick.add_argument("--model", default="", help="That model")
     pick.add_argument("--effort", default="", help="Reasoning effort, in Hermes's words: minimal, low, medium, high, or default")
@@ -136,7 +136,7 @@ def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
             "goes": safety._GOES, "little": sorted(safety.little_words()), "owners": sorted(safety._OWNERS), "shared_hosts": sorted(safety._SHARED_HOSTS), "known_as": safety._KNOWN_AS}
 
 
-ENGINES = ("gpt-live", "gemini")
+ENGINES = ("gpt-live", "gemini", "local")
 
 
 def engine(setting: Callable[[str, Any], Any]) -> str:
@@ -147,11 +147,13 @@ def engine(setting: Callable[[str, Any], Any]) -> str:
 
 
 # Where each service keeps the voice one hears, and the one it starts with.
-HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE), "gemini": ("live_voice", live.DEFAULT_VOICE)}
+HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE), "gemini": ("live_voice", live.DEFAULT_VOICE), "local": ("local_tts", "off")}
 
 
 def voices(service: str, heard: str) -> list[str]:
     """The service's voices in Hermes's own list, the starting one first; the present one alone when Hermes does not say."""
+    if service == "local":
+        return list(local_voice.TTS_ENGINES)
     try:
         if service == "gemini":
             from speech.voice.gemini_live import GEMINI_LIVE_VOICES as names  # noqa: PLC0415
@@ -186,9 +188,10 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     service = engine(setting)
     key, start = HEARD[service]
     heard = str(setting(key, start) or start)
-    return {"heard": heard, "heard_start": start, "voices": voices(service, heard) if service == "gemini" or live_rtc.own_voice(setting) else [],
+    return {"heard": heard, "heard_start": start, "voices": voices(service, heard) if service == "gemini" or (service == "gpt-live" and live_rtc.own_voice(setting)) else [],
             "rules": str(setting("live_instructions", "") or "").strip(), "protected": protected(setting),
-            "engine": service, "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
+            "engine": service, "local_hands_free": local_voice.as_bool(setting("local_hands_free", False), False),
+            "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
             "effort": str(setting("brain_effort", brain.DEFAULT_EFFORT) or brain.DEFAULT_EFFORT),
             "journal": bool(setting("journal", True)),
@@ -339,8 +342,15 @@ def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands
     """What the Mac app asks first. On GPT-Live (the default, paid by the Hermes subscription): which engine,
     and the rails' lists; the session itself is opened by the brain. On Gemini: the single-use
     token too. The rails' lists come from the plugin so the app and the plugin share one source of truth."""
-    if engine(setting) == "gpt-live":
+    chosen_engine = engine(setting)
+    if chosen_engine == "gpt-live":
         return {"ok": True, "engine": "gpt-live", "guard": _guard(setting), "approvals": approvals_mode()}
+    if chosen_engine == "local":
+        return {"ok": False, "engine": "local",
+                "error": tr("La voix locale tourne sur cet ordinateur (Windows et Linux) et ne demande pas de jeton cloud. Choisis GPT-Live ou Gemini Live sur Mac.",
+                            "Local voice runs on device (Windows and Linux) and does not mint a cloud token. Choose GPT-Live or Gemini Live on Mac.",
+                            "La voz local funciona en el equipo (Windows y Linux) y no pide un token en la nube. Elige GPT-Live o Gemini Live en Mac.",
+                            "Die lokale Stimme läuft auf dem Gerät (Windows und Linux) und fordert kein Cloud-Token an. Wähle GPT-Live oder Gemini Live auf dem Mac.")}
     mint = mint or live.mint_token
     result = mint(model=str(setting("live_model", live.DEFAULT_MODEL) or live.DEFAULT_MODEL),
                   voice=str(setting("live_voice", live.DEFAULT_VOICE) or live.DEFAULT_VOICE),

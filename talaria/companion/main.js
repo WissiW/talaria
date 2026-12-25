@@ -186,17 +186,25 @@ function start () {
   const brainCommand = SELFTEST ? [process.execPath, path.join(__dirname, 'test', 'fake_brain.js')] : hermes
   const history = new History(path.join(FOLDER, 'history'))
   let brain = null
-  let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live) or gemini
+  let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live), gemini, or local
   const voice = {
-    use: name => { engine = name === 'gemini' ? 'gemini' : 'voice' },
+    use: name => { engine = name === 'gemini' ? 'gemini' : (name === 'local' ? 'local' : 'voice') },
     start: mic => toCapsule('voice:start', { mic }),
     gemini: (ticket, mic) => toCapsule('gemini:start', { ticket, mic }),
+    localStart: opts => toCapsule('local:start', opts || {}),
+    localRecord: on => toCapsule('local:record', Boolean(on)),
+    localPlay: audio => toCapsule('local:play', audio),
+    localReady: () => toCapsule('local:ready'),
+    localDiscard: epoch => toCapsule('local:discard', epoch),
     respond: (id, name, text) => toCapsule('gemini:respond', { id, name, text }),
     answer: sdp => toCapsule('voice:answer', sdp),
     instruct: parts => toCapsule('voice:instruct', parts),
-    close: () => { toCapsule('voice:close'); toCapsule('gemini:close') },
-    speak: (text, delegation, exact) => toCapsule(`${engine}:speak`, { text, delegation, exact }),
-    note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
+    close: () => { toCapsule('voice:close'); toCapsule('gemini:close'); toCapsule('local:close') },
+    speak: (text, delegation, exact, ref) => {
+      if (engine === 'local') { if (brain) brain.send({ type: 'speak', ref: ref || `sp-${Date.now()}`, text }); return }
+      toCapsule(`${engine}:speak`, { text, delegation, exact })
+    },
+    note: (text, delegation) => { if (engine !== 'local') toCapsule(`${engine}:note`, { text, delegation }) },
     mute: muted => toCapsule(`${engine}:mute`, muted)
   }
   /** The capsule, the overlay and the bubble on the screen as it is now. */
@@ -211,8 +219,8 @@ function start () {
       const listed = (state.choices && state.choices.length) || (state.plan && state.plan.length && !state.countdown)  // a countdown hides the plan
       fitCapsule(listed || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
-      // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
-      const asks = Boolean(state.countdown && state.countdown.ask) || session.waitsHere()
+      // On Linux the capsule is not told where the mouse is: it takes the clicks while asking or using local push-to-talk.
+      const asks = Boolean((state.countdown && state.countdown.ask) || session.waitsHere() || (state.phase === 'live' && state.engine === 'local' && state.local_push_to_talk))
       if (process.platform === 'linux' && asks !== asking) { asking = asks; capsule.setIgnoreMouseEvents(!asks, { forward: true }) }
       if (link) link.publish()
     },
@@ -281,6 +289,13 @@ function start () {
   ipcMain.on('voice:error', (event, message) => { log(`VOIX erreur : ${message}`); session.onVoiceError(String(message)) })
   ipcMain.on('voice:closed', (event, message) => session.onVoiceClosed(String(message || '')))
   ipcMain.on('voice:reconnecting', (event, on) => session.onVoiceReconnecting(on === true))
+  ipcMain.on('local:audio', (event, payload) => session.onLocalAudio(payload || {}))
+  ipcMain.on('local:state', (event, payload) => session.onLocalState(payload || {}))
+  ipcMain.on('local:error', (event, payload) => {
+    const msg = String((payload && payload.error) || payload || 'erreur')
+    log(`LOCAL erreur : ${msg}`)
+    session.onLocalError(msg, payload && payload.gen)
+  })
   ipcMain.on('ui:ask', (event, { text, ask }) => { log(`DEMANDE écrite : ${size(text)}`); session.ask(text, { mine: true, ask }) })
   ipcMain.on('ui:mic', () => session.toggleMic())
   ipcMain.on('ui:stop', () => session.pressStop())  // the task first, then the session; closes an error

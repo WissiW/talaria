@@ -152,10 +152,13 @@ const LOCALES = {
     seesTitle: "What leaves your computer",
     seesText: "A picture of the screen, the names of the buttons and of the open apps, your request and what your Hermes agent has noted about you go to the model chosen below. Your voice goes to the voice service. When you ask about your calendar, your appointments go to the voice service, which says them.",
     seesTextPc: "A picture of the screen, the names of the buttons and of the open apps, your request and what your Hermes agent has noted about you go to the model chosen below. Your voice goes to the voice service.",
+    seesTextLocal: "Your voice stays on your computer, which writes down your words. A picture of the screen, the names of the buttons and of the open apps, your request and what your Hermes agent has noted about you go to the model chosen below.",
     seesTextGemini: "Your voice, what you write to it, pictures of the screen and the names of the buttons go to Gemini while the session is open. For a request from a Hermes conversation, the model chosen below sees the screen.",
     seesHeld: "When you hold the key, your voice stays on your Mac, which writes down your words. They go to the model chosen below. If your request is about your window, its picture goes too, with the names of the empty boxes of the whole page, even those you have to scroll to, and of the buttons Talaria may press there. Without disturbing you, it writes in those boxes and, once you say yes, presses Send, Reply, Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled. For any other button, to tick a box, or when the page speaks of money, of deleting or of giving an access there, it asks for your screen.",
     voice: "Voice",
     voiceText: "The one that listens and answers. You hear a change at your next call.",
+    voiceLocal: "My computer's voice",
+    voiceLocalNote: "Private and uses no voice credits, slower than a live voice.",
     voiceHermes: "With your Nous account, it is the one you chose in Hermes.",
     voiceHeard: "The voice you hear",
     voiceKey: "First add your Gemini key in Hermes.",
@@ -393,10 +396,13 @@ const LOCALES = {
     seesTitle: "Ce qui part de ton ordinateur",
     seesText: "Une image de l'écran, le nom des boutons et des apps ouvertes, ta demande et ce que ton agent Hermes a noté sur toi vont au modèle choisi plus bas. Ta voix va au service de voix. Quand tu demandes ton agenda, tes rendez-vous vont au service de voix, qui te les dit.",
     seesTextPc: "Une image de l'écran, le nom des boutons et des apps ouvertes, ta demande et ce que ton agent Hermes a noté sur toi vont au modèle choisi plus bas. Ta voix va au service de voix.",
+    seesTextLocal: "Ta voix reste sur ton ordinateur : c'est lui qui écrit tes mots. Une image de l'écran, le nom des boutons et des apps ouvertes, ta demande et ce que ton agent Hermes a noté sur toi vont au modèle choisi plus bas.",
     seesTextGemini: "Ta voix, ce que tu lui écris, des images de l'écran et le nom des boutons vont à Gemini, tant que la séance est ouverte. Pour une demande venue d'une discussion Hermes, c'est le modèle choisi plus bas qui voit l'écran.",
     seesHeld: "Quand tu tiens la touche, ta voix reste sur ton Mac : c'est lui qui écrit tes mots. Ils vont au modèle choisi plus bas. Si ta demande parle de ta fenêtre, son image part aussi, avec les noms des cases vides de toute la page, même plus bas que ce que tu vois, et des boutons que Talaria peut y presser. Sans te déranger, elle écrit dans ces cases et, après ton oui, appuie sur Envoyer, Répondre, Publier, Commenter, Enregistrer, Ajouter ou Rechercher, ou sur le « OK » de la case qu'elle vient de remplir. Pour tout autre bouton, pour cocher une case, ou quand la page y parle d'argent, de supprimer ou de donner un accès, elle demande ton écran.",
     voice: "Voix",
     voiceText: "Celle qui t'écoute et te répond. Un changement s'entend au prochain appel.",
+    voiceLocal: "La voix de mon ordinateur",
+    voiceLocalNote: "Privé et sans crédits voix, mais plus lent qu'une voix temps réel.",
     voiceHermes: "Avec ton compte Nous, c'est celle que tu as choisie dans Hermes.",
     voiceHeard: "La voix que tu entends",
     voiceKey: "Ajoute d'abord ta clé Gemini dans Hermes.",
@@ -634,10 +640,13 @@ const LOCALES = {
     seesTitle: "Lo que sale de tu ordenador",
     seesText: "Una imagen de la pantalla, el nombre de los botones y de las apps abiertas, tu petición y lo que tu agente Hermes ha anotado sobre ti van al modelo elegido más abajo. Tu voz va al servicio de voz. Cuando preguntas por tu agenda, tus citas van al servicio de voz, que te las dice.",
     seesTextPc: "Una imagen de la pantalla, el nombre de los botones y de las apps abiertas, tu petición y lo que tu agente Hermes ha anotado sobre ti van al modelo elegido más abajo. Tu voz va al servicio de voz.",
+    seesTextLocal: "Tu voz se queda en tu ordenador, que escribe tus palabras. Una imagen de la pantalla, el nombre de los botones y de las apps abiertas, tu petición y lo que tu agente Hermes ha anotado sobre ti van al modelo elegido más abajo.",
     seesTextGemini: "Tu voz, lo que le escribes, imágenes de la pantalla y el nombre de los botones van a Gemini mientras la sesión está abierta. Si la petición viene de una conversación de Hermes, es el modelo elegido más abajo el que ve la pantalla.",
     seesHeld: "Cuando mantienes la tecla, tu voz se queda en tu Mac, que escribe tus palabras. Van al modelo elegido más abajo. Si tu petición habla de tu ventana, también va su imagen, con los nombres de los campos vacíos de toda la página, incluso más abajo de lo que ves, y de los botones que Talaria puede pulsar ahí. Sin molestarte, escribe en esos campos y, con tu sí, pulsa Enviar, Responder, Publicar, Comentar, Guardar, Añadir o Buscar, o el «OK» del campo que acaba de rellenar. Para cualquier otro botón, para marcar una casilla, o cuando la página habla ahí de dinero, de borrar o de dar un acceso, pide tu pantalla.",
     voice: "Voz",
     voiceText: "La que te escucha y te responde. El cambio se oye en la próxima llamada.",
+    voiceLocal: "La voz de mi ordenador",
+    voiceLocalNote: "Privado y sin créditos de voz, más lento que una voz en directo.",
     voiceHermes: "Con tu cuenta de Nous, es la que elegiste en Hermes.",
     voiceHeard: "La voz que oyes",
     voiceKey: "Añade primero tu clave de Gemini en Hermes.",
@@ -875,10 +884,13 @@ const LOCALES = {
     seesTitle: "Was deinen Computer verlässt",
     seesText: "Ein Bild vom Bildschirm, die Namen der Knöpfe und der offenen Apps, deine Anfrage und was dein Hermes-Agent über dich notiert hat, gehen an das unten gewählte Modell. Deine Stimme geht an den Sprachdienst. Wenn du nach deinem Kalender fragst, gehen deine Termine an den Sprachdienst, der sie dir vorliest.",
     seesTextPc: "Ein Bild vom Bildschirm, die Namen der Knöpfe und der offenen Apps, deine Anfrage und was dein Hermes-Agent über dich notiert hat, gehen an das unten gewählte Modell. Deine Stimme geht an den Sprachdienst.",
+    seesTextLocal: "Deine Stimme bleibt auf deinem Computer, der deine Worte aufschreibt. Ein Bild vom Bildschirm, die Namen der Knöpfe und der offenen Apps, deine Anfrage und was dein Hermes-Agent über dich notiert hat, gehen an das unten gewählte Modell.",
     seesTextGemini: "Deine Stimme, was du ihr schreibst, Bilder vom Bildschirm und die Namen der Knöpfe gehen an Gemini, solange die Sitzung offen ist. Kommt der Auftrag aus einem Hermes-Gespräch, sieht das unten gewählte Modell den Bildschirm.",
     seesHeld: "Wenn du die Taste hältst, bleibt deine Stimme auf deinem Mac: Er schreibt deine Worte auf. Sie gehen an das unten gewählte Modell. Geht es in deiner Anfrage um dein Fenster, geht auch sein Bild mit, dazu die Namen der leeren Felder der ganzen Seite, auch weiter unten, und der Knöpfe, die Talaria dort drücken darf. Ohne dich zu stören, schreibt sie in diese Felder und drückt nach deinem Ja auf Senden, Antworten, Veröffentlichen, Kommentieren, Speichern, Hinzufügen oder Suchen, oder auf das „OK“ des Felds, das sie gerade ausgefüllt hat. Für jeden anderen Knopf, um ein Kästchen anzuhaken oder wenn es auf der Seite dort um Geld, ums Löschen oder um einen Zugriff geht, fragt sie nach deinem Bildschirm.",
     voice: "Stimme",
     voiceText: "Sie hört dir zu und antwortet dir. Eine Änderung hörst du beim nächsten Aufruf.",
+    voiceLocal: "Die Stimme meines Computers",
+    voiceLocalNote: "Privat und ohne Sprachguthaben, langsamer als eine Live-Stimme.",
     voiceHermes: "Mit deinem Nous-Konto ist es die, die du in Hermes gewählt hast.",
     voiceHeard: "Die Stimme, die du hörst",
     voiceKey: "Füge zuerst deinen Gemini-Schlüssel in Hermes hinzu.",
@@ -1780,7 +1792,7 @@ function Guard({ state, t }) {
       order, part(t('yesTitle'), note(t('yesText'))), ...(approvals(state) === 'on' ? [part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never),
       state.running && state.brain?.protected ? jsx(Protect, { state, t }, 'add') : null
     ] }),
-    jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')], ...(canHold(state) ? [['', t('seesHeld')]] : [])] })
+    jsx(More, { title: t('seesTitle'), children: [['', t(state.brain?.engine === 'local' ? 'seesTextLocal' : alone(state) ? 'seesTextGemini' : 'seesText')], ...(canHold(state) ? [['', t('seesHeld')]] : [])] })
   ] })
 }
 
@@ -1934,9 +1946,11 @@ const capital = name => name.charAt(0).toUpperCase() + name.slice(1)
 function VoiceRow({ state, t }) {
   const { choose, error, busy } = useChoices(state, t)
   const { engine, gemini_key: key, heard, heard_start: first, voices } = state.brain
-  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (voices && !voices.length ? ' ' + t('voiceHermes') : ''), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
-    jsx(Pick, { name: t('voice'), label: VOICES.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
-      ...VOICES.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
+  const options = onMac(state) ? VOICES : [...VOICES, ['local', t('voiceLocal')]]
+  const note = engine === 'local' ? ' ' + t('voiceLocalNote') : (voices && !voices.length ? ' ' + t('voiceHermes') : '')
+  return jsx(Row, { title: t('voice'), sub: t('voiceText') + note, error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
+    jsx(Pick, { name: t('voice'), label: options.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
+      ...options.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
       key ? null : jsx('p', { id: 'tal-nokey', children: t('voiceKey') }, 'nokey')
     ] }),
     voices?.length ? jsx(Pick, { name: t('voiceHeard'), label: capital(heard), busy, long: true, children: () =>

@@ -2733,3 +2733,67 @@ test('and says the rest as it is: a SIRET, a parcel, two phones, times', () => {
     assert.deepEqual(r.spoken.pop(), [text, null])
   }
 })
+
+// ── A yes in the bubble (behind.js) ─────────────────────────────────────────
+
+test('done in front after a yes: without a voice, on the window they spoke of, and closed once read', () => {
+  const r = rig()
+  r.session.front('Mets le titre en gras', { app: 'Writer', title: 'Lettre' })
+  const task = r.sent.find(m => m.type === 'task')
+  assert.deepEqual([task.text, task.window, task.sends, task.errand], ['Mets le titre en gras', { app: 'Writer', title: 'Lettre' }, true, undefined])
+  r.session.onBrain({ type: 'done', id: task.id, text: 'C’est fait.' })
+  assert.deepEqual([r.spoken.length, r.ui.chimes, r.session.phase], [0, 0, 'live'])
+  r.tick(6000)
+  assert.equal(r.session.phase, 'idle')
+  r.session.front('Explique ce mail', null)
+  assert.equal(r.sent.findLast(m => m.type === 'task').window, null)
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'a'.repeat(280) })
+  r.tick(19000)
+  assert.equal(r.session.phase, 'live', 'a long answer takes longer to read')
+  r.tick(1000)
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('after that yes, a question waits for its answer, and an errand\'s does not', () => {
+  for (const asks of [{ text: 'Lequel ?' }, { text: 'Voilà.', choices: [{ title: 'Paris' }, { title: 'Lyon' }] }]) {
+    const r = rig()
+    r.session.front('Ouvre la météo', null)
+    r.tick(2000)
+    r.session.onBrain({ type: 'done', id: r.session.active, ...asks })
+    r.tick(60000)
+    assert.deepEqual([r.session.phase, r.session.waitsHere()], ['live', true])
+    r.session.ask('Paris', { mine: true })
+    r.session.onBrain({ type: 'done', id: r.session.active, text: 'C’est ouvert.' })
+    r.tick(5000)
+    assert.deepEqual([r.session.phase, r.session.waitsHere()], ['live', false])
+    r.tick(1000)
+    assert.equal(r.session.phase, 'idle')
+    assert.equal('window' in r.sent.findLast(m => m.type === 'task'), false, 'their answer is about no window')
+    r.session.errand('Ouvre la météo')
+    r.tick(2000)
+    r.session.onBrain({ type: 'done', id: r.session.active, ...asks })
+    r.tick(6000)
+    assert.equal(r.session.phase, 'idle')
+  }
+})
+
+test('after that yes, their agent at work: its answer is still shown', () => {
+  const r = rig()
+  r.session.front('Demande à mon agent le rapport', null)
+  r.session.onBrain({ type: 'tool', id: r.session.active, name: 'ask_agent' })
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'Je l’ai confié à ton agent.' })
+  r.tick(200000)
+  assert.equal(r.session.phase, 'live')
+  r.session.onBrain({ type: 'announce', text: 'Le rapport est prêt.' })
+  r.tick(5000)
+  assert.equal(r.session.snapshot().said, 'Le rapport est prêt.')
+  r.tick(1000)
+  assert.equal(r.session.phase, 'idle')
+})
+
+test('a conversation already open is not taken over', () => {
+  const r = rig()
+  live(r)
+  r.session.front('Ouvre Notes', null)
+  assert.equal(r.sent.filter(m => m.type === 'task').length, 0)
+})

@@ -1,0 +1,137 @@
+'use strict'
+// A request from any window: a press, the words, a press, then the answer in writing in a bubble at the top (top.html). Their window
+// keeps the keyboard. The brain sees nothing of the screen (class Behind in brain.py). No Electron here, as in session.js.
+
+const { L, clean, cleanChoices } = require('./words')
+
+const REPEAT_MS = 1000   // a key held down presses again and again
+const LISTEN_MS = 60000
+const ASK_MS = 60000     // « Je le fais devant toi ? » is about now
+const CLICK_MS = 500     // a click this soon was meant for what was there before
+const LOCKED_MS = 1000
+
+class Behind {
+  constructor ({ brain, ui, clock = Date.now, later = setTimeout }) {
+    this.brain = brain       // { send(message), start(), running() }
+    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, front(words, window) }
+    this.clock = clock
+    this.later = later
+    this.phase = 'idle'      // idle | listening | thinking | asking | shown
+    this.count = 0
+    this.id = ''             // the request under way
+    this.sent = false        // the brain has it
+    this.hidden = ''         // a personal answer, until a click
+    this.pressedAt = -Infinity
+  }
+
+  press () {
+    const held = this.clock() - this.pressedAt < REPEAT_MS
+    this.pressedAt = this.clock()
+    if (held || this.ui.busy()) return
+    if (this.phase === 'listening') return this.heard()
+    this.drop()
+    if (!this.brain.running()) this.brain.start()
+    this.id = `behind-${++this.count}`
+    this.say('listening', L('behindListen'), '')
+    this.ui.show()
+    this.ui.listen(this.id)
+    this.still(LISTEN_MS, () => this.heard())
+    this.watchLock()
+  }
+
+  /** The second press, or a minute: the page gives its sound (onAudio). */
+  heard () {
+    this.say('thinking', L('behindSearch'))
+    this.ui.shut(true)
+  }
+
+  /** Empty: the microphone had not opened yet. */
+  onAudio (id, audio) {
+    if (id !== this.id || this.sent) return
+    if (!audio) { this.end(L('behindNothing')); return }
+    this.say('thinking', L('behindSearch'))
+    this.sent = true
+    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm' })
+  }
+
+  onMicError (id) { if (id === this.id) this.end(L('noMic')) }
+
+  /** True for what answers the bubble: the conversation has no use for it. */
+  onBrain (message) {
+    if (message.type === 'fatal') this.onBrainExit(L('brainError', String(message.error || '')))
+    const id = String(message.id || '')
+    if (!id.startsWith('behind-')) return false
+    if (id !== this.id) return true   // closed meanwhile
+    if (message.type === 'heard') message.text ? this.say('thinking', L('behindSearch'), message.text) : this.end(L('behindNothing'))
+    else if (message.type === 'error') this.end(L('failed', String(message.error || '').replace(/\.$/, '')))
+    else if (message.type === 'done') this.answer(message)
+    return true
+  }
+
+  answer ({ text, needs, window, personal, choices }) {
+    if (needs === 'agent') return this.end(L('behindAgent'))
+    if (needs === 'screen') {
+      this.window = window || null   // not known: the brain then does nothing
+      this.end(L('behindFront'), 'asking')
+      this.still(ASK_MS, () => this.close())
+      return
+    }
+    const whole = [clean(text) || L('done'), ...cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)].join('\n')
+    this.end(personal ? L('behindRead') : whole)
+    if (personal) this.hidden = whole
+  }
+
+  /** The click a personal answer waits for. */
+  read () { if (this.hidden) { this.say('shown', this.hidden); this.hidden = '' } }
+
+  yes () {
+    if (this.phase !== 'asking' || this.clock() - this.since < CLICK_MS) return
+    const { said, window } = this
+    this.close()
+    this.ui.front(said, window)
+  }
+
+  onBrainExit (reason) {
+    this.sent = false
+    if (this.id) this.end(reason)
+  }
+
+  /** The cross, « Non », a conversation that opens, a computer that locks. */
+  close () {
+    if (this.phase === 'idle') return
+    this.drop()
+    this.say('idle', '', '')
+    this.ui.hide()
+  }
+
+  /** What is under way stops: the microphone, or the brain. */
+  drop () {
+    if (this.sent) this.brain.send({ type: 'cancel', id: this.id })
+    else if (this.id) this.ui.shut(false)
+    this.sent = false
+    this.id = this.hidden = ''
+  }
+
+  /** Nothing is under way any more, and this stays to be read. */
+  end (text, phase = 'shown') {
+    if (!this.sent) this.ui.shut(false)
+    this.sent = false
+    this.id = ''
+    this.say(phase, text)
+  }
+
+  say (phase, text, said = this.said) {
+    Object.assign(this, { phase, text, said, since: this.clock(), now: {} })
+    this.ui.changed({ phase, text, said, yes: L('yes'), no: L('no'), close: L('close') })
+  }
+
+  /** Done later, if the bubble still says the same. */
+  still (ms, act) {
+    const now = this.now
+    this.later(() => { if (this.now === now) act() }, ms)
+  }
+
+  watchLock () { this.still(LOCKED_MS, () => { if (this.ui.locked()) this.close(); else this.watchLock() }) }
+}
+
+module.exports = { Behind }

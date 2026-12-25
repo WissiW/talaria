@@ -16,6 +16,8 @@ const WORDS = {
     open: 'J’ouvre %s', search: 'Je cherche « %s »', openPage: 'la page', type: 'J’écris', keys: 'J’appuie sur %s', up: 'Je remonte', down: 'Je descends',
     choiceHint: 'Dis son numéro ou son nom, ou clique.', scroll: 'Je fais défiler', drag: 'Je fais glisser', show: 'Je te montre à l’écran', caption: 'J’affiche un message', wait: 'J’attends',
     unseen: 'Une app ou une page protégée est à l’écran : je continue sans le regarder.',
+    close: 'Fermer', behindListen: 'Je t’écoute. Appuie encore quand tu as fini.', behindSearch: 'Je cherche…', behindNothing: 'Je n’ai rien entendu.',
+    behindFront: 'Il me faut l’écran. Je le fais devant toi ?', behindAgent: 'Ça, c’est pour ton agent. Ouvre Talaria et redemande-le.', behindRead: 'J’ai ta réponse. Clique pour la lire.',
     titled: 'Une fenêtre a un numéro ou un mot de passe dans son titre : je continue sans regarder l’écran.'
   },
   en: {
@@ -32,6 +34,8 @@ const WORDS = {
     open: 'Opening %s', search: 'Searching for “%s”', openPage: 'the page', type: 'Typing', keys: 'Pressing %s', up: 'Scrolling up', down: 'Scrolling down',
     choiceHint: 'Say its number or its name, or click.', scroll: 'Scrolling', drag: 'Dragging', show: 'Showing you on screen', caption: 'Showing a message', wait: 'Waiting',
     unseen: 'A protected app or page is on the screen: I carry on without looking at it.',
+    close: 'Close', behindListen: 'I’m listening. Press again when you’re done.', behindSearch: 'Searching…', behindNothing: 'I didn’t hear anything.',
+    behindFront: 'I need the screen. Shall I do it in front of you?', behindAgent: 'That one is for your agent. Open Talaria and ask again.', behindRead: 'I have your answer. Click to read it.',
     titled: 'A window has a number or a password in its title: I carry on without looking at the screen.'
   },
   es: {
@@ -48,6 +52,8 @@ const WORDS = {
     open: 'Abro %s', search: 'Busco «%s»', openPage: 'la página', type: 'Escribo', keys: 'Pulso %s', up: 'Subo', down: 'Bajo',
     choiceHint: 'Di su número o su nombre, o haz clic.', scroll: 'Desplazo', drag: 'Arrastro', show: 'Te lo muestro en pantalla', caption: 'Muestro un mensaje', wait: 'Espero',
     unseen: 'Hay una app o una página protegida en la pantalla: sigo sin mirarla.',
+    close: 'Cerrar', behindListen: 'Te escucho. Pulsa otra vez cuando termines.', behindSearch: 'Buscando…', behindNothing: 'No he oído nada.',
+    behindFront: 'Necesito la pantalla. ¿Lo hago delante de ti?', behindAgent: 'Eso es para tu agente. Abre Talaria y vuelve a pedirlo.', behindRead: 'Tengo tu respuesta. Haz clic para leerla.',
     titled: 'Una ventana tiene un número o una contraseña en el título: sigo sin mirar la pantalla.'
   },
   de: {
@@ -64,6 +70,8 @@ const WORDS = {
     open: 'Ich öffne %s', search: 'Ich suche nach „%s“', openPage: 'die Seite', type: 'Ich schreibe', keys: 'Ich drücke %s', up: 'Ich scrolle hoch', down: 'Ich scrolle runter',
     choiceHint: 'Sag die Nummer oder den Namen, oder klick.', scroll: 'Ich scrolle', drag: 'Ich ziehe', show: 'Ich zeige es dir', caption: 'Ich zeige eine Nachricht', wait: 'Ich warte',
     unseen: 'Eine geschützte App oder Seite ist auf dem Bildschirm: Ich mache weiter, ohne hinzusehen.',
+    close: 'Schließen', behindListen: 'Ich höre zu. Drück noch einmal, wenn du fertig bist.', behindSearch: 'Ich suche…', behindNothing: 'Ich habe nichts gehört.',
+    behindFront: 'Ich brauche den Bildschirm. Soll ich es vor deinen Augen machen?', behindAgent: 'Das ist etwas für deinen Agenten. Öffne Talaria und bitte noch einmal darum.', behindRead: 'Ich habe deine Antwort. Klick, um sie zu lesen.',
     titled: 'Ein Fenster hat eine Nummer oder ein Passwort im Titel: Ich mache weiter, ohne auf den Bildschirm zu schauen.'
   }
 }

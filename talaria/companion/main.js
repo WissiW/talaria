@@ -7,6 +7,7 @@ const fs = require('fs')
 const path = require('path')
 
 const { Session } = require('./lib/session')
+const { Behind } = require('./lib/behind')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
 const { unseen } = require('./lib/unseen')
@@ -21,6 +22,7 @@ const selftestArg = process.argv.find(a => a.startsWith('--selftest='))
 const SELFTEST = selftestArg ? selftestArg.slice('--selftest='.length) : ''
 
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')  // Wayland: the desktop's own shortcut portal
+if (SELFTEST) app.commandLine.appendSwitch('use-fake-device-for-media-stream')  // a microphone that beeps
 const alone = app.requestSingleInstanceLock()
 if (!alone) {
   app.quit()
@@ -46,11 +48,14 @@ function keep (chosen) {
 }
 
 const SHORTCUTS = { 'ctrl+space': 'Control+Space', 'ctrl+alt+space': 'Control+Alt+Space', 'ctrl+shift+space': 'Control+Shift+Space' }
+const BEHIND = 'Control+Shift+Space'  // the bubble's, unless they already call Talaria
 const idOf = keys => Object.keys(SHORTCUTS).find(id => SHORTCUTS[id] === keys) || ''   // '' for others, written by hand in the file
 
 let capsule = null
 let overlay = null
+let top = null
 let session = null
+let behind = null
 let link = null
 let escapeOn = false
 let asking = false
@@ -62,6 +67,12 @@ function capsuleBounds () {
   const width = 480
   const height = 180  // room for the four lines of a countdown
   return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + area.height - height - 24), width, height }
+}
+
+function topBounds (height) {
+  const area = screen.getPrimaryDisplay().workArea
+  const width = 420
+  return { x: Math.round(area.x + (area.width - width) / 2), y: area.y + 12, width, height }
 }
 
 function makeWindows () {
@@ -103,6 +114,26 @@ function makeWindows () {
   overlay.setContentProtection(true)
   overlay.setIgnoreMouseEvents(true)
   overlay.loadFile(path.join(__dirname, 'overlay.html'))
+
+  top = new BrowserWindow({
+    ...topBounds(64), frame: false, transparent: true, resizable: false, show: false, alwaysOnTop: true, skipTaskbar: true, focusable: false,
+    hasShadow: false, backgroundColor: '#00000000', title: 'Talaria',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
+  })
+  top.setAlwaysOnTop(true, 'screen-saver')
+  top.setContentProtection(true)
+  top.loadFile(path.join(__dirname, 'top.html'))
+  top.webContents.on('did-finish-load', () => behind.close())  // called while its page was coming back: nothing was listening
+  top.on('close', event => {
+    if (quitting) return
+    event.preventDefault()
+    behind.close()
+  })
+  top.webContents.on('render-process-gone', () => {
+    if (quitting) return
+    behind.close()
+    setTimeout(() => { if (!top.isDestroyed()) top.reload() }, 1000)
+  })
 }
 
 /** Taller while choices are shown (they open above the capsule), back to its size after; its bottom stays put. */
@@ -115,6 +146,10 @@ function fitCapsule (height) {
 
 function toCapsule (channel, payload) {
   if (capsule && !capsule.isDestroyed()) capsule.webContents.send(channel, payload)
+}
+
+function toTop (channel, payload) {
+  if (top && !top.isDestroyed()) top.webContents.send(channel, payload)
 }
 
 async function snap () {
@@ -163,10 +198,11 @@ function start () {
     note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
     mute: muted => toCapsule(`${engine}:mute`, muted)
   }
-  /** The capsule and the overlay on the screen as it is now. */
+  /** The capsule, the overlay and the bubble on the screen as it is now. */
   const place = () => {
     capsule.setBounds(capsuleBounds())
     overlay.setBounds(screen.getPrimaryDisplay().bounds)
+    top.setBounds(topBounds(top.getBounds().height))
   }
   const ui = {
     changed: () => {
@@ -175,13 +211,13 @@ function start () {
       fitCapsule(listed || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
       // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
-      const asks = Boolean(state.countdown && state.countdown.ask)
+      const asks = Boolean(state.countdown && state.countdown.ask) || session.waitsHere()
       if (process.platform === 'linux' && asks !== asking) { asking = asks; capsule.setIgnoreMouseEvents(!asks, { forward: true }) }
       if (link) link.publish()
     },
     chime: () => toCapsule('chime'),
     idle: () => powerMonitor.getSystemIdleTime(),
-    show: () => { place(); capsule.showInactive(); overlay.showInactive() },
+    show: () => { behind.close(); place(); capsule.showInactive(); overlay.showInactive() },  // one request at a time, one microphone
     hide: () => { capsule.hide(); overlay.hide() },
     overlay: (name, args) => { if (overlay && !overlay.isDestroyed()) overlay.webContents.send('overlay', { name, args }) },
     locked: () => process.platform === 'linux' && powerMonitor.getSystemIdleState(60) === 'locked',  // no 'lock-screen' there
@@ -196,17 +232,28 @@ function start () {
     journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
     token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000 })
   }
-  session = new Session({ brain: { send: m => brain.send(m), start: () => { if (!quitting) brain.start() }, stop: () => brain.stop(), running: () => brain.running() },
-    voice, ui, hermes: tools, history, version: VERSION })
+  const theBrain = { send: m => brain.send(m), start: () => { if (!quitting) brain.start() }, stop: () => { behind.close(); return brain.stop() }, running: () => brain.running() }
+  session = new Session({ brain: theBrain, voice, ui, hermes: tools, history, version: VERSION })
+  behind = new Behind({ brain: theBrain, ui: {
+    changed: state => toTop('top:state', state),
+    show: () => { place(); top.showInactive() },
+    hide: () => top.hide(),
+    listen: id => toTop('top:listen', id),
+    shut: keep => toTop('top:shut', keep),
+    busy: () => session.phase !== 'idle' || Boolean(session.brainInfo && !session.brainInfo.behind),
+    locked: ui.locked,
+    front: (words, window) => session.front(words, window)
+  } })
   brain = new Brain(brainCommand, {
     onMessage: message => {
       if (message.type === 'action') log(`CERVEAU ${message.id} : ${message.call && message.call.name} ${described((message.call || {}).args).slice(0, 300)}`)
       if (message.type === 'announce') log(`AGENT ${size(message.task)} → ${size(message.detail || message.text)}`)
       else if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${covered(message.detail).slice(0, 300)}`)
       if (message.type === 'done') log(`FIN ${message.id} : ${size(message.text)}`)
-      session.onBrain(message)
+      if (message.type === 'heard') log(`DERRIÈRE ${message.id} : ${size(message.text)}`)
+      if (!behind.onBrain(message)) session.onBrain(message)
     },
-    onExit: reason => { log(`CERVEAU arrêté : ${reason}`); session.onBrainExit(reason) },
+    onExit: reason => { log(`CERVEAU arrêté : ${reason}`); behind.onBrainExit(reason); session.onBrainExit(reason) },
     log
   })
   brain.start()  // ready ahead of time: the first request does not wait for Hermes to start
@@ -243,18 +290,35 @@ function start () {
     capsule.setFocusable(Boolean(on))
     if (on) capsule.focus()
   })
+  ipcMain.on('top:audio', (event, { id, audio }) => behind.onAudio(id, audio))
+  ipcMain.on('top:error', (event, id) => behind.onMicError(id))
+  ipcMain.on('top:size', (event, height) => top.setBounds(topBounds(height)))
+  ipcMain.on('top:read', () => behind.read())
+  ipcMain.on('top:yes', () => behind.yes())
+  ipcMain.on('top:close', () => behind.close())
   ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 
+  /** The bubble's keys, unless they call Talaria or another program has them: no others are taken for it. */
+  const takeBehind = () => {
+    if (!session.behindShortcut) session.behindShortcut = globalShortcut.register(BEHIND, () => behind.press()) ? BEHIND : null
+  }
+
   /** The new keys are taken before the old ones go: refused, nothing changes. */
-  const takeShortcut = id => {
-    const keys = SHORTCUTS[id]
-    if (!session.shortcuts.includes(id)) return 'unknown_choice'
-    if (session.shortcut === keys) return ''
+  const swapShortcut = (id, keys) => {
     if (!globalShortcut.register(keys, () => session.toggle())) return 'taken'
     if (!keep({ hotkey: keys })) { globalShortcut.unregister(keys); return 'not_kept' }
     if (session.shortcut) globalShortcut.unregister(session.shortcut)
     Object.assign(session, { shortcut: keys, keys: id })
     return ''
+  }
+  const takeShortcut = id => {
+    const keys = SHORTCUTS[id]
+    if (!session.shortcuts.includes(id)) return 'unknown_choice'
+    if (session.shortcut === keys) return ''
+    if (session.behindShortcut === keys) { globalShortcut.unregister(keys); session.behindShortcut = null }
+    const refused = swapShortcut(id, keys)
+    takeBehind()   // back if refused, or if the old ones were these
+    return refused
   }
 
   link = new Link(async (command, request) => {
@@ -325,13 +389,14 @@ function start () {
     session.shortcut = null
     link.publish()  // the page says so
   }
-  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${session.shortcut ? 'en place' : 'aucun'}`)
+  if (!SELFTEST) takeBehind()
+  log(`DÉMARRAGE Talaria Live ${VERSION} (${process.platform}, Electron ${process.versions.electron}), raccourci ${session.shortcut ? 'en place' : 'aucun'}, derrière ${session.behindShortcut ? 'en place' : 'aucun'}`)
   if (SELFTEST) selftest(SELFTEST).then(code => app.exit(code), e => { log('AUTO-TEST ' + e.stack); app.exit(2) })
   else if (!background) setTimeout(() => session.toggle(), 600)
 }
 
-/** `--selftest=<folder>`: an errand through the control link, with a stand-in brain; pictures of the capsule
- * and of the overlay, and a report, in that folder. Run with TALARIA_HOME set to a scratch folder. */
+/** `--selftest=<folder>`: an errand through the control link, then a request to the bubble, with a stand-in brain; pictures of the
+ * capsule and of the bubble, and a report, in that folder. Run with TALARIA_HOME set to a scratch folder. */
 async function selftest (folder) {
   const net = require('net')
   const report = { platform: process.platform, electron: process.versions.electron, checks: {} }
@@ -412,12 +477,32 @@ async function selftest (folder) {
   check('page alive', await until(async () => /^Vu /.test(await inside('document.getElementById("line").textContent') || ''), 2000))
   session.stop()
 
+  // The bubble, over a window of theirs: two presses, a real recording between them, the answer in writing, the keyboard left where it is.
+  const bubble = code => Promise.race([top.webContents.executeJavaScript(code).catch(() => null), wait(1000)])
+  const theirs = new BrowserWindow({ width: 400, height: 300 })
+  const focused = await until(() => theirs.isFocused(), 3000)  // not on a screen without a window manager
+  behind.press()
+  check('bubble listens', await until(() => bubble("Boolean(recorder) && recorder.state === 'recording'")), behind.text)
+  await wait(1500)
+  behind.press()
+  const read = () => bubble('document.getElementById("text").textContent')
+  await until(() => behind.phase === 'shown')
+  const answer = await read()
+  check('bubble answers what it recorded', Number((/^Entendu, (\d+) octets/.exec(answer) || [])[1]) > 400, answer)
+  check('bubble alone on the screen', top.isVisible() && !capsule.isVisible(), JSON.stringify(top.getBounds()))
+  check('bubble leaves the keyboard', !top.isFocused() && (theirs.isFocused() || !focused), `theirs: ${focused} → ${theirs.isFocused()}`)
+  check('bubble closes its microphone', await bubble('recorder === null'))
+  try { fs.writeFileSync(path.join(folder, 'bubble.png'), (await top.webContents.capturePage()).toPNG()) } catch (e) {}
+  behind.close()
+  check('bubble closed', !top.isVisible())
+  theirs.destroy()
+
   // A second copy, started and gone: the first one still answers.
   const second = require('child_process').spawn(process.execPath, [...process.argv.slice(1).filter(a => !a.startsWith('--selftest=')), '--background'], { stdio: 'ignore' })
   const left = await Promise.race([new Promise(resolve => second.on('exit', () => resolve(true))), wait(20000)])
   if (!left) second.kill()
-  const answer = await talk({ cmd: 'state' }).catch(e => ({ error: e.message }))
-  check('second copy', left && answer.ok, left ? answer.error : 'still there after 20 s')
+  const alive = await talk({ cmd: 'state' }).catch(e => ({ error: e.message }))
+  check('second copy', left && alive.ok, left ? alive.error : 'still there after 20 s')
   report.ok = Object.entries(report.checks).every(([name, c]) => c.ok || name === 'screenshot')
   fs.writeFileSync(path.join(folder, 'report.json'), JSON.stringify(report, null, 1))
   return report.ok ? 0 : 1
@@ -429,7 +514,7 @@ if (alone) app.whenReady().then(() => {
   webSession.defaultSession.setPermissionCheckHandler((contents, permission) => permission === 'media')
   start()
   // Asleep or locked, nobody is listening: the session ends (the voice is paid by the second, and the screen is gone).
-  for (const event of ['suspend', 'lock-screen']) powerMonitor.on(event, () => session.stop())
+  for (const event of ['suspend', 'lock-screen']) powerMonitor.on(event, () => { session.stop(); behind.close() })
 })
 
 app.on('window-all-closed', () => {})  // lives in the background, like the Mac app

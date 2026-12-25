@@ -1,0 +1,283 @@
+'use strict'
+// The bubble at the top (lib/behind.js, top.js): a press, the words, a press, the answer in writing. Their window keeps the keyboard.
+const test = require('node:test')
+const assert = require('node:assert')
+const fs = require('fs')
+const path = require('path')
+const vm = require('vm')
+const { Behind } = require('../lib/behind')
+const { L, WORDS, useLanguage } = require('../lib/words')
+
+function rig () {
+  let now = 5000
+  const timers = []
+  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, running: true, starts: 0, state: null }
+  r.behind = new Behind({
+    brain: { send: m => { r.sent.push(m); return true }, running: () => r.running, start: () => { r.running = true; r.starts++ } },
+    ui: { show: () => { r.shown = true }, hide: () => { r.shown = false }, changed: state => { r.state = state }, listen: id => r.mic.push(id), shut: keep => r.mic.push(keep),
+      busy: () => r.busy, locked: () => r.locked, front: (...asked) => r.front.push(asked) },
+    clock: () => now,
+    later: (fn, ms) => timers.push([now + ms, fn])
+  })
+  r.pass = ms => {
+    for (const end = now + ms; ; timers.shift()[1]()) {
+      timers.sort((a, b) => a[0] - b[0])
+      now = timers.length ? Math.min(end, timers[0][0]) : end
+      if (!timers.length || timers[0][0] > end) { now = end; return }
+    }
+  }
+  r.press = () => { r.pass(1000); r.behind.press() }
+  /** Two presses, and the recording in the brain's hands. */
+  r.speak = () => { r.press(); r.press(); r.behind.onAudio(r.mic.findLast(m => typeof m === 'string'), 'GkXf'); return r.sent.at(-1).id }
+  r.tell = message => r.behind.onBrain(message)
+  r.ask = (words, done) => { const id = r.speak(); r.tell({ type: 'heard', id, text: words }); r.tell({ type: 'done', id, ...done }); return id }
+  return r
+}
+
+test('a press, the words, a press: they are shown, then the answer', () => {
+  const r = rig()
+  r.press()
+  assert.deepEqual([r.shown, r.state.phase, r.state.text, r.mic], [true, 'listening', L('behindListen'), ['behind-1']])
+  r.press()
+  assert.deepEqual([r.state.phase, r.state.text, r.mic.at(-1)], ['thinking', L('behindSearch'), true])
+  assert.equal(r.sent.length, 0, 'the page has not given the sound yet')
+  r.behind.onAudio('behind-1', 'GkXf')
+  assert.deepEqual(r.sent, [{ type: 'task', id: 'behind-1', behind: true, audio: 'GkXf', mime: 'audio/webm' }])
+  assert.equal(r.tell({ type: 'heard', id: 'behind-1', text: 'Quelle heure est-il à Tokyo ?' }), true)
+  assert.deepEqual([r.state.said, r.state.text], ['Quelle heure est-il à Tokyo ?', L('behindSearch')])
+  r.tell({ type: 'done', id: 'behind-1', text: 'Il est 21 h 04.' })
+  assert.deepEqual([r.state.phase, r.state.said, r.state.text], ['shown', 'Quelle heure est-il à Tokyo ?', 'Il est 21 h 04.'])
+  r.pass(600000)
+  assert.equal(r.shown, true, 'it stays until it is closed')
+  assert.equal(r.tell({ type: 'done', id: 'typed-1', text: 'x' }), false, 'the conversation has its own')
+})
+
+test('a key held down repeats: one press', () => {
+  const r = rig()
+  r.press()
+  for (let i = 0; i < 100; i++) { r.pass(40); r.behind.press() }
+  assert.equal(r.state.phase, 'listening')
+  r.press()
+  assert.equal(r.state.phase, 'thinking')
+})
+
+test('a minute is the most it listens', () => {
+  const r = rig()
+  r.press()
+  r.pass(59000)
+  assert.equal(r.state.phase, 'listening')
+  r.pass(1000)
+  assert.deepEqual([r.state.phase, r.mic.at(-1)], ['thinking', true])
+})
+
+test('nothing said, or nothing understood', () => {
+  const r = rig()
+  r.press(); r.press()
+  r.behind.onAudio('behind-1', '')
+  assert.deepEqual([r.state.text, r.sent.length], [L('behindNothing'), 0])
+  r.tell({ type: 'heard', id: r.speak(), text: '' })
+  assert.deepEqual([r.state.phase, r.state.text], ['shown', L('behindNothing')])
+  r.behind.close()
+  assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0, 'the brain had stopped there')
+})
+
+test('it needs the screen: a yes does it in front, on the window they spoke of', () => {
+  const r = rig()
+  const window = { app: 'Writer', title: 'Lettre' }
+  r.ask('Mets le titre en gras', { text: '', needs: 'screen', window })
+  assert.deepEqual([r.state.phase, r.state.text, r.state.yes, r.state.no], ['asking', L('behindFront'), L('yes'), L('no')])
+  r.behind.yes()
+  assert.equal(r.front.length, 0, 'a click that soon was meant for what was there before')
+  r.pass(500)
+  r.behind.yes()
+  r.behind.yes()
+  assert.deepEqual([r.front, r.shown], [[['Mets le titre en gras', window]], false])
+  r.ask('Ouvre Notes', { text: '', needs: 'screen' })
+  r.pass(500)
+  r.behind.yes()
+  assert.deepEqual(r.front[1], ['Ouvre Notes', null], 'the brain is told that nobody knows which window')
+})
+
+test('that question goes after a minute, or with a no, and does nothing then', () => {
+  const r = rig()
+  r.ask('Ouvre Notes', { text: '', needs: 'screen' })
+  r.pass(60000)
+  assert.equal(r.shown, false)
+  r.behind.yes()
+  r.ask('Ouvre Notes', { text: '', needs: 'screen' })
+  r.pass(1000)
+  r.behind.close()
+  r.behind.yes()
+  assert.deepEqual([r.shown, r.front, r.sent.filter(m => m.type !== 'task')], [false, [], []])
+})
+
+test('for their agent: it says where to ask, and nothing leaves', () => {
+  const r = rig()
+  r.ask('Écris à Paul', { text: '', needs: 'agent', order: 'Écris à Paul' })
+  assert.deepEqual([r.state.phase, r.state.text, r.sent.length], ['shown', L('behindAgent'), 1])
+})
+
+test('a personal answer waits for a click', () => {
+  const r = rig()
+  r.ask('C’est quoi mon adresse ?', { text: '12 rue des Lilas', personal: true })
+  assert.equal(r.state.text, L('behindRead'))
+  assert.doesNotMatch(JSON.stringify(r.state), /Lilas/)
+  r.behind.read()
+  assert.equal(r.state.text, '12 rue des Lilas')
+})
+
+test('several to choose from: they are written under the question', () => {
+  const r = rig()
+  r.ask('La météo à Paris', { text: 'Lequel ?', choices: [{ title: 'Paris', detail: 'France' }, { title: 'Paris, Texas' }] })
+  assert.equal(r.state.text, 'Lequel ?\n1. Paris — France\n2. Paris, Texas')
+})
+
+test('closed on the way: the microphone, the request, and what still comes of it', () => {
+  const r = rig()
+  r.press()
+  r.behind.close()
+  assert.deepEqual([r.shown, r.mic.at(-1)], [false, false])
+  r.behind.onAudio('behind-1', 'GkXf')
+  assert.equal(r.sent.length, 0)
+  r.press(); r.press()
+  r.behind.close()   // its sound is still being written
+  r.behind.onAudio('behind-2', 'GkXf')
+  assert.equal(r.sent.length, 0)
+  const id = r.speak()
+  r.behind.close()
+  assert.deepEqual(r.sent.at(-1), { type: 'cancel', id })
+  assert.equal(r.tell({ type: 'done', id, text: 'x' }), true)
+  assert.deepEqual([r.shown, r.state.phase], [false, 'idle'])
+})
+
+test('a press on an answer, or before it, is a new request', () => {
+  const r = rig()
+  r.ask('Quelle heure est-il ?', { text: 'Midi.' })
+  r.press()
+  assert.deepEqual([r.state.phase, r.state.said, r.mic.at(-1)], ['listening', '', 'behind-2'])
+  assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0)
+  r.press()
+  r.behind.onAudio('behind-2', 'GkXf')
+  r.press()
+  assert.deepEqual([r.sent.at(-1), r.state.phase, r.shown], [{ type: 'cancel', id: 'behind-2' }, 'listening', true])
+})
+
+test('a conversation is open: the press does nothing', () => {
+  const r = rig()
+  r.busy = true
+  r.press()
+  assert.deepEqual([r.shown, r.mic, r.starts], [false, [], 0])
+})
+
+test('locked while it listens (Linux says nothing): the microphone closes', () => {
+  const r = rig()
+  r.press()
+  r.locked = true
+  r.pass(1000)
+  assert.deepEqual([r.shown, r.mic.at(-1)], [false, false])
+})
+
+test('no microphone, no brain, an error: it says so', () => {
+  const r = rig()
+  r.running = false
+  r.press()
+  assert.equal(r.starts, 1)
+  r.behind.onMicError('behind-1')
+  assert.deepEqual([r.state.phase, r.state.text], ['shown', L('noMic')])
+  r.press()
+  r.behind.onBrainExit('Hermes est introuvable.')
+  assert.deepEqual([r.state.phase, r.state.text, r.mic.at(-1)], ['shown', 'Hermes est introuvable.', false])
+  r.speak()
+  r.tell({ type: 'fatal', error: 'pas de modèle' })
+  assert.equal(r.state.text, L('brainError', 'pas de modèle'))
+  r.behind.onBrainExit('code 1')
+  assert.equal(r.state.text, L('brainError', 'pas de modèle'), 'the reason stays')
+  r.tell({ type: 'error', id: r.speak(), error: 'pas de réseau.' })
+  assert.equal(r.state.text, L('failed', 'pas de réseau'))
+})
+
+test('its sentences exist in the four languages', () => {
+  const mine = Object.keys(WORDS.fr).filter(key => key.startsWith('behind'))
+  assert.ok(mine.length > 5)
+  for (const code of ['en', 'es', 'de']) {
+    useLanguage(code)
+    for (const key of [...mine, 'close']) assert.ok(WORDS[code][key] && WORDS[code][key] !== WORDS.fr[key], `${code} ${key}`)
+  }
+  useLanguage('fr')
+})
+
+// ── Its page, with a false microphone ───────────────────────────────────────
+
+const settled = () => new Promise(resolve => setImmediate(resolve))
+
+function page () {
+  const p = { sent: [], tracks: 0, open: null, refuse: null }
+  const on = {}
+  const element = () => ({ dataset: {}, listeners: {}, offsetHeight: 64, toggleAttribute () {}, setAttribute () {}, addEventListener (name, fn) { this.listeners[name] = fn } })
+  p.parts = Object.fromEntries(['bubble', 'said', 'text', 'yes', 'no', 'close'].map(id => [id, element()]))
+  class MediaRecorder {
+    constructor (stream) { this.state = 'inactive'; p.recorder = this }
+    start () { this.state = 'recording' }
+    stop () { this.state = 'inactive'; this.ondataavailable({ data: 'sound' }); this.onstop() }
+  }
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'top.js'), 'utf8'), {
+    window: { talaria: { on: (channel, fn) => { on[channel] = fn }, send: (...message) => p.sent.push(message) } },
+    document: { getElementById: id => p.parts[id] }, MediaRecorder,
+    Blob: class { constructor (parts) { this.parts = parts } },
+    FileReader: class { readAsDataURL (blob) { this.result = 'data:x;base64,' + blob.parts.join(''); setImmediate(() => this.onload()) } },
+    navigator: { mediaDevices: { getUserMedia: () => new Promise((resolve, reject) => {
+      p.open = () => { p.tracks++; resolve({ getTracks: () => [{ stop: () => { p.tracks-- } }] }) }
+      p.refuse = () => reject(new Error('NotAllowedError'))
+    }) } }
+  })
+  p.told = (channel, payload) => on[channel](payload)
+  p.said = channel => p.sent.filter(([name]) => name === channel).map(([, payload]) => ({ ...payload }))
+  return p
+}
+
+test('the page records between the two presses, gives the sound once, and lets the microphone go', async () => {
+  const p = page()
+  p.told('top:listen', 'behind-1')
+  p.open()
+  await settled()
+  assert.deepEqual([p.recorder.state, p.tracks], ['recording', 1])
+  p.told('top:shut', true)
+  assert.equal(p.tracks, 0)
+  await settled(); await settled()
+  assert.deepEqual(p.said('top:audio'), [{ id: 'behind-1', audio: 'sound' }])
+})
+
+test('the page: closed, nothing of it leaves, even a microphone that opens late', async () => {
+  const p = page()
+  p.told('top:listen', 'behind-1')
+  p.open()
+  await settled()
+  p.told('top:shut', false)
+  await settled(); await settled()
+  p.told('top:listen', 'behind-2')
+  p.told('top:shut', false)
+  p.open()
+  await settled()
+  assert.deepEqual([p.tracks, p.said('top:audio')], [0, []])
+  p.told('top:listen', 'behind-3')
+  p.told('top:shut', true)   // the second press came before the microphone
+  p.open()
+  await settled()
+  assert.deepEqual([p.tracks, p.said('top:audio')], [0, [{ id: 'behind-3', audio: '' }]])
+})
+
+test('the page: no microphone', async () => {
+  const p = page()
+  p.told('top:listen', 'behind-1')
+  p.refuse()
+  await settled()
+  assert.deepEqual(p.sent, [['top:error', 'behind-1']])
+})
+
+test('the page: yes takes a real click', () => {
+  const p = page()
+  p.parts.yes.listeners.click({ detail: 0 })
+  assert.deepEqual(p.sent, [])
+  p.parts.yes.listeners.click({ detail: 1 })
+  assert.deepEqual(p.sent[0][0], 'top:yes')
+})

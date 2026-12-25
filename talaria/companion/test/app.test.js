@@ -13,6 +13,7 @@ const { History } = require('../lib/hermes')
 
 const MAIN = path.join(__dirname, '..', 'main.js')
 const settled = () => new Promise(resolve => setImmediate(resolve))
+const BEHIND = 'Control+Shift+Space'
 
 /** main.js started on a false desktop; `platform` as if on that system. The clock is the test's own. */
 async function launch (t, { alone = true, platform = process.platform, config = null, taken = () => false } = {}) {
@@ -27,9 +28,9 @@ async function launch (t, { alone = true, platform = process.platform, config = 
 
   const windows = []
   class BrowserWindow extends EventEmitter {
-    constructor ({ x, y, width, height }) {
+    constructor ({ x, y, width, height, focusable }) {
       super()
-      Object.assign(this, { bounds: { x, y, width, height }, destroyed: false, visible: false, reloads: 0, sent: [] })
+      Object.assign(this, { focusable, bounds: { x, y, width, height }, destroyed: false, visible: false, reloads: 0, sent: [] })
       this.webContents = Object.assign(new EventEmitter(), { send: (...message) => this.sent.push(message), reload: () => { this.reloads++ } })
       windows.push(this)
     }
@@ -47,7 +48,8 @@ async function launch (t, { alone = true, platform = process.platform, config = 
       this.destroyed = !kept
     }
   }
-  for (const name of ['setAlwaysOnTop', 'setContentProtection', 'setIgnoreMouseEvents', 'loadFile', 'setFocusable', 'focus']) BrowserWindow.prototype[name] = () => {}
+  for (const name of ['setAlwaysOnTop', 'setContentProtection', 'loadFile', 'setFocusable', 'focus']) BrowserWindow.prototype[name] = () => {}
+  BrowserWindow.prototype.setIgnoreMouseEvents = function (ignored) { this.ignored = ignored }
 
   const app = Object.assign(new EventEmitter(), {
     commandLine: { appendSwitch () {} }, getLocale: () => 'fr', whenReady: () => Promise.resolve(),
@@ -60,7 +62,8 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   const idle = { state: 'active' }
   const held = {}   // the keys this program has
   const electron = { app, BrowserWindow, screen, ipcMain: new EventEmitter(),
-    globalShortcut: { register: (keys, press) => !taken(keys) && Boolean(held[keys] = press), unregister: keys => { delete held[keys] }, unregisterAll () {} },
+    // Electron refuses keys this program already has.
+    globalShortcut: { register: (keys, press) => !taken(keys) && !held[keys] && Boolean(held[keys] = press), unregister: keys => { delete held[keys] }, unregisterAll () {} },
     desktopCapturer: { getSources: async () => [] },
     powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => idle.state, getSystemIdleTime: () => 0 }),
     session: { defaultSession: { setPermissionRequestHandler () {}, setPermissionCheckHandler () {} } } }
@@ -80,11 +83,19 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   try { delete require.cache[MAIN]; require(MAIN) } finally { Module._load = load; process.argv.pop() }
   await settled()
   const state = async () => (await link.ask('state', {})).state
-  return { folder, held, kept: () => JSON.parse(fs.readFileSync(file, 'utf8')), file, windows, capsule: windows[0], overlay: windows[1], electron, desk, idle, link, brain, state,
+  return { folder, held, kept: () => JSON.parse(fs.readFileSync(file, 'utf8')), file, windows, capsule: windows[0], overlay: windows[1], top: windows[2], electron, desk, idle, link, brain, state,
     pass: seconds => { for (; seconds > 0; seconds--) t.mock.timers.tick(1000) },
     errand: () => link.ask('errand', { text: 'Ouvre Notes' }),
+    /** The bubble's keys, once and once more; its page then gives the sound. */
+    speak () {
+      this.pass(1); held[BEHIND](); this.pass(1); held[BEHIND]()
+      const id = this.top.sent.findLast(([channel]) => channel === 'top:listen')[1]
+      electron.ipcMain.emit('top:audio', {}, { id, audio: 'GkXf' })
+      return id
+    },
+    bubble () { return this.top.sent.findLast(([channel]) => channel === 'top:state')?.[1] },
     async talk () {  // a session with its voice
-      brain.tell({ type: 'ready', model: 'm', color: '' })
+      brain.tell({ type: 'ready', model: 'm', color: '', behind: true })
       await link.ask('start', {})
       electron.ipcMain.emit('voice:event', {}, { type: 'session.started' })
       assert.equal((await state()).phase, 'live')
@@ -279,7 +290,7 @@ test('another shortcut: the new one is taken before the old one goes, and it is 
   assert.deepEqual([state.keys, state.shortcuts], ['ctrl+space', ['ctrl+space', 'ctrl+alt+space', 'ctrl+shift+space']])
   const done = await app.link.ask('shortcut', { which: 'ctrl+alt+space' })
   assert.deepEqual([done.ok, done.state.keys, done.state.shortcut], [true, 'ctrl+alt+space', 'Control+Alt+Space'])
-  assert.deepEqual(Object.keys(app.held), ['Control+Alt+Space'])
+  assert.deepEqual(Object.keys(app.held), [BEHIND, 'Control+Alt+Space'])
   assert.deepEqual(app.kept(), { hermes: 'C:\\hermes.exe', hotkey: 'Control+Alt+Space' })
   for (const which of ['', 'a', 'Control+Space', 'option+space']) assert.equal((await app.link.ask('shortcut', { which })).ok, false)
   state = await app.state()
@@ -289,7 +300,7 @@ test('another shortcut: the new one is taken before the old one goes, and it is 
 test('keys written by hand in the file still call it, and are none of those the page offers', async t => {
   const app = await launch(t, { platform: 'win32', config: { hermes: 'h', hotkey: 'Super+T' } })
   const state = await app.state()
-  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['', 'Super+T', ['Super+T']])
+  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['', 'Super+T', ['Super+T', BEHIND]])
 })
 
 test('keys that another app has are refused, and the old ones stay', async t => {
@@ -304,14 +315,14 @@ test('when the first ones are taken, the page knows which they are and another c
   let state = await app.state()
   assert.deepEqual([state.keys, state.shortcut], ['ctrl+space', null])
   state = (await app.link.ask('shortcut', { which: 'ctrl+alt+space' })).state
-  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['ctrl+alt+space', 'Control+Alt+Space', ['Control+Alt+Space']])
+  assert.deepEqual([state.keys, state.shortcut, Object.keys(app.held)], ['ctrl+alt+space', 'Control+Alt+Space', [BEHIND, 'Control+Alt+Space']])
 })
 
 test('a choice this computer cannot keep is not said to be kept', async t => {
   const app = await launch(t, { platform: 'win32' })
   fs.writeFileSync(app.file, '{"hermes": "h"')   // cut short: writing over it would lose where Hermes is
   const keys = await app.link.ask('shortcut', { which: 'ctrl+alt+space' })
-  assert.deepEqual([keys.ok, keys.error, keys.state.keys, Object.keys(app.held)], [false, 'not_kept', 'ctrl+space', ['Control+Space']])
+  assert.deepEqual([keys.ok, keys.error, keys.state.keys, Object.keys(app.held)], [false, 'not_kept', 'ctrl+space', ['Control+Space', BEHIND]])
   const hello = await app.link.ask('hello', { which: 'off' })
   assert.deepEqual([hello.ok, hello.error, hello.state.hello], [false, 'not_kept', true])
 })
@@ -400,4 +411,132 @@ test('the trace says that something was asked, typed and answered, never in whic
   assert.doesNotMatch(trace, /MIRABELLE|lea:pw/)
   for (const line of [/DEMANDE écrite : <23 car\.>/, /GEMINI do g1 : request=<15 car\.>/, /type_text .*label=Message .*text=<9 car\.>/, /FIN \S+ : <25 car\.>/, /AGENT <15 car\.> → <9 car\.>/,
     /ERREUR error other : HTTP 400 at https:\/\/service\.example$/m, /VOIX erreur : refused/]) assert.match(trace, line)
+})
+
+// ── The bubble at the top ───────────────────────────────────────────────────
+
+test('the bubble: at the top, never with the keyboard, and as tall as what it says', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  assert.equal(r.top.focusable, false)
+  r.held[BEHIND]()
+  assert.deepEqual([r.top.visible, r.capsule.visible, r.bubble().phase, r.top.sent.at(-1)], [true, false, 'listening', ['top:listen', 'behind-1']])
+  r.electron.ipcMain.emit('top:size', {}, 120)
+  const { x, y, width, height } = r.top.bounds
+  assert.deepEqual([x + width / 2, y < 40, height], [r.desk.width / 2, true, 120])
+  Object.assign(r.desk, { width: 900, height: 600 })
+  r.electron.screen.emit('display-metrics-changed')
+  assert.deepEqual([r.top.bounds.x + width / 2, r.top.bounds.height], [450, 120])
+  r.electron.ipcMain.emit('top:close', {})
+  assert.deepEqual([r.top.visible, r.top.sent.find(([channel]) => channel === 'top:shut')], [false, ['top:shut', false]])
+})
+
+test('the bubble: its answers stay out of the conversation, and a yes opens the capsule without a voice', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  const id = r.speak()
+  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm' }])
+  r.brain.tell({ type: 'heard', id, text: 'Ouvre la météo' })
+  r.brain.tell({ type: 'done', id, text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } })
+  assert.deepEqual([r.bubble().phase, (await r.state()).items], ['asking', []])
+  r.pass(1)
+  r.electron.ipcMain.emit('top:yes', {})
+  const task = r.brain.sent.at(-1)
+  assert.deepEqual([task.text, task.window, r.top.visible, r.capsule.visible, (await r.state()).phase], ['Ouvre la météo', { app: 'Writer', title: 'Lettre' }, false, true, 'live'])
+  assert.equal(r.capsule.sent.some(([channel]) => channel === 'voice:start'), false)
+  r.pass(2)
+  r.brain.tell({ type: 'done', id: task.id, text: 'Laquelle ?', choices: [{ title: 'Paris' }, { title: 'Lyon' }] })
+  assert.equal(r.capsule.ignored, false, 'Linux: the capsule takes the clicks, there is no voice to answer with')
+  r.electron.ipcMain.emit('ui:choice', {}, 1)
+  assert.equal(r.capsule.ignored, true)
+})
+
+test('a conversation that opens closes the bubble and its microphone; the keys do nothing during it', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  r.held[BEHIND]()
+  await r.talk()
+  assert.deepEqual([r.top.visible, r.top.sent.filter(([channel]) => channel === 'top:shut')], [false, [['top:shut', false]]])
+  r.pass(2)
+  r.held[BEHIND]()
+  assert.equal(r.top.visible, false)
+  await r.link.ask('stop', {})
+  const id = r.speak()
+  await r.link.ask('start', {})
+  assert.ok(r.brain.sent.some(m => m.type === 'cancel' && m.id === id), 'one request at a time')
+})
+
+test('asleep, locked, quitting, its page gone or its brain replaced: the bubble closes', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const closes = (name, event) => {
+    r.pass(1)
+    r.held[BEHIND]()
+    assert.equal(r.top.visible, true, name)
+    r.top.sent.length = 0
+    event()
+    assert.deepEqual([r.top.visible, r.top.sent.some(([channel, keep]) => channel === 'top:shut' && !keep)], [false, true], name)
+  }
+  closes('suspend', () => r.electron.powerMonitor.emit('suspend'))
+  closes('lock-screen', () => r.electron.powerMonitor.emit('lock-screen'))
+  closes('Alt+F4', () => r.top.close())
+  closes('crashed', () => r.top.webContents.emit('render-process-gone', {}, { reason: 'crashed' }))
+  r.held[BEHIND]()   // a key still down
+  r.pass(1)
+  assert.equal(r.top.reloads, 1)
+  closes('its page back', () => r.top.webContents.emit('did-finish-load'))
+  r.pass(1)
+  r.brain.tell({ type: 'ready', model: 'm', behind: true })
+  r.held[BEHIND]()
+  r.link.ask('choose', { which: 'voice', text: 'gemini' })
+  await settled()
+  r.brain.tell({ type: 'chosen', ref: r.brain.sent.findLast(m => m.type === 'choose').ref, ok: true })
+  await settled()
+  assert.equal(r.top.visible, false, 'another brain starts')
+  closes('quit', () => r.electron.app.quit())
+})
+
+test('Linux says nothing when it locks: the bubble looks while it listens', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  r.held[BEHIND]()
+  r.idle.state = 'locked'
+  r.pass(1)
+  assert.equal(r.top.visible, false)
+})
+
+test('a brain that cannot think behind: the keys do nothing', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  r.brain.tell({ type: 'ready', model: 'm' })
+  r.held[BEHIND]()
+  assert.equal(r.top.visible, false)
+  r.brain.tell({ type: 'ready', model: 'm', behind: true })
+  r.pass(1)
+  r.held[BEHIND]()
+  assert.equal(r.top.visible, true)
+})
+
+test('the bubble\'s keys: none when they call Talaria or another app has them, and back when they are free', async t => {
+  const r = await launch(t, { platform: 'win32', config: { hermes: 'h' } })
+  assert.equal((await r.state()).behind_shortcut, BEHIND)
+  let { state } = await r.link.ask('shortcut', { which: 'ctrl+shift+space' })
+  assert.deepEqual([state.shortcut, state.behind_shortcut, Object.keys(r.held)], [BEHIND, null, [BEHIND]])
+  r.held[BEHIND]()
+  assert.equal((await r.state()).phase, 'connecting', 'they call Talaria')
+  await r.link.ask('stop', {})
+  state = (await r.link.ask('shortcut', { which: 'ctrl+space' })).state
+  assert.deepEqual([state.shortcut, state.behind_shortcut, Object.keys(r.held).sort()], ['Control+Space', BEHIND, [BEHIND, 'Control+Space'].sort()])
+  fs.writeFileSync(r.file, '{"hermes": "h"')
+  state = (await r.link.ask('shortcut', { which: 'ctrl+shift+space' })).state
+  assert.deepEqual([state.shortcut, state.behind_shortcut], ['Control+Space', BEHIND], 'refused: nothing changes')
+})
+
+test('the bubble\'s keys held by another app: no others are taken', async t => {
+  const r = await launch(t, { platform: 'win32', taken: keys => keys === BEHIND })
+  assert.deepEqual([(await r.state()).behind_shortcut, Object.keys(r.held)], [null, ['Control+Space']])
+})
+
+test('what is said to the bubble is never in the trace', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const id = r.speak()
+  r.brain.tell({ type: 'heard', id, text: 'Cherche MIRABELLE' })
+  r.brain.tell({ type: 'done', id, text: 'MIRABELLE est une prune.' })
+  const trace = fs.readFileSync(path.join(r.folder, 'trace.log'), 'utf8')
+  assert.doesNotMatch(trace, /MIRABELLE|GkXf/)
+  assert.match(trace, /DERRIÈRE behind-1 : <17 car\.>/)
 })

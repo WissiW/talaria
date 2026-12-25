@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+<link rel="stylesheet" href="top.css">
+<title>Talaria</title>
+</head>
+<body>
+<div id="bubble" class="bubble" data-phase="idle">
+  <i class="dot" aria-hidden="true"></i>
+  <div class="words" role="status">
+    <div id="said" class="said"></div>
+    <div id="text" class="text"></div>
+    <div class="answers"><button id="yes" type="button" tabindex="-1"></button><button id="no" type="button" tabindex="-1"></button></div>
+  </div>
+  <button id="close" class="close" type="button" tabindex="-1"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+</div>
+<script src="top.js"></script>
+</body>
+</html>

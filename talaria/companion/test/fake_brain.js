@@ -1,13 +1,17 @@
 'use strict'
 // A stand-in for `hermes talaria brain --drive` in the companion's self-test: it asks for a screenshot, "acts",
-// and answers with what it saw. Run with ELECTRON_RUN_AS_NODE=1 by the app itself.
+// and answers with what it saw; to the bubble, with the recording it got. Run with ELECTRON_RUN_AS_NODE=1 by the app itself.
 const readline = require('readline')
 const send = m => process.stdout.write(JSON.stringify(m) + '\n')
-send({ type: 'ready', model: 'fake', provider: 'test', engine: 'gpt-live', color: '#8b5cf6', drive: true, approvals: 'manual' })
+send({ type: 'ready', model: 'fake', provider: 'test', engine: 'gpt-live', color: '#8b5cf6', drive: true, behind: true, approvals: 'manual' })
 let task = null
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const m = JSON.parse(line)
-  if (m.type === 'task') {
+  if (m.type === 'task' && m.behind) {
+    const sound = Buffer.from(m.audio, 'base64')
+    send({ type: 'heard', id: m.id, text: 'Bip bip' })
+    send({ type: 'done', id: m.id, text: sound.toString('hex', 0, 4) === '1a45dfa3' ? `Entendu, ${sound.length} octets.` : 'Pas du webm.' })
+  } else if (m.type === 'task') {
     task = m
     send({ type: 'snap' })
   } else if (m.type === 'snap' && task) {

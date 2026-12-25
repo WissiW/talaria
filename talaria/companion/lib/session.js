@@ -50,12 +50,14 @@ class Session {
     this.later = later
     this.version = version
     this.shortcut = ''       // what calls Talaria; null when another program holds it (main.js)
+    this.behindShortcut = '' // what opens the bubble (behind.js); null when it cannot: held, or already what calls Talaria
     this.folds = folds       // the capsule folds into the sphere; not on Linux, where its hover cannot be relied on
     this.phase = 'idle'      // idle | connecting | live
     this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
     this.status = ''
     this.mic = true
-    this.quiet = false       // opened for an errand from a Hermes conversation: no voice
+    this.quiet = false       // opened for an errand from a Hermes conversation, or after a yes in the bubble: no voice
+    this.given = false       // the second of these: somebody is there to read and to answer
     this.items = []
     this.nextItem = 1
     this.turn = 0
@@ -119,6 +121,7 @@ class Session {
   start ({ quiet = false } = {}) {
     if (this.phase !== 'idle') return
     this.quiet = quiet
+    this.given = false
     this.phase = 'connecting'
     this.mode = 'connecting'
     this.status = L('connecting')
@@ -686,7 +689,7 @@ class Session {
   undoes (words) { return this.afterGesture() && isStop(words) && !stopsAll(words) }
 
   /** `errand`: from the Hermes agent. The brain is told, and since when nobody has touched the computer. */
-  sendTask (id, text, { typed = false, errand = false, said } = {}) {
+  sendTask (id, text, { typed = false, errand = false, said, window } = {}) {
     this.plan.clear()
     this.dropChoices()  // Talaria starts on something: choices still shown were for something else, or just answered
     const words = said === undefined ? text : said
@@ -703,8 +706,31 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}), ...(window === undefined ? {} : { window }) })
     this.changed()
+  }
+
+  /** A yes in the bubble (behind.js): their words, done here in front, on the `window` they spoke of (null: not known). */
+  front (words, window) {
+    if (this.phase !== 'idle') return
+    this.start({ quiet: true })
+    this.given = true
+    this.typedCount += 1
+    this.sendTask(`typed-${this.typedCount}`, words, { typed: true, window })
+  }
+
+  /** Their answer is awaited, and there is no voice to give it to: only the capsule takes it. */
+  waitsHere () { return this.quiet && this.given && !this.active && this.awaits() }
+
+  /** A quiet session closes a few seconds after its last answer. After a yes in the bubble, once it was read: a question
+   * waits for them, and so does their agent at work. */
+  closeQuietSoon (text) {
+    const watch = this.quietWatch = {}
+    this.later(() => {
+      if (this.quietWatch !== watch || !this.quiet || this.active || this.phase !== 'live') return
+      if (this.waitsHere() || (this.given && this.agentRuns)) this.closeQuietSoon(text)
+      else this.stop()
+    }, Math.max(QUIET_CLOSE_MS, this.given ? text.length / READ_CHARS_PER_S * 1000 : 0))
   }
 
   context () {
@@ -865,9 +891,7 @@ class Session {
       else this.voice.speak(reads, delegation || null)
     }
     if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
-    if (this.quiet && this.phase === 'live') {
-      this.later(() => { if (this.quiet && !this.active && this.phase === 'live') this.stop() }, QUIET_CLOSE_MS)
-    }
+    if (this.quiet && this.phase === 'live') this.closeQuietSoon(text)
     this.save()
     this.changed()
   }
@@ -1009,6 +1033,7 @@ class Session {
         if (!text || this.phase !== 'live') break
         if (!message.failed) this.add('action', L('agentDone'))
         if (this.writing || this.quiet) this.add('talaria', clean(text)); else this.voice.speak(String(message.reads || text), null)
+        if (this.given) this.closeQuietSoon(text)
         this.changed()
         break
       }
@@ -1136,7 +1161,7 @@ class Session {
     return {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
-      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut,
+      model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
       problem: this.problem, hello: this.hello, keys: this.keys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,

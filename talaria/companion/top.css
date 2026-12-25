@@ -1,0 +1,24 @@
+/* The bubble fills its window, which is sized to it (main.js): nothing around it takes the clicks of what is behind. */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; overflow: hidden;
+  font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", Ubuntu, system-ui, sans-serif; color: #eef1f7;
+  -webkit-user-select: none; user-select: none; }
+.bubble { display: flex; align-items: flex-start; gap: 12px; padding: 12px 10px 12px 18px; border-radius: 22px;
+  background: rgba(18, 21, 30, 0.95); border: 1px solid rgba(255, 255, 255, 0.14); }
+.dot { flex: none; width: 8px; height: 8px; margin-top: 10px; border-radius: 4px; background: #61c7ff; }
+.bubble[data-phase="listening"] .dot { background: #ff7399; animation: beat 1.2s ease-in-out infinite; }  /* the microphone is open */
+.bubble[data-phase="thinking"] .dot { animation: beat 1.2s ease-in-out infinite; }
+.bubble[data-phase="asking"] .dot { background: #ffa06e; }
+@keyframes beat { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .bubble .dot { animation: none; } }
+.words { flex: 1; min-width: 0; padding: 4px 0; }
+.said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-bottom: 4px; font-size: 12.5px; color: #a9b2c4; }
+.said:empty { display: none; }
+.text { max-height: 320px; overflow-y: auto; scrollbar-width: thin; white-space: pre-line; overflow-wrap: anywhere; font-size: 14.5px; }
+.answers { display: none; gap: 8px; margin-top: 10px; }
+.bubble[data-phase="asking"] .answers { display: flex; }
+button { height: 30px; min-width: 56px; padding: 0 14px; border: 0; border-radius: 15px; background: rgba(255, 255, 255, 0.12); color: #fff; font: inherit; cursor: pointer; }
+button:hover { background: rgba(255, 255, 255, 0.2); }
+.close { flex: none; min-width: 0; width: 30px; padding: 0; display: grid; place-items: center; background: transparent; color: #c9d1e3; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }

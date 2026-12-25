@@ -55,7 +55,11 @@ const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   mode: state.mode,
   tone: state.mode === 'confirm' ? 'warn' : state.mode === 'muted' || state.mode === 'idle' ? 'off' : '',
   color: state.brain && state.brain.color,
-  level: Math.max(typeof Voice !== 'undefined' && Voice.level ? Voice.level() : 0, typeof Turns !== 'undefined' ? Turns.level() : 0)
+  level: Math.max(
+    typeof Voice !== 'undefined' && Voice.level ? Voice.level() : 0,
+    typeof Turns !== 'undefined' ? Turns.level() : 0,
+    typeof LocalVoice !== 'undefined' && LocalVoice.level ? LocalVoice.level() : 0
+  )
 }))
 
 // A number keeps its thousands and its unit, and a French sign its word: never cut between two lines (as on the Mac).
@@ -182,7 +186,8 @@ function render () {
     const nextConfirm = tied(text) + (control ? ` — ${control}` : '')   // the control: to the letter
     if (confirmText.textContent !== nextConfirm) confirmText.textContent = nextConfirm
     // Fill the assertive alert only when the voice does not handle the question (avoids double-reading and mic echo).
-    const voiceAsked = Boolean(ask && !state.writing && !state.quiet)
+    const localSilent = state.engine === 'local' && (!state.brain || !state.brain.heard || state.brain.heard === 'off')
+    const voiceAsked = Boolean(ask && !state.writing && !state.quiet && !localSilent)
     announce(liveAlert, voiceAsked ? '' : nextConfirm)
     document.getElementById('confirm-hint').hidden = Boolean(ask)
     for (const answer of ['yes', 'no']) {

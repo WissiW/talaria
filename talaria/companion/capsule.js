@@ -4,12 +4,15 @@
 const pill = document.getElementById('pill')
 const line = document.getElementById('line')
 const input = document.getElementById('input')
+const keyboardButton = document.getElementById('keyboard')
 const micButton = document.getElementById('mic')
 const confirmBox = document.getElementById('confirm')
+const confirmText = document.getElementById('confirm-text')
 const cardsBox = document.getElementById('cards')
 const planBox = document.getElementById('plan')
 const listBox = document.getElementById('list')
 const hint = document.getElementById('hint')
+const liveStatus = document.getElementById('live-status')
 const closeButton = document.getElementById('close')
 let shownChoices = ''
 let state = { mode: 'idle' }
@@ -18,6 +21,8 @@ let begunFor = null  // the question that was up when the words in the field wer
 
 const HINT = { fr: 'Échap pour annuler', en: 'Esc to cancel', es: 'Esc para cancelar', de: 'Esc zum Abbrechen' }
 const PLACEHOLDER = { fr: 'Écris à Talaria…', en: 'Write to Talaria…', es: 'Escribe a Talaria…', de: 'Schreib Talaria…' }
+const KEYBOARD_TITLE = { fr: 'Clavier', en: 'Keyboard', es: 'Teclado', de: 'Tastatur' }
+const MIC_TITLE = { fr: 'Couper le micro', en: 'Mute microphone', es: 'Silenciar micrófono', de: 'Mikrofon stummschalten' }
 // The stop button: closes an error, stops a running task first, then the session (as on the Mac).
 const STOP_TITLES = {
   close: { fr: 'Fermer', en: 'Close', es: 'Cerrar', de: 'Schließen' },
@@ -28,6 +33,10 @@ const STOP_TITLES = {
 const lang = (navigator.language || 'fr').slice(0, 2)
 input.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.en
 document.getElementById('confirm-hint').textContent = HINT[lang] || HINT.en
+keyboardButton.title = KEYBOARD_TITLE[lang] || KEYBOARD_TITLE.en
+keyboardButton.setAttribute('aria-label', keyboardButton.title)
+micButton.title = MIC_TITLE[lang] || MIC_TITLE.en
+micButton.setAttribute('aria-label', micButton.title)
 
 const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   mode: state.mode,
@@ -40,11 +49,25 @@ const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
 const tied = text => text.replace(/(\d) (?=\d{3}(?!\d)|(?:h|min|s|km|m|cm|kg|g|°C|Go|Mo|ko)(?![\p{L}\d])|[€%])/gu, '$1\u00a0')
   .replace(/« /g, '«\u00a0').replace(/ (?=[?!:;»])/g, '\u00a0')
 
+function announceStatus (text) {
+  if (!liveStatus) return
+  const next = String(text || '').trim()
+  if (liveStatus.textContent !== next) liveStatus.textContent = next
+}
+
 function show (text, kind) {
   text = tied(text)
   if (line.textContent === text && line.dataset.kind === kind) return
   line.textContent = text
   line.dataset.kind = kind
+  // Announce written/settled replies, actions, statuses and errors via the polite live region; skip streaming speech
+  // deltas (spoken replies are not double-announced, and confirmations are announced by #confirm-text).
+  if (kind === 'you') {
+    announceStatus('')
+  } else if (!(kind === 'talaria' && (state.mode === 'speaking' || state.countdown))) {
+    const extra = kind === 'talaria' && (state.choices || []).length && state.choice_hint ? ` ${state.choice_hint}` : ''
+    announceStatus(text + extra)
+  }
   while (kind === 'you' && line.scrollHeight > line.clientHeight + 2 && text.includes(' ')) {  // of your words, the latest
     text = text.replace(/^(… )?\S+\s+/, '')
     line.textContent = '… ' + text
@@ -144,7 +167,8 @@ function render () {
     const { ask, control, text, long } = state.countdown
     confirmBox.toggleAttribute('data-long', Boolean(long))
     confirmBox.hidden = false
-    document.getElementById('confirm-text').textContent = tied(control ? `${text} — ${control}` : text)
+    const nextConfirm = tied(control ? `${text} — ${control}` : text)
+    if (confirmText.textContent !== nextConfirm) confirmText.textContent = nextConfirm
     document.getElementById('confirm-hint').hidden = Boolean(ask)
     for (const answer of ['yes', 'no']) {
       const button = document.getElementById('confirm-' + answer)
@@ -154,6 +178,7 @@ function render () {
     document.getElementById('confirm-left').textContent = state.countdown.left + ' s'
   } else {
     confirmBox.hidden = true
+    if (confirmText.textContent) confirmText.textContent = ''
   }
   const choices = state.countdown || state.mode === 'error' ? [] : (state.choices || [])
   renderChoices(choices)
@@ -217,6 +242,7 @@ function placeField () {
 
 function setTyping (on) {
   typing = on
+  keyboardButton.setAttribute('aria-pressed', on ? 'true' : 'false')
   placeField()
   window.talaria.send('ui:keyboard', on)
   if (on) setTimeout(() => input.focus(), 30)

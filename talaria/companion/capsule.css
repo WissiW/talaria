@@ -109,4 +109,5 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .card > span:last-child { max-width: 100%; }
 .card .title, .card .detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .card .detail { -webkit-line-clamp: 3; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (prefers-reduced-motion: reduce) { .pill { transition-duration: 0s; } }  /* no motion, the same delays */

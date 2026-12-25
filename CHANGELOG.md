@@ -2,7 +2,7 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## Unreleased
+## 0.18.0 — 2026-12-26
 
 - Windows and Linux: ask without leaving your window. Press Ctrl + Shift + Space, talk, press it again: the answer comes at
   the top of the screen. Talaria does not read or write in the page behind there yet: it offers to do it in front of you,
@@ -11,6 +11,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The Talaria page shows each step of an install as it happens.
 - A locked Mac does nothing more.
 - Windows and Linux: Esc stops a drag that is on its way.
+- A yes in the bubble answers the question it shows, never an older one.
 - Fixes for updates and for web pages read in the background.
 - Mac: after a question about your calendar, answers about something else are no longer hidden in the conversation.
 

@@ -789,7 +789,8 @@ def test_after_their_yes_it_acts_in_that_window_or_not_at_all(monkeypatch, windo
 
 
 @pytest.mark.parametrize("before", [{"said": "Quel est le site du musée ?", "asked": "musee.fr. Tu veux que je l'ouvre ?"}, None])
-def test_after_their_yes_their_words_answer_the_bubble_and_never_the_conversation(monkeypatch, before):
+@pytest.mark.parametrize("mac", [False, True])   # the Mac's app says no window, and always whether there was a question
+def test_after_their_yes_their_words_answer_the_bubble_and_never_the_conversation(monkeypatch, before, mac):
     """« oui », said to the bubble: a question left without an answer in the capsule does not take it for its own."""
     hands = Hands()
     hands.windows = windows(tuple(INBOX.values()))
@@ -797,7 +798,7 @@ def test_after_their_yes_their_words_answer_the_bubble_and_never_the_conversatio
     app = App(monkeypatch, reply("", ("finish", {"text": "Tu veux que j'oublie ton adresse ?"})), reply("", forget), hands=hands)
     app.say(type="task", id="t1", text="J'ai déménagé")
     app.wait("done", task_id="t1")
-    app.say(type="task", id="t2", text="oui", window=INBOX, **({"before": before} if before else {}))
+    app.say(type="task", id="t2", text="oui", **({} if mac else {"window": INBOX}), **({"before": before or {}} if before or mac else {}))
     app.wait("done", task_id="t2")
     told = [turn["content"] for turn in app.asked[1][0][1:]]
     assert app.ran == [] and told[-1][0]["text"] == "oui"

@@ -7,7 +7,7 @@
 **Voice-driven computer use for Hermes Agent.**<br>
 Say what you need, in any app, and watch it happen.
 
-<img alt="Version 0.17.1" src="https://img.shields.io/badge/version-0.17.1-3b6fe0">
+<img alt="Version 0.18.0" src="https://img.shields.io/badge/version-0.18.0-3b6fe0">
 <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
 <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
 <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">

@@ -908,6 +908,7 @@ final class SessionController {
     private var errandCount = 0
     var readyWithin: TimeInterval = 30   // how long the first one waits for the brain
     private var quiet = false
+    private var fromBehind: [String: Any]?  // under talk: the question these words answered there, on their way to `sendTask`
     private var given = false  // opened for what they asked behind: the quiet session answers them, not the agent
 
     /// The agent called with the key held down is at work: the screen was not given to it.
@@ -960,7 +961,13 @@ final class SessionController {
     }
 
     /// Asked with the key held down, then given the screen: it starts in front as their own words. Why it could not, if so.
-    func inFront(_ words: String) -> String? {
+    /// `before`: the question they answered there. They never answer one that waits here.
+    func inFront(_ words: String, _ before: [String: Any] = [:]) -> String? {
+        func start() {
+            talk.lock(); fromBehind = before; talk.unlock()
+            ask(words)
+            talk.lock(); fromBehind = nil; talk.unlock()
+        }
         if locked() { return Self.asleep }
         if phase == .connecting { return L("La conversation est en train de s'ouvrir. Redemande-moi dans un instant.") }
         if phase == .live {
@@ -968,14 +975,14 @@ final class SessionController {
                 self.screen.captureNowAndWait()
                 self.talk.lock(); self.latestFrame = nil; self.talk.unlock()
             }
-            ask(words)
+            start()
             return nil
         }
         if let error = openQuiet() { return Self.refusal(error) }
         given = true
         DispatchQueue.main.async {  // once the capsule is there, which forgets what came before it
             Activity.shared.given = true
-            self.ask(words)
+            start()
         }
         return nil
     }
@@ -1882,7 +1889,7 @@ final class SessionController {
     }
 
     private func typed(_ said: String) {
-        talk.lock(); let sound = wonder(said); talk.unlock()
+        talk.lock(); let sound = wonder(said), before = fromBehind; talk.unlock()
         let limit = Date().addingTimeInterval(0.15)
         func understood() -> Bool { talk.lock(); defer { talk.unlock() }; return meaning?.then != nil }
         while sound, !understood(), Date() < limit { usleep(2_000) }
@@ -1894,7 +1901,7 @@ final class SessionController {
         switch step {
         case .done(let after): after(); return
         case .whole(let all): text = all
-        case nil: (text, picked) = answering(said)
+        case nil: if before == nil { (text, picked) = answering(said) }
         }
         typedCount += 1
         let id = "typed-\(typedCount)"
@@ -1912,7 +1919,7 @@ final class SessionController {
             runFast(start.command, words: text, id: id, n: start.n)
             return
         }
-        actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text) } }
+        actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text, before: before) } }
     }
 
     // MARK: Self-test hooks: a session's routing, with no voice call, mic, screen or real action
@@ -2546,7 +2553,7 @@ final class SessionController {
     }
 
     /// Runs on the actions queue.
-    private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil) {
+    private func sendTask(id: String, text: String, announce: Bool = true, note: String? = nil, before: [String: Any]? = nil) {
         let asked = Date()
         talk.lock(); let errand = errands[id] != nil; (taskWords, taskID) = (text, id); talk.unlock()
         begin(id, errand: errand)
@@ -2576,6 +2583,7 @@ final class SessionController {
             if touchedAt != .distantPast { task["idle"] = Date().timeIntervalSince(touchedAt) }
         }
         if let behind { task["background"] = behind }
+        if let before { task["before"] = before }
         let open = openApps().map(\.0)
         if !open.isEmpty { task["apps"] = open }
         if let frame {

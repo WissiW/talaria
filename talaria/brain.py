@@ -3617,7 +3617,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 send({"type": "done", "id": task_id, "text": spoken("window_gone")})
                 task = None
             else:
-                if "window" in task:
+                if "window" in task or "before" in task:   # on the Mac, the app brings that window back itself
                     brain.answering(task.get("before") or {})
                 task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
         if "sound" in direct.kinds and direct.known:

@@ -117,7 +117,7 @@ final class Behind {
         DispatchQueue.global(qos: .utility).async { _ = OtherSound.plays }  // the first time is slow
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
-        work.front = { [weak session] words in session?.inFront(words) }
+        work.front = { [weak session] words, before in session?.inFront(words, before) }
         work.stopFront = { [weak session] in session?.stopWork() ?? false }
         work.agreesInFront = { [weak session] words in session?.agrees(words) ?? false }
         work.agreeInFront = { [weak session] in session?.agreeBehind() ?? false }

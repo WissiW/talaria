@@ -2357,6 +2357,13 @@ enum SelfTest {
         check("« Prends l'écran et… » : pas de question", until { session.testActions.count > before || !sent("task").filter { ($0["text"] as? String ?? "").lowercased().hasPrefix("prends") && $0["behind"] == nil }.isEmpty } && text() != screen, "")
         look { session.stop(reason: "") }; wait(0.4)
         fresh()
+        ask("Quand ouvrent les musées ?")
+        _ = until { look { behind.activity.choices.count == 2 } }
+        ask("Et valide celui du port"); _ = until { text() == screen }; wait(0.6); yes()
+        func inFront() -> [String: Any]? { sent("task").last { $0["behind"] == nil && $0["text"] as? String == "Et valide celui du port" }?["before"] as? [String: Any] }
+        check("Le oui à l'écran emporte la question à laquelle ces mots répondaient", until { inFront()?["said"] as? String == "Quand ouvrent les musées ?" }, "\(sent("task").last ?? [:])")
+        look { session.stop(reason: "") }; wait(0.4)
+        fresh()
 
         // Held a little too long without a word while a question is in front: the short press, which stops. It is never a yes.
         for noise in [0.001, 0.05] {

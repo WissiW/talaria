@@ -18,8 +18,8 @@ final class Work {
 
     // The app and the Mac; the self-test puts its own.
     var hands: (_ name: String, _ args: [String: Any], _ id: String) -> [String: Any] = { _, _, _ in [:] }
-    /// Starts it in front; what is said when it cannot.
-    var front: (_ words: String) -> String? = { _ in nil }
+    /// Starts it in front, with the question of its own these words answer, if any; what is said when it cannot.
+    var front: (_ words: String, _ before: [String: Any]) -> String? = { _, _ in nil }
     /// Stops what the capsule in front does, or is about to do. False: it was doing nothing.
     var stopFront: () -> Bool = { false }
     /// It shows what it is about to do, or asks for a yes; whether these words are that yes.
@@ -523,7 +523,7 @@ final class Work {
         let command = FastPath.parse(request.words), opens = command?.opens == true
         let go = { [weak self] (there: Bool) in
             guard let self, self.given == request.id else { return }  // stopped meanwhile
-            if let why = there || without || opens ? self.front(request.words) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
+            if let why = there || without || opens ? self.front(request.words, request.more["before"] as? [String: Any] ?? [:]) : L("Je ne retrouve plus la fenêtre dont tu parlais.") { self.top.show(self.notice(request, why)) }
         }
         // A command is done at once on what is there: nothing would see that the page is another one.
         if let spot = request.spot, !anywhere { spot.comeBack(page: command != nil && !opens, go) } else { go(true) }

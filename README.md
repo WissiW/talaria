@@ -42,14 +42,13 @@ session into your Hermes history.
 
 ## Quick start
 
-You need [Hermes Agent](https://hermesagent.com), and an account or a key that pays for the model and the voice: Talaria itself is
-free. On a Mac, macOS 14 or later.
+Talaria runs on Mac, Windows and Linux, and installs the same way on all three. You need
+[Hermes Agent](https://hermesagent.com), and an account or a key that pays for the model and the voice: Talaria itself is free.
 
 1. In Hermes, install a plugin from GitHub and paste `otsoa-dubief/talaria/talaria` (the plugin lives in the
    `talaria` folder: the bare repository address finds nothing to install).
 2. Open the Talaria page in Hermes and press **Install**. That one press does the rest: it turns on Hermes's
-   `computer_use` and `browser` tools, gets what your system needs (on a Mac, the app already built, checked before it
-   is installed; on Windows and Linux, the driver `computer_use` acts through), then installs and opens Talaria Live.
+   `computer_use` and `browser` tools, gets what your system needs, then installs and opens Talaria Live.
 
 Or from a terminal, the same in two commands:
 
@@ -86,9 +85,9 @@ Talaria Live from the list with −, then add it back with +.
 
 ### Remove
 
-Turn off **Open with the Mac** on Talaria's page in Hermes (**Open with the computer** on Windows and Linux), quit Talaria Live, run
-`hermes plugins remove talaria`, then delete the app. Your settings and history are in `~/Library/Application Support/Talaria` on a
-Mac, `%APPDATA%\Talaria` on Windows and `~/.local/share/Talaria` on Linux.
+On Talaria's page in Hermes, turn off **Open with the computer** (**Open with the Mac** on a Mac). Run `hermes plugins remove talaria`,
+restart the computer, then delete Talaria's folder, with its settings and history: `%APPDATA%\Talaria` on Windows,
+`~/.local/share/Talaria` on Linux, `~/Library/Application Support/Talaria` on a Mac, where the app is in `~/Applications`.
 
 ## How it works
 

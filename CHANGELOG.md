@@ -4,9 +4,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ## Unreleased
 
-- Mac: Talaria now arrives ready to use. No more Apple developer tools to install.
+- Mac, Windows and Linux: one press on Install, and Talaria is ready. A Mac no longer needs Apple's developer tools.
 - The Talaria page shows each step of an install as it happens.
-- Mac: once the screen is locked, Talaria does nothing more.
+- A locked Mac does nothing more.
 - Fixes for updates and for web pages read in the background.
 
 ## 0.17.1 — 2026-12-24

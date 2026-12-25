@@ -98,6 +98,7 @@ const LOCALES = {
     capsuleSay: "Sum up this page for me",
     capsuleText: "The capsule opens when you call it. The microphone is only open during that time, and what it says is also written.",
     capsuleTextHeld: "The capsule opens when you call it. The microphone is only open during that time, while you hold the key, or for ten seconds at most when a question comes up at the top of the screen, and what it says is also written.",
+    capsuleTextBehind: "The capsule opens when you call it. The microphone is only open during that time, or between your two presses when you ask without it, and what it says is also written.",
     sayTitle: "You can also say",
     sayShare: "“How do I share this file?”",
     sayClick: "“Click the second link.”",
@@ -109,6 +110,10 @@ const LOCALES = {
     keyShort: "It comes and acts in front of you. Once more: it closes.",
     pressLong: "long press",
     keyLong: "Hold and talk: it does it in the background, and you carry on.",
+    behindName: "Second shortcut",
+    behindText: "Press, talk, press again: the answer is written at the top of your screen, and you carry on. Hermes writes down your words, on this computer or online, depending on its settings.",
+    behindDesk: "Your desktop gives its keys.",
+    behindOff: "Off: these keys are not free. They let you ask without leaving your window.",
     place: "Where the capsule sits",
     placeText: "For the short press. At the top: under the notch if your screen has one, otherwise just below the menu bar.",
     placeFree: "Where I put it",
@@ -332,6 +337,7 @@ const LOCALES = {
     capsuleSay: "Résume-moi cette page",
     capsuleText: "La capsule s'ouvre quand tu l'appelles. Le micro n'est ouvert que pendant ce temps, et ce qu'elle dit s'écrit aussi.",
     capsuleTextHeld: "La capsule s'ouvre quand tu l'appelles. Le micro n'est ouvert que pendant ce temps, pendant que tu tiens la touche, ou dix secondes au plus quand une question arrive en haut de l'écran, et ce qu'elle dit s'écrit aussi.",
+    capsuleTextBehind: "La capsule s'ouvre quand tu l'appelles. Le micro n'est ouvert que pendant ce temps, ou entre tes deux appuis quand tu demandes sans elle, et ce qu'elle dit s'écrit aussi.",
     sayTitle: "Tu peux aussi lui dire",
     sayShare: "« Comment je partage ce fichier ? »",
     sayClick: "« Clique sur le deuxième lien. »",
@@ -343,6 +349,10 @@ const LOCALES = {
     keyShort: "Elle vient et agit devant toi. Encore une fois : elle se ferme.",
     pressLong: "appui long",
     keyLong: "Tiens et parle : elle s'en occupe derrière, et toi tu continues.",
+    behindName: "Second raccourci",
+    behindText: "Appuie, parle, appuie encore : la réponse s'écrit en haut de l'écran, et toi tu continues. Hermes transcrit ta voix, sur cet ordinateur ou en ligne, selon ses réglages.",
+    behindDesk: "Ton bureau en donne les touches.",
+    behindOff: "Éteint : ces touches ne sont pas libres. Elles permettent de demander sans quitter ta fenêtre.",
     place: "Place de la capsule",
     placeText: "Pour l'appui court. En haut : sous l'encoche si ton écran en a une, sinon juste sous la barre des menus.",
     placeFree: "Où je la pose",
@@ -566,6 +576,7 @@ const LOCALES = {
     capsuleSay: "Resúmeme esta página",
     capsuleText: "La cápsula se abre cuando la llamas. El micrófono solo está abierto durante ese tiempo, y lo que dice también se escribe.",
     capsuleTextHeld: "La cápsula se abre cuando la llamas. El micrófono solo está abierto durante ese tiempo, mientras mantienes la tecla, o diez segundos como mucho cuando aparece una pregunta en la parte de arriba de la pantalla, y lo que dice también se escribe.",
+    capsuleTextBehind: "La cápsula se abre cuando la llamas. El micrófono solo está abierto durante ese tiempo, o entre tus dos pulsaciones cuando pides algo sin ella, y lo que dice también se escribe.",
     sayTitle: "También puedes decirle",
     sayShare: "«¿Cómo comparto este archivo?»",
     sayClick: "«Haz clic en el segundo enlace.»",
@@ -577,6 +588,10 @@ const LOCALES = {
     keyShort: "Viene y actúa delante de ti. Otra vez: se cierra.",
     pressLong: "pulsación larga",
     keyLong: "Mantén y habla: se ocupa en segundo plano, y tú sigues con lo tuyo.",
+    behindName: "Segundo atajo",
+    behindText: "Pulsa, habla, pulsa otra vez: la respuesta se escribe en la parte de arriba de la pantalla, y tú sigues con lo tuyo. Hermes transcribe tu voz, en este ordenador o en línea, según sus ajustes.",
+    behindDesk: "Tu escritorio le da las teclas.",
+    behindOff: "Apagado: estas teclas no están libres. Sirven para pedir algo sin salir de tu ventana.",
     place: "Lugar de la cápsula",
     placeText: "Para la pulsación corta. Arriba: bajo el notch si tu pantalla lo tiene; si no, justo debajo de la barra de menús.",
     placeFree: "Donde la pongo",
@@ -800,6 +815,7 @@ const LOCALES = {
     capsuleSay: "Fass mir diese Seite zusammen",
     capsuleText: "Die Kapsel öffnet sich, wenn du sie rufst. Das Mikrofon ist nur in dieser Zeit offen, und was sie sagt, steht auch da.",
     capsuleTextHeld: "Die Kapsel öffnet sich, wenn du sie rufst. Das Mikrofon ist nur in dieser Zeit offen, solange du die Taste hältst, oder höchstens zehn Sekunden, wenn oben am Bildschirm eine Frage erscheint, und was sie sagt, steht auch da.",
+    capsuleTextBehind: "Die Kapsel öffnet sich, wenn du sie rufst. Das Mikrofon ist nur in dieser Zeit offen, oder zwischen deinen beiden Tastendrücken, wenn du ohne sie fragst, und was sie sagt, steht auch da.",
     sayTitle: "Du kannst ihr auch sagen",
     sayShare: "„Wie teile ich diese Datei?“",
     sayClick: "„Klick auf den zweiten Link.“",
@@ -811,6 +827,10 @@ const LOCALES = {
     keyShort: "Sie kommt und handelt vor dir. Noch einmal: Sie schließt sich.",
     pressLong: "gedrückt halten",
     keyLong: "Halten und sprechen: Sie erledigt es im Hintergrund, und du machst weiter.",
+    behindName: "Zweites Tastenkürzel",
+    behindText: "Drücken, sprechen, noch einmal drücken: Die Antwort steht oben am Bildschirm, und du machst weiter. Hermes schreibt deine Worte auf, auf diesem Computer oder online, je nach seinen Einstellungen.",
+    behindDesk: "Die Tasten dafür gibt dein Desktop.",
+    behindOff: "Aus: Diese Tasten sind nicht frei. Mit ihnen fragst du, ohne dein Fenster zu verlassen.",
     place: "Platz der Kapsel",
     placeText: "Für das kurze Drücken. Oben: unter der Notch, wenn dein Bildschirm eine hat, sonst direkt unter der Menüleiste.",
     placeFree: "Wo ich sie hinlege",
@@ -1712,6 +1732,8 @@ function More({ title, children }) {
   return jsxs('details', { className: 'tal-more', children: [jsxs('summary', { children: [chevron, title] }), jsx('dl', { children: children.map(([name, text]) => jsxs('div', { children: [name ? jsx('dt', { children: name }) : null, jsx('dd', { children: text })] }, text)) })] })
 }
 
+const SECOND = 'ctrl+shift+space' // asks without the capsule, on Windows and Linux (BEHIND in companion/main.js)
+
 const BLUE = { mac: '#2156db', pc: '#3b82f6' } // the capsule's own when the person chose none (app/…/Orb.swift, companion/orb.js)
 
 function Talk({ state, t }) {
@@ -1719,7 +1741,9 @@ function Talk({ state, t }) {
   const keys = state.keys ?? 'ctrl+space'
   const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t('wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
   const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && canHold(state)
+  const second = state.behind_shortcut, desk = noKeys(state) // null: it cannot be had. An app from before, or a Mac, says nothing of it
   const list = [...(held ? [['[KEY]', t('keyShort'), t('pressShort')], ['[KEY]', t('keyLong'), t('pressLong')]] : []),
+    ...(second || second === null ? [[desk ? t('behindName') : '[KEY]', (desk && second ? t('behindDesk') + ' ' : '') + t(second ? 'behindText' : 'behindOff'), '', SECOND]] : []),
     [t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(works && !held ? [['[KEY]', t('keyAgain')]] : []), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),
@@ -1727,9 +1751,9 @@ function Talk({ state, t }) {
       jsxs('div', { className: 'tal-cap', children: [jsx(Orb, { mode: 'listening', tone: 'on', color: state.brain?.color || BLUE[mac ? 'mac' : 'pc'], pixels: 128 }), jsx('span', { children: t('capsuleSay') }), jsx('i', {})] }),
       jsxs('div', { className: 'tal-rim', children: [jsx('i', { children: jsx('b', {}) }), jsx('b', {})] })
     ] }),
-    jsx('p', { className: 'tal-note', children: t(canHold(state) ? 'capsuleTextHeld' : 'capsuleText') }),
+    jsx('p', { className: 'tal-note', children: t(canHold(state) ? 'capsuleTextHeld' : second ? 'capsuleTextBehind' : 'capsuleText') }),
     jsxs('div', { className: 'tal-say', children: [jsx('h3', { children: t('sayTitle') }), jsxs('ul', { children: [jsx('li', { children: t('sayShare') }), jsx('li', { children: t('sayClick') })] })] }),
-    jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys, t }), press ? jsx('small', { children: press }) : null] }), jsx('dd', { children: text })] }, text)) }),
+    jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press, its = keys]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys: its, t }), press ? jsx('small', { children: press }) : null] }), jsx('dd', { children: text })] }, text)) }),
     jsx(More, { title: t('waysTitle'), children: ways })
   ] })
 }

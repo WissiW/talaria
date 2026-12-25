@@ -825,6 +825,27 @@ test('what the held key sends, and when the microphone is open, are said where t
   }
 })
 
+test('Windows and Linux: the second shortcut, on, off or given by the desktop, and where the voice goes', async () => {
+  for (const language of LANGUAGES) {
+    const on = { ...PC, behind_shortcut: 'Control+Shift+Space' }
+    const page = await open(on, { language })
+    const words = page.words, keys = plain(`${words.key_ctrlPc} + ${words.key_shiftPc} + ${words.key_space}`)
+    const told = said => page.text().includes(plain(said))
+    assert.ok(told(`${keys} ${words.behindText}`) && told(words.capsuleTextBehind), page.text())
+    assert.match(words.behindText, /Hermes.*(online|en ligne|en línea)/)
+    page.state({ ...on, behind_shortcut: null })
+    assert.ok(told(`${keys} ${words.behindOff}`) && told(words.capsuleText) && !told(words.behindText), language)
+    page.state({ ...on, platform: 'linux', shortcuts: [] })   // Wayland
+    assert.ok(told(`${words.behindName} ${words.behindDesk} ${words.behindText}`) && !told(keys), language)
+    page.state({ ...on, platform: 'linux', shortcuts: [], behind_shortcut: null })
+    assert.ok(told(`${words.behindName} ${words.behindOff}`) && !told(keys), language)
+    for (const none of [PC, RUNNING, CLOSED]) {
+      page.state(none)
+      assert.ok(!told(words.behindText) && !told(words.behindOff) && told(words.capsuleText), language)
+    }
+  }
+})
+
 test('two presses and a place for the capsule: on a Mac whose app says where it is, and one click moves it', async () => {
   for (const language of LANGUAGES) {
     const page = await open({ ...RUNNING, place: 'top' }, { language })

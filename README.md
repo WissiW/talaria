@@ -37,7 +37,7 @@ session into your Hermes history.
 - **Asks before it matters.** Sending, publishing, paying, deleting, giving an app or a site access, starting your Hermes
   agent and dangerous commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
-- **Three ways in.** Call it from any app with the shortcut, hold the shortcut and talk to have it done in the background (Mac), or hand it an errand from a Hermes conversation.
+- **Three ways in.** Call it from any app with the shortcut, ask without leaving your window and read the answer at the top of the screen, or hand it an errand from a Hermes conversation.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
 
 ## Quick start
@@ -58,11 +58,16 @@ hermes talaria app --open
 ```
 
 Then press <kbd>⌃</kbd> <kbd>Space</kbd> (<kbd>Ctrl</kbd> <kbd>Space</kbd> on Windows and Linux) and talk.
-On a Mac, hold it while you talk and carry on: the answer comes at the top of your screen. “Reply that Tuesday suits me”
-is written in the page you were looking at, behind what you are doing. Behind, it fills empty boxes and presses Send, Reply,
-Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled. Before it presses, a card shows you the
-exact text, the title or question above the button and its exact name, and waits for your yes. For any other button, to tick
-a box, or when the page speaks of money, of deleting or of giving an access there, it asks for your screen.
+
+To ask without leaving your window, hold it while you talk on a Mac; on Windows and Linux, press <kbd>Ctrl</kbd>
+<kbd>Shift</kbd> <kbd>Space</kbd>, talk, then press it again. You carry on, and the answer comes at the top of your screen.
+Windows and Linux do not read or write in the page behind yet: there, Talaria offers to do it in front of you.
+
+On a Mac, “Reply that Tuesday suits me” is written in the page you were looking at, behind what you are doing. Behind, it
+fills empty boxes and presses Send, Reply, Publish, Comment, Save, Add or Search, or the “OK” of the box it has just filled.
+Before it presses, a card shows you the exact text, the title or question above the button and its exact name, and waits for
+your yes. For any other button, to tick a box, or when the page speaks of money, of deleting or of giving an access there, it
+asks for your screen.
 
 ### Update
 
@@ -150,7 +155,7 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 
 - **It waits for your yes.** Sending, publishing, paying, deleting, giving an access, starting your Hermes agent and
   dangerous commands wait for your yes: a click, or a yes said or typed after the question. No answer in a minute is a no;
-  a question at the top of the screen, for what Talaria does in the background, waits instead. Talaria knows them by the
+  a question at the top of a Mac's screen, for what Talaria does in the background, waits instead. Talaria knows them by the
   button's name, in English, French, Spanish or German, or by what your model says the click does: a button that neither
   gives away is clicked without a question. A form, a command Talaria wrote itself in a terminal, a site you did not name
   and somebody you did not name are shown for three seconds, for you to stop them. Turn approvals off in Hermes and only
@@ -187,9 +192,11 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   and Linux, no picture leaves while one is visible. A web search goes through Hermes. On a Mac, with the shortcut held down,
   your voice stays on your Mac; your request goes to the model you chose. When a question comes up at the top of the screen, the
   microphone opens by itself, ten seconds at most, for your “yes” or your “no”: this stays on your Mac too, and anything else is
-  thrown away. It does not open while another app plays sound, nor when you cut the microphone. If the request is about the window in front, its
-  picture goes too, with the names of the empty boxes of the whole page, even those you have to scroll to, and of the few
-  buttons Talaria may press there. What your agent knows about you goes only if it is needed. Nothing comes to us.
+  thrown away. It does not open while another app plays sound, nor when you cut the microphone. On Windows and Linux, what you
+  say with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> is transcribed by Hermes, on this computer or online depending on
+  its voice settings; the words go to the model you chose, and Talaria does not keep the recording. On a Mac, if the request
+  is about the window in front, its picture goes too, with the names of the empty boxes of the whole page, even those you have
+  to scroll to, and of the few buttons Talaria may press there. What your agent knows about you goes only if it is needed. Nothing comes to us.
 - **Your numbers and passwords are covered first:** the card numbers, IBANs, keys and passwords Talaria recognises, in what
   it reads on your screen, on a page or in your agent's notes. A number that looks like one of them may be covered too.
   Talaria can neither read a covered number out to you, nor copy it, nor type it.
@@ -210,7 +217,7 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 
 | | What | Where |
 |---|---|---|
-| **Network** | During a session: the screenshot, the names of on-screen controls and of the open apps, and your request go to the brain model you picked, through Hermes's own provider. Your voice, and what Talaria reads out to you, go to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac with GPT-Live, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. A web search goes through Hermes's own `web_search`. | Only while a session is open, or for a request made with the shortcut held down |
+| **Network** | During a session: the screenshot, the names of on-screen controls and of the open apps, and your request go to the brain model you picked, through Hermes's own provider. Your voice, and what Talaria reads out to you, go to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac with GPT-Live, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. What you ask from your window on Windows and Linux is transcribed by Hermes, on this computer or online. A web search goes through Hermes's own `web_search`. | Only while a session is open, or for a request made from your window |
 | **Install, macOS** | Downloads Talaria Live already built (about 7 MB) from this repository's GitHub releases, where a [public workflow](.github/workflows/mac-app.yml) builds it, and installs it only if its SHA-256 is the one written in the plugin ([more](SECURITY.md#the-mac-app-you-download)). Apple has not signed it. If it cannot be downloaded, or if you changed the sources, your Mac builds it with Apple's command line tools. It opens with your Mac, silent, with no microphone and no brain running until you call it; turn that off on Talaria's page in Hermes or in System Settings → General → Login Items. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). It starts its brain, a Hermes process, at once and keeps it running. No administrator rights. On a Linux system that restricts Chromium's sandbox (Ubuntu 24.04 is one), the app runs without that sandbox; it only loads its own files. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
@@ -262,6 +269,7 @@ stop the plugin from loading. `hermes plugins validate` lists them as private im
 | `hermes_cli.config.load_config`, `reload_env` | Hermes's approval mode and its voice settings | Talaria asks as if approvals were on; no GPT-Live voice |
 | `agent.models_dev.get_model_capabilities` | Offers only models that see images | Every model is offered |
 | `speech.voice.live` (`gpt_live_status`, `GPT_LIVE_VOICES`), `speech.voice.live_engines` (`create_live_session`, `release_live_session`), `speech.voice.gemini_live` (`GEMINI_LIVE_VOICES`, `resolve_gemini_live_api_key`), `agent.secret_scope.get_secret`, `hermes_cli.urllib_security.open_credentialed_url` | Live voice on the user's own Hermes accounts | Live voice is unavailable; typing still works |
+| `speech.voice.mode.transcribe_recording` | On Windows and Linux, the words of a request made from your window | Talaria says it could not transcribe it; a session still works |
 | `hermes_cli.plugin_provider_requests.credentialed_provider_request` | The hour the Nous quota comes back (declared with `requires_auth: [nous]`) | The message gives no hour |
 | `agent.nous_rate_guard.nous_rate_limit_remaining` | Tells a used-up Nous quota from a missing access | The message speaks of the access |
 | `tools.computer_use.tool.set_approval_callback`, `tools.approval` (`get_current_session_key`, `clear_session`) | On Windows and Linux, Hermes's question about the mouse and the keyboard, once a session in the capsule | The capsule cannot show that question |

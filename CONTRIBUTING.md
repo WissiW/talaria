@@ -30,6 +30,8 @@ safe, and it must stay fast.
   in the pull request.
 - **Every model call counts.** Prefer one planned batch to several round trips, and say what a change costs in time.
 - **Interface text in English first**, with the French translation beside it.
+- **The Mac app people download is built by GitHub**, never by hand. Once its sources change, every Mac builds the app itself until
+  the next version's app is published (`scripts/mac_release.py`): leave `talaria/app/prebuilt.json` as it is.
 - **No new dependency** in the Mac app. The plugin keeps to what Hermes already ships.
 
 By contributing, you agree that your contribution is licensed under the [AGPL-3.0](LICENSE).

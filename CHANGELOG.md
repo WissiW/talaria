@@ -2,6 +2,17 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- Mac: installing or updating Talaria no longer builds the app on your Mac. It is downloaded already built (about 7 MB) from
+  Talaria's releases on GitHub, where a public workflow builds it from the plugin's sources, and it is only installed if it is
+  the expected file (SHA-256). Talaria no longer asks for Apple's developer tools for that. macOS still asks for the
+  permissions again after each update.
+- Mac: when the download is cut, refused, or when you changed the app's sources, your Mac builds the app as before if it has
+  Apple's tools. If not, the page and the terminal say what happened, and the app you had stays as it was.
+- Mac: a slow Mac that has to build the app from the Talaria page now has 45 minutes for it, instead of 15.
+- Mac: running the update twice in a row no longer removes Talaria from the apps that open with your Mac.
+
 ## 0.17.1 — 2026-12-24
 
 - Opening a session plays a soft sound, then Talaria says hello. You can talk over it. An errand handed by Hermes stays

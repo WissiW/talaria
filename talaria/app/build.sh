@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds Talaria Live and installs it as an app. Usage: build.sh [destination folder] [path to hermes] [command to run
 # once it is compiled, before it replaces the app already there]
-# Called by `hermes talaria app`. Needs Apple's command line tools (xcode-select --install).
+# Called by `hermes talaria app` when no app is ready for these sources (mac_app.py), and by scripts/mac_release.py for the one
+# that people download. Needs Apple's command line tools (xcode-select --install).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -26,12 +27,16 @@ SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 BIN="$WORK/TalariaLive"
-ARCH="$(uname -m)"
+# TALARIA_RELEASE, set by scripts/mac_release.py alone: the app for everybody, on both processors.
+if [ -n "${TALARIA_RELEASE:-}" ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
 say "→ Compilation de Talaria Live…" "→ Building Talaria Live…"
-xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
-  -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
-  -framework EventKit -framework ScreenCaptureKit -framework Speech -framework Vision -framework WebKit \
-  "$HERE"/Sources/TalariaLive/*.swift -o "$BIN"
+for ARCH in $ARCHS; do
+  xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
+    -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
+    -framework EventKit -framework ScreenCaptureKit -framework Speech -framework Vision -framework WebKit \
+    "$HERE"/Sources/TalariaLive/*.swift -o "$BIN-$ARCH"
+done
+if [ -n "${TALARIA_RELEASE:-}" ]; then xcrun lipo -create "$BIN"-* -output "$BIN"; else mv "$BIN-$ARCHS" "$BIN"; fi
 
 [ $# -lt 3 ] || "${@:3}" || true
 say "→ Installation dans $APP" "→ Installing in $APP"
@@ -102,9 +107,9 @@ PLIST
 # macOS ties the permissions to the signature. The default, ad-hoc, ties them to this exact build: they are granted
 # again after each update, and no other program can pass itself off as Talaria to inherit them. A certificate named
 # below, made by hand on a developer's Mac, keeps them across builds; it is never made for users, because anything
-# running as the user could sign itself with it and inherit Screen Recording and Accessibility.
+# running as the user could sign itself with it and inherit Screen Recording and Accessibility. No release has it either.
 IDENTITY="Talaria Live Local Signing"
-if security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force --options runtime --entitlements "$RIGHTS" --sign "$IDENTITY" "$APP"; then
+if [ -z "${TALARIA_RELEASE:-}" ] && security find-certificate -c "$IDENTITY" >/dev/null 2>&1 && codesign --force --options runtime --entitlements "$RIGHTS" --sign "$IDENTITY" "$APP"; then
   say "→ Signée avec le certificat local : les autorisations macOS sont conservées d'une version à l'autre." \
       "→ Signed with the local certificate: macOS permissions are kept from one version to the next."
 else

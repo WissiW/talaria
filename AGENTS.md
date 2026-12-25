@@ -14,6 +14,7 @@ by itself when it works in this folder) and for the person who runs it. [CONTRIB
 | The user's calendar: the plain questions, the times, the sentences, and where another calendar plugs in | `talaria/agenda.py`, and `Agenda.swift` on the Mac |
 | The capsule on Windows and Linux (Electron) | `talaria/companion/` |
 | The Mac app (Swift) | `talaria/app/Sources/TalariaLive/` |
+| How it is installed: already built, or built here | `talaria/mac_app.py`, `talaria/app/build.sh`, `scripts/mac_release.py` |
 | The page in Hermes Desktop | `talaria/desktop/plugin.js` |
 | On-screen work a Hermes conversation hands to Talaria | `talaria/errand.py` |
 

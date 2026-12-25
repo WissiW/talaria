@@ -1,0 +1,88 @@
+name: mac app
+
+# Builds the Mac app that `hermes talaria app` downloads, tries it, attests it and drafts its release. By hand, for a version:
+# scripts/mac_release.py says when. Every action is named by its commit: what they do ends up in an app people run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer  # always this one: another compiler gives another app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python scripts/mac_release.py build out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mac-app
+          path: out
+          if-no-files-found: error
+
+  try:
+    # That very archive on the oldest macOS GitHub has, on both processors: everybody gets it, whatever their Mac.
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        os: [macos-15, macos-15-intel]
+    env:
+      TALARIA_NO_GPU: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: mac-app
+          path: out
+      - run: |
+          mkdir /private/tmp/talaria-live-build
+          cp -R talaria tests /private/tmp/talaria-live-build/  # where it was built: its self-tests look for their files there
+          ditto -x -k out/Talaria-Live-mac.zip app
+          bash scripts/check_mac.sh "$PWD/app/Talaria Live.app"
+
+  publish:
+    needs: [build, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the draft
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with:
+          name: mac-app
+          path: out
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: out/Talaria-Live-mac.zip
+      - name: Draft of the release, unless these sources already have theirs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(jq -r '"app-" + .sources[:16]' out/prebuilt.json)"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already there"; exit 0; fi
+          cat > notes.md <<EOF
+          The Talaria Live app for macOS 14 or later (Apple silicon and Intel), built by GitHub Actions from commit $GITHUB_SHA.
+
+          \`hermes talaria app\` and the Install button of the Talaria page take this file by themselves and check it. It is not meant to
+          be opened by hand: it has no Apple Developer signature, and macOS refuses it when a browser downloaded it.
+
+          To check where it comes from: \`gh attestation verify Talaria-Live-mac.zip --repo $GH_REPO\`
+
+          Source code: this repository at that commit. License: AGPL-3.0.
+          EOF
+          gh release create "$tag" --draft --latest=false --target "$GITHUB_SHA" --title "Mac app ($tag)" --notes-file notes.md \
+            out/Talaria-Live-mac.zip out/prebuilt.json

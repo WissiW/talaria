@@ -138,6 +138,7 @@ from urllib.parse import urlsplit
 from . import agenda, gestures, live, live_rtc, safety
 from . import sound as volume
 from .context import BEHIND
+from .fastpath import FastPath, is_question
 from .i18n import lang, short
 
 DEFAULT_PROVIDER = "nous"
@@ -3844,14 +3845,28 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     lock = threading.Lock()
+    pending_question = [False]
 
-    def send(message: dict[str, Any]) -> None:
+    def raw_send(message: dict[str, Any]) -> None:
         with lock:
             stdout.write(json.dumps(aloud(message), ensure_ascii=False) + "\n")
             stdout.flush()
 
+    def send(message: dict[str, Any]) -> None:
+        with lock:
+            if message.get("type") == "done" and not message.get("quiet"):
+                pending_question[0] = is_question(message.get("text"), message.get("choices"))
+            elif message.get("type") == "error":
+                pending_question[0] = False
+            stdout.write(json.dumps(aloud(message), ensure_ascii=False) + "\n")
+            stdout.flush()
+
     def announce(message: dict[str, Any]) -> None:
-        send(message)
+        with lock:
+            if is_question(message.get("text")):
+                pending_question[0] = True
+            stdout.write(json.dumps(aloud(message), ensure_ascii=False) + "\n")
+            stdout.flush()
         brain.answers.put(message)
 
     from . import commands  # noqa: PLC0415 - commands imports this module
@@ -3907,6 +3922,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         sound = sound or volume.find()
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
+    fast = FastPath() if driver is not None else None
 
     def ready(about: dict[str, Any], works: bool = False) -> None:
         send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds, "names": gestures.known(),
@@ -4150,6 +4166,9 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             brain, behind, known = mind(swap.pop("complete", None) or brain.complete)
             brain.cancelled = cancelled
             direct.renewed()
+            pending_question[0] = False
+            if fast is not None:
+                fast.forget()
             if behind is not None:
                 behind.cancelled = cancelled
             about = commands.choices(setting)
@@ -4188,22 +4207,38 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 if "session" in voice:
                     driver.new_session()
                     direct._forget()
+                    pending_question[0] = False
+                    if fast is not None:
+                        fast.forget()
                 voice["session"] = task["session"]
             driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
             if "window" in task and not still_in_front(task["window"], driver.call):   # their yes to a request done behind was for that one
-                send({"type": "done", "id": task_id, "text": spoken("window_gone")})
+                raw_send({"type": "done", "id": task_id, "text": spoken("window_gone")})
                 task = None
             else:
                 if "window" in task or "before" in task:   # on the Mac, the app brings that window back itself
-                    brain.answering(task.get("before") or {})
+                    before = task.get("before") or {}
+                    brain.answering(before)
+                    pending_question[0] = bool(isinstance(before, dict) and str(before.get("asked") or "").strip())
+                    if fast is not None:
+                        fast.forget()
                 task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
+            if fast is not None:
+                if task is None:
+                    fast.forget()
+                else:
+                    task = fast.instead(
+                        task, driver, lambda: task_id in cancelled, send,
+                        lambda text, show: brain.remember(text, show, gesture=True),
+                        answering_question=pending_question[0],
+                    )
         if "sound" in direct.kinds and direct.known:
             brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
         if task is not None and task.get("behind"):
             if behind is not None:
-                behind.run(task, send, receive)
+                behind.run(task, raw_send, receive)
             task = None
         if task is not None:   # an errand's answer goes back to a model: no title in it
             calendars = [] if task.get("errand") else [*([app_calendar] if task.get("agenda") else []), *agenda.sources(dispatch)]

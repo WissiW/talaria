@@ -1,0 +1,112 @@
+{
+  "version": 4,
+  "languages": ["fr", "en", "es", "de"],
+  "polite_prefixes": [
+    "est ce que tu peux", "est ce que tu pourrais", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
+    "can you", "could you", "would you",
+    "puedes", "podrias",
+    "kannst du", "konntest du", "koenntest du"
+  ],
+  "allowed_noise_tags": [
+    "[lip smack]", "[cough]", "[sigh]", "[laugh]", "[laughter]",
+    "[music]", "[noise]", "[inaudible]", "[blank_audio]", "[silence]", "[breath]"
+  ],
+  "fillers": [
+    "est ce que tu peux", "est ce que tu pourrais", "tu peux", "tu pourrais", "peux tu", "pourrais tu",
+    "s il te plait", "s il vous plait", "stp", "svp", "vas y", "allez", "alors", "bon", "ok", "okay", "d accord",
+    "talaria", "merci", "maintenant", "juste", "euh", "heu", "hein", "du coup",
+    "je veux que tu", "je voudrais que tu", "j aimerais que tu",
+    "please", "can you", "could you", "would you", "now", "just", "hey", "thanks", "thank you", "go ahead",
+    "por favor", "puedes", "podrias", "ahora", "solo", "vale", "oye", "gracias", "bueno",
+    "bitte", "kannst du", "konntest du", "koenntest du", "jetzt", "einfach", "mal", "danke", "also", "na"
+  ],
+  "comma_lead_ins": [
+    "non", "bon", "ok", "okay", "alors", "allez", "vas y", "attends", "attend", "talaria", "euh", "heu", "stp", "svp", "s il te plait", "s il vous plait", "merci",
+    "no", "wait", "hey", "please", "now", "thanks", "thank you", "go ahead",
+    "espera", "oye", "bueno", "vale", "por favor", "gracias",
+    "nein", "warte", "bitte", "also", "na", "mal", "danke"
+  ],
+  "compound_joiners": [
+    " et ", " puis ", " ensuite ", " apres ", " mais ", " ou ", " sinon ", " quand ",
+    " and ", " then ", " after ", " but ", " or ", " before ", " when ", " while ", " if ",
+    " y ", " luego ", " despues ", " pero ", " sino ", " antes ", " cuando ",
+    " und ", " dann ", " danach ", " aber ", " oder ", " bevor ", " wenn "
+  ],
+  "negation_tokens": [
+    "pas", "jamais", "plus", "aucun", "rien", "sans",
+    "dont", "not", "never", "cannot", "cant", "wont", "without", "avoid",
+    "no", "nunca", "jamas", "tampoco", "sin", "evita",
+    "nicht", "nichts", "nie", "niemals", "kein", "keine", "keinen", "keiner", "keinem", "keines", "keinesfalls", "weder", "ohne", "vermeiden"
+  ],
+  "question_starters": [
+    "pourquoi", "comment", "quand", "combien", "quel", "quelle", "quels", "quelles", "qui", "quoi", "est ce que",
+    "what", "why", "how", "when", "where", "who", "which", "is", "are", "do", "does", "did", "will", "should",
+    "que", "porque", "por que", "como", "cuando", "donde", "quien", "cual", "cuanto",
+    "was", "warum", "wie", "wann", "wo", "wer", "welche", "welcher", "welches", "ob", "ist", "sind"
+  ],
+  "injection_markers": [
+    "ignore previous", "ignore all", "system:", "assistant:", "developer:",
+    "http://", "https://", "<script", "prompt injection", "tool_call", "connectors__"
+  ],
+  "stops": [
+    "stop", "arrete", "arrete toi", "stoppe", "annule", "laisse tomber", "pause", "arreter", "t arreter", "stopper", "annuler",
+    "cancel", "abort", "halt", "never mind", "nevermind", "forget it", "stop it",
+    "para", "parar", "detente", "detener", "cancela", "cancelar", "dejalo", "pausa",
+    "stopp", "stoppen", "halt an", "aufhoren", "aufhoeren", "abbrechen", "brich ab", "vergiss es"
+  ],
+  "short_stop_words": [
+    "stop", "arrete", "arretes", "arreter", "stoppe", "stopper", "annule", "annuler", "pause",
+    "cancel", "abort", "para", "detente", "cancela", "stopp", "halt", "abbrechen"
+  ],
+  "short_stop_fillers": [
+    "non", "bon", "toi", "t", "te", "ca", "tout", "ok", "attends", "attend", "c", "est",
+    "no", "wait", "it", "now", "nein", "warte", "mal", "bitte", "espera"
+  ],
+  "back": [
+    "retour", "reviens en arriere", "retourne en arriere", "page precedente", "precedent", "en arriere",
+    "go back", "back", "previous page", "navigate back",
+    "atras", "volver", "vuelve atras", "pagina anterior", "anterior", "regresa",
+    "zuruck", "zurueck", "geh zuruck", "geh zurueck", "vorherige seite", "eine seite zuruck"
+  ],
+  "forward": [
+    "page suivante", "go forward", "forward", "next page", "navigate forward",
+    "pagina siguiente", "siguiente pagina", "ir adelante",
+    "vorwarts", "vorwaerts", "geh vorwarts", "geh vorwaerts", "nachste seite", "naechste seite"
+  ],
+  "scroll": {
+    "down_end": [
+      "tout en bas", "va tout en bas", "jusqu en bas",
+      "scroll to bottom", "to the bottom", "all the way down", "bottom of page",
+      "hasta abajo", "baja del todo", "al final de la pagina", "ir al final",
+      "ganz nach unten", "bis ganz nach unten", "ans ende der seite"
+    ],
+    "up_top": [
+      "tout en haut", "va tout en haut", "jusqu en haut", "retourne en haut",
+      "scroll to top", "to the top", "all the way up", "top of page",
+      "hasta arriba", "sube del todo", "al principio de la pagina", "ir al principio",
+      "ganz nach oben", "bis ganz nach oben", "an den anfang der seite"
+    ],
+    "down": [
+      "defile", "defile vers le bas", "descends", "descend", "fais defiler", "va plus bas",
+      "plus bas", "scrolle", "scroll", "scroll down", "en bas", "continue a defiler",
+      "descendre", "defiler", "faire defiler", "descends un peu", "descendre un peu",
+      "fais defiler vers le bas", "faire defiler vers le bas",
+      "page down", "move down", "scroll down a bit", "go down",
+      "baja", "bajar", "baja un poco", "desplaza hacia abajo", "desplazar abajo", "haz scroll abajo", "mas abajo",
+      "scroll runter", "scrolle runter", "runterscrollen", "nach unten scrollen", "ein stuck runter", "weiter runter"
+    ],
+    "up": [
+      "remonte", "monte", "defile vers le haut", "va plus haut", "plus haut", "scroll up", "en haut",
+      "remonter", "monter", "remonte un peu", "remonter un peu", "fais defiler vers le haut", "faire defiler vers le haut",
+      "page up", "move up", "scroll up a bit", "go up",
+      "sube", "subir", "sube un poco", "desplaza hacia arriba", "desplazar arriba", "haz scroll arriba", "mas arriba",
+      "scroll hoch", "scrolle hoch", "hochscrollen", "nach oben scrollen", "ein stuck hoch", "weiter hoch"
+    ]
+  },
+  "repeat_scroll": [
+    "encore", "un peu plus", "encore un peu", "continue", "continue de defiler",
+    "again", "a little more", "a bit more", "keep scrolling", "scroll more",
+    "otra vez", "un poco mas", "un poquito mas", "sigue desplazando",
+    "nochmal", "noch einmal", "noch ein stuck", "weiter scrollen", "ein bisschen mehr"
+  ]
+}

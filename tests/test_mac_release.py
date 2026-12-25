@@ -145,11 +145,10 @@ def test_what_the_docs_say_is_true():
     for gone in ("Nothing prebuilt is downloaded", "built on your Mac |", "signed for your Mac alone"):
         assert gone not in readme
     for text in (readme, security):
-        assert "SHA-256" in text and "ad-hoc" in text and "talaria/app/build.sh" in text and "prebuilt.json" in text
+        assert "SHA-256" in text and "Apple has not signed it" in text
+    assert "prebuilt.json" in security and "talaria/app/build.sh" in security
     assert "gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria" in security and mac_app.ARCHIVE == "Talaria-Live-mac.zip"
     signer = re.search(r"--signer-workflow otsoa-dubief/talaria/(\S+)", security)[1]   # else any workflow of the repository would do
     assert (ROOT / signer).is_file() and "actions/attest-build-provenance" in (ROOT / signer).read_text(encoding="utf-8")
     assert "One or two minutes: the app is built on your Mac" not in page
-    for text in (readme, security):   # who builds it because they do not want the download would get it at the next command
-        said = " ".join(text.split())
-        assert "put the downloaded app in place of one built on your Mac" in said and "build.sh /Applications" in said
+    assert "Run it again after each update" in security   # else the next update puts the downloaded app back

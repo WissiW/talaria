@@ -42,16 +42,8 @@ session into your Hermes history.
 
 ## Quick start
 
-**Before you start**
-
-- [Hermes Agent](https://hermesagent.com). Its desktop app needs a Mac with Apple silicon or Windows 11 (22H2 or later). On an
-  Intel Mac or Windows 10, install Hermes from the terminal.
-- **An account that pays for the model and the voice.** Talaria itself is free and open source; what it uses is not always: a paid
-  Nous account covers both, within its usage limits, or bring your own [model](#choose-your-brain) and a Gemini or OpenAI key for the voice.
-- **On a Mac,** macOS 14 or later. A small card guides you through three permissions. To hold the shortcut and talk, Dictation must
-  be on (System Settings → Keyboard).
-
-**Install**
+You need [Hermes Agent](https://hermesagent.com), and an account or a key that pays for the model and the voice: Talaria itself is
+free. On a Mac, macOS 14 or later.
 
 1. In Hermes, install a plugin from GitHub and paste `otsoa-dubief/talaria/talaria` (the plugin lives in the
    `talaria` folder: the bare repository address finds nothing to install).
@@ -88,21 +80,15 @@ Talaria Live from the list with −, then add it back with +.
 
 | System | Talaria Live | Notes |
 |---|---|---|
-| macOS 14 or later | Native Swift app, downloaded already built | GitHub builds it from the plugin's own sources; it is [checked before it is installed](#what-talaria-installs-and-runs). Apple does not vouch for it: it has no Apple Developer signature. When it does not come, or when you changed the sources, your Mac builds it with Apple's command line tools. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings. macOS ties them to that exact build, so no other program can pass itself off as Talaria to inherit them. |
+| macOS 14 or later | Native Swift app, downloaded ready to use | Built by GitHub from this repository and [checked before it is installed](#what-talaria-installs-and-runs). It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you. |
 | Windows 10 or later | Electron app | Electron is downloaded and its checksum verified. Gestures go through Hermes `computer_use`, whose driver Hermes installs on the way. |
 | Linux (X11, Wayland) | Electron app | Same as Windows. |
 
 ### Remove
 
-1. On Talaria's page in Hermes, turn off **Open with the Mac** (**Open with the computer** on Windows and Linux).
-2. Close Talaria Live: on a Mac, **Quit Talaria Live** in the menu of its wing, at the top of the screen; on Windows and Linux, restart the computer.
-3. Run `hermes plugins remove talaria`.
-4. Delete the app (`~/Applications/Talaria Live.app` on a Mac) and Talaria's folder, which holds its settings, the history of your
-   sessions and its Gemini key if you gave it one: `~/Library/Application Support/Talaria` on a Mac, `%APPDATA%\Talaria` on Windows,
-   `~/.local/share/Talaria` on Linux.
-
-Hermes keeps the conversations Talaria wrote there, and its `computer_use` and `browser` tools stay on: `hermes tools disable
-computer_use browser` turns them off. On a Mac, remove Talaria Live from the permission lists with −.
+Turn off **Open with the Mac** on Talaria's page in Hermes (**Open with the computer** on Windows and Linux), quit Talaria Live, run
+`hermes plugins remove talaria`, then delete the app. Your settings and history are in `~/Library/Application Support/Talaria` on a
+Mac, `%APPDATA%\Talaria` on Windows and `~/.local/share/Talaria` on Linux.
 
 ## How it works
 
@@ -226,7 +212,7 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | | What | Where |
 |---|---|---|
 | **Network** | During a session: the screenshot, the names of on-screen controls and of the open apps, and your request go to the brain model you picked, through Hermes's own provider. Your voice, and what Talaria reads out to you, go to the voice service you picked (GPT-Live through your Hermes subscription or OpenAI key, or Gemini Live). On a Mac with GPT-Live, when you ask about your calendar, that service also gets the appointments it reads out to you; the brain model is not given their titles. A web search goes through Hermes's own `web_search`. | Only while a session is open, or for a request made with the shortcut held down |
-| **Install, macOS** | The page's **Install** and **Update**, and `hermes talaria app`, download Talaria Live already built (about 7 MB) from this repository's releases, over HTTPS, from `github.com` and the `githubusercontent.com` hosts it hands files over to, nowhere else. A [public workflow](.github/workflows/mac-app.yml) builds it on GitHub. The plugin says in `talaria/app/prebuilt.json` which sources and commit gave that file, its size and its SHA-256: it is taken only if your copy's sources are those very ones, and a file that differs is deleted, the app you had left as it was. This proves it is the published file; [where it was built](SECURITY.md#the-mac-app-you-download) is for you to check. Its signature is an ad-hoc one, unknown to Apple. If macOS puts its quarantine mark on it, the mark stays and the app is not installed. When your sources are others, your Mac builds the app from them with Apple's command line tools, and a first install opens Apple's own installer window (`xcode-select --install`) if they are missing. When the download fails or is refused, your Mac builds it too if it has those tools; otherwise nothing is installed and you are told why. You can always build it yourself: `bash ~/.hermes/plugins/talaria/app/build.sh` (`build.sh /Applications` if your app is there). To keep the app you built, run this line again after each update of the plugin: **Update** and `hermes talaria app` put the downloaded app in place of one built on your Mac, and macOS then asks for the permissions again. It opens with your Mac, through Apple's own login item: silent, with no microphone and no brain running until you call it. Turn that off on Talaria's page in Hermes or in System Settings → General → Login Items; it never turns itself back on. | `~/Applications/Talaria Live.app` |
+| **Install, macOS** | Downloads Talaria Live already built (about 7 MB) from this repository's GitHub releases, where a [public workflow](.github/workflows/mac-app.yml) builds it, and installs it only if its SHA-256 is the one written in the plugin ([more](SECURITY.md#the-mac-app-you-download)). Apple has not signed it. If it cannot be downloaded, or if you changed the sources, your Mac builds it with Apple's command line tools. It opens with your Mac, silent, with no microphone and no brain running until you call it; turn that off on Talaria's page in Hermes or in System Settings → General → Login Items. | `~/Applications/Talaria Live.app` |
 | **Install, Windows and Linux** | Downloads Electron once from its official GitHub release, at a pinned version checked against its SHA-256, and adds Talaria Live to the apps that start with your session (Windows: your user's Run key; Linux: XDG autostart). It starts its brain, a Hermes process, at once and keeps it running. No administrator rights. On a Linux system that restricts Chromium's sandbox (Ubuntu 24.04 is one), the app runs without that sandbox; it only loads its own files. | `%APPDATA%\Talaria`, `~/.local/share/Talaria` |
 | **Hermes settings** | A first install (the page's **Install**, or `hermes talaria app`) turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. `hermes talaria setup --apply` does the same on its own; without `--apply` it only shows what it would change. | Your Hermes config |
 | **Keys** | The Gemini key comes from Talaria's own file or from Hermes, and does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, the apps it opens) does not receive the keys in Hermes's environment. One exception: on Windows, a page is opened by the system, and a browser that was not running yet may receive them. | Hermes and Talaria's folder |

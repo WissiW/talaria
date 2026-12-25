@@ -4,19 +4,10 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ## Unreleased
 
-- Mac: installing or updating Talaria no longer builds the app on your Mac. It is downloaded already built (about 7 MB) from
-  Talaria's releases on GitHub, where a public workflow builds it from the plugin's sources, and it is only installed if it is
-  the expected file (SHA-256). Talaria no longer asks for Apple's developer tools for that. macOS still asks for the
-  permissions again after each update.
-- Mac: when the download is cut or refused, your Mac builds the app as before if it has Apple's tools. If not, the page and the
-  terminal say what happened, and the app you had stays as it was. When you changed the app's sources, your Mac builds it, as before.
-- Mac: a slow Mac that has to build the app from the Talaria page now has 45 minutes for it, instead of 15.
-- The Talaria page shows each step of an install, and why it stopped, as it happens. It could be up to 15 seconds late.
-- Mac: running the update twice in a row no longer removes Talaria from the apps that open with your Mac.
-- Mac: once the screen is locked, Talaria sends no new request and makes no new gesture, even in the middle of a task. "Stop"
-  still works.
-- When Talaria was shown a picture of the screen, it no longer reads a web page in the background at an address that only the
-  picture could have given: it looks the page up first.
+- Mac: Talaria now arrives ready to use. No more Apple developer tools to install.
+- The Talaria page shows each step of an install as it happens.
+- Mac: once the screen is locked, Talaria does nothing more.
+- Fixes for updates and for web pages read in the background.
 
 ## 0.17.1 — 2026-12-24
 

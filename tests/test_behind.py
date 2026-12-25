@@ -640,6 +640,31 @@ def test_what_was_said_is_heard_then_answered_and_its_sound_is_erased(monkeypatc
     assert kept == [(".webm", b"webm")] and not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("ours, stt, provider, heard_in", [
+    ("fr", {"language": "en"}, "local", "fr"), ("de-DE", {}, "openai", "de"), ("pt-BR", {"language": "en", "local": {"language": ""}}, "local", "pt"),
+    ("fr", {"language": "es"}, "local", None), ("fr", {"language": ""}, "local", None), ("", {"language": "en"}, "local", None),
+    ("fr", {"language": "en", "local": {"language": "en"}}, "local", None), ("fr", {"language": "en", "elevenlabs": {"language_code": "eng"}}, "elevenlabs", None)])
+def test_their_voice_is_heard_in_their_language_unless_they_chose_another(monkeypatch, tmp_path, ours, stt, provider, heard_in):
+    """Hermes takes every voice for English until told otherwise."""
+    told = []
+
+    def hook():
+        return brain.heard_in(file_path="voice.webm", provider=provider, model=None, language=(stt.get(provider) or {}).get("language"), prompt=None, source="voice_mode")
+
+    def transcribe(path):
+        told.append(hook())
+        return {"success": True, "transcript": "Quelle heure est-il ?"}
+    hears(monkeypatch, tmp_path, transcribe)
+    monkeypatch.setitem(sys.modules, "hermes_cli", ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", NS(load_config=lambda: {"stt": stt}))
+    app = App(monkeypatch, hands=Hands())
+    monkeypatch.setenv("TALARIA_LANG", ours)
+    speak(app)
+    app.wait("done")
+    assert told == [heard_in and {"language": heard_in}]
+    assert hook() is None, "what else Hermes transcribes is not ours"
+
+
 def test_nothing_said_ends_there(monkeypatch, tmp_path):
     hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": "", "no_speech": True})
     app = App(monkeypatch, hands=Hands())
@@ -709,6 +734,23 @@ def test_the_screen_is_asked_for_with_the_window_of_the_request(monkeypatch, tmp
     assert not [m for m in app.told if m["type"] == "look"] and not hands.calls
 
 
+def on_x11(monkeypatch, active):
+    """No order between the windows there; Hermes knows which one has the keyboard."""
+    for name in ("tools", "tools.computer_use"):
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    monkeypatch.setitem(sys.modules, "tools.computer_use.cua_backend_capture", NS(_linux_x11_active_window_id=lambda: active))
+    return [{**w, "z_index": 0} for w in windows(("Slack", "#equipe"), ("Thunderbird", "Inbox"))]
+
+
+@pytest.mark.parametrize("active, window", [(1, INBOX), (0, {"app": "Slack", "title": "#equipe"}), (7, None), (None, None)])
+def test_without_an_order_the_window_is_the_one_with_the_keyboard(monkeypatch, active, window):
+    hands = Hands()
+    hands.windows = on_x11(monkeypatch, active)
+    app = App(monkeypatch, reply("", ("use_screen", {"reach": ""})), hands=hands)
+    app.ask("Clique sur Envoyer")
+    assert app.wait("done").get("window") == window
+
+
 @pytest.mark.parametrize("listed", [[], [{**w, "z_index": 0} for w in windows(("Thunderbird", "Inbox"), ("Slack", "#equipe"))]], ids=["none", "no order"])
 def test_a_window_nobody_knows_is_left_out(monkeypatch, listed):
     hands = Hands()
@@ -757,16 +799,18 @@ const session = new Session({ brain, voice: some({}), hermes: some({}), history:
 const behind = new Behind({ brain, clock: () => now, later: nothing, ui: some({
   changed: ({ phase, said, text }) => send({ shown: phase, said, text }), front: (...asked) => session.front(...asked) }) })
 const does = {
-  speak: () => { behind.press(); now += 1000; behind.press(); behind.onAudio(behind.id, 'd2VibQ==') },
+  speak: () => { now += 1000; behind.press(); now += 1000; behind.press(); behind.onAudio(behind.id, 'd2VibQ==') },
   yes: () => { now += 1000; behind.yes() }
 }
 require('readline').createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
+  if (message.type === 'ready') send({ shown: 'ready', text: 'ready' })
   if (message.does) does[message.does]()
   else if (!behind.onBrain(message)) session.onBrain(message)
 })"""
 ADDRESS = "J’ai ta réponse. Clique pour la lire."
 FRONT = "Il me faut l’écran. Je le fais devant toi ?"
+OPEN = "Il me faut l’écran. Ouvre Talaria et redemande-le."
 
 
 def boom():
@@ -780,8 +824,9 @@ def boom():
     ("C'est quoi mon adresse ?", [reply("", ("recall", {})), reply("12 rue des Lilas.")], INBOX, ADDRESS, None),
     ("C'est quoi mon adresse ?", [reply("", ("recall", {})), boom], INBOX, ADDRESS, None),
     ("Clique sur Écrire", [reply("", ("use_screen", {"reach": ""})), reply("", ("click", {"element": 1, "label": "Écrire"})), reply("C'est fait.")], INBOX, FRONT, "C'est fait."),
-    ("Clique sur Écrire", [reply("", ("look", {}))], None, FRONT, GONE)],
-    ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "in front", "no window known"])
+    ("Clique sur Écrire", [reply("", ("look", {}))], INBOX, FRONT, GONE),
+    ("Clique sur Écrire", [reply("", ("look", {}))], None, OPEN, None)],
+    ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "in front", "another window since", "no window known"])
 def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, heard, turns, there, shown, after):
     """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
     if not shutil.which("node"):
@@ -809,10 +854,12 @@ def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, he
         def does(what):
             bubble.stdin.write(json.dumps({"does": what}) + "\n")
             bubble.stdin.flush()
+        until("ready")
         does("speak")
         last = until(shown)
         assert last and last["said"] == heard and "Lilas" not in json.dumps(seen), seen
         if after:
+            hands.windows = windows(("Slack", "#equipe")) if after == GONE else hands.windows
             does("yes")
             assert until(after)["shown"] == "capsule" and bool(hands.calls) is (after != GONE)
     finally:

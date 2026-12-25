@@ -836,7 +836,7 @@ test('Windows and Linux: the second shortcut, on, off or given by the desktop, a
     page.state({ ...on, behind_shortcut: null })
     assert.ok(told(`${keys} ${words.behindOff}`) && told(words.capsuleText) && !told(words.behindText), language)
     page.state({ ...on, platform: 'linux', shortcuts: [] })   // Wayland
-    assert.ok(told(`${words.behindName} ${words.behindDesk} ${words.behindText}`) && !told(keys), language)
+    assert.ok(told(`${words.behindName} ${words.behindText} ${words.behindDesk}`) && !told(keys), language)
     page.state({ ...on, platform: 'linux', shortcuts: [], behind_shortcut: null })
     assert.ok(told(`${words.behindName} ${words.behindOff}`) && !told(keys), language)
     for (const none of [PC, RUNNING, CLOSED]) {

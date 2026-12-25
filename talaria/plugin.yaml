@@ -28,6 +28,7 @@ provides_hooks:
   - transform_tool_result
   - pre_llm_call
   - on_session_finalize
+  - pre_transcription
 config_schema:
   live_engine:
     type: str

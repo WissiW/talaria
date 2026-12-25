@@ -112,7 +112,7 @@ const LOCALES = {
     keyLong: "Hold and talk: it does it in the background, and you carry on.",
     behindName: "Second shortcut",
     behindText: "Press, talk, press again: the answer is written at the top of your screen, and you carry on. Hermes writes down your words, on this computer or online, depending on its settings.",
-    behindDesk: "Your desktop gives its keys.",
+    behindDesk: "Your desktop gives the keys and places the answer: it may open elsewhere, or take the keyboard.",
     behindOff: "Off: these keys are not free. They let you ask without leaving your window.",
     place: "Where the capsule sits",
     placeText: "For the short press. At the top: under the notch if your screen has one, otherwise just below the menu bar.",
@@ -351,7 +351,7 @@ const LOCALES = {
     keyLong: "Tiens et parle : elle s'en occupe derrière, et toi tu continues.",
     behindName: "Second raccourci",
     behindText: "Appuie, parle, appuie encore : la réponse s'écrit en haut de l'écran, et toi tu continues. Hermes transcrit ta voix, sur cet ordinateur ou en ligne, selon ses réglages.",
-    behindDesk: "Ton bureau en donne les touches.",
+    behindDesk: "Ton bureau donne les touches et place la réponse : elle peut s'ouvrir ailleurs, ou prendre le clavier.",
     behindOff: "Éteint : ces touches ne sont pas libres. Elles permettent de demander sans quitter ta fenêtre.",
     place: "Place de la capsule",
     placeText: "Pour l'appui court. En haut : sous l'encoche si ton écran en a une, sinon juste sous la barre des menus.",
@@ -590,7 +590,7 @@ const LOCALES = {
     keyLong: "Mantén y habla: se ocupa en segundo plano, y tú sigues con lo tuyo.",
     behindName: "Segundo atajo",
     behindText: "Pulsa, habla, pulsa otra vez: la respuesta se escribe en la parte de arriba de la pantalla, y tú sigues con lo tuyo. Hermes transcribe tu voz, en este ordenador o en línea, según sus ajustes.",
-    behindDesk: "Tu escritorio le da las teclas.",
+    behindDesk: "Tu escritorio da las teclas y coloca la respuesta: puede abrirse en otro sitio o quedarse con el teclado.",
     behindOff: "Apagado: estas teclas no están libres. Sirven para pedir algo sin salir de tu ventana.",
     place: "Lugar de la cápsula",
     placeText: "Para la pulsación corta. Arriba: bajo el notch si tu pantalla lo tiene; si no, justo debajo de la barra de menús.",
@@ -829,7 +829,7 @@ const LOCALES = {
     keyLong: "Halten und sprechen: Sie erledigt es im Hintergrund, und du machst weiter.",
     behindName: "Zweites Tastenkürzel",
     behindText: "Drücken, sprechen, noch einmal drücken: Die Antwort steht oben am Bildschirm, und du machst weiter. Hermes schreibt deine Worte auf, auf diesem Computer oder online, je nach seinen Einstellungen.",
-    behindDesk: "Die Tasten dafür gibt dein Desktop.",
+    behindDesk: "Dein Desktop gibt die Tasten vor und platziert die Antwort: Sie kann woanders erscheinen oder die Tastatur übernehmen.",
     behindOff: "Aus: Diese Tasten sind nicht frei. Mit ihnen fragst du, ohne dein Fenster zu verlassen.",
     place: "Platz der Kapsel",
     placeText: "Für das kurze Drücken. Oben: unter der Notch, wenn dein Bildschirm eine hat, sonst direkt unter der Menüleiste.",
@@ -1743,7 +1743,7 @@ function Talk({ state, t }) {
   const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && canHold(state)
   const second = state.behind_shortcut, desk = noKeys(state) // null: it cannot be had. An app from before, or a Mac, says nothing of it
   const list = [...(held ? [['[KEY]', t('keyShort'), t('pressShort')], ['[KEY]', t('keyLong'), t('pressLong')]] : []),
-    ...(second || second === null ? [[desk ? t('behindName') : '[KEY]', (desk && second ? t('behindDesk') + ' ' : '') + t(second ? 'behindText' : 'behindOff'), '', SECOND]] : []),
+    ...(second || second === null ? [[desk ? t('behindName') : '[KEY]', t(second ? 'behindText' : 'behindOff') + (desk && second ? ' ' + t('behindDesk') : ''), '', SECOND]] : []),
     [t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(works && !held ? [['[KEY]', t('keyAgain')]] : []), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),

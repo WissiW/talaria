@@ -706,11 +706,11 @@ class Session {
     this.taskTurn[id] = this.turn
     this.mode = 'acting'
     this.status = L('working')
-    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}), ...(window === undefined ? {} : { window }) })
+    this.brain.send({ type: 'task', id, text, context: this.context(), session: this.sessionId, sends: true, ...(said === undefined ? {} : { said }), ...own, ...(errand ? { errand, idle: this.ui.idle() } : {}), ...(window ? { window } : {}) })
     this.changed()
   }
 
-  /** A yes in the bubble (behind.js): their words, done here in front, on the `window` they spoke of (null: not known). */
+  /** A yes in the bubble (behind.js): their words, done here in front, on the `window` they spoke of. */
   front (words, window) {
     if (this.phase !== 'idle') return
     this.start({ quiet: true })
@@ -722,13 +722,13 @@ class Session {
   /** Their answer is awaited, and there is no voice to give it to: only the capsule takes it. */
   waitsHere () { return this.quiet && this.given && !this.active && this.awaits() }
 
-  /** A quiet session closes a few seconds after its last answer. After a yes in the bubble, once it was read: a question
-   * waits for them, and so does their agent at work. */
+  /** A quiet session closes a few seconds after its last answer, not while they write. After a yes in the bubble, once it was
+   * read: a question waits for them, and so does their agent at work. */
   closeQuietSoon (text) {
     const watch = this.quietWatch = {}
     this.later(() => {
       if (this.quietWatch !== watch || !this.quiet || this.active || this.phase !== 'live') return
-      if (this.waitsHere() || (this.given && this.agentRuns)) this.closeQuietSoon(text)
+      if (this.typing || this.waitsHere() || (this.given && this.agentRuns)) this.closeQuietSoon(text)
       else this.stop()
     }, Math.max(QUIET_CLOSE_MS, this.given ? text.length / READ_CHARS_PER_S * 1000 : 0))
   }

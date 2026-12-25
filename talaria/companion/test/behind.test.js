@@ -77,8 +77,28 @@ test('nothing said, or nothing understood', () => {
   assert.deepEqual([r.state.text, r.sent.length], [L('behindNothing'), 0])
   r.tell({ type: 'heard', id: r.speak(), text: '' })
   assert.deepEqual([r.state.phase, r.state.text], ['shown', L('behindNothing')])
-  r.behind.close()
+  r.press()
+  r.pass(10000)
+  assert.equal(r.state.phase, 'listening', 'they ask again')
+  r.press()
+  r.behind.onAudio('behind-3', '')
+  r.pass(4000)
+  assert.equal(r.shown, true)
+  r.pass(1000)
+  assert.equal(r.shown, false, 'it goes by itself: there is nothing to read')
   assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0, 'the brain had stopped there')
+})
+
+test('their words take long to come (a first time downloads what writes them down): it says so', () => {
+  const r = rig()
+  const id = r.speak()
+  r.pass(7000)
+  assert.equal(r.state.text, L('behindSearch'))
+  r.pass(1000)
+  assert.deepEqual([r.state.phase, r.state.text], ['thinking', L('behindSlow')])
+  r.tell({ type: 'heard', id, text: 'Quelle heure est-il ?' })
+  r.pass(60000)
+  assert.equal(r.state.text, L('behindSearch'), 'it is the answer that takes long now')
 })
 
 test('it needs the screen: a yes does it in front, on the window they spoke of', () => {
@@ -92,19 +112,31 @@ test('it needs the screen: a yes does it in front, on the window they spoke of',
   r.behind.yes()
   r.behind.yes()
   assert.deepEqual([r.front, r.shown], [[['Mets le titre en gras', window]], false])
+})
+
+test('nobody knows which window they spoke of: no question, a yes could do nothing', () => {
+  const r = rig()
   r.ask('Ouvre Notes', { text: '', needs: 'screen' })
-  r.pass(500)
+  assert.deepEqual([r.state.phase, r.state.text], ['shown', L('behindScreen')])
+  const id = r.speak()
+  r.tell({ type: 'ready', model: 'm' })   // the brain was still starting: the window is the one of now, not of then
+  r.tell({ type: 'done', id, text: '', needs: 'screen', window: { app: 'Slack', title: '#equipe' } })
+  assert.deepEqual([r.state.phase, r.state.text], ['shown', L('behindScreen')])
+  r.pass(1000)
   r.behind.yes()
-  assert.deepEqual(r.front[1], ['Ouvre Notes', null], 'the brain is told that nobody knows which window')
+  assert.deepEqual(r.front, [])
+  r.ask('Ouvre Notes', { text: '', needs: 'screen', window: { app: 'Slack', title: '#equipe' } })
+  assert.equal(r.state.phase, 'asking', 'the next one is as usual')
 })
 
 test('that question goes after a minute, or with a no, and does nothing then', () => {
   const r = rig()
-  r.ask('Ouvre Notes', { text: '', needs: 'screen' })
+  const screen = { text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } }
+  r.ask('Ouvre Notes', screen)
   r.pass(60000)
   assert.equal(r.shown, false)
   r.behind.yes()
-  r.ask('Ouvre Notes', { text: '', needs: 'screen' })
+  r.ask('Ouvre Notes', screen)
   r.pass(1000)
   r.behind.close()
   r.behind.yes()
@@ -144,6 +176,28 @@ test('several to choose from: they are written under the question', () => {
   const r = rig()
   r.ask('La météo à Paris', { text: 'Lequel ?', choices: [{ title: 'Paris', detail: 'France' }, { title: 'Paris, Texas' }] })
   assert.equal(r.state.text, 'Lequel ?\n1. Paris — France\n2. Paris, Texas')
+})
+
+test('what they say to a question of its own goes with that question, for two minutes', () => {
+  const r = rig()
+  const before = () => { r.speak(); return r.sent.at(-1).before }
+  const choices = [{ title: 'Paris', detail: 'France' }, { title: 'Paris, Texas' }]
+  r.ask('La météo à Paris', { text: 'Voilà.', choices })
+  const asked = { said: 'La météo à Paris', asked: 'Voilà.\n1. Paris — France\n2. Paris, Texas', personal: false }
+  assert.deepEqual(before(), asked)
+  r.tell({ type: 'heard', id: r.sent.at(-1).id, text: '' })
+  assert.deepEqual(before(), asked, 'nothing was heard: it still waits for them')
+  r.tell({ type: 'heard', id: r.sent.at(-1).id, text: 'La deuxième' })
+  r.tell({ type: 'done', id: r.sent.at(-1).id, text: 'Il fait 30 degrés.' })
+  assert.equal(before(), undefined, 'answered')
+  r.ask('Écris à Paul', { text: 'Quel Paul ?', personal: true })
+  assert.deepEqual(before(), { said: 'Écris à Paul', asked: 'Quel Paul ?', personal: true })
+  r.ask('Écris à Paul', { text: 'Quel Paul ?' })
+  r.pass(120000)
+  assert.equal(before(), undefined, 'too long ago')
+  r.ask('Écris à Paul', { text: 'Quel Paul ?' })
+  r.behind.close()
+  assert.equal(before(), undefined, 'closed: they let it go')
 })
 
 test('closed on the way: the microphone, the request, and what still comes of it', () => {

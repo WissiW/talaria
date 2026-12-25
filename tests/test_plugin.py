@@ -27,6 +27,16 @@ def see(plugin, session, capture=CAPTURE):
     plugin.post_tool_call("computer_use", {"action": "capture"}, capture, session_id=session)
 
 
+def test_the_hooks_it_takes_are_the_ones_it_declares():
+    hooks = []
+    ctx = Ctx()
+    for name in ("register_tool", "register_command", "register_cli_command", "register_skill"):
+        setattr(ctx, name, lambda *a, **k: None)
+    ctx.register_hook = lambda name, _: hooks.append(name)
+    talaria.register(ctx)
+    assert hooks == yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["provides_hooks"] and "pre_transcription" in hooks
+
+
 def test_an_errand_waits_for_hermes_s_own_approval_and_always_covers_that_one_only(monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "fr")
     plugin = Talaria(Ctx())

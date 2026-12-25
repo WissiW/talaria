@@ -57,8 +57,11 @@ async function launch (t, { alone = true, platform = process.platform, config = 
     quit () { let kept = false; app.emit('before-quit', { preventDefault: () => { kept = true } }); if (kept) return; windows.forEach(w => w.close()); if (windows.every(w => w.destroyed)) app.emit('will-quit') }
   })
   const desk = { width: 1600, height: 900 }
+  const mouse = { x: 0, y: 0 }
+  const beside = { x: 5000, y: 100, width: 1000, height: 800 }   // another screen
   const screen = Object.assign(new EventEmitter(), {
-    getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }) })
+    getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }),
+    getCursorScreenPoint: () => ({ ...mouse }), getDisplayNearestPoint: ({ x }) => x < beside.x ? screen.getPrimaryDisplay() : { id: 2, workArea: { ...beside } } })
   const idle = { state: 'active' }
   const held = {}   // the keys this program has
   const electron = { app, BrowserWindow, screen, ipcMain: new EventEmitter(),
@@ -83,7 +86,7 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   try { delete require.cache[MAIN]; require(MAIN) } finally { Module._load = load; process.argv.pop() }
   await settled()
   const state = async () => (await link.ask('state', {})).state
-  return { folder, held, kept: () => JSON.parse(fs.readFileSync(file, 'utf8')), file, windows, capsule: windows[0], overlay: windows[1], top: windows[2], electron, desk, idle, link, brain, state,
+  return { folder, held, kept: () => JSON.parse(fs.readFileSync(file, 'utf8')), file, windows, capsule: windows[0], overlay: windows[1], top: windows[2], electron, desk, mouse, idle, link, brain, state,
     pass: seconds => { for (; seconds > 0; seconds--) t.mock.timers.tick(1000) },
     errand: () => link.ask('errand', { text: 'Ouvre Notes' }),
     /** The bubble's keys, once and once more; its page then gives the sound. */
@@ -428,6 +431,23 @@ test('the bubble: at the top, never with the keyboard, and as tall as what it sa
   assert.deepEqual([r.top.bounds.x + width / 2, r.top.bounds.height], [450, 120])
   r.electron.ipcMain.emit('top:close', {})
   assert.deepEqual([r.top.visible, r.top.sent.find(([channel]) => channel === 'top:shut')], [false, ['top:shut', false]])
+})
+
+test('the bubble: on the screen where the mouse is when it is called, until it closes', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const middle = () => r.top.bounds.x + r.top.bounds.width / 2
+  r.mouse.x = 5500
+  r.held[BEHIND]()
+  assert.deepEqual([middle(), r.top.bounds.y], [5500, 112])
+  r.mouse.x = 0
+  r.electron.ipcMain.emit('top:size', {}, 120)
+  assert.deepEqual([middle(), r.top.bounds.height], [5500, 120])
+  r.electron.screen.emit('display-removed')
+  assert.equal(middle(), r.desk.width / 2, 'that screen may be gone')
+  r.electron.ipcMain.emit('top:close', {})
+  r.pass(1)
+  r.held[BEHIND]()
+  assert.equal(middle(), r.desk.width / 2)
 })
 
 test('the bubble: its answers stay out of the conversation, and a yes opens the capsule without a voice', async t => {

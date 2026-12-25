@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from . import commands, connector_policy, conversation
+from . import brain, commands, connector_policy, conversation
 from .batch import run_batch
 from .context import BEHIND, NO_SCREEN, build_context
 from .safety import Policy, off_limits
@@ -317,6 +317,7 @@ def register(ctx: Any) -> None:
     ctx.register_hook("transform_tool_result", plugin.transform_tool_result)
     ctx.register_hook("pre_llm_call", plugin.pre_llm_call)
     ctx.register_hook("on_session_finalize", plugin.on_session_finalize)
+    ctx.register_hook("pre_transcription", brain.heard_in)
     ctx.register_command("talaria", plugin.slash, description="Talaria live mode: on, off, guide",
                          args_hint="[on|off|guide on|guide off|setup]", busy_policy="dispatch")
     ctx.register_cli_command("talaria", "Talaria: live control of this computer", commands.setup_cli,

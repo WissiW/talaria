@@ -751,6 +751,13 @@ def front_windows(call: Callable[[dict[str, Any]], Any]) -> Optional[list[tuple[
 def window_in_front(call: Callable[[dict[str, Any]], Any]) -> dict[str, str]:
     """The app and the title of the window in front; {} when nobody knows which one it is."""
     front = front_windows(call) or []
+    if len(front) > 1:   # no order (X11): the one with the keyboard, that Hermes's own picture would be of
+        try:
+            from tools.computer_use.cua_backend_capture import _linux_x11_active_window_id  # noqa: PLC0415 - Hermes core, present at run time
+            active = _linux_x11_active_window_id()
+        except Exception:  # noqa: BLE001 - told as unknown
+            active = None
+        front = [w for w in front if w[0] == active]
     return {"app": front[0][1], "title": front[0][2]} if len(front) == 1 else {}
 
 

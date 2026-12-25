@@ -1,7 +1,7 @@
 /* The bubble fills its window, which is sized to it (main.js): nothing around it takes the clicks of what is behind. */
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: transparent; overflow: hidden;
+html, body { margin: 0; background: transparent; overflow: hidden auto; scrollbar-width: none;   /* a desktop may refuse to make it taller (Wayland) */
   font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", Ubuntu, system-ui, sans-serif; color: #eef1f7;
   -webkit-user-select: none; user-select: none; }
 .bubble { display: flex; align-items: flex-start; gap: 12px; padding: 12px 10px 12px 18px; border-radius: 22px;

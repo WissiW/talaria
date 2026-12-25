@@ -61,6 +61,7 @@ let escapeOn = false
 let asking = false
 let quitting = false
 let brainGone = false
+let topScreen = null   // the bubble's screen
 
 function capsuleBounds () {
   const area = screen.getPrimaryDisplay().workArea
@@ -70,7 +71,7 @@ function capsuleBounds () {
 }
 
 function topBounds (height) {
-  const area = screen.getPrimaryDisplay().workArea
+  const area = (topScreen || screen.getPrimaryDisplay()).workArea
   const width = 420
   return { x: Math.round(area.x + (area.width - width) / 2), y: area.y + 12, width, height }
 }
@@ -225,7 +226,7 @@ function start () {
     snap: look
   }
   for (const change of ['display-metrics-changed', 'display-added', 'display-removed']) {
-    screen.on(change, () => { if (!quitting) { place(); ui.changed() } })
+    screen.on(change, () => { topScreen = null; if (!quitting) { place(); ui.changed() } })
   }
   const tools = {
     choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input }),
@@ -236,7 +237,7 @@ function start () {
   session = new Session({ brain: theBrain, voice, ui, hermes: tools, history, version: VERSION })
   behind = new Behind({ brain: theBrain, ui: {
     changed: state => toTop('top:state', state),
-    show: () => { place(); top.showInactive() },
+    show: () => { topScreen = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); place(); top.showInactive() },
     hide: () => top.hide(),
     listen: id => toTop('top:listen', id),
     shut: keep => toTop('top:shut', keep),

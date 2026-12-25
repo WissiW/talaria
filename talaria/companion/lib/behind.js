@@ -2,13 +2,16 @@
 // A request from any window: a press, the words, a press, then the answer in writing in a bubble at the top (top.html). Their window
 // keeps the keyboard. The brain sees nothing of the screen (class Behind in brain.py). No Electron here, as in session.js.
 
-const { L, clean, cleanChoices } = require('./words')
+const { L, clean, cleanChoices, isQuestion } = require('./words')
 
 const REPEAT_MS = 1000   // a key held down presses again and again
 const LISTEN_MS = 60000
 const ASK_MS = 60000     // « Je le fais devant toi ? » is about now
 const CLICK_MS = 500     // a click this soon was meant for what was there before
 const LOCKED_MS = 1000
+const SLOW_MS = 8000     // to write their words down; a first time can download what does it
+const NOTHING_MS = 5000  // « Je n’ai rien entendu. » is not there to be kept
+const ANSWER_MS = 120000 // words this soon after its own question answer it (as on the Mac)
 
 class Behind {
   constructor ({ brain, ui, clock = Date.now, later = setTimeout }) {
@@ -21,6 +24,7 @@ class Behind {
     this.id = ''             // the request under way
     this.sent = false        // the brain has it
     this.hidden = ''         // a personal answer, until a click
+    this.asked = null        // its last answer, when that was a question
     this.pressedAt = -Infinity
   }
 
@@ -48,10 +52,17 @@ class Behind {
   /** Empty: the microphone had not opened yet. */
   onAudio (id, audio) {
     if (id !== this.id || this.sent) return
-    if (!audio) { this.end(L('behindNothing')); return }
+    if (!audio) return this.nothing()
     this.say('thinking', L('behindSearch'))
     this.sent = true
-    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm' })
+    const before = this.asked && this.clock() - this.asked.at < ANSWER_MS ? { before: this.asked.before } : {}
+    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', ...before })
+    this.still(SLOW_MS, () => this.say('thinking', L('behindSlow')))
+  }
+
+  nothing () {
+    this.end(L('behindNothing'))
+    this.still(NOTHING_MS, () => this.close())
   }
 
   onMicError (id) { if (id === this.id) this.end(L('noMic')) }
@@ -59,11 +70,15 @@ class Behind {
   /** True for what answers the bubble: the conversation has no use for it. */
   onBrain (message) {
     if (message.type === 'fatal') this.onBrainExit(L('brainError', String(message.error || '')))
+    if (message.type === 'ready' && this.sent) this.late = this.id   // it was still starting: the window it notes is the one of now
     const id = String(message.id || '')
     if (!id.startsWith('behind-')) return false
     if (id !== this.id) return true   // closed meanwhile
-    if (message.type === 'heard') message.text ? this.say('thinking', L('behindSearch'), message.text) : this.end(L('behindNothing'))
-    else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
+    if (message.type === 'heard' && !message.text) this.nothing()
+    else if (message.type === 'heard') {
+      this.asked = null
+      this.say('thinking', L('behindSearch'), message.text)
+    } else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
     else if (message.type === 'error') this.reply(L('failed', String(message.error || '').replace(/\.$/, '')), message.personal)
     else if (message.type === 'done') this.answer(message)
     return true
@@ -72,12 +87,16 @@ class Behind {
   answer ({ text, needs, window, personal, choices }) {
     if (needs === 'agent') return this.end(L('behindAgent'))
     if (needs === 'screen') {
-      this.window = window || null   // not known: the brain then does nothing
+      if (!window || this.late === this.id) return this.end(L('behindScreen'))   // which one they spoke of is not known: a yes could do nothing
+      this.window = window
       this.end(L('behindFront'), 'asking')
       this.still(ASK_MS, () => this.close())
       return
     }
-    this.reply([clean(text) || L('done'), ...cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)].join('\n'), personal)
+    const list = cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)
+    const shown = [clean(text) || L('done'), ...list].join('\n')
+    if (list.length || isQuestion(shown)) this.asked = { at: this.clock(), before: { said: this.said, asked: shown, personal: Boolean(personal) } }
+    this.reply(shown, personal)
   }
 
   reply (text, personal) {
@@ -103,6 +122,7 @@ class Behind {
   /** The cross, « Non », a conversation that opens, a computer that locks. */
   close () {
     if (this.phase === 'idle') return
+    this.asked = null
     this.drop()
     this.say('idle', '', '')
     this.ui.hide()

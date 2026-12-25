@@ -2745,8 +2745,7 @@ test('done in front after a yes: without a voice, on the window they spoke of, a
   assert.deepEqual([r.spoken.length, r.ui.chimes, r.session.phase], [0, 0, 'live'])
   r.tick(6000)
   assert.equal(r.session.phase, 'idle')
-  r.session.front('Explique ce mail', null)
-  assert.equal(r.sent.findLast(m => m.type === 'task').window, null)
+  r.session.front('Explique ce mail', { app: 'Writer', title: 'Lettre' })
   r.session.onBrain({ type: 'done', id: r.session.active, text: 'a'.repeat(280) })
   r.tick(19000)
   assert.equal(r.session.phase, 'live', 'a long answer takes longer to read')
@@ -2754,10 +2753,23 @@ test('done in front after a yes: without a voice, on the window they spoke of, a
   assert.equal(r.session.phase, 'idle')
 })
 
+test('after that yes, it does not close while they write', () => {
+  const r = rig()
+  r.session.front('Mets le titre en gras', { app: 'Writer', title: 'Lettre' })
+  r.session.onBrain({ type: 'done', id: r.session.active, text: 'C’est fait.' })
+  r.tick(3000)
+  r.session.typing = true   // main.js: its field is open
+  r.tick(30000)
+  assert.equal(r.session.phase, 'live')
+  r.session.typing = false
+  r.tick(6000)
+  assert.equal(r.session.phase, 'idle')
+})
+
 test('after that yes, a question waits for its answer, and an errand\'s does not', () => {
   for (const asks of [{ text: 'Lequel ?' }, { text: 'Voilà.', choices: [{ title: 'Paris' }, { title: 'Lyon' }] }]) {
     const r = rig()
-    r.session.front('Ouvre la météo', null)
+    r.session.front('Ouvre la météo', { app: 'Writer', title: 'Lettre' })
     r.tick(2000)
     r.session.onBrain({ type: 'done', id: r.session.active, ...asks })
     r.tick(60000)
@@ -2779,7 +2791,7 @@ test('after that yes, a question waits for its answer, and an errand\'s does not
 
 test('after that yes, their agent at work: its answer is still shown', () => {
   const r = rig()
-  r.session.front('Demande à mon agent le rapport', null)
+  r.session.front('Demande à mon agent le rapport', { app: 'Writer', title: 'Lettre' })
   r.session.onBrain({ type: 'tool', id: r.session.active, name: 'ask_agent' })
   r.session.onBrain({ type: 'done', id: r.session.active, text: 'Je l’ai confié à ton agent.' })
   r.tick(200000)
@@ -2794,6 +2806,6 @@ test('after that yes, their agent at work: its answer is still shown', () => {
 test('a conversation already open is not taken over', () => {
   const r = rig()
   live(r)
-  r.session.front('Ouvre Notes', null)
+  r.session.front('Ouvre Notes', { app: 'Writer', title: 'Lettre' })
   assert.equal(r.sent.filter(m => m.type === 'task').length, 0)
 })

@@ -52,8 +52,8 @@ The held key (class Behind): a task with "behind": true, and "acts": true from a
 what came of it.
 On Windows and Linux the task brings their voice, "audio" (base64) and "mime" (audio/webm), in the place of "text": Hermes transcribes it, on this
 computer or online as it is set there. brain → app {"type": "heard", "id", "text"}, then the answer; with "" nothing was said, and that is all.
-"look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known. After
-a yes, the app's own task takes it along, null when it was left out: with another one in front, or null, nothing is done.
+"look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known: the app
+then asks nothing. After a yes, its own task takes it along: with another one in front, nothing is done.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -1215,10 +1215,11 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "es": "{name} es un sitio protegido: yo no entro, y tu agente tampoco.",
                   "de": "{name} ist eine geschützte Seite: Ich gehe nicht hin, und dein Agent auch nicht."},
     "behind": BEHIND,
-    "unheard": {"fr": "je n'ai pas pu transcrire ta voix, regarde les réglages de la voix dans Hermes",
-                "en": "I could not turn your voice into text, check the voice settings in Hermes",
-                "es": "no he podido pasar tu voz a texto, revisa los ajustes de voz en Hermes",
-                "de": "ich konnte deine Stimme nicht in Text umwandeln, sieh in Hermes bei den Spracheinstellungen nach"},
+    # What Hermes has just installed for it may need another start of this brain.
+    "unheard": {"fr": "je n'ai pas pu transcrire ta voix, regarde les réglages de la voix dans Hermes ou redémarre l'ordinateur",
+                "en": "I could not turn your voice into text, check the voice settings in Hermes or restart the computer",
+                "es": "no he podido pasar tu voz a texto, revisa los ajustes de voz en Hermes o reinicia el ordenador",
+                "de": "ich konnte deine Stimme nicht in Text umwandeln, sieh in Hermes bei den Spracheinstellungen nach oder starte den Computer neu"},
     "window_gone": {"fr": "Je ne retrouve plus la fenêtre dont tu parlais.", "en": "I can't find the window you were talking about any more.",
                     "es": "Ya no encuentro la ventana de la que hablabas.", "de": "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."},
     # What their agent receives: the user's own words apart from what was understood, or read.
@@ -2376,6 +2377,22 @@ class _Over(Exception):
     """The request ends on a tool, not on a sentence: what the app is told."""
 
 
+_HEARING: contextvars.ContextVar[bool] = contextvars.ContextVar("talaria_hearing", default=False)
+
+
+def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dict[str, str]]:
+    """Hermes's `pre_transcription` hook, for the voice of Behind and no other: it is in the language of this computer. Hermes's own settings say
+    "en" from the first day, so nobody chose that; another language there, or one for this provider, is theirs."""
+    ours = re.split("[-_]", os.environ.get("TALARIA_LANG") or "")[0].lower()
+    if not _HEARING.get() or not ours or language:
+        return None
+    from hermes_cli.config import load_config  # noqa: PLC0415 - no public reader for core settings yet (#3)
+    chosen = load_config().get("stt") or {}
+    if chosen.get("language", "en") != "en" or (chosen.get(provider) or {}).get("language_code"):
+        return None
+    return {"language": ours}
+
+
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
@@ -2410,6 +2427,7 @@ class Behind(Brain):
                 sound.write_bytes(base64.b64decode(audio))
 
                 def words() -> Any:
+                    _HEARING.set(True)   # in the context of this thread alone
                     try:
                         from speech.voice.mode import transcribe_recording  # noqa: PLC0415 - Hermes core, present at run time
                         return transcribe_recording(str(sound))

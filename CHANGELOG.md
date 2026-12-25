@@ -10,6 +10,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Mac, Windows and Linux: one press on Install, and Talaria is ready. A Mac no longer needs Apple's developer tools.
 - The Talaria page shows each step of an install as it happens.
 - A locked Mac does nothing more.
+- Windows and Linux: Esc stops a drag that is on its way.
 - Fixes for updates and for web pages read in the background.
 - Mac: after a question about your calendar, answers about something else are no longer hidden in the conversation.
 

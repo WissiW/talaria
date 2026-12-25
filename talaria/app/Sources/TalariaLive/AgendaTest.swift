@@ -140,7 +140,7 @@ extension SelfTest {
             session.testHear(words)
             usleep(useconds_t(wait * 1_000_000))
             session.testDelegate(to)
-            _ = until(3) { !said(to).isEmpty }
+            _ = until(10) { said(to).contains { $0.contains("Titres vus") || shows($0) } }
             usleep(200_000)   // no voice speaks at the very moment it gets the answer
             return said(to).joined(separator: " | ")
         }
@@ -182,7 +182,7 @@ extension SelfTest {
         let six = voice("Six.")
         check("Ni quand la voix en parle encore à la réponse d'après", across.last == "talaria : " + hidden && across.contains("you : Combien font un et un ?")
                 && added.last == "talaria : " + hidden && added.contains("you : Combien font deux et deux ?"), "\(across) / \(added)")
-        check("Une réponse sur autre chose reste écrite", six.last == "talaria : Six.", "\(six)")
+        check("Une réponse sur autre chose reste écrite", six.last == "talaria : Six.", "\(six), \(said("b5"))")
 
         // What stays: the trace, and the conversation that is kept and copied into Hermes.
         main { Activity.shared.begin() }

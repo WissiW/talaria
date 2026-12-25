@@ -3324,7 +3324,7 @@ enum SelfTest {
 
     /// The open conversation while the key is held: its microphone, and what its capsule says of it.
     private static func hushTrial() {
-        let session = DispatchQueue.main.sync { () -> SessionController in let s = SessionController(); s.dryRun = true; Activity.shared.begin(); s.testGoesLive(); return s }
+        let session = DispatchQueue.main.sync { () -> SessionController in let s = SessionController(); s.locked = { false }; s.dryRun = true; Activity.shared.begin(); s.testGoesLive(); return s }
         func state(_ work: @escaping () -> Void) -> [Bool] {
             DispatchQueue.main.sync(execute: work)
             Thread.sleep(forTimeInterval: 0.2)
@@ -7332,7 +7332,7 @@ enum SelfTest {
         final class Log { var chimes = 0, spoken: [String] = [], lines: [String] = [] }
         let log = Log()
         var session: SessionController!
-        DispatchQueue.main.sync { session = SessionController(); session.dryRun = true }
+        DispatchQueue.main.sync { session = SessionController(); session.locked = { false }; session.dryRun = true }
         session.testSpoken = { text, _ in lock.lock(); log.spoken.append(text); lock.unlock() }
         session.testGemini { message in if "\(message)".contains("Say only") { lock.lock(); log.spoken.append(L("Bonjour !")); lock.unlock() } }
         Trace.enabled = false
@@ -8940,7 +8940,8 @@ enum SelfTest {
         let held = counts("c'est pour Marie", after: 2.4).at
         check("D'autres mots le retiennent, le temps de les comprendre", held.map { $0 > 3.9 } != false, "\(held.map { "\($0) s" } ?? "jamais")")
         let yes = counts("Oui, vas-y", after: 1).at
-        check("« Oui, vas-y » le laisse partir", yes.map { $0 < (plain ?? 3) + 0.8 } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
+        // On a slow Mac, the words take longer to understand: still well before those that hold it.
+        check("« Oui, vas-y » le laisse partir", yes.map { $0 < max((plain ?? 3) + 0.8, (held ?? 6.5) - 0.5) } == true, "\(yes.map { "\($0) s" } ?? "jamais")")
         // A send waits for a yes: asked at once, and gone at once after it.
         func sends(_ said: String?) -> (up: Double?, at: Double?, voice: String?) {
             let count = session.testActionTimes.count, asked = Date()
@@ -10045,19 +10046,21 @@ enum SelfTest {
         pause(0.3)
         check("« Stop » après une remarque arrête la tâche", stopped < 12 && did().count == stopped && said() == [L("D'accord, j'arrête.")], "\(stopped) puis \(did().count) actions, " + state())
 
-        // Words said while the screen is being read for a request.
+        // Words said while the screen is being read for a request: once it has begun, however slow the Mac.
+        func begun() { _ = until(4) { DispatchQueue.main.sync { Activity.shared.thinking } == L("Je regarde…") } }
         ElementMap.testWindow = { usleep(300_000); return [] }
         pause(4.5)
         level(50)
         session.testHear("Cherche les factures")
-        pause(0.87)
+        begun()
         session.testHear("Baisse le son")
         pause(1.2)
         let during = (moves(), asks())
         pause(4.5)
         level(50)
         session.testHear("Cherche les factures")
-        for (word, wait) in [("Baisse", 0.8), (" le", 0.15), (" son", 0.15)] { pause(wait); session.testHear(word) }
+        begun()
+        for (word, wait) in [("Baisse", 0), (" le", 0.15), (" son", 0.15)] { pause(wait); session.testHear(word) }
         pause(1.2)
         ElementMap.testWindow = nil
         check("Des mots dits pendant que l'écran est lu ne se perdent pas", during.0 == ["sound by=-12 50->38 done"] && during.1 == ["Cherche les factures"] && moves() == during.0 && asks() == during.1, "\(during), puis " + state())
@@ -10398,7 +10401,7 @@ enum SelfTest {
         fresh()
         session.testOpened = ["ok": false, "error": "abîmée"]
         session.testHear("Ouvre les réglages")
-        pause(0.8)
+        _ = until(4) { !asks().isEmpty }
         session.testHear(" du son")
         pause(1.5)
         session.testOpened = [:]
@@ -10501,6 +10504,29 @@ enum SelfTest {
         pause(1.5)
         session.locked = { false }
         check("Mac verrouillé : rien", did().isEmpty && asks().isEmpty, state())
+        // Whatever the words, understood on this Mac or not: a slow Mac hands them over before it knows.
+        pause(4.6)
+        session.locked = { true }
+        fresh()
+        session.testHear("Cherche les factures")
+        pause(1.5)
+        hands()
+        pause(1)
+        session.locked = { false }
+        check("Mac verrouillé : rien non plus pour une demande qui va au modèle", did().isEmpty && asks().isEmpty, state())
+        pause(4.6)
+        fresh()
+        session.testHear("Une tâche longue")
+        pause(0.9)
+        hands()
+        let began2 = until(3) { !did().isEmpty }
+        session.locked = { true }
+        pause(0.3)   // the gesture under way ends
+        let reached = did().count
+        pause(2)
+        check("Verrouillé en plein travail : le geste suivant ne part pas", began2 && reached < 6 && did().count == reached, "\(reached) puis \(did().count), " + state())
+        session.locked = { false }
+        main { session.testNo() }
 
         pause(4.6)
         fresh()

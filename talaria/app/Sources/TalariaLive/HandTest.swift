@@ -521,6 +521,7 @@ private final class HandStage {
         var ears: [SelfTest.FakeEar] = [], clock = 100.0, down = false
         let behind = DispatchQueue.main.sync { () -> Behind in
             let session = SessionController()
+            session.locked = { false }
             session.dryRun = true
             Settings.shared.applyGuard(lists)   // the stand-in brain sends none
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false

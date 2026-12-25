@@ -2064,6 +2064,8 @@ final class SessionController {
               early || force || quiet >= (FastPath.parse(own) == .stop ? 0.15 : data.speculativeSettle * 0.9) else {
             talk.unlock(); return
         }
+        // Nobody is there: only a stop is heard.
+        if locked(), FastPath.parse(own) != .stop, !FastPath.stopsAgent(own) { utterance = ""; talk.unlock(); return }
         // Whatever the microphone still hears, music maybe: the next words can put it back.
         let step = everyday(own)
         if case .done(let after)? = step {
@@ -2547,6 +2549,7 @@ final class SessionController {
         let asked = Date()
         talk.lock(); let errand = errands[id] != nil; (taskWords, taskID) = (text, id); talk.unlock()
         begin(id, errand: errand)
+        if locked() { finish(id, text: Self.asleep); return }   // the picture would be of the locked screen
         // The instant answer first (the ripple, « Je regarde… »): the screenshot and the reads come after it.
         if announce {
             working(id)
@@ -2588,6 +2591,7 @@ final class SessionController {
         typedThisPlan = []
         wrote = Wrote()  // sent, changed or dropped by the user since
         guard isActive(id), !stopRequested else { return }
+        if locked() { finish(id, text: Self.asleep); return }
         if let note { brain.send(["type": "note", "text": note]) }
         requestedAt = Date()
         brain.send(task)
@@ -3516,6 +3520,7 @@ final class SessionController {
 
     private func perform(_ name: String, _ args: [String: Any], generation started: Int) -> [String: Any] {
         if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+        if locked() { return ["ok": false, "error": Self.asleep] }
         var args = args
         if name == "open_url", let raw = args["url"] as? String, !Judge.matches(raw, "^\\s*(?!https?:)[a-z][a-z0-9+.-]*:(?!\\d)") { args["url"] = Judge.address(raw) }   // what is judged is what opens
         let data = Settings.shared.data
@@ -3592,6 +3597,7 @@ final class SessionController {
         /// Planned before a stop, or on a screen the user has changed since: not done. An opening only minds a stop.
         func late() -> [String: Any]? {
             if stopRequested { return ["ok": false, "error": "Stopped by the user."] }
+            if locked() { return ["ok": false, "error": Self.asleep] }   // since the question, or while it waited for the user
             if currentStops != stops { return ["ok": false, "cancelled": true, "error": "Cancelled before it ran (the user pressed Esc or spoke)."] }
             guard !Self.opens(name), currentGeneration != started else { return nil }
             return ["ok": false, "cancelled": true, "took_over": true, "error": "Not run: the user took over the mouse or keyboard."]

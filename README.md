@@ -30,7 +30,7 @@ session into your Hermes history.
 
 ## Highlights
 
-- **Works in every app.** No integrations to install. If you can do it with a mouse and a keyboard, so can Talaria.
+- **Works with the apps you have.** No integrations to install: it looks at the screen and uses the mouse and the keyboard, as you do.
 - **Voice first, keyboard welcome.** A live voice that answers as it works, or a text field when you would rather type.
 - **Your agent, your model.** Any Hermes model that can read images drives it, on your own account.
 - **Fast by design.** A whole task is planned in one go and run as one batch; it reacts the instant you ask.
@@ -42,6 +42,17 @@ session into your Hermes history.
 
 ## Quick start
 
+**Before you start**
+
+- [Hermes Agent](https://hermesagent.com). Its desktop app needs a Mac with Apple silicon or Windows 11 (22H2 or later). On an
+  Intel Mac or Windows 10, install Hermes from the terminal.
+- **An account that pays for the model and the voice.** Talaria itself is free and open source; what it uses is not always: a paid
+  Nous account covers both, within its usage limits, or bring your own [model](#choose-your-brain) and a Gemini or OpenAI key for the voice.
+- **On a Mac,** macOS 14 or later. A small card guides you through three permissions. To hold the shortcut and talk, Dictation must
+  be on (System Settings → Keyboard).
+
+**Install**
+
 1. In Hermes, install a plugin from GitHub and paste `otsoa-dubief/talaria/talaria` (the plugin lives in the
    `talaria` folder: the bare repository address finds nothing to install).
 2. Open the Talaria page in Hermes and press **Install**. That one press does the rest: it turns on Hermes's
@@ -51,7 +62,7 @@ session into your Hermes history.
 Or from a terminal, the same in two commands:
 
 ```sh
-hermes plugins install otsoa-dubief/talaria/talaria
+hermes plugins install otsoa-dubief/talaria/talaria --enable
 hermes talaria app --open
 ```
 
@@ -80,6 +91,18 @@ Talaria Live from the list with −, then add it back with +.
 | macOS 14 or later | Native Swift app, downloaded already built | GitHub builds it from the plugin's own sources; it is [checked before it is installed](#what-talaria-installs-and-runs). Apple does not vouch for it: it has no Apple Developer signature. When it does not come, or when you changed the sources, your Mac builds it with Apple's command line tools. It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone, and again after each update; a small card guides you through System Settings. macOS ties them to that exact build, so no other program can pass itself off as Talaria to inherit them. |
 | Windows 10 or later | Electron app | Electron is downloaded and its checksum verified. Gestures go through Hermes `computer_use`, whose driver Hermes installs on the way. |
 | Linux (X11, Wayland) | Electron app | Same as Windows. |
+
+### Remove
+
+1. On Talaria's page in Hermes, turn off **Open with the Mac** (**Open with the computer** on Windows and Linux).
+2. Close Talaria Live: on a Mac, **Quit Talaria Live** in the menu of its wing, at the top of the screen; on Windows and Linux, restart the computer.
+3. Run `hermes plugins remove talaria`.
+4. Delete the app (`~/Applications/Talaria Live.app` on a Mac) and Talaria's folder, which holds its settings, the history of your
+   sessions and its Gemini key if you gave it one: `~/Library/Application Support/Talaria` on a Mac, `%APPDATA%\Talaria` on Windows,
+   `~/.local/share/Talaria` on Linux.
+
+Hermes keeps the conversations Talaria wrote there, and its `computer_use` and `browser` tools stay on: `hermes tools disable
+computer_use browser` turns them off. On a Mac, remove Talaria Live from the permission lists with −.
 
 ## How it works
 

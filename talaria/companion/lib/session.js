@@ -50,7 +50,7 @@ class Session {
     this.later = later
     this.version = version
     this.shortcut = ''       // what calls Talaria; null when another program holds it (main.js)
-    this.behindShortcut = '' // what opens the bubble (behind.js); null when it cannot: held, or already what calls Talaria
+    this.behindShortcut = '' // what opens the bubble (behind.js); '' turned off, null when it cannot: held, or already what calls Talaria
     this.folds = folds       // the capsule folds into the sphere; not on Linux, where its hover cannot be relied on
     this.phase = 'idle'      // idle | connecting | live
     this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
@@ -89,6 +89,7 @@ class Session {
     this.colorError = ''     // the colour's own: it is picked while another choice is being kept
     this.hello = true        // the sound and the hello when it is called
     this.keys = 'ctrl+space'
+    this.behindKeys = 'ctrl+shift+space'   // the bubble's, or 'off'
     this.shortcuts = []      // the ones offered on this computer
     this.voiceNote = ''
     this.startedAt = null
@@ -1163,7 +1164,7 @@ class Session {
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
       form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
-      problem: this.problem, hello: this.hello, keys: this.keys, shortcuts: this.shortcuts,
+      problem: this.problem, hello: this.hello, keys: this.keys, behind_keys: this.behindKeys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
       plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),
       choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),

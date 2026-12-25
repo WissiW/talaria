@@ -114,6 +114,8 @@ const LOCALES = {
     behindText: "Press, talk, press again: the answer is written at the top of your screen, and you carry on. Hermes writes down your words, on this computer or online, depending on its settings.",
     behindDesk: "Your desktop gives the keys and places the answer: it may open elsewhere, or take the keyboard.",
     behindOff: "Off: these keys are not free. They let you ask without leaving your window.",
+    behindNone: "Off. It lets you ask without leaving your window.",
+    off: "Off",
     place: "Where the capsule sits",
     placeText: "For the short press. At the top: under the notch if your screen has one, otherwise just below the menu bar.",
     placeFree: "Where I put it",
@@ -353,6 +355,8 @@ const LOCALES = {
     behindText: "Appuie, parle, appuie encore : la réponse s'écrit en haut de l'écran, et toi tu continues. Hermes transcrit ta voix, sur cet ordinateur ou en ligne, selon ses réglages.",
     behindDesk: "Ton bureau donne les touches et place la réponse : elle peut s'ouvrir ailleurs, ou prendre le clavier.",
     behindOff: "Éteint : ces touches ne sont pas libres. Elles permettent de demander sans quitter ta fenêtre.",
+    behindNone: "Éteint. Il permet de demander sans quitter ta fenêtre.",
+    off: "Éteint",
     place: "Place de la capsule",
     placeText: "Pour l'appui court. En haut : sous l'encoche si ton écran en a une, sinon juste sous la barre des menus.",
     placeFree: "Où je la pose",
@@ -592,6 +596,8 @@ const LOCALES = {
     behindText: "Pulsa, habla, pulsa otra vez: la respuesta se escribe en la parte de arriba de la pantalla, y tú sigues con lo tuyo. Hermes transcribe tu voz, en este ordenador o en línea, según sus ajustes.",
     behindDesk: "Tu escritorio da las teclas y coloca la respuesta: puede abrirse en otro sitio o quedarse con el teclado.",
     behindOff: "Apagado: estas teclas no están libres. Sirven para pedir algo sin salir de tu ventana.",
+    behindNone: "Apagado. Sirve para pedir algo sin salir de tu ventana.",
+    off: "Apagado",
     place: "Lugar de la cápsula",
     placeText: "Para la pulsación corta. Arriba: bajo el notch si tu pantalla lo tiene; si no, justo debajo de la barra de menús.",
     placeFree: "Donde la pongo",
@@ -831,6 +837,8 @@ const LOCALES = {
     behindText: "Drücken, sprechen, noch einmal drücken: Die Antwort steht oben am Bildschirm, und du machst weiter. Hermes schreibt deine Worte auf, auf diesem Computer oder online, je nach seinen Einstellungen.",
     behindDesk: "Dein Desktop gibt die Tasten vor und platziert die Antwort: Sie kann woanders erscheinen oder die Tastatur übernehmen.",
     behindOff: "Aus: Diese Tasten sind nicht frei. Mit ihnen fragst du, ohne dein Fenster zu verlassen.",
+    behindNone: "Aus. Damit fragst du, ohne dein Fenster zu verlassen.",
+    off: "Aus",
     place: "Platz der Kapsel",
     placeText: "Für das kurze Drücken. Oben: unter der Notch, wenn dein Bildschirm eine hat, sonst direkt unter der Menüleiste.",
     placeFree: "Wo ich sie hinlege",
@@ -1034,7 +1042,7 @@ const CSS = `
 .tal-note{font-size:var(--tal-small);line-height:1.5;color:var(--tal-mute);text-wrap:pretty}.tal-told{color:var(--tal-ink)}
 .tal .tal-glass+.tal-note{margin-top:9px}
 .tal-say{margin-top:18px}.tal .tal-say ul{display:grid;gap:3px;margin-top:3px}
-.tal .tal-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;margin-top:18px;align-items:baseline;font-size:var(--tal-small)}.tal-keys dt{display:grid;gap:3px;justify-self:start;font-weight:500}.tal .tal-keys small{font-size:var(--tal-small);font-weight:400;color:var(--tal-ink)}.tal-keys dd{line-height:1.5;color:var(--tal-mute)}
+.tal .tal-keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;margin-top:18px;align-items:baseline;font-size:var(--tal-small)}.tal-keys dt{display:grid;gap:3px;justify-self:start;font-weight:500}.tal .tal-keys small{font-size:var(--tal-small);font-weight:400;color:var(--tal-ink)}.tal-keys dd{line-height:1.5;color:var(--tal-mute)}.tal .tal-keys .tal-select{margin-top:6px}
 .tal-guard{display:grid;gap:14px}
 .tal .tal-never{display:grid;gap:3px;margin-top:2px}.tal-never li{padding-left:14px;position:relative}.tal-never li::before{content:"";position:absolute;left:2px;top:.62em;width:4px;height:4px;border-radius:50%;background:var(--tal-faint)}
 .tal-add form{display:flex;gap:6px;margin-top:8px}.tal .tal-add form+.tal-note{margin-top:7px}
@@ -1732,7 +1740,7 @@ function More({ title, children }) {
   return jsxs('details', { className: 'tal-more', children: [jsxs('summary', { children: [chevron, title] }), jsx('dl', { children: children.map(([name, text]) => jsxs('div', { children: [name ? jsx('dt', { children: name }) : null, jsx('dd', { children: text })] }, text)) })] })
 }
 
-const SECOND = 'ctrl+shift+space' // asks without the capsule, on Windows and Linux (BEHIND in companion/main.js)
+const SECOND = 'ctrl+shift+space' // asks without the capsule, on Windows and Linux, unless others were chosen (BEHIND in companion/main.js)
 
 const BLUE = { mac: '#2156db', pc: '#3b82f6' } // the capsule's own when the person chose none (app/…/Orb.swift, companion/orb.js)
 
@@ -1742,8 +1750,10 @@ function Talk({ state, t }) {
   const ways = [[t('wayWrite'), t('wayWriteText')], [t('wayHermes'), t('wayHermesText')], ...(alone(state) ? [] : [[t('wayLong'), t('wayLongText')]]), [t('wayClose'), t('wayCloseText')]]
   const works = state.shortcut !== null && (state.running || !noKeys(state)), held = works && canHold(state)
   const second = state.behind_shortcut, desk = noKeys(state) // null: it cannot be had. An app from before, or a Mac, says nothing of it
+  const none = state.behind_keys === 'off', unnamed = desk || none || state.behind_keys === ''
   const list = [...(held ? [['[KEY]', t('keyShort'), t('pressShort')], ['[KEY]', t('keyLong'), t('pressLong')]] : []),
-    ...(second || second === null ? [[desk ? t('behindName') : '[KEY]', t(second ? 'behindText' : 'behindOff') + (desk && second ? ' ' + t('behindDesk') : ''), '', SECOND]] : []),
+    ...(second || second === null || none ? [[unnamed ? t('behindName') : '[KEY]', t(none ? 'behindNone' : second ? 'behindText' : 'behindOff') + (desk && second ? ' ' + t('behindDesk') : ''), '', state.behind_keys || SECOND,
+      state.behind_keys !== undefined && state.shortcuts?.length ? jsx(SecondKeys, { state, t }) : null]] : []),
     [t('_lang') === 'fr' ? '[Échap]' : '[Esc]', t('keyEsc')], ...(works && !held ? [['[KEY]', t('keyAgain')]] : []), ...(mac ? [[t('mouse'), t('keyMouse')]] : [])]
   return jsxs('section', { children: [
     jsx('h2', { children: t('talkTitle') }),
@@ -1753,7 +1763,7 @@ function Talk({ state, t }) {
     ] }),
     jsx('p', { className: 'tal-note', children: t(canHold(state) ? 'capsuleTextHeld' : second ? 'capsuleTextBehind' : 'capsuleText') }),
     jsxs('div', { className: 'tal-say', children: [jsx('h3', { children: t('sayTitle') }), jsxs('ul', { children: [jsx('li', { children: t('sayShare') }), jsx('li', { children: t('sayClick') })] })] }),
-    jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press, its = keys]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys: its, t }), press ? jsx('small', { children: press }) : null] }), jsx('dd', { children: text })] }, text)) }),
+    jsx('dl', { className: 'tal-keys', children: list.map(([key, text, press, its = keys, pick]) => jsxs(Fragment, { children: [jsxs('dt', { children: [jsx(Rich, { text: key, keys: its, t }), press ? jsx('small', { children: press }) : null] }), jsxs('dd', { children: [text, pick] })] }, pick ? 'second' : text)) }),
     jsx(More, { title: t('waysTitle'), children: ways })
   ] })
 }
@@ -1997,15 +2007,32 @@ function Past({ t }) {
   ] })
 }
 
-/** The keys that call it. Refused, the old ones stay: the sentence names those that are taken. */
-function ShortcutRow({ state, t, at }) {
+/** Other keys. Refused, the old ones stay: the sentence names those that are taken. */
+function useKeys(cmd, t) {
   const [refused, setRefused] = useState(null)
   const read = id => (id ? keyNames(id, t).join(' + ') : t('byHand'))
-  const taken = refused?.taken || (state.shortcut === null && !refused && state.keys) || ''
   const choose = async id => {
-    const answer = await quiet('shortcut', { which: id })
+    const answer = await quiet(cmd, { which: id })
     setRefused(answer?.ok ? null : answer?.error === 'taken' ? { taken: id } : { why: why(answer, t) })
   }
+  return [refused, read, choose]
+}
+
+/** The keys that ask without the capsule, or none: never those that call it. */
+function SecondKeys({ state, t }) {
+  const [refused, read, choose] = useKeys('behind_shortcut', t)
+  const name = id => (id === 'off' ? t('off') : read(id))
+  return jsxs(Fragment, { children: [
+    refused ? jsx('p', { className: 'tal-told', role: 'alert', children: refused.why || t('shortcutTaken').replace('[KEYS]', read(refused.taken)) }) : null,
+    jsx(Pick, { name: t('behindName'), label: name(state.behind_keys), children: () => [...state.shortcuts, 'off'].map(id =>
+      jsx(Option, { on: state.behind_keys === id, again: state.behind_shortcut === null, off: id === state.keys, label: name(id), onPick: () => void choose(id) }, id)) })
+  ] })
+}
+
+/** The keys that call it. */
+function ShortcutRow({ state, t, at }) {
+  const [refused, read, choose] = useKeys('shortcut', t)
+  const taken = refused?.taken || (state.shortcut === null && !refused && state.keys) || ''
   return jsx(Row, {
     title: t('shortcut'), told: Boolean(taken), error: refused?.why,
     sub: taken ? t('shortcutTaken').replace('[KEYS]', read(taken)) : t('shortcutText') + (onMac(state) ? ' ' + t('shortcutOther') : ''),

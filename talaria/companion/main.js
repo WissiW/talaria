@@ -48,7 +48,7 @@ function keep (chosen) {
 }
 
 const SHORTCUTS = { 'ctrl+space': 'Control+Space', 'ctrl+alt+space': 'Control+Alt+Space', 'ctrl+shift+space': 'Control+Shift+Space' }
-const BEHIND = 'Control+Shift+Space'  // the bubble's, unless they already call Talaria
+const BEHIND = 'Control+Shift+Space'  // the bubble's, unless others were chosen, or none: ''
 const idOf = keys => Object.keys(SHORTCUTS).find(id => SHORTCUTS[id] === keys) || ''   // '' for others, written by hand in the file
 
 let capsule = null
@@ -299,17 +299,18 @@ function start () {
   ipcMain.on('top:close', () => behind.close())
   ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 
+  let second = config().behind ?? BEHIND
   /** The bubble's keys, unless they call Talaria or another program has them: no others are taken for it. */
   const takeBehind = () => {
-    if (!session.behindShortcut) session.behindShortcut = globalShortcut.register(BEHIND, () => behind.press()) ? BEHIND : null
+    if (second && !session.behindShortcut) session.behindShortcut = globalShortcut.register(second, () => behind.press()) ? second : null
   }
 
-  /** The new keys are taken before the old ones go: refused, nothing changes. */
-  const swapShortcut = (id, keys) => {
-    if (!globalShortcut.register(keys, () => session.toggle())) return 'taken'
-    if (!keep({ hotkey: keys })) { globalShortcut.unregister(keys); return 'not_kept' }
-    if (session.shortcut) globalShortcut.unregister(session.shortcut)
-    Object.assign(session, { shortcut: keys, keys: id })
+  /** The new keys are taken before the old ones go: refused, nothing changes. '' takes none. */
+  const swap = (which, keys, press, chosen) => {
+    if (keys && !globalShortcut.register(keys, press)) return 'taken'
+    if (!keep(chosen)) { if (keys) globalShortcut.unregister(keys); return 'not_kept' }
+    if (session[which]) globalShortcut.unregister(session[which])
+    session[which] = keys
     return ''
   }
   const takeShortcut = id => {
@@ -317,9 +318,22 @@ function start () {
     if (!session.shortcuts.includes(id)) return 'unknown_choice'
     if (session.shortcut === keys) return ''
     if (session.behindShortcut === keys) { globalShortcut.unregister(keys); session.behindShortcut = null }
-    const refused = swapShortcut(id, keys)
+    const refused = swap('shortcut', keys, () => session.toggle(), { hotkey: keys })
+    if (!refused) session.keys = id
     takeBehind()   // back if refused, or if the old ones were these
     return refused
+  }
+  const chooseBehind = id => {
+    const keys = id === 'off' ? '' : SHORTCUTS[id]
+    if (id !== 'off' && !session.shortcuts.includes(id)) return 'unknown_choice'
+    if (id === session.keys) return 'taken'   // they call Talaria
+    if (session.behindShortcut === keys) return ''
+    const refused = swap('behindShortcut', keys, () => behind.press(), { behind: keys })
+    if (refused) return refused
+    second = keys
+    session.behindKeys = id
+    if (!keys) behind.close()   // nothing is left to say « that is all » to its microphone
+    return ''
   }
 
   link = new Link(async (command, request) => {
@@ -356,6 +370,12 @@ function start () {
         session.changed()
         break
       }
+      case 'behind_shortcut': {
+        const refused = chooseBehind(String(request.which || ''))
+        if (refused) return { ok: false, error: refused, state: session.snapshot() }
+        session.changed()
+        break
+      }
       case 'history': return { ok: true, sessions: history.list() }
       case 'conversation': {
         const found = history.read(String(request.which || ''))
@@ -381,6 +401,7 @@ function start () {
   const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY))
   session.shortcuts = wayland ? [] : Object.keys(SHORTCUTS)
   session.keys = idOf(config().hotkey || 'Control+Space')
+  session.behindKeys = second ? idOf(second) : 'off'
   link.start(() => session.snapshot())
 
   const shortcut = SELFTEST ? '' : config().hotkey || 'Control+Space'

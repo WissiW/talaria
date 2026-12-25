@@ -846,6 +846,41 @@ test('Windows and Linux: the second shortcut, on, off or given by the desktop, a
   }
 })
 
+test('Windows and Linux: other keys for the second shortcut, or none, chosen where it is shown', async () => {
+  for (const language of LANGUAGES) {
+    const answers = {}
+    const on = { ...PC, behind_shortcut: 'Control+Shift+Space', behind_keys: 'ctrl+shift+space' }
+    const page = await open(on, { language, answers })
+    const { words } = page, named = (...keys) => plain(keys.map(key => words[key]).join(' + '))
+    const alt = named('key_ctrlPc', 'key_alt', 'key_space'), shift = named('key_ctrlPc', 'key_shiftPc', 'key_space')
+    const place = () => page.find(node => has(node, 'tal-keys'))[0]
+    const lines = () => all(place(), node => node.type === 'item')
+    const pick = async label => { await lines().find(node => text(node) === plain(label)).props.onSelect(); await settle() }
+    assert.deepEqual(lines().map(node => [text(node), node.props['aria-checked'], Boolean(node.props.disabled)]),
+      [[named('key_ctrlPc', 'key_space'), false, true], [alt, false, false], [shift, true, false], [words.off, false, false]], 'not the keys that call Talaria')
+    answers.behind_shortcut = { ok: false, error: 'taken' }
+    await pick(alt)
+    assert.deepEqual(page.sent, [{ cmd: 'behind_shortcut', which: 'ctrl+alt+space' }])
+    assert.ok(text(place()).includes(plain(words.shortcutTakenPc.replace('[KEYS]', alt))), text(place()))
+    answers.behind_shortcut = { ok: false, error: 'not_kept' }
+    await pick(alt)
+    assert.ok(text(place()).includes(plain(words.notKept)) && text(place()).includes(`${shift} ${plain(words.behindText)}`), text(place()))
+    answers.behind_shortcut = { ok: true, state: { ...on, behind_shortcut: 'Control+Alt+Space', behind_keys: 'ctrl+alt+space' } }
+    await pick(alt)
+    assert.ok(text(place()).includes(`${alt} ${plain(words.behindText)}`) && !text(place()).includes(plain(words.notKept)), text(place()))
+    answers.behind_shortcut = { ok: true, state: { ...on, behind_shortcut: '', behind_keys: 'off' } }
+    await pick(words.off)
+    assert.deepEqual(page.sent.at(-1), { cmd: 'behind_shortcut', which: 'off' })
+    assert.ok(text(place()).includes(plain(`${words.behindName} ${words.behindNone}`)) && page.text().includes(plain(words.capsuleText)), text(place()))
+    assert.equal(lines().find(node => node.props['aria-checked']).props.role && text(lines().find(node => node.props['aria-checked'])), words.off)
+    page.state({ ...on, behind_shortcut: null })   // another app has them: pressed again, they are asked for again
+    assert.ok(text(place()).includes(plain(words.behindOff)) && lines().length === 4, language)
+    // An app from before, a Mac, a desktop that gives the keys itself: nothing to choose.
+    const { behind_keys: _, ...before } = on
+    for (const none of [before, PC, RUNNING, CLOSED, { ...on, platform: 'linux', shortcuts: [] }]) { page.state(none); assert.equal(lines().length, 0, language) }
+  }
+})
+
 test('two presses and a place for the capsule: on a Mac whose app says where it is, and one click moves it', async () => {
   for (const language of LANGUAGES) {
     const page = await open({ ...RUNNING, place: 'top' }, { language })

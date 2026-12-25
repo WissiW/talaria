@@ -6,7 +6,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Windows and Linux: ask without leaving your window. Press Ctrl + Shift + Space, talk, press it again: the answer comes at
   the top of the screen. Talaria does not read or write in the page behind there yet: it offers to do it in front of you,
-  or asks you to open it.
+  or asks you to open it. Its page lets you pick other keys, or none.
 - Mac, Windows and Linux: one press on Install, and Talaria is ready. A Mac no longer needs Apple's developer tools.
 - The Talaria page shows each step of an install as it happens.
 - A locked Mac does nothing more.

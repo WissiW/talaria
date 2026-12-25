@@ -551,6 +551,51 @@ test('the bubble\'s keys held by another app: no others are taken', async t => {
   assert.deepEqual([(await r.state()).behind_shortcut, Object.keys(r.held)], [null, ['Control+Space']])
 })
 
+test('other keys for the bubble: taken before the old ones go, refused when they call Talaria or another app has them, and still there after a restart', async t => {
+  const other = 'Control+Alt+Space', full = []
+  const r = await launch(t, { platform: 'win32', config: { hermes: 'h' }, taken: keys => full.includes(keys) })
+  const ask = async which => { const { ok, error, state } = await r.link.ask('behind_shortcut', { which }); return [ok, error, state.behind_keys, state.behind_shortcut] }
+  assert.equal((await r.state()).behind_keys, 'ctrl+shift+space')
+  for (const which of ['', 'a', BEHIND, 'option+space']) assert.equal((await ask(which))[1], 'unknown_choice', which)
+  assert.deepEqual(await ask('ctrl+space'), [false, 'taken', 'ctrl+shift+space', BEHIND], 'it calls Talaria')
+  full.push(other)
+  assert.deepEqual(await ask('ctrl+alt+space'), [false, 'taken', 'ctrl+shift+space', BEHIND])
+  assert.deepEqual([Object.keys(r.held), r.kept()], [['Control+Space', BEHIND], { hermes: 'h' }], 'nothing has changed')
+  full.pop()
+  assert.deepEqual(await ask('ctrl+alt+space'), [true, undefined, 'ctrl+alt+space', other])
+  assert.deepEqual([Object.keys(r.held), r.kept()], [['Control+Space', other], { hermes: 'h', behind: other }])
+  r.brain.tell({ type: 'ready', model: 'm', behind: true })
+  r.held[other]()
+  assert.equal(r.top.visible, true)
+  // Talaria comes first: called with these, the bubble has none, and has them back afterwards.
+  const { state } = await r.link.ask('shortcut', { which: 'ctrl+alt+space' })
+  assert.deepEqual([state.shortcut, state.behind_keys, state.behind_shortcut], [other, 'ctrl+alt+space', null])
+  assert.equal((await r.link.ask('shortcut', { which: 'ctrl+space' })).state.behind_shortcut, other)
+  fs.writeFileSync(r.file, '{"hermes": "h"')
+  for (const which of ['ctrl+shift+space', 'off']) assert.deepEqual(await ask(which), [false, 'not_kept', 'ctrl+alt+space', other], which)
+  assert.deepEqual(Object.keys(r.held).sort(), [other, 'Control+Space'])
+  t.mock.timers.reset()
+  const again = await launch(t, { platform: 'win32', config: { hermes: 'h', behind: other } })
+  assert.deepEqual([(await again.state()).behind_keys, Object.keys(again.held)], ['ctrl+alt+space', ['Control+Space', other]])
+})
+
+test('the bubble off: its keys go back to the other apps, its microphone closes, and it stays off', async t => {
+  const r = await launch(t, { platform: 'win32', config: { hermes: 'h' } })
+  r.brain.tell({ type: 'ready', model: 'm', behind: true })
+  r.held[BEHIND]()
+  let { ok, state } = await r.link.ask('behind_shortcut', { which: 'off' })
+  assert.deepEqual([ok, state.behind_keys, state.behind_shortcut, state.shortcut, r.top.visible], [true, 'off', '', 'Control+Space', false])
+  assert.deepEqual([Object.keys(r.held), r.kept()], [['Control+Space'], { hermes: 'h', behind: '' }])
+  await r.link.ask('shortcut', { which: 'ctrl+shift+space' })
+  state = (await r.link.ask('shortcut', { which: 'ctrl+space' })).state
+  assert.deepEqual([state.behind_keys, state.behind_shortcut, Object.keys(r.held)], ['off', '', ['Control+Space']], 'free again, and not taken')
+  t.mock.timers.reset()
+  const again = await launch(t, { platform: 'win32', config: { hermes: 'h', behind: '' } })
+  assert.deepEqual([(await again.state()).behind_keys, Object.keys(again.held)], ['off', ['Control+Space']])
+  assert.equal((await again.link.ask('behind_shortcut', { which: 'ctrl+shift+space' })).state.behind_shortcut, BEHIND)
+  assert.deepEqual(Object.keys(again.held), ['Control+Space', BEHIND])
+})
+
 test('what is said to the bubble is never in the trace', async t => {
   const r = await launch(t, { platform: 'win32' })
   const id = r.speak()

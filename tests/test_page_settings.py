@@ -428,7 +428,7 @@ def press(page, cmd, which="", text=""):
     return asyncio.run(page.command(types.SimpleNamespace(cmd=cmd, which=which, text=text)))
 
 
-@pytest.mark.parametrize("cmd, which", [("hello", "off"), ("shortcut", "option+space"), ("quit", ""), ("autostart", "off"), ("forget", "all")])
+@pytest.mark.parametrize("cmd, which", [("hello", "off"), ("shortcut", "option+space"), ("behind_shortcut", "off"), ("quit", ""), ("autostart", "off"), ("forget", "all")])
 def test_a_setting_of_the_app_goes_to_it_and_never_opens_it(page, monkeypatch, cmd, which):
     monkeypatch.setattr(page.sys, "platform", "darwin")
     assert press(page, cmd, which)["ok"] and page.asked == [{"cmd": cmd, "text": "", "which": which}]

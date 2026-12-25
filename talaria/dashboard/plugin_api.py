@@ -38,9 +38,9 @@ steps = _load("setup_steps")
 mac_app = _load("mac_app")
 APPS = (Path.home() / "Applications" / "Talaria Live.app", Path("/Applications/Talaria Live.app"))
 COMMANDS = frozenset({"start", "stop", "mic", "cancel", "guided", "place", "permissions", "say", "choose",
-                      "history", "conversation", "forget", "install", "autostart", "update", "quit", "hello", "shortcut"})
+                      "history", "conversation", "forget", "install", "autostart", "update", "quit", "hello", "shortcut", "behind_shortcut"})
 # They answer « not running » when the app is closed: pressing one is not a wish to open it.
-QUIET = frozenset({"stop", "cancel", "mic", "say", "autostart", "quit", "hello", "shortcut", "forget"})
+QUIET = frozenset({"stop", "cancel", "mic", "say", "autostart", "quit", "hello", "shortcut", "behind_shortcut", "forget"})
 LIMIT = 1 << 20  # one state line, with its recent items, stays far below
 
 

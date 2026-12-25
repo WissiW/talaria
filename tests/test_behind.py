@@ -3,6 +3,8 @@ import base64
 import io
 import json
 import queue
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,8 +29,8 @@ def reply(content="", *calls):
 class App:
     """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order. `hands`: on Windows and Linux."""
 
-    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default, hands=None):
-        self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), io.StringIO(), [], [], []
+    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default, hands=None, out=None):
+        self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), out or io.StringIO(), [], [], []
         turns = list(turns)
 
         def complete(messages, tools, *choice):
@@ -742,3 +744,78 @@ def test_after_their_yes_it_acts_in_that_window_or_not_at_all(monkeypatch, windo
     assert bool(app.asked) is goes and ("click" in [call["action"] for call in hands.calls]) is goes
     app.say(type="task", id="t2", text="Clique sur Écrire")   # any other request is as before
     assert app.wait("done", task_id="t2")["text"] != GONE
+
+
+BUBBLE = """
+const { Behind } = require(process.argv[1] + '/behind'), { Session } = require(process.argv[1] + '/session')
+const nothing = () => {}, some = own => new Proxy(own, { get: (_, name) => own[name] || nothing })
+const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+let now = 0
+const brain = some({ send, running: () => true })
+const session = new Session({ brain, voice: some({}), hermes: some({}), history: some({}), clock: () => now, later: nothing, ui: some({
+  changed: () => { const last = session.items.at(-1); if (last && last.kind === 'talaria') send({ shown: 'capsule', text: last.text }) } }) })
+const behind = new Behind({ brain, clock: () => now, later: nothing, ui: some({
+  changed: ({ phase, said, text }) => send({ shown: phase, said, text }), front: (...asked) => session.front(...asked) }) })
+const does = {
+  speak: () => { behind.press(); now += 1000; behind.press(); behind.onAudio(behind.id, 'd2VibQ==') },
+  yes: () => { now += 1000; behind.yes() }
+}
+require('readline').createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line)
+  if (message.does) does[message.does]()
+  else if (!behind.onBrain(message)) session.onBrain(message)
+})"""
+ADDRESS = "J’ai ta réponse. Clique pour la lire."
+FRONT = "Il me faut l’écran. Je le fais devant toi ?"
+
+
+def boom():
+    raise RuntimeError("no")
+
+
+@pytest.mark.parametrize("heard, turns, there, shown, after", [
+    ("Quelle heure est-il à Tokyo ?", [reply("Vingt heures.")], INBOX, "Vingt heures.", None),
+    ("", [], INBOX, "Je n’ai rien entendu.", None),
+    ("Écris à Paul", [reply("", ("ask_agent", {"task": "Écris à Paul"}))], INBOX, "Ça, c’est pour ton agent. Ouvre Talaria et redemande-le.", None),
+    ("C'est quoi mon adresse ?", [reply("", ("recall", {})), reply("12 rue des Lilas.")], INBOX, ADDRESS, None),
+    ("C'est quoi mon adresse ?", [reply("", ("recall", {})), boom], INBOX, ADDRESS, None),
+    ("Clique sur Écrire", [reply("", ("use_screen", {"reach": ""})), reply("", ("click", {"element": 1, "label": "Écrire"})), reply("C'est fait.")], INBOX, FRONT, "C'est fait."),
+    ("Clique sur Écrire", [reply("", ("look", {}))], None, FRONT, GONE)],
+    ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "in front", "no window known"])
+def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, heard, turns, there, shown, after):
+    """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
+    if not shutil.which("node"):
+        pytest.skip("node is missing")
+    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard})
+    hands = Hands()
+    hands.windows = windows(tuple(there.values())) if there else []
+    bubble = subprocess.Popen(["node", "-e", BUBBLE, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib")],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+    late = threading.Timer(20, bubble.kill)
+    late.start()
+    try:
+        app = App(monkeypatch, *turns, hands=hands, out=bubble.stdin)
+        seen = []
+
+        def until(text):
+            for line in bubble.stdout:
+                if "shown" not in (message := json.loads(line)):
+                    app.lines.put(line)
+                    continue
+                seen.append(message)
+                if message["text"] == text:
+                    return message
+
+        def does(what):
+            bubble.stdin.write(json.dumps({"does": what}) + "\n")
+            bubble.stdin.flush()
+        does("speak")
+        last = until(shown)
+        assert last and last["said"] == heard and "Lilas" not in json.dumps(seen), seen
+        if after:
+            does("yes")
+            assert until(after)["shown"] == "capsule" and bool(hands.calls) is (after != GONE)
+    finally:
+        late.cancel()
+        bubble.kill()
+        bubble.wait()

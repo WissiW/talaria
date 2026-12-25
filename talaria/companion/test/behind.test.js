@@ -124,6 +124,20 @@ test('a personal answer waits for a click', () => {
   assert.doesNotMatch(JSON.stringify(r.state), /Lilas/)
   r.behind.read()
   assert.equal(r.state.text, '12 rue des Lilas')
+  r.tell({ type: 'error', id: r.speak(), error: 'trop long', personal: true })
+  assert.equal(r.state.text, L('behindRead'), 'a failure on the way to one too')
+  r.behind.read()
+  assert.equal(r.state.text, L('failed', 'trop long'))
+})
+
+test('this computer has lost its network: it says so, as long as it lasts', () => {
+  const r = rig()
+  const id = r.speak()
+  r.tell({ type: 'heard', id, text: 'Quelle heure est-il ?' })
+  r.tell({ type: 'wait', id, text: 'Plus de réseau.' })
+  assert.deepEqual([r.state.phase, r.state.said, r.state.text], ['thinking', 'Quelle heure est-il ?', 'Plus de réseau.'])
+  r.tell({ type: 'wait', id, text: '' })
+  assert.equal(r.state.text, L('behindSearch'))
 })
 
 test('several to choose from: they are written under the question', () => {

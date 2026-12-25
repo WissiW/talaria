@@ -63,7 +63,8 @@ class Behind {
     if (!id.startsWith('behind-')) return false
     if (id !== this.id) return true   // closed meanwhile
     if (message.type === 'heard') message.text ? this.say('thinking', L('behindSearch'), message.text) : this.end(L('behindNothing'))
-    else if (message.type === 'error') this.end(L('failed', String(message.error || '').replace(/\.$/, '')))
+    else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
+    else if (message.type === 'error') this.reply(L('failed', String(message.error || '').replace(/\.$/, '')), message.personal)
     else if (message.type === 'done') this.answer(message)
     return true
   }
@@ -76,9 +77,12 @@ class Behind {
       this.still(ASK_MS, () => this.close())
       return
     }
-    const whole = [clean(text) || L('done'), ...cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)].join('\n')
-    this.end(personal ? L('behindRead') : whole)
-    if (personal) this.hidden = whole
+    this.reply([clean(text) || L('done'), ...cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)].join('\n'), personal)
+  }
+
+  reply (text, personal) {
+    this.end(personal ? L('behindRead') : text)
+    if (personal) this.hidden = text
   }
 
   /** The click a personal answer waits for. */

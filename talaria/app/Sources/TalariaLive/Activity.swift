@@ -312,15 +312,16 @@ final class Activity: ObservableObject {
     }
 
     /// It ended before the voice confirmed it, which is given its answer only now: the next words are that answer. Not when they may still
-    /// be about the calendar, its own answer yet to be said or cut in the middle of a sentence.
+    /// be about the calendar, its own answer yet to be said, however long ago it was given, or cut in the middle of a sentence.
     func handed(_ id: String) {
-        guard id == early.id, answerUntil < Date() || dates[answerTurn] == nil, !(hush && midSentence) else { return }
+        guard id == early.id, answerUntil == .distantPast || dates[answerTurn] == nil, !(hush && midSentence) else { return }
         (answerTurn, answerUntil) = (early.turn, Date().addingTimeInterval(8))
     }
 
-    /// The voice's last words do not end a sentence.
+    /// The voice's last words do not end a sentence: « tu vois le Dr. » does not either.
     private var midSentence: Bool {
-        !".!?…".contains(items.last { $0.kind == "talaria" }?.text.trimmingCharacters(in: .whitespacesAndNewlines).last ?? ".")
+        let last = items.last { $0.kind == "talaria" }?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !".!?…".contains(last.last ?? ".") || last.range(of: "(?<![\\p{L}.])(Dr|Pr|Prof|M|Mr|Mrs|Ms|Mme|Mlle|St|Ste)\\.$", options: .regularExpression) != nil
     }
 
     func waits(_ id: String, _ text: String) { if id == workID { waiting = text } }

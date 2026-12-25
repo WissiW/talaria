@@ -197,7 +197,7 @@ extension SelfTest {
             return until(3) { !said(to).isEmpty } && ready && marks("FIN \(to) ") == 0   // else its answer was not kept until then
         }
         let doctor = "Demain, tu vois le médecin à 14 heures."
-        func secret(_ lines: [String]) -> Bool { lines.contains("talaria : " + hidden) && !lines.contains { $0.contains("médecin") || $0.contains("coup de fil") } }
+        func secret(_ lines: [String]) -> Bool { lines.contains("talaria : " + hidden) && !lines.contains { $0.contains("médecin") || $0.contains("Martin") } }
         _ = hear("J'ai quoi demain ?", "c1", after: 0.75)
         _ = voice(doctor)
         usleep(2_500_000)
@@ -218,9 +218,9 @@ extension SelfTest {
         check("Celle de l'agenda reste cachée alors, un mot dit entre-temps ou non", plain && secret(straight) && cut && secret(between) && between.last == "you : Ah oui", "\(plain), \(straight) / \(cut), \(between)")
         // The voice was cut while it said it; or has not begun to.
         _ = hear("J'ai quoi demain ?", "c5", after: 0.75)
-        _ = voice("Demain, tu vois le médecin à 14 heures,")
+        _ = voice("Demain, tu vois le Dr.")
         usleep(2_500_000)
-        let next = overdue("Combien font un et un ?", "c6"), resumes = voice(" et un coup de fil à Léa à 16 heures.")
+        let next = overdue("Combien font un et un ?", "c6"), resumes = voice(" Martin à 14 heures.")
         main { Activity.shared.begin() }
         session.testPicture(0)
         session.testHear("J'ai quoi demain ?")
@@ -228,7 +228,7 @@ extension SelfTest {
         usleep(750_000)
         session.testDelegate("c7")
         _ = until(6) { !said("c7").isEmpty }
-        usleep(1_200_000)
+        usleep(8_300_000)   // the person is still speaking
         let waits = overdue("Combien font deux et deux ?", "c8"), begins = voice(doctor)
         check("Et quand la voix a encore à en parler", next && secret(resumes) && waits && secret(begins) && begins.contains("you : Combien font deux et deux ?"), "\(next), \(resumes) / \(waits), \(begins)")
 

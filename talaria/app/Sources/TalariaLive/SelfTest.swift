@@ -10937,7 +10937,7 @@ enum SelfTest {
             main { session.testYes(number + 1) }
             spin(until: unasked + 0.6)
             main { session.testYes(number) }   // the hand was on its way
-            soon = Date().timeIntervalSince(unasked) < Pill.settled
+            soon = Date().timeIntervalSince(unasked) < 0.8   // not Pill.settled: were it shorter, this has to see it
             pause(0.4)
             still = session.testAsking != nil && acted().isEmpty
             if !soon { over() }

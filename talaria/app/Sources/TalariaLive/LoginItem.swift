@@ -68,9 +68,10 @@ enum LoginItem {
     }
 
     /// The app at this path is about to be replaced: macOS may tell one build from the next and keep both in its list. The
-    /// next one takes its place when it starts; this one takes it back if it is still open a minute later.
+    /// next one takes its place when it starts; this one takes it back if it is still open a minute later. Asked twice, it is
+    /// already gone from the list: that is not the person's no.
     static func leave(for path: String) {
-        guard installed, URL(fileURLWithPath: path).resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path else { return }
+        guard installed, !leaving, URL(fileURLWithPath: path).resolvingSymlinksInPath().path == app.resolvingSymlinksInPath().path else { return }
         let now = ask(nil)
         guard now == .on else { keep(now); return }  // removed by the person, perhaps not seen yet
         leaving = true  // gone from the list, but not by the person's choice

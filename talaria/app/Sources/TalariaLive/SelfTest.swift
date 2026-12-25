@@ -7848,6 +7848,11 @@ enum SelfTest {
         let left = (asked, list)
         starts(everyones, "4")
         check("Avant une mise à jour, l'ancienne se retire et la suivante revient", left.0 == [false] && left.1 == .off && asked == [true] && list == .on, "\(left), \(asked)")
+        replaces(everyones.path)
+        replaces(everyones.path)  // the same command again, at once
+        let twice = asked
+        starts(everyones, "5")
+        check("Deux mises à jour coup sur coup : elle garde sa place", twice.isEmpty && asked == [true] && list == .on, "\(twice), \(asked), \(list)")
         LoginItem.patience = 0.3
         replaces(everyones.path)
         Thread.sleep(forTimeInterval: 0.8)

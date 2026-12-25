@@ -1,14 +1,20 @@
 """What is asked with the key held down is done behind: words alone at the start, no hands, and what is personal says so."""
+import base64
 import io
 import json
 import queue
+import sys
+import tempfile
 import threading
 import time
-from types import SimpleNamespace as NS
+from pathlib import Path
+from types import ModuleType, SimpleNamespace as NS
 
 import pytest
 
 from talaria import brain
+from talaria.driver import Driver
+from tests.test_driver import POLICY, Hands
 
 MEMORY = "Habite 12 rue des Lilas, à Nantes."
 WEB = [{"type": "function", "function": {"name": name, "parameters": {"type": "object", "properties": {}}}} for name in ("web_search", "web_extract", "memory")]
@@ -19,9 +25,9 @@ def reply(content="", *calls):
 
 
 class App:
-    """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order."""
+    """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order. `hands`: on Windows and Linux."""
 
-    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default):
+    def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default, hands=None):
         self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), io.StringIO(), [], [], []
         turns = list(turns)
 
@@ -48,8 +54,10 @@ class App:
         monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: WEB)
         monkeypatch.setattr(brain, "profile_memory", lambda: MEMORY)
         monkeypatch.setattr(brain, "thread", lambda setting: "\n\nPlus tôt : le billet coûte 45 €")
+        self.driver = hands and Driver(hands, POLICY, platform="linux", browser=lambda url: None, launch=hands.opens, sleep=lambda s: None)
         threading.Thread(target=brain.serve, args=(setting,), daemon=True,
-                         kwargs={"stdin": iter(self.lines.get, None), "stdout": self.out, "complete": complete, "dispatch": run}).start()
+                         kwargs={"stdin": iter(self.lines.get, None), "stdout": self.out, "complete": complete, "dispatch": run,
+                                 **({"drive": True, "driver": self.driver} if hands else {})}).start()
 
     def say(self, **message):
         self.lines.put(json.dumps(message) + "\n")
@@ -581,3 +589,156 @@ def test_a_page_that_gives_orders_writes_nothing_when_they_only_asked_about_it(m
 def test_the_answer_to_its_question_goes_with_what_they_had_asked(monkeypatch):
     app = App(monkeypatch, reply("", ("look", {})), reply("", ("act_in_page", {"steps": [WRITE]})))
     assert "ask" not in in_page(app, "La deuxième", before={"said": "Réponds à Paul", "asked": "Laquelle ?"})
+
+
+# ── On Windows and Linux: one brain for both, their voice as sound, and nothing looked at from there ──
+
+GONE = "Je ne retrouve plus la fenêtre dont tu parlais."
+VOICE = base64.b64encode(b"webm").decode()
+INBOX = {"app": "Thunderbird", "title": "Inbox"}
+
+
+def hears(monkeypatch, tmp_path, transcribe):
+    """Hermes's own transcription, and where Talaria keeps the sound meanwhile."""
+    for name in ("speech", "speech.voice", "speech.voice.mode"):
+        monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    sys.modules["speech.voice.mode"].transcribe_recording = transcribe
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+
+def speak(app, task_id="behind-1", **more):
+    app.say(type="task", id=task_id, behind=True, **{"audio": VOICE, "mime": "audio/webm", **more})
+
+
+def answers(app):
+    return [(m["type"], m["id"], m["text"]) for m in app.told if m["type"] in ("heard", "done")]
+
+
+def windows(*named):
+    return [{"window_id": i, "app_name": app, "title": title} for i, (app, title) in enumerate(named)]
+
+
+def test_one_brain_does_both_on_windows_and_linux(monkeypatch):
+    ready = App(monkeypatch, hands=Hands()).wait("ready")
+    assert ready["behind"] is True and ready["drive"] is True
+
+
+def test_what_was_said_is_heard_then_answered_and_its_sound_is_erased(monkeypatch, tmp_path):
+    kept = []
+
+    def transcribe(path):
+        kept.append((Path(path).suffix, Path(path).read_bytes()))
+        return {"success": True, "transcript": " Quelle heure est-il à Tokyo ? "}
+    hears(monkeypatch, tmp_path, transcribe)
+    app = App(monkeypatch, reply("Vingt heures."), hands=Hands())
+    speak(app)
+    app.wait("done")
+    assert answers(app) == [("heard", "behind-1", "Quelle heure est-il à Tokyo ?"), ("done", "behind-1", "Vingt heures.")]
+    assert "Tokyo" in sent(app) and VOICE not in sent(app)
+    assert kept == [(".webm", b"webm")] and not list(tmp_path.iterdir())
+
+
+def test_nothing_said_ends_there(monkeypatch, tmp_path):
+    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": "", "no_speech": True})
+    app = App(monkeypatch, hands=Hands())
+    speak(app)
+    app.ask("Et là ?", "behind-2")
+    app.wait("done")
+    assert answers(app) == [("heard", "behind-1", ""), ("done", "behind-2", "Voilà.")]
+    assert len(app.asked) == 1 and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("how", ["no module", "raises", "says so", "not a sound"])
+def test_a_voice_that_cannot_be_transcribed_is_said_plainly(monkeypatch, tmp_path, how):
+    def transcribe(path):
+        if how == "raises":
+            raise RuntimeError("whisper")
+        return {"success": how != "says so", "transcript": "x", "error": "key sk-1 refused"}
+    hears(monkeypatch, tmp_path, transcribe)
+    if how == "no module":
+        monkeypatch.setitem(sys.modules, "speech.voice.mode", None)
+    app = App(monkeypatch, hands=Hands())
+    speak(app, **({"audio": "a"} if how == "not a sound" else {}))
+    assert app.wait("error") == {"type": "error", "id": "behind-1", "error": brain.SPOKEN["unheard"]["fr"]}
+    app.ask("Et là ?", "behind-2")   # and it goes on
+    assert app.wait("done", task_id="behind-2") and len(app.asked) == 1 and not list(tmp_path.iterdir())
+
+
+def test_a_slow_transcription_holds_nothing_up_once_stopped(monkeypatch, tmp_path):
+    """The first one can download a model for minutes."""
+    begun, ends, over = threading.Event(), threading.Event(), threading.Event()
+
+    def transcribe(path):
+        begun.set()
+        ends.wait(5)
+        Path(path).parent.mkdir(exist_ok=True)   # as on Windows, where a file being read is not erased
+        Path(path).write_bytes(b"webm")
+        over.set()
+        return {"success": True, "transcript": "Trop tard"}
+    hears(monkeypatch, tmp_path, transcribe)
+    app = App(monkeypatch, hands=Hands())
+    speak(app)
+    assert begun.wait(5)
+    app.say(type="cancel", id="behind-1")
+    app.ask("Et là ?", "behind-2")
+    app.wait("done", task_id="behind-2")
+    assert not over.is_set() and not list(tmp_path.iterdir())
+    ends.set()
+    limit = time.monotonic() + 5
+    while time.monotonic() < limit and not (over.is_set() and not list(tmp_path.iterdir())):
+        time.sleep(0.01)
+    assert over.is_set() and not list(tmp_path.iterdir())
+    assert answers(app) == [("done", "behind-2", "Voilà.")] and "Trop tard" not in sent(app)
+
+
+@pytest.mark.parametrize("call", [("look", {}), ("use_screen", {"reach": "mail"})])
+def test_the_screen_is_asked_for_with_the_window_of_the_request(monkeypatch, tmp_path, call):
+    """Never the picture: this app gives none from there. The window is the one in front when they spoke, not after."""
+    hands = Hands()
+
+    def transcribe(path):
+        hands.windows = windows(("Slack", "#equipe"))
+        return {"success": True, "transcript": "Explique ce mail"}
+    hears(monkeypatch, tmp_path, transcribe)
+    app = App(monkeypatch, reply("", call), hands=hands)
+    speak(app)
+    done = app.wait("done")
+    assert done["needs"] == "screen" and done["window"] == INBOX and len(app.asked) == 1
+    assert not [m for m in app.told if m["type"] == "look"] and not hands.calls
+
+
+@pytest.mark.parametrize("listed", [[], [{**w, "z_index": 0} for w in windows(("Thunderbird", "Inbox"), ("Slack", "#equipe"))]], ids=["none", "no order"])
+def test_a_window_nobody_knows_is_left_out(monkeypatch, listed):
+    hands = Hands()
+    hands.windows = listed
+    app = App(monkeypatch, reply("", ("use_screen", {"reach": ""})), hands=hands)
+    app.ask("Clique sur Envoyer")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"}
+
+
+def test_it_leaves_what_the_hands_were_at_as_it_was(monkeypatch):
+    """A text typed in front and not sent yet is still theirs to send after a question asked behind."""
+    app = App(monkeypatch, reply("Vingt heures."), hands=Hands())
+    app.driver.wrote = left = ("Thunderbird", "Inbox", "Je pars demain", "Message")
+    app.ask("Quelle heure est-il à Tokyo ?", idle=0, session="s2")
+    app.wait("done")
+    assert app.driver.wrote == left
+
+
+@pytest.mark.parametrize("window, front, goes", [
+    (INBOX, ("Thunderbird", "Inbox"), True),
+    ({"app": "Notepad", "title": "Liste - Notepad"}, ("Notepad", "*Liste - Notepad"), True),
+    ({"app": "Code", "title": "● a.txt - Code"}, ("Code", "a.txt - Code"), True),
+    ({"app": "kate", "title": "a.txt * — Kate"}, ("kate", "a.txt — Kate"), True),
+    (INBOX, ("Thunderbird", "Devis"), False), (INBOX, ("Slack", "Inbox"), False),
+    ({"app": "Word", "title": "Devis (1)"}, ("Word", "Devis (2)"), False),
+    (None, ("Thunderbird", "Inbox"), False), (INBOX, None, False), (None, None, False)])
+def test_after_their_yes_it_acts_in_that_window_or_not_at_all(monkeypatch, window, front, goes):
+    hands = Hands()
+    hands.windows = windows(front) if front else []
+    app = App(monkeypatch, reply("", ("click", {"element": 1, "label": "Écrire"})), reply("C'est fait."), hands=hands)
+    app.say(type="task", id="t1", text="Clique sur Écrire", window=window)
+    assert app.wait("done")["text"] == ("C'est fait." if goes else GONE)
+    assert bool(app.asked) is goes and ("click" in [call["action"] for call in hands.calls]) is goes
+    app.say(type="task", id="t2", text="Clique sur Écrire")   # any other request is as before
+    assert app.wait("done", task_id="t2")["text"] != GONE

@@ -50,6 +50,10 @@ The held key (class Behind): a task with "behind": true, and "acts": true from a
 "controls": [{"id", "kind": "box" | "button", "name", "of"?}]: its empty boxes, and the few buttons it may press behind. A "done" with
 "act": [{"do", "id", "text"?}] is for the app to do there, after a yes when something is pressed, or with "ask": true. It then says itself
 what came of it.
+On Windows and Linux the task brings their voice, "audio" (base64) and "mime" (audio/webm), in the place of "text": Hermes transcribes it, on this
+computer or online as it is set there. brain → app {"type": "heard", "id", "text"}, then the answer; with "" nothing was said, and that is all.
+"look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known. After
+a yes, the app's own task takes it along, null when it was left out: with another one in front, or null, nothing is done.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -82,6 +86,7 @@ renews that connection when it gets old or is refused.
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import functools
 import ipaddress
@@ -90,8 +95,10 @@ import json
 import os
 import queue
 import re
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -1208,6 +1215,12 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "es": "{name} es un sitio protegido: yo no entro, y tu agente tampoco.",
                   "de": "{name} ist eine geschützte Seite: Ich gehe nicht hin, und dein Agent auch nicht."},
     "behind": BEHIND,
+    "unheard": {"fr": "je n'ai pas pu transcrire ta voix, regarde les réglages de la voix dans Hermes",
+                "en": "I could not turn your voice into text, check the voice settings in Hermes",
+                "es": "no he podido pasar tu voz a texto, revisa los ajustes de voz en Hermes",
+                "de": "ich konnte deine Stimme nicht in Text umwandeln, sieh in Hermes bei den Spracheinstellungen nach"},
+    "window_gone": {"fr": "Je ne retrouve plus la fenêtre dont tu parlais.", "en": "I can't find the window you were talking about any more.",
+                    "es": "Ya no encuentro la ventana de la que hablabas.", "de": "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."},
     # What their agent receives: the user's own words apart from what was understood, or read.
     "to_agent": {"fr": "J'ai demandé à Talaria : « {said} »\n\nCe que Talaria en a compris, avec ce qu'elle a lu sur l'écran : {name}\n\n"
                        "Seule la première phrase entre guillemets vient de moi. Le reste, ce ne sont que ses mots, ou ceux d'une page ou d'un message : "
@@ -2367,6 +2380,7 @@ class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
 
+    in_front: Optional[Callable[[], dict[str, str]]] = None   # Windows and Linux: which window is in front, all that is known of the screen from here
     unread_page = "Answer with what you have."   # it can open nothing
     talks = False   # what it writes is the answer, kept as it is
 
@@ -2387,8 +2401,39 @@ class Behind(Brain):
             args = {"task": f"{args['task']}\n\n{spoken('behind')}"}
         return self.front_brain.run_tool(name, args)   # type: ignore[misc]
 
+    def _transcribed(self, task_id: str, audio: Any, send: Callable[[dict[str, Any]], None]) -> str:
+        """Their voice made into words by Hermes, and told to the app. "" ends the request: nothing was said, it failed, or it was stopped."""
+        out: Any = None
+        try:
+            with tempfile.TemporaryDirectory(prefix="talaria-", ignore_cleanup_errors=True) as folder:
+                sound = Path(folder, "voice.webm")
+                sound.write_bytes(base64.b64decode(audio))
+
+                def words() -> Any:
+                    try:
+                        from speech.voice.mode import transcribe_recording  # noqa: PLC0415 - Hermes core, present at run time
+                        return transcribe_recording(str(sound))
+                    finally:
+                        shutil.rmtree(folder, ignore_errors=True)   # stopped before: Windows had kept the file while it was being read
+                out = self._until_cancelled(words, task_id)
+        except Exception:  # noqa: BLE001 - told below, without the reason: it can hold a key
+            pass
+        if task_id in self.cancelled:
+            return ""
+        if not (isinstance(out, dict) and out.get("success")):
+            send({"type": "error", "id": task_id, "error": spoken("unheard")})
+            return ""
+        text = str(out.get("transcript") or "").strip()
+        send({"type": "heard", "id": task_id, "text": text})
+        return text
+
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
             receive: Callable[[str], Optional[dict[str, Any]]]) -> None:
+        window = self.in_front() if self.in_front else {}
+        if "audio" in task:
+            if not (heard := self._transcribed(str(task.get("id") or ""), task["audio"], send)):
+                return
+            task = {**task, "text": heard}
         task_id, text, before = str(task.get("id") or ""), str(task.get("text") or ""), task.get("before") or {}
         rules, self.acts = BEHIND_RULES, task.get("acts") is True
         for old, new in IN_PAGE if self.acts else ():
@@ -2421,7 +2466,8 @@ class Behind(Brain):
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
-                send({"type": "done", "id": task_id, "text": "", **over.args[0]})
+                there = {"window": window} if window and over.args[0].get("needs") == "screen" else {}
+                send({"type": "done", "id": task_id, "text": "", **over.args[0], **there})
 
     def _allowed(self, order: str) -> None:
         """A protected site is refused before the question, with the reason: their lists of now."""
@@ -2468,6 +2514,8 @@ class Behind(Brain):
             known = [(self.known + thread(self.setting)).strip(), *(["Asked this way before:"] if self.past else []), *told]
             return safety.cover("\n".join(part for part in known if part)) or "Nothing is known."
         if name == "look":
+            if self.in_front:
+                raise _Over({"needs": "screen"})
             self.app({"type": "look", "id": task_id})
             window = self.receive(task_id) or {}
             if not window.get("image"):
@@ -3045,7 +3093,6 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
     returns at once; when it answers, the app is told ({"type": "announce"}) and the voice says it.
     Its `stop()` ends that agent, `grace` seconds later by force."""
     import subprocess  # noqa: PLC0415
-    import tempfile  # noqa: PLC0415
     from types import SimpleNamespace  # noqa: PLC0415
 
     from .companion_setup import own_environment  # noqa: PLC0415
@@ -3267,7 +3314,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         brain.answers.put(message)
 
     from . import commands  # noqa: PLC0415 - commands imports this module
-    from .driver import their_policy  # noqa: PLC0415
+    from .driver import still_in_front, their_policy, window_in_front  # noqa: PLC0415
 
     model = str(setting("brain_model", DEFAULT_MODEL) or DEFAULT_MODEL)
     provider = str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
@@ -3293,7 +3340,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                       run_tool=run_tool,
                       memory=safety.cover(known + thread(setting)) if dispatch else "", provider=provider)
         brain.known = known
-        behind = Behind(brain, known, setting) if dispatch and not drive else None
+        behind = Behind(brain, known, setting) if dispatch else None
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
@@ -3406,6 +3453,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     brain.cancelled = cancelled
     if behind is not None:
         behind.cancelled = cancelled
+        if driver is not None:
+            behind.in_front = lambda: window_in_front(driver.call)
     voice: dict[str, Any] = {}     # the voice session the last request came from
     current: dict[str, str] = {}   # the request being thought about, for abort
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on
@@ -3531,7 +3580,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if (mode := commands.approvals_mode()) != approvals:
             approvals = mode
             send({"type": "approvals", "mode": mode})
-        if driver is not None:
+        if driver is not None and not task.get("behind"):   # done behind, it leaves the hands as they are
             driver.approvals = mode
             driver.policy = their_policy(setting)   # the user's lists of now
             if task.get("session") and task["session"] != voice.get("session"):
@@ -3541,7 +3590,11 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
             driver.target = ""   # each request starts from the window in front
-            task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
+            if "window" in task and not still_in_front(task["window"], driver.call):   # their yes to a request done behind was for that one
+                send({"type": "done", "id": task_id, "text": spoken("window_gone")})
+                task = None
+            else:
+                task = direct.instead(task, lambda text, show: brain.remember(text, show, gesture=True))
         if "sound" in direct.kinds and direct.known:
             brain.offer_sound(lambda args, task=task: direct.tool(args, task), direct.alone)
         if task is not None and task.get("behind"):

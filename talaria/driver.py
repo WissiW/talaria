@@ -748,6 +748,20 @@ def front_windows(call: Callable[[dict[str, Any]], Any]) -> Optional[list[tuple[
     return [(w.get("window_id"), str(w["app_name"]), str(w.get("title") or "")) for w in rows] if all(w.get("app_name") for w in rows) else None
 
 
+def window_in_front(call: Callable[[dict[str, Any]], Any]) -> dict[str, str]:
+    """The app and the title of the window in front; {} when nobody knows which one it is."""
+    front = front_windows(call) or []
+    return {"app": front[0][1], "title": front[0][2]} if len(front) == 1 else {}
+
+
+def still_in_front(window: Any, call: Callable[[dict[str, Any]], Any]) -> bool:
+    """`window`, as it was told: its title may have gained or lost the mark of a document that was changed."""
+    def bare(w: dict[str, str]) -> tuple[Any, str]:
+        return w.get("app"), re.sub(r"[\s*●•]+", " ", str(w.get("title") or "")).strip()
+    now = window_in_front(call)
+    return bool(now) and isinstance(window, dict) and bare(window) == bare(now)
+
+
 # ── The driver ───────────────────────────────────────────────────────────────
 
 class Stopped(Exception):

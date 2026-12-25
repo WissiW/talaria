@@ -498,14 +498,14 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
             return "session" if state.get("phase", "idle") != "idle" else "behind" if state.get("behind") else ""
         while (use := uses()):   # never in the middle of a session, nor of what is done with the key held down
             if not told:
-                out(tr("Talaria est en train de servir : la nouvelle version s'ouvrira dès que tu l'auras fermée.",
-                       "Talaria is in use: the new version opens as soon as you close it.",
-                       "Talaria se está usando: la nueva versión se abrirá en cuanto la cierres.",
-                       "Talaria wird gerade benutzt: Die neue Version öffnet sich, sobald du sie schließt.") if use == "session" else
-                    tr("Talaria fait encore quelque chose pour toi : la nouvelle version s'ouvrira dès qu'elle aura fini.",
-                       "Talaria is still doing something for you: the new version opens as soon as it is done.",
-                       "Talaria todavía está haciendo algo para ti: la nueva versión se abrirá en cuanto termine.",
-                       "Talaria erledigt noch etwas für dich: Die neue Version öffnet sich, sobald das fertig ist."))
+                out(tr("Talaria est en train de servir : elle redémarrera dès que tu l'auras fermée.",
+                       "Talaria is in use: it restarts as soon as you close it.",
+                       "Talaria se está usando: se reiniciará en cuanto la cierres.",
+                       "Talaria wird gerade benutzt: Sie startet neu, sobald du sie schließt.") if use == "session" else
+                    tr("Talaria fait encore quelque chose pour toi : elle redémarrera dès qu'elle aura fini.",
+                       "Talaria is still doing something for you: it restarts as soon as it is done.",
+                       "Talaria todavía está haciendo algo para ti: se reiniciará en cuanto termine.",
+                       "Talaria erledigt noch etwas für dich: Sie startet neu, sobald das fertig ist."))
                 told = True
             pause(1.0)
         if not (link.ask({"cmd": "quit"}) or {}).get("ok"):   # an app from before 0.18: macOS may ask whether Hermes may close it
@@ -523,7 +523,9 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
                 break
             pause(2.0)
         if was_open:
-            out(tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version.")
+            # The same app opens again too: the plugin it works with may be a newer one.
+            out((tr("Talaria Live relancée.", "Talaria Live restarted.", "Talaria Live reiniciada.", "Talaria Live neu gestartet.") if done.get("same") else
+                 tr("Talaria Live relancée sur la nouvelle version.", "Talaria Live restarted on the new version."))
                 if opened else
                 tr("Talaria Live est à jour mais ne s'est pas rouverte : ouvre-la depuis Applications.",
                    "Talaria Live is up to date but did not reopen: open it from Applications."))

@@ -80,7 +80,7 @@ jobs:
           \`hermes talaria app\` and the Install button of the Talaria page take this file by themselves and check it. It is not meant to
           be opened by hand: it has no Apple Developer signature, and macOS refuses it when a browser downloaded it.
 
-          To check where it comes from: \`gh attestation verify Talaria-Live-mac.zip --repo $GH_REPO\`
+          To check where it comes from: \`gh attestation verify Talaria-Live-mac.zip --repo $GH_REPO --signer-workflow $GH_REPO/.github/workflows/mac-app.yml\`
 
           Source code: this repository at that commit. License: AGPL-3.0.
           EOF

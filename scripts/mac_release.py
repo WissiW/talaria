@@ -84,6 +84,11 @@ def archive(folder: Path) -> bytes:
     return out.getvalue()
 
 
+def other(kept: "dict | None", said: dict) -> list[str]:
+    """What the prebuilt.json of these sources says otherwise than this build. A wrong cdhash alone, and every Mac refuses the app."""
+    return [name for name in said if kept and name != "commit" and kept[name] != said[name]]
+
+
 def build(out: Path, work: Path = WORK) -> None:
     work.mkdir()   # not there: nobody else's files go in
     try:
@@ -99,9 +104,8 @@ def build(out: Path, work: Path = WORK) -> None:
                 "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "cdhash": cdhashes(app)}
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    kept = mac_app.ready()
-    if kept and kept["sha256"] != said["sha256"]:
-        sys.exit(f"these sources gave another app before: {kept['sha256']}, now {said['sha256']}")
+    if wrong := other(mac_app.ready(), said):
+        sys.exit(f"these sources gave another app before, or prebuilt.json was changed by hand: {wrong}")
     out.mkdir(parents=True, exist_ok=True)
     (out / mac_app.ARCHIVE).write_bytes(data)
     (out / "prebuilt.json").write_text(json.dumps(said, indent=2) + "\n", encoding="utf-8")

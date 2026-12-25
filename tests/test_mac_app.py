@@ -72,6 +72,7 @@ class Mac:
         for name in mac_app.FILES:
             (self.dest / name).parent.mkdir(parents=True, exist_ok=True)
             (self.dest / name).write_text(f"{text} {name}")
+        (self.dest / mac_app.PROGRAM).chmod(0o755)
 
     def install(self, **how):
         return mac_app.install(self.dest, how.pop("hermes", "/bin/hermes"), support=self.support, env={"PATH": "/usr/bin"},
@@ -148,7 +149,7 @@ def test_a_mac_too_old_downloads_nothing(mac):
 
 # ── The download ───────────────────────────────────────────────────────────
 class Cut(io.BytesIO):
-    def read(self, *a):
+    def read1(self, *a):
         raise http.client.IncompleteRead(b"half")   # neither an OSError nor a ValueError
 
 
@@ -176,11 +177,26 @@ def test_a_file_that_never_ends_is_not_read_to_its_end(mac, monkeypatch):
     asked = []
 
     class Endless(io.BytesIO):
-        def read(self, size=-1):
+        def read1(self, size=-1):
             asked.append(size)
             return b"x" * size
     monkeypatch.setattr(mac_app, "_open", lambda url, timeout: Endless())
-    assert mac.install()["error"] == "bad_download" and asked == [len(mac.archive) + 1]
+    assert mac.install()["error"] == "bad_download" and sum(asked) == len(mac.archive) + 1
+
+
+def test_a_download_that_barely_moves_is_given_up(mac, monkeypatch):
+    """One byte now and then: no read is ever late, and the page would say that it downloads for as long."""
+    clock = [0.0]
+
+    class Slow(io.BytesIO):
+        def read1(self, size=-1):
+            clock[0] += 15
+            return super().read1(1)
+    mac.there()
+    monkeypatch.setattr(mac_app, "_open", lambda url, timeout: Slow(mac.archive))
+    monkeypatch.setattr(mac_app.time, "monotonic", lambda: clock[0])
+    done = mac.install()
+    assert done["error"] == "download" and 0 < clock[0] <= 20 * 60 and mac.untouched()
 
 
 class Web(urllib.request.HTTPSHandler):
@@ -257,6 +273,30 @@ def test_the_same_app_is_not_downloaded_again(mac):
     assert mac.install() == {"ok": True, "same": True} and mac.asked == [] and mac.left == []
     (mac.dest / mac_app.FILES[-1]).unlink()   # codesign does not see that one missing
     assert mac.install()["ok"] and len(mac.asked) == 1 and (mac.dest / mac_app.FILES[-1]).exists()
+
+
+@pytest.mark.parametrize("why", ["marked", "not run"])
+def test_the_same_app_that_cannot_open_is_replaced(mac, monkeypatch, why):
+    """Dragged from a browser's download, it has macOS's mark: "already up to date" would leave the person there for good."""
+    mac.there("new")
+    if why == "marked":
+        monkeypatch.setattr(mac_app, "_marked", lambda app: app == mac.dest / mac_app.NAME)
+    else:
+        monkeypatch.setattr(mac_app.os, "access", lambda path, how: False)
+    assert mac.install() == {"ok": True, "same": False} and len(mac.asked) == 1
+
+
+def test_two_installs_at_once_both_say_what_is_there(mac, monkeypatch):
+    """The page's button and the terminal: the other one has just put the app this one brings."""
+    real = Path.rename
+
+    def rename(self, to):
+        if Path(to).name == mac_app.NAME:
+            mac.there("new")
+            raise OSError(66, "Directory not empty")
+        return real(self, to)
+    monkeypatch.setattr(Path, "rename", rename)
+    assert mac.install() == {"ok": True, "same": True} and mac.program() == "new"
 
 
 def test_the_old_app_comes_back_when_the_new_one_cannot_be_put(mac, monkeypatch):

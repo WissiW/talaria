@@ -15,7 +15,7 @@ an answer within a few days, and credit in the fix if you wish.
 On a Mac, the plugin downloads Talaria Live already built from this repository's releases. What is checked, and what that proves:
 
 - **It is the published file.** `talaria/app/prebuilt.json`, in the plugin, holds its size and SHA-256. A file that differs is
-  deleted, and nothing is installed. The address is written in the plugin's code (`talaria/mac_app.py`), not in that file.
+  never installed: your Mac builds the app itself if it has Apple's command line tools; if not, nothing changes. The address is written in the plugin's code (`talaria/mac_app.py`), not in that file.
 - **It is for the sources you have.** The same file holds a mark of the sources it was built from. If yours are others, the app is
   built on your Mac instead.
 - **It was not damaged on the way.** macOS verifies its signature, and that it is the expected one. It is an ad-hoc signature: it
@@ -26,7 +26,8 @@ yourself, with the first 16 characters of `sources` in `prebuilt.json`:
 
 ```sh
 gh release download app-<those 16 characters> --repo otsoa-dubief/talaria --pattern Talaria-Live-mac.zip
-gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria
+gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria \
+  --signer-workflow otsoa-dubief/talaria/.github/workflows/mac-app.yml
 shasum -a 256 Talaria-Live-mac.zip      # the sha256 of prebuilt.json
 ```
 

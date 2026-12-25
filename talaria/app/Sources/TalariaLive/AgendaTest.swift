@@ -87,7 +87,7 @@ extension SelfTest {
         Trace.testSink = { text in lock.withLock { traces.value.append(text) } }
         session.testSpoken = { text, to in lock.withLock { spoken.value.append((text, to)) } }
         defer { (Trace.enabled, Trace.testSink) = (traced, nil) }
-        let brain = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/agenda_brain.py").standardizedFileURL.path
+        let brain = trial("../../Tests/agenda_brain.py").path
         let diary = Diary(nil, [meeting("Dentiste", 1, 14), meeting("Appel avec Léa", 1, 16)])
         diary.answers = nil
         session.agenda = Agenda(diary.store)

@@ -485,6 +485,25 @@ def test_an_update_waits_for_the_old_app_and_opens_the_new_one_again_when_macos_
     assert lines[-1] == "Talaria Live restarted on the new version."
 
 
+def test_the_same_app_restarted_is_not_called_a_new_version(tmp_path, monkeypatch):
+    from talaria import commands
+    lines, state = [], {"open": True, "asked": 0}
+
+    def ask(message):
+        if message["cmd"] == "quit":
+            state["open"] = False
+            return {"ok": True}
+        state["asked"] += 1
+        return {"state": {"phase": "live" if state["asked"] == 1 else "idle"}}
+    monkeypatch.setenv("TALARIA_LANG", "en")
+    monkeypatch.setattr(commands.sys, "platform", "darwin")
+    monkeypatch.setattr(commands.link, "ask", ask)
+    monkeypatch.setattr(commands.mac_app, "install", lambda *a, **k: {"ok": True, "same": True})
+    commands.build_app(str(tmp_path), open_after=False, out=lines.append, pause=lambda s: None,
+                       runner=lambda a: int(a[0] == "/usr/bin/pgrep" and not state["open"]))
+    assert lines == ["✓ Talaria Live is already up to date.", "Talaria is in use: it restarts as soon as you close it.", "Talaria Live restarted."]
+
+
 def test_an_update_says_so_when_the_app_does_not_reopen(tmp_path, monkeypatch):
     from talaria import commands
     lines = []

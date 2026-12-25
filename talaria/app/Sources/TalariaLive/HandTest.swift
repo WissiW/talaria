@@ -324,7 +324,7 @@ extension SelfTest {
         if !chain { handSteps(); swept() }
         line("")
         line("La main derrière, à l'écran")
-        let own = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/hand").standardizedFileURL
+        let own = trial("../../Tests/hand")
         let given = arguments.firstIndex(of: "--hand").flatMap { arguments.indices.contains($0 + 1) && arguments[$0 + 1].hasPrefix("/") ? URL(fileURLWithPath: arguments[$0 + 1]) : nil }
         if Hand.locked() { return row("L'essai", nil, "écran verrouillé") }
         guard AXIsProcessTrusted() else { return row("L'essai", nil, "cette copie n'a pas l'autorisation Accessibilité") }

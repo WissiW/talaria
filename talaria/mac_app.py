@@ -20,6 +20,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,7 @@ PROGRAM = f"{NAME}/Contents/MacOS/TalariaLive"
 FILES = (PROGRAM, f"{NAME}/Contents/Info.plist", f"{NAME}/Contents/Resources/Talaria.icns", f"{NAME}/Contents/_CodeSignature/CodeResources",
          *(f"{NAME}/Contents/Resources/{language}.lproj/InfoPlist.strings" for language in ("de", "es", "fr")))
 LIMIT = 100 << 20   # unpacked; the app is five times smaller
+PATIENCE = 10 * 60  # seconds for the whole download: 7 MB on a very slow line
 MACOS_14 = 23       # its Darwin: what the app asks for (LSMinimumSystemVersion)
 
 # What stopped it, and the exit code of `hermes talaria app` that tells the page. "" is no failure: these sources have no ready app.
@@ -93,7 +95,11 @@ def fetch(said: dict[str, Any], way: Optional[Callable[..., Any]] = None) -> byt
     """The archive, whole and the expected one."""
     try:
         with (way or _open)(f"{RELEASES}/{tag(said['sources'])}/{ARCHIVE}", timeout=20) as answer:
-            data = answer.read(said["size"] + 1)
+            data, until = b"", time.monotonic() + PATIENCE
+            while part := answer.read1(min(1 << 16, said["size"] + 1 - len(data))):
+                data += part
+                if time.monotonic() > until:
+                    raise TimeoutError("too slow")
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise Refused("download", str(exc)[:200]) from exc
     if len(data) < said["size"]:
@@ -161,8 +167,11 @@ def _install(dest: Path, hermes: str, support: Path, ran: Callable[[list[str]], 
     if int(platform.release().split(".")[0]) < MACOS_14:
         raise Refused("old_macos")
     app = dest / NAME
-    if all((dest / name).is_file() for name in FILES) and genuine(app, said, ran):
-        return False   # this very one is there
+
+    def there() -> bool:   # this very one, that opens
+        return all((dest / name).is_file() for name in FILES) and os.access(dest / PROGRAM, os.X_OK) and not _marked(app) and genuine(app, said, ran)
+    if there():
+        return False
     on_get()
     data = fetch(said)
     dest.mkdir(parents=True, exist_ok=True)
@@ -176,15 +185,17 @@ def _install(dest: Path, hermes: str, support: Path, ran: Callable[[list[str]], 
         if hermes and not kept.exists():   # where Hermes is, as build.sh writes it
             support.mkdir(parents=True, exist_ok=True)
             kept.write_text(json.dumps({"hermesPath": hermes}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        there = os.path.lexists(app)
-        if there:
+        replaced = os.path.lexists(app)
+        if replaced:
             leave()
         try:
-            if there:
+            if replaced:
                 app.rename(old)
             fresh.rename(app)
-        except BaseException:   # Ctrl-C too: there is always an app
+        except BaseException as why:   # Ctrl-C too: there is always an app
             if os.path.lexists(old) and not os.path.lexists(app):
                 old.rename(app)
+            if isinstance(why, OSError) and there():   # another install, at the same time, has just put it
+                return False
             raise
     return True

@@ -5402,8 +5402,24 @@ enum SelfTest {
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
     static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
 
+    /// A file of these trials, beside the sources. The app people download was built in a folder of /private/tmp, which anyone who
+    /// uses the same Mac can make: only what nobody else can have put there is opened.
+    static func trial(_ path: String) -> URL {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL
+        return ours(file) ? file : URL(fileURLWithPath: "/var/empty/\(file.lastPathComponent)")
+    }
+
+    static func ours(_ file: URL) -> Bool {
+        var at = file
+        while at.path != "/" {
+            guard let owner = (try? FileManager.default.attributesOfItem(atPath: at.path))?[.ownerAccountID] as? NSNumber, [0, getuid()].contains(owner.uint32Value) else { return false }
+            at.deleteLastPathComponent()
+        }
+        return true
+    }
+
     private static func python(_ name: String, _ arguments: String...) -> Any? {
-        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Tests/\(name)").standardizedFileURL
+        let script = trial("../../Tests/\(name)")
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = ["-B", script.path] + arguments
@@ -5443,6 +5459,9 @@ enum SelfTest {
         let banks = { guardian.protects(["Revolut"]) && guardian.protects(["Wise.app"]) && guardian.protects(["Crédit Agricole"]) && guardian.protects(["Notes", "BoursoBank"])
             && !["Cap", "Wis", "Lyd", "Chase Tower", "Wiser", "Notes"].contains { guardian.protects([$0]) } }
         check("L'app d'une banque est protégée sous son nom exact, avant même la réponse de Hermes", banks(), "")
+        let theirs = "/private/var/db/locationd"   // another account's, on any Mac
+        check("Un fichier d'essai qu'un autre compte a pu poser n'est pas ouvert", FileManager.default.fileExists(atPath: theirs)
+            && !ours(URL(fileURLWithPath: theirs)) && ours(URL(fileURLWithPath: "/private/var/db")) && trial("../../Tests/guard_lists.py").path.hasSuffix("app/Tests/guard_lists.py"), "")
         check("Une ligne dans un terminal ne se juge pas sans les règles de Hermes", Judge.place(["Terminal"]) == .none && Judge.risky("rm -rf x").isEmpty, "")
         guard let lists = plugin() else {
             check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas")
@@ -5722,7 +5741,7 @@ enum SelfTest {
         Trace.enabled = false
         func all(_ name: String, _ wrong: [String]) { check(name, wrong.isEmpty, wrong.prefix(12).joined(separator: " | ")) }
         func whole(_ text: Any?) -> String { (text as? [String])?.joined() ?? text as? String ?? "" }   // some are in pieces
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../tests/secrets.json").standardizedFileURL
+        let file = trial("../../../../tests/secrets.json")
         guard let table = (try? Data(contentsOf: file)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any],
               let cover = table["cover"] as? [[Any]], let leave = table["leave"] as? [[Any]], let cut = table["cut"] as? [[Any]], let lists = table["lists"] as? [[Any]], cover.count >= 80 else {
             return check("Le tableau des secrets se lit", false, file.path)
@@ -8533,7 +8552,7 @@ enum SelfTest {
     private static func grantsTrial() {
         line("")
         line("Un oui avant de donner un accès, ou d'envoyer de l'argent")
-        let table = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../tests/ring_cases.json").standardizedFileURL
+        let table = trial("../../../../tests/ring_cases.json")
         guard let lists = plugin(), let read = (try? Data(contentsOf: table)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let cases = read["cases"] as? [[String: Any]]
         else { check("Les règles de Hermes et la table des cas se lisent", false, table.path); return }
         let kept = Settings.shared.data, traced = Trace.enabled, room = Room(), guardian = SafetyGuard()

@@ -125,6 +125,13 @@ def test_what_builds_the_app_is_pinned():
     assert re.search(r"/Applications/Xcode_\d+\.\d+\.app", flow) and "on:\n  workflow_dispatch:\n" in flow
 
 
+def test_a_line_of_prebuilt_copied_wrong_stops_the_release(release):
+    said = {"sources": "s", "commit": "c", "size": 1, "sha256": "h", "cdhash": ["a", "b"]}
+    assert release.other(None, said) == release.other({**said, "commit": "the one before"}, said) == []
+    for name, value in (("cdhash", ["a", "a"]), ("size", 2), ("sha256", "x")):
+        assert release.other({**said, name: value}, said) == [name]
+
+
 def test_the_first_version_can_be_published_as_it_is_written(release):
     """GitHub only runs by hand a workflow that the main branch has: sent with the rest, it would come after what it has to build."""
     steps = dict(re.findall(r"^  (\d)\. (.+(?:\n     .+)*)", release.__doc__, re.M))
@@ -140,6 +147,8 @@ def test_what_the_docs_say_is_true():
     for text in (readme, security):
         assert "SHA-256" in text and "ad-hoc" in text and "talaria/app/build.sh" in text and "prebuilt.json" in text
     assert "gh attestation verify Talaria-Live-mac.zip --repo otsoa-dubief/talaria" in security and mac_app.ARCHIVE == "Talaria-Live-mac.zip"
+    signer = re.search(r"--signer-workflow otsoa-dubief/talaria/(\S+)", security)[1]   # else any workflow of the repository would do
+    assert (ROOT / signer).is_file() and "actions/attest-build-provenance" in (ROOT / signer).read_text(encoding="utf-8")
     assert "One or two minutes: the app is built on your Mac" not in page
     for text in (readme, security):   # who builds it because they do not want the download would get it at the next command
         said = " ".join(text.split())

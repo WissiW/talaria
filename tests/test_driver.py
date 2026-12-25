@@ -371,6 +371,62 @@ def test_a_drawn_cursor_glides_to_each_click():
     assert shown[-1]["name"] == "cursor_click"
 
 
+def test_glide_preserves_warning_and_aborts_click_type_and_drag_mid_glide():
+    from talaria import driver as drv
+
+    shown = []
+    sleeps = []
+    hands = Hands()
+    d = driver(hands, show=shown.append)
+    d.sleep = sleeps.append
+
+    # 1. Full GLIDE visual warning is preserved across GLIDE_SLICES when not cancelled
+    expected_slices = getattr(drv, "GLIDE_SLICES", 7)
+    out = d.run([{"call_id": "c1", "name": "click", "args": {"element": 1}}], lambda: False)
+    assert out[0]["result"]["ok"]
+    assert round(sum(sleeps), 6) == drv.GLIDE and len(sleeps) == expected_slices
+
+    # 2. Pre-cancelled direct step raises Stopped before drawing any cursor overlay or sleeping
+    shown.clear(); sleeps.clear()
+    with pytest.raises(drv.Stopped):
+        d.step("click", {"element": 1}, lambda: True)
+    assert shown == [] and sleeps == []
+
+    # 3. Cancelling on slice 2 stops click early without cursor_click or dispatching click
+    shown.clear(); sleeps.clear()
+    clicks_before = sum(1 for c in hands.calls if c.get("action") == "click")
+    stop_flag = [False]
+
+    def sleep_and_cancel(s):
+        sleeps.append(s)
+        if len(sleeps) >= 2:
+            stop_flag[0] = True
+
+    d.sleep = sleep_and_cancel
+    out2 = d.run([{"call_id": "c2", "name": "click", "args": {"element": 1}}], lambda: stop_flag[0])
+    assert out2[0]["result"].get("cancelled") is True
+    assert len(sleeps) == 2 and sum(1 for c in hands.calls if c.get("action") == "click") == clicks_before
+    assert not any(m.get("name") == "cursor_click" for m in shown)
+
+    # 4. Cancelling mid-glide on targeted type_text aborts without clicking or typing
+    shown.clear(); sleeps.clear(); stop_flag[0] = False
+    types_before = sum(1 for c in hands.calls if c.get("action") == "type")
+    out_t = d.run([{"call_id": "t1", "name": "type_text", "args": {"element": 2, "text": "secret"}}],
+                  lambda: stop_flag[0])
+    assert out_t[0]["result"].get("cancelled") is True
+    assert len(sleeps) == 2 and sum(1 for c in hands.calls if c.get("action") == "click") == clicks_before
+    assert sum(1 for c in hands.calls if c.get("action") == "type") == types_before
+
+    # 5. Cancelling mid-glide on drag aborts before destination cursor overlay or dispatching drag
+    shown.clear(); sleeps.clear(); stop_flag[0] = False
+    drags_before = sum(1 for c in hands.calls if c.get("action") == "drag")
+    out3 = d.run([{"call_id": "d1", "name": "drag", "args": {"x": 100, "y": 100, "to_x": 400, "to_y": 400}}],
+                 lambda: stop_flag[0])
+    assert out3[0]["result"].get("cancelled") is True
+    assert len(sleeps) == 2 and sum(1 for c in hands.calls if c.get("action") == "drag") == drags_before
+    assert [m["args"]["x"] for m in shown if m.get("name") == "cursor"] == [100]
+
+
 def test_drive_mode_skips_the_last_look_when_the_closing_sentence_is_ready():
     hands = Hands()
     d = Driver(hands, POLICY, sleep=lambda s: None, platform="linux", browser=lambda u: None, launch=hands.opens)

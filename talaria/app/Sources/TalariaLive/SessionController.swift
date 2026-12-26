@@ -2036,6 +2036,8 @@ final class SessionController {
     func testToolCalls(_ calls: [[String: Any]]) { live.onToolCalls?(calls) }
     func testWithdraw(_ ids: [String]) { live.onToolCancel?(ids) }
     func testHear(_ words: String) { voice.onUserText?(words) }
+    /// Words were heard, and nothing was made of them yet.
+    var testHanging: Bool { talk.lock(); defer { talk.unlock() }; return !utterance.isEmpty || !lateWords.isEmpty }
     /// The screen of the self-test, looked at with this reader.
     func testWatch(_ reader: ScreenReader) { screen.reader = reader; watchScreen() }
     func testUnwatch() { screen.stop() }

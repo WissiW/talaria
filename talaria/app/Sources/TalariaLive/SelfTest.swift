@@ -10617,6 +10617,7 @@ enum SelfTest {
         pause(0.5)
         session.testHear(".")
         pause(0.5)
+        _ = until(3) { !session.testHanging }   // a slow Mac still has it in hand: the next words would join it
         session.testHear("S'il te plaît")
         pause(0.8)
         hands()

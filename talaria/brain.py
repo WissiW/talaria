@@ -46,6 +46,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   {"type": "stop_agent"}  the user stopped everything: the Hermes agent at work in the background too.
                   Nothing else ends it, neither a cancel nor the end of the session; its "announce" then says so
     app → brain   {"type": "remember", "text", "outcome"}   a request the Mac handled itself (simple commands)
+    app → brain   {"type": "guard"}   what is protected now? It may have changed in Hermes since "ready". brain → app   {"type": "guard", "guard"}
 The held key (class Behind): a task with "behind": true, and "acts": true from an app that can act in their page, which then answers "look" with
 "controls": [{"id", "kind": "box" | "button", "name", "of"?}]: its empty boxes, and the few buttons it may press behind. A "done" with
 "act": [{"do", "id", "text"?}] is for the app to do there, after a yes when something is pressed, or with "ask": true. It then says itself
@@ -3480,6 +3481,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             elif kind == "warm":
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
+            elif kind == "guard":
+                threading.Thread(target=lambda: send({"type": "guard", "guard": commands._guard(setting)}), daemon=True).start()
             elif kind == "rtc":
                 calls.begin(str(message.get("sdp") or ""), message.get("rules") is True)
             elif kind == "rtc_close":

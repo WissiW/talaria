@@ -913,7 +913,7 @@ final class SessionController {
 
     /// The agent called with the key held down is at work: the screen was not given to it.
     var agentBehind: () -> Bool = { false }
-    /// The brain of what is asked behind has said what the user protects, and still runs: the lists are there before the one here is ready.
+    /// The brain of what is asked behind has said what the user protects now: the lists are there before the one here is ready.
     var guardKnown: () -> Bool = { false }
 
     /// Main thread.
@@ -997,13 +997,15 @@ final class SessionController {
     }
 
     /// The sites and apps the user protects come with the brain's "ready": until then, nothing of the screen is read or sent. The
-    /// session ends when it does not come, and nothing else of it starts. On the actions queue.
-    private func guarded(_ id: String) -> Bool {
+    /// session ends when it does not come, and nothing else of it starts. On the actions queue. `alone`: only something to open, which
+    /// looks at nothing: the lists are enough, whichever brain says them first.
+    private func guarded(_ id: String, alone: Bool = false) -> Bool {
         func ready() -> Bool { talk.lock(); defer { talk.unlock() }; return brainInfo != nil }
         guard !ready() else { return true }
         let limit = Date().addingTimeInterval(readyWithin)
         while !ready() {
             guard isActive(id), !stopRequested else { return false }
+            if alone, guardKnown() { return true }
             guard Date() < limit else {
                 talk.lock(); activeTask = nil; talk.unlock()
                 DispatchQueue.main.async { self.fail(L("Le cerveau de Talaria ne répond pas. Réessaie dans un instant.")) }
@@ -2366,13 +2368,12 @@ final class SessionController {
         let started = Date()
         Trace.request("DIRECT", id, words, " → " + "\(command)".prefix { $0 != "(" })   // what it opens or writes is their words too
         working(id)
-        let known = alone && guardKnown()
         actions.async {
             let generation = self.currentGeneration
             self.forgetTyped()
             self.begin(id)
             let front = self.given ? self.frontPID() : nil
-            guard self.isActive(id), !self.stopRequested, known || !self.given || self.guarded(id) else { return told("failed") }
+            guard self.isActive(id), !self.stopRequested, !self.given || self.guarded(id, alone: alone) else { return told("failed") }
             if self.given, !command.opens, self.frontPID() != front {   // its brain took a moment to start, and they went on to another app
                 told("failed")
                 self.finish(id, text: L("Je ne retrouve plus la fenêtre dont tu parlais."))

@@ -45,8 +45,8 @@ final class Work {
     private var brain: BrainProcess?
     private var made: [String] = []        // what that brain was started with
     private var ready = false
-    /// It has said what is protected, and still runs.
-    var guardKnown: Bool { ready && brain != nil }
+    /// It has said what is protected, since something to open was last found: a site or an app added in Hermes meanwhile is among them. Any thread.
+    @Locked private(set) var guardKnown = false
     private var outbox: [[String: Any]] = []
     private var count = 0
     private var latest = ""  // what their last words asked for, or said yes to: the square beside them stops it
@@ -178,6 +178,8 @@ final class Work {
     private func opens(_ request: Request, _ command: FastCommand?) -> Bool {
         guard let command, !top.front().busy || top.handed != nil, !late(request.began) else { return false }
         given = request.id
+        guardKnown = false
+        if ready { brain?.send(["type": "guard"]) }   // a plugin from before says nothing: the brain in front is waited for
         Trace.log("DERRIÈRE \(request.id) : une ouverture, sans question")
         request.spot?.letGo()
         if let why = open(request.words, command) { top.show(notice(request, why)) }
@@ -354,8 +356,11 @@ final class Work {
             // A plugin from before the held key would take the request for one of the capsule's.
             guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
             Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
-            ready = true
+            (ready, guardKnown) = (true, true)
             flush()
+        case "guard":
+            Settings.shared.applyGuard(message["guard"] as? [String: Any])
+            guardKnown = true
         case "fatal":
             brain.stop()
             died(brain, message["error"] as? String ?? L("erreur"))

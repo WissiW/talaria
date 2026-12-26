@@ -90,6 +90,18 @@ def test_the_app_is_told_that_this_brain_can_work_behind(monkeypatch):
     assert App(monkeypatch).wait("ready")["behind"] is True
 
 
+def test_the_app_can_ask_what_is_protected_now(monkeypatch):
+    kept, go = {}, threading.Event()
+    app = App(monkeypatch, lambda: go.wait(5) and reply("À 10 h."), setting=lambda key, default: kept.get(key, default))
+    assert "Notes" not in app.wait("ready")["guard"]["blocked_apps"]
+    app.ask("À quelle heure ouvre le musée ?")
+    kept["blocked_apps"] = ["Notes"]   # added in Hermes since, and it answers in the middle of a request
+    app.say(type="guard")
+    assert "Notes" in app.wait("guard")["guard"]["blocked_apps"]
+    go.set()
+    assert app.wait("done")["text"] == "À 10 h."
+
+
 def test_a_held_request_leaves_with_its_words_alone(monkeypatch):
     app = App(monkeypatch, reply("À 10 h."))
     # Even if the app gave them by mistake.

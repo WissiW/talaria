@@ -1676,13 +1676,15 @@ enum SelfTest {
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
-    page = ""
+    page, rails = "", {}
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
         m = json.loads(line); kind, i, text = m["type"], m.get("id", ""), m.get("text", "")
         done = {"type": "done", "id": i, "text": "Fait."}
         if kind == "quit": break
+        if kind == "rails": rails = m["guard"]   # changed in Hermes since it started; none: it does not know that question
+        if kind == "guard" and rails is not None: later(0.2, {"type": "guard", "guard": rails})
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
         if kind == "results" and "opened" in m: say({**done, "text": "", **({"quiet": True} if m["opened"] else {"needs": "screen"})}); continue
         if kind == "results" and page:
@@ -1821,12 +1823,30 @@ enum SelfTest {
             let told = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
             check("L'app ne s'ouvre pas : elle le dit, et le cerveau ne prend pas l'écran", did(before).count == 1 && tasks() == known && told.contains(L("Je ne peux pas faire ça ici.")), "\(did(before)), \(tasks() - known), \(told)")
             over()
-            // Asked just after a session: the brain in front starts from nothing. The one behind runs, and what is protected is known.
-            look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+            // Asked just after a session: the brain in front starts from nothing. The one behind runs, and says what is protected now.
+            let rails = Settings.shared.data.blockedApps
+            func starting(_ guards: Any) { look { session.testStopBrain(); session.testBrain(command + ["slow"]); brains.last?.send(["type": "rails", "guard": guards]) } }
+            starting(["blocked_apps": rails + ["Tirelire"]])
             before = session.testActions.count
             ask("ouvre Notes", reads: false)
-            let fast = until(1) { did(before) == ["open_app Notes"] }, cold = !session.testReady
+            let fast = until(1.5) { did(before) == ["open_app Notes"] }, cold = !session.testReady, now = Settings.shared.data.blockedApps.contains("Tirelire")
             check("Juste après une séance, le cerveau de devant démarre à peine : l'app s'ouvre sans l'attendre", fast && cold, "\(did(before)), prêt : \(!cold)")
+            check("… et ce que tu as protégé dans Hermes entre-temps compte déjà", now, "\(Settings.shared.data.blockedApps.suffix(2))")
+            Settings.shared.applyGuard(["blocked_apps": rails])
+            look { session.stop(reason: "") }; wait(0.4); fresh()
+            // A plugin from before that question: what it said when it started may be old.
+            starting(NSNull())
+            before = session.testActions.count
+            ask("ouvre Notes", reads: false)
+            let hasty = until(1.2) { !did(before).isEmpty }
+            check("Il ne répond pas : l'app attend le cerveau de devant", !hasty && until(6) { did(before) == ["open_app Notes"] } && session.testReady, "\(hasty), \(did(before))")
+            look { session.stop(reason: "") }; wait(0.4); fresh()
+            // Neither runs, as on a Mac just started: the first that says it is enough.
+            look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]); session.testStopBrain() }; wait(0.5)
+            before = session.testActions.count
+            ask("ouvre Notes", reads: false)
+            let first = until(4) { did(before) == ["open_app Notes"] }, sole = !session.testReady
+            check("Aucun des deux ne tourne : l'app s'ouvre dès que le premier est prêt", first && sole, "\(did(before)), prêt : \(!sole)")
             look { session.stop(reason: "") }; wait(0.4); fresh()
             // Neither runs: nothing is known yet, and it waits. Taken back meanwhile, it does not happen.
             look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]); session.testStopBrain(); old = ["slow"] }; wait(0.5)

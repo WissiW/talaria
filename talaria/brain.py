@@ -1766,7 +1766,7 @@ class Brain:
                     self._tell(turn, f"You said « {said} », but nothing shows that this is done: {left}. Go on from this screen. If it "
                                      "is done, or something blocks, say so; never send or write again what already was.")
                     continue
-                if self.talks and bare and not choices and not asked_again:
+                if self.talks and bare and len(said) <= BARE_QUESTION and not choices and not asked_again:
                     # A bare question, no tool called (GPT-5.4 mini asks « Laquelle j'ouvre ? » with no list, 4 times
                     # out of 9 on the bench of 2026-12-21): once more, a tool required, so `choices` can come with it.
                     asked_again, choice = True, "required"
@@ -3083,6 +3083,7 @@ def _written() -> int:
         return 0
 
 
+BARE_QUESTION = 120   # characters: a longer answer that ends on a question is an answer, said as it is
 CLIENT_MAX_AGE_S = 600.0   # re-resolve Hermes's client (and its credential) after this long
 
 

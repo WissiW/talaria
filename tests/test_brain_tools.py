@@ -481,6 +481,18 @@ def test_a_bare_question_is_asked_once_more_with_a_tool_required():
     assert sent[-1]["text"] == "Which one should I open?" and len(sent[-1]["choices"]) == 2
 
 
+def test_an_answer_that_only_ends_on_a_question_is_said_at_once():
+    # Three requests of 53 on a real Mac waited two seconds more for the same words (23 and 24/12).
+    asked, answer = [], "Le musée ouvre à 10 h et ferme à 18 h, sauf le mardi. L'entrée coûte 12 €, et elle est gratuite le premier dimanche du mois. Tu veux que je te montre le plan ?"
+
+    def complete(messages, tools, choice="auto"):
+        asked.append(choice)
+        return NS(content=answer, tool_calls=None)
+    sent = []
+    Brain(complete, stream=None).run({"id": "t1", "text": "Le musée ouvre quand ?"}, sent.append, lambda i: None)
+    assert asked == ["auto"] and sent[-1]["text"] == answer
+
+
 def test_a_question_asked_twice_in_words_is_said_and_never_asked_a_third_time():
     asked = []
 

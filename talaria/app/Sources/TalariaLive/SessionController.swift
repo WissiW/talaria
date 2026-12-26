@@ -1133,8 +1133,7 @@ final class SessionController {
     }
 
     /// Another process takes its place, for a session already open too.
-    private func replaceBrain(_ why: String) {
-        Trace.log("CERVEAU : \(why), remplacé")
+    private func replaceBrain() {
         brain.stop()
         if let error = brain.start() { NSLog("Talaria Live: brain replacement failed: \(error.localizedDescription)") }
     }
@@ -1445,7 +1444,8 @@ final class SessionController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 self.talk.lock(); let stuck = keeps && self.freshAsked == asked && self.brainInfo == nil; if stuck { self.freshWaits = false }; self.talk.unlock()
                 if stuck {   // still busy with something it could not leave: another one takes its place, for a session already open too
-                    self.replaceBrain("occupé")
+                    Trace.log("CERVEAU : occupé, remplacé")
+                    self.replaceBrain()
                 } else if self.phase == .idle {
                     self.prewarm()
                 }
@@ -2832,7 +2832,10 @@ final class SessionController {
             if past { freshAsked += 1 }
             talk.unlock()
             // It cannot go on: the plugin was updated, it has run for half a day, or an agent that was stopped has not ended.
-            if past { return DispatchQueue.main.async { self.replaceBrain("plus à jour") } }
+            if past {
+                Trace.log("CERVEAU : plus à jour, remplacé")
+                return DispatchQueue.main.async { self.replaceBrain() }
+            }
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
             Trace.log(String(format: "PRÊT : cerveau, %.2f s", Date().timeIntervalSince(brain.asked)))
             agent(false)  // a new brain knows nothing of an agent left at work

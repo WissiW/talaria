@@ -2024,7 +2024,7 @@ enum SelfTest {
         /// Where the work stands, with its square.
         func tell() { look { behind.tellStatus() } }
         /// Held, said, let go.
-        func ask(_ words: String, or others: [String] = [], reads: Bool = true) { press(1.1); look { ears.last?.others = others; ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
+        func ask(_ words: String, or others: [String] = [], reads: Bool = true) { press(1.1); look { ears.last?.others = others; ears.last?.onEnd?(.words(words)) }; wait(reads ? 0.7 : 0.1) }   // their words are read by then, and an answer that came at once is still there (0.8 s)
         func until(_ seconds: Double = 5, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; wait(0.05) }; return done() }
         func sent(_ kind: String) -> [[String: Any]] {
             ((try? String(contentsOfFile: folder + "/sent", encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["type"] as? String == kind }
@@ -11478,13 +11478,14 @@ enum SelfTest {
         check("… sauf pour une tâche confiée par Hermes, qui en a besoin", handed.testBrainRuns && handed.phase == .live, "\(handed.testBrainRuns), \(handed.phase)")
         close(handed)
         // Handed before the brain has said what the user protects: nothing of the screen is read nor leaves until then.
-        if let front = Inspector.frontApp()?.localizedName {
+        if Inspector.frontApp() != nil {
+            let running = NSWorkspace.shared.runningApplications.compactMap(\.localizedName).filter { !$0.isEmpty }   // whichever is in front by then
             let place = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString)"), apps = Settings.shared.data.blockedApps, stood = ElementMap.testWindow
             try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             let says = place.appendingPathComponent("ready"), got = place.appendingPathComponent("got"), start = ScreenStreamer.testStart
             defer { Settings.shared.applyGuard(["blocked_apps": apps]); (ElementMap.testWindow, ScreenStreamer.testStart) = (stood, start); try? FileManager.default.removeItem(at: place) }
             ScreenStreamer.testStart = nil   // the only picture is the one taken before
-            let hello: [String: Any] = ["type": "ready", "engine": "gpt-live", "approvals": "off", "guard": ["blocked_apps": [front]]]
+            let hello: [String: Any] = ["type": "ready", "engine": "gpt-live", "approvals": "off", "guard": ["blocked_apps": running]]
             try? (JSONSerialization.data(withJSONObject: hello) + Data("\n".utf8)).write(to: says)
             ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Solde du compte", frame: CGRect(x: -90_000, y: -90_000, width: 80, height: 30))] }
             func tasks() -> [[String: Any]] {

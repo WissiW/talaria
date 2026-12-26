@@ -21,6 +21,7 @@ const CONFIG = path.join(FOLDER, 'companion', 'companion.json')
 const background = process.argv.includes('--background')
 const selftestArg = process.argv.find(a => a.startsWith('--selftest='))
 const SELFTEST = selftestArg ? selftestArg.slice('--selftest='.length) : ''
+const WAYLAND = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY))
 
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')  // Wayland: the desktop's own shortcut portal
 if (SELFTEST) app.commandLine.appendSwitch('use-fake-device-for-media-stream')  // a microphone that beeps
@@ -254,7 +255,8 @@ function start () {
     front: (words, window, before) => session.front(words, window, before),
     /** Boxes around these places, on the screen the first one is on. False: none of them is on it. */
     mark: (places, reach) => {
-      const found = onScreen(places, reach, { platform: process.platform, toDip: rect => screen.screenToDipRect(null, rect), display: screen.getPrimaryDisplay() })
+      const edge = Math.max(...screen.getAllDisplays().map(({ bounds }) => bounds.x + bounds.width))
+      const found = onScreen(places, reach, { platform: process.platform, wayland: WAYLAND, edge, toDip: rect => screen.screenToDipRect(null, rect), display: screen.getPrimaryDisplay() })
       if (!found.length) return false
       const [{ x, y, w, h }] = found
       const { bounds } = screen.getDisplayMatching({ x, y, width: w, height: h })
@@ -430,8 +432,7 @@ function start () {
   }, { log })
   session.hello = config().hello !== false
   // Under Wayland the desktop asks the person itself which keys it gives.
-  const wayland = process.platform === 'linux' && (process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY))
-  session.shortcuts = wayland ? [] : Object.keys(SHORTCUTS)
+  session.shortcuts = WAYLAND ? [] : Object.keys(SHORTCUTS)
   session.keys = idOf(config().hotkey || 'Control+Space')
   session.behindKeys = second ? idOf(second) : 'off'
   link.start(() => session.snapshot())

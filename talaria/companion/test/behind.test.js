@@ -250,6 +250,14 @@ test('nothing of it is on a screen: it says so, and the brain stops looking', ()
   const r = rig()
   r.onScreen = false
   const id = r.show()
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.state.text, r.sent.at(-1)], [null, true, 'shown', L('behindNowhere'), { type: 'cancel', id }])
+})
+
+test('places that come long after the words are not drawn: they are at something else', () => {
+  const r = rig()
+  const id = r.speak()
+  r.pass(31000)
+  r.tell({ type: 'show', id, places: PLACES, reach: 2496 })
   assert.deepEqual([r.boxes, r.shown, r.state.phase, r.state.text, r.sent.at(-1)], [null, true, 'shown', L('behindScreen'), { type: 'cancel', id }])
 })
 

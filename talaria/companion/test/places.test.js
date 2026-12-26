@@ -14,11 +14,13 @@ test('Windows gives the pixels of each screen: the system turns them into points
   assert.deepEqual(found, [{ x: -1200, y: 60, w: 96, h: 32, name: 'Exporter' }])
 })
 
-test('Linux gives pixels or points: what reaches past the screen tells which', () => {
-  const at = (reach, scaleFactor) => onScreen([box], reach, { platform: 'linux', toDip: () => assert.fail('Windows only'), display: { size: { width: 1600 }, scaleFactor } })[0]
-  assert.deepEqual(at(2400, 1.5), { x: 807, y: 56, w: 64, h: 21, name: 'Exporter' })
-  assert.deepEqual(at(1610, 1.5), box, 'points already')
-  assert.deepEqual(at(3200, 1), box, 'a second screen, nothing enlarged')
+test('Linux gives pixels under X11, and points under Wayland but when they reach past all the screens', () => {
+  const at = (reach, scaleFactor, wayland) => onScreen([box], reach, { platform: 'linux', wayland, edge: 3520, toDip: () => assert.fail('Windows only'), display: { scaleFactor } })[0]
+  const smaller = { x: 807, y: 56, w: 64, h: 21, name: 'Exporter' }
+  assert.deepEqual(at(1440, 1.5, false), smaller, 'a window on the left half of its screen')
+  assert.deepEqual(at(2400, 1.5, true), box, 'a window on the second screen')
+  assert.deepEqual(at(5200, 1.5, true), smaller)
+  assert.deepEqual(at(3200, 1, false), box, 'nothing enlarged')
 })
 
 test('what has no size, or no place, is not drawn, and eight at most are', () => {

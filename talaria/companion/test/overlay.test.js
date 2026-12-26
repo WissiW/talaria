@@ -54,6 +54,14 @@ test('at the edges of the screen, the box and its name stay on it', () => {
   assert.equal(p.legends()[0][2], 2048, 'a larger screen, before the page knows it is there')
 })
 
+test('a place on another screen than the page: neither a box nor a name', () => {
+  const p = page()
+  for (const place of [at(2080, 100, 'Exporter'), at(-200, 100, 'Exporter'), at(100, 950, 'Exporter')]) p.draw('mark', { places: [place], ...screen })
+  p.draw('point', { element: 3, x: 1300, y: 500, w: 60, h: 40, label: 'Exporter' })
+  assert.deepEqual([p.ink.children, p.legends()], [[], []])
+  p.pass(15000)
+})
+
 test('several places: boxes without a name, instead of those before', () => {
   const p = page()
   p.draw('mark', { places: [at(700, 100, 'Exporter')], ...screen })

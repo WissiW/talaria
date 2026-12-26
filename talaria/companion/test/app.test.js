@@ -63,6 +63,7 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   const whole = ({ x, y, width, height }) => { if (![x, y, width, height].every(Number.isInteger)) throw new TypeError('Error processing argument'); return { x, y, width, height } }   // as Electron does
   const screen = Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }),
+    getAllDisplays: () => [screen.getPrimaryDisplay(), screen.getDisplayNearestPoint(beside)],
     getCursorScreenPoint: () => ({ ...mouse }), getDisplayNearestPoint: ({ x }) => x < beside.x ? screen.getPrimaryDisplay() : { id: 2, bounds: { ...beside }, workArea: { ...beside } },
     getDisplayMatching: rect => screen.getDisplayNearestPoint(whole(rect)),
     screenToDipRect: (window, rect) => Object.fromEntries(Object.entries(whole(rect)).map(([side, v]) => [side, v / 2])) })   // Windows at 200 %

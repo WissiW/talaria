@@ -30,8 +30,10 @@ function note (text, x, y) {
 }
 
 /** A box around a whole control, and its name, to be seen from the back of a room. Its corner and its size are in the page's own
- * pixels. All of it stays on the screen: `wide` and `high`, when the page may not know yet that it is on another one. */
+ * pixels. All of it stays on the screen: `wide` and `high`, when the page may not know yet that it is on another one. Nothing for what is
+ * on a screen beside. */
 function outline ({ x, y, w, h, label }, wide = window.innerWidth, high = window.innerHeight) {
+  if (x >= wide || y >= high || x + w <= 0 || y + h <= 0) return []
   const left = Math.max(x - 4, 5)
   const top = Math.max(y - 4, 5)
   const around = { x: left, y: top, width: Math.max(0, Math.min(x + w + 4, wide - 5) - left), height: Math.max(0, Math.min(y + h + 4, high - 5) - top), rx: 8 }

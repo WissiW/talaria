@@ -102,10 +102,11 @@ class Behind {
   /** Where what they asked to see is: boxes around it, nothing else. They go when the brain says so, or as the bubble does. */
   marks ({ places, reach }) {
     if (this.ui.locked()) return this.close()
-    this.say('drawn', '')
-    if (!this.ui.mark(places, reach)) {
+    const soon = this.clock() - this.spokeAt <= OPENS_MS
+    if (soon) this.say('drawn', '')
+    if (!soon || !this.ui.mark(places, reach)) {
       this.drop()
-      return this.end(L('behindScreen'))
+      return this.end(L(soon ? 'behindNowhere' : 'behindScreen'))
     }
     this.ui.hide()   // the bubble could be over it
     this.watchLock()

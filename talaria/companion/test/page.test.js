@@ -133,7 +133,7 @@ const LANGUAGES = ['en', 'fr', 'es', 'de']
 const BRAIN = { engine: 'gpt-live', provider: 'nous', model: 'openai/gpt-5.4-mini', effort: 'low', journal: true, journal_one: false, color: '', approvals: 'manual', gemini_key: true,
   heard: 'cedar', heard_start: 'cedar', voices: ['cedar', 'marin'], rules: '', protected: [] }
 const RUNNING = { running: true, mode: 'idle', phase: 'idle', status: '', items: [], brain: BRAIN, hello: true, keys: 'ctrl+space', shortcut: '⌃ Espace', shortcuts: ['ctrl+space', 'option+space', 'ctrl+shift+space'],
-  guided: false, autostart: 'on', version: '0.18.0', permissions: { screen: true, accessibility: true, microphone: true } }  // a Mac: it does not name its system
+  guided: false, autostart: 'on', version: '0.18.1', permissions: { screen: true, accessibility: true, microphone: true } }  // a Mac: it does not name its system
 const { permissions: _permissions, guided: _guided, ...PC } = { ...RUNNING, platform: 'win32', shortcuts: ['ctrl+space', 'ctrl+alt+space', 'ctrl+shift+space'] }
 // What plugin_api.py's closed_state() answers for an installed app that is not running.
 const CLOSED = { running: false, supported: true, platform: 'darwin', installed: true, installing: false, install_error: '',
@@ -423,7 +423,7 @@ test('a ready app that did not come: its own reason, never raw nor blamed on App
     for (const [error, key] of [['download', 'getFailed'], ['bad_download', 'getWrong'], ['quarantined', 'getMarked']]) {
       const page = await open({ ...missing, install_error: error }, { language })
       const words = page.words
-      for (const [state, button] of [[{ ...missing, install_error: error }, words.retry], [{ ...RUNNING, update: '0.18.0', update_error: error }, words.updateButton]]) {
+      for (const [state, button] of [[{ ...missing, install_error: error }, words.retry], [{ ...RUNNING, update: '0.18.1', update_error: error }, words.updateButton]]) {
         page.state(state)
         assert.ok(page.text().includes(plain(`${words[key]} ${words.buildInstead}`)) && page.text().includes('xcode-select --install') && page.button(button), page.text())
         assert.ok(!/bad_download|quarantined/.test(page.text()) && ![words.noTools, words.noToolsUpdate].some(said => page.text().includes(plain(said))))
@@ -714,7 +714,7 @@ test('the greeting, opening with the computer, quitting: as the system says they
 
 test('a new version: one button, and nothing more to press while it works', async () => {
   for (const language of LANGUAGES) {
-    const news = { ...RUNNING, update: '0.18.0' }
+    const news = { ...RUNNING, update: '0.18.1' }
     const page = await open(news, { language })
     const words = page.words
     assert.ok(page.text().includes(plain(words.updateText)))
@@ -733,7 +733,7 @@ test('a new version: one button, and nothing more to press while it works', asyn
     assert.ok(!page.text().includes(plain(words.noTools)), 'an update opens no window of Apple')
     page.state({ ...news, update_error: 'failed' })
     assert.ok(page.text().includes(plain(words.updateFailed)))
-    assert.ok((await shown({ ...PC, update: '0.18.0' }, language)).includes(plain(words.updateTextPc)))
+    assert.ok((await shown({ ...PC, update: '0.18.1' }, language)).includes(plain(words.updateTextPc)))
     assert.ok(!(await shown(RUNNING, language)).includes(plain(words.updateButton)))
   }
 })

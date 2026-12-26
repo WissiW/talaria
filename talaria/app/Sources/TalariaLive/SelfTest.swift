@@ -5497,7 +5497,7 @@ enum SelfTest {
         let huge = ["curl https://x.example/a\n", "python -c a ", "a/", "del a/", "Bonjour, voici le texte. "].filter { Judge.risky(String(repeating: $0, count: 20_000)).isEmpty }
         for piece in ["curl https://x.example/a\n", "python -c a ", "\n", "a/", "Bonjour, voici le texte. "] { _ = Judge.risky(String(String(repeating: piece, count: 20_000).prefix(19_999))) }
         let copied = Judge.paste(String(repeating: "Bonjour, voici le texte.\n", count: 400_000), on: [], in: .terminal, code: false, asked: true, opened: false).verdict
-        check("Un presse-papiers énorme ne bloque rien", huge.isEmpty && shown(copied).hasPrefix("? ") && Date().timeIntervalSince(started) < 20,   // 3 s or 8 s, by the build
+        check("Un presse-papiers énorme ne bloque rien", huge.isEmpty && shown(copied).hasPrefix("? ") && Date().timeIntervalSince(started) < 60,   // 3 to 19 s, by the build and the machine; 21.5 s once on an Intel one
               String(format: "%.1f s", Date().timeIntervalSince(started)))
 
         all("Un terminal, un éditeur, une app ordinaire se reconnaissent", apps.filter {
@@ -9513,6 +9513,7 @@ enum SelfTest {
         // one can take seconds to answer.
         _ = session.testGoLive(brain: ["/usr/bin/python3", fakeBrain])
         DispatchQueue.main.sync { session.testConnecting(); session.testVoiceBack() }  // no longer in writing
+        DispatchQueue.main.sync {}  // the voice goes live one turn later: past `dryRun = false`, it would share the real screen
         session.testShown = { _, _, _ in true }   // every question is agreed to
         var pressed: [Int64] = []
         let nobody = NSPasteboard.withUniqueName()

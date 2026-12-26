@@ -12,6 +12,10 @@ protocol Spot: AnyObject {
     var board: Board? { get }
     /// Does these steps there, once: whatever comes of it, there is no second time. `agreed`: they said yes to them. Not on the main thread.
     func act(_ steps: [Step], agreed: Bool, stopped: @escaping () -> Bool) -> Hand.Outcome
+    /// What can be shown in it now (Marks.listed), or why nothing can: "controls" or "why". Reads, and nothing else. Not on the main thread.
+    func there() -> [String: Any]
+    /// Where these numbers of that list are, read again; and whether they still are, to be asked again and again.
+    func places(_ ids: [Int]) -> (places: [Marks.Place], still: () -> Bool, why: String?)
     /// Nothing more will be done in it.
     func letGo()
 }
@@ -37,6 +41,9 @@ final class MacSpot: Spot {
     private var why = Why.missed
 
     init() { queue.async { self.take() } }
+    /// Self-test: an invented window (ElementMap.testRoot), and whether it is in front.
+    init(_ window: AXUIElement, of app: NSRunningApplication, front: @escaping () -> Bool) { (self.app, self.window, testFront) = (app, window, front) }
+    private var testFront: (() -> Bool)?
     /// Self-test: a picture taken a moment ago, or none.
     init(shot: (picture: Data, window: Veil.Window, page: Veil.Page)?, then: Veil.Page? = nil) { self.shot = shot; self.then = then }
     init(photo: CGImage, _ window: Veil.Window, _ page: Veil.Page, _ reader: ScreenReader) { queue.sync { self.cover(photo, window, page, reader) } }
@@ -132,6 +139,63 @@ final class MacSpot: Spot {
             return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: Hand.touched(since:), stopped: stopped,
                             still: { board.still($0, ElementMap.front(window, of: app, title: paper.name)) })
         }
+    }
+
+    // MARK: Shown, and nothing more
+
+    private var list: [ScreenControl] = []   // what the numbers mean
+
+    func there() -> [String: Any] {
+        queue.sync {
+            let now = look()
+            list = now.controls
+            return now.why.map { ["why": $0] } ?? ["controls": Marks.listed(list)]
+        }
+    }
+
+    func places(_ ids: [Int]) -> (places: [Marks.Place], still: () -> Bool, why: String?) {
+        queue.sync {
+            let now = look()
+            guard now.why == nil, let app, let window else { return ([], { false }, now.why ?? "away") }
+            let places = Marks.found(ids, in: list, now: now.controls), awake = Awake(app.processIdentifier)
+            let still = Marks.watch(places, in: window, of: app, back: testFront)
+            return (places, { withExtendedLifetime(awake) { still() } }, nil)
+        }
+    }
+
+    /// A browser asked for all it can say goes on saying it while something in it is shown: else what is under a frame would change.
+    private final class Awake {
+        private let pid: pid_t
+        init?(_ pid: pid_t) {
+            guard WindowPaper.isAsked(pid) else { return nil }
+            self.pid = pid
+            WindowPaper.full(true, pid)
+        }
+        deinit { DispatchQueue.global(qos: .utility).async { [pid] in WindowPaper.full(false, pid) } }
+    }
+
+    /// The controls of their window as it is now. Every rule is asked again each time; it is never brought back in front.
+    private func look() -> (controls: [ScreenControl], why: String?) {
+        guard AXIsProcessTrusted() else { return ([], "access") }
+        guard let app, !app.isTerminated, let window, testFront?() ?? Self.isFront(window, of: app) else { return ([], "away") }
+        guard !Veil.protects(app) else { return ([], "protected") }
+        let now = Snapper.attributes(of: window)
+        guard let frame = now.frame, let there = Self.inFront(app.processIdentifier, frame) else { return ([], "away") }
+        let page = read(there, 1)
+        guard Self.guarded(now.name, page, browser: there.browser, asking: { SafetyGuard().frontIsProtected() }) == nil, Self.hidden(there, page) != .protected else { return ([], "protected") }
+        let found = ElementMap.front(window, of: app, title: now.name, budget: 1.5, menus: true, asks: true).controls
+        // A browser lists its page a moment after it is asked for it the first time.
+        if there.browser, page.address == nil, Settings.shared.data.webAccessibility, Self.woken.withLock({ $0.insert(app.processIdentifier).inserted }) {
+            usleep(1_000_000)
+            return look()
+        }
+        return (found, nil)
+    }
+    private static let woken = Locked(Set<pid_t>())
+
+    /// Their window has the keyboard, in the app in front.
+    static func isFront(_ window: AXUIElement, of app: NSRunningApplication) -> Bool {
+        Inspector.frontApp()?.processIdentifier == app.processIdentifier && isBack(window, nil, "", now: Inspector.frontWindow(of: app), .init(), "")
     }
 
     func letGo() {

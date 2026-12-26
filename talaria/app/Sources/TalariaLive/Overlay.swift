@@ -6,18 +6,27 @@ import SwiftUI  // Wing.feathers, the sphere's own wing
 final class Overlay {
     private var window: NSWindow?
     private var view = OverlayView()
+    /// The screen it covers, when it is not the main one.
+    private(set) var target: NSRect?
+    private var screen: NSRect? { target ?? NSScreen.screens.first?.frame }
 
-    func show() {
+    func show(unseen: Bool = Pill.unseen) {
         DispatchQueue.main.async {
             self.build()
             self.fit()
-            if !Pill.unseen { self.window?.orderFrontRegardless() }
+            if !unseen { self.window?.orderFrontRegardless() }
         }
     }
 
+    /// Another screen than the main one, whose top left corner is there in points of the mouse. Main thread.
+    func cover(_ screen: NSRect, corner: CGPoint) {
+        target = screen
+        view.corner = corner
+    }
+
     private func build() {
-        guard window == nil, let screen = NSScreen.screens.first else { return }
-        let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        guard window == nil, let screen else { return }
+        let window = NSWindow(contentRect: screen, styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -25,14 +34,14 @@ final class Overlay {
         window.level = .screenSaver
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         window.contentView = view
-        view.frame = NSRect(origin: .zero, size: screen.frame.size)
+        view.frame = NSRect(origin: .zero, size: screen.size)
         self.window = window
     }
 
     /// As large as the screen is now: it may have been changed for another since. Main thread.
     func fit() {
-        guard let window, let screen = NSScreen.screens.first, window.frame != screen.frame else { return }
-        window.setFrame(screen.frame, display: false)
+        guard let window, let screen, window.frame != screen else { return }
+        window.setFrame(screen, display: false)
         view.clearShapes()  // what they showed is elsewhere now
     }
 
@@ -43,6 +52,7 @@ final class Overlay {
     func testLeave(at frame: NSRect) { build(); window?.setFrame(frame, display: false) }
     var testFrames: [NSRect] { [window?.frame, view.frame].compactMap { $0 } }
     func testDraw(in view: OverlayView) { self.view = view }
+    var testShapes: [OverlayShape] { view.shapes.map(\.0) }
 
     func hide() {
         DispatchQueue.main.async {
@@ -65,6 +75,10 @@ final class Overlay {
     private var cursorMoves = 0
     func ring(_ point: CGPoint, label: String?, seconds: Double = 4) {
         DispatchQueue.main.async { self.view.add(.ring(self.view.local(point), label), seconds: seconds) }
+    }
+    /// A frame around the whole of a control, for a room to see.
+    func mark(_ frame: CGRect, label: String?, seconds: Double) {
+        DispatchQueue.main.async { self.view.add(.mark(self.view.local(frame), label), seconds: seconds) }
     }
     /// The ripple of a click, once the arrow has glided there (`after`: the glide's length).
     func click(_ point: CGPoint, after: Double = 0) {
@@ -91,6 +105,7 @@ enum OverlayShape {
     case ring(CGPoint, String?)
     case pulse(CGPoint, Date)
     case box(CGPoint, CGPoint, String?)
+    case mark(CGRect, String?)
     case arrow(CGPoint, CGPoint, String?)
     case underline(CGPoint, CGPoint, String?)
 }
@@ -123,9 +138,15 @@ class OverlayView: NSView {
 
     override var isFlipped: Bool { false }
 
-    /// Global top-left screen point → this view's bottom-left coordinates (primary screen).
+    /// Where the top left corner of its screen is, in global points: zero on the primary one.
+    var corner = CGPoint.zero
+
+    /// Global top-left screen point → this view's bottom-left coordinates.
     func local(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x, y: bounds.height - point.y)
+        CGPoint(x: point.x - corner.x, y: bounds.height - (point.y - corner.y))
+    }
+    func local(_ frame: CGRect) -> CGRect {
+        CGRect(origin: local(CGPoint(x: frame.minX, y: frame.maxY)), size: frame.size)
     }
 
     func add(_ shape: OverlayShape, seconds: Double?) {
@@ -304,6 +325,8 @@ class OverlayView: NSView {
                 path.lineWidth = 4
                 path.stroke()
                 if let label { text(label, at: CGPoint(x: rect.minX, y: rect.maxY + 10)) }
+            case .mark(let rect, let label):
+                mark(rect, label)
             case .arrow(let a, let b, let label):
                 arrow(from: a, to: b)
                 if let label { text(label, at: CGPoint(x: a.x, y: a.y + 10)) }
@@ -333,6 +356,37 @@ class OverlayView: NSView {
         let path = NSBezierPath(ovalIn: NSRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2))
         path.lineWidth = 4
         return path
+    }
+
+    private static let words: [NSAttributedString.Key: Any] = {
+        let line = NSMutableParagraphStyle()
+        line.lineBreakMode = .byTruncatingTail
+        return [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: line]
+    }()
+
+    /// The frame of a control and the plate of its name, both whole on the screen: the name goes above when there is no room below.
+    static func places(_ rect: CGRect, _ label: String?, in screen: NSRect) -> (frame: NSRect, plate: NSRect?) {
+        let edge = screen.insetBy(dx: 5, dy: 5)   // half of the widest line
+        let around = rect.insetBy(dx: -4, dy: -4).intersection(edge), frame = around.isNull ? edge : around
+        guard let label, !label.isEmpty else { return (frame, nil) }
+        let words = (label as NSString).size(withAttributes: words), width = min(ceil(words.width) + 28, edge.width), height = ceil(words.height) + 14
+        let below = frame.minY - 12 - height, above = frame.maxY + 12
+        let y = below >= edge.minY ? below : min(above, edge.maxY - height)
+        return (frame, NSRect(x: max(edge.minX, min(frame.midX - width / 2, edge.maxX - width)), y: y, width: width, height: height))
+    }
+
+    private func mark(_ rect: CGRect, _ label: String?) {
+        let (frame, plate) = Self.places(rect, label, in: bounds)
+        let path = NSBezierPath(roundedRect: frame, xRadius: 9, yRadius: 9)
+        for (color, width) in [(NSColor.white, 9.0), (tones.glass, 5.0)] {   // the deep tone of its colour on a white window, the white on a dark one
+            color.setStroke()
+            path.lineWidth = width
+            path.stroke()
+        }
+        guard let label, let plate else { return }
+        NSColor(calibratedWhite: 0.07, alpha: 0.95).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: 10, yRadius: 10).fill()
+        (label as NSString).draw(in: plate.insetBy(dx: 14, dy: 7), withAttributes: Self.words)
     }
 
     private func arrow(from a: CGPoint, to b: CGPoint) {

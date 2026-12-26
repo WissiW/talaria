@@ -22,7 +22,8 @@ final class InputMonitor {
     private var lastTyped = Date.distantPast
     private var typedHere = false   // that last key was typed in Talaria's own capsule
 
-    func start() {
+    /// `passing`: another one may watch too, and Esc in Talaria's own windows goes on to it.
+    func start(passing: Bool = false) {
         stop()
         let mask: NSEvent.EventTypeMask = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel,
                                            .leftMouseDragged, .otherMouseDown]
@@ -35,7 +36,7 @@ final class InputMonitor {
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] event in
             if event.keyCode == 53 {
                 self?.handle(event)
-                return nil
+                return passing ? event : nil
             }
             self?.own(event.keyCode)
             return event

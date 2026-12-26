@@ -693,6 +693,149 @@ enum SelfTest {
         Thread.sleep(forTimeInterval: 1.4)
         let left = DispatchQueue.main.sync { still.shapes.count }
         check("Un cadre à durée limitée s'en va seul", left == 1, "\(left) cadre(s) après 1,4 s")
+        markCases(folder)
+    }
+
+    /// The frame put around a control: which ones, where, and until when. On invented screens and windows; nothing is drawn on this Mac.
+    private static func markCases(_ folder: String?) {
+        line("\nMontrer où c'est")
+        let heeds = SessionController.heedsMac
+        SessionController.heedsMac = false
+        defer { SessionController.heedsMac = heeds }
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        // The frame and its name, whole on the screen wherever the control is.
+        let screen = NSRect(x: 0, y: 0, width: 1470, height: 956), long = Marks.short("Exporter toutes les factures du mois vers le comptable"), size = CGSize(width: 96, height: 32)
+        var bad: [String] = []
+        for (x, y) in [(0, 0), (0, 462), (0, 924), (687, 0), (687, 462), (687, 924), (1374, 0), (1374, 462), (1374, 924), (-40, 300), (1420, 940)] as [(CGFloat, CGFloat)] {
+            let control = CGRect(origin: CGPoint(x: x, y: y), size: size), (frame, plate) = OverlayView.places(control, long, in: screen)
+            if !screen.contains(frame.insetBy(dx: -4.5, dy: -4.5)) || !screen.contains(plate ?? .null) || plate!.intersects(frame) || !frame.contains(control.intersection(frame)) || plate!.width < 300 { bad.append("\(control.origin) \(frame) \(plate ?? .null)") }
+        }
+        check("Aux quatre bords de l'écran, le cadre et sa légende se voient en entier", bad.isEmpty && long.count == 40 && long.hasSuffix("…"), "\(bad)")
+        let tall = OverlayView.places(CGRect(x: 10, y: 0, width: 200, height: 956), "Dossiers", in: screen)
+        check("… et sur un contrôle aussi haut que l'écran", screen.contains(tall.frame) && screen.contains(tall.plate ?? .null), "\(tall)")
+        let below = OverlayView.places(CGRect(x: 600, y: 462, width: 96, height: 32), "Exporter", in: screen)
+        check("La légende est dessous, au milieu ; sans légende, le cadre seul", below.plate!.maxY < below.frame.minY && abs(below.plate!.midX - 648) < 1 && below.frame == CGRect(x: 596, y: 458, width: 104, height: 40)
+              && OverlayView.places(CGRect(x: 600, y: 462, width: 96, height: 32), nil, in: screen).plate == nil, "\(below)")
+        // A second screen, higher than the main one and on its right.
+        let marks = look { Marks() }, here = NSRect(x: 0, y: 0, width: 1470, height: 956), beside = NSRect(x: 1470, y: 200, width: 1920, height: 1080)
+        func shown() -> [(CGRect, String?)] { look { marks.testShapes.compactMap { if case .mark(let frame, let label) = $0 { return (frame, label) }; return nil } } }
+        func at(_ x: CGFloat, _ y: CGFloat, _ name: String = "Exporter") -> Marks.Place { .init(frame: CGRect(origin: CGPoint(x: x, y: y), size: size), name: name) }
+        look { marks.screens = { [here, beside] } }
+        let other = look { marks.show([at(1500, -300), at(600, 300)]) { true } }, away = shown(), window = look { marks.testFrames }
+        check("Sur l'écran d'à côté, à sa place ; ce qui est sur un autre écran n'est ni dessiné ni compté", other == 1 && away.count == 1 && away[0].0 == CGRect(x: 30, y: 1024, width: 96, height: 32) && away[0].1 == "Exporter" && window == [beside, NSRect(origin: .zero, size: beside.size)], "\(other), \(away), \(window)")
+        let three = look { marks.show([at(100, 100), at(300, 100), at(500, 100)]) { true } }, none = shown()
+        check("Plusieurs du même nom : tous, sans légende ; le dessin d'avant s'en va", three == 3 && none.count == 3 && none.allSatisfy { $0.1 == nil } && look { marks.testFrames }.first == here, "\(three), \(none)")
+        let more = look { marks.show([at(700, 100, "Partager")], adding: true) { true } }, four = shown()
+        let nowhere = look { marks.show([at(9_000, 9_000)]) { true } }
+        check("Un de plus s'ajoute, avec son nom ; hors des écrans, rien", more == 1 && four.count == 4 && four.last?.1 == "Partager" && nowhere == 0 && shown().isEmpty && look { !marks.up }, "\(more), \(four), \(nowhere)")
+
+        // What the brain gets of a window, and what it can have shown of it.
+        func one(_ id: Int, _ role: String, _ label: String, _ frame: CGRect, value: String = "", typed: Bool = false) -> ScreenControl { ScreenControl(id: id, role: role, label: label, frame: frame, value: value, typed: typed) }
+        func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat = 96, _ height: CGFloat = 32) -> CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        let list = [one(1, "AXMenuBarItem", "Fichier", box(20, 0)), one(2, "AXRow", "Exporter", box(100, 100, 600, 40)), one(3, "AXButton", "Exporter…", box(500, 104)), one(4, "AXTextField", ElementMap.unnamed, box(100, 200)),
+                    one(5, "AXTextField", "MIRABELLE", box(100, 250), typed: true), one(6, "AXTextField", "Nom", box(100, 300), value: "MIRABELLE"), one(7, "AXCell", "Compte FR76 3000 6000 0112 3456 7890 189", box(100, 350, 500)),
+                    one(8, "AXButton", "+", box(100, 400)), one(9, "AXButton", "−", box(300, 400)), one(10, "AXStaticText", String(repeating: "mot ", count: 40), box(100, 500))]
+        let told = Marks.listed(list), names = told.map { "\($0["id"] ?? "") \($0["kind"] ?? "") \($0["name"] ?? "")" }
+        check("Le cerveau reçoit un numéro, un genre et un nom, sans rien de ce qu'un champ contient", names.prefix(4) == ["1 menu Fichier", "3 bouton Exporter…", "6 champ Nom", "7 ligne Compte \(Mask.mark)"] && told.allSatisfy { $0.count == 3 }
+              && !"\(told)".contains("MIRABELLE") && !"\(told)".contains("7890") && names.contains("8 bouton +") && names.contains("9 bouton −"), "\(names)")
+        let many = Marks.listed((1...600).map { one($0, "AXButton", "Bouton \($0)", box(0, CGFloat($0))) })
+        check("… 400 lignes au plus, de 80 signes au plus", many.count == 400 && told.allSatisfy { ($0["name"] as? String ?? "").count <= 80 } && (told.last?["name"] as? String)?.count == 80, "\(many.count)")
+        let first = [one(1, "AXButton", "Exporter", box(100, 100)), one(2, "AXButton", "Exporter", box(100, 300)), one(3, "AXButton", "Partager", box(300, 100)), one(4, "AXTextField", "MIRABELLE", box(300, 300), typed: true), one(5, "AXCell", "Compte FR76 3000 6000 0112 3456 7890 189", box(100, 350, 500))]
+        let now = [one(1, "AXButton", "Exporter", box(110, 290)), one(2, "AXButton", "Exporter", box(110, 90)), one(3, "AXLink", "Partager", box(300, 100)), one(4, "AXTextField", "MIRABELLE", box(300, 300), typed: true), one(5, "AXCell", "Compte FR76 3000 6000 0112 3456 7890 189", box(100, 360, 500))]
+        func found(_ ids: [Int]) -> [CGPoint] { Marks.found(ids, in: first, now: now).map(\.frame.origin) }
+        check("Relus : là où ils sont maintenant, chacun une fois", found([1, 2]) == [CGPoint(x: 110, y: 90), CGPoint(x: 110, y: 290)] && found([1, 1]).count == 1, "\(found([1, 2]))")
+        check("Disparu, d'un autre genre, jamais proposé ou inconnu : rien", found([3, 4, 77, 0, -1]).isEmpty && Marks.found([1], in: [], now: now).isEmpty, "\(found([3, 4, 77]))")
+        check("Un numéro masqué le reste dans la légende", Marks.found([5], in: first, now: now).map(\.name) == ["Compte \(Mask.mark)"], "\(Marks.found([5], in: first, now: now).map(\.name))")
+
+        // Until when: their window, and what is under each frame.
+        let node = { (number: pid_t) in AXUIElementCreateApplication(940_000 + number) }, place = CGRect(x: 20, y: 40, width: 800, height: 600), me = NSRunningApplication.current
+        func tree(_ button: CGRect, over: String? = nil, window: CGRect? = nil, title: String = "Atelier") {
+            Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: title, frame: window ?? place, children: [node(2)]), node(2): Snapper.Values(role: "AXButton", name: "Exporter", frame: button)]
+            if let over { Snapper.testTree?[node(3)] = Snapper.Values(role: over, name: "Exporter la liste", frame: button.insetBy(dx: 20, dy: 8)) }
+        }
+        defer { Snapper.testTree = nil }
+        let button = box(300, 100)
+        var front = true
+        func watched(_ places: [CGRect]) -> () -> Bool { Marks.watch(places.map { .init(frame: $0, name: "") }, in: node(1), of: me, back: { front }) }
+        tree(button)
+        var still = watched([button])
+        let quiet = (0..<5).map { _ in still() }
+        tree(button, over: "AXHelpTag")
+        let tip = (0..<5).map { _ in still() }
+        tree(button, over: "AXImage")
+        let passing = [still()]
+        tree(button)
+        let back = [still(), still()]
+        check("Rien n'a bougé, une info-bulle, quelque chose qui passe : il reste", !(quiet + tip + passing + back).contains(false), "\(quiet), \(tip), \(passing), \(back)")
+        tree(button.offsetBy(dx: 0, dy: -40))
+        let scrolled = [still(), still()]
+        tree(button); still = watched([button]); tree(button, over: "AXSheet")
+        let covered = [still(), still()]
+        check("Le contrôle a défilé, ou autre chose est à sa place : deux regards de suite, et il s'en va", scrolled == [true, false] && covered == [true, false], "\(scrolled), \(covered)")
+        tree(button); still = watched([button]); tree(button, window: place.offsetBy(dx: 5, dy: 0))
+        let moved = still()
+        tree(button); still = watched([button]); front = false
+        let behind = still()
+        front = true; still = watched([box(900, 700)])
+        let blank = [still(), still(), still()]
+        tree(button, title: "Une autre page")
+        check("La fenêtre a bougé, ou n'est plus devant : aussitôt. Sous un cadre où rien ne se lit : son titre", !moved && !behind && !blank.contains(false) && [still(), still()] == [true, false], "\(moved), \(behind), \(blank)")
+
+        // Their window itself, every rule asked again each time.
+        if AXIsProcessTrusted() {
+            let kept = Settings.shared.data, stood = ElementMap.testWindow, web = "https://atelier.example/"
+            defer { (ElementMap.testWindow, ElementMap.testRoot, Veil.testWindows, Veil.testBrowses) = (stood, nil, nil, nil); Settings.shared.testData(kept) }
+            func page(_ address: String, _ y: CGFloat = 100) {
+                Snapper.testTree = [node(1): Snapper.Values(role: "AXWindow", name: "Atelier", frame: place, children: [node(2)]), node(2): Snapper.Values(role: "AXWebArea", name: "Atelier", value: address, frame: place, children: [node(3), node(4), node(5)]),
+                                    node(3): Snapper.Values(role: "AXButton", name: "Exporter", frame: box(300, y)), node(4): Snapper.Values(role: "AXTextField", name: "MIRABELLE", held: true, frame: box(300, 300)), node(5): Snapper.Values(role: "AXCell", name: "Compte FR76 3000 6000 0112 3456 7890 189", frame: box(300, 400, 400))]
+            }
+            (ElementMap.testWindow, ElementMap.testRoot, Veil.testBrowses) = (nil, node(1), true)
+            Veil.testWindows = [Veil.Window(id: 1, pid: me.processIdentifier, names: ["Navigateur"], title: "Atelier", frame: place, browser: true)]
+            var isFront = true
+            page(web)
+            let spot = MacSpot(node(1), of: me) { isFront }, seen = spot.there(), offered = seen["controls"] as? [[String: Any]] ?? [], exporter = offered.first { $0["name"] as? String == "Exporter" }?["id"] as? Int ?? 0
+            check("Sa fenêtre se lit : les noms, un numéro masqué, rien de ce qui est écrit dans un champ", offered.compactMap { $0["name"] as? String } == ["Exporter", "Compte \(Mask.mark)"] && seen["why"] == nil, "\(seen)")
+            page(web, 160)
+            WindowPaper.full(true, me.processIdentifier)   // as when its browser was asked for all it can say
+            var held: (places: [Marks.Place], still: () -> Bool, why: String?)? = spot.places([exporter])
+            WindowPaper.full(false, me.processIdentifier)
+            let goes = held?.still() == true, awake = WindowPaper.isAsked(me.processIdentifier), shown = held?.places.map(\.frame) ?? []
+            held = nil
+            for _ in 0..<40 where WindowPaper.isAsked(me.processIdentifier) { usleep(50_000) }
+            check("Le bouton est montré là où il est maintenant, et son navigateur reste éveillé tant que le cadre est là", shown == [box(300, 160)] && goes && awake && !WindowPaper.isAsked(me.processIdentifier), "\(shown), \(goes), \(awake)")
+            func whys() -> [String?] { [spot.there()["why"] as? String, spot.places([exporter]).why] }
+            isFront = false
+            let gone = whys()
+            isFront = true
+            page("https://www.paypal.com/")
+            let bank = whys(), nothing = spot.there()["controls"] == nil && spot.places([exporter]).places.isEmpty
+            page(web)
+            Settings.shared.applyGuard(["blocked_apps": [me.localizedName ?? "?"]])
+            let app = whys()
+            check("Plus devant, un site protégé, une app protégée : rien n'est lu ni montré, à chaque fois", gone == ["away", "away"] && bank == ["protected", "protected"] && nothing && app == ["protected", "protected"], "\(gone), \(bank), \(app)")
+        } else {
+            line("  – Sa fenêtre, lue pour de vrai : sauté (Accessibilité refusée à cet essai)")
+        }
+        if let folder { look { markPictures(folder) } }
+    }
+
+    /// The real view over an invented window, as a room would see it: PNG files to look at.
+    private static func markPictures(_ folder: String) {
+        func shoot(_ name: String, _ screen: CGSize, _ controls: [String], label: Bool) {
+            let mock = MockScreen(screen: screen, frame: screen), view = OverlayView(frame: NSRect(origin: .zero, size: screen))
+            for control in controls { if let frame = mock.rects[control] { view.add(.mark(view.local(frame), label ? control : nil), seconds: nil) } }
+            guard let ground = NSBitmapImageRep(data: mock.jpeg), let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(screen.width), pixelsHigh: Int(screen.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+                  let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: drawn)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
+            ground.draw(in: view.bounds)
+            drawn.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            try? out.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        shoot("montrer, un", MockScreen.macbook, ["Exporter"], label: true)
+        shoot("montrer, plusieurs", MockScreen.macbook, ["Exporter", "Filtrer", "Supprimer"], label: false)
     }
 
     /// The overlay without a window: what it asks to have drawn again, and a picture kept as a window keeps it.
@@ -1128,6 +1271,7 @@ enum SelfTest {
         realTop(photos)
         behindTrial(edge, photos: photos)
         hushTrial()
+        markCases(photos)
         workTrial(edge)
         if let photos { topPhotos(edge, photos) }
     }
@@ -1651,9 +1795,9 @@ enum SelfTest {
 
     /// The window they had in front, made up.
     private final class FakeSpot: Spot {
-        var there = true, backs = 0, page = false
+        var here = true, backs = 0, page = false
         func seen() -> [String: Any] { ["image": "aW1hZ2U=", "app": "Mail", "title": "Projet Alba", "controls": board?.listed ?? []] }
-        func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(there) }
+        func comeBack(page: Bool, _ done: @escaping (Bool) -> Void) { backs += 1; self.page = page; done(here) }
         // Where something can be done: an invented page, on its own clock.
         var paper: FakePaper?, acts = 0, freed = 0
         private(set) var board: Board?
@@ -1664,6 +1808,19 @@ enum SelfTest {
             return Hand.act(steps, agreed: agreed ? steps : [], on: paper, touched: { _ in false }, stopped: stopped, still: { board.still($0, paper.around) }, clock: paper.clock)
         }
         func letGo() { board = nil; freed += 1 }
+        // What can be shown in it: an invented list, and where these are.
+        var why: String?, reads = 0, pointed: [[Int]] = [], meanwhile: () -> Void = {}
+        let still = Locked(true)
+        func there() -> [String: Any] {
+            reads += 1
+            meanwhile()
+            return why.map { ["why": $0] } ?? ["controls": [["id": 3, "kind": "menu", "name": "Fichier"], ["id": 12, "kind": "bouton", "name": "Exporter"]]]
+        }
+        func places(_ ids: [Int]) -> (places: [Marks.Place], still: () -> Bool, why: String?) {
+            pointed.append(ids)
+            meanwhile()
+            return (why == nil && ids.contains(12) ? [.init(frame: CGRect(x: 1210, y: 84, width: 96, height: 32), name: "Exporter")] : [], { [still] in still.wrappedValue }, why)
+        }
     }
 
     /// Stands in for `hermes talaria brain`: no model, and what it was sent is written down.
@@ -1676,7 +1833,7 @@ enum SelfTest {
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
-    page, rails = "", {}
+    page, place, rails = "", "", {}
     say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {})})
     for line in sys.stdin:
         log.write(line); log.flush()
@@ -1687,6 +1844,15 @@ enum SelfTest {
         if kind == "guard" and rails is not None: later(0.2, {"type": "guard", "guard": rails})
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
         if kind == "results" and "opened" in m: say({**done, "text": "", **({"quiet": True} if m["opened"] else {"needs": "screen"})}); continue
+        if kind == "results" and place and "controls" in m: say({"type": "show", "id": i, "ids": [c["id"] for c in m["controls"] if c["name"] in place] or ["12"]}); continue
+        if kind == "results" and place:   # drawn, or why not; then what a brain gone wrong could still ask for
+            if "why" in m: say({**done, "text": "Rien : " + m["why"]})
+            elif not m["shown"]: say({**done, "text": "Je ne vois pas ça."})
+            elif "ouvre" in place: say({"type": "open", "id": i, "gesture": {"do": "open", "names": ["notas", "notes"], "article": False, "url": ""}})
+            elif "écris" in place: say({**done, "text": "", "act": json.loads(place[place.index("["):])})
+            elif "clique" in place: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Exporter"}}})
+            else: say({**done, "text": "", "quiet": True})
+            place = ""; continue
         if kind == "results" and page:
             steps = json.loads(page[page.index("["):])
             for s in steps:   # by its name, as a model finds it in the list
@@ -1695,6 +1861,7 @@ enum SelfTest {
         if kind == "results": say({**done, "text": "C'est un mail sur " + m.get("title", "rien"), "personal": True})
         if kind != "task": continue
         if m.get("agent"): say({**done, "text": "", "agent": "started"}); "vite" in text and later(1.2, {"type": "announce", "text": "Le devis B est le moins cher."}); "longuement" in text and later(0.5, {"type": "announce", "text": "# Les trois devis\\n" + "**Devis B** : le moins cher, livré en `10 jours`.\\n" * 20 + "Voir le compa", "missing": 640})
+        elif "Montre" in text: place = text; later(1 if "tard" in text else 0, {"type": "show", "id": i})
         elif "Dans la page" in text: page = text; say({"type": "look", "id": i})
         elif "payer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Payer 45 €"}}}); i.startswith("hermes") and say({"type": "actions_end", "id": i, "quick": True})
         elif "supprimer" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Supprimer", "intent": "delete", "about": "Rapport.pdf"}}})
@@ -1941,6 +2108,94 @@ enum SelfTest {
             check("De tout cela, le cerveau de devant n'a rien reçu", tasks() == known, "\(tasks() - known)")
         }
 
+        /// Where something is: a frame over their window, without a question, and nothing more.
+        func showings() {
+            let words = "Montre-moi où est le bouton Exporter", marks = look { behind.work!.marks }
+            look { marks.screens = { [NSRect(x: 0, y: 0, width: 1710, height: 1112)] } }
+            func up() -> Bool { look { marks.up } }
+            func frames() -> [(CGRect, String?)] { look { marks.testShapes.compactMap { if case .mark(let frame, let label) = $0 { return (frame, label) }; return nil } } }
+            func last(_ kind: String) -> [String: Any] { sent(kind).last ?? [:] }
+            fresh()
+            var before = session.testActions.count
+            let looked = sent("results").count
+            ask(words, reads: false)
+            let shown = until(3, up), drawn = frames(), carded = until(1.5) { text() == screen }, asked = Array(sent("results").dropFirst(looked))
+            check("« \(words) » : un cadre autour du bouton entier, avec son nom, sans question", shown && !carded && drawn.count == 1 && drawn.first?.0 == CGRect(x: 1210, y: 996, width: 96, height: 32) && drawn.first?.1 == "Exporter", "\(drawn), \(carded), \(text())")
+            check("… rien ne se fait : ni geste, ni fenêtre ramenée, ni capsule, ni image demandée", session.testActions.count == before && look { spot.backs == 0 && spot.acts == 0 && session.phase == .idle } && asked.allSatisfy { $0["image"] == nil }, "\(session.testActions.suffix(from: before)), \(look { spot.backs })")
+            check("… le cerveau sait que l'app sait montrer, reçoit les noms, puis le nombre de cadres", last("task")["shows"] as? Bool == true && asked.count == 2 && (asked.first?["controls"] as? [Any])?.count == 2 && asked.last?["shown"] as? Int == 1 && look { spot.reads == 1 && spot.pointed == [[12]] }, "\(asked)")
+            check("… et rien ne s'écrit en haut", until(3) { text().isEmpty } && !until(1) { !text().isEmpty } && up(), text())
+            fresh()
+
+            // Whatever a brain gone wrong asks for next.
+            for (more, opened) in [(" puis ouvre Notes", true), (" et clique dessus", false)] {
+                before = session.testActions.count
+                ask(words + more, reads: false)
+                // its frame goes with the question: that it was shown is what the brain was told
+                let there = until(3) { sent("results").contains { $0["id"] as? String == last("task")["id"] as? String && $0["shown"] as? Int == 1 } }, refused = until { text() == screen } && mode() == .confirm
+                check("« \(words)\(more) » : \(opened ? "rien ne s'ouvre" : "aucun geste"), une question", there && refused && session.testActions.count == before && look { spot.backs == 0 && session.phase == .idle } && (!opened || last("results")["opened"] as? Bool == false),
+                      "\(there), \(session.testActions.suffix(from: before)), \(last("results")), \(text())")
+                fresh()
+            }
+            // Nothing to show, and why.
+            for why in ["protected", "access", "away"] {
+                look { spot.why = why }
+                ask(words, reads: false)
+                check("Rien ne se montre, et le cerveau sait pourquoi : \(why)", until { text() == "Rien : \(why)" } && !up() && last("results")["why"] as? String == why && last("results")["controls"] == nil, "\(last("results")), \(text())")
+                fresh()
+            }
+            ask("Montre-moi où est le numéro", reads: false)
+            check("Un numéro qui n'en est pas un : rien n'est dessiné", until { text() == "Je ne vois pas ça." } && !up() && last("results")["shown"] as? Int == 0, "\(last("results")), \(text())")
+            fresh()
+            ask("Montre-moi plus tard le bouton Exporter", reads: false); wait(0.3); look { away = 31 }
+            check("Trente secondes après, sa fenêtre n'est même plus lue", until { text() == "Rien : away" } && !up() && look { spot.reads == 0 && spot.pointed.isEmpty }, "\(last("results")), \(text())")
+            fresh()
+
+            // Nobody is there: nothing is read nor drawn, and the request goes.
+            for (when, reads) in [("déjà verrouillé", 0), ("verrouillé pendant la lecture", 1)] {
+                let results = sent("results").count
+                look { if reads == 0 { behind.work?.locked = { true } } else { spot.meanwhile = { behind.work?.locked = { true } } } }
+                ask(words, reads: false)
+                let dropped = until(3) { !sent("cancel").isEmpty && last("cancel")["id"] as? String == last("task")["id"] as? String }
+                wait(0.4)
+                check("Mac \(when) : rien n'est lu ni dessiné, la demande est annulée", dropped && !up() && sent("results").count == results && look { spot.reads == reads }, "\(dropped), \(sent("results").count - results), \(look { spot.reads })")
+                look { behind.work?.locked = { false } }
+                fresh()
+            }
+
+            // What takes it away, at once.
+            func key(_ code: UInt16) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: code)! }
+            func mouse(_ type: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+            let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:))!
+            let ends: [(String, () -> Void)] = [
+                ("Échap", { marks.monitor.testPressed(key(53)) }), ("un clic", { marks.monitor.testPressed(mouse(.leftMouseDown)) }), ("une touche", { marks.monitor.testPressed(key(0)) }), ("un défilement", { marks.monitor.testPressed(wheel) }),
+                ("un nouvel appui", { down = true; behind.key(down: true, at: clock) }), ("le carré", { behind.cancel() }),
+                ("la conversation qui s'ouvre", { Activity.shared.phase = .connecting }), ("la veille", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+                ("un écran branché", { marks.screens = { [NSRect(x: 0, y: 0, width: 1710, height: 1112), NSRect(x: 1710, y: 0, width: 1920, height: 1080)] }; NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }),
+            ]
+            for (name, end) in ends {
+                ask(words, reads: false)
+                let there = until(3, up) && until(2) { frames().count == 1 }
+                wait(0.1); look(end)
+                check("\(name) l'efface aussitôt", there && until(0.3) { !up() && frames().isEmpty }, "\(there), \(frames())")
+                look { if down { clock += 0.1; down = false; behind.key(down: false, at: clock) }; Activity.shared.phase = .idle; marks.screens = { [NSRect(x: 0, y: 0, width: 1710, height: 1112)] } }
+                wait(0.2); fresh()
+            }
+            ask(words, reads: false); _ = until(3, up)
+            look { marks.monitor.takeoverDistance = 0; (0..<4).forEach { _ in marks.monitor.testPressed(mouse(.mouseMoved)) }; NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }
+            wait(1)
+            check("La souris qui bouge, elle, le laisse ; la luminosité aussi", up(), "")
+            look { spot.still.wrappedValue = false }
+            check("Sa fenêtre bouge ou change : il s'en va en moins d'une seconde", until(0.9) { !up() && frames().isEmpty }, "")
+            fresh()
+            look { marks.lasts = 0.8 }
+            ask(words, reads: false); _ = until(3, up)
+            wait(0.4)
+            let halfway = up()
+            check("Il s'en va seul, au bout de quinze secondes", halfway && until(1) { !up() && frames().isEmpty } && Marks.seconds == 15, "\(halfway)")
+            look { marks.lasts = Marks.seconds }
+            fresh()
+        }
+
         // The gate: a gesture asked behind is never made, whichever way it comes. Nor is an opening that is not sure, or not all of it.
         AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort", "Mail", "Musique"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
             + [("Réglages Système", URL(fileURLWithPath: "/System/Applications/System Settings.app"))]
@@ -1961,7 +2216,7 @@ enum SelfTest {
         wait(0.4)
         var before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
-        look { spot.there = false }
+        look { spot.here = false }
         yes(); wait(0.4)
         check("Sa fenêtre n'est plus là : elle le dit, et ne fait rien", session.testActions.count == before && look { session.phase == .idle } && text() == L("Je ne retrouve plus la fenêtre dont tu parlais."), text())
         let strict = look { spot.page }
@@ -1970,7 +2225,7 @@ enum SelfTest {
             ask(words); _ = until { text() == card }
             before = session.testActions.count
             let known = sent("task").count
-            look { spot.there = false }
+            look { spot.here = false }
             yes()
             let done = until { session.testActions.count > before || sent("task").count > known }
             check("« \(words) » : sa fenêtre fermée depuis, elle le fait quand même", done && text() != L("Je ne retrouve plus la fenêtre dont tu parlais.") && look { !spot.page }, "\(session.testActions.suffix(from: before)), \(text())")
@@ -1978,6 +2233,7 @@ enum SelfTest {
         }
         check("Une commande faite d'un coup veut la page dont ils parlaient", strict, "")
         openings()
+        showings()
         before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
         look { behind.pill.testKeys = true }
@@ -2580,7 +2836,7 @@ enum SelfTest {
         var looked = sent("results").count
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
-        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts", "opens"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").count == looked, "\(told.keys.sorted()), \(sent("results").count - looked)")
+        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts", "opens", "shows"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").count == looked, "\(told.keys.sorted()), \(sent("results").count - looked)")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
         Trace.testSink = nil
         noted.lock()
@@ -2857,7 +3113,7 @@ enum SelfTest {
         // The calendar is read in front of them, whatever window they had.
         ask("Quels sont mes rendez-vous ?")
         let diary = until { text() == L("Ton agenda, je ne le lis que devant toi. Je le fais ?") }
-        look { spot.there = false }
+        look { spot.here = false }
         yes()
         check("L'agenda : elle dit pourquoi, et n'a pas besoin de ta fenêtre", diary && until { look { session.phase == .live } } && look { spot.backs == 0 }, "\(diary), \(look { spot.backs }), \(text())")
         wait(9)
@@ -2954,13 +3210,13 @@ enum SelfTest {
         press(1.1)
         look { late.onEnd?(.words("ferme la fenêtre")); ears.last?.onEnd?(.words("")) }
         _ = until { text() == screen }
-        look { before1.there = false }
+        look { before1.here = false }
         yes(); wait(0.3)
         check("Dits en retard, les mots parlent encore de leur fenêtre", look { before1.backs == 1 && after1.backs == 0 }, "\(before1.backs), \(after1.backs)")
         fresh()
         press(1.1); look { ears.last?.onEnd?(.cannot); behind.pill.testSubmit("ferme la fenêtre") }
         _ = until { text() == screen }
-        look { spot.there = false }
+        look { spot.here = false }
         yes(); wait(0.3)
         check("Écrite, la demande aussi", look { spot.backs == 1 }, "\(look { spot.backs })")
         fresh()
@@ -3157,6 +3413,11 @@ enum SelfTest {
             check("« Publier » : ces pas-là, une fois, derrière", until { text() == L("J'ai appuyé sur « %@ » : la page a pris le texte.", "Publier") } && paper.sent == ["Bravo !"] && paper.presses == 1 && look { spot.acts == 1 && spot.backs == 0 && session.phase == .idle }, "\(text()), \(paper.sent), \(look { spot.backs })")
             yes(); wait(0.3)
             check("… et le même oui ne sert pas deux fois", paper.presses == 1 && look { spot.acts == 1 }, "\(paper.presses)")
+            fresh()
+
+            // One that only shows where something is writes nothing, even what needs no question.
+            paper = askThere("[\(write(6, "Nantes"))]", words: "Montre-moi où est le bouton Exporter et écris")
+            check("Montrer, puis écrire : rien ne s'écrit, une question", until { text() == screen } && untouched(paper) && look { spot.acts == 0 }, "\(text()), \(paper.calls)")
             fresh()
 
             paper = askThere(publish); _ = until { text() == card2 }
@@ -9967,10 +10228,43 @@ enum SelfTest {
 
         session.testEnd()
         report["session"] = timings
+        pointTrial()
         firstCallTrial()
         yesTrial(fakeBrain: fakeBrain)
         soundTrial(fakeBrain: fakeBrain)
         openingTrial(fakeBrain: fakeBrain)
+    }
+
+    /// Something is pointed at in the open conversation: the whole of it in a frame, without a question, and what takes it away.
+    private static func pointTrial() {
+        line("\nMontrer, en conversation")
+        func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func until(_ seconds: Double, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; usleep(20_000) }; return done() }
+        let room = Room(), marks = room.session.testMarks, account = "Compte FR76 3000 6000 0112 3456 7890 189"
+        defer { room.close() }
+        var asked = 0, sent = Locked<[String]>([])
+        room.session.testShown = { _, _, _ in asked += 1; return true }
+        look { marks.screens = { [NSRect(x: 0, y: 0, width: 1470, height: 956)] } }
+        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Exporter", frame: CGRect(x: 600, y: 300, width: 96, height: 32)), ScreenControl(id: 2, role: "AXButton", label: account, frame: CGRect(x: 100, y: 500, width: 400, height: 40))] }
+        room.session.testTask("montre", "Montre-moi le bouton Exporter") { message in sent.withLock { $0.append(message["type"] as? String ?? "") } }
+        let told = until(8) { sent.wrappedValue.contains("task") }
+        func frames() -> [(CGRect, String?)] { look { marks.testShapes.compactMap { if case .mark(let frame, let label) = $0 { return (frame, label) }; return nil } } }
+        func point(_ calls: [[String: Any]]) {
+            room.session.testWaiting("montre").open()
+            room.session.testBrainSays(["type": "actions", "id": "montre", "calls": calls.enumerated().map { ["call_id": "c\($0)", "name": "point", "args": $1] }])
+        }
+        point([["element": 1], ["element": 2, "label": "Compte \(Mask.mark)"]])
+        let both = until(3) { frames().count == 2 }, drawn = frames()
+        check("Chaque contrôle montré est entouré en entier, avec son nom, un numéro masqué le reste", told && both && drawn.map(\.0) == [CGRect(x: 600, y: 624, width: 96, height: 32), CGRect(x: 100, y: 416, width: 400, height: 40)]
+              && drawn.map(\.1) == ["Exporter", "Compte \(Mask.mark)"] && asked == 0, "\(told), \(drawn), \(asked) question(s)")
+        let ends: [(String, () -> Void)] = [("Échap", { room.session.testEscape() }), ("« Stop », écrit", { room.session.testType("stop") }), ("Un nouvel appui", { room.session.hush(true, shown: false); room.session.hush(false, shown: false) }),
+                                            ("La fin de la conversation", { room.session.stop(reason: "") })]
+        for (name, end) in ends {
+            point([["element": 1]])
+            let there = until(3) { !frames().isEmpty }
+            look(end)
+            check("\(name) l'efface", there && until(0.5) { frames().isEmpty && look { !marks.up } }, "\(there), \(frames())")
+        }
     }
 
     /// `--selftest --sound <fake_brain.py>`: the sound without a request. The words are understood by the plugin's own code in the

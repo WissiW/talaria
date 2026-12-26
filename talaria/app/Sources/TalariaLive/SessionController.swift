@@ -137,6 +137,7 @@ final class SessionController {
     var testFeed = false
     private let monitor = InputMonitor()
     private let overlay = Overlay()
+    private let marks = Marks()   // the frames of `point`
     private let pill = Pill()
     private let actions = DispatchQueue(label: "talaria.actions")
     // Cancellation: Esc, or Gemini cancelling calls because the user spoke over it. A batch of calls
@@ -213,6 +214,7 @@ final class SessionController {
     /// `shown`: its capsule says « Micro coupé » meanwhile; a short press goes by without a word. Main thread.
     func hush(_ on: Bool, shown: Bool) {
         guard on || hushed else { return }
+        if on { marks.clear() }
         hushed = on
         if shown, phase == .live, !written, !quiet { pill.setMic(on: micOn && !on); rest() }
     }
@@ -517,6 +519,7 @@ final class SessionController {
         live.close()
         endGPT(waitForRelease: waitForRelease)
         teardownMedia()
+        wipe()
         overlay.hide()
         pill.setState(reason)
         pill.hide(after: 1.2)
@@ -539,6 +542,7 @@ final class SessionController {
         live.close()
         endGPT(waitForRelease: false)
         teardownMedia()
+        wipe()
         overlay.hide()
         phase = .idle  // the capsule stays, with its cross: an error is never gone before it is read
     }
@@ -673,7 +677,7 @@ final class SessionController {
             self.talk.lock(); self.heardAt = Date(); self.heardText += text; self.saidToGemini += text; self.talk.unlock()
             self.actions.async { self.wrote = Wrote() }
             self.pill.appendYou(text)
-            if FastPath.parse(text) == .stop { self.cancelAll() }  // at once, without waiting for the model
+            if FastPath.parse(text) == .stop { self.cancelAll(); self.wipe() }  // at once, without waiting for the model
             self.saidOverCountdown(text)
         }
         live.onModelText = { [weak self] text in
@@ -850,6 +854,7 @@ final class SessionController {
     private func answers(_ text: String, _ asked: Int = 0) -> Bool {
         talk.lock(); let open = question?.answer == nil ? question : nil, agent = agentRuns, runs = activeTask != nil || open != nil; talk.unlock()
         let stop = FastPath.parse(text) == .stop
+        if stop { wipe() }
         if FastPath.stopsAgent(text), agent || stop && runs {
             if open != nil || stop { refuse() }
             stopAgent()
@@ -895,7 +900,14 @@ final class SessionController {
         talk.lock(); gesture?.cut = false; let kept = question?.kept ?? false; talk.unlock()
         cancelAll()
         dropChoices()
+        wipe()
         if useGPT { cancelTask(say: kept ? Self.nothingLeft : L("D'accord, j'arrête.")) }
+    }
+
+    /// What it showed on the screen goes.
+    private func wipe() {
+        DispatchQueue.main.async { self.marks.clear() }
+        overlay.clearDrawings()
     }
 
     // MARK: Errands from a Hermes conversation
@@ -2066,6 +2078,7 @@ final class SessionController {
     func testPersonKey(_ event: NSEvent) { monitor.testPressed(event); actions.sync {} }
     func testShowCapsule() { pill.show() }
     func testOverlay() -> Overlay { overlay }
+    var testMarks: Marks { marks }
     func testFail(_ message: String) { fail(message) }
     func testCapsuleVisible() -> Bool { pill.testVisible() }
     func testCloseCapsule() { pill.hide() }
@@ -2208,6 +2221,7 @@ final class SessionController {
         if let previous { withdraw(previous) }
         if let command {
             if command == .stop {
+                wipe()
                 if let previous { Activity.main { $0.worked(previous, answering: false) } }
                 rest()
             } else {
@@ -3546,6 +3560,15 @@ final class SessionController {
         return out
     }
 
+    /// The whole of it in a frame, where it is now, until their window changes. Not on the main thread.
+    private func show(_ control: ScreenControl, _ label: String) {
+        let frame = (elements.relocate(control) ?? control).frame, own = control.told == ElementMap.unnamed ? "" : elements.covered(control.told) as? String ?? ""
+        let place = Marks.Place(frame: frame, name: label.isEmpty ? own : label)
+        var still = { true }   // a trial never depends on what this Mac shows
+        if Self.heedsMac, let app = Inspector.frontApp(), let window = Inspector.frontWindow(of: app) { still = Marks.watch([place], in: window, of: app) }
+        DispatchQueue.main.async { if !self.stopRequested { self.marks.show([place], adding: true, still: still) } }
+    }
+
     /// What counts a few seconds, as a question when nobody is there to see them; or keys that delete, in a text or a page.
     private func asks(_ name: String, _ args: [String: Any], _ called: String) -> Verdict {
         if name == "click" || name == "type_text" && args["submit"] as? Bool != true { return .ask(L("Je clique sur « %@ » ?", called.isEmpty ? "?" : Consent.short(called)), control: "", kind: "") }
@@ -3567,10 +3590,13 @@ final class SessionController {
 
         switch name {
         case "point":
-            var spot = point
-            if let id = number(args["element"]).map({ Int($0) }), let control = elements.control(id) { spot = control.center }
-            guard let spot else { return ["ok": false, "error": "element, or x and y, are required."] }
-            overlay.ring(spot, label: args["label"] as? String, seconds: 6)
+            let label = elements.covered(args["label"] as? String ?? "") as? String ?? ""   // for a room to read: its number stays covered
+            if let id = number(args["element"]).map({ Int($0) }), let control = elements.control(id) {
+                show(control, label)
+                return ["ok": true]
+            }
+            guard let point else { return ["ok": false, "error": "element, or x and y, are required."] }
+            overlay.ring(point, label: label.isEmpty ? nil : label, seconds: 6)
             return ["ok": true]
         case "draw":
             guard let point else { return ["ok": false, "error": "x and y are required."] }

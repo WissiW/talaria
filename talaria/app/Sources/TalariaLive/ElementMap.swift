@@ -383,10 +383,11 @@ final class ElementMap {
             .filter { seen.insert(Snapper.normalize($0)).inserted }
     }
 
-    /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already.
-    static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8) -> Front {
+    /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already,
+    /// unless `asks`: its page too. `menus`: with its menu bar.
+    static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8, menus: Bool = false, asks: Bool = false) -> Front {
         var left = 0
-        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: Locked([app.processIdentifier]), app: app, menus: false, whole: true, window: window, left: &left)
+        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: Locked(asks ? [] : [app.processIdentifier]), app: app, menus: menus, whole: true, window: window, left: &left)
         return Front(app: app.processIdentifier, title: title, controls: found, cut: left > 0 || Date().timeIntervalSince(start) >= budget)
     }
 

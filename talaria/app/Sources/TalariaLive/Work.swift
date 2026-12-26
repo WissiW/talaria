@@ -1,7 +1,7 @@
 import AppKit
 
 /// What is asked with the key held down, done by a brain of its own that has no hands: a question, a page to find, a job for
-/// the agent. What needs the screen is asked for, and starts in front on a click; only something to open needs no question. Main thread.
+/// the agent. What needs the screen is asked for, and starts in front on a click; only something to open, or to show, needs no question. Main thread.
 final class Work {
     /// In the id of all that comes from here: the way to the Mac is closed to it (SessionController.run).
     static let mark = "behind-"
@@ -33,6 +33,8 @@ final class Work {
     /// « Non » to what it asks, or is about to do: the rest goes on.
     var refuseInFront: () -> Void = {}
     var agentInFront: () -> Bool = { Activity.shared.agent }
+    /// Nobody is there: nothing is read, nothing is drawn.
+    var locked: () -> Bool = Hand.locked
     var makeBrain: () -> BrainProcess = { BrainProcess() }
     var look: () -> Spot = { MacSpot() }
     /// A request is about their window: macOS may have to allow it first.
@@ -51,6 +53,9 @@ final class Work {
     private var count = 0
     private var latest = ""  // what their last words asked for, or said yes to: the square beside them stops it
     private var given = ""   // the last one that went on in front
+    private var showing = "" // the one that only shows where something is: it opens nothing, and acts nowhere
+    /// What it shows, drawn over their window.
+    let marks = Marks()
     private var now: Request? { didSet { tell() } }
     private var next: Request? { didSet { tell() } }
     private var starting: [String: Request] = [:] { didSet { tell() } }  // their yes for the agent is on its way
@@ -198,7 +203,7 @@ final class Work {
     }
 
     private func post(_ request: Request) {
-        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true, "opens": false]
+        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true, "opens": false, "shows": true]
         if !jobs.isEmpty || agentInFront() { task["agent_busy"] = true }
         task.merge(request.more) { $1 }
         outbox.append(task)
@@ -228,6 +233,7 @@ final class Work {
 
     /// False: nothing of it was left to stop.
     @discardableResult private func cancel(_ id: String) -> Bool {
+        marks.clear()
         let found = id == given || next?.id == id || now?.id == id || starting[id] != nil || acting.contains { $0.request.id == id } || jobs.contains { $0.id == id }
         if id == given { given = ""; _ = stopFront() }
         if next?.id == id { next = nil }
@@ -242,6 +248,7 @@ final class Work {
 
     /// « Stop », said with the key held: all of it. What is said, when an agent was at work.
     private func stopAll() -> String? {
+        marks.clear()
         given = ""
         top.forget()  // put off, a question would only come back
         asked = nil
@@ -251,6 +258,7 @@ final class Work {
 
     /// « Annule », « laisse tomber »: the last thing asked, or what waits for a yes. The agent only when there is nothing else.
     private func stopLast() -> String {
+        marks.clear()
         let front = stopFront(), request = next ?? now ?? inPage
         acting.forEach { $0.stop.withLock { $0 = true } }  // what is being written or pressed stops too, whatever else is asked
         if let request { cancel(request.id); return L("C'est arrêté.") }
@@ -384,7 +392,11 @@ final class Work {
             askScreen(request)
         case "open":
             guard let request = now, request.id == id else { return }
-            brain.send(["type": "results", "id": id, "opened": opens(request, opening(message["gesture"] as? [String: Any] ?? [:]))])
+            brain.send(["type": "results", "id": id, "opened": id != showing && opens(request, opening(message["gesture"] as? [String: Any] ?? [:]))])
+        case "show":
+            guard let request = now, request.id == id else { return }
+            showing = id
+            show(request, message["ids"].map { $0 as? [Int] ?? [] }, for: brain)
         case "done", "error":
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }
@@ -393,6 +405,26 @@ final class Work {
             ended(request, message)
             over()
         default: break
+        }
+    }
+
+    /// Where something is, for a room to see: what their window holds is told, then these numbers of it are drawn around. Nothing is touched.
+    private func show(_ request: Request, _ ids: [Int]?, for brain: BrainProcess) {
+        let id = request.id, spot = request.spot
+        func answer(_ what: [String: Any]) { brain.send(what.merging(["type": "results", "id": id]) { $1 }) }
+        if locked() { cancel(id); return }
+        guard let spot, !late(request.began) else { return answer(["why": "away"]) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let found = ids.map { spot.places(Array($0.prefix(8))) }, there = found == nil ? spot.there() : [:]
+            DispatchQueue.main.async {
+                guard let self, self.now?.id == id else { return }
+                if self.locked() { self.cancel(id); return }
+                guard let found else { return answer(there) }
+                if let why = found.why { return answer(["why": why]) }
+                let count = self.marks.show(found.places, still: found.still)
+                Trace.log(String(format: "DERRIÈRE \(id) : \(count) endroit(s) montré(s), %.1f s", self.clock().timeIntervalSince(request.began)))
+                answer(["shown": count])
+            }
         }
     }
 
@@ -470,7 +502,7 @@ final class Work {
     /// To do in the page they had, behind: at once when it only writes what holds no secret; else after their yes on the card that shows these very steps. What is
     /// not for behind takes the screen, as anything else does.
     private func act(_ request: Request, _ asked: [[String: Any]], ask: Bool) {
-        guard let spot = request.spot, let board = spot.board, let steps = board.steps(asked, ask: ask) else {
+        guard request.id != showing, let spot = request.spot, let board = spot.board, let steps = board.steps(asked, ask: ask) else {
             request.spot?.letGo()
             return askScreen(request)
         }

@@ -133,7 +133,10 @@ final class Behind {
         session.guardKnown = { [weak work] in work?.guardKnown ?? false }
         session.onLeaving = { [weak work] brain, words in work?.adopt(brain, words) }
         self.work = work
-        phase = Activity.shared.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.works() }
+        phase = Activity.shared.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] now in
+            if now != .idle { self?.work?.marks.clear() }
+            self?.works()
+        }
     }
 
     /// Who does what was asked (Work.swift).
@@ -166,6 +169,7 @@ final class Behind {
 
     /// Nobody is there: a yes that was not given is a no.
     private func nobody() {
+        work?.marks.clear()
         drop()
         if brief {
             brief = false
@@ -183,6 +187,7 @@ final class Behind {
         if ![.pressed, .hold].contains(step), holds[turn] == 0 { holds[turn] = key.lasted }
         switch step {
         case .pressed:
+            work?.marks.clear()
             deafenAnswer()  // one microphone at a time: this key's, or the conversation's
             if brief { brief = false; turn += 1 }  // pressed again without waiting: one press, not two
             pill.hangsOn = pill.mainScreen()  // the screen of the window in use when the key goes down

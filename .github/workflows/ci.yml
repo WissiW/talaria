@@ -42,7 +42,7 @@ jobs:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         # git diff fails too when BEFORE is not known: a run by hand, a first push, a history that was rewritten.
         run: |
-          if git diff --quiet "$BEFORE" HEAD -- talaria/app ':(glob)talaria/*.py' talaria/plugin.yaml tests/secrets.json tests/ring_cases.json scripts/check_mac.sh .github/workflows/ci.yml
+          if git diff --quiet "$BEFORE" HEAD -- talaria/app ':(glob)talaria/*.py' talaria/plugin.yaml tests/secrets.json tests/ring_cases.json tests/heard_cases.json scripts/check_mac.sh .github/workflows/ci.yml
           then echo "run=false"; else echo "run=true"; fi >> "$GITHUB_OUTPUT"
 
   mac:

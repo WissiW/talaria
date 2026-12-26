@@ -72,6 +72,7 @@ final class Behind {
     }
     private var spots: [Int: Spot] = [:]  // the window each hold spoke of
     private(set) var spot: Spot?          // the one of the words handed over
+    private(set) var others: [String] = []  // the other ways to write them
     private var listening: Ear?           // the one whose microphone is open: only while the key is down
     private var soundAt: TimeInterval = 0
     private var loudest = 0.0             // what it heard at most
@@ -124,6 +125,7 @@ final class Behind {
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words, before in session?.inFront(words, before) }
         work.opening = { [weak session] gesture in session?.opens(gesture) }
+        work.hearing = { [weak session] name, words, others in session?.heard(name, in: words, or: others) }
         work.open = { [weak self, weak session] words, command in session?.inFront(words, opening: command, typed: self?.typed) }
         work.stopFront = { [weak session] in session?.stopWork() ?? false }
         work.agreesInFront = { [weak session] words in session?.agrees(words) ?? false }
@@ -299,7 +301,7 @@ final class Behind {
         if words.isEmpty, current, let faced, faced.read { bring(faced.id) }
         switch heard {
         case .words:
-            if !words.isEmpty { understood(words, of: hold, shows: current) }
+            if !words.isEmpty { understood(words, or: ear.others.map(Activity.tidy), of: hold, shows: current) }
             else if current { note(L("Je n'ai rien entendu. Tiens %@ pendant que tu parles.", HotKey.words ?? L("le raccourci"))) }
         case .asks: if current { tuck() }  // macOS's own question is on the screen
         case .cannot:
@@ -328,12 +330,12 @@ final class Behind {
     }
 
     /// The person reads their own words for three seconds; what was asked begins at once.
-    private func understood(_ words: String, of hold: Int, shows: Bool = true) {
+    private func understood(_ words: String, or others: [String] = [], of hold: Int, shows: Bool = true) {
         if shows {
             say(.init(mode: .behind, text: words, yours: true, button: .stop), stops: { [weak self] in self?.cancel(); return L("C'est arrêté.") })
             later(3) { [weak self] in self?.tuck() }
         }
-        spot = spots[hold]
+        (spot, self.others) = (spots[hold], others)
         if let said = take?(words), shows { note(said) }  // never over the sphere that listens again
     }
 
@@ -475,9 +477,10 @@ final class Behind {
     private var faced: (id: String, read: Bool)?
     private var resting: Bool { out.map { $0.slip.folded && !$0.open } ?? false }
 
-    /// In the place of what its request said before.
-    func show(_ slip: Slip) {
+    /// In the place of what its request said before. `atOnce`: without the time to read their own words.
+    func show(_ slip: Slip, atOnce: Bool = false) {
         withdraw(slip.id, for: slip)
+        if atOnce, own, !key.active, ears.isEmpty { tuck() }
     }
 
     func withdraw(_ id: String, for new: Slip? = nil) {

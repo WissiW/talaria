@@ -1716,6 +1716,14 @@ final class SessionController {
     /// What this gesture opens on this Mac, if anything.
     func opens(_ gesture: [String: Any]) -> FastCommand? { opening(["gesture": gesture])?.command }
 
+    /// The app they named, when none is called what was written down, and whether it can be no other. Never one that is protected.
+    func heard(_ name: String, in words: String, or others: [String]) -> (name: String, sure: Bool)? {
+        let apps = AppFinder.openable()
+        guard let found = AppFinder.near(name, open: openApps(), among: apps).map({ ($0, true) }) ?? AppFinder.heard(name, in: words, or: others, among: apps),
+              !safety.protects([found.0.name, Bundle(url: found.0.url)?.bundleIdentifier ?? ""], running: true) else { return nil }
+        return (found.0.name, found.1)
+    }
+
     /// The simple command in these words, with the number of the gesture when it is an opening the brain understood. A brain that offers
     /// them is the only one to: a loose match of the name would open what the exact one refused. Under talk.
     private func simple(_ words: String) -> (command: FastCommand, n: Int?)? {
@@ -4733,8 +4741,9 @@ final class SessionController {
         if let testOpens { testOpens(trimmed); return ["ok": true] }
         // A running app by its name or bundle ID, else the installed app whose name fits best
         // ("Calculatrice" opens Calculette).
-        // An open app may bear another name than its file's.
-        let (found, suggestions) = AppFinder.exact([trimmed]).map { ($0, []) } ?? AppFinder.find(trimmed)
+        // An open app may bear another name than its file's. « Obsidienne » is Obsidian, not OBS.
+        let heard = AppFinder.exact([trimmed]) ?? AppFinder.heard(trimmed, in: "").flatMap { $0.sure ? $0.app : nil }
+        let (found, suggestions) = heard.map { ($0, []) } ?? AppFinder.find(trimmed)
         // The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         if let found, safety.protects([found.name, Bundle(url: found.url)?.bundleIdentifier ?? ""], running: true) {
             return ["ok": false, "refused": true, "error": "« \(found.name) » est protégé : Talaria ne l'ouvre pas. L'utilisateur le fait lui-même."]
@@ -4772,8 +4781,8 @@ final class SessionController {
             }
         }
         guard let opened else {
-            let hint = suggestions.isEmpty ? "" : " Close names: \(suggestions.joined(separator: ", ")). Try open_app with one of them."
-            return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) Prefer open_app over clicking Dock icons."]
+            let hint = suggestions.isEmpty ? "" : " Close names: \(suggestions.joined(separator: ", ")): one of them only if it is plainly that name, written otherwise."
+            return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) It may have been misheard: else say so and ask which one they mean, never open one they did not name. Prefer open_app over clicking Dock icons."]
         }
         // The rest of the plan is for this app: never let it land in the one that was in front before.
         // In front with a window is enough: a click by name waits for its control, and keys typed blind wait for the

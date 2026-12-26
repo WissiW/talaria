@@ -2,6 +2,12 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- Ask from your window for an app whose name was heard wrong (“Metz” for Hermes): when only one app can be meant it opens,
+  and when in doubt Talaria asks at once, by its name, “Do you mean Hermes?”. Ask to open something else, and that question
+  does not come back.
+
 ## 0.18.1 — 2026-12-26
 
 - Ask from your window for an app, a site Talaria knows or the settings, and it opens right away, without a question first

@@ -10,11 +10,15 @@ protocol Ear: AnyObject {
     func open()
     /// The words that came so far.
     var words: String { get }
+    /// The other ways they could be written, the likeliest first.
+    var others: [String] { get }
     /// The key is let go: the microphone closes, then the words come. `brief`: so soon that the first of them comes within a second, or never.
     func finish(brief: Bool)
     /// The microphone closes, the sound is thrown away, and nothing is told.
     func drop()
 }
+
+extension Ear { var others: [String] { [] } }
 
 enum Heard: Equatable {
     case words(String)
@@ -47,6 +51,7 @@ final class MacEar: Ear {
     private var said = Said()
     private var over = false
     var words: String { said.text }
+    var others: [String] { said.others }
 
     func open() {
         guard let recognizer = Self.recognizer() else { return end(.cannot) }
@@ -183,7 +188,7 @@ final class MacEar: Ear {
 
     private func told(_ result: SFSpeechRecognitionResult?, _ error: Error?, by request: SFSpeechAudioBufferRecognitionRequest) {
         guard !over, request === lock.withLock({ self.request }) else { return }
-        if let result { said.hear(result.bestTranscription.formattedString, ends: result.isFinal || result.speechRecognitionMetadata != nil) }
+        if let result { said.hear(result.bestTranscription.formattedString, or: result.transcriptions.dropFirst().map(\.formattedString), ends: result.isFinal || result.speechRecognitionMetadata != nil) }
         let silence = (error as NSError?).map { [203, 1110].contains($0.code) } ?? false  // it heard no word
         if let error, !silence, said.text.isEmpty {
             Trace.log("DERRIÈRE reconnaissance : \((error as NSError).domain) \((error as NSError).code)")
@@ -221,15 +226,18 @@ final class MacEar: Ear {
 /// The recogniser may start again from nothing after a silence, or go on from the beginning: either way, all that was said
 /// is there once.
 struct Said {
-    private var before = "", now = "", ended = false
+    private var before = "", now = "", ended = false, or: [String] = []
 
-    var text: String { [before, now].filter { !$0.isEmpty }.joined(separator: " ") }
+    var text: String { with(now) }
+    /// The same, with the last words as they could also be written.
+    var others: [String] { or.map(with) }
+    private func with(_ now: String) -> String { [before, now].filter { !$0.isEmpty }.joined(separator: " ") }
 
-    mutating func hear(_ words: String, ends: Bool) {
+    mutating func hear(_ words: String, or others: [String] = [], ends: Bool) {
         let letters: (String) -> String = { fold($0).filter { $0.isLetter || $0.isNumber } }
         let known = letters(now)
         if ended, !words.isEmpty, !letters(words).hasPrefix(known.prefix(known.count * 4 / 5)) { before = text; now = "" }
-        if !words.isEmpty { now = words }
+        if !words.isEmpty { (now, or) = (words, others) }
         ended = ends
     }
 

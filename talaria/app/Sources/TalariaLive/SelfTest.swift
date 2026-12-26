@@ -1102,7 +1102,7 @@ enum SelfTest {
     final class FakeEar: Ear {
         var onSound: ((Double) -> Void)?
         var onEnd: ((Heard) -> Void)?
-        var isOpen = false, finished = false, dropped = false, brief = false, words = ""
+        var isOpen = false, finished = false, dropped = false, brief = false, words = "", others: [String] = []
         func open() { isOpen = true }
         func finish(brief: Bool) { isOpen = false; finished = true; self.brief = brief }
         func drop() { isOpen = false; dropped = true }
@@ -1128,6 +1128,7 @@ enum SelfTest {
         realTop(photos)
         behindTrial(edge, photos: photos)
         hushTrial()
+        heardTrial()
         workTrial(edge)
         if let photos { topPhotos(edge, photos) }
     }
@@ -1704,6 +1705,7 @@ enum SelfTest {
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
         elif "YouTube" in text: say({"type": "open", "id": i, "gesture": {"do": "open", "names": ["youtube"], "article": False, "url": "https://www.youtube.com"}})
         elif "du son" in text: say({"type": "open", "id": i, "gesture": {"do": "open", "settings": "sound"}})
+        elif "obsidiana" in text: say({"type": "open", "id": i, "gesture": {"do": "open", "names": ["obsidiana"], "article": False, "url": ""}})
         elif "Notas" in text or "porte" in text: later(2 if "luego" in text else 0, {"type": "open", "id": i, "gesture": {"do": "open", "names": ["notas", "notes"] if "Notas" in text else ["porte"], "article": False, "url": ""}})
         elif m.get("opens") or "écris" in text: say({**done, "text": "", "needs": "screen"})
         elif "mails" in text: say({**done, "text": "", "needs": "screen", "reach": "mail"})
@@ -1719,6 +1721,38 @@ enum SelfTest {
         elif "raté" in text: say({"type": "error", "id": i, "error": "le site ne répond pas"})
         elif "meurs" in text: sys.exit(3)
     """
+
+    /// The name of no app, as the dictation wrote it: tests/heard_cases.json, that the brain answers too.
+    private static func heardTrial() {
+        line("\nLe nom d'une app, entendu de travers")
+        let table = trial("../../../../tests/heard_cases.json")
+        guard let read = (try? Data(contentsOf: table)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let names = read["apps"] as? [String], let cases = read["cases"] as? [[String: Any]]
+        else { check("La table des noms se lit", false, table.path); return }
+        let apps = names.map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
+        var wrong: [String] = [], count = 0
+        let began = Date()
+        for one in cases {
+            let verb = one["verb"] as? String ?? ""
+            for does in ["open", "ask", "nothing"] {
+                for said in one[does] as? [String] ?? [] {
+                    count += 1
+                    let found = AppFinder.heard(said, in: "\(verb) \(said)", among: apps), told = found.map { "\($0.app.name) \($0.sure ? "open" : "ask")" } ?? "nothing"
+                    if told != (does == "nothing" ? does : "\(one["app"] as? String ?? "") \(does)") { wrong.append("\(verb) \(said) → \(told)") }
+                }
+            }
+        }
+        let each = Date().timeIntervalSince(began) / Double(max(count, 1))
+        check("\(count) noms : ceux qui s'ouvrent, ceux qui se demandent, et rien", count > 150 && wrong.isEmpty, wrong.joined(separator: ", "))
+        check("… le temps d'un regard", each < 0.1, String(format: "%.0f ms", each * 1000))
+        func heard(_ said: String, _ others: [String]) -> String { AppFinder.heard(said, in: "ouvre \(said)", or: others, among: apps).map { "\($0.app.name) \($0.sure)" } ?? "" }
+        check("Une autre écriture de macOS est une app : demandée, et passe avant celle qui ressemble", heard("Berne", ["Verne", "Hermès"]) == "Hermes false" && heard("photo", ["Plaud"]) == "Plaud false", "\(heard("Berne", ["Verne", "Hermès"])), \(heard("photo", ["Plaud"]))")
+        check("… la même que celle qui ressemble : ouverte", heard("obsidienne", ["Obsidian"]) == "Obsidian true" && heard("un mail", ["Mail"]).isEmpty, heard("obsidienne", ["Obsidian"]))
+        let twice = apps + [("Safari", URL(fileURLWithPath: "/System/Verif/Safari.app"))]   // open, it runs from elsewhere
+        check("Une app ouverte n'est pas sa propre rivale", AppFinder.heard("Zafari", in: "ouvre Zafari", among: twice)?.sure == true, "")
+        var said = Said()
+        said.hear("Bonjour", or: ["Bon jour"], ends: true); said.hear("ouvre Metz", or: ["ouvre Hermès"], ends: false)
+        check("Les autres écritures suivent ce qui a été dit avant un silence", said.others == ["Bonjour ouvre Hermès"], "\(said.others)")
+    }
 
     /// What is asked behind, from the words to what comes back: the gate first.
     private static func workTrial(_ edge: NotchEdge) {
@@ -1770,7 +1804,7 @@ enum SelfTest {
         /// Where the work stands, with its square.
         func tell() { look { behind.tellStatus() } }
         /// Held, said, let go.
-        func ask(_ words: String, reads: Bool = true) { press(1.1); look { ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
+        func ask(_ words: String, or others: [String] = [], reads: Bool = true) { press(1.1); look { ears.last?.others = others; ears.last?.onEnd?(.words(words)) }; wait(reads ? 1.1 : 0.1) }
         func until(_ seconds: Double = 5, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; wait(0.05) }; return done() }
         func sent(_ kind: String) -> [[String: Any]] {
             ((try? String(contentsOfFile: folder + "/sent", encoding: .utf8)) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }.filter { $0["type"] as? String == kind }
@@ -1801,6 +1835,62 @@ enum SelfTest {
                 let quick = until(3) { !did(before).isEmpty }, took = Date().timeIntervalSince(at), carded = until(1.5) { text() == screen }
                 check("« \(words) » : ouvert tout de suite, sans question, une fois", quick && took < 0.6 && !carded && did(before) == [opened] && tasks() == known && look { spot.backs == 0 },
                       String(format: "%.1f s, ", took) + "\(did(before)), \(carded), \(tasks() - known), \(text())")
+                over()
+            }
+            // No app has that name: the one that sounds like it, or its question. The brain behind is not asked.
+            func behindTasks() -> Int { sent("task").filter { $0["behind"] != nil }.count }
+            let meant = L("Tu veux dire %@ ?", "Hermes")
+            for (words, others, opened, brains) in [("ouvre obsidienne", [], "open_app Obsidian", 0), ("Tu peux ouvrir le Fermes", ["Tu peux ouvrir obsidien"], "", 1), ("Abre obsidiana", [], "open_app Obsidian", 1)] {
+                let before = session.testActions.count, known = behindTasks(), front = tasks()
+                ask(words, or: others, reads: false)
+                let quick = until(2) { !did(before).isEmpty }
+                check("« \(words) » : \(opened.isEmpty ? "un nom commun, rien ne s'ouvre" : "ne peut être que cette app, ouverte sans question")", quick == !opened.isEmpty && did(before) == (quick ? [opened] : []) && behindTasks() - known == brains && tasks() == front,
+                      "\(did(before)), \(behindTasks() - known), \(text())")
+                over()
+            }
+            for (words, others) in [("Tu peux ouvrir Metz", []), ("Tu peux ouvrir Berne", ["Tu peux ouvrir Verne", "Tu peux ouvrir Hermès"])] {
+                let before = session.testActions.count, known = behindTasks(), front = tasks()
+                ask(words, or: others, reads: false)
+                let asked = text() == meant && mode() == .confirm && look { behind.activity.line?.asks == true }
+                check("« \(words) »\(others.isEmpty ? "" : ", que macOS écrit aussi autrement") : la question, tout de suite, avec le nom de l'app", asked && did(before).isEmpty && behindTasks() == known, "\(text()), \(did(before)), \(behindTasks() - known)")
+                yes()
+                check("… oui : elle s'ouvre, sans modèle", until(2) { did(before) == ["open_app Hermes"] } && tasks() == front && behindTasks() == known, "\(did(before)), \(tasks() - front)")
+                over()
+            }
+            do {
+                let before = session.testActions.count
+                ask("Tu peux ouvrir Metz", reads: false)
+                wait(0.9); no()
+                check("… non : ce n'est pas cette app, et la question d'avant pour l'écran", until { text() == screen } && did(before).isEmpty, "\(text()), \(did(before))")
+                over()
+                let lists = Settings.shared.data.blockedApps
+                look { Settings.shared.applyGuard(["blocked_apps": lists + ["Coffre-fort"]]) }
+                ask("ouvre coffre-fore", reads: false)
+                check("Le nom d'une app protégée n'est pas proposé", until { text() == screen } && did(before).isEmpty, "\(text()), \(did(before))")
+                look { Settings.shared.applyGuard(["blocked_apps": lists]) }
+                over()
+                Kept["names"] = "gmail|google"
+                let known = behindTasks()
+                ask("ouvre Gmail", reads: false)
+                check("Un nom que son cerveau connaît lui revient : pas de question à tort", until { text() == screen } && behindTasks() == known + 1, "\(text()), \(behindTasks() - known)")
+                Kept["names"] = nil
+                over()
+            }
+            // They ask for something else to open: what they asked to open before is not to come back.
+            for first in ["Tu peux ouvrir Metz", "ouvre la porte"] {
+                let before = session.testActions.count
+                ask(first); let asked = until { [meant, screen].contains(text()) }
+                ask("ouvre Notes", reads: false)
+                let opened = until(2) { did(before) == ["open_app Notes"] }, quiet = until(12) { look { session.phase == .idle } }
+                wait(1.5)
+                check("« \(first) », puis « ouvre Notes » : la question d'avant ne revient pas", asked && opened && quiet && gone(), "\(asked), \(did(before)), \(text()), \(mode())")
+                over()
+            }
+            do {   // not shown yet, nor even read by the brain
+                let before = session.testActions.count
+                ask("Abre Notas luego", reads: false); ask("ouvre obsidienne", reads: false)
+                wait(4)
+                check("Demandée avant, pas encore ouverte : elle ne s'ouvre plus", did(before) == ["open_app Obsidian"], "\(did(before))")
                 over()
             }
             // The capsule it opened goes by itself; a question that waited at the top waits still, as after any other request, and was not answered.
@@ -1942,7 +2032,7 @@ enum SelfTest {
         }
 
         // The gate: a gesture asked behind is never made, whichever way it comes. Nor is an opening that is not sure, or not all of it.
-        AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort", "Mail", "Musique"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
+        AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort", "Mail", "Musique", "Hermes", "Obsidian"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
             + [("Réglages Système", URL(fileURLWithPath: "/System/Applications/System Settings.app"))]
         defer { AppFinder.testInstalled = nil }
         for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut",
@@ -10447,6 +10537,9 @@ enum SelfTest {
             check("macOS refuse d'ouvrir l'app : c'est dit aussitôt\(direct ? "" : ", au modèle aussi")", refused.took < 1 && refused.out["ok"] as? Bool == false
                     && (refused.out["error"] as? String ?? "").contains("abîmée"), String(format: "%.1f s, ", refused.took) + "\(refused.out)")
         }
+        let misheard = open("open_app", ["name": "Karnet Vérif"], Mac(front: { (place("Carnet Verif"), true) })), other = open("open_app", ["name": "Karting"], Mac(front: { (place("Notes"), true) }))
+        check("Un nom entendu de travers ouvre l'app quand ce ne peut être qu'elle", misheard.out["ok"] as? Bool == true && misheard.out["opened"] as? String == "Carnet Verif", "\(misheard.out)")
+        check("… sinon rien, et le modèle n'en ouvre pas une autre : il demande", other.out["ok"] as? Bool == false && (other.out["error"] as? String ?? "").contains("never open one they did not name"), "\(other.out)")
         let seen = open("open_app", notes, direct: false, Mac(front: { (place("Carnet Verif"), true) }))
         check("Une app devant avec sa fenêtre est vue", seen.out["ok"] as? Bool == true && seen.out["seen"] as? Bool == true && seen.took < 1, "\(seen)")
         // A widget of that app runs under its name: not an app, and macOS does not open it.

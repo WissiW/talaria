@@ -132,6 +132,71 @@ enum AppFinder {
         return other ? nil : Found(url: hit.1, name: hit.0)
     }
 
+    // A name as it was heard. The dictation writes a word of its own for a name it does not know: « obsidienne » for Obsidian, « Metz » for what is left
+    // of Hermès after « ouvrir ». Both are written down by their sound, roughly, for the four languages at once, and compared. gestures.py has the same
+    // rules, for Windows and Linux, and tests/heard_cases.json is the table that both answer.
+    private static let sounds: [(what: NSRegularExpression, to: String)] = [
+        ("ch(?=[rl])", "k"), ("t?sch|sh|t?ch", "C"), ("ph", "f"), ("g(?=[eiy])", "j"), ("h", ""), ("ck|qu(?=[aeiouy])|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"),
+        ("t?z|ts", "s"), ("eau|au|aw", "o"), ("oo|ou|w", "u"), ("[ae][iy]|[ao]e", "e"), ("oi|oy", "ua"), ("y", "i"), ("(?<=[^aeiou])e$", "")].map { (try! NSRegularExpression(pattern: $0), $1) }
+    private static let close = ["bp", "dt", "gk", "fv", "uv", "mn", "sC", "Cj", "sj", "lr"]   // a dictation takes one for the other
+    /// « Un mail », « my photos »: a thing, not a name.
+    private static let thing = "^(?:une?|des|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|ce|cet|cette|ces|an?|my|your|our|this|that|these|those|some|una|unos|unas|mis?|tus?|sus?"
+        + "|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?) "
+    private static let ask = 0.71, sure = 0.9, apart = 0.25   // how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
+
+    private static func swap(_ text: String, _ what: String, _ to: String) -> String { text.replacingOccurrences(of: what, with: to, options: .regularExpression) }
+    private static func isVowel(_ sound: Character) -> Bool { "aeiou".contains(sound) }
+
+    /// « Obsidienne »: obsidien; « MMS », that is spelled out: emes. C is « ch ».
+    static func sound(_ name: String) -> String {
+        let words = Snapper.normalize(swap(swap(name, "[çÇ]", "s"), "(?<=[a-z])(?=[A-Z])", " ")).split(separator: " ").map(String.init)
+        let said = words.map { word -> String in
+            let spelled = word.range(of: "^[b-df-hj-np-tv-xz]+$", options: .regularExpression) == nil ? word : word.map { "flmnrsx".contains($0) ? "e\($0)" : "\($0)e" }.joined()
+            return sounds.reduce(spelled) { $1.what.stringByReplacingMatches(in: $0, range: NSRange($0.startIndex..., in: $0), withTemplate: $1.to) }
+        }.joined()
+        return swap(said, "([a-zC]+?)\\1+", "$1")   // a sound said twice is heard once
+    }
+
+    /// A vowel is heard half as well as a consonant, and so is a last « s ».
+    private static func weights(_ sound: [Character]) -> [Double] { sound.indices.map { isVowel(sound[$0]) || sound[$0] == "s" && $0 == sound.count - 1 ? 0.5 : 1 } }
+
+    /// How close two sounds are, 1 for the same: what must be changed in one to have the other, over the longer one.
+    static func alike(_ a: String, _ b: String) -> Double {
+        let a = Array(a), b = Array(b), ours = weights(a), theirs = weights(b)
+        var row = theirs.reduce(into: [0.0]) { $0.append($0.last! + $1) }
+        for (x, gone) in zip(a, ours) {
+            var new = [row[0] + gone]
+            for (j, y) in b.enumerated() {
+                let vowels = (isVowel(x) ? 1 : 0) + (isVowel(y) ? 1 : 0)
+                let other = x == y ? 0 : vowels == 2 ? 0.25 : close.contains { $0.contains(x) && $0.contains(y) } ? 0.5 : vowels == 1 ? 1.25 : 1
+                new.append(min(new[j] + theirs[j], row[j + 1] + gone, row[j] + other))
+            }
+            row = new
+        }
+        return 1 - row.last! / max(ours.reduce(0, +), theirs.reduce(0, +), 1)
+    }
+
+    /// The app they named, when none is called what was written down, and whether it can be no other. `text`: the sentence, as the end of the verb may
+    /// have taken the beginning of the name. `others`: the name in the other ways macOS wrote what it heard; one that is an app's comes first.
+    static func heard(_ said: String, in text: String, or others: [String] = [], among apps: [(String, URL)] = AppFinder.openable()) -> (app: Found, sure: Bool)? {
+        let name = Snapper.normalize(said), whole = Snapper.normalize(text), sound = Self.sound(said), size = weights(Array(sound)).reduce(0, +)
+        guard size >= 2, "\(name) ".range(of: thing, options: .regularExpression) == nil else { return nil }
+        let end = whole.range(of: " \(name)", options: .backwards).map { String(Self.sound(String(whole[..<$0.lowerBound])).suffix(2)) } ?? ""
+        let found = apps.map { app, url -> (close: Double, same: Double, name: String, sound: String, url: URL) in
+            let whole = Self.sound(app), rest = app.split(separator: " ", maxSplits: 1).dropFirst().first.map { Self.sound(String($0)) } ?? ""   // « crome », for Google Chrome
+            let same = alike(sound, whole)
+            return (max(same, end.isEmpty ? 0 : 0.8 * alike(end + sound, whole), rest.isEmpty ? 0 : 0.8 * alike(sound, rest)), same, app, whole, url)
+        }
+        let written = others.lazy.compactMap { exact([$0], among: apps) }.first
+        guard let best = found.max(by: { ($0.close, $0.same) < ($1.close, $1.same) }), best.close >= ask else { return written.map { ($0, false) } }
+        if let written, written.url.path != best.url.path, written.name != best.name { return (written, false) }
+        let tight = [name, Snapper.normalize(best.name)].map { $0.replacingOccurrences(of: " ", with: "") }.sorted { $0.count < $1.count }
+        let several = tight[1].hasPrefix(tight[0]) && tight[1].dropFirst(tight[0].count).range(of: "^e?[snr]?$", options: .regularExpression) != nil   // « photo » is not Photos
+        let certain = sound == best.sound && size >= 3 || best.same >= sure && size >= 4.5 && sound.filter { !isVowel($0) } == best.sound.filter { !isVowel($0) }   // only a vowel in a long name
+        let rival = found.contains { $0.same >= best.same - apart && $0.name != best.name && $0.url.path != best.url.path }   // an open app may run from elsewhere
+        return (Found(url: best.url, name: best.name), best.same == best.close && certain && !several && !rival)
+    }
+
     /// The best app for a spoken name, or nil with up to three close names to suggest.
     static func find(_ query: String, among apps: [(String, URL)] = AppFinder.installed()) -> (Found?, [String]) {
         let wanted = Snapper.normalize(query)

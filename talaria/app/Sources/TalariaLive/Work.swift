@@ -10,8 +10,11 @@ final class Work {
         let id: String
         let words: String
         let spot: Spot?
-        let began: Date
+        var began: Date
+        var others: [String] = []      // the other ways to write the words
         var more: [String: Any] = [:]  // sent with the words
+        var guessed = false            // « Tu veux dire Hermes ? » was a no
+        var number: Int { Int(id.dropFirst(Work.mark.count)) ?? 0 }
     }
     /// What the agent was handed, and the brain that started it.
     private struct Job { let brain: BrainProcess; let words: String; let began: Date; var id = ""; var behind = true }
@@ -22,6 +25,8 @@ final class Work {
     var front: (_ words: String, _ before: [String: Any]) -> String? = { _, _ in nil }
     /// What the brain read as only something to open: what that is on this Mac. Then opens it, in front.
     var opening: (_ gesture: [String: Any]) -> FastCommand? = { _ in nil }
+    /// The app they named, when none is called what was written down, and whether it can be no other.
+    var hearing: (_ name: String, _ words: String, _ others: [String]) -> (name: String, sure: Bool)? = { _, _, _ in nil }
     var open: (_ words: String, _ command: FastCommand) -> String? = { _, _ in nil }
     /// Stops what the capsule in front does, or is about to do. False: it was doing nothing.
     var stopFront: () -> Bool = { false }
@@ -51,6 +56,7 @@ final class Work {
     private var count = 0
     private var latest = ""  // what their last words asked for, or said yes to: the square beside them stops it
     private var given = ""   // the last one that went on in front
+    private var opener = 0   // the last one to open something
     private var now: Request? { didSet { tell() } }
     private var next: Request? { didSet { tell() } }
     private var starting: [String: Request] = [:] { didSet { tell() } }  // their yes for the agent is on its way
@@ -136,7 +142,7 @@ final class Work {
         case .no:
             Trace.log("DERRIÈRE \(card.id) : non, touche tenue")
             top.answer(card.id, .no)
-            top.withdraw(card.id)
+            drop(card.id)
             return false
         default: return nil
         }
@@ -150,15 +156,17 @@ final class Work {
     }
 
     private func begin(_ words: String, spot: Spot?, answering before: [String: Any]? = nil) {
-        var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock())
+        var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock(), others: top.others)
         latest = request.id
         if Work.givesScreen(words) { return start(request) }
         let command = FastPath.parse(words)
-        if case .open(let name) = command {
+        if case .open = command {
+            replace(request)
             // The very name, right after the verb. « L'onglet Notes », « un mail », « les photos »: its brain reads those, without the model, and knows the sites,
             // the settings and other names.
-            let said = " \(Snapper.normalize(words)) "
-            if ["ouvre", "ouvrir", "open"].contains(where: { said.contains(" \($0) \(name) ") }), let app = AppFinder.exact([name]), opens(request, .open(app.name)) { return }
+            if let name = Work.named(words) {
+                if let app = AppFinder.exact([name]) { if opens(request, .open(app.name)) { return } } else if !Work.known(name), hears(request, name) { return }
+            }
             request.more["opens"] = true
         } else if let command, let hand = SessionController.hand(for: command) {
             // A simple command skips the brain, not the gate.
@@ -168,10 +176,54 @@ final class Work {
             if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
             asked = nil
         }
+        enter(request)
+    }
+
+    private func enter(_ request: Request) {
         if now == nil { return send(request) }
         guard next == nil else { return top.show(notice(request, L("J'en ai déjà deux. Redemande-moi dans un instant."))) }
         next = request
         top.show(doing(request, L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")))
+    }
+
+    /// The name in « ouvre X », right after the verb.
+    private static func named(_ words: String) -> String? {
+        guard case .open(let name)? = FastPath.parse(words) else { return nil }
+        let said = " \(Snapper.normalize(words)) "
+        return ["ouvre", "ouvrir", "open"].contains { said.contains(" \($0) \(name) ") } ? name : nil
+    }
+
+    /// Its brain knows that name, of a site or of an app elsewhere: it said which, the last time it started.
+    private static func known(_ name: String) -> Bool { (Kept["names"] ?? "").split(separator: "|").contains { " \(name) ".contains(" \($0) ") } }
+
+    /// Of two things they asked to open, only the last one is still wanted: the other, if it waits, gives way, and its question does not come back.
+    /// False: this is the other.
+    @discardableResult private func replace(_ request: Request) -> Bool {
+        if request.number < opener { cancel(request.id); return false }
+        if request.number > opener { drop("\(Work.mark)\(opener)") }
+        opener = request.number
+        return true
+    }
+
+    /// What is still to come of a request: its turn, its answer or its question. What has begun goes on.
+    private func drop(_ id: String) { if now?.id == id || next?.id == id { cancel(id) } else { top.withdraw(id) } }
+
+    /// No app is called what was written down. The one that sounds like it opens when it can be no other; else it is asked for by its name, at once,
+    /// with neither the brain nor the model. False: there is none.
+    private func hears(_ request: Request, _ name: String) -> Bool {
+        guard !request.guessed, let app = hearing(name, request.words, request.others.compactMap(Work.named)) else { return false }
+        Trace.log("DERRIÈRE \(request.id) : nom entendu de travers, \(app.sure ? "une seule app possible" : "demandé"), \(request.others.count) autres écritures")
+        if app.sure, opens(request, .open(app.name)) { return true }
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: L("Tu veux dire %@ ?", app.name), button: .answers(L("Oui"), L("Non"))), about: request.words, spot: request.spot, answer: { [weak self] reply in
+            guard let self else { return true }
+            var request = request
+            if reply == .yes { request.began = self.clock(); return self.opens(request, .open(app.name)) }
+            request.guessed = true   // it may be a site, or a folder: its brain, as for any other name
+            request.more["opens"] = true
+            self.enter(request)
+            return true
+        }), atOnce: true)
+        return true
     }
 
     /// Only something to open, and it was found: at once, in front, without a question. False: a yes is needed, or something is under way there.
@@ -357,6 +409,7 @@ final class Work {
             guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
             Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
             (ready, guardKnown) = (true, true)
+            if let names = message["names"] as? [String] { Kept["names"] = names.joined(separator: "|") }
             flush()
         case "guard":
             Settings.shared.applyGuard(message["guard"] as? [String: Any])
@@ -383,8 +436,10 @@ final class Work {
             cancel(id)
             askScreen(request)
         case "open":
-            guard let request = now, request.id == id else { return }
-            brain.send(["type": "results", "id": id, "opened": opens(request, opening(message["gesture"] as? [String: Any] ?? [:]))])
+            guard let request = now, request.id == id, replace(request) else { return }
+            let gesture = message["gesture"] as? [String: Any] ?? [:], names = gesture["names"] as? [String] ?? []
+            let alone = names.count == 1 && gesture["article"] as? Bool != true && (gesture["url"] as? String ?? "").isEmpty   // a name of nothing it knows
+            brain.send(["type": "results", "id": id, "opened": opens(request, opening(gesture)) || alone && hears(request, names[0])])
         case "done", "error":
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }

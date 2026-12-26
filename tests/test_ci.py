@@ -64,3 +64,4 @@ def test_the_mac_is_tried_for_what_its_app_reads_and_whenever_it_is_not_known(tm
     assert jobs["ready-app"]["if"] == "github.event_name == 'push'" and jobs["ready-app"]["steps"][-1]["run"] == "python3 scripts/mac_release.py check"
     published = yaml.safe_load((ROOT / ".github/workflows/mac-app.yml").read_text(encoding="utf-8"))["jobs"]
     assert published["publish"]["needs"] == ["build", "try"] and len(published["try"]["strategy"]["matrix"]["os"]) == 2
+    assert '"$app" & sleep 15; kill $!' in published["try"]["steps"][-1]["run"], "the app people get is opened first"

@@ -29,10 +29,11 @@ jobs:
           if-no-files-found: error
 
   try:
-    # That very archive on the oldest macOS GitHub has, on both processors: everybody gets it, whatever their Mac.
+    # That very archive on the oldest macOS GitHub has, on both processors: everybody gets it, whatever their Mac. It opens there, and
+    # answers. All of its self-tests (scripts/check_mac.sh) are run before, on a real Mac: here they take close to an hour.
     needs: build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 20
     strategy:
       matrix:
         os: [macos-15, macos-15-intel]
@@ -50,7 +51,11 @@ jobs:
           mkdir /private/tmp/talaria-live-build
           cp -R talaria tests /private/tmp/talaria-live-build/  # where it was built: its self-tests look for their files there
           ditto -x -k out/Talaria-Live-mac.zip app
-          bash scripts/check_mac.sh "$PWD/app/Talaria Live.app"
+          codesign --verify --deep --strict "app/Talaria Live.app"
+          app="$PWD/app/Talaria Live.app/Contents/MacOS/TalariaLive"
+          "$app" & sleep 15; kill $!  # it opens, and stays open
+          "$app" --selftest --turns -language fr
+          "$app" --selftest --agenda -language fr
 
   publish:
     needs: [build, try]

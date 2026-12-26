@@ -59,4 +59,8 @@ def test_the_mac_is_tried_for_what_its_app_reads_and_whenever_it_is_not_known(tm
     for unknown in ("", "0" * 40, "1" * 40):   # by hand, a first push, a history that was rewritten
         assert runs(unknown), unknown
     assert jobs["mac"]["needs"] == "mac-changed"
-    assert jobs["mac"]["if"] == "${{ !cancelled() && needs.mac-changed.outputs.run != 'false' }}"   # that small job failing: it runs too
+    # That small job failing: it runs too. Not on main, whose app was tried on two Macs before it could be published, and is checked there.
+    assert jobs["mac"]["if"] == "${{ !cancelled() && github.event_name != 'push' && needs.mac-changed.outputs.run != 'false' }}"
+    assert jobs["ready-app"]["if"] == "github.event_name == 'push'" and jobs["ready-app"]["steps"][-1]["run"] == "python3 scripts/mac_release.py check"
+    published = yaml.safe_load((ROOT / ".github/workflows/mac-app.yml").read_text(encoding="utf-8"))["jobs"]
+    assert published["publish"]["needs"] == ["build", "try"] and len(published["try"]["strategy"]["matrix"]["os"]) == 2

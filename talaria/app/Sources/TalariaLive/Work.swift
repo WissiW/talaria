@@ -28,6 +28,8 @@ final class Work {
     /// The app they named, when none is called what was written down, and whether it can be no other.
     var hearing: (_ name: String, _ words: String, _ others: [String]) -> (name: String, sure: Bool)? = { _, _, _ in nil }
     var open: (_ words: String, _ command: FastCommand) -> String? = { _, _ in nil }
+    /// It may be needed in front in a moment: its brain starts while they read the question.
+    var ahead: () -> Void = {}
     /// Stops what the capsule in front does, or is about to do. False: it was doing nothing.
     var stopFront: () -> Bool = { false }
     /// It shows what it is about to do, or asks for a yes; whether these words are that yes.
@@ -95,6 +97,7 @@ final class Work {
             self.brain = nil
             brain.stop()
         }
+        if ready { brain?.send(["type": "warm"]) }  // while they speak: the connection may have closed since the last time
         warm()
         rest()
         DispatchQueue.global(qos: .userInitiated).async { _ = AppFinder.installed() }  // the first look is the slow one
@@ -431,7 +434,11 @@ final class Work {
             Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
             (ready, guardKnown) = (true, true)
             Work.keep(message["names"])
+            Trace.log(String(format: "PRÊT : cerveau de l'arrière-plan, %.2f s", Date().timeIntervalSince(brain.asked)))
+            if outbox.isEmpty { brain.send(["type": "warm"]) }  // the connection to its model opens before they have asked
             flush()
+        case "timing":
+            Trace.model(message)
         case "guard":
             Settings.shared.applyGuard(message["guard"] as? [String: Any])
             guardKnown = true
@@ -629,6 +636,7 @@ final class Work {
         default: text = L("J'ai besoin de l'écran quelques secondes.")
         }
         Trace.log("DERRIÈRE \(request.id) : demande un oui pour l'écran")
+        ahead()
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Vas-y"), L("Plus tard"))), late: !here && late(request.began), about: request.words, spot: request.spot) { [weak self] reply in
             guard reply == .yes else { return false }
             self?.start(request, anywhere: reach == "calendar", without: ["mail", "messages", "files"].contains(reach))

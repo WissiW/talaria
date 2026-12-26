@@ -30,7 +30,7 @@ enum SelfTest {
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
         Pill.unseen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] != nil
         // With a stand-in brain: this Mac's screen may go dark in the middle, and the trial goes on.
-        SessionController.heedsMac = !["--session", "--brain", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
+        SessionController.heedsMac = !["--session", "--brain", "--behind", "--work", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
         Thread.detachNewThread {
             let live = arguments.contains("--live")
             line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")
@@ -46,6 +46,10 @@ enum SelfTest {
                 freshBrainTrial()
                 voiceSessionTrial()
                 firstCallTrial()
+            } else if arguments.contains("--behind") {
+                behindTrial(DispatchQueue.main.sync { NotchEdge() }, photos: nil)
+            } else if arguments.contains("--work") {
+                workTrial(DispatchQueue.main.sync { NotchEdge() })
             } else if arguments.contains("--routing") {
                 routing()
             } else if arguments.contains("--agenda") {
@@ -1641,6 +1645,15 @@ enum SelfTest {
         wait(1)
         check("Lus, ils s'en vont", !look { behind.pill.testVisible() }, "")
 
+        // What they asked for is ready at once: their words are read for a second (0.2 s here), not three.
+        fresh()
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("quelle heure est-il")) }
+        look { behind.show(Behind.Slip(id: "vite", line: .init(mode: .muted, text: "Il est midi.", button: .close))) }
+        wait(0.1)
+        let first = text()
+        wait(0.25)
+        check("La réponse est déjà là : tes mots une seconde, puis elle", first.lowercased().contains("heure") && text() == "Il est midi.", "\(first) — \(text())")
+
         // Every way a hold ends without its release: the microphone closes, the sound is thrown away.
         let ends: [(String, () -> Void)] = [
             ("la session change", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil) }),
@@ -1862,12 +1875,14 @@ enum SelfTest {
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
     page, place, rails = "", "", {}
-    say({"type": "ready", "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {}), **({"names": ["gmail", "google"]} if "names" in sys.argv else {})})
+    ready = {"type": "ready", **({} if "old" in sys.argv else {"fresh": True}), "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {}), **({"names": ["gmail", "google"]} if "names" in sys.argv else {})}
+    say(ready)
     for line in sys.stdin:
         log.write(line); log.flush()
         m = json.loads(line); kind, i, text = m["type"], m.get("id", ""), m.get("text", "")
         done = {"type": "done", "id": i, "text": "Fait."}
         if kind == "quit": break
+        if kind == "fresh": say(ready)
         if kind == "rails": rails = m["guard"]   # changed in Hermes since it started; none: it does not know that question
         if kind == "guard" and rails is not None: later(0.2, {"type": "guard", "guard": rails})
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
@@ -2252,7 +2267,7 @@ enum SelfTest {
             look { Settings.shared.applyGuard(["blocked_apps": kept]) }
             // Just after a session too: the lists known behind are enough to refuse, before the brain in front is ready.
             ScreenStreamer.testStart = 0.1   // no screen is read
-            look { room.session.testScreen(air); room.session.stop(reason: ""); room.session.testBrain(command + ["slow"]); room.session.guardKnown = { true } }
+            look { room.session.testScreen(air); room.session.stop(reason: ""); room.session.testStopBrain(); room.session.testBrain(command + ["slow"]); room.session.guardKnown = { true } }
             open("Coffre-fort"); wait(0.8)
             let sooner = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }, early = !room.session.testReady
             check("… même quand le cerveau de devant démarre à peine", names.wrappedValue == ["Notes"] && early && sooner.contains(L("« %@ » est protégé : Talaria ne l'ouvre pas.", "Coffre-fort")), "\(names.wrappedValue), prêt : \(!early), \(sooner)")
@@ -2359,6 +2374,12 @@ enum SelfTest {
         AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort", "Mail", "Musique", "Hermes", "Obsidian"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
             + [("Réglages Système", URL(fileURLWithPath: "/System/Applications/System Settings.app"))]
         defer { AppFinder.testInstalled = nil }
+        look { session.testBrain(command) }
+        ask("ferme la fenêtre", reads: false)
+        let gets = until(2) { text() == screen }
+        check("La question pour l'écran : le cerveau de devant se prépare pendant qu'ils la lisent, et rien ne s'ouvre", gets && until { session.testReady } && look { session.phase == .idle }, "\(gets), \(session.testBrainRuns)")
+        check("La touche tenue ouvre déjà la connexion vers le modèle", sent("warm").count >= 1 && look { behind.work != nil }, "\(sent("warm").count)")
+        fresh()
         for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut",
                       "ouvre l'onglet Notes", "ouvre un mail", "lance la musique", "ouvre la porte", "ouvre notes de frais", "ouvre les réglages de la batterie", "ouvre Notes et écris bonjour"] {
             let before = session.testActions.count

@@ -11,6 +11,11 @@ What changes for the person using Talaria, version by version. Dates are when th
 - Ask from your window for an app whose name was heard wrong (“Metz” for Hermes): when only one app can be meant it opens,
   and when in doubt Talaria asks at once, by its name, “Do you mean Hermes?”. Ask to open something else, and that question
   does not come back.
+- Less waiting. An answer in one go that ends on a question is no longer thought over twice.
+  - Mac: a request made just after another one starts at once, without waiting for Talaria to get ready again. From your window, what
+    is ready shows after one second instead of three.
+  - Windows and Linux: what writes your words down gets ready while you talk, and a conversation with the Gemini voice opens about a
+    second sooner.
 
 ## 0.18.1 — 2026-12-26
 

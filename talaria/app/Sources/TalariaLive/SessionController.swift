@@ -1397,10 +1397,11 @@ final class SessionController {
         // Nothing under way: the same process serves the next session, with a new mind (« fresh »). It says "ready" again, with what is
         // protected by then: until it has, as at its start, nothing is read nor sent.
         talk.lock()
-        let keeps = !waitForRelease && !leaves && activeTask == nil && brainInfo?["fresh"] as? Bool == true
+        let keeps = !waitForRelease && !agentWorks && activeTask == nil && brainInfo?["fresh"] as? Bool == true
         if keeps { freshAsked += 1 }
         let asked = freshAsked
         talk.unlock()
+        Trace.log("SÉANCE : finie, cerveau \(keeps ? "gardé" : "rendu")")
         if leaves, let onLeaving {
             talk.lock(); let words = agentWords; talk.unlock()
             let old = brain, fresh = BrainProcess()

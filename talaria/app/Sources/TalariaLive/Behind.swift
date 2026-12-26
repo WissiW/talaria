@@ -127,6 +127,7 @@ final class Behind {
         work.opening = { [weak session] gesture in session?.opens(gesture) }
         work.hearing = { [weak session] name, words, others in session?.heard(name, in: words, or: others) }
         work.open = { [weak self, weak session] words, command in session?.inFront(words, opening: command, typed: self?.typed) }
+        work.ahead = { [weak session] in if session?.phase == .idle, Activity.shared.brain["engine"] as? String != "gemini" { session?.prewarm() } }
         work.stopFront = { [weak session] in session?.stopWork() ?? false }
         work.agreesInFront = { [weak session] words in session?.agrees(words) ?? false }
         work.agreeInFront = { [weak session] in session?.agreeBehind() ?? false }
@@ -334,11 +335,12 @@ final class Behind {
         }
     }
 
-    /// The person reads their own words for three seconds; what was asked begins at once.
+    /// The person reads their own words for three seconds, or one when the answer is there; what was asked begins at once.
     private func understood(_ words: String, or others: [String] = [], of hold: Int, shows: Bool = true) {
         if shows {
             say(.init(mode: .behind, text: words, yours: true, button: .stop), stops: { [weak self] in self?.cancel(); return L("C'est arrêté.") })
             later(3) { [weak self] in self?.tuck() }
+            (theirs, readBy) = (shown, Date().addingTimeInterval(pace))
         }
         (spot, self.others) = (spots[hold], others)
         if let said = take?(words), shows { note(said) }  // never over the sphere that listens again
@@ -347,6 +349,7 @@ final class Behind {
     // MARK: What is written at the top
 
     private var own = false               // it is about what they are asking, not something that comes back
+    private var theirs = -1, readBy = Date()   // their own words: which writing they are, and until when nothing takes their place
 
     /// `stops`: what the square beside it stops, and what is said then.
     func say(_ line: Activity.Line, stops: (() -> String)? = nil) {
@@ -497,7 +500,11 @@ final class Behind {
     /// In the place of what its request said before. `atOnce`: before what waits, and without the time to read their own words.
     func show(_ slip: Slip, atOnce: Bool = false) {
         withdraw(slip.id, for: slip, first: atOnce)
-        if atOnce, own, !key.active, ears.isEmpty { tuck() }
+        if atOnce, own, !key.active, ears.isEmpty {
+            tuck()
+        } else if own, theirs == shown, slip.stops == nil, may(slip) {   // the answer they wait for, not a word on work that goes on
+            later(max(0, readBy.timeIntervalSinceNow) / pace) { [weak self] in self?.tuck() }
+        }
     }
 
     func withdraw(_ id: String, for new: Slip? = nil, first: Bool = false) {

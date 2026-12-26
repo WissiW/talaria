@@ -306,8 +306,9 @@ def finish(results):
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 
 
-send({"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {},
-      **({"gestures": list(direct.kinds)} if direct else {})})
+ready = {"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {}, "fresh": True,
+         **({"gestures": list(direct.kinds)} if direct else {})}
+send(ready)
 for raw in sys.stdin:
     try:
         message = json.loads(raw)
@@ -337,5 +338,12 @@ for raw in sys.stdin:
     elif kind == "stop_agent" and handed:   # says nothing with no agent to stop, as the real one
         handed.clear()
         send({"type": "announce", "failed": True, "text": "Ton agent est arrêté."})
+    elif kind == "fresh":   # another session: a new mind, in the same process
+        asked = 0
+        for kept in (remembered, notes, plans, handed):
+            kept.clear()
+        if direct:
+            direct.last = None
+        send(ready)
     elif kind == "quit":
         break

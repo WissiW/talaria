@@ -98,6 +98,13 @@ A session with a "release_id" is billed by the second until closed, and only thi
 ends, on "quit" or without its app, and when another session takes its place.
 The app starts it ahead of time (when it launches), so it connects to the model lazily, on first use, and
 renews that connection when it gets old or is refused.
+What gets ready before it is needed:
+    app → brain   {"type": "warm", "hears"?}   that connection; "hears": what writes their words down too (Windows, Linux)
+    app → brain   {"type": "fresh"}   (Mac) a session ended, and nothing is under way: this process goes on for the next one, with a new
+                  mind that keeps nothing of the last. brain → app   "ready" again, with what is protected and chosen by then. "fresh":
+                  true in a "ready" says it can; not once the plugin was updated, nor after half a day: the app then starts another
+    app → brain   {"type": "token", "id", "resume"?}   (Windows, Linux) Gemini Live's single-use ticket, when "ready" said "tickets".
+                  brain → app   {"type": "token", "id", "ticket"}: what `hermes talaria token` prints. It is never written down
 """
 
 from __future__ import annotations

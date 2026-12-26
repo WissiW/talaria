@@ -1163,7 +1163,7 @@ class Session {
       running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
-      form: this.form(), writing: this.writing, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
+      form: this.form(), writing: this.writing, quiet: this.quiet, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
       problem: this.problem, hello: this.hello, keys: this.keys, behind_keys: this.behindKeys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
       plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),

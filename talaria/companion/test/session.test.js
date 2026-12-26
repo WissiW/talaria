@@ -2809,3 +2809,22 @@ test('a conversation already open is not taken over', () => {
   r.session.front('Ouvre Notes', { app: 'Writer', title: 'Lettre' })
   assert.equal(r.sent.filter(m => m.type === 'task').length, 0)
 })
+
+test('snapshot exposes quiet flag so the capsule knows when the voice is absent', () => {
+  const voiced = rig()
+  live(voiced)
+  assert.equal(voiced.session.snapshot().quiet, false)
+
+  const quiet = rig()
+  quiet.session.onBrain({ type: 'ready', model: 'm', provider: 'p', engine: 'gpt-live' })
+  quiet.session.errand('Envoie le mail')
+  assert.equal(quiet.session.snapshot().quiet, true)
+  quiet.session.stop()
+  assert.equal(quiet.session.snapshot().quiet, false)
+
+  const fromBubble = rig()
+  fromBubble.session.front('Mets le titre en gras', { app: 'Writer', title: 'Lettre' })
+  assert.equal(fromBubble.session.snapshot().quiet, true)
+  fromBubble.session.stop()
+  assert.equal(fromBubble.session.snapshot().quiet, false)
+})

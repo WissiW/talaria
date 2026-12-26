@@ -4,12 +4,16 @@
 const pill = document.getElementById('pill')
 const line = document.getElementById('line')
 const input = document.getElementById('input')
+const keyboardButton = document.getElementById('keyboard')
 const micButton = document.getElementById('mic')
 const confirmBox = document.getElementById('confirm')
+const confirmText = document.getElementById('confirm-text')
 const cardsBox = document.getElementById('cards')
 const planBox = document.getElementById('plan')
 const listBox = document.getElementById('list')
 const hint = document.getElementById('hint')
+const liveStatus = document.getElementById('live-status')
+const liveAlert = document.getElementById('live-alert')
 const closeButton = document.getElementById('close')
 let shownChoices = ''
 let state = { mode: 'idle' }
@@ -18,6 +22,11 @@ let begunFor = null  // the question that was up when the words in the field wer
 
 const HINT = { fr: 'Échap pour annuler', en: 'Esc to cancel', es: 'Esc para cancelar', de: 'Esc zum Abbrechen' }
 const PLACEHOLDER = { fr: 'Écris à Talaria…', en: 'Write to Talaria…', es: 'Escribe a Talaria…', de: 'Schreib Talaria…' }
+const KEYBOARD_TITLE = { fr: 'Clavier', en: 'Keyboard', es: 'Teclado', de: 'Tastatur' }
+const MIC_TITLES = {
+  mute: { fr: 'Couper le micro', en: 'Turn the mic off', es: 'Apagar el micrófono', de: 'Mikrofon ausschalten' },
+  unmute: { fr: 'Rouvrir le micro', en: 'Turn the mic on', es: 'Encender el micrófono', de: 'Mikrofon einschalten' }
+}
 // The stop button: closes an error, stops a running task first, then the session (as on the Mac).
 const STOP_TITLES = {
   close: { fr: 'Fermer', en: 'Close', es: 'Cerrar', de: 'Schließen' },
@@ -28,6 +37,18 @@ const STOP_TITLES = {
 const lang = (navigator.language || 'fr').slice(0, 2)
 input.placeholder = PLACEHOLDER[lang] || PLACEHOLDER.en
 document.getElementById('confirm-hint').textContent = HINT[lang] || HINT.en
+keyboardButton.title = KEYBOARD_TITLE[lang] || KEYBOARD_TITLE.en
+keyboardButton.setAttribute('aria-label', keyboardButton.title)
+let micMuted = null
+function setMicLabel (muted) {
+  if (micMuted === muted) return
+  micMuted = muted
+  const mic = MIC_TITLES[muted ? 'unmute' : 'mute']
+  micButton.title = mic[lang] || mic.en
+  micButton.setAttribute('aria-label', micButton.title)
+  micButton.setAttribute('aria-pressed', muted ? 'true' : 'false')
+}
+setMicLabel(false)
 
 const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
   mode: state.mode,
@@ -40,11 +61,25 @@ const wake = window.TalariaOrb.animate(document.getElementById('orb'), () => ({
 const tied = text => text.replace(/(\d) (?=\d{3}(?!\d)|(?:h|min|s|km|m|cm|kg|g|°C|Go|Mo|ko)(?![\p{L}\d])|[€%])/gu, '$1\u00a0')
   .replace(/« /g, '«\u00a0').replace(/ (?=[?!:;»])/g, '\u00a0')
 
-function show (text, kind) {
+function announce (region, text) {
+  if (!region) return
+  const next = String(text || '').trim()
+  if (region.textContent !== next) region.textContent = next
+}
+
+function show (text, kind, spoken = false) {
   text = tied(text)
   if (line.textContent === text && line.dataset.kind === kind) return
   line.textContent = text
   line.dataset.kind = kind
+  // Announce written replies, actions, statuses and errors via the polite live region; skip voice transcripts
+  // (items with `raw`, speaking deltas, and active voice-handled countdowns) so spoken words are not re-announced.
+  if (kind === 'you') {
+    announce(liveStatus, '')
+  } else if (!(kind === 'talaria' && (spoken || state.mode === 'speaking' || (state.countdown && !state.writing && !state.quiet)))) {
+    const extra = kind === 'talaria' && (state.choices || []).length && state.choice_hint ? ` ${state.choice_hint}` : ''
+    announce(liveStatus, text + extra)
+  }
   while (kind === 'you' && line.scrollHeight > line.clientHeight + 2 && text.includes(' ')) {  // of your words, the latest
     text = text.replace(/^(… )?\S+\s+/, '')
     line.textContent = '… ' + text
@@ -138,13 +173,17 @@ function render () {
   const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : state.agent ? 'agent' : 'session']
   closeButton.title = stop[lang] || stop.en
   closeButton.setAttribute('aria-label', closeButton.title)
-  micButton.setAttribute('aria-pressed', state.mic === false ? 'true' : 'false')
+  setMicLabel(state.mic === false)
   if (state.brain && /^#[0-9a-f]{6}$/i.test(state.brain.color || '')) document.documentElement.style.setProperty('--accent', state.brain.color)
   if (state.countdown) {
     const { ask, control, text, long } = state.countdown
     confirmBox.toggleAttribute('data-long', Boolean(long))
     confirmBox.hidden = false
-    document.getElementById('confirm-text').textContent = tied(control ? `${text} — ${control}` : text)
+    const nextConfirm = tied(control ? `${text} — ${control}` : text)
+    if (confirmText.textContent !== nextConfirm) confirmText.textContent = nextConfirm
+    // Fill the assertive alert only when the voice does not handle the question (avoids double-reading and mic echo).
+    const voiceAsked = Boolean(ask && !state.writing && !state.quiet)
+    announce(liveAlert, voiceAsked ? '' : nextConfirm)
     document.getElementById('confirm-hint').hidden = Boolean(ask)
     for (const answer of ['yes', 'no']) {
       const button = document.getElementById('confirm-' + answer)
@@ -154,6 +193,8 @@ function render () {
     document.getElementById('confirm-left').textContent = state.countdown.left + ' s'
   } else {
     confirmBox.hidden = true
+    if (confirmText.textContent) confirmText.textContent = ''
+    announce(liveAlert, '')
   }
   const choices = state.countdown || state.mode === 'error' ? [] : (state.choices || [])
   renderChoices(choices)
@@ -170,7 +211,7 @@ function render () {
   if (state.problem) return show(state.problem, 'error')  // until the next request, whatever is announced meanwhile
   if (latest.kind === 'you') return show(latest.text, 'you')
   if (latest.kind === 'action') return show(state.action || latest.text, 'action')
-  return show(latest.text, latest.kind === 'error' ? 'error' : 'talaria')
+  return show(latest.text, latest.kind === 'error' ? 'error' : 'talaria', Boolean(latest.raw))
 }
 
 /** The sound of a session opening: two soft notes going up, drawn here (no file). The Mac app plays the same. */
@@ -217,6 +258,7 @@ function placeField () {
 
 function setTyping (on) {
   typing = on
+  keyboardButton.setAttribute('aria-pressed', on ? 'true' : 'false')
   placeField()
   window.talaria.send('ui:keyboard', on)
   if (on) setTimeout(() => input.focus(), 30)

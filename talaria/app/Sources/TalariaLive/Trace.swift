@@ -68,6 +68,15 @@ enum Trace {
         + "|(?:sk[-_]|rk_|gh[a-z]_|github_pat_|glpat-|xox|AKIA|ASIA|AIza|ya29|eyJ|hf_|npm_|pypi-|gsk_|GOCSPX|shpat_|whsec_)(?=\\S*\\d)\\S{8,})"
         + "|" + keys)
 
+    /// How long one turn of the model took, as the brain says it.
+    static func model(_ message: [String: Any]) {
+        let tokens = (message["tokens_in"] as? Int).map { sent in
+            ", \(sent) jetons envoyés" + ((message["tokens_cached"] as? Int).map { " dont \($0) en cache" } ?? "")
+                + ((message["tokens_out"] as? Int).map { ", \($0) écrits" } ?? "")
+        } ?? ""
+        log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
+    }
+
     /// What is typed, said, answered, asked before a step or handed to the agent: how long it is, never what it says.
     static func size(_ text: String) -> String { "<\(text.count) car.>" }
 

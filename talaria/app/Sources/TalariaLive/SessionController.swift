@@ -79,6 +79,7 @@ final class SessionController {
     private var lastPrefetch = Date.distantPast
     private let prefetchQueue = DispatchQueue(label: "talaria.prefetch")
     private var brainInfo: [String: Any]?   // the brain's "ready": engine, rails, model
+    private var freshAsked = 0              // sessions whose brain was asked to go on with a new mind
     private var pendingOffer: String?
     private var useGPT: Bool { engine == "gpt-live" }
     private let audio = AudioIO()
@@ -1392,7 +1393,15 @@ final class SessionController {
 
     private func endGPT(waitForRelease: Bool) {
         guard useGPT else { return }
-        if agentWorks, !waitForRelease, let onLeaving {
+        let leaves = agentWorks && !waitForRelease && onLeaving != nil
+        // Nothing under way: the same process serves the next session, with a new mind (« fresh »). It says "ready" again, with what is
+        // protected by then: until it has, as at its start, nothing is read nor sent.
+        talk.lock()
+        let keeps = !waitForRelease && !leaves && activeTask == nil && brainInfo?["fresh"] as? Bool == true
+        if keeps { freshAsked += 1 }
+        let asked = freshAsked
+        talk.unlock()
+        if leaves, let onLeaving {
             talk.lock(); let words = agentWords; talk.unlock()
             let old = brain, fresh = BrainProcess()
             fresh.testCommand = old.testCommand
@@ -1401,11 +1410,14 @@ final class SessionController {
             agent(false)
             if called { old.send(["type": "rtc_close"]) }   // it stays for the agent, the voice does not
             DispatchQueue.main.async { onLeaving(old, words) }
+        } else if keeps {
+            if called { brain.send(["type": "rtc_close"]) }
         } else {
             brain.stop(waiting: waitForRelease && called ? 25 : 0)   // it closes the voice before it ends
         }
         called = false
         talk.lock(); brainInfo = nil; pendingOffer = nil; talk.unlock()
+        if keeps { brain.goOn() }   // after the line above, which would forget its answer
         voice.close()
         pill.unhost()
         talk.lock()
@@ -1421,7 +1433,16 @@ final class SessionController {
         open.forEach { $0.close() }
         // A fresh brain for next time (not when the app is quitting).
         if !waitForRelease {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if self.phase == .idle { self.prewarm() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                self.talk.lock(); let stuck = keeps && self.freshAsked == asked && self.brainInfo == nil; self.talk.unlock()
+                if stuck {   // still busy with something it could not leave: another one takes its place, for a session already open too
+                    Trace.log("CERVEAU : occupé, remplacé")
+                    self.brain.stop()
+                    if let error = self.brain.start() { NSLog("Talaria Live: brain replacement failed: \(error.localizedDescription)") }
+                } else if self.phase == .idle {
+                    self.prewarm()
+                }
+            }
         }
     }
 
@@ -2092,6 +2113,7 @@ final class SessionController {
     func testCloseCapsule() { pill.hide() }
     func testMoveCapsule(to point: NSPoint) { pill.testMove(to: point) }
     func testCapsulePlace() -> NSPoint { pill.testPoint(inGlass: true) }
+    func testQuiet() -> String? { openQuiet() }
     func testEnd() {
         stopRequested = true
         brain.stop()
@@ -2796,6 +2818,7 @@ final class SessionController {
         switch kind {
         case "ready":
             NSLog("Talaria Live: brain ready (\(message["model"] as? String ?? "?"))")
+            Trace.log(String(format: "PRÊT : cerveau, %.2f s", Date().timeIntervalSince(brain.asked)))
             agent(false)  // a new brain knows nothing of an agent left at work
             talk.lock()
             (meaning, gesture) = (nil, nil)
@@ -2838,11 +2861,7 @@ final class SessionController {
                 done(message.filter { $0.key != "type" && $0.key != "ref" })
             }
         case "timing":  // how long one model turn took (first word, whole reply)
-            let tokens = (message["tokens_in"] as? Int).map { sent in
-                ", \(sent) jetons envoyés" + ((message["tokens_cached"] as? Int).map { " dont \($0) en cache" } ?? "")
-                    + ((message["tokens_out"] as? Int).map { ", \($0) écrits" } ?? "")
-            } ?? ""
-            Trace.log("MODÈLE \(message["id"] as? String ?? "") : 1er mot \(message["first_ms"] as? Int ?? 0) ms, fin \(message["total_ms"] as? Int ?? 0) ms\(tokens)\((message["stop"] as? String).map { ", arrêté (\($0))" } ?? "")")
+            Trace.model(message)
         case "tool":  // a Hermes tool the brain ran itself (web_search…): in the trace, to see what an answer rests on
             if message["name"] as? String == "ask_agent" {
                 talk.lock(); agentWords = taskWords; talk.unlock()

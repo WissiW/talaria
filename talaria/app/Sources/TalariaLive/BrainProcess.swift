@@ -8,6 +8,8 @@ final class BrainProcess {
     @Locked var onMessage: (([String: Any]) -> Void)? = nil
     @Locked var onExit: ((String) -> Void)? = nil
 
+    /// When it was started, or told to go on for another session: its "ready" is due since then.
+    @Locked private(set) var asked = Date()
     @Locked private var process: Process? = nil
     @Locked private var input: FileHandle? = nil
     private let writes = DispatchQueue(label: "talaria.brain.write")
@@ -20,7 +22,14 @@ final class BrainProcess {
     /// The self-test runs a stand-in brain (a script) instead of Hermes: no model, no cost.
     var testCommand: [String]?
 
+    /// Another session, with a new mind: it says "ready" again (talaria/brain.py).
+    func goOn() {
+        asked = Date()
+        send(["type": "fresh"])
+    }
+
     func start() -> Error? {
+        asked = Date()
         let process = Process()
         if let command = testCommand, let first = command.first {
             process.executableURL = URL(fileURLWithPath: first)

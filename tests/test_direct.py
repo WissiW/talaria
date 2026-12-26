@@ -320,7 +320,7 @@ def test_the_reader_never_waits_for_the_sound(app):
 def test_orders_given_while_the_sound_does_not_answer_are_not_all_done_when_it_does(app, monkeypatch, tick):
     monkeypatch.setattr(brain, "SOUND_WAIT", 0.4)
     if tick:
-        monkeypatch.setattr(brain, "time", NS(monotonic=lambda: time.monotonic() // tick * tick, sleep=time.sleep))
+        monkeypatch.setattr(brain, "time", NS(monotonic=lambda: time.monotonic() // tick * tick, sleep=time.sleep, time=time.time))
     device = Slow(20)
     mac = app(device)
     for n in (1, 2, 3):

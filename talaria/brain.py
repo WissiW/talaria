@@ -3063,6 +3063,17 @@ def plugin_version() -> str:
     return match.group(1) if match else ""
 
 
+LIVES_S = 12 * 3600.0   # a Mac's brain serves one session after another that long, then a new one takes its place
+
+
+def _written() -> int:
+    """When this plugin was last put here: an update changes it, and the process that runs is then the one of before."""
+    try:
+        return (Path(__file__).resolve().parent / "plugin.yaml").stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
 CLIENT_MAX_AGE_S = 600.0   # re-resolve Hermes's client (and its credential) after this long
 
 
@@ -3567,10 +3578,21 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     from . import commands  # noqa: PLC0415 - commands imports this module
     from .driver import still_in_front, their_policy, window_in_front  # noqa: PLC0415
 
-    model = str(setting("brain_model", DEFAULT_MODEL) or DEFAULT_MODEL)
-    provider = str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER)
+    born, since = _written(), time.time()
+
+    def chosen() -> tuple[str, str, str]:
+        return (str(setting("brain_model", DEFAULT_MODEL) or DEFAULT_MODEL), str(setting("brain_provider", DEFAULT_PROVIDER) or DEFAULT_PROVIDER),
+                str(setting("brain_effort", DEFAULT_EFFORT) or DEFAULT_EFFORT))
+
+    def mind(answers: Any) -> tuple[Brain, Optional[Behind], str]:
+        """A mind that knows nothing yet: at the start, and for each session after it on a Mac ("fresh")."""
+        known = profile_memory() if dispatch else ""
+        made = Brain(answers, extra_instructions=str(setting("live_instructions", "") or ""), hermes_tools=their_tools, run_tool=run_tool,
+                     memory=safety.cover(known + thread(setting)) if dispatch else "", provider=provider)
+        made.known = known
+        return made, Behind(made, known, setting) if dispatch else None, known
     try:
-        effort = str(setting("brain_effort", DEFAULT_EFFORT) or DEFAULT_EFFORT)
+        used = model, provider, effort = chosen()
         run_tool = None
         to_agent: Any = agent_runner(announce) if dispatch else None
         if dispatch:
@@ -3584,14 +3606,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 if started.get("ok") and current.get("id") in cancelled:   # stopped at that very moment
                     to_agent.stop()
                 return started
-        known = profile_memory() if dispatch else ""
-        brain = Brain(complete or hermes_complete(model, provider, effort=effort),
-                      extra_instructions=str(setting("live_instructions", "") or ""),
-                      hermes_tools=(hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [],
-                      run_tool=run_tool,
-                      memory=safety.cover(known + thread(setting)) if dispatch else "", provider=provider)
-        brain.known = known
-        behind = Behind(brain, known, setting) if dispatch else None
+        their_tools = (hermes_tool_schemas() + [ASK_AGENT]) if dispatch else []
+        brain, behind, known = mind(complete or hermes_complete(model, provider, effort=effort))
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
@@ -3612,8 +3628,11 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         sound = sound or volume.find()
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
-    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
-          **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
+
+    def ready(about: dict[str, Any]) -> None:
+        send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
+              "fresh": born == _written() and time.time() - since < LIVES_S, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
+    ready(about)
 
     calls.send = send
     leaving = threading.Event()   # the app said quit: closing the voice may take a while, and nothing else goes on meanwhile
@@ -3645,7 +3664,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             except ValueError:
                 continue
             kind = message.get("type")
-            if kind in ("task", "remember"):
+            if kind in ("task", "remember", "fresh"):
                 tasks.put(message)
             elif kind == "snap":
                 snaps.put(message)
@@ -3814,6 +3833,19 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         task = tasks.get()
         if task is None or leaving.is_set():
             return 0
+        if task.get("type") == "fresh":   # a session ended: the next one starts on a new mind, in this same process
+            now = chosen()
+            if now != used and complete is None:
+                (model, provider, effort), used = now, now
+                swap["complete"], swap["provider"] = hermes_complete(model, provider, effort=effort), provider
+            brain, behind, known = mind(swap.pop("complete", None) or brain.complete)
+            brain.cancelled = cancelled
+            with direct.lock:
+                direct.last = None
+            if behind is not None:
+                behind.cancelled = cancelled
+            ready(commands.choices(setting))
+            continue
         brain.agent_said()
         if task.get("type") == "remember":
             brain.remember(str(task.get("text") or ""), str(task.get("outcome") or ""), bool(task.get("gesture")))

@@ -30,7 +30,7 @@ enum SelfTest {
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
         Pill.unseen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] != nil
         // With a stand-in brain: this Mac's screen may go dark in the middle, and the trial goes on.
-        SessionController.heedsMac = !["--session", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
+        SessionController.heedsMac = !["--session", "--brain", "--yes", "--sound", "--openings", "--agenda", "--routing", "--turns", "--capsule", "--top"].contains(where: arguments.contains)
         Thread.detachNewThread {
             let live = arguments.contains("--live")
             line("Talaria Live — autotest\(live ? " (avec une vraie session)" : "")")
@@ -42,6 +42,10 @@ enum SelfTest {
                 soundTrial(fakeBrain: arguments[index + 1])
             } else if let index = arguments.firstIndex(of: "--openings"), arguments.count > index + 1 {
                 openingTrial(fakeBrain: arguments[index + 1])
+            } else if arguments.contains("--brain") {
+                freshBrainTrial()
+                voiceSessionTrial()
+                firstCallTrial()
             } else if arguments.contains("--routing") {
                 routing()
             } else if arguments.contains("--agenda") {
@@ -10384,6 +10388,7 @@ enum SelfTest {
         session.testEnd()
         report["session"] = timings
         pointTrial()
+        freshBrainTrial()
         firstCallTrial()
         yesTrial(fakeBrain: fakeBrain)
         soundTrial(fakeBrain: fakeBrain)
@@ -11329,6 +11334,56 @@ enum SelfTest {
         silent.main { silent.session.stop(reason: "", waitForRelease: true) }
         check("… et n'attend rien quand aucune voix n'est ouverte", Date().timeIntervalSince(since) < 1, String(format: "%.1f s", Date().timeIntervalSince(since)))
         close(silent)
+    }
+
+    /// One session just after another: the brain is there already, instead of a whole Hermes that starts again.
+    @_optimize(none) private static func freshBrainTrial() {
+        line("")
+        line("Deux demandes de suite : le même cerveau (cerveau simulé, 1,5 s pour démarrer)")
+        defer { DispatchQueue.main.sync { Activity.shared.brain = [:] } }
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: place) }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(5_000) }
+            return true
+        }
+        /// `fresh`: what it does when told to go on. How long the next session waited for it, how many brains started, what the last one protects.
+        func next(_ name: String, says: String, fresh: String) -> (waited: Double, started: Int, running: Bool) {
+            let heard = place.appendingPathComponent(name)
+            let session = DispatchQueue.main.sync { SessionController() }
+            (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
+            session.testBrain(["/bin/sh", "-c", """
+                echo started >> '\(heard.path)'; sleep 1.5
+                echo '{"type": "ready", "engine": "gpt-live", "approvals": "off"\(says)}'
+                while read -r line; do
+                    case "$line" in
+                        *'"fresh"'*) \(fresh);;
+                        *'"quit"'*) exit 0;;
+                    esac
+                done
+                """])
+            DispatchQueue.main.sync { session.prewarm() }
+            _ = until(5) { session.testReady }
+            DispatchQueue.main.sync { _ = session.testQuiet(); session.stop(reason: "") }
+            usleep(300_000)
+            let since = Date()
+            DispatchQueue.main.sync { _ = session.testQuiet() }
+            let ready = until(8) { session.testReady }
+            let waited = ready ? Date().timeIntervalSince(since) : 99
+            usleep(2_300_000)   // past the moment when a brain that did not answer is replaced
+            let started = ((try? String(contentsOf: heard, encoding: .utf8)) ?? "").split(separator: "\n").count
+            defer { DispatchQueue.main.sync { session.testOverlay().hide(); session.testCloseCapsule() }; session.testEnd() }
+            return (waited, started, session.testBrainRuns && session.testReady)
+        }
+        let again = #"echo '{"type": "ready", "engine": "gpt-live", "approvals": "off", "fresh": true}'"#
+        let kept = next("kept", says: #", "fresh": true"#, fresh: again)
+        check("Le cerveau d'avant est déjà là", kept.waited < 0.1 && kept.started == 1 && kept.running, String(format: "%.3f s, %d lancé(s)", kept.waited, kept.started))
+        let old = next("old", says: "", fresh: again)
+        check("… un cerveau d'une version d'avant est remplacé, comme hier", old.waited < 4 && old.started == 2 && old.running, String(format: "%.3f s, %d lancé(s)", old.waited, old.started))
+        let stuck = next("stuck", says: #", "fresh": true"#, fresh: "sleep 30")
+        check("… et un cerveau resté occupé aussi, sans faire attendre plus", stuck.waited < 5 && stuck.started == 2 && stuck.running, String(format: "%.3f s, %d lancé(s)", stuck.waited, stuck.started))
     }
 
     /// The first call since the app opened: its brain starts then, while Hermes prepares the session.

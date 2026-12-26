@@ -644,7 +644,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             names = listing()
             found = best_name(names, name)
         if found is None:
-            return {"ok": False, "error": f"No application named “{name}” was found."}
+            return {"ok": False, "error": f"No application named “{name}” was found. It may have been misheard: say so and ask which one they mean, never open one they did not name."}
         # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         shown = next((k for k, v in names.items() if v == found), "")
         if refuse is not None and (refuse(found) or refuse(shown)):

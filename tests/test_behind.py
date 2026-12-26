@@ -821,7 +821,7 @@ class Bubble(io.StringIO):
 def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: default, launch=None, free=True):
     """Windows or Linux, with these apps in its menu, and what is opened there."""
     menu = {"notes": "org.gnome.Notes", "bloc notes": "Notepad", "portail": "portail", "coffre fort": "coffre", "krunner": "org.kde.krunner", "parametres": "org.gnome.Settings",
-            "microsoft edge": "MSEdge", "mail": "org.mozilla.Thunderbird"}
+            "microsoft edge": "MSEdge", "mail": "org.mozilla.Thunderbird", "obsidian": "md.obsidian.Obsidian", "hermes": "hermes"}
     monkeypatch.setattr(driver, "_cached_apps", lambda on: menu if on == platform else {})
     hands, opened = Hands(), []
 
@@ -863,6 +863,34 @@ def test_what_is_not_surely_there_or_not_only_an_opening_still_asks(monkeypatch,
     app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), platform=platform)
     app.ask(words)
     assert app.wait("done")["needs"] == "screen" and out == [] and len(app.asked) == 1
+
+
+@pytest.mark.parametrize("words, how, opened", [
+    ("Ouvre obsidienne", {"quiet": True}, ["obsidian"]), ("Tu peux ouvrir Metz ?", {"needs": "app", "app": "Hermes", "window": INBOX}, []),
+    ("Öffne Obsidiane", {"needs": "app", "app": "Obsidian", "window": INBOX}, []), ("Abre obsidiana", {"quiet": True}, ["obsidian"])])
+def test_a_name_that_no_app_has_opens_the_one_it_can_only_be_or_asks_for_it_by_its_name(monkeypatch, words, how, opened):
+    """At once: the model is not waited for, and never picks an app."""
+    app, out = opener(monkeypatch)
+    app.ask(words)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", **how} and out == opened and not app.asked
+
+
+def test_a_yes_to_that_name_opens_it_without_the_model(monkeypatch):
+    app, out = opener(monkeypatch)
+    app.ask("Tu peux ouvrir Metz ?", app="Hermes")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "quiet": True} and out == ["Hermes"] and not app.asked
+
+
+@pytest.mark.parametrize("words", ["Ouvre coffre-fore", "Ouvre l'obsidienne", "Ouvre mon obsidienne", "Ouvre porte", "Ouvre YouTub"])
+def test_what_is_protected_or_no_name_is_never_offered(monkeypatch, words):
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), setting=lambda key, default: ["Coffre-fort"] if key == "blocked_apps" else default)
+    app.ask(words)
+    assert app.wait("done")["needs"] == "screen" and out == [] and len(app.asked) == 1
+
+
+def test_the_mac_app_is_told_the_names_known_here(monkeypatch):
+    names = App(monkeypatch).wait("ready")["names"]
+    assert {"youtube", "google maps", "calculette", "notizen", "reglages"} <= set(names) and "obsidian" not in names
 
 
 def test_an_opening_that_fails_goes_back_to_the_question_and_the_model_gets_no_hands(monkeypatch):

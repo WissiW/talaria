@@ -97,18 +97,15 @@ class Behind {
     this.brain.send({ type: 'results', id, opened: rests && now - this.spokeAt <= OPENS_MS })
   }
 
-  answer ({ text, needs, window, personal, choices, quiet }) {
+  answer ({ text, needs, window, app, personal, choices, quiet }) {
     if (quiet) {   // it has opened what they asked for, which is in front
       this.end(L('done'))
       return this.still(NOTHING_MS, () => this.close())
     }
     if (needs === 'agent') return this.end(L('behindAgent'))
-    if (needs === 'screen') {
-      if (!window || this.late === this.id) return this.end(L('behindScreen'))   // which one they spoke of is not known: a yes could do nothing
-      this.window = window
-      this.end(L('behindFront'), 'asking')
-      this.still(ASK_MS, () => this.close())
-      return
+    if (needs === 'screen' || needs === 'app') {
+      this.window = this.late === this.id ? undefined : window
+      return needs === 'app' ? this.ask(L('behindApp', app), app) : this.askScreen()
     }
     const list = cleanChoices(choices).map((c, i) => `${i + 1}. ${c.title}${c.detail ? ' — ' + c.detail : ''}`)
     const shown = [clean(text) || L('done'), ...list].join('\n')
@@ -121,15 +118,37 @@ class Behind {
     if (personal) this.hidden = text
   }
 
+  askScreen () {
+    if (!this.window) return this.end(L('behindScreen'))   // which one they spoke of is not known: a yes could do nothing
+    this.ask(L('behindFront'))
+  }
+
+  /** `app`: the one to open after a yes. */
+  ask (text, app = '') {
+    this.app = app
+    this.end(text, 'asking')
+    this.still(ASK_MS, () => this.close())
+  }
+
   /** The click a personal answer waits for. */
   read () { if (this.hidden) { this.say('shown', this.hidden); this.hidden = '' } }
 
   yes () {
     if (this.phase !== 'asking' || this.clock() - this.since < CLICK_MS) return
-    const { said, window, before } = this
+    const { said, window, before, app } = this
+    if (app) {
+      this.id = `behind-${++this.count}`
+      this.sent = true
+      this.spokeAt = this.clock()
+      this.say('thinking', L('behindSearch'))
+      return this.brain.send({ type: 'task', id: this.id, behind: true, text: said, opens: false, app })
+    }
     this.close()
     this.ui.front(said, window, before)
   }
+
+  /** Not that app: it is asked as for any name that is not found. */
+  no () { if (this.phase === 'asking' && this.app) this.askScreen(); else this.close() }
 
   onBrainExit (reason) {
     this.sent = false

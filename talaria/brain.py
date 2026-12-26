@@ -60,6 +60,8 @@ Only something to open needs no question and no model. An app that can do it say
 (gestures.parse), app → brain {"type": "results", "id", "opened"}: on a Mac, whether it was found, and is on its way; on Windows and Linux, whether it
 may be opened from here now (they are not typing, nor gone). "opens": true: the app reads these words as that alone, and has not found the name
 itself; not found here either, it is its question, never the model. The "done" is then "quiet": true, with no text.
+A name no app has, on Windows and Linux: "needs": "app" carries "app", the one that sounds like it, to be asked for by its name; after a yes, the task comes
+back with that "app". The Mac app does this itself: "names" in "ready" are those known here, that it leaves to this side.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -198,6 +200,8 @@ Do what was asked, nothing more:
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
 - Asked to open an app: act steps=[open_app], say="<App> est ouvert." and nothing more. Never type or calculate anything in it, never make up numbers, names \
 or text the user did not give.
+- No app has that name: it was misheard, or it is a site or a folder. Never open another app in its place, unless its name is plainly the same, \
+written otherwise: finish, say the name you heard and ask which one they mean.
 - « Je ne le vois pas », « c'est pas sur mon écran »: the window is hidden. Bring that app in front again, look at the \
 screenshot, and say honestly what you see.
 - Address the user the way they address you: to someone who says « tu », say « tu », never « vous ».
@@ -2494,18 +2498,21 @@ class Behind(Brain):
                 self.said = text
                 self._allowed(str(task["agent"]))
                 self._hand(str(task["agent"]))
-            self._open(text, task_id, task.get("opens"), window)
+            self._open(text, task_id, task.get("opens"), window, str(task.get("app") or ""))
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
-                there = {"window": window} if window and over.args[0].get("needs") == "screen" else {}
+                there = {"window": window} if window and over.args[0].get("needs") in ("screen", "app") else {}
                 send({"type": "done", "id": task_id, "text": "", **over.args[0], **there})
 
-    def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str]) -> None:
-        """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above."""
+    def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str], agreed: str = "") -> None:
+        """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above.
+        `agreed`: the app they said yes to."""
         gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
         opens = here is not None and gesture.get("do") == "open"
         call = self._opener(gesture, window) if opens and self.driver else None
+        if opens and self.driver and not call and (app := agreed or self._heard(gesture, text)):
+            call = {"name": "open_app", "args": {"name": app}}
         if call:
             self._allowed(str(call["args"].get("url") or ""))
         if call or opens and not self.driver:
@@ -2538,6 +2545,20 @@ class Behind(Brain):
         if app:
             return {"name": "open_app", "args": {"name": app}}
         return {"name": "open_url", "args": {"url": gesture["url"], **wait}} if gesture.get("url") else None
+
+    def _heard(self, gesture: dict[str, Any], text: str) -> str:
+        """The app whose name sounds like the one written down, when it can be no other; else it is asked for by its name. "": there is none."""
+        from .driver import _cached_apps, their_policy  # noqa: PLC0415 - Windows, Linux
+
+        names, apps = gesture.get("names") or [], _cached_apps(self.driver.platform)
+        # A name of the table is known, and « la porte » is a thing.
+        app, sure = (len(names) == 1 and not gesture["article"] and not gesture["url"] and gestures.heard(names[0], apps, text)) or ("", True)
+        policy = their_policy(self.setting)
+        if not app or policy.app_blocked(app, running=True) or policy.app_blocked(apps[app], running=True):
+            return ""
+        if not sure:
+            raise _Over({"needs": "app", "app": app.title()})
+        return app
 
     def _allowed(self, order: str) -> None:
         """A protected site is refused before the question, with the reason: their lists of now."""
@@ -3431,7 +3452,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         sound = sound or volume.find()
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
-    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds),
+    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
           **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
 
     calls.send = send

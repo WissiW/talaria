@@ -469,6 +469,18 @@ test('the bubble: its answers stay out of the conversation, and a yes opens the 
   assert.equal(r.capsule.ignored, true)
 })
 
+test('the bubble: a no to the app it named is not the cross', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const id = r.speak()
+  r.brain.tell({ type: 'heard', id, text: 'Ouvre Metz' })
+  r.brain.tell({ type: 'done', id, text: '', needs: 'app', app: 'Hermes', window: { app: 'Writer', title: 'Lettre' } })
+  const asked = r.bubble().text
+  r.electron.ipcMain.emit('top:no', {})
+  assert.deepEqual([asked.includes('Hermes'), r.bubble().phase, r.bubble().text === asked], [true, 'asking', false])
+  r.electron.ipcMain.emit('top:close', {})
+  assert.equal(r.top.visible, false)
+})
+
 test('the bubble: something to open waits for the time the system gives since the last key', async t => {
   const r = await launch(t, { platform: 'win32' })
   const id = r.speak(), told = r.brain.sent.length

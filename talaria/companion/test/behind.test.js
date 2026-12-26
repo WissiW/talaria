@@ -206,6 +206,31 @@ test('nobody knows which window they spoke of: no question, a yes could do nothi
   assert.equal(r.state.phase, 'asking', 'the next one is as usual')
 })
 
+test('no app has that name: the one that sounds like it is asked for by its name, and a yes opens it', () => {
+  const r = rig()
+  const window = { app: 'Writer', title: 'Lettre' }, near = { text: '', needs: 'app', app: 'Hermes', window }
+  r.ask('Tu peux ouvrir Metz ?', near)
+  assert.deepEqual([r.state.phase, r.state.text], ['asking', L('behindApp', 'Hermes')])
+  assert.ok(r.state.text.includes('Hermes'))
+  r.pass(40000)
+  r.behind.yes()
+  const { id } = r.sent.at(-1)
+  assert.deepEqual(r.sent.at(-1), { type: 'task', id: 'behind-2', behind: true, text: 'Tu peux ouvrir Metz ?', opens: false, app: 'Hermes' })
+  r.tell({ type: 'open', id })
+  assert.deepEqual([r.sent.at(-1), r.front, r.shown], [{ type: 'results', id, opened: true }, [], true], 'they have just said yes: it is not late')
+  r.tell({ type: 'done', id, text: '', quiet: true })
+  assert.equal(r.state.text, L('done'))
+  r.ask('Tu peux ouvrir Metz ?', near)
+  r.behind.no()
+  assert.deepEqual([r.state.phase, r.state.text], ['asking', L('behindFront')], 'not that app: it may be done in front')
+  r.behind.no()
+  assert.deepEqual([r.state.phase, r.shown, r.front], ['idle', false, []])
+  r.ask('Tu peux ouvrir Metz ?', near)
+  r.ask('Ouvre Notes', { text: '', quiet: true })
+  r.pass(600000)
+  assert.deepEqual([r.state.phase, r.sent.filter(m => m.app).length], ['idle', 1], 'what they ask next takes its place, and it does not come back')
+})
+
 test('that question goes after a minute, or with a no, and does nothing then', () => {
   const r = rig()
   const screen = { text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } }
@@ -425,4 +450,6 @@ test('the page: yes takes a real click', () => {
   assert.deepEqual(p.sent, [])
   p.parts.yes.listeners.click({ detail: 1 })
   assert.deepEqual(p.sent[0][0], 'top:yes')
+  p.parts.no.listeners.click({ detail: 1 })
+  assert.deepEqual(p.sent[1][0], 'top:no')
 })

@@ -404,6 +404,77 @@ def _names(said: str, known: dict[str, list[str]]) -> list[str]:
     return [said] + [one for one in known.get(said, ()) if one != said]
 
 
+# A name as it was heard. The dictation writes a word of its own for a name it does not know: « obsidienne » for Obsidian, « Metz » for what is left of
+# Hermès after « ouvrir ». Both are written down by their sound, roughly, for the four languages at once, and compared. AppFinder.swift has the same
+# rules, and tests/heard_cases.json is the table that both answer.
+_SOUNDS = [(re.compile(what), to) for what, to in (
+    ("ch(?=[rl])", "k"), ("t?sch|sh|t?ch", "C"), ("ph", "f"), ("g(?=[eiy])", "j"), ("h", ""), ("ck|qu(?=[aeiouy])|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"), ("t?z|ts", "s"),
+    ("eau|au|aw", "o"), ("oo|ou|w", "u"), ("[ae][iy]|[ao]e", "e"), ("oi|oy", "ua"), ("y", "i"), ("(?<=[^aeiou])e$", ""))]
+_CLOSE = "bp dt gk fv uv mn sC Cj sj lr".split()   # a dictation takes one for the other
+# « Un mail », « my photos »: a thing, not a name.
+_THING = re.compile(r"(?:une?|des|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|ce|cet|cette|ces|an?|my|your|our|this|that|these|those|some|una|unos|unas|mis?|tus?|sus?"
+                    r"|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?) ")
+ASK, SURE, APART = 0.71, 0.9, 0.25   # how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
+
+
+def sounds(name: str) -> str:
+    """« Obsidienne »: obsidien; « MMS », that is spelled out: emes. C is « ch »."""
+    out = ""
+    for word in fold(re.sub("(?<=[a-z])(?=[A-Z])", " ", re.sub("[çÇ]", "s", name))).split():
+        if re.fullmatch("[b-df-hj-np-tv-xz]+", word):
+            word = "".join("e" + c if c in "flmnrsx" else c + "e" for c in word)
+        for what, to in _SOUNDS:
+            word = what.sub(to, word)
+        out += word
+    return re.sub(r"([a-zC]+?)\1+", r"\1", out)   # a sound said twice is heard once
+
+
+def _weights(sound: str) -> list[float]:
+    """A vowel is heard half as well as a consonant, and so is a last « s »."""
+    return [0.5 if c in "aeiou" or c == "s" and i == len(sound) - 1 else 1.0 for i, c in enumerate(sound)]
+
+
+def alike(a: str, b: str) -> float:
+    """How close two sounds are, 1 for the same: what must be changed in one to have the other, over the longer one."""
+    ours, theirs = _weights(a), _weights(b)
+    row = [sum(theirs[:j]) for j in range(len(b) + 1)]
+    for x, gone in zip(a, ours):
+        new = [row[0] + gone]
+        for j, y in enumerate(b):
+            vowels = (x in "aeiou") + (y in "aeiou")
+            other = 0 if x == y else 0.25 if vowels == 2 else 0.5 if any(x in two and y in two for two in _CLOSE) else 1.25 if vowels else 1
+            new.append(min(new[j] + theirs[j], row[j + 1] + gone, row[j] + other))
+        row = new
+    return 1 - row[-1] / max(sum(ours), sum(theirs), 1)
+
+
+def heard(said: str, apps: dict[str, str], text: str = "") -> Optional[tuple[str, bool]]:
+    """The app they named, when none is called what was written down, and whether it can be no other. `apps`: name → which app it is;
+    `text`: the sentence, as the end of the verb may have taken the beginning of the name."""
+    sound, bare = sounds(said), re.compile("[aeiou]")
+    size = sum(_weights(sound))
+    if size < 2 or _THING.match(fold(said) + " "):
+        return None
+    end = sounds(fold(text).rpartition(" " + fold(said))[0])[-2:]
+    found = []
+    for name in apps:
+        whole, rest = sounds(name), sounds(name.partition(" ")[2])   # « crome », for Google Chrome
+        same = alike(sound, whole)
+        found.append((max(same, 0.8 * alike(end + sound, whole) if end else 0, 0.8 * alike(sound, rest) if rest else 0), same, name, whole))
+    if not found or (best := max(found, key=lambda one: one[:2]))[0] < ASK:
+        return None
+    close, same, name, whole = best
+    short, long = sorted((fold(said).replace(" ", ""), fold(name).replace(" ", "")), key=len)
+    several = long.startswith(short) and re.fullmatch("e?[snr]?", long[len(short):])   # « photo » is not Photos
+    exact = sound == whole and size >= 3 or same >= SURE and size >= 4.5 and bare.sub("", sound) == bare.sub("", whole)   # only a vowel in a long name
+    return name, bool(same == close and exact and not several and all(other[1] < same - APART or apps[other[2]] == apps[name] for other in found))
+
+
+def known() -> list[str]:
+    """The names of sites, of apps that have several, and of the settings."""
+    return [*SITES, *(name for group in re.split(r"[;\n]", NAMES) for name in _split(group)), *SETTINGS]
+
+
 def _read(text: Any, language: str) -> tuple[Optional[Gesture], str]:
     """The gesture, and the language it was said in."""
     raw, own = str(text or ""), str(language or "")[:2].lower()

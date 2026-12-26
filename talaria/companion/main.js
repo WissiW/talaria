@@ -297,6 +297,7 @@ function start () {
   ipcMain.on('top:size', (event, height) => top.setBounds(topBounds(height)))
   ipcMain.on('top:read', () => behind.read())
   ipcMain.on('top:yes', () => behind.yes())
+  ipcMain.on('top:no', () => behind.no())
   ipcMain.on('top:close', () => behind.close())
   ipcMain.on('ui:hover', (event, inside) => capsule.setIgnoreMouseEvents(!inside && !asking, { forward: true }))
 

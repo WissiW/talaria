@@ -961,9 +961,16 @@ final class SessionController {
     }
 
     /// Asked with the key held down, then given the screen: it starts in front as their own words. Why it could not, if so.
-    /// `before`: the question they answered there. They never answer one that waits here.
-    func inFront(_ words: String, _ before: [String: Any] = [:]) -> String? {
+    /// `before`: the question they answered there. They never answer one that waits here. `opening`: all they asked for, and it was found: nothing
+    /// else is done of it, which needs no yes. `typed`: how long ago they pressed a key, since the shortcut.
+    func inFront(_ words: String, _ before: [String: Any] = [:], opening: FastCommand? = nil, typed: TimeInterval? = nil) -> String? {
         func start() {
+            if let opening {
+                if let typed { monitor.typed(typed) }
+                leaveBehind()
+                pill.typed(words)
+                return runFast(opening, words: words, id: typedID(), alone: true)
+            }
             talk.lock(); fromBehind = before; talk.unlock()
             ask(words)
             talk.lock(); fromBehind = nil; talk.unlock()
@@ -1702,6 +1709,9 @@ final class SessionController {
         return Opening(command: .site(title, address), sure: sure, called: called)
     }
 
+    /// What this gesture opens on this Mac, if anything.
+    func opens(_ gesture: [String: Any]) -> FastCommand? { opening(["gesture": gesture])?.command }
+
     /// The simple command in these words, with the number of the gesture when it is an opening the brain understood. A brain that offers
     /// them is the only one to: a loose match of the name would open what the exact one refused. Under talk.
     private func simple(_ words: String) -> (command: FastCommand, n: Int?)? {
@@ -1903,6 +1913,17 @@ final class SessionController {
         case .whole(let all): text = all
         case nil: if before == nil { (text, picked) = answering(said) }
         }
+        let id = typedID()
+        talk.lock(); let start = simple(text); talk.unlock()
+        if !picked, Settings.shared.data.fastPath, let start, start.command != .stop {
+            runFast(start.command, words: text, id: id, n: start.n)
+            return
+        }
+        actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text, before: before) } }
+    }
+
+    /// Its request is the one under way, in the place of the one before.
+    private func typedID() -> String {
         typedCount += 1
         let id = "typed-\(typedCount)"
         talk.lock()
@@ -1914,12 +1935,7 @@ final class SessionController {
             dropErrand(previous)
             withdraw(previous)
         }
-        talk.lock(); let start = simple(text); talk.unlock()
-        if !picked, Settings.shared.data.fastPath, let start, start.command != .stop {
-            runFast(start.command, words: text, id: id, n: start.n)
-            return
-        }
-        actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text, before: before) } }
+        return id
     }
 
     // MARK: Self-test hooks: a session's routing, with no voice call, mic, screen or real action
@@ -2328,7 +2344,7 @@ final class SessionController {
 
     /// Runs a simple command on the actions queue; if it is not that simple after all, the brain takes it. `n`: the gesture it is, when
     /// the brain understood the opening: it is told what becomes of it, as the words that follow may speak of it.
-    private func runFast(_ command: FastCommand, words: String, id: String, n: Int? = nil) {
+    private func runFast(_ command: FastCommand, words: String, id: String, n: Int? = nil, alone: Bool = false) {
         func told(_ kind: String, _ show: String = "") {
             if let n { brain.send(["type": "gesture_done", "n": n, "kind": kind, "show": show]) }
         }
@@ -2375,7 +2391,7 @@ final class SessionController {
                 said = L("Voilà.")
             case .open(let name):
                 result = self.run("open_app", ["name": name, "_try": true, "_typed": true], for: id, generation: generation)
-                said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", (result["opened"] as? String) ?? (n == nil ? name.capitalized : name))
+                said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", (result["opened"] as? String) ?? (n == nil && !alone ? name.capitalized : name))
             case .site(let name, let address):
                 result = self.run("open_url", ["url": address, "_try": true, "_typed": true], for: id, generation: generation)
                 said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", name)
@@ -2428,6 +2444,10 @@ final class SessionController {
             if ((result["cancelled"] as? Bool) == true && (result["took_over"] as? Bool) != true) || (result["blocked"] as? Bool) == true {
                 self.finish(id, text: (result["blocked"] as? Bool) == true ? ((result["error"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L("Je ne peux pas faire ça ici.")) : L("D'accord, j'annule."))
                 return
+            }
+            if alone {   // nobody said yes to more than that
+                if case .open(let name) = command, result["refused"] as? Bool == true { return self.finish(id, text: L("« %@ » est protégé : Talaria ne l'ouvre pas.", name)) }
+                return self.finish(id, text: L("Je ne peux pas faire ça ici."))
             }
             // Not that simple (no such app or button): the brain looks at the screen.
             let error = (result["error"] as? String) ?? "échec"

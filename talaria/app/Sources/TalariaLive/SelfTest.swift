@@ -1672,6 +1672,7 @@ enum SelfTest {
         done = {"type": "done", "id": i, "text": "Fait."}
         if kind == "quit": break
         if kind == "stop_agent": later(0.2, {"type": "announce", "failed": True, "text": "J'ai arrêté ton agent."})
+        if kind == "results" and "opened" in m: say({**done, "text": "", **({"quiet": True} if m["opened"] else {"needs": "screen"})}); continue
         if kind == "results" and page:
             steps = json.loads(page[page.index("["):])
             for s in steps:   # by its name, as a model finds it in the list
@@ -1687,6 +1688,10 @@ enum SelfTest {
         elif "valide" in text.lower(): say({**done, "text": "", "needs": "screen"})
         elif "bouton" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Envoyer"}}})
         elif "gestes" in text: say({"type": "actions", "id": i, "calls": [{"call_id": "c1", "name": "scroll", "args": {}}, {"call_id": "c2", "name": "press_keys", "args": {"keys": "cmd+w"}}]})
+        elif "YouTube" in text: say({"type": "open", "id": i, "gesture": {"do": "open", "names": ["youtube"], "article": False, "url": "https://www.youtube.com"}})
+        elif "du son" in text: say({"type": "open", "id": i, "gesture": {"do": "open", "settings": "sound"}})
+        elif "Notas" in text or "porte" in text: later(2 if "luego" in text else 0, {"type": "open", "id": i, "gesture": {"do": "open", "names": ["notas", "notes"] if "Notas" in text else ["porte"], "article": False, "url": ""}})
+        elif m.get("opens") or "écris" in text: say({**done, "text": "", "needs": "screen"})
         elif "mails" in text: say({**done, "text": "", "needs": "screen", "reach": "mail"})
         elif "rendez-vous" in text: say({**done, "text": "Demain, tu as le dentiste à 9 h. " * 12} if not m.get("behind") else {**done, "text": "", "needs": "screen", "reach": "calendar"})
         elif "fiche" in text: say({"type": "action", "id": i, "call": {"call_id": "c1", "name": "click", "args": {"label": "Valider"}}})
@@ -1723,7 +1728,7 @@ enum SelfTest {
             Activity.shared.begin(); Activity.shared.phase = .idle; Activity.shared.atTop = false
             return session
         }
-        var deaf: String? = "essai", noise = false
+        var deaf: String? = "essai", noise = false, keyed = 99.0
         let behind = look { () -> Behind in
             let behind = Behind(session, edge: edge)
             behind.pill.mainScreen = { air }
@@ -1734,6 +1739,7 @@ enum SelfTest {
             behind.now = { clock }
             behind.isDown = { down }
             behind.touched = { idle }
+            behind.keyed = { keyed }
             behind.openField = {}  // the keyboard stays where it is
             behind.fullScreen = { full }
             behind.deaf = { deaf }
@@ -1768,8 +1774,115 @@ enum SelfTest {
         let screen = L("J'ai besoin de l'écran quelques secondes."), card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
         func carded(_ words: String) -> String { card + "\n" + words }
 
-        // The gate: a gesture asked behind is never made, whichever way it comes.
-        for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "ouvre Notes", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut"] {
+        /// Only something to open, and it was found: at once, in front, without a question.
+        func openings() {
+            func tasks() -> Int { sent("task").filter { $0["behind"] == nil }.count }   // what the brain in front was given: it has the hands
+            func did(_ from: Int) -> [String] { Array(session.testActions.dropFirst(from)) }
+            func over() { look { session.stop(reason: "") }; _ = until(8) { session.testReady }; fresh() }
+            over()
+            for (words, opened) in [("Tu peux ouvrir Notes, s'il te plaît ?", "open_app Notes"), ("ouvre YouTube", "open_url https://www.youtube.com"),
+                                    ("ouvre les réglages du son", "open_url x-apple.systempreferences:com.apple.Sound-Settings.extension"), ("Abre Notas", "open_app Notes")] {
+                let before = session.testActions.count, known = tasks(), at = Date()
+                ask(words, reads: false)
+                let quick = until(3) { !did(before).isEmpty }, took = Date().timeIntervalSince(at), carded = until(1.5) { text() == screen }
+                check("« \(words) » : ouvert tout de suite, sans question, une fois", quick && took < 0.6 && !carded && did(before) == [opened] && tasks() == known && look { spot.backs == 0 },
+                      String(format: "%.1f s, ", took) + "\(did(before)), \(carded), \(tasks() - known), \(text())")
+                over()
+            }
+            // The capsule it opened goes by itself; a question that waited at the top waits still, as after any other request, and was not answered.
+            let agent = sent("task").filter { $0["agent"] != nil }.count
+            var before = session.testActions.count
+            ask("Compare les trois devis"); _ = until { text() == carded("Compare les trois devis") }
+            ask("ouvre Notes", reads: false)
+            let opened = until(2) { did(before) == ["open_app Notes"] }
+            check("Une question attendait en haut : l'app s'ouvre, et la capsule se ferme d'elle-même", opened && until(12) { look { session.phase == .idle } }, "\(did(before))")
+            let stays = until { sphere() } && mode() == .confirm
+            click()
+            check("… la question est toujours là, entière et sans réponse", stays && until { text() == carded("Compare les trois devis") } && sent("task").filter { $0["agent"] != nil }.count == agent, "\(stays), \(text())")
+            over()
+            // It fails all the same: said, and the brain does not take the screen for it.
+            before = session.testActions.count
+            var known = tasks()
+            session.testOpened = ["ok": false, "error": "macOS did not open Notes"]
+            ask("ouvre Notes"); wait(0.6)
+            session.testOpened = [:]
+            let told = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+            check("L'app ne s'ouvre pas : elle le dit, et le cerveau ne prend pas l'écran", did(before).count == 1 && tasks() == known && told.contains(L("Je ne peux pas faire ça ici.")), "\(did(before)), \(tasks() - known), \(told)")
+            over()
+            // Said, then taken back while the brain in front gets ready.
+            look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+            before = session.testActions.count
+            ask("ouvre Notes", reads: false); wait(0.3); ask("stop", reads: false); wait(3)
+            check("« Stop » juste après : rien ne s'ouvre", did(before).isEmpty, "\(did(before))")
+            look { session.testStopBrain(); session.testBrain(command) }; over()
+            before = session.testActions.count
+            session.locked = { true }
+            ask("ouvre Notes", reads: false); wait(1)
+            check("Mac verrouillé : rien ne s'ouvre, et rien ne part", did(before).isEmpty && look { session.phase == .idle }, "\(did(before)), \(text())")
+            session.locked = { false }; over()
+            // Half a minute later, they are elsewhere.
+            before = session.testActions.count
+            ask("Abre Notas luego", reads: false); wait(1); look { away = 31 }
+            check("Une réponse tardive ne fait rien surgir : la question", until(6) { text() == screen } && did(before).isEmpty, "\(did(before)), \(text())")
+            over()
+            // They began to type as soon as the key was up: the monitor of the capsule was not there to see it. The key itself is no typing.
+            for (ago, holds) in [(0.2, true), (0.7, false)] {
+                press(1.1); look { clock += 0.6; keyed = ago; ears.last?.onEnd?(.words("ouvre Notes")) }
+                check("\(holds ? "Ils tapent depuis" : "Rien tapé depuis") : l'ouverture \(holds ? "attend" : "part")", until(holds ? 1 : 0.4) { session.testHolds } == holds, "")
+                keyed = 99; wait(0.5); over()
+            }
+            before = session.testActions.count
+            look { clock += 0.6; keyed = 0; behind.pill.onSubmit?("ouvre Notes", 0) }
+            check("Écrit en haut, et envoyé : ce n'est pas taper ailleurs", until(0.8) { did(before) == ["open_app Notes"] } && !session.testHolds, "\(did(before))")
+            keyed = 99; wait(0.5); over()
+
+            // The conversation is open. It asks for a yes: nothing opens over it, and the question waits its turn.
+            _ = session.testGoLive(brain: command)
+            look { session.testGoesLive(); session.testPill().show(); session.testType("Cherche la commande à payer") }
+            _ = until { session.testAsking != nil }
+            before = session.testActions.count
+            let number = session.testAsking?.number
+            ask("ouvre Notes"); wait(1)
+            check("La conversation attend un oui : rien ne s'ouvre par-dessus, et sa question reste", number != nil && did(before).isEmpty && session.testAsking?.number == number, "\(did(before)), \(session.testAsking?.text ?? "")")
+            look { session.testNo() }
+            check("… puis la question d'avant, pour l'écran", until(12) { session.testAsking?.text == screen || text() == screen } && !did(before).contains("open_app Notes"), "\(did(before)), \(text())")
+            look { session.testNo() }; wait(0.6); fresh()
+            // It asks the question of what is done behind: the app opens, and the question is asked again.
+            ask("Compare les trois devis"); _ = until(12) { session.testAsking?.text == carded("Compare les trois devis") }
+            before = session.testActions.count
+            ask("ouvre Notes", reads: false)
+            let there = until(2) { did(before) == ["open_app Notes"] }
+            wait(0.5)
+            check("La conversation posait la question de derrière : l'app s'ouvre, et elle la repose", there && until(12) { session.testAsking?.text == carded("Compare les trois devis") } && did(before).count == 1
+                  && sent("task").filter { $0["agent"] != nil }.count == agent && look { session.phase == .live }, "\(did(before)), \(session.testAsking?.text ?? "")")
+            look { session.testNo() }; wait(0.4); over()
+
+            // As on the Mac itself, but for the opening: what is protected, what they are typing, a stop.
+            let room = Room(), names = Locked<[String]>([])
+            defer { room.close(); fresh() }
+            room.opens = { name in names.withLock { $0.append(name) } }
+            _ = room.session.testGoLive(brain: command + ["guard"])
+            known = tasks()
+            func open(_ name: String) { look { _ = room.session.inFront("ouvre \(name)", opening: .open(name)) } }
+            open("Notes"); _ = until(2) { !names.wrappedValue.isEmpty }
+            check("Pour de vrai : une app, une fois", names.wrappedValue == ["Notes"], "\(names.wrappedValue)")
+            wait(0.3); open("Coffre-fort"); wait(0.8)
+            let refusal = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+            check("Une app protégée : refusée, avec la raison", names.wrappedValue == ["Notes"] && refusal.contains(L("« %@ » est protégé : Talaria ne l'ouvre pas.", "Coffre-fort")), "\(names.wrappedValue), \(refusal)")
+            look { room.session.testOwnKey() }; open("Notes"); wait(0.7)
+            let waited = names.wrappedValue.count == 1
+            check("En train de taper : l'ouverture attend la fin", waited && until(2) { names.wrappedValue.count == 2 }, "\(waited), \(names.wrappedValue)")
+            wait(0.3); look { room.session.testOwnKey() }; open("Notes"); wait(0.4)
+            look { _ = room.session.stopWork() }; wait(1.6)
+            check("… et « stop » l'arrête", names.wrappedValue.count == 2, "\(names.wrappedValue)")
+            check("De tout cela, le cerveau de devant n'a rien reçu", tasks() == known, "\(tasks() - known)")
+        }
+
+        // The gate: a gesture asked behind is never made, whichever way it comes. Nor is an opening that is not sure, or not all of it.
+        AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
+        defer { AppFinder.testInstalled = nil }
+        for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut",
+                      "ouvre la porte", "ouvre notes de frais", "ouvre les réglages de la batterie", "ouvre Notes et écris bonjour"] {
             let before = session.testActions.count
             ask(words)
             let asked = until { text() == screen }
@@ -1789,7 +1902,7 @@ enum SelfTest {
         check("Sa fenêtre n'est plus là : elle le dit, et ne fait rien", session.testActions.count == before && look { session.phase == .idle } && text() == L("Je ne retrouve plus la fenêtre dont tu parlais."), text())
         let strict = look { spot.page }
         fresh()
-        for (words, card) in [("ouvre Notes", screen), ("Lis mes mails", L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"))] {
+        for (words, card) in [("ouvre la porte", screen), ("Lis mes mails", L("D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?"))] {
             ask(words); _ = until { text() == card }
             before = session.testActions.count
             let known = sent("task").count
@@ -1800,6 +1913,7 @@ enum SelfTest {
             look { session.stop(reason: "") }; wait(0.4); fresh()
         }
         check("Une commande faite d'un coup veut la page dont ils parlaient", strict, "")
+        openings()
         before = session.testActions.count
         ask("ferme la fenêtre"); _ = until { text() == screen }
         look { behind.pill.testKeys = true }
@@ -2402,7 +2516,7 @@ enum SelfTest {
         var looked = sent("results").count
         ask("À quelle heure ouvre le musée demain ?", reads: false)
         let told = sent("task").last ?? [:]
-        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").count == looked, "\(told.keys.sorted()), \(sent("results").count - looked)")
+        check("La demande part seule : ni image, ni fenêtre, ni mémoire", Set(told.keys) == ["type", "id", "text", "behind", "acts", "opens"] && told["text"] as? String == "À quelle heure ouvre le musée demain ?" && sent("results").count == looked, "\(told.keys.sorted()), \(sent("results").count - looked)")
         check("La réponse vient en haut, avec sa croix", until { text() == "Le musée ouvre à 10 h demain." } && mode() == .muted && look { behind.activity.line?.button == .close }, text())
         Trace.testSink = nil
         noted.lock()
@@ -2691,13 +2805,13 @@ enum SelfTest {
             wait(4.6)  // the one that gets ready after each session is
             look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
             before = session.testActions.count
-            let known = sent("task").count
+            let known = sent("task").count, early = sent("early").count   // a « stop » may be told before it is ready
             ask(words, reads: false)
             if !given { _ = until { text() == screen }; yes() }
             wait(0.8)
             let nothing = session.testActions.count == before
-            check("Le cerveau de devant n'est pas prêt : « \(words) » l'attend", nothing && until(6) { given ? sent("task").count > known : session.testActions.count == before + 1 } && sent("early").isEmpty,
-                  "\(nothing), \(session.testActions.suffix(from: before)), \(sent("early").count)")
+            check("Le cerveau de devant n'est pas prêt : « \(words) » l'attend", nothing && until(6) { given ? sent("task").count > known : session.testActions.count == before + 1 } && sent("early").count == early,
+                  "\(nothing), \(session.testActions.suffix(from: before)), \(sent("early").count - early)")
             look { session.stop(reason: "") }; wait(0.6); fresh()
         }
         wait(4.6)

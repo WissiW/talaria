@@ -51,6 +51,8 @@ final class InputMonitor {
 
     /// A key typed to Talaria itself: an app opening would take the rest of the words. Return sends the request: nothing more is being typed.
     func own(_ key: UInt16) { if ![36, 76].contains(key) { (lastTyped, typedHere) = (Date(), true) } }
+    /// The last key they pressed in an app, before anything watched here.
+    func typed(_ ago: TimeInterval) { (lastTyped, typedHere) = (max(lastTyped, Date(timeIntervalSinceNow: -ago)), false) }
     /// The words typed in the capsule are sent: they no longer hold what they ask for. Those typed in an app since still do.
     func sent() { if typedHere { lastTyped = .distantPast } }
 

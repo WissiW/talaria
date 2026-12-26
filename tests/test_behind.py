@@ -1,6 +1,7 @@
 """What is asked with the key held down is done behind: words alone at the start, no hands, and what is personal says so."""
 import base64
 import io
+import itertools
 import json
 import queue
 import shutil
@@ -14,7 +15,7 @@ from types import ModuleType, SimpleNamespace as NS
 
 import pytest
 
-from talaria import brain
+from talaria import brain, driver
 from talaria.driver import Driver
 from tests.test_driver import POLICY, Hands
 
@@ -769,6 +770,119 @@ def test_it_leaves_what_the_hands_were_at_as_it_was(monkeypatch):
     assert app.driver.wrote == left
 
 
+@pytest.mark.parametrize("words, gesture", [
+    ("Ouvre YouTube", {"do": "open", "names": ["youtube"], "article": False, "url": "https://www.youtube.com"}),
+    ("Ouvre les réglages du son", {"do": "open", "settings": "sound"}), ("Abre los ajustes de sonido", {"do": "open", "settings": "sound"}),
+    ("Ouvre la porte", {"do": "open", "names": ["porte"], "article": True, "url": ""})])
+@pytest.mark.parametrize("sure", [True, False])   # whether the app has read an opening in these words
+@pytest.mark.parametrize("found", [True, False])
+def test_a_mac_s_app_opens_what_it_finds_without_the_model(monkeypatch, words, gesture, sure, found):
+    """What it does not find is its question when it knows that nothing else is asked; the model sees otherwise, as before."""
+    app = App(monkeypatch, reply("", ("use_screen", {"reach": "mail"})))
+    app.ask(words, opens=sure)
+    assert app.wait("open") == {"type": "open", "id": "behind-1", "gesture": gesture}
+    app.say(type="results", id="behind-1", opened=found)
+    how = {"quiet": True} if found else {"needs": "screen"} if sure else {"needs": "screen", "reach": "mail"}
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", **how} and len(app.asked) == (not found and not sure)
+
+
+@pytest.mark.parametrize("words, opens, asked", [
+    ("Ouvre les réglages de la batterie", True, 0), ("Lance la musique", True, 0),   # nothing that is known here, and the app knows that it opens something
+    ("Quand ouvre le musée ?", False, 1), ("Ferme Notes", False, 1), ("Ouvre YouTube et cherche des vidéos de chat", False, 1), ("Ouvre YouTube", None, 1)])   # the last: an older app
+def test_anything_more_than_an_opening_is_not_told_as_one(monkeypatch, words, opens, asked):
+    app = App(monkeypatch, reply("", ("use_screen", {"reach": ""})))
+    app.ask(words, **({} if opens is None else {"opens": opens}))
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen"} and len(app.asked) == asked
+    assert not [m for m in app.told if m["type"] == "open"]
+
+
+def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: default, launch=None):
+    """Windows or Linux, with these apps in its menu, and what is opened there."""
+    menu = {"notes": "org.gnome.Notes", "bloc notes": "Notepad", "portail": "portail", "coffre fort": "coffre", "krunner": "org.kde.krunner", "parametres": "org.gnome.Settings"}
+    monkeypatch.setattr(driver, "app_called", lambda name, on: name if on == platform and name in menu else "")
+    hands, opened = Hands(), []
+
+    def opens(name, **more):
+        opened.append(name)
+        return launch(name) if launch else {"ok": False, "refused": True, "error": "protected"} if more["refuse"](name) else hands.opens(name)
+    app = App(monkeypatch, *turns, hands=hands, setting=setting)
+    app.hands = hands
+
+    def shows(address):
+        opened.append(address)
+        hands.windows = [{"window_id": 9, "app_name": "firefox", "title": "Page — Firefox"}, *hands.windows]
+    app.driver.launch, app.driver.browser, app.driver.platform = opens, shows, platform
+    monkeypatch.setattr("os.startfile", shows, raising=False)
+    return app, opened
+
+
+@pytest.mark.parametrize("platform, words, opened", [
+    ("linux", "Tu peux ouvrir Notes, s'il te plaît ?", "notes"), ("win32", "Ouvre le Bloc-notes", "bloc notes"), ("win32", "Öffne Notizen", "notes"),
+    ("linux", "Ouvre YouTube", "https://www.youtube.com"), ("win32", "Abre YouTube", "https://www.youtube.com"),
+    ("win32", "Ouvre les réglages", "ms-settings:"), ("win32", "Ouvre les paramètres du wifi", "ms-settings:network-wifi"), ("linux", "Ouvre les réglages", "parametres")])
+def test_only_something_to_open_and_it_is_there_opens_at_once(monkeypatch, tmp_path, platform, words, opened):
+    """No question, no model: nothing else could be done of it."""
+    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": words})
+    app, out = opener(monkeypatch, platform=platform)
+    app.driver.wrote = left = ("Thunderbird", "Inbox", "Je pars demain", "Message")
+    speak(app)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "quiet": True}
+    assert out == [opened] and not app.asked and app.driver.wrote == left
+    assert not [m for m in app.told if m["type"] in ("action", "stage", "result", "countdown")]
+
+
+@pytest.mark.parametrize("platform, words", [("linux", "Ouvre la porte"), ("linux", "Ouvre notes de frais"), ("win32", "Ouvre mon dernier mail"), ("linux", "Ouvre Notes et écris bonjour"),
+                                             ("linux", "Ouvre les réglages du son"), ("linux", "Ferme Notes")])
+def test_what_is_not_surely_there_or_not_only_an_opening_still_asks(monkeypatch, platform, words):
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), platform=platform)
+    app.ask(words)
+    assert app.wait("done")["needs"] == "screen" and out == [] and len(app.asked) == 1
+
+
+def test_an_opening_that_fails_goes_back_to_the_question_and_the_model_gets_no_hands(monkeypatch):
+    app, out = opener(monkeypatch, launch=lambda name: {"ok": False, "error": "gtk-launch is missing"})
+    app.ask("Ouvre Notes")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen", "window": INBOX} and out == ["notes"] and not app.asked
+
+
+def test_an_opening_nobody_saw_is_not_said_to_be_done(monkeypatch):
+    app, _ = opener(monkeypatch, launch=lambda name: {"ok": True, "name": name})
+    app.hands.windows, app.driver.clock = windows(("Slack", "#equipe")), itertools.count().__next__
+    app.ask("Ouvre Notes")
+    assert app.wait("done")["text"] == brain.spoken("unchecked")
+
+
+def test_an_opening_that_comes_late_asks(monkeypatch):
+    app, out = opener(monkeypatch)
+    monkeypatch.setattr(brain, "OPENS_WITHIN", -1)
+    app.ask("Ouvre Notes")
+    assert app.wait("done")["needs"] == "screen" and out == [] and not app.asked
+
+
+@pytest.mark.parametrize("words, says", [("Ouvre Coffre-fort", "« Coffre Fort » est protégé : Talaria ne l'ouvre pas."), ("Ouvre YouTube", "youtube.com est un site protégé"),
+                                         ("Ouvre les réglages", "« Parametres » est protégé")])
+def test_what_they_protect_is_refused_at_once_by_the_lists_of_now(monkeypatch, words, says):
+    lists = {}
+    app, out = opener(monkeypatch, setting=lambda key, default: lists.get(key, default))
+    app.wait("ready")
+    lists.update(blocked_apps=["Coffre-fort", "Paramètres"], blocked_domains=["youtube.com"])
+    app.ask(words)
+    assert says in app.wait("done")["text"] and "needs" not in app.wait("done") and out == [] and not app.asked
+
+
+def test_an_opening_taken_back_does_not_come(monkeypatch, tmp_path):
+    go = threading.Event()
+    hears(monkeypatch, tmp_path, lambda path: go.wait(5) and {"success": True, "transcript": "Ouvre Notes"})
+    app, out = opener(monkeypatch)
+    app.wait("ready")
+    speak(app)
+    app.say(type="cancel", id="behind-1")
+    go.set()
+    app.ask("Ouvre YouTube", "behind-2")
+    app.wait("done", task_id="behind-2")
+    assert out == ["https://www.youtube.com"]
+
+
 @pytest.mark.parametrize("window, front, goes", [
     (INBOX, ("Thunderbird", "Inbox"), True),
     ({"app": "Notepad", "title": "Liste - Notepad"}, ("Notepad", "*Liste - Notepad"), True),
@@ -849,15 +963,17 @@ def boom():
     ("Écris à Paul", [reply("", ("ask_agent", {"task": "Écris à Paul"}))], INBOX, "Ça, c’est pour ton agent. Ouvre Talaria et redemande-le.", None),
     ("C'est quoi mon adresse ?", [reply("", ("recall", {})), reply("12 rue des Lilas.")], INBOX, ADDRESS, None),
     ("C'est quoi mon adresse ?", [reply("", ("recall", {})), boom], INBOX, ADDRESS, None),
+    ("Ouvre Notes", [], INBOX, "C’est fait.", None),
     ("Clique sur Écrire", [reply("", ("use_screen", {"reach": ""})), reply("", ("click", {"element": 1, "label": "Écrire"})), reply("C'est fait.")], INBOX, FRONT, "C'est fait."),
     ("Clique sur Écrire", [reply("", ("look", {}))], INBOX, FRONT, GONE),
     ("Clique sur Écrire", [reply("", ("look", {}))], None, OPEN, None)],
-    ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "in front", "another window since", "no window known"])
+    ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "an app", "in front", "another window since", "no window known"])
 def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, heard, turns, there, shown, after):
     """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
     if not shutil.which("node"):
         pytest.skip("node is missing")
     hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard})
+    monkeypatch.setattr(driver, "app_called", lambda name, platform: name if name == "notes" else "")
     hands = Hands()
     hands.windows = windows(tuple(there.values())) if there else []
     bubble = subprocess.Popen(["node", "-e", BUBBLE, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib")],

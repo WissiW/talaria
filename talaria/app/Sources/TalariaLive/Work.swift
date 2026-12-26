@@ -1,7 +1,7 @@
 import AppKit
 
 /// What is asked with the key held down, done by a brain of its own that has no hands: a question, a page to find, a job for
-/// the agent. What needs the screen is asked for, and starts in front on a click. Main thread.
+/// the agent. What needs the screen is asked for, and starts in front on a click; only something to open needs no question. Main thread.
 final class Work {
     /// In the id of all that comes from here: the way to the Mac is closed to it (SessionController.run).
     static let mark = "behind-"
@@ -20,6 +20,9 @@ final class Work {
     var hands: (_ name: String, _ args: [String: Any], _ id: String) -> [String: Any] = { _, _, _ in [:] }
     /// Starts it in front, with the question of its own these words answer, if any; what is said when it cannot.
     var front: (_ words: String, _ before: [String: Any]) -> String? = { _, _ in nil }
+    /// What the brain read as only something to open: what that is on this Mac. Then opens it, in front.
+    var opening: (_ gesture: [String: Any]) -> FastCommand? = { _ in nil }
+    var open: (_ words: String, _ command: FastCommand) -> String? = { _, _ in nil }
     /// Stops what the capsule in front does, or is about to do. False: it was doing nothing.
     var stopFront: () -> Bool = { false }
     /// It shows what it is about to do, or asks for a yes; whether these words are that yes.
@@ -81,6 +84,7 @@ final class Work {
         }
         warm()
         rest()
+        DispatchQueue.global(qos: .userInitiated).async { _ = AppFinder.installed() }  // the first look is the slow one
         return look()
     }
 
@@ -147,7 +151,12 @@ final class Work {
         var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock())
         latest = request.id
         if Work.givesScreen(words) { return start(request) }
-        if let command = FastPath.parse(words), let hand = SessionController.hand(for: command) {
+        let command = FastPath.parse(words)
+        if case .open(let name) = command {
+            if let app = AppFinder.exact([name]), opens(request, .open(app.name)) { return }
+            if now == nil { request.more["opens"] = true; return send(request) }  // its brain knows the sites, the settings and other names, without the model
+        }
+        if let command, let hand = SessionController.hand(for: command) {
             // A simple command skips the brain, not the gate.
             _ = hands(hand.name, hand.args, request.id)
             return askScreen(request)
@@ -158,6 +167,16 @@ final class Work {
         guard next == nil else { return top.show(notice(request, L("J'en ai déjà deux. Redemande-moi dans un instant."))) }
         next = request
         top.show(doing(request, L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")))
+    }
+
+    /// Only something to open, and it was found: at once, in front, without a question. False: a yes is needed, or something is under way there.
+    private func opens(_ request: Request, _ command: FastCommand?) -> Bool {
+        guard let command, !top.front().busy || top.handed != nil, !late(request.began) else { return false }
+        given = request.id
+        Trace.log("DERRIÈRE \(request.id) : une ouverture, sans question")
+        request.spot?.letGo()
+        if let why = open(request.words, command) { top.show(notice(request, why)) }
+        return true
     }
 
     /// Where it is, with its square.
@@ -172,7 +191,7 @@ final class Work {
     }
 
     private func post(_ request: Request) {
-        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true]
+        var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true, "opens": false]
         if !jobs.isEmpty || agentInFront() { task["agent_busy"] = true }
         task.merge(request.more) { $1 }
         outbox.append(task)
@@ -353,6 +372,9 @@ final class Work {
             }
             cancel(id)
             askScreen(request)
+        case "open":
+            guard let request = now, request.id == id else { return }
+            brain.send(["type": "results", "id": id, "opened": opens(request, opening(message["gesture"] as? [String: Any] ?? [:]))])
         case "done", "error":
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }
@@ -393,6 +415,7 @@ final class Work {
     private func ended(_ request: Request, _ message: [String: Any]) {
         if let steps = message["act"] as? [[String: Any]] { return act(request, steps, ask: message["ask"] as? Bool == true) }
         if message["choices"] == nil { request.spot?.letGo() }  // the one they pick still speaks of that window
+        if message["quiet"] as? Bool == true { return }  // it is open
         if message["needs"] as? String == "screen" { return askScreen(request, reach: message["reach"] as? String ?? "") }
         if message["needs"] as? String == "agent" { return askAgent(request, message["order"] as? String ?? request.words) }
         switch message["agent"] as? String {

@@ -2,6 +2,11 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- Ask from your window for an app, a site Talaria knows or the settings, and it opens right away, without a question first.
+  If it does not find it, or if you ask for more than that, it still offers to do it in front of you.
+
 ## 0.18.0 — 2026-12-26
 
 - Windows and Linux: ask without leaving your window. Press Ctrl + Shift + Space, talk, press it again: the answer comes at

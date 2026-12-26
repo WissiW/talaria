@@ -53,6 +53,11 @@ final class Behind {
         min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown))
     }
+    /// Seconds since the last key, wherever it went.
+    var keyed: () -> TimeInterval = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
+    /// The same, when it came after the shortcut was let go, or after what they wrote here: they are typing elsewhere.
+    private var typed: TimeInterval? { let ago = keyed(); return ago < now() - max(key.began + key.lasted, sentAt) - 0.05 ? ago : nil }
+    private var sentAt: TimeInterval = 0
     /// An app has the whole screen.
     var fullScreen: () -> Bool = { NSApp.currentSystemPresentationOptions.contains(.fullScreen) }
     /// How long what is written stays: 1 as it is, less in the self-test.
@@ -94,7 +99,7 @@ final class Behind {
         pill.onYes = { [weak self] _ in self?.clicked(.yes, "d'un clic") }
         pill.onCancel = { [weak self] in self?.reply(.no, "d'un clic") }
         pill.onChoose = { [weak self] number in self?.clicked(.pick(number)) }
-        pill.onSubmit = { [weak self] text, _ in if let self { self.understood(text, of: self.turn) } }
+        pill.onSubmit = { [weak self] text, _ in if let self { self.sentAt = self.now(); self.understood(text, of: self.turn) } }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.pill.hangsOn = nil  // the screen it was on may be gone
             self?.pill.comeBack()
@@ -118,6 +123,8 @@ final class Behind {
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words, before in session?.inFront(words, before) }
+        work.opening = { [weak session] gesture in session?.opens(gesture) }
+        work.open = { [weak self, weak session] words, command in session?.inFront(words, opening: command, typed: self?.typed) }
         work.stopFront = { [weak session] in session?.stopWork() ?? false }
         work.agreesInFront = { [weak session] words in session?.agrees(words) ?? false }
         work.agreeInFront = { [weak session] in session?.agreeBehind() ?? false }

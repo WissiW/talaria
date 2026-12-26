@@ -135,6 +135,19 @@ test('a yes takes along the question their words were for', () => {
     ['Mets le titre en gras', window, undefined]])
 })
 
+test('only something to open, done by the brain: no question, it says so and goes', () => {
+  const r = rig()
+  r.ask('Ouvre Notes', { text: '', quiet: true })
+  assert.deepEqual([r.state.phase, r.state.said, r.state.text], ['shown', 'Ouvre Notes', L('done')])
+  r.pass(4900)
+  assert.equal(r.shown, true, 'the time to read it')
+  r.pass(200)
+  assert.deepEqual([r.shown, r.front.length, r.sent.length], [false, 0, 1])
+  r.ask('Ouvre Coffre-fort', { text: 'Coffre-fort est protégé.' })
+  r.pass(600000)
+  assert.equal(r.shown, true, 'a refusal stays to be read')
+})
+
 test('nobody knows which window they spoke of: no question, a yes could do nothing', () => {
   const r = rig()
   r.ask('Ouvre Notes', { text: '', needs: 'screen' })

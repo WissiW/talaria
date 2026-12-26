@@ -55,6 +55,10 @@ computer or online as it is set there. brain → app {"type": "heard", "id", "te
 "look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known: the app
 then asks nothing. After a yes, its own task takes it along: with another one in front, nothing is done. "before": {"said", "asked", "personal"}, the
 question of its own that these words answer, in both tasks.
+Only something to open needs no question and no model. A Mac's app that can do it says "opens" in its task: brain → app {"type": "open", "id", "gesture"}
+(gestures.parse), app → brain {"type": "results", "id", "opened"}: whether it was found, and is on its way. "opens": true: the app reads these words as
+that alone, and has not found the name itself; not found here either, it is its question, never the model. On Windows and Linux it is opened from
+here. The "done" is then "quiet": true, with no text.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -1215,6 +1219,8 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "en": "{name} is a protected site: I don't go there, and neither does your agent.",
                   "es": "{name} es un sitio protegido: yo no entro, y tu agente tampoco.",
                   "de": "{name} ist eine geschützte Seite: Ich gehe nicht hin, und dein Agent auch nicht."},
+    "protected_app": {"fr": "« {name} » est protégé : Talaria ne l'ouvre pas.", "en": "“{name}” is protected: Talaria does not open it.",
+                      "es": "«{name}» está protegido: Talaria no lo abre.", "de": "„{name}“ ist geschützt: Talaria öffnet es nicht."},
     "behind": BEHIND,
     # What Hermes has just installed for it may need another start of this brain.
     "unheard": {"fr": "je n'ai pas pu transcrire ta voix, regarde les réglages de la voix dans Hermes ou redémarre l'ordinateur",
@@ -2401,10 +2407,14 @@ def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dic
     return {"language": ours}
 
 
+OPENS_WITHIN = 30.0   # seconds after they spoke: later (their words were long to write down), they are at something else
+
+
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
 
+    driver: Any = None   # Windows and Linux: only to open something (`_open`)
     in_front: Optional[Callable[[], dict[str, str]]] = None   # Windows and Linux: which window is in front, all that is known of the screen from here
     unread_page = "Answer with what you have."   # it can open nothing
     talks = False   # what it writes is the answer, kept as it is
@@ -2455,7 +2465,7 @@ class Behind(Brain):
 
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
             receive: Callable[[str], Optional[dict[str, Any]]]) -> None:
-        window = self.in_front() if self.in_front else {}
+        window, self.began = self.in_front() if self.in_front else {}, time.monotonic()
         if "audio" in task:
             if not (heard := self._transcribed(str(task.get("id") or ""), task["audio"], send)):
                 return
@@ -2486,11 +2496,51 @@ class Behind(Brain):
                 self.said = text
                 self._allowed(str(task["agent"]))
                 self._hand(str(task["agent"]))
+            self._open(text, task_id, task.get("opens"))
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
                 there = {"window": window} if window and over.args[0].get("needs") == "screen" else {}
                 send({"type": "done", "id": task_id, "text": "", **over.args[0], **there})
+
+    def _open(self, text: str, task_id: str, here: Optional[bool]) -> None:
+        """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above."""
+        from .driver import their_policy  # noqa: PLC0415 - Windows, Linux
+
+        gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
+        opens = gesture.get("do") == "open"
+        if self.driver is None:
+            if opens and here is not None:
+                self.app({"type": "open", "id": task_id, "gesture": gesture})
+                if (self.receive(task_id) or {}).get("opened"):
+                    raise _Over({"quiet": True})
+            if here:
+                raise _Over({"needs": "screen"})
+            return
+        call = self._opener(gesture) if opens else None
+        if call is None:
+            return
+        self._allowed(str(call["args"].get("url") or ""))
+        if time.monotonic() - self.began > OPENS_WITHIN:
+            raise _Over({"needs": "screen"})
+        self.driver.policy = their_policy(self.setting)   # the user's lists of now
+        out = self.driver.run([call], lambda: task_id in self.cancelled)[0]["result"]
+        if out.get("refused") and "name" in call["args"]:
+            raise _Over({"text": spoken("protected_app", name=call["args"]["name"].title())})
+        # Not there after all: the question, never the model with the hands.
+        raise _Over({"needs": "screen"} if not out.get("ok") else {"text": spoken("unchecked")} if out.get("seen") is False else {"quiet": True})
+
+    def _opener(self, gesture: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """The step that opens it here. None: no app has that very name, and it is no site of the list."""
+        from .driver import app_called  # noqa: PLC0415 - Windows, Linux
+
+        platform, page = self.driver.platform, gesture.get("settings")
+        if page is not None and platform == "win32":
+            return {"name": "open_url", "args": {"url": "ms-settings:" + {"wifi": "network-wifi"}.get(page, page)}}
+        names = gesture["names"] if page is None else [] if page else [name for words in gestures.T.values() for name in words["settings"].split("|")]
+        if (app := next((name for name in names if app_called(name, platform)), "")):
+            return {"name": "open_app", "args": {"name": app}}
+        return {"name": "open_url", "args": {"url": gesture["url"]}} if gesture.get("url") else None
 
     def _allowed(self, order: str) -> None:
         """A protected site is refused before the question, with the reason: their lists of now."""
@@ -3477,7 +3527,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     if behind is not None:
         behind.cancelled = cancelled
         if driver is not None:
-            behind.in_front = lambda: window_in_front(driver.call)
+            behind.driver, behind.in_front = driver, lambda: window_in_front(driver.call)
     voice: dict[str, Any] = {}     # the voice session the last request came from
     current: dict[str, str] = {}   # the request being thought about, for abort
     swap: dict[str, Any] = {}      # a model or effort just chosen: used from the next request on

@@ -11,7 +11,7 @@ const ASK_MS = 60000     // « Je le fais devant toi ? » is about now
 const CLICK_MS = 500     // a click this soon was meant for what was there before
 const LOCKED_MS = 1000
 const SLOW_MS = 8000     // to write their words down; a first time can download what does it
-const NOTHING_MS = 5000  // « Je n’ai rien entendu. » is not there to be kept
+const NOTHING_MS = 5000  // « Je n’ai rien entendu. », « C’est fait. »: not there to be kept
 const ANSWER_MS = 120000 // words this soon after its own question answer it (as on the Mac)
 
 class Behind {
@@ -85,7 +85,11 @@ class Behind {
     return true
   }
 
-  answer ({ text, needs, window, personal, choices }) {
+  answer ({ text, needs, window, personal, choices, quiet }) {
+    if (quiet) {   // it has opened what they asked for, which is in front
+      this.end(L('done'))
+      return this.still(NOTHING_MS, () => this.close())
+    }
     if (needs === 'agent') return this.end(L('behindAgent'))
     if (needs === 'screen') {
       if (!window || this.late === this.id) return this.end(L('behindScreen'))   // which one they spoke of is not known: a yes could do nothing

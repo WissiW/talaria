@@ -71,13 +71,13 @@ enum AppFinder {
         return apps
     }
 
-    /// What the apps are called, for the one who listens: those that are open first, then those the person installed, then the Mac's own. A
-    /// hundred at most, Apple's advice. The folders are not read here, the microphone is opening: as they were last seen.
+    /// What the apps are called, for the one who listens: those that are open first, then the others the person installed. Not those that come with
+    /// the Mac: it knows them, and « note » or « message » would be heard as their names. A hundred at most, Apple's advice. The folders are not
+    /// read here, the microphone is opening: as they were last seen.
     static func names() -> [String] {
         let seen = testInstalled ?? cache.withLock { $0?.apps } ?? []
         let shown = zip(seen, seen.dropFirst().map(\.1.path) + [""]).filter { $0.1.path != $1 }.map(\.0)   // its file's name comes just before the one it shows
-        let system = { (app: (String, URL)) in app.1.path.hasPrefix("/System/") }
-        let names = running().filter { $0.policy == .regular }.map(\.name) + (shown.filter { !system($0) } + shown.filter(system)).map(\.0)
+        let names = (running().filter { $0.policy == .regular }.map { ($0.name, $0.url) } + shown).filter { !$0.1.path.hasPrefix("/System/") }.map(\.0)
         var known: Set<String> = [""]
         return Array(names.filter { known.insert(Snapper.normalize($0)).inserted }.prefix(100))
     }

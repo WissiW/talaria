@@ -506,8 +506,8 @@ def keys_for(keys: str, platform: str = sys.platform) -> str:
 
 # ── Opening an app by its spoken name ────────────────────────────────────────
 
-def linux_apps(folders: Optional[list[Path]] = None) -> dict[str, str]:
-    """Names (in every language the .desktop file gives) → desktop file id, for gtk-launch."""
+def linux_apps(folders: Optional[list[Path]] = None, language: str = "") -> dict[str, str]:
+    """Names (in every language the .desktop file gives, or only in this one and in none) → desktop file id, for gtk-launch."""
     home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     dirs = folders or [home / "applications", *(Path(d) / "applications" for d in
                                                 (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"))]
@@ -523,7 +523,7 @@ def linux_apps(folders: Optional[list[Path]] = None) -> dict[str, str]:
             entry = text.split("[Desktop Entry]", 1)[-1].split("\n[", 1)[0]
             if re.search(r"^NoDisplay\s*=\s*true", entry, re.M | re.I):
                 continue
-            for name in re.findall(r"^(?:Name|GenericName|X-GNOME-FullName)(?:\[[^\]]+\])?\s*=\s*(.+)$", entry, re.M):
+            for name in re.findall(rf"^(?:Name|GenericName|X-GNOME-FullName)(?:\[{language}[^\]]*\])?\s*=\s*(.+)$", entry, re.M):
                 if known := fold(name):   # none for a name with no Latin letter: any other such name would be taken for it
                     out.setdefault(known, file.stem)
     return out
@@ -644,7 +644,8 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
             names = listing()
             found = best_name(names, name)
         if found is None:
-            return {"ok": False, "error": f"No application named “{name}” was found. It may have been misheard: say so and ask which one they mean, never open one they did not name."}
+            return {"ok": False, "error": f"No application named “{name}” was found. If it is plainly a site or a folder, open that. Else it was misheard: "
+                                          "never open an app they did not name, say the name you heard and ask which one they mean."}
         # The app a loose name resolves to is checked again: "1Pass" must not open 1Password.
         shown = next((k for k, v in names.items() if v == found), "")
         if refuse is not None and (refuse(found) or refuse(shown)):

@@ -200,8 +200,8 @@ Do what was asked, nothing more:
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
 - Asked to open an app: act steps=[open_app], say="<App> est ouvert." and nothing more. Never type or calculate anything in it, never make up numbers, names \
 or text the user did not give.
-- No app has that name: it was misheard, or it is a site or a folder. Never open another app in its place, unless its name is plainly the same, \
-written otherwise: finish, say the name you heard and ask which one they mean.
+- No app has that name: if it is plainly a site or a folder, open that. Else it was misheard: never open another app in its place, unless its name is \
+plainly the same, written otherwise; finish, say the name you heard and ask which one they mean.
 - « Je ne le vois pas », « c'est pas sur mon écran »: the window is hidden. Bring that app in front again, look at the \
 screenshot, and say honestly what you see.
 - Address the user the way they address you: to someone who says « tu », say « tu », never « vous ».
@@ -2548,13 +2548,15 @@ class Behind(Brain):
 
     def _heard(self, gesture: dict[str, Any], text: str) -> str:
         """The app whose name sounds like the one written down, when it can be no other; else it is asked for by its name. "": there is none."""
-        from .driver import _cached_apps, their_policy  # noqa: PLC0415 - Windows, Linux
+        from .driver import _cached_apps, linux_apps, their_policy  # noqa: PLC0415 - Windows, Linux
 
-        names, apps = gesture.get("names") or [], _cached_apps(self.driver.platform)
+        names, every = gesture.get("names") or [], _cached_apps(self.driver.platform)
+        # Linux gives them in all languages: « Karten » is not what « curtain » means in English.
+        apps = every if self.driver.platform == "win32" else linux_apps(language=(os.environ.get("TALARIA_LANG") or "en")[:2])
         # A name of the table is known, and « la porte » is a thing.
         app, sure = (len(names) == 1 and not gesture["article"] and not gesture["url"] and gestures.heard(names[0], apps, text)) or ("", True)
         policy = their_policy(self.setting)
-        if not app or policy.app_blocked(app, running=True) or policy.app_blocked(apps[app], running=True):
+        if not app or any(policy.app_blocked(one, running=True) for one in (apps[app], *(name for name, its in {**every, **apps}.items() if its == apps[app]))):
             return ""
         if not sure:
             raise _Over({"needs": "app", "app": app.title()})

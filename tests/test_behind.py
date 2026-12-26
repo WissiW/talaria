@@ -823,6 +823,7 @@ def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: d
     menu = {"notes": "org.gnome.Notes", "bloc notes": "Notepad", "portail": "portail", "coffre fort": "coffre", "krunner": "org.kde.krunner", "parametres": "org.gnome.Settings",
             "microsoft edge": "MSEdge", "mail": "org.mozilla.Thunderbird", "obsidian": "md.obsidian.Obsidian", "hermes": "hermes"}
     monkeypatch.setattr(driver, "_cached_apps", lambda on: menu if on == platform else {})
+    monkeypatch.setattr(driver, "linux_apps", lambda **_: menu)
     hands, opened = Hands(), []
 
     def opens(name, **more):
@@ -886,6 +887,25 @@ def test_what_is_protected_or_no_name_is_never_offered(monkeypatch, words):
     app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), setting=lambda key, default: ["Coffre-fort"] if key == "blocked_apps" else default)
     app.ask(words)
     assert app.wait("done")["needs"] == "screen" and out == [] and len(app.asked) == 1
+
+
+@pytest.mark.parametrize("language, words, how", [
+    ("en", "Open curtain", "screen"), ("en", "Open file", "Files"), ("es", "Abre cartas", "screen"), ("fr", "Ouvre fichière", "Fichiers"),
+    ("de", "Öffne Passwörter und Schlüssel", "screen")])   # under another of its names, this one is protected
+def test_on_linux_a_name_is_heard_in_their_language_only(monkeypatch, tmp_path, language, words, how):
+    """The menu gives each app in every language: « Karten » is not what « curtain » means on an English computer."""
+    for app, names in {"org.gnome.Maps": "Maps|fr=Cartes|de=Karten", "org.gnome.Nautilus": "Files|fr=Fichiers|de=Dateien",
+                       "org.gnome.seahorse.Application": "Passwords and Keys|fr=Mots de passe et clés|de=Passwörter und Verschlüsselung"}.items():
+        name, *others = names.split("|")
+        (tmp_path / f"{app}.desktop").write_text(f"[Desktop Entry]\nName={name}\n" + "".join("Name[{}]={}\n".format(*one.split("=")) for one in others), encoding="utf-8")
+    found = driver.linux_apps
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})))
+    monkeypatch.setattr(driver, "linux_apps", lambda **only: found([tmp_path], **only))
+    monkeypatch.setattr(driver, "_cached_apps", lambda _: found([tmp_path]))
+    monkeypatch.setenv("TALARIA_LANG", language)
+    app.ask(words)
+    done = app.wait("done")
+    assert out == [] and (done["needs"] if how == "screen" else done["app"]) == how
 
 
 def test_the_mac_app_is_told_the_names_known_here(monkeypatch):

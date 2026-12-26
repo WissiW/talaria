@@ -2787,6 +2787,7 @@ final class SessionController {
             (meaning, gesture) = (nil, nil)
             brainInfo = message
             Settings.shared.applyGuard(message["guard"] as? [String: Any])   // an errand opens no voice, which would bring them
+            Work.keep(message["names"])
             let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals", "heard", "heard_start", "voices", "rules", "protected"].contains($0.key) }
             Activity.main { $0.brain = about }
             if offers("open") { DispatchQueue.global().async { _ = AppFinder.installed() } }   // the first look is the slow one
@@ -4782,7 +4783,7 @@ final class SessionController {
         }
         guard let opened else {
             let hint = suggestions.isEmpty ? "" : " Close names: \(suggestions.joined(separator: ", ")): one of them only if it is plainly that name, written otherwise."
-            return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) It may have been misheard: else say so and ask which one they mean, never open one they did not name. Prefer open_app over clicking Dock icons."]
+            return ["ok": false, "error": "No app named \(trimmed) was found.\(hint) If it is plainly a site or a folder, open that. Else it was misheard: never open an app they did not name, say the name you heard and ask which one they mean. Prefer open_app over clicking Dock icons."]
         }
         // The rest of the plan is for this app: never let it land in the one that was in front before.
         // In front with a window is enough: a click by name waits for its control, and keys typed blind wait for the

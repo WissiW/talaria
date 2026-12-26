@@ -139,10 +139,10 @@ enum AppFinder {
         ("ch(?=[rl])", "k"), ("t?sch|sh|t?ch", "C"), ("ph", "f"), ("g(?=[eiy])", "j"), ("h", ""), ("ck|qu(?=[aeiouy])|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"),
         ("t?z|ts", "s"), ("eau|au|aw", "o"), ("oo|ou|w", "u"), ("[ae][iy]|[ao]e", "e"), ("oi|oy", "ua"), ("y", "i"), ("(?<=[^aeiou])e$", "")].map { (try! NSRegularExpression(pattern: $0), $1) }
     private static let close = ["bp", "dt", "gk", "fv", "uv", "mn", "sC", "Cj", "sj", "lr"]   // a dictation takes one for the other
-    /// « Un mail », « my photos »: a thing, not a name.
+    /// « Un mail », « my photos »: a thing, not a name. « Abrir sesión » is to log in.
     private static let thing = "^(?:une?|des|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|ce|cet|cette|ces|an?|my|your|our|this|that|these|those|some|una|unos|unas|mis?|tus?|sus?"
-        + "|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?) "
-    private static let ask = 0.71, sure = 0.9, apart = 0.25   // how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
+        + "|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?|sesion) "
+    private static let ask = 0.71, sure = 0.92, apart = 0.25   // how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
 
     private static func swap(_ text: String, _ what: String, _ to: String) -> String { text.replacingOccurrences(of: what, with: to, options: .regularExpression) }
     private static func isVowel(_ sound: Character) -> Bool { "aeiou".contains(sound) }
@@ -190,9 +190,11 @@ enum AppFinder {
         let written = others.lazy.compactMap { exact([$0], among: apps) }.first
         guard let best = found.max(by: { ($0.close, $0.same) < ($1.close, $1.same) }), best.close >= ask else { return written.map { ($0, false) } }
         if let written, written.url.path != best.url.path, written.name != best.name { return (written, false) }
+        // « Donc Obsidian »: the name is there, and it is no doubt.
+        if sound != best.sound, apps.contains(where: { app in let app = Snapper.normalize(app.0); return "\(name) ".hasPrefix("\(app) ") || " \(name)".hasSuffix(" \(app)") }) { return nil }
         let tight = [name, Snapper.normalize(best.name)].map { $0.replacingOccurrences(of: " ", with: "") }.sorted { $0.count < $1.count }
         let several = tight[1].hasPrefix(tight[0]) && tight[1].dropFirst(tight[0].count).range(of: "^e?[snr]?$", options: .regularExpression) != nil   // « photo » is not Photos
-        let certain = sound == best.sound && size >= 3 || best.same >= sure && size >= 4.5 && sound.filter { !isVowel($0) } == best.sound.filter { !isVowel($0) }   // only a vowel in a long name
+        let certain = sound == best.sound && size >= 3 || best.same >= sure && size >= 5.5 && sound.filter { !isVowel($0) } == best.sound.filter { !isVowel($0) }   // only a vowel in a long name
         let rival = found.contains { $0.same >= best.same - apart && $0.name != best.name && $0.url.path != best.url.path }   // an open app may run from elsewhere
         return (Found(url: best.url, name: best.name), best.same == best.close && certain && !several && !rival)
     }

@@ -110,13 +110,13 @@ final class Work {
             if let card = top.card, card.read || !stops, let taken = answers(card.slip, card.read, words) { return taken ? nil : L("C'est arrêté.") }
             if stops { return stopLast() }
         }
-        begin(words, spot: top.spot)
+        begin((top.handed ?? top.card?.slip).flatMap { instead($0, words) } ?? words, spot: top.spot)
         return nil
     }
 
     /// The question that the open conversation asks: what is written at the top, if anything. Nil: they ask for something else.
     private func answers(_ open: Behind.Slip, _ words: String) -> String? {
-        let said = FastPath.reply(words, kind: open.kind)
+        let said = open.said(words)
         // Another text was at the top, or one of its own answers was a question: « oui » may be for that.
         let unsure = top.covered || asked.map { clock().timeIntervalSince($0.at) < 120 } ?? false
         switch said {
@@ -131,7 +131,7 @@ final class Work {
 
     /// The question that was at the top when the key went down: a yes, or a no (false), said with it held. Nil: they ask for something else.
     private func answers(_ card: Behind.Slip, _ read: Bool, _ words: String) -> Bool? {
-        switch FastPath.reply(words, kind: card.kind) {
+        switch card.said(words) {
         case .yes:
             latest = card.id
             Trace.log("DERRIÈRE \(card.id) : oui, touche tenue\(read ? "" : ", mais elle n'était pas lisible : redemandée")")
@@ -141,11 +141,22 @@ final class Work {
         case .otherwise where read: amend(card, words); return true
         case .no:
             Trace.log("DERRIÈRE \(card.id) : non, touche tenue")
-            top.answer(card.id, .no)
+            if card.app.isEmpty { top.answer(card.id, .no) }   // a no to the name alone would go on with the request
             drop(card.id)
             return false
         default: return nil
         }
+    }
+
+    /// « Non, Obsidian », « non, ouvre Obsidian », to « Tu veux dire Hermes ? »: that one, in the words they asked with. The question goes.
+    private func instead(_ card: Behind.Slip, _ words: String) -> String? {
+        guard !card.app.isEmpty else { return nil }
+        let rest = words.replacingOccurrences(of: "(?i)^(?:(?:non|nan|no|nope|nein|mais|but|pero|aber|plut[oô]t)\\b\\W*)+", with: "", options: .regularExpression), name = Snapper.normalize(rest)
+        let named = AppFinder.exact([name]) != nil || hearing(name, rest, [])?.sure == true
+        guard named || rest != words else { return nil }
+        drop(card.id)
+        let first = " \(Snapper.normalize(card.about)) ", now = first.replacingOccurrences(of: " \(card.heard) ", with: " \(rest) ")
+        return named && now != first ? now.trimmingCharacters(in: .whitespaces) : rest
     }
 
     /// « Oui, mais à Paul »: what it asked is asked again, as they want it now.
@@ -186,14 +197,16 @@ final class Work {
         top.show(doing(request, L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")))
     }
 
-    /// The name in « ouvre X », right after the verb.
+    /// The name in « ouvre X », « ouvre-moi X », right after the verb.
     private static func named(_ words: String) -> String? {
         guard case .open(let name)? = FastPath.parse(words) else { return nil }
         let said = " \(Snapper.normalize(words)) "
-        return ["ouvre", "ouvrir", "open"].contains { said.contains(" \($0) \(name) ") } ? name : nil
+        return ["ouvre", "ouvrir", "open"].contains { said.contains(" \($0) \(name) ") } ? name.replacingOccurrences(of: "^(?:moi|vite|up) ", with: "", options: .regularExpression) : nil
     }
 
-    /// Its brain knows that name, of a site or of an app elsewhere: it said which, the last time it started.
+    /// The names a brain knows, of a site or of an app elsewhere: kept, as they are needed before one has started.
+    static func keep(_ names: Any?) { if let names = names as? [String] { Kept["names"] = names.joined(separator: "|") } }
+    /// That name is one of those: its brain reads it.
     private static func known(_ name: String) -> Bool { (Kept["names"] ?? "").split(separator: "|").contains { " \(name) ".contains(" \($0) ") } }
 
     /// Of two things they asked to open, only the last one is still wanted: the other, if it waits, gives way, and its question does not come back.
@@ -214,7 +227,7 @@ final class Work {
         guard !request.guessed, let app = hearing(name, request.words, request.others.compactMap(Work.named)) else { return false }
         Trace.log("DERRIÈRE \(request.id) : nom entendu de travers, \(app.sure ? "une seule app possible" : "demandé"), \(request.others.count) autres écritures")
         if app.sure, opens(request, .open(app.name)) { return true }
-        top.show(.init(id: request.id, line: .init(mode: .confirm, text: L("Tu veux dire %@ ?", app.name), button: .answers(L("Oui"), L("Non"))), about: request.words, spot: request.spot, answer: { [weak self] reply in
+        top.show(.init(id: request.id, line: .init(mode: .confirm, text: L("Tu veux dire %@ ?", app.name), button: .answers(L("Oui"), L("Non"))), about: request.words, spot: request.spot, app: app.name, heard: name, answer: { [weak self] reply in
             guard let self else { return true }
             var request = request
             if reply == .yes { request.began = self.clock(); return self.opens(request, .open(app.name)) }
@@ -409,7 +422,7 @@ final class Work {
             guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
             Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
             (ready, guardKnown) = (true, true)
-            if let names = message["names"] as? [String] { Kept["names"] = names.joined(separator: "|") }
+            Work.keep(message["names"])
             flush()
         case "guard":
             Settings.shared.applyGuard(message["guard"] as? [String: Any])
@@ -439,7 +452,8 @@ final class Work {
             guard let request = now, request.id == id, replace(request) else { return }
             let gesture = message["gesture"] as? [String: Any] ?? [:], names = gesture["names"] as? [String] ?? []
             let alone = names.count == 1 && gesture["article"] as? Bool != true && (gesture["url"] as? String ?? "").isEmpty   // a name of nothing it knows
-            brain.send(["type": "results", "id": id, "opened": opens(request, opening(gesture)) || alone && hears(request, names[0])])
+            let command = opening(gesture)
+            brain.send(["type": "results", "id": id, "opened": opens(request, command) || command == nil && alone && hears(request, names[0])])
         case "done", "error":
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }

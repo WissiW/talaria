@@ -449,11 +449,23 @@ final class Behind {
         var kind = ""
         /// The window it is about, for « oui, mais… ».
         var spot: Spot?
+        /// The app it names, and what was written down for it: « Tu veux dire Hermes ? », to « ouvre Metz ».
+        var app = "", heard = ""
         var stops: (() -> String)?
         /// It is a question. False: it is put off, not over.
         var answer: ((Reply) -> Bool)?
         /// It asks for a yes: silence is a no.
         var consent: Bool { line.asks }
+        /// What these words say to it. The name it asks about is a yes too: « Hermès », « oui, ouvre Hermès », and « oui, Metz », that was heard so. « Metz »
+        /// alone, or their first words again, are none. « Non, pas Hermès » is a no.
+        func said(_ words: String) -> FastPath.Reply {
+            let said = FastPath.reply(words, kind: kind)
+            guard said == .other, !app.isEmpty else { return said }
+            let beside = "\(line.text) \(FastPath.plain(words) ? heard : "") ouvre le, ouvrir, c'est, open it, it's, ábrelo, abrir, es, öffne, öffnen"
+            if isName(words) || FastPath.isYes(words, to: beside) { return .yes }
+            return FastPath.reply(" \(Snapper.normalize(words)) ".replacingOccurrences(of: " \(Snapper.normalize(app)) ", with: " ")) == .no ? .no : said
+        }
+        func isName(_ words: String) -> Bool { !app.isEmpty && Snapper.normalize(words) == Snapper.normalize(app) }
     }
     private var waiting: [Slip] = []
     private var out: (slip: Slip, open: Bool)? {
@@ -477,16 +489,16 @@ final class Behind {
     private var faced: (id: String, read: Bool)?
     private var resting: Bool { out.map { $0.slip.folded && !$0.open } ?? false }
 
-    /// In the place of what its request said before. `atOnce`: without the time to read their own words.
+    /// In the place of what its request said before. `atOnce`: before what waits, and without the time to read their own words.
     func show(_ slip: Slip, atOnce: Bool = false) {
-        withdraw(slip.id, for: slip)
+        withdraw(slip.id, for: slip, first: atOnce)
         if atOnce, own, !key.active, ears.isEmpty { tuck() }
     }
 
-    func withdraw(_ id: String, for new: Slip? = nil) {
+    func withdraw(_ id: String, for new: Slip? = nil, first: Bool = false) {
         waiting.removeAll { $0.id == id }
         if handed?.id == id { handed = nil; unask() }
-        if let new { waiting.append(new) }
+        if let new { waiting.insert(new, at: first ? 0 : waiting.count) }
         if out?.slip.id == id { tuck() } else { next() }
     }
 
@@ -720,8 +732,8 @@ final class Behind {
                 self.activity.line?.hears = false   // somebody talks without a pause: no yes would be heard, and the line says what to do
             }
             if !words.isEmpty, still >= 0.6 {
-                let said = FastPath.reply(words, kind: slip.kind)
-                if !answer.early, said == .yes && !FastPath.hangs(words) || said == .no, FastPath.plain(raw) {
+                let said = slip.said(words)
+                if !answer.early, said == .yes && !FastPath.hangs(words) || said == .no, FastPath.plain(raw) || slip.isName(words) {
                     // Behind a steady noise the voice never seems to stop: then the words alone count, once they have for longer.
                     if still >= 1.5 || now.timeIntervalSince(answer.loud) >= 0.6 { return self.reply(said == .yes ? .yes : .no, "dit sans la touche") }
                 } else if answer.early || still >= 1.5 && ![.waits, .more].contains(said) {

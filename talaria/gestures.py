@@ -411,10 +411,10 @@ _SOUNDS = [(re.compile(what), to) for what, to in (
     ("ch(?=[rl])", "k"), ("t?sch|sh|t?ch", "C"), ("ph", "f"), ("g(?=[eiy])", "j"), ("h", ""), ("ck|qu(?=[aeiouy])|q", "k"), ("c(?=[eiy])", "s"), ("c", "k"), ("x", "ks"), ("t?z|ts", "s"),
     ("eau|au|aw", "o"), ("oo|ou|w", "u"), ("[ae][iy]|[ao]e", "e"), ("oi|oy", "ua"), ("y", "i"), ("(?<=[^aeiou])e$", ""))]
 _CLOSE = "bp dt gk fv uv mn sC Cj sj lr".split()   # a dictation takes one for the other
-# « Un mail », « my photos »: a thing, not a name.
+# « Un mail », « my photos »: a thing, not a name. « Abrir sesión » is to log in.
 _THING = re.compile(r"(?:une?|des|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|ce|cet|cette|ces|an?|my|your|our|this|that|these|those|some|una|unos|unas|mis?|tus?|sus?"
-                    r"|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?) ")
-ASK, SURE, APART = 0.71, 0.9, 0.25   # how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
+                    r"|est[aeo]s?|[md]?eine?[nmrs]?|unsere?[nmrs]?|diese[nmrs]?|sesion) ")
+ASK, SURE, APART = 0.71, 0.92, 0.25   # how alike: to ask « Tu veux dire Hermes ? », to open without a word, and how far any other app must then be
 
 
 def sounds(name: str) -> str:
@@ -464,9 +464,11 @@ def heard(said: str, apps: dict[str, str], text: str = "") -> Optional[tuple[str
     if not found or (best := max(found, key=lambda one: one[:2]))[0] < ASK:
         return None
     close, same, name, whole = best
+    if sound != whole and any(f"{fold(said)} ".startswith(f"{fold(app)} ") or f" {fold(said)}".endswith(f" {fold(app)}") for app in apps):
+        return None   # « donc Obsidian »: the name is there, and it is no doubt
     short, long = sorted((fold(said).replace(" ", ""), fold(name).replace(" ", "")), key=len)
     several = long.startswith(short) and re.fullmatch("e?[snr]?", long[len(short):])   # « photo » is not Photos
-    exact = sound == whole and size >= 3 or same >= SURE and size >= 4.5 and bare.sub("", sound) == bare.sub("", whole)   # only a vowel in a long name
+    exact = sound == whole and size >= 3 or same >= SURE and size >= 5.5 and bare.sub("", sound) == bare.sub("", whole)   # only a vowel in a long name
     return name, bool(same == close and exact and not several and all(other[1] < same - APART or apps[other[2]] == apps[name] for other in found))
 
 

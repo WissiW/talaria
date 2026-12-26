@@ -1397,7 +1397,7 @@ final class SessionController {
         // Nothing under way: the same process serves the next session, with a new mind (« fresh »). It says "ready" again, with what is
         // protected by then: until it has, as at its start, nothing is read nor sent.
         talk.lock()
-        let keeps = !waitForRelease && !agentWorks && activeTask == nil && brainInfo?["fresh"] as? Bool == true
+        let keeps = !waitForRelease && !agentRuns && activeTask == nil && brainInfo?["fresh"] as? Bool == true
         if keeps { freshAsked += 1 }
         let asked = freshAsked
         talk.unlock()
@@ -1449,6 +1449,8 @@ final class SessionController {
 
     /// Hermes opened (or refused) the GPT-Live session for our offer.
     private func voiceOpened(_ message: [String: Any]) {
+        talk.lock(); let ours = brainInfo != nil; talk.unlock()
+        guard ours else { return }   // for the session before: no voice is asked for until the brain is ready for this one, and it closes that one itself
         if message["release_id"] == nil { called = false }   // refused, or nothing to close
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
             if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(Trace.covered(detail).prefix(300))") }

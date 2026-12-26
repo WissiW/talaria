@@ -11371,7 +11371,7 @@ enum SelfTest {
             return true
         }
         /// `fresh`: what it does when told to go on. How long the next session waited for it, how many brains started, what the last one protects.
-        func next(_ name: String, says: String, fresh: String) -> (waited: Double, started: Int, running: Bool) {
+        func next(_ name: String, says: String, fresh: String) -> (waited: Double, started: Int, running: Bool, live: Bool) {
             let heard = place.appendingPathComponent(name)
             let session = DispatchQueue.main.sync { SessionController() }
             (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
@@ -11388,7 +11388,6 @@ enum SelfTest {
             DispatchQueue.main.sync { session.prewarm() }
             _ = until(5) { session.testReady }
             DispatchQueue.main.sync { _ = session.testQuiet(); session.stop(reason: "") }
-            usleep(300_000)
             let since = Date()
             DispatchQueue.main.sync { _ = session.testQuiet() }
             let ready = until(8) { session.testReady }
@@ -11396,13 +11395,15 @@ enum SelfTest {
             usleep(2_300_000)   // past the moment when a brain that did not answer is replaced
             let started = ((try? String(contentsOf: heard, encoding: .utf8)) ?? "").split(separator: "\n").count
             defer { DispatchQueue.main.sync { session.testOverlay().hide(); session.testCloseCapsule() }; session.testEnd() }
-            return (waited, started, session.testBrainRuns && session.testReady)
+            return (waited, started, session.testBrainRuns && session.testReady, DispatchQueue.main.sync { session.phase == .live })
         }
         let again = #"echo '{"type": "ready", "engine": "gpt-live", "approvals": "off", "fresh": true}'"#
         let kept = next("kept", says: #", "fresh": true"#, fresh: again)
         check("Le cerveau d'avant est déjà là", kept.waited < 0.1 && kept.started == 1 && kept.running, String(format: "%.3f s, %d lancé(s)", kept.waited, kept.started))
         let old = next("old", says: "", fresh: again)
         check("… un cerveau d'une version d'avant est remplacé, comme hier", old.waited < 4 && old.started == 2 && old.running, String(format: "%.3f s, %d lancé(s)", old.waited, old.started))
+        let late = next("late", says: #", "fresh": true"#, fresh: #"echo '{"type": "rtc", "ok": false, "error": "trop tard"}'; sleep 0.5; "# + again)
+        check("… ce qui restait à dire de la séance d'avant n'arrête pas la suivante", late.live && late.started == 1 && late.running, "\(late.live), \(late.started) lancé(s)")
         let stuck = next("stuck", says: #", "fresh": true"#, fresh: "sleep 30")
         check("… et un cerveau resté occupé aussi, sans faire attendre plus", stuck.waited < 5 && stuck.started == 2 && stuck.running, String(format: "%.3f s, %d lancé(s)", stuck.waited, stuck.started))
     }

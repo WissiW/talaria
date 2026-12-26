@@ -6,6 +6,11 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 - Ask from your window for an app, a site Talaria knows or the settings, and it opens right away, without a question first
   (while you type, it waits). If it does not find it, or if you ask for more than that, it still offers to do it in front of you.
+- Mac: it opens right away even when Talaria has just finished something else. It could take five seconds more.
+- Mac: when you hold the key and talk, your Mac now listens with the names of your apps at hand, to hear them better. Your
+  voice still does not leave it.
+- Windows: a window that runs as administrator takes no click and no key from Talaria. It tells you at once, instead of
+  trying again (#22, WissiW).
 
 ## 0.18.0 — 2026-12-26
 

@@ -119,7 +119,7 @@ final class Behind {
         canAsk = { [weak session] in session?.canAsk() }
         ask = { [weak session] slip, tell in session?.askBehind(slip.line.text, kind: slip.kind, tell) }
         unask = { [weak session] in session?.leaveBehind() }
-        DispatchQueue.global(qos: .utility).async { _ = OtherSound.plays }  // the first time is slow
+        DispatchQueue.global(qos: .utility).async { _ = (OtherSound.plays, AppFinder.installed()) }  // the first time is slow
         let work = Work(self)
         work.hands = { [weak session] name, args, id in session?.fromBehind(name, args, for: id) ?? [:] }
         work.front = { [weak session] words, before in session?.inFront(words, before) }

@@ -41,6 +41,7 @@ final class MacEar: Ear {
     private var wanted = true                                        // under lock: the key is down
     private var request = SFSpeechAudioBufferRecognitionRequest()    // under lock: the sound goes to it
     // Main thread.
+    private let names = AppFinder.names()                            // for all of the hold, whatever silence is in it
     private var recognizer: SFSpeechRecognizer?
     private var task: SFSpeechRecognitionTask?
     private var said = Said()
@@ -167,6 +168,7 @@ final class MacEar: Ear {
     private func recognize() {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
+        request.contextualStrings = names   // it may not know them, and they are what is asked for most
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.taskHint = .dictation
@@ -175,6 +177,9 @@ final class MacEar: Ear {
             DispatchQueue.main.async { self?.told(result, error, by: request) }
         }
     }
+
+    /// Self-test: what it asks for, with no recogniser there to hear it.
+    func testAsks() -> SFSpeechAudioBufferRecognitionRequest { recognize(); return lock.withLock { request } }
 
     private func told(_ result: SFSpeechRecognitionResult?, _ error: Error?, by request: SFSpeechAudioBufferRecognitionRequest) {
         guard !over, request === lock.withLock({ self.request }) else { return }

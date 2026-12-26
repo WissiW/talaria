@@ -1632,6 +1632,17 @@ enum SelfTest {
         let known = ["fr-CA", "fr-FR", "en-GB", "en-US", "de-AT", "de-DE", "es-ES", "es-MX", "yue-CN"]
         let picked = ["fr", "en", "de-AT", "es-419", "en_GB", "it"].map { MacEar.language($0, among: known) ?? "aucune" }
         check("La langue de Talaria est demandée au Mac", picked == ["fr-FR", "en-US", "de-AT", "es-ES", "en-GB", "aucune"], "\(picked)")
+        // The names of the apps, which it hears better for knowing them: by the name they show, the open ones first.
+        let here = { (folder: String, name: String) in URL(fileURLWithPath: "\(folder)/\(name).app") }
+        AppFinder.testInstalled = [("Calculator", here("/System/Applications", "Calculator")), ("Calculette", here("/System/Applications", "Calculator")), ("Plan Verif", here("/System/Applications", "Plan Verif")),
+                                   ("Hermes", here("/Applications", "Hermes")), ("Carnet", here("/Users/x/Applications", "Carnet")), ("Notes", here("/Applications", "Notes"))]
+        AppFinder.testRunning = [.init(name: "Finder", url: here("/System/Library/CoreServices", "Finder")), .init(name: "Notes", url: here("/Applications", "Notes")), .init(name: "Horloge", url: here("/Applications", "Horloge"), policy: .accessory)]
+        let listening = look { MacEar() }, asks = look { [listening.testAsks(), listening.testAsks()] }, called = ["Finder", "Notes", "Hermes", "Carnet", "Calculette", "Plan Verif"]
+        check("La dictée connaît le nom des apps, après un silence aussi, et reste sur ce Mac", asks[0] !== asks[1] && asks.allSatisfy { $0.contextualStrings == called && $0.requiresOnDeviceRecognition }, "\(asks.map(\.contextualStrings))")
+        AppFinder.testInstalled = (1...150).map { ("App \($0)", here("/Applications", "App \($0)")) }
+        let most = look { MacEar().testAsks().contextualStrings }
+        check("… cent noms au plus", most.count == 100 && most[0] == "Finder" && most[2] == "App 1", "\(most.count), \(most.prefix(3))")
+        (AppFinder.testInstalled, AppFinder.testRunning) = (nil, nil)
         func said(_ parts: [(String, Bool)]) -> String { var said = Said(); for part in parts { said.hear(part.0, ends: part.1) }; return said.text }
         check("Après un silence, le début n'est ni perdu ni répété", said([("Réponds", false), ("Réponds à Sarah", true), ("que", false), ("que c'est bon", true)]) == "Réponds à Sarah que c'est bon"
               && said([("Réponds", false), ("Réponds à Sarah", true), ("Réponds à Sarah que", false), ("Réponds à Sarah, que c'est bon.", true)]) == "Réponds à Sarah, que c'est bon.", "")

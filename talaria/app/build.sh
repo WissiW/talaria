@@ -29,9 +29,11 @@ trap 'rm -rf "$WORK"' EXIT
 BIN="$WORK/TalariaLive"
 # TALARIA_RELEASE, set by scripts/mac_release.py alone: the app for everybody, on both processors.
 if [ -n "${TALARIA_RELEASE:-}" ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
+# Several files at a time, or it takes minutes: one per processor, and 1 GB of memory for each.
+JOBS="$(sysctl -n hw.physicalcpu)"; ROOM="$(( $(sysctl -n hw.memsize) / 1073741824 ))"; [ "$JOBS" -le "$ROOM" ] || JOBS="$ROOM"
 say "→ Compilation de Talaria Live…" "→ Building Talaria Live…"
 for ARCH in $ARCHS; do
-  xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
+  xcrun swiftc -O -j "$JOBS" -swift-version 5 -target "$ARCH-apple-macos14.0" ${SDK:+-sdk "$SDK"} \
     -framework AppKit -framework ApplicationServices -framework AVFoundation -framework Carbon \
     -framework EventKit -framework ScreenCaptureKit -framework Speech -framework Vision -framework WebKit \
     "$HERE"/Sources/TalariaLive/*.swift -o "$BIN-$ARCH"

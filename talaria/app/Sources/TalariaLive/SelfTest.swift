@@ -11,6 +11,7 @@ import SwiftUI
 ///     and that Talaria's own events are not mistaken for the user's.
 ///   • --live: a real Gemini Live session (token from Hermes, setup, tools) shown a made-up app window with
 ///     known buttons; measures which tool the model asks for, how close it aims, and how fast.
+/// Its functions are left as they are by the compiler, « @_optimize(none) »: making them fast took it two minutes and a half.
 enum SelfTest {
     /// Half a second, the measure included. GitHub's Macs, the ones without a GPU, are shared and slower than anybody's.
     private static let soon = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] == nil ? 0.6 : 0.9
@@ -19,7 +20,7 @@ enum SelfTest {
     private static var told = 0   // failed, and not judged on this Mac
     private static var report: [String: Any] = [:]
 
-    static func main(arguments: [String]) {
+    @_optimize(none) static func main(arguments: [String]) {
         NSApplication.shared.setActivationPolicy(.prohibited)
         LoginItem.ask = { _ in .off }  // this Mac's own list is never read nor changed
         LoginItem.settings = {}
@@ -91,7 +92,7 @@ enum SelfTest {
         NSApplication.shared.run()
     }
 
-    static func line(_ text: String) {
+    @_optimize(none) static func line(_ text: String) {
         print(text)
         fflush(stdout)
     }
@@ -101,9 +102,9 @@ enum SelfTest {
     private static var reads: Bool { !Pill.unseen }
 
     /// Waits with no nap: on a slow Mac, one lasts far longer than what is asked.
-    static func spin(until end: Date) { while Date() < end {} }
+    @_optimize(none) static func spin(until end: Date) { while Date() < end {} }
 
-    static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
+    @_optimize(none) static func check(_ name: String, _ ok: Bool, _ detail: String, counts: Bool = true) {
         if !ok && counts { failures += 1 }
         if !ok && !counts { told += 1 }
         line("  \(ok ? "✓" : (counts ? "✗" : "–")) \(name) : \(detail)")
@@ -112,7 +113,7 @@ enum SelfTest {
     /// What several threads share, used by all of them at once, as when a picture is taken while the controls are read and the capsule
     /// closes: a text or an object replaced under the one who reads it closes the app. Built as usual, it falls or it does not;
     /// Tests/threads.sh builds a copy that sees every such crossing. No screen is read, nothing leaves this Mac.
-    private static func threadsTrial() {
+    @_optimize(none) private static func threadsTrial() {
         line("\nPlusieurs fils à la fois")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-threads-\(UUID().uuidString)")
         Trace.testSink = { _ in }
@@ -184,7 +185,7 @@ enum SelfTest {
 
     /// The real mic and speakers, opened several times in a row, with a voice played out loud to measure
     /// how much of it comes back into the mic. Nothing is recorded or sent. `file`: 16 kHz mono PCM.
-    private static func audioTrial(file: String) {
+    @_optimize(none) private static func audioTrial(file: String) {
         line("\nMicro et haut-parleurs")
         let source = (try? Data(contentsOf: URL(fileURLWithPath: file))) ?? Data()
         let samples = source.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
@@ -228,7 +229,7 @@ enum SelfTest {
 
     /// Words as GPT-Live gives them, with no sign of where a request ends: each request stays with its own steps and
     /// answer, and the conversation can be read again, then deleted. Nothing is done on the Mac.
-    private static func turnsTrial() {
+    @_optimize(none) private static func turnsTrial() {
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
         func say(_ kind: String, _ words: [String]) {
             for word in words { set { kind == "you" ? $0.heard(word) : $0.says(word) }; Thread.sleep(forTimeInterval: 0.12) }
@@ -525,7 +526,7 @@ enum SelfTest {
     }
 
     /// The computer loses its network while the voice, opened before, goes on: the brain waits for it, and says so.
-    private static func gapTrial() {
+    @_optimize(none) private static func gapTrial() {
         line("\nLe réseau qui coupe pendant une demande")
         let session = DispatchQueue.main.sync { SessionController() }
         (session.locked, session.dryRun, session.testFeed, session.chime) = ({ false }, true, true, {})
@@ -594,7 +595,7 @@ enum SelfTest {
 
     /// `--selftest --replay <conversation.json> [--visible]`: the capsule through a kept conversation, at its own pace,
     /// word by word. Each `working`/`worked` mark is an extra item {"kind": "working"|"worked", "at": …}.
-    private static func replay(_ path: String, offscreen: Bool) {
+    @_optimize(none) private static func replay(_ path: String, offscreen: Bool) {
         guard let data = FileManager.default.contents(atPath: path),
               let session = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let items = session["items"] as? [[String: Any]], let first = items.first?["at"] as? Int else { return check("Conversation lue", false, path) }
@@ -629,7 +630,7 @@ enum SelfTest {
 
     /// The capsule in each of its states, three seconds each, to look at. No session, nothing is done.
     /// Talaria's mark on the arrow, drawn off screen at a few moments of a glide and a click: PNG files to look at.
-    private static func markTrial(folder: String) {
+    @_optimize(none) private static func markTrial(folder: String) {
         let pictures: [(String, Data)] = DispatchQueue.main.sync {
             let view = OverlayView(frame: NSRect(x: 0, y: 0, width: 360, height: 220))
             var out: [(String, Data)] = []
@@ -698,7 +699,7 @@ enum SelfTest {
     }
 
     /// The frame put around a control: which ones, where, and until when. On invented screens and windows; nothing is drawn on this Mac.
-    private static func markCases(_ folder: String?) {
+    @_optimize(none) private static func markCases(_ folder: String?) {
         line("\nMontrer où c'est")
         let heeds = SessionController.heedsMac
         SessionController.heedsMac = false
@@ -842,7 +843,7 @@ enum SelfTest {
     }
 
     /// The real view over an invented window, as a room would see it: PNG files to look at.
-    private static func markPictures(_ folder: String) {
+    @_optimize(none) private static func markPictures(_ folder: String) {
         func shoot(_ name: String, _ screen: CGSize, _ controls: [String], label: Bool) {
             let mock = MockScreen(screen: screen, frame: screen), view = OverlayView(frame: NSRect(origin: .zero, size: screen))
             for control in controls { if let frame = mock.rects[control] { view.add(.mark(view.local(frame), label ? control : nil), seconds: nil) } }
@@ -884,7 +885,7 @@ enum SelfTest {
     }
 
     /// Every text the capsule can hold, short, long or unbreakable: none comes near the edge of the glass.
-    private static func textTrial(_ pill: Pill, photos: String?) {
+    @_optimize(none) private static func textTrial(_ pill: Pill, photos: String?) {
         let say: (String) -> (Activity) -> Void = { text in { $0.dropChoices(); $0.failed = false; $0.countdown = nil; $0.phase = .live; $0.micOn = true
             $0.action = ""; $0.begin(); $0.asked("x"); $0.says(text) } }
         let sentence = "Ton appel avec Sarah est demain à 16 h, et elle a reçu la mise à jour. "
@@ -969,7 +970,7 @@ enum SelfTest {
     }
 
     /// Bright pixels (letters, never the sphere or the glass) between 5 and 14 points from the edge of the capsule.
-    private static func crowding(_ png: Data) -> Int {
+    @_optimize(none) private static func crowding(_ png: Data) -> Int {
         guard let image = NSBitmapImageRep(data: png)?.cgImage, let bytes = image.dataProvider?.data as Data? else { return -1 }
         let w = image.width, h = image.height, row = image.bytesPerRow
         func alpha(_ x: Int, _ y: Int) -> Bool { bytes[y * row + x * 4 + 3] > 200 }
@@ -994,7 +995,7 @@ enum SelfTest {
 
     /// The list of stages opens above the sphere's row: the sphere and the stop button stay where they are when the
     /// list comes, when the user has the mouse, and when the list goes.
-    private static func planLayoutTrial(_ pill: Pill) {
+    @_optimize(none) private static func planLayoutTrial(_ pill: Pill) {
         func after(_ work: @escaping (Activity) -> Void) -> (sphere: Int, glass: CGRect) {
             DispatchQueue.main.sync { work(Activity.shared) }
             Thread.sleep(forTimeInterval: 0.8)
@@ -1015,7 +1016,7 @@ enum SelfTest {
 
     /// The mouse rests on the stop button: a click there still stops once the list has opened, moved on or folded,
     /// whichever side the capsule opens to.
-    private static func stopTrial(_ pill: Pill, photos: String?) {
+    @_optimize(none) private static func stopTrial(_ pill: Pill, photos: String?) {
         let layout = DispatchQueue.main.sync { pill.testLayout() }
         var stops = 0
         DispatchQueue.main.sync { pill.onStop = { stops += 1 } }
@@ -1074,7 +1075,7 @@ enum SelfTest {
 
     /// How far above the bottom of the picture the sphere's centre is, in points: the blue of its column. Its light
     /// moves, so within a few points.
-    private static func sphereHeight(_ png: Data?) -> Int {
+    @_optimize(none) private static func sphereHeight(_ png: Data?) -> Int {
         guard let image = png.flatMap(NSBitmapImageRep.init(data:))?.cgImage, let bytes = image.dataProvider?.data as Data? else { return -1 }
         let blue = (0..<image.height).filter { y in
             let i = y * image.bytesPerRow + image.width / 2 * 4
@@ -1084,7 +1085,7 @@ enum SelfTest {
         return (image.height - blue[blue.count / 2]) / 2
     }
 
-    private static func capsuleTrial(offscreen: Bool, photos: String?) {
+    @_optimize(none) private static func capsuleTrial(offscreen: Bool, photos: String?) {
         let pill = Pill()
         let set: (@escaping (Activity) -> Void) -> Void = { work in DispatchQueue.main.sync { work(Activity.shared) } }
         pill.show()
@@ -1274,17 +1275,17 @@ enum SelfTest {
     }
 
     /// A MacBook Air's screen, as it describes itself, and one without a notch, both far from the real ones.
-    private static func airScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
+    @_optimize(none) private static func airScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
         TopScreen(frame: NSRect(x: x, y: 0, width: 1710, height: 1112), visible: NSRect(x: x, y: hidden ? 0 : 77, width: 1710, height: hidden ? 1112 : 997), safeTop: 37.5,
                   left: NSRect(x: x, y: 1074.5, width: 751, height: 37.5), right: NSRect(x: x + 959, y: 1074.5, width: 751, height: 37.5), bar: 38)
     }
-    private static func plainScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
+    @_optimize(none) private static func plainScreen(_ x: CGFloat, hidden: Bool = false) -> TopScreen {
         TopScreen(frame: NSRect(x: x, y: 0, width: 1920, height: 1080), visible: NSRect(x: x, y: 0, width: 1920, height: hidden ? 1080 : 1050), bar: 30)
     }
 
     /// The top of the screen, and the key held down. On made-up screens far away, with a made-up ear: nothing shows, no
     /// microphone opens.
-    private static func topTrial(photos: String?) {
+    @_optimize(none) private static func topTrial(photos: String?) {
         line("\nLe haut de l'écran")
         placeCases()
         keyCases()
@@ -1300,7 +1301,7 @@ enum SelfTest {
     }
 
     /// On the screen itself, for two seconds: a view drawn on its own can look right and be wrong in a window. macOS has no picture of one that is off the screen.
-    private static func realTop(_ photos: String?) {
+    @_optimize(none) private static func realTop(_ photos: String?) {
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         let skipped = "  – Le halo sur l'écran : sauté (écran en veille)"
         guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, let real = look({ NSScreen.screens.first.map { ($0.frame, $0.visibleFrame) } }) else { return line(skipped) }
@@ -1367,7 +1368,7 @@ enum SelfTest {
               corners.allSatisfy { $0 >= 0 && $0 < 0.1 } && sides.allSatisfy { $0 > 0.5 } && ink(width / 2, height / 3) == 0, "coins \(corners), côtés \(sides), encoche \(ink(width / 2, height / 3))")
     }
 
-    private static func placeCases() {
+    @_optimize(none) private static func placeCases() {
         let air = airScreen(0), plain = plainScreen(1710), words = NSSize(width: 438, height: 58)
         check("L'encoche est lue sur l'écran", air.notch == NSRect(x: 751, y: 1074.5, width: 208, height: 37.5) && plain.notch == nil, "\(String(describing: air.notch))")
         check("Le verre pend au milieu, 8 points sous l'encoche ou sous la barre des menus", air.hang(words) == NSRect(x: 636, y: 1008, width: 438, height: 58)
@@ -1382,7 +1383,7 @@ enum SelfTest {
         check("Les écrans de ce Mac se laissent lire", !real.isEmpty && real.allSatisfy { (20...80).contains($0.band) && $0.frame.contains($0.hang(words)) }, "\(real.map(\.band))")
     }
 
-    private static func keyCases() {
+    @_optimize(none) private static func keyCases() {
         /// The steps told; the clock advances by twentieths of a second as the app's does.
         func steps(_ work: (HeldKey, (_ from: Double, _ to: Double, _ isDown: Bool) -> Void) -> Void) -> [HeldKey.Step] {
             var told: [HeldKey.Step] = []
@@ -1416,7 +1417,7 @@ enum SelfTest {
     }
 
     /// The capsule itself, kept at the top: its window, its widths, in and out by hand.
-    private static func topCapsule(_ edge: NotchEdge) {
+    @_optimize(none) private static func topCapsule(_ edge: NotchEdge) {
         let air = airScreen(-9_000), pill = DispatchQueue.main.sync { Pill(edge: edge) }, shared = Activity.shared
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         func after(_ work: @escaping (Activity) -> Void) -> NSRect { look { work(shared) }; Thread.sleep(forTimeInterval: 1); return look { pill.testPanel()?.frame ?? .zero } }
@@ -1548,7 +1549,7 @@ enum SelfTest {
     }
 
     /// A question comes up with its « Oui » just where the mouse is about to click something else.
-    private static func yesUnderMouse(_ pill: Pill, up: @escaping () -> CGFloat, _ place: String) {
+    @_optimize(none) private static func yesUnderMouse(_ pill: Pill, up: @escaping () -> CGFloat, _ place: String) {
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
         var yes = 0
@@ -1576,7 +1577,7 @@ enum SelfTest {
     }
 
     /// The key held down, from the press to the words, with everything that can go wrong on the way.
-    private static func behindTrial(_ edge: NotchEdge, photos: String?) {
+    @_optimize(none) private static func behindTrial(_ edge: NotchEdge, photos: String?) {
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
         var ears: [FakeEar] = [], presses = 0, taken: [String] = [], cancelled = 0, hush: [String] = [], fields = 0, clock = 100.0, down = false, pressed = 0.0
@@ -1912,7 +1913,7 @@ enum SelfTest {
     """
 
     /// The name of no app, as the dictation wrote it: tests/heard_cases.json, that the brain answers too.
-    private static func heardTrial() {
+    @_optimize(none) private static func heardTrial() {
         line("\nLe nom d'une app, entendu de travers")
         let table = trial("../../../../tests/heard_cases.json")
         guard let read = (try? Data(contentsOf: table)).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let names = read["apps"] as? [String], let cases = read["cases"] as? [[String: Any]]
@@ -1944,7 +1945,7 @@ enum SelfTest {
     }
 
     /// What is asked behind, from the words to what comes back: the gate first.
-    private static func workTrial(_ edge: NotchEdge) {
+    @_optimize(none) private static func workTrial(_ edge: NotchEdge) {
         line("\nCe qui se fait derrière")
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         func wait(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
@@ -3929,7 +3930,7 @@ enum SelfTest {
     }
 
     /// The open conversation while the key is held: its microphone, and what its capsule says of it.
-    private static func hushTrial() {
+    @_optimize(none) private static func hushTrial() {
         let session = DispatchQueue.main.sync { () -> SessionController in let s = SessionController(); s.locked = { false }; s.dryRun = true; Activity.shared.begin(); s.testGoesLive(); return s }
         func state(_ work: @escaping () -> Void) -> [Bool] {
             DispatchQueue.main.sync(execute: work)
@@ -3944,7 +3945,7 @@ enum SelfTest {
     }
 
     /// What it looks like, on two made-up screens (with a notch, without), over a light and a dark window.
-    private static func topPhotos(_ edge: NotchEdge, _ folder: String) {
+    @_optimize(none) private static func topPhotos(_ edge: NotchEdge, _ folder: String) {
         let air = airScreen(-9_000), plain = plainScreen(-9_000)
         func scene(_ screen: TopScreen, dark: Bool, light: NotchEdge.Look, view: AnyView?, half: Bool = false, lower: CGFloat = 0, height: CGFloat) -> some View {
             let ink = dark ? Color.white : Color.black, bar = screen.frame.maxY - screen.visible.maxY, top = half ? bar - 29 : screen.band + TopScreen.gap + lower
@@ -4059,7 +4060,7 @@ enum SelfTest {
 
     /// The real start, as with ⌃Espace: Hermes, Gemini, mic and screen, twice in a row. Mic muted, so
     /// nothing said in the room can trigger an action.
-    private static func openTrial() {
+    @_optimize(none) private static func openTrial() {
         line("\nDémarrage complet (micro coupé)")
         var controller: SessionController!
         DispatchQueue.main.sync { controller = SessionController(); controller.testMute() }
@@ -4078,7 +4079,7 @@ enum SelfTest {
 
     // MARK: Local
 
-    private static func local() {
+    @_optimize(none) private static func local() {
         line("")
         line("Autorisations")
         let screenOK = CGPreflightScreenCaptureAccess()
@@ -4176,7 +4177,7 @@ enum SelfTest {
         if axOK { snapChecks(); monitorCheck() } else { line("  – Clics calés et Échap : sautés (Accessibilité manquante)") }
     }
 
-    private static func screenChecks() {
+    @_optimize(none) private static func screenChecks() {
         line("")
         line("Écran")
         let streamer = ScreenStreamer()
@@ -4208,7 +4209,7 @@ enum SelfTest {
     }
 
     /// Snapping on the real menu bar of the front app: aim a little off a menu title, by its name.
-    private static func snapChecks() {
+    @_optimize(none) private static func snapChecks() {
         line("")
         line("Clics calés sur les vrais boutons (sans cliquer)")
         guard let app = NSWorkspace.shared.menuBarOwningApplication ?? NSWorkspace.shared.frontmostApplication else {
@@ -4257,7 +4258,7 @@ enum SelfTest {
     }
 
     /// Talaria's own (tagged) events must not count as the user taking over; the user's must.
-    private static func monitorCheck() {
+    @_optimize(none) private static func monitorCheck() {
         line("")
         line("Tes gestes et ceux de Talaria")
         let monitor = InputMonitor()
@@ -4309,7 +4310,7 @@ enum SelfTest {
         let expect: Expect
     }
 
-    private static func liveTrials() {
+    @_optimize(none) private static func liveTrials() {
         line("")
         line("Session réelle (fenêtre factice)")
         var started = Date()
@@ -4454,7 +4455,7 @@ enum SelfTest {
     }
 
     /// The brain (`hermes talaria brain`) on made-up screens: the actions it asks for, how close, how fast.
-    private static func brainTrials() {
+    @_optimize(none) private static func brainTrials() {
         line("")
         line("Cerveau (modèle vision via Hermes)")
         let brain = BrainProcess()
@@ -4563,7 +4564,7 @@ enum SelfTest {
     }
 
     /// The brain closes the voice it opened; how the gateway settled it.
-    private static func hungUp(_ brain: BrainProcess, _ events: EventBox) -> String {
+    @_optimize(none) private static func hungUp(_ brain: BrainProcess, _ events: EventBox) -> String {
         brain.send(["type": "rtc_close"])
         guard case .message(let closed)? = events.wait(for: { if case .message(let m) = $0 { return (m["type"] as? String) == "rtc_closed" }; return false },
                                                        timeout: 45) else { return "sans réponse" }
@@ -4572,7 +4573,7 @@ enum SelfTest {
 
     /// The GPT-Live call on the Hermes subscription, the way the app opens it: a warm brain process opens
     /// the session for the page's offer; then started, a line said, closed and released.
-    private static func voiceTrial() {
+    @_optimize(none) private static func voiceTrial() {
         line("")
         line("Voix GPT-Live (sans micro pour ce test)")
         let brain = BrainProcess()
@@ -4664,7 +4665,7 @@ enum SelfTest {
     /// `--selftest --routing`: which spoken requests run at once with no model, which start before the voice
     /// confirms them, and which wait for it. Nothing is clicked.
     /// A button pressed by its app, the pointer left alone: a small window of our own, off the screen.
-    private static func pressTrial() {
+    @_optimize(none) private static func pressTrial() {
         line("")
         line("Appuyer sans la souris")
         final class Hand: NSObject { var presses = 0; @objc func press() { presses += 1 } }
@@ -4722,7 +4723,7 @@ enum SelfTest {
     }
 
     /// What is protected leaves no picture and no list, in front or beside: invented windows, a made-up screen, and windows of our own.
-    private static func veilTrial() {
+    @_optimize(none) private static func veilTrial() {
         line("")
         line("Fenêtres protégées à côté")
         let desk = CGRect(x: 0, y: 0, width: 1400, height: 900), left = CGRect(x: 0, y: 30, width: 700, height: 800), right = CGRect(x: 700, y: 30, width: 700, height: 800)
@@ -4882,7 +4883,7 @@ enum SelfTest {
     }
 
     /// The real reading of the pages beside, and a real click whose mouse is only recorded, on invented windows of an invented browser.
-    private static func veilPages() {
+    @_optimize(none) private static func veilPages() {
         let node = { (number: pid_t) in AXUIElementCreateApplication(910_000 + number) }
         let left = CGRect(x: 0, y: 30, width: 700, height: 800), right = CGRect(x: 700, y: 30, width: 700, height: 800)
         let agenda = Veil.Window(id: 61, pid: 910_100, names: ["Agenda"], title: "Agenda", frame: left)
@@ -4930,7 +4931,7 @@ enum SelfTest {
     }
 
     /// The real thing: two flat windows of our own under the wallpaper, every other app left out, their rectangle alone captured.
-    private static func veilPixels() {
+    @_optimize(none) private static func veilPixels() {
         guard CGPreflightScreenCaptureAccess() else { line("  – Image réelle : sautée (autorisation manquante)"); return }
         let locked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
         guard CGDisplayIsAsleep(CGMainDisplayID()) == 0, !locked else { line("  – Image réelle : sautée (écran en veille ou verrouillé)"); return }
@@ -5021,7 +5022,7 @@ enum SelfTest {
     }
 
     /// What goes in, key by key and through the clipboard: both are caught here, nothing reaches the Mac.
-    private static func handsTrial() {
+    @_optimize(none) private static func handsTrial() {
         line("")
         line("Écrire dans un champ")
         let hands = Actuator(), board = NSPasteboard.withUniqueName()
@@ -5186,7 +5187,7 @@ enum SelfTest {
         ("Bouton rouge", "Stop Recording", false),
     ]
 
-    private static func nameTrial() {
+    @_optimize(none) private static func nameTrial() {
         line("")
         line("Le bouton demandé, jamais son contraire")
         func controls(_ shown: [String]) -> [ScreenControl] {
@@ -5243,7 +5244,7 @@ enum SelfTest {
 
     /// A click on what only brings an app forward (its window kept small at the edge of the screen, its icon in the Dock): the model is told the
     /// name to use, and no other click is refused.
-    private static func shelfTrial() {
+    @_optimize(none) private static func shelfTrial() {
         line("\nAmener devant une app ouverte, par son nom")
         let node = { (number: pid_t) in AXUIElementCreateApplication(920_000 + number) }
         let small = [CGRect(x: 10, y: 300, width: 120, height: 90), CGRect(x: 10, y: 420, width: 120, height: 90)]
@@ -5334,7 +5335,7 @@ enum SelfTest {
     }
 
     /// The same cases as the companion's plan.test.js.
-    private static func planCases() {
+    @_optimize(none) private static func planCases() {
         line("")
         line("Le plan affiché")
         let abc = ["Ouvrir Mail", "Trouver le billet", "Noter le prix"]
@@ -5412,7 +5413,7 @@ enum SelfTest {
     }
 
     /// The card that helps with macOS's permissions: the right gestures, an app that can be dropped, never over the list.
-    private static func accessTrial() {
+    @_optimize(none) private static func accessTrial() {
         line("")
         line("Aide aux autorisations de macOS")
         let steps = { (need: Access, major: Int, minor: Int) in
@@ -6006,16 +6007,16 @@ enum SelfTest {
     ]
 
     /// The plugin's own lists, as Hermes sends them: this file knows where the plugin is.
-    static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
+    @_optimize(none) static func plugin() -> [String: Any]? { python("guard_lists.py") as? [String: Any] }
 
     /// A file of these trials, beside the sources. The app people download was built in a folder of /private/tmp, which anyone who
     /// uses the same Mac can make: only what nobody else can have put there is opened.
-    static func trial(_ path: String) -> URL {
+    @_optimize(none) static func trial(_ path: String) -> URL {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(path).standardizedFileURL
         return ours(file) ? file : URL(fileURLWithPath: "/var/empty/\(file.lastPathComponent)")
     }
 
-    static func ours(_ file: URL) -> Bool {
+    @_optimize(none) static func ours(_ file: URL) -> Bool {
         var at = file
         while at.path != "/" {
             guard let owner = (try? FileManager.default.attributesOfItem(atPath: at.path))?[.ownerAccountID] as? NSNumber, [0, getuid()].contains(owner.uint32Value) else { return false }
@@ -6024,7 +6025,7 @@ enum SelfTest {
         return true
     }
 
-    private static func python(_ name: String, _ arguments: String...) -> Any? {
+    @_optimize(none) private static func python(_ name: String, _ arguments: String...) -> Any? {
         let script = trial("../../Tests/\(name)")
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -6037,7 +6038,7 @@ enum SelfTest {
     }
 
     /// What a verdict shows: nothing, a few seconds, a question ("? … [delete]").
-    private static func shown(_ verdict: Verdict) -> String {
+    @_optimize(none) private static func shown(_ verdict: Verdict) -> String {
         switch verdict {
         case .allow: return ""
         case .block: return "refusé"
@@ -6049,7 +6050,7 @@ enum SelfTest {
     }
 
     /// What a gesture touches, judged with the plugin's lists: the examples above are run by the Python tests too.
-    private static func rulesTrial() {
+    @_optimize(none) private static func rulesTrial() {
         line("")
         line("Ce qu'un geste touche")
         let kept = Settings.shared.data, traced = Trace.enabled
@@ -6340,7 +6341,7 @@ enum SelfTest {
     }
 
     /// What leaves this Mac for a model or a voice, and the trace: no card, IBAN, key nor password (tests/secrets.json, the Python tests' own table).
-    private static func maskTrial() {
+    @_optimize(none) private static func maskTrial() {
         line("")
         line("Ce qui quitte le Mac")
         let kept = Settings.shared.data, traced = Trace.enabled, lock = NSLock()
@@ -6550,7 +6551,7 @@ enum SelfTest {
 
     /// The reader answers, however long its first time takes. Returns how long.
     @discardableResult
-    private static func warmed(_ reader: ScreenReader = .shared) -> Double {
+    @_optimize(none) private static func warmed(_ reader: ScreenReader = .shared) -> Double {
         let began = Date()
         reader.warm()
         while !reader.ready, Date().timeIntervalSince(began) < 120 { usleep(20_000) }
@@ -6558,7 +6559,7 @@ enum SelfTest {
     }
 
     /// The picture that leaves, by the real streamer and the real reader: drawn screens, never this one. `--photos <folder>` keeps them.
-    private static func pictureTrial() {
+    @_optimize(none) private static func pictureTrial() {
         line("")
         line("L'image qui part")
         let arguments = CommandLine.arguments, photos = arguments.firstIndex(of: "--photos").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
@@ -7043,7 +7044,7 @@ enum SelfTest {
     }
 
     /// The gestures, by the hands themselves: a command, a paste, a stranger, an address, an order for the agent.
-    private static func gesturesTrial() {
+    @_optimize(none) private static func gesturesTrial() {
         line("")
         line("Ce qui est montré avant d'agir")
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
@@ -7678,12 +7679,12 @@ enum SelfTest {
         check("Un collage refait à la souris n'est compté qu'une fois", redone.shown == runs("echo ls") && redone.clicks == 1, "\(redone)")
     }
 
-    private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
+    @_optimize(none) private static func hermes(_ room: Room, approvals mode: String, _ lists: [String: Any] = [:]) {
         room.session.testBrainSays(["type": "ready", "engine": "gpt-live", "approvals": mode, "guard": lists])
     }
 
     /// Nothing is sent or published without a yes to that very thing: every way to do it, and what only looks like one.
-    private static func sendsTrial() {
+    @_optimize(none) private static func sendsTrial() {
         line("")
         line("Un oui avant d'envoyer ou de publier")
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
@@ -7883,7 +7884,7 @@ enum SelfTest {
     }
 
     /// Where two rails meet: a command beside a dialog, one that comes while it is typed, a protection added during a countdown.
-    private static func crossingsTrial() {
+    @_optimize(none) private static func crossingsTrial() {
         line("")
         line("Deux garde-fous à la fois")
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
@@ -7943,14 +7944,14 @@ enum SelfTest {
     }
 
     /// The cursor and the countdowns do not take their time.
-    private static func quick(_ data: SettingsData) -> SettingsData {
+    @_optimize(none) private static func quick(_ data: SettingsData) -> SettingsData {
         var data = data
         (data.cursorSeconds, data.confirmSeconds, data.settleSeconds, data.snapRadius) = (0.02, 1, 0.2, 0)
         return data
     }
 
     /// From the press to the first word heard: the sound, the hello, and the line of the trace.
-    private static func firstWordTrial() {
+    @_optimize(none) private static func firstWordTrial() {
         line("")
         line("Le premier mot")
         let traced = Trace.enabled, lock = NSLock()
@@ -7992,7 +7993,7 @@ enum SelfTest {
     }
 
     /// The same with a brain that goes on writing: a step that waits a minute cuts nothing, frees nothing, and gives way at once to a stop.
-    private static func waitsTrial(fakeBrain: String) {
+    @_optimize(none) private static func waitsTrial(fakeBrain: String) {
         line("")
         line("Une question pendant que le modèle écrit encore")
         guard let lists = plugin() else { check("Les règles de Hermes se lisent", false, "talaria/app/Tests/guard_lists.py ne répond pas"); return }
@@ -8194,7 +8195,7 @@ enum SelfTest {
     }
 
     /// What the page sets here. The disk, Hermes, the keys, the sound and the end are stand-ins.
-    private static func pageTrial() {
+    @_optimize(none) private static func pageTrial() {
         line("")
         line("Réglages de la page")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-page-\(getpid())")
@@ -8419,7 +8420,7 @@ enum SelfTest {
     }
 
     /// Talaria opens with the Mac: silent at start-up, on by itself once, then as the person wants. The Mac's list is a stand-in.
-    private static func startTrial() {
+    @_optimize(none) private static func startTrial() {
         line("")
         line("Ouvrir avec le Mac")
         var list = LoginItem.State.off, asked: [Bool] = [], refuses = false, opened = 0
@@ -8583,7 +8584,7 @@ enum SelfTest {
     }
 
     /// The question of a send speaks of the box that has the keyboard, not of the window's title nor of the one typed in before.
-    private static func addresseeTrial() {
+    @_optimize(none) private static func addresseeTrial() {
         let room = Room(); defer { room.close() }
         func open(_ title: String, _ box: String, on button: Bool = false) {
             room.front(["Slack"], title: title, chat: true, [("AXTextArea", box)], focus: button ? ("Envoyer", ["AXButton"]) : (box, ["AXTextArea"]))
@@ -8609,7 +8610,7 @@ enum SelfTest {
         }
     }
 
-    private static func routing() {
+    @_optimize(none) private static func routing() {
         let ok = "ok pour demain", paul = "Paul Martin"
         let sent = [(ok, paul, "Paul Martin (DM) - Slack", "Slack", "", "J'envoie à Paul Martin : « ok pour demain » ?"),
                     (ok, paul, "Équipe - Slack", "Slack", "Message", "J'envoie dans « Équipe » : « ok pour demain » ?"),
@@ -8867,7 +8868,7 @@ enum SelfTest {
     }
 
     /// What waits for a yes, what counts as one, and what has to be the same after it.
-    private static func consentTrial() {
+    @_optimize(none) private static func consentTrial() {
         line("")
         line("Un oui avant de payer ou de supprimer")
         let deletion = "Je supprime « Rapport.pdf » ?"
@@ -9155,7 +9156,7 @@ enum SelfTest {
     }
 
     /// What gives an access, and what sends money: the dialogs of tests/ring_cases.json, judged by the plugin's rules, then the gestures themselves.
-    private static func grantsTrial() {
+    @_optimize(none) private static func grantsTrial() {
         line("")
         line("Un oui avant de donner un accès, ou d'envoyer de l'argent")
         let table = trial("../../../../tests/ring_cases.json")
@@ -9333,7 +9334,7 @@ enum SelfTest {
     /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,
     /// GPT-Live's delegations, stop, taking the mouse back) fed with timed words and delegations, a stand-in
     /// brain and actions that are only recorded. Checks who speaks what, and how soon the first action starts.
-    private static func sessionTrial(fakeBrain: String) {
+    @_optimize(none) private static func sessionTrial(fakeBrain: String) {
         line("")
         line("Session simulée (paroles et délégations minutées, cerveau factice, actions non exécutées)")
         var session: SessionController!
@@ -10390,7 +10391,7 @@ enum SelfTest {
     }
 
     /// Something is pointed at in the open conversation: the whole of it in a frame, without a question, and what takes it away.
-    private static func pointTrial() {
+    @_optimize(none) private static func pointTrial() {
         line("\nMontrer, en conversation")
         func look<T>(_ work: @escaping () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         func until(_ seconds: Double, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; usleep(20_000) }; return done() }
@@ -10433,7 +10434,7 @@ enum SelfTest {
 
     /// `--selftest --sound <fake_brain.py>`: the sound without a request. The words are understood by the plugin's own code in the
     /// stand-in brain, and the volume that moves is a stand-in too.
-    private static func soundTrial(fakeBrain: String) {
+    @_optimize(none) private static func soundTrial(fakeBrain: String) {
         line("")
         line("Le son, sans attendre le modèle (cerveau et volume factices)")
         var session: SessionController!
@@ -10865,7 +10866,7 @@ enum SelfTest {
     }
 
     /// `--selftest --openings <fake_brain.py>`: an app, the settings or a known site opened without the model. An invented Mac, and nothing really opens.
-    private static func openingTrial(fakeBrain: String) {
+    @_optimize(none) private static func openingTrial(fakeBrain: String) {
         line("")
         line("Ouvrir, sans attendre le modèle (cerveau factice, apps inventées, rien ne s'ouvre)")
         func pause(_ seconds: Double) { usleep(useconds_t(seconds * 1_000_000)) }
@@ -11241,7 +11242,7 @@ enum SelfTest {
     }
 
     /// The voice Hermes opens on the Nous account: billed until the brain has closed it.
-    private static func voiceSessionTrial() {
+    @_optimize(none) private static func voiceSessionTrial() {
         line("")
         line("La voix sur le compte Nous (cerveau et voix simulés)")
         defer { DispatchQueue.main.sync { Activity.shared.brain = [:] } }
@@ -11331,7 +11332,7 @@ enum SelfTest {
     }
 
     /// The first call since the app opened: its brain starts then, while Hermes prepares the session.
-    private static func firstCallTrial() {
+    @_optimize(none) private static func firstCallTrial() {
         line("")
         line("Premier appel après l'ouverture (session simulée)")
         defer { DispatchQueue.main.sync { Activity.shared.brain = [:] } }
@@ -11449,7 +11450,7 @@ enum SelfTest {
     }
 
     /// A payment or a deletion waits for the user's yes; « stop » reaches the agent in the background.
-    private static func yesTrial(fakeBrain: String) {
+    @_optimize(none) private static func yesTrial(fakeBrain: String) {
         line("")
         line("Un oui avant de payer ou de supprimer (session simulée)")
         var session: SessionController!
@@ -11805,7 +11806,7 @@ enum SelfTest {
     /// `--selftest --find Calculatrice Réglages …`: what open_app would open for each name.
     /// `--selftest --spoken <folder>`: recorded requests (1.pcm, 2.pcm… 16 kHz mono) through the whole app: the real
     /// live model (billed) and real actions. The result is read in Calculator and in the trace.
-    private static func spokenTrial(folder: String) {
+    @_optimize(none) private static func spokenTrial(folder: String) {
         line("Phrases parlées, vrai modèle, vrais gestes")
         var session: SessionController!
         DispatchQueue.main.sync { session = SessionController(); session.testFeed = true; session.start() }
@@ -11836,7 +11837,7 @@ enum SelfTest {
     }
 
     /// `--selftest --calc`: real clicks and keys in Calculator (12 × 7), no model, nothing to pay.
-    private static func calculatorTrial() {
+    @_optimize(none) private static func calculatorTrial() {
         line("Vrais gestes dans la Calculette (sans modèle)")
         guard AXIsProcessTrusted() else { check("Accessibilité", false, "pas accordée"); return }
         var session: SessionController!
@@ -11903,7 +11904,7 @@ enum SelfTest {
         check("9 × 7 au clavier AZERTY", shows("63"), "attendu 63")
     }
 
-    private static func findApps(_ names: [String]) {
+    @_optimize(none) private static func findApps(_ names: [String]) {
         line("Applis trouvées par leur nom")
         for name in names where !name.hasPrefix("--") {
             let (found, suggestions) = AppFinder.find(name)
@@ -11911,7 +11912,7 @@ enum SelfTest {
         }
     }
 
-    private static func scenario(_ request: String, speak: Bool, mock: Bool = false) {
+    @_optimize(none) private static func scenario(_ request: String, speak: Bool, mock: Bool = false) {
         let t0 = Date()
         func stamp() -> String { String(format: "%5.1f s", Date().timeIntervalSince(t0)) }
         line("Scénario \(mock ? "sur la fenêtre factice" : "réel") : « \(request) »\(speak ? " (dit à voix haute)" : " (écrit)")")
@@ -12196,7 +12197,7 @@ enum SelfTest {
         line("  Durée totale : \(stamp())")
     }
 
-    private static func number(_ value: Any?) -> Double? {
+    @_optimize(none) private static func number(_ value: Any?) -> Double? {
         if let n = value as? NSNumber { return n.doubleValue }
         if let s = value as? String { return Double(s) }
         return nil
@@ -12358,7 +12359,7 @@ struct MockScreen {
     }
 
     /// `TalariaLive --mock <folder>`: writes the test screens and their buttons' places, for benchmarks.
-    static func write(to folder: String) -> Int32 {
+    @_optimize(none) static func write(to folder: String) -> Int32 {
         let url = URL(fileURLWithPath: folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var index: [String: Any] = [:]

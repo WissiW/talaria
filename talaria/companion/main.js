@@ -10,6 +10,7 @@ const { Session } = require('./lib/session')
 const { Behind } = require('./lib/behind')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, supportDir } = require('./lib/link')
+const { onScreen } = require('./lib/places')
 const { unseen } = require('./lib/unseen')
 const { useLanguage } = require('./lib/words')
 const { covered, described, size, trace } = require('./lib/trace')
@@ -173,7 +174,7 @@ function look () {
 function setEscape (on) {
   if (on === escapeOn) return
   escapeOn = on
-  if (on) globalShortcut.register('Escape', () => session && session.stopEverything())
+  if (on) globalShortcut.register('Escape', () => { if (behind.phase === 'drawn') behind.close(); else session.stopEverything() })
   else globalShortcut.unregister('Escape')
 }
 
@@ -226,7 +227,13 @@ function start () {
     snap: look
   }
   for (const change of ['display-metrics-changed', 'display-added', 'display-removed']) {
-    screen.on(change, () => { topScreen = null; if (!quitting) { place(); ui.changed() } })
+    screen.on(change, () => {
+      topScreen = null
+      if (quitting) return
+      if (behind.phase === 'drawn') behind.close()
+      place()
+      ui.changed()
+    })
   }
   const tools = {
     choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input }),
@@ -244,7 +251,31 @@ function start () {
     busy: () => session.phase !== 'idle' || Boolean(session.brainInfo && !session.brainInfo.behind),
     locked: ui.locked,
     idle: ui.idle,
-    front: (words, window, before) => session.front(words, window, before)
+    front: (words, window, before) => session.front(words, window, before),
+    /** Boxes around these places, on the screen the first one is on. False: none of them is on it. */
+    mark: (places, reach) => {
+      const found = onScreen(places, reach, { platform: process.platform, toDip: rect => screen.screenToDipRect(null, rect), display: screen.getPrimaryDisplay() })
+      if (!found.length) return false
+      const [{ x, y, w, h }] = found
+      const { bounds } = screen.getDisplayMatching({ x, y, width: w, height: h })
+      const here = found.map(p => ({ ...p, x: p.x - bounds.x, y: p.y - bounds.y })).filter(p => p.x < bounds.width && p.y < bounds.height && p.x + p.w > 0 && p.y + p.h > 0)
+      if (!here.length) return false
+      overlay.setContentProtection(false)   // those they share their screen with are to see it
+      overlay.setBounds(bounds)
+      overlay.showInactive()
+      overlay.setBounds(bounds)   // again: Windows resizes a window that comes to a screen of another scale
+      ui.overlay('mark', { places: here.map(({ name, ...box }) => here.length > 1 ? box : { ...box, label: name }), width: bounds.width, height: bounds.height })
+      setEscape(true)
+      return true
+    },
+    unmark: () => {
+      ui.overlay('clear_drawings', {})
+      overlay.setContentProtection(true)
+      setEscape(false)
+      if (session.phase !== 'idle') return   // a conversation opens: the overlay is its own now
+      overlay.hide()
+      overlay.setBounds(screen.getPrimaryDisplay().bounds)
+    }
   } })
   brain = new Brain(brainCommand, {
     onMessage: message => {

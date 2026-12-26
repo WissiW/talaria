@@ -8,14 +8,17 @@ const vm = require('vm')
 const { Behind } = require('../lib/behind')
 const { L, WORDS, useLanguage } = require('../lib/words')
 
+const PLACES = [{ x: 1210, y: 84, w: 96, h: 32, name: 'Exporter' }]
+
 function rig () {
   let now = 5000
   const timers = []
-  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, idle: 9, running: true, starts: 0, state: null }
+  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, idle: 9, running: true, starts: 0, state: null, boxes: null, onScreen: true }
   r.behind = new Behind({
     brain: { send: m => { r.sent.push(m); return true }, running: () => r.running, start: () => { r.running = true; r.starts++ } },
     ui: { show: () => { r.shown = true }, hide: () => { r.shown = false }, changed: state => { r.state = state }, listen: id => r.mic.push(id), shut: keep => r.mic.push(keep),
-      busy: () => r.busy, locked: () => r.locked, idle: () => r.idle, front: (...asked) => r.front.push(asked) },
+      busy: () => r.busy, locked: () => r.locked, idle: () => r.idle, front: (...asked) => r.front.push(asked),
+      mark: (...asked) => { if (r.onScreen) r.boxes = asked; return r.onScreen }, unmark: () => { r.boxes = null } },
     clock: () => now,
     later: (fn, ms) => timers.push([now + ms, fn])
   })
@@ -31,6 +34,8 @@ function rig () {
   r.speak = () => { r.press(); r.press(); r.behind.onAudio(r.mic.findLast(m => typeof m === 'string'), 'GkXf'); return r.sent.at(-1).id }
   r.tell = message => r.behind.onBrain(message)
   r.ask = (words, done) => { const id = r.speak(); r.tell({ type: 'heard', id, text: words }); r.tell({ type: 'done', id, ...done }); return id }
+  /** Their words, then the places the brain found. */
+  r.show = () => { const id = r.speak(); r.tell({ type: 'heard', id, text: 'Où est le bouton Exporter ?' }); r.tell({ type: 'show', id, places: PLACES, reach: 2496 }); if (r.onScreen) assert.ok(r.boxes); return id }
   return r
 }
 
@@ -42,7 +47,7 @@ test('a press, the words, a press: they are shown, then the answer', () => {
   assert.deepEqual([r.state.phase, r.state.text, r.mic.at(-1)], ['thinking', L('behindSearch'), true])
   assert.equal(r.sent.length, 0, 'the page has not given the sound yet')
   r.behind.onAudio('behind-1', 'GkXf')
-  assert.deepEqual(r.sent, [{ type: 'task', id: 'behind-1', behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false }])
+  assert.deepEqual(r.sent, [{ type: 'task', id: 'behind-1', behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false, shows: true }])
   assert.equal(r.tell({ type: 'heard', id: 'behind-1', text: 'Quelle heure est-il à Tokyo ?' }), true)
   assert.deepEqual([r.state.said, r.state.text], ['Quelle heure est-il à Tokyo ?', L('behindSearch')])
   r.tell({ type: 'done', id: 'behind-1', text: 'Il est 21 h 04.' })
@@ -189,6 +194,63 @@ test('locked since: nothing opens behind the lock', () => {
   r.tell({ type: 'open', id })
   r.pass(1000)
   assert.deepEqual([r.shown, r.sent.map(m => m.type)], [false, ['task', 'cancel']])
+})
+
+test('something to show: the boxes alone, the brain is told nothing, and they go when it says so', () => {
+  const r = rig()
+  const id = r.show()
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.sent.length], [[PLACES, 2496], false, 'drawn', 1], 'the bubble is not in the way')
+  r.pass(14000)
+  assert.ok(r.boxes)
+  r.tell({ type: 'done', id, text: '', quiet: true })
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.sent.length], [null, false, 'idle', 1], 'not a word, and nothing to cancel')
+})
+
+test('a press or a close takes the boxes away, and the brain stops looking', () => {
+  const r = rig()
+  let id = r.show()
+  r.press()
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.sent.at(-1)], [null, true, 'listening', { type: 'cancel', id }])
+  id = r.show()
+  r.behind.close()
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.sent.at(-1)], [null, false, 'idle', { type: 'cancel', id }])
+  r.tell({ type: 'show', id, places: PLACES, reach: 2496 })
+  assert.deepEqual([r.boxes, r.state.phase], [null, 'idle'], 'closed since')
+})
+
+test('locked before the boxes, or while they are there: nothing stays on the screen', () => {
+  const r = rig()
+  let id = r.speak()
+  r.locked = true
+  r.tell({ type: 'show', id, places: PLACES, reach: 2496 })
+  assert.deepEqual([r.boxes, r.shown, r.sent.at(-1)], [null, false, { type: 'cancel', id }])
+  r.locked = false
+  id = r.show()
+  r.pass(3000)
+  assert.ok(r.boxes)
+  r.locked = true
+  r.pass(1000)
+  assert.deepEqual([r.boxes, r.state.phase, r.sent.at(-1)], [null, 'idle', { type: 'cancel', id }])
+})
+
+test('words or an error after the boxes, or no brain any more: they go, and the bubble is back to say it', () => {
+  const r = rig()
+  const says = () => [r.boxes, r.shown, r.state.phase, r.state.text]
+  r.tell({ type: 'done', id: r.show(), text: 'Je ne vois pas ça dans cette fenêtre.' })
+  assert.deepEqual(says(), [null, true, 'shown', 'Je ne vois pas ça dans cette fenêtre.'])
+  r.tell({ type: 'error', id: r.show(), error: 'pas de réseau.' })
+  assert.deepEqual(says(), [null, true, 'shown', L('failed', 'pas de réseau')])
+  r.show()
+  r.behind.onBrainExit('code 1')
+  assert.deepEqual(says(), [null, true, 'shown', 'code 1'])
+  assert.equal(r.sent.filter(m => m.type === 'cancel').length, 0)
+})
+
+test('nothing of it is on a screen: it says so, and the brain stops looking', () => {
+  const r = rig()
+  r.onScreen = false
+  const id = r.show()
+  assert.deepEqual([r.boxes, r.shown, r.state.phase, r.state.text, r.sent.at(-1)], [null, true, 'shown', L('behindScreen'), { type: 'cancel', id }])
 })
 
 test('nobody knows which window they spoke of: no question, a yes could do nothing', () => {

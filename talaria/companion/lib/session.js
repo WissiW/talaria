@@ -834,6 +834,7 @@ class Session {
   /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. A no to a send
    * is always told that nothing left. */
   cancelCurrent ({ said = false } = {}) {
+    this.ui.overlay('clear_drawings', {})
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
     const id = this.active

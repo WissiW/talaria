@@ -48,8 +48,9 @@ async function launch (t, { alone = true, platform = process.platform, config = 
       this.destroyed = !kept
     }
   }
-  for (const name of ['setAlwaysOnTop', 'setContentProtection', 'loadFile', 'setFocusable', 'focus']) BrowserWindow.prototype[name] = () => {}
+  for (const name of ['setAlwaysOnTop', 'loadFile', 'setFocusable', 'focus']) BrowserWindow.prototype[name] = () => {}
   BrowserWindow.prototype.setIgnoreMouseEvents = function (ignored) { this.ignored = ignored }
+  BrowserWindow.prototype.setContentProtection = function (on) { this.secret = on }
 
   const app = Object.assign(new EventEmitter(), {
     commandLine: { appendSwitch () {} }, getLocale: () => 'fr', whenReady: () => Promise.resolve(),
@@ -59,9 +60,12 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   const desk = { width: 1600, height: 900 }
   const mouse = { x: 0, y: 0 }
   const beside = { x: 5000, y: 100, width: 1000, height: 800 }   // another screen
+  const whole = ({ x, y, width, height }) => { if (![x, y, width, height].every(Number.isInteger)) throw new TypeError('Error processing argument'); return { x, y, width, height } }   // as Electron does
   const screen = Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }),
-    getCursorScreenPoint: () => ({ ...mouse }), getDisplayNearestPoint: ({ x }) => x < beside.x ? screen.getPrimaryDisplay() : { id: 2, workArea: { ...beside } } })
+    getCursorScreenPoint: () => ({ ...mouse }), getDisplayNearestPoint: ({ x }) => x < beside.x ? screen.getPrimaryDisplay() : { id: 2, bounds: { ...beside }, workArea: { ...beside } },
+    getDisplayMatching: rect => screen.getDisplayNearestPoint(whole(rect)),
+    screenToDipRect: (window, rect) => Object.fromEntries(Object.entries(whole(rect)).map(([side, v]) => [side, v / 2])) })   // Windows at 200 %
   const idle = { state: 'active', seconds: 0 }
   const held = {}   // the keys this program has
   const electron = { app, BrowserWindow, screen, ipcMain: new EventEmitter(),
@@ -453,7 +457,7 @@ test('the bubble: on the screen where the mouse is when it is called, until it c
 test('the bubble: its answers stay out of the conversation, and a yes opens the capsule without a voice', async t => {
   const r = await launch(t, { platform: 'linux' })
   const id = r.speak()
-  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false }])
+  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false, shows: true }])
   r.brain.tell({ type: 'heard', id, text: 'Ouvre la météo' })
   r.brain.tell({ type: 'done', id, text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } })
   assert.deepEqual([r.bubble().phase, (await r.state()).items], ['asking', []])
@@ -477,6 +481,60 @@ test('the bubble: something to open waits for the time the system gives since th
   r.idle.seconds = 2
   r.pass(1)
   assert.deepEqual(r.brain.sent.at(-1), { type: 'results', id, opened: true })
+})
+
+/** The bubble asked to show these places. */
+function shows (r, ...places) {
+  const id = r.speak()
+  r.brain.tell({ type: 'heard', id, text: 'Où est le bouton Exporter ?' })
+  r.brain.tell({ type: 'show', id, places, reach: 0 })
+  return id
+}
+const drawn = r => r.overlay.sent.at(-1)[1]
+
+test('the bubble: what it shows is framed on the screen it is on, seen by those they share it with, until Escape', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  assert.equal(r.overlay.secret, true)
+  const id = shows(r, { x: 10200.4, y: 300, w: 192, h: 64, name: 'Exporter' })
+  assert.deepEqual(r.overlay.bounds, { x: 5000, y: 100, width: 1000, height: 800 })
+  assert.deepEqual(drawn(r), { name: 'mark', args: { places: [{ x: 100, y: 50, w: 96, h: 32, label: 'Exporter' }], width: 1000, height: 800 } })
+  assert.deepEqual([r.overlay.visible, r.overlay.secret, r.top.visible], [true, false, false])
+  const sent = r.brain.sent.length
+  r.held.Escape()
+  assert.deepEqual(r.brain.sent.slice(sent), [{ type: 'cancel', id }], 'their agent goes on')
+  assert.deepEqual([drawn(r).name, r.overlay.visible, r.overlay.secret, r.overlay.bounds, 'Escape' in r.held], ['clear_drawings', false, true, { x: 0, y: 0, ...r.desk }, false])
+})
+
+test('the bubble: several of that name are framed without a name, and those on another screen are left', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  const [one, two, far] = [{ x: 10, y: 20, w: 96, h: 32, name: 'OK' }, { x: 10, y: 400, w: 96, h: 32, name: 'OK' }, { x: 5100, y: 200, w: 96, h: 32, name: 'OK' }]
+  shows(r, one, far, two)
+  assert.deepEqual(drawn(r).args.places, [{ x: 10, y: 20, w: 96, h: 32 }, { x: 10, y: 400, w: 96, h: 32 }])
+  shows(r, one, far)
+  assert.deepEqual(drawn(r).args.places, [{ x: 10, y: 20, w: 96, h: 32, label: 'OK' }])
+  shows(r, { ...one, x: 3000 })
+  assert.deepEqual([r.overlay.visible, r.top.visible, r.bubble().phase], [false, true, 'shown'], 'none is on a screen')
+})
+
+test('the bubble: a screen that changes takes the boxes away', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const id = shows(r, { x: 10200, y: 300, w: 192, h: 64, name: 'Exporter' })
+  r.electron.screen.emit('display-removed')
+  assert.deepEqual([r.overlay.visible, r.overlay.secret, r.overlay.bounds, r.brain.sent.at(-1)], [false, true, { x: 0, y: 0, ...r.desk }, { type: 'cancel', id }])
+})
+
+test('a conversation that opens takes the boxes away, and has its own drawings and its Escape', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const id = shows(r, { x: 10200, y: 300, w: 192, h: 64, name: 'Exporter' })
+  assert.equal(r.overlay.bounds.x, 5000)
+  await r.talk()
+  assert.ok(r.brain.sent.some(m => m.type === 'cancel' && m.id === id))
+  assert.deepEqual([r.overlay.visible, r.overlay.secret, r.overlay.bounds, 'Escape' in r.held], [true, true, { x: 0, y: 0, ...r.desk }, false])
+  await r.link.ask('say', { text: 'Ouvre Notes' })
+  const task = r.brain.sent.findLast(m => m.type === 'task').id
+  r.brain.tell({ type: 'action', id: task, call: { call_id: 'c1', name: 'open_app', args: { name: 'Notes' } } })
+  r.held.Escape()
+  assert.ok(r.brain.sent.some(m => m.type === 'cancel' && m.id === task) && r.brain.sent.at(-1).type === 'stop_agent')
 })
 
 test('the bubble: after a yes, the question their words were for goes with them', async t => {

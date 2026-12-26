@@ -3,6 +3,7 @@
 // the screen, as the brain gives them. The window lets every click through.
 
 const NS = 'http://www.w3.org/2000/svg'
+const POINT_MS = 15000   // a place pointed at: the time to look, then their screen is theirs again
 const ink = document.getElementById('ink')
 const notes = document.getElementById('notes')
 
@@ -18,13 +19,32 @@ function shape (tag, attributes) {
 }
 
 function note (text, x, y) {
-  if (!text) return
+  if (!text) return null
   const box = document.createElement('div')
   box.className = 'note'
   box.textContent = String(text).slice(0, 200)
   box.style.left = Math.min(Math.max(x, 120), window.innerWidth - 120) + 'px'
   box.style.top = Math.min(y, window.innerHeight - 60) + 'px'
   notes.appendChild(box)
+  return box
+}
+
+/** A box around a whole control, and its name, to be seen from the back of a room. Its corner and its size are in the page's own
+ * pixels. All of it stays on the screen: `wide` and `high`, when the page may not know yet that it is on another one. */
+function outline ({ x, y, w, h, label }, wide = window.innerWidth, high = window.innerHeight) {
+  const left = Math.max(x - 4, 5)
+  const top = Math.max(y - 4, 5)
+  const around = { x: left, y: top, width: Math.max(0, Math.min(x + w + 4, wide - 5) - left), height: Math.max(0, Math.min(y + h + 4, high - 5) - top), rx: 8 }
+  const drawn = ['lining', 'frame'].map(name => { const box = shape('rect', around); box.classList.add(name); return box })
+  const name = note(label, 0, 0)
+  if (!name) return drawn
+  name.classList.add('big')
+  const half = name.offsetWidth / 2 + 8
+  const tall = name.offsetHeight
+  const under = top + around.height + 12
+  name.style.left = Math.max(half, Math.min(x + w / 2, wide - half)) + 'px'
+  name.style.top = Math.max(8, under + tall + 8 > high ? top - 12 - tall : under) + 'px'
+  return [...drawn, name]
 }
 
 function clear () {
@@ -157,10 +177,22 @@ window.talaria.on('overlay', ({ name, args = {} }) => {
   const x = X(args.x)
   const y = Y(args.y)
   switch (name) {
-    case 'point':
-      shape('circle', { cx: x, cy: y, r: 26 }).classList.add('ring')
-      note(args.label, x, y + 34)
+    case 'mark':
+      clear()
+      args.places.forEach(place => outline(place, args.width, args.height))
       break
+    case 'point': {
+      const w = X(args.w)
+      const h = Y(args.h)
+      let drawn
+      if (w > 0 && h > 0) drawn = outline({ x: x - w / 2, y: y - h / 2, w, h, label: args.label })
+      else {
+        drawn = [shape('circle', { cx: x, cy: y, r: 26 }), note(args.label, x, y + 34)]
+        drawn[0].classList.add('ring')
+      }
+      setTimeout(() => drawn.forEach(node => node && node.remove()), POINT_MS)
+      break
+    }
     case 'draw': {
       const toX = args.to_x !== undefined ? X(args.to_x) : x + 120
       const toY = args.to_y !== undefined ? Y(args.to_y) : y + 60

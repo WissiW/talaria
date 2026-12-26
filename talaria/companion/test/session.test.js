@@ -723,6 +723,16 @@ test('Esc puts the choices away, then goes back to the other apps', () => {
   assert.equal(other.ui.escape, false, 'put away by voice too')
 })
 
+test('what stops a task, Esc or « stop », takes its drawings away too', () => {
+  for (const stop of [r => r.session.stopEverything(), r => { r.session.onUserText('Stop'); r.session.onDelegation('del-9'); r.tick(700) }]) {
+    const r = rig()
+    live(r)
+    r.session.onBrain({ type: 'overlay', name: 'point', args: { x: 500, y: 300, label: 'Ici' } })
+    stop(r)
+    assert.deepEqual(r.ui.overlays.at(-1), ['clear_drawings', {}])
+  }
+})
+
 test('the list goes to the voice as quiet context and to a Hermes errand with its answer', () => {
   const r = rig()
   const notes = []

@@ -19,10 +19,10 @@ const ANSWER_MS = 120000 // words this soon after its own question answer it (as
 class Behind {
   constructor ({ brain, ui, clock = Date.now, later = setTimeout }) {
     this.brain = brain       // { send(message), start(), running() }
-    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, idle() -> seconds, front(words, window, before) }
+    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, idle() -> seconds, front(words, window, before), mark(places, reach) -> bool, unmark() }
     this.clock = clock
     this.later = later
-    this.phase = 'idle'      // idle | listening | thinking | asking | shown
+    this.phase = 'idle'      // idle | listening | thinking | asking | shown | drawn (boxes on their screen, no bubble)
     this.count = 0
     this.id = ''             // the request under way
     this.sent = false        // the brain has it
@@ -60,7 +60,7 @@ class Behind {
     this.sent = true
     this.spokeAt = this.clock()
     this.before = this.asked && this.clock() - this.asked.at < ANSWER_MS ? this.asked.before : undefined   // the question these words are for
-    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', opens: false, ...(this.before ? { before: this.before } : {}) })
+    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', opens: false, shows: true, ...(this.before ? { before: this.before } : {}) })
     this.still(SLOW_MS, () => this.say('thinking', L('behindSlow')))
   }
 
@@ -83,6 +83,7 @@ class Behind {
       this.asked = null
       this.say('thinking', L('behindSearch'), message.text)
     } else if (message.type === 'open') this.opens(id)
+    else if (message.type === 'show') this.marks(message)
     else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
     else if (message.type === 'error') this.reply(L('failed', String(message.error || '').replace(/\.$/, '')), message.personal)
     else if (message.type === 'done') this.answer(message)
@@ -97,7 +98,23 @@ class Behind {
     this.brain.send({ type: 'results', id, opened: rests && now - this.spokeAt <= OPENS_MS })
   }
 
+  /** Where what they asked to see is: boxes around it, nothing else. They go when the brain says so, or as the bubble does. */
+  marks ({ places, reach }) {
+    if (this.ui.locked()) return this.close()
+    this.say('drawn', '')
+    if (!this.ui.mark(places, reach)) {
+      this.drop()
+      return this.end(L('behindScreen'))
+    }
+    this.ui.hide()   // the bubble could be over it
+    this.watchLock()
+  }
+
   answer ({ text, needs, window, personal, choices, quiet }) {
+    if (quiet && this.phase === 'drawn') {   // they have seen it, or it is not there any more
+      this.sent = false
+      return this.close()
+    }
     if (quiet) {   // it has opened what they asked for, which is in front
       this.end(L('done'))
       return this.still(NOTHING_MS, () => this.close())
@@ -162,8 +179,11 @@ class Behind {
   }
 
   say (phase, text, said = this.said) {
+    const drew = this.phase === 'drawn' && phase !== 'drawn'
     Object.assign(this, { phase, text, said, since: this.clock(), now: {} })
+    if (drew) this.ui.unmark()
     this.ui.changed({ phase, text, said, yes: L('yes'), no: L('no'), close: L('close') })
+    if (drew && (phase === 'shown' || phase === 'asking')) this.ui.show()   // hidden while they were there
   }
 
   /** Done later, if the bubble still says the same. */

@@ -1809,12 +1809,19 @@ enum SelfTest {
             let told = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
             check("L'app ne s'ouvre pas : elle le dit, et le cerveau ne prend pas l'écran", did(before).count == 1 && tasks() == known && told.contains(L("Je ne peux pas faire ça ici.")), "\(did(before)), \(tasks() - known), \(told)")
             over()
-            // Said, then taken back while the brain in front gets ready.
+            // Asked just after a session: the brain in front starts from nothing. The one behind runs, and what is protected is known.
             look { session.testStopBrain(); session.testBrain(command + ["slow"]) }
+            before = session.testActions.count
+            ask("ouvre Notes", reads: false)
+            let fast = until(1) { did(before) == ["open_app Notes"] }, cold = !session.testReady
+            check("Juste après une séance, le cerveau de devant démarre à peine : l'app s'ouvre sans l'attendre", fast && cold, "\(did(before)), prêt : \(!cold)")
+            look { session.stop(reason: "") }; wait(0.4); fresh()
+            // Neither runs: nothing is known yet, and it waits. Taken back meanwhile, it does not happen.
+            look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]); session.testStopBrain(); old = ["slow"] }; wait(0.5)
             before = session.testActions.count
             ask("ouvre Notes", reads: false); wait(0.3); ask("stop", reads: false); wait(3)
             check("« Stop » juste après : rien ne s'ouvre", did(before).isEmpty, "\(did(before))")
-            look { session.testStopBrain(); session.testBrain(command) }; over()
+            look { old = []; session.testStopBrain(); session.testBrain(command) }; over()
             before = session.testActions.count
             session.locked = { true }
             ask("ouvre Notes", reads: false); wait(1)
@@ -1885,6 +1892,14 @@ enum SelfTest {
                 names.wrappedValue = ["Notes"]
             }
             look { Settings.shared.applyGuard(["blocked_apps": kept]) }
+            // Just after a session too: the lists known behind are enough to refuse, before the brain in front is ready.
+            ScreenStreamer.testStart = 0.1   // no screen is read
+            look { room.session.testScreen(air); room.session.stop(reason: ""); room.session.testBrain(command + ["slow"]); room.session.guardKnown = { true } }
+            open("Coffre-fort"); wait(0.8)
+            let sooner = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }, early = !room.session.testReady
+            check("… même quand le cerveau de devant démarre à peine", names.wrappedValue == ["Notes"] && early && sooner.contains(L("« %@ » est protégé : Talaria ne l'ouvre pas.", "Coffre-fort")), "\(names.wrappedValue), prêt : \(!early), \(sooner)")
+            look { room.session.stop(reason: ""); room.session.testBrain(command) }; ScreenStreamer.testStart = nil
+            _ = room.session.testGoLive(brain: command)
             look { room.session.testOwnKey() }; open("Notes"); wait(0.7)
             let waited = names.wrappedValue.count == 1
             check("En train de taper : l'ouverture attend la fin", waited && until(2) { names.wrappedValue.count == 2 }, "\(waited), \(names.wrappedValue)")
@@ -10910,6 +10925,22 @@ enum SelfTest {
                 pause(2)
                 check("Un cerveau qui ne dit rien, l'écran donné pour « \(words) » : rien ne part et rien n'est fait", tasks().isEmpty && given.testActions.isEmpty && given.phase == .idle,
                       "\(tasks().count) demande(s), \(given.testActions), \(given.phase)")
+                close(given)
+            }
+            for known in [false, true] {   // only something to open: what is protected is all it needs
+                let heard = place.appendingPathComponent("heard \(known)")   // its own: a session that ended starts another brain, which empties its file
+                let given = justOpened("exec cat > '\(heard.path)'")
+                given.readyWithin = 1.5
+                given.guardKnown = { known }
+                _ = DispatchQueue.main.sync { given.inFront("Ouvre Notes", opening: .open("Notes")) }
+                pause(0.7)
+                let opened = given.testActions
+                if known { DispatchQueue.main.sync { given.testType("Quel est le solde ?") } }
+                pause(2.2)
+                let sent = ((try? String(contentsOf: heard, encoding: .utf8)) ?? "").split(separator: "\n"), told = sent.contains { $0.contains("\"remember\"") }, asked = sent.filter { $0.contains("\"task\"") }.count
+                check(known ? "… et si ce que tu protèges est déjà connu, elle s'ouvre sans l'attendre ; la demande d'après l'attend" : "Une ouverture seule attend aussi de savoir ce que tu protèges",
+                      opened == (known ? ["open_app Notes"] : []) && given.testActions == opened && asked == 0 && told == known && given.phase == .idle,
+                      "\(opened), puis \(given.testActions), \(asked) demande(s), retenue : \(told), \(given.phase)")
                 close(given)
             }
         } else { check("Une app est devant", false, "") }

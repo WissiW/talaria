@@ -913,6 +913,8 @@ final class SessionController {
 
     /// The agent called with the key held down is at work: the screen was not given to it.
     var agentBehind: () -> Bool = { false }
+    /// The brain of what is asked behind has said what the user protects, and still runs: the lists are there before the one here is ready.
+    var guardKnown: () -> Bool = { false }
 
     /// Main thread.
     func errand(_ text: String) -> [String: Any] {
@@ -2343,7 +2345,8 @@ final class SessionController {
     }
 
     /// Runs a simple command on the actions queue; if it is not that simple after all, the brain takes it. `n`: the gesture it is, when
-    /// the brain understood the opening: it is told what becomes of it, as the words that follow may speak of it.
+    /// the brain understood the opening: it is told what becomes of it, as the words that follow may speak of it. `alone`: only something to
+    /// open, asked behind (main thread). It needs no brain, only what is protected: just after a session, the one here takes seconds to start.
     private func runFast(_ command: FastCommand, words: String, id: String, n: Int? = nil, alone: Bool = false) {
         func told(_ kind: String, _ show: String = "") {
             if let n { brain.send(["type": "gesture_done", "n": n, "kind": kind, "show": show]) }
@@ -2361,12 +2364,13 @@ final class SessionController {
         let started = Date()
         Trace.request("DIRECT", id, words, " → " + "\(command)".prefix { $0 != "(" })   // what it opens or writes is their words too
         working(id)
+        let known = alone && guardKnown()
         actions.async {
             let generation = self.currentGeneration
             self.forgetTyped()
             self.begin(id)
             let front = self.given ? self.frontPID() : nil
-            guard self.isActive(id), !self.stopRequested, !self.given || self.guarded(id) else { return told("failed") }
+            guard self.isActive(id), !self.stopRequested, known || !self.given || self.guarded(id) else { return told("failed") }
             if self.given, !command.opens, self.frontPID() != front {   // its brain took a moment to start, and they went on to another app
                 told("failed")
                 self.finish(id, text: L("Je ne retrouve plus la fenêtre dont tu parlais."))

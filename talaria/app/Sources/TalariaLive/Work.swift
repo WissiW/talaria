@@ -45,6 +45,8 @@ final class Work {
     private var brain: BrainProcess?
     private var made: [String] = []        // what that brain was started with
     private var ready = false
+    /// It has said what is protected, and still runs.
+    var guardKnown: Bool { ready && brain != nil }
     private var outbox: [[String: Any]] = []
     private var count = 0
     private var latest = ""  // what their last words asked for, or said yes to: the square beside them stops it

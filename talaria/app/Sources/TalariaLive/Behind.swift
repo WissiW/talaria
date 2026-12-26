@@ -130,6 +130,7 @@ final class Behind {
         work.agreeInFront = { [weak session] in session?.agreeBehind() ?? false }
         work.refuseInFront = { [weak session] in session?.refuse() }
         session.agentBehind = { [weak work] in work?.agentAtWork ?? false }
+        session.guardKnown = { [weak work] in work?.guardKnown ?? false }
         session.onLeaving = { [weak work] brain, words in work?.adopt(brain, words) }
         self.work = work
         phase = Activity.shared.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.works() }

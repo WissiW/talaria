@@ -3052,12 +3052,14 @@ class Direct:
 
 
 def plugin_version() -> str:
-    """This plugin's version (plugin.yaml): the app compares it with its own, to say when it needs rebuilding."""
+    """The version the app has to be: it compares it with its own, to say when it needs rebuilding. On a Mac, that of app/build.sh: a version
+    of the plugin that leaves the Mac app as it is asks nothing of it."""
+    name, says = ("app/build.sh", r"CFBundleShortVersionString</key><string>([\w.\-]+)") if sys.platform == "darwin" else ("plugin.yaml", r"^version:\s*([\w.\-]+)")
     try:
-        text = (Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8")
+        text = (Path(__file__).resolve().parent / name).read_text(encoding="utf-8")
     except OSError:
         return ""
-    match = re.search(r"^version:\s*([\w.\-]+)", text, re.MULTILINE)
+    match = re.search(says, text, re.MULTILINE)
     return match.group(1) if match else ""
 
 

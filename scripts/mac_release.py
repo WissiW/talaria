@@ -13,6 +13,7 @@ code. Run by hand, it is only a trial. For a version:
   3. run the workflow again: it builds the same app, or fails, and attests it for that commit too;
   4. run `mac_release.py check` on that branch, and only then let main have it: without prebuilt.json or its archive, everybody
      builds the app, while the page and the README say that it is downloaded.
+None of it for a version that leaves the app as it is: build.sh keeps its number, and prebuilt.json is still the good one.
 An archive that was published is never replaced nor deleted: an older plugin still asks for it.
 """
 from __future__ import annotations
@@ -53,7 +54,7 @@ def cdhashes(app: Path) -> list[str]:
 def faults(app: Path) -> list[str]:
     """What would make this app another one than build.sh gives, or one that opens on fewer Macs."""
     program = str(app / "Contents" / "MacOS" / "TalariaLive")
-    version = re.search(r"^version:\s*([\d.]+)", (ROOT / "talaria" / "plugin.yaml").read_text(encoding="utf-8"), re.M)[1]
+    version = re.search(r"CFBundleShortVersionString</key><string>([\d.]+)", (ROOT / "talaria" / "app" / "build.sh").read_text(encoding="utf-8"))[1]
     rights = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(app)], check=True, capture_output=True).stdout
     libraries = [line.split()[0] for line in tool("xcrun", "otool", "-L", program).splitlines() if line.startswith("\t")]
     signed = [tool("/usr/bin/codesign", "-dvvv", "-a", arch, str(app)) for arch in ("arm64", "x86_64")]
@@ -63,7 +64,7 @@ def faults(app: Path) -> list[str]:
         "macOS's own libraries only": all(name.startswith(("/System/Library/", "/usr/lib/")) for name in libraries),
         "ad-hoc signature, hardened runtime": all("(adhoc,runtime)" in said and "Signature=adhoc" in said for said in signed),
         "its three rights": plistlib.loads(rights) == dict.fromkeys(RIGHTS, True),
-        "the plugin's version": plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"] == version,
+        "the version of build.sh": plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleShortVersionString"] == version,
         "nobody's folder": os.fsencode(Path.home()) not in Path(program).read_bytes(),
         "whole": subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=False).returncode == 0,
     }

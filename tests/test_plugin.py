@@ -1,5 +1,6 @@
 """Talaria adds to Hermes and stays out of the way when it is off."""
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 import yaml
 
 import talaria
-from talaria import Talaria
+from talaria import Talaria, mac_app
 from talaria.brain import spoken
 
 ROOT = Path(__file__).resolve().parent.parent / "talaria"
@@ -199,5 +200,8 @@ def test_what_the_catalogue_says_is_what_happens():
 def test_versions_agree():
     version = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["version"]
     assert json.loads((ROOT / "dashboard" / "manifest.json").read_text(encoding="utf-8"))["version"] == version
-    assert f"<string>{version}</string>" in (ROOT / "app" / "build.sh").read_text(encoding="utf-8")
+    assert json.loads((ROOT / "companion" / "package.json").read_text(encoding="utf-8"))["version"] == version
+    its = re.search(r"CFBundleShortVersionString</key><string>([\d.]+)<", (ROOT / "app" / "build.sh").read_text(encoding="utf-8"))[1]
+    # The Mac app keeps the number of the version that last changed it: the one already built and published is still the good one.
+    assert its == version or mac_app.ready() and [int(n) for n in its.split(".")] < [int(n) for n in version.split(".")]
     assert talaria.__doc__

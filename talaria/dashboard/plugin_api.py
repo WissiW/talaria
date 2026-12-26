@@ -117,10 +117,11 @@ def named(mac: bool) -> dict[str, str]:
 
 
 def plugin_version() -> str:
-    """Read each time: an update of the plugin changes this file while Hermes runs."""
+    """The version the app has to be, as brain.plugin_version. Read each time: an update of the plugin changes these files while Hermes runs."""
     import re  # noqa: PLC0415
+    name, says = ("app/build.sh", r"CFBundleShortVersionString</key><string>([\d.]+)") if sys.platform == "darwin" else ("plugin.yaml", r"^version:\s*([\d.]+)")
     try:
-        found = re.search(r"^version:\s*([\d.]+)", (HERE / "plugin.yaml").read_text(encoding="utf-8"), re.M)
+        found = re.search(says, (HERE / name).read_text(encoding="utf-8"), re.M)
     except OSError:
         return ""
     return found.group(1) if found else ""

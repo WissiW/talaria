@@ -518,6 +518,17 @@ def test_an_app_older_than_the_plugin_has_a_new_version_waiting(page, monkeypatc
         assert asyncio.run(page.state()).get("update", "") == waiting, its
 
 
+@pytest.mark.parametrize("system, mine", [("darwin", "0.18.2"), ("win32", "0.19.0"), ("linux", "0.19.0")])
+def test_a_version_that_leaves_the_mac_app_as_it_is_asks_nothing_of_a_mac(page, monkeypatch, tmp_path, system, mine):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "plugin.yaml").write_text("name: talaria\nversion: 0.19.0\n", encoding="utf-8")
+    (tmp_path / "app" / "build.sh").write_text("  <key>CFBundleShortVersionString</key><string>0.18.2</string>\n", encoding="utf-8")
+    monkeypatch.setattr(page.sys, "platform", system)
+    monkeypatch.setattr(page, "HERE", tmp_path)
+    monkeypatch.setattr(brain, "__file__", str(tmp_path / "brain.py"))
+    assert (page.plugin_version(), brain.plugin_version()) == (mine, mine)
+
+
 def update(page, monkeypatch, code=0, said="", wrong="", meanwhile=lambda: None):
     ran, twice = [], threading.Event()
 

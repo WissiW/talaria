@@ -4,9 +4,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ## Unreleased
 
-- Ask from your window where something is ("Show me where the Export button is") and Talaria draws a frame around it, large enough
-  for a room to see: no question first, and nothing is clicked. It goes after 15 seconds, with Esc, or when the window moves or
-  changes. In a conversation, what Talaria points at has that frame too; on Windows and Linux, on your main screen only, and on
+- Ask from your window where something is ("Show me where the Export button is") and Talaria draws a thin rainbow edge around it, as on
+  its own capsule, with its name: no question first, and nothing is clicked. It goes after 15 seconds, with Esc, or when the window
+  moves or changes. In a conversation, what Talaria points at has that edge too; on Windows and Linux, on your main screen only, and on
   Windows those you share your screen with do not see that one.
 
 ## 0.18.1 — 2026-12-26

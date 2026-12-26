@@ -181,7 +181,7 @@ class OverlayView: NSView {
         redraw()
         // A box or an arrow stays as drawn, for hours if need be: nothing left to do, unless it is to go away by itself.
         let fading = cursor == nil && now.timeIntervalSince(shown) < Self.fadeSeconds + 1.8
-        if trail.isEmpty && cursor == nil && !fading && !shapes.contains(where: { $0.1 != nil || Self.moves($0.0) != nil }) {
+        if trail.isEmpty && cursor == nil && !fading && edges.isNull && !shapes.contains(where: { $0.1 != nil || Self.moves($0.0) != nil }) {
             timer?.invalidate()
             timer = nil
         }
@@ -189,9 +189,9 @@ class OverlayView: NSView {
 
     /// Only the corner where something moves: the whole screen, 60 times a second, is work for nothing.
     private func redraw() {
-        let area = moving
-        let both = area.union(drawn)
-        drawn = area
+        let step = Self.step(clock()), area = moving
+        let both = area.union(drawn).union(step == turned ? .null : edges)
+        (drawn, turned) = (area, step)
         if !both.isNull { setNeedsDisplay(both) }
     }
 
@@ -202,6 +202,16 @@ class OverlayView: NSView {
         if let mark = cursor ?? fadeFrom { area = area.union(Self.around(mark, 64)) }
         return area.isNull ? area : area.integral
     }
+
+    /// The edges around controls turn slowly: thirty times a second is enough.
+    private var edges: NSRect {
+        guard !Self.still else { return .null }
+        let area = shapes.reduce(NSRect.null) { if case .mark(let rect, _) = $1.0 { return $0.union(rect.insetBy(dx: -16, dy: -16)) }; return $0 }
+        return area.isNull ? area : area.integral
+    }
+    private var turned = 0
+    private static func step(_ now: Date) -> Int { Int(now.timeIntervalSinceReferenceDate * 30) }
+    private static var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private static func moves(_ shape: OverlayShape) -> NSRect? {
         switch shape {
@@ -361,32 +371,52 @@ class OverlayView: NSView {
     private static let words: [NSAttributedString.Key: Any] = {
         let line = NSMutableParagraphStyle()
         line.lineBreakMode = .byTruncatingTail
-        return [.font: NSFont.systemFont(ofSize: 22, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: line]
+        return [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor.white, .paragraphStyle: line]
     }()
 
     /// The frame of a control and the plate of its name, both whole on the screen: the name goes above when there is no room below.
     static func places(_ rect: CGRect, _ label: String?, in screen: NSRect) -> (frame: NSRect, plate: NSRect?) {
-        let edge = screen.insetBy(dx: 5, dy: 5)   // half of the widest line
+        let edge = screen.insetBy(dx: 5, dy: 5)   // half of its glow
         let around = rect.insetBy(dx: -4, dy: -4).intersection(edge), frame = around.isNull ? edge : around
         guard let label, !label.isEmpty else { return (frame, nil) }
-        let words = (label as NSString).size(withAttributes: words), width = min(ceil(words.width) + 28, edge.width), height = ceil(words.height) + 14
-        let below = frame.minY - 12 - height, above = frame.maxY + 12
+        let words = (label as NSString).size(withAttributes: words), width = min(ceil(words.width) + 20, edge.width), height = ceil(words.height) + 10
+        let below = frame.minY - 10 - height, above = frame.maxY + 10
         let y = below >= edge.minY ? below : min(above, edge.maxY - height)
         return (frame, NSRect(x: max(edge.minX, min(frame.midX - width / 2, edge.maxX - width)), y: y, width: width, height: height))
     }
 
     private func mark(_ rect: CGRect, _ label: String?) {
         let (frame, plate) = Self.places(rect, label, in: bounds)
-        let path = NSBezierPath(roundedRect: frame, xRadius: 9, yRadius: 9)
-        for (color, width) in [(NSColor.white, 9.0), (tones.glass, 5.0)] {   // the deep tone of its colour on a white window, the white on a dark one
-            color.setStroke()
-            path.lineWidth = width
-            path.stroke()
-        }
+        if let drawing = NSGraphicsContext.current?.cgContext { edge(frame, drawing) }
         guard let label, let plate else { return }
-        NSColor(calibratedWhite: 0.07, alpha: 0.95).setFill()
-        NSBezierPath(roundedRect: plate, xRadius: 10, yRadius: 10).fill()
-        (label as NSString).draw(in: plate.insetBy(dx: 14, dy: 7), withAttributes: Self.words)
+        NSColor(calibratedWhite: 0.07, alpha: 0.92).setFill()
+        NSBezierPath(roundedRect: plate, xRadius: 8, yRadius: 8).fill()
+        (label as NSString).draw(in: plate.insetBy(dx: 10, dy: 5), withAttributes: Self.words)
+    }
+
+    private static let rainbow = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: Rim.rainbow.map { NSColor($0).cgColor } as CFArray, locations: nil)
+
+    /// The edge of the capsule (Rim) around a control: thin, a little light around, and a light shadow to be seen on a white page.
+    private func edge(_ frame: NSRect, _ drawing: CGContext) {
+        guard let rainbow = Self.rainbow else { return }
+        let path = CGPath(roundedRect: frame, cornerWidth: min(9, frame.width / 2), cornerHeight: min(9, frame.height / 2), transform: nil)
+        let turn = Self.still ? 0.55 : (Double(Self.step(clock())) / 30 / 12).truncatingRemainder(dividingBy: 1)
+        for (width, alpha) in [(10.0, 0.05), (7, 0.07), (4.5, 0.10)] {
+            drawing.addPath(path)
+            drawing.setLineWidth(width)
+            drawing.setStrokeColor(CGColor(gray: 0, alpha: alpha))
+            drawing.strokePath()
+        }
+        for (width, alpha) in [(10.0, 0.08), (7, 0.14), (4.5, 0.28), (2, 1)] {
+            drawing.saveGState()
+            drawing.setAlpha(alpha)
+            drawing.addPath(path)
+            drawing.setLineWidth(width)
+            drawing.replacePathWithStrokedPath()
+            drawing.clip()
+            CGContextDrawConicGradient(drawing, rainbow, CGPoint(x: frame.midX, y: frame.midY), -2 * .pi * turn)   // clockwise, as the capsule's
+            drawing.restoreGState()
+        }
     }
 
     private func arrow(from a: CGPoint, to b: CGPoint) {

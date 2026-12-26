@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// Frames around what was asked for, large enough for a room. Reads and draws, nothing else. Main thread.
+/// Edges around what was asked for. Reads and draws, nothing else. Main thread.
 final class Marks {
     /// Where one is, in points of the mouse, and its name as it may be shown.
     struct Place { let frame: CGRect, name: String }

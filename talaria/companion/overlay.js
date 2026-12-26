@@ -29,24 +29,29 @@ function note (text, x, y) {
   return box
 }
 
-/** A box around a whole control, and its name, to be seen from the back of a room. Its corner and its size are in the page's own
+/** A thin edge around a whole control, as the capsule has, and its name. Its corner and its size are in the page's own
  * pixels. All of it stays on the screen: `wide` and `high`, when the page may not know yet that it is on another one. Nothing for what is
  * on a screen beside. */
 function outline ({ x, y, w, h, label }, wide = window.innerWidth, high = window.innerHeight) {
   if (x >= wide || y >= high || x + w <= 0 || y + h <= 0) return []
   const left = Math.max(x - 4, 5)
   const top = Math.max(y - 4, 5)
-  const around = { x: left, y: top, width: Math.max(0, Math.min(x + w + 4, wide - 5) - left), height: Math.max(0, Math.min(y + h + 4, high - 5) - top), rx: 8 }
-  const drawn = ['lining', 'frame'].map(name => { const box = shape('rect', around); box.classList.add(name); return box })
+  const width = Math.max(0, Math.min(x + w + 4, wide - 5) - left)
+  const height = Math.max(0, Math.min(y + h + 4, high - 5) - top)
+  const edge = document.createElement('div')
+  edge.className = 'edge'
+  Object.assign(edge.style, { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' })
+  edge.appendChild(document.createElement('b'))   // its glow
+  notes.appendChild(edge)
   const name = note(label, 0, 0)
-  if (!name) return drawn
+  if (!name) return [edge]
   name.classList.add('big')
   const half = name.offsetWidth / 2 + 8
   const tall = name.offsetHeight
-  const under = top + around.height + 12
+  const under = top + height + 10
   name.style.left = Math.max(half, Math.min(x + w / 2, wide - half)) + 'px'
-  name.style.top = Math.max(8, under + tall + 8 > high ? top - 12 - tall : under) + 'px'
-  return [...drawn, name]
+  name.style.top = Math.max(8, under + tall + 8 > high ? top - 10 - tall : under) + 'px'
+  return [edge, name]
 }
 
 function clear () {

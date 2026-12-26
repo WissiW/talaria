@@ -26,20 +26,27 @@ function page () {
   })
   return { ink: parts.ink, notes: parts.notes,
     draw: (name, args) => told({ name, args }),
-    boxes: () => parts.ink.children.filter(n => n.className.includes('frame')).map(({ at }) => [at.x, at.y, at.width, at.height]),
-    legends: () => parts.notes.children.map(n => [n.textContent, n.className, parseFloat(n.style.left), parseFloat(n.style.top)]),
+    boxes: () => parts.notes.children.filter(n => n.className === 'edge').map(({ style }) => ['left', 'top', 'width', 'height'].map(side => parseFloat(style[side]))),
+    legends: () => parts.notes.children.filter(n => n.className !== 'edge').map(n => [n.textContent, n.className, parseFloat(n.style.left), parseFloat(n.style.top)]),
     pass: ms => { now += ms; for (const due of timers.filter(([at]) => at <= now)) { timers.splice(timers.indexOf(due), 1); due[1]() } } }
 }
 const at = (x, y, label) => ({ x, y, w: 96, h: 32, ...(label ? { label } : {}) })
 const screen = { width: 1600, height: 900 }
 
-test('one place: a box around all of it, on a white one, and its name under it, large', () => {
+test('one place: a thin edge around all of it, and its name under it', () => {
   const p = page()
   p.draw('mark', { places: [at(700, 100, 'Exporter')], ...screen })
-  assert.deepEqual(p.ink.children.map(n => [n.tag, n.className]), [['rect', 'mark lining'], ['rect', 'mark frame']])
+  assert.deepEqual([p.notes.children.map(n => [n.tag, n.className]), p.ink.children], [[['div', 'edge'], ['div', 'note big']], []])
   assert.deepEqual(p.boxes(), [[696, 96, 104, 40]])
   const [[name, look, x, y]] = p.legends()
   assert.deepEqual([name, look, x, y > 136 && y < 160], ['Exporter', 'note big', 748, true])
+})
+
+test('the edge has the colours of the capsule, turns as it does, and stays still for those who asked for no motion', () => {
+  const [capsule, overlay] = ['capsule.css', 'overlay.css'].map(name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8'))
+  const colours = /conic-gradient\([^;]*\)/.exec(capsule)[0]
+  assert.ok(overlay.includes(colours) && overlay.includes('animation: turn 12s linear infinite'))
+  assert.match(overlay, /prefers-reduced-motion: reduce\) \{[^@]*\.edge/)
 })
 
 test('at the edges of the screen, the box and its name stay on it', () => {
@@ -58,7 +65,7 @@ test('a place on another screen than the page: neither a box nor a name', () => 
   const p = page()
   for (const place of [at(2080, 100, 'Exporter'), at(-200, 100, 'Exporter'), at(100, 950, 'Exporter')]) p.draw('mark', { places: [place], ...screen })
   p.draw('point', { element: 3, x: 1300, y: 500, w: 60, h: 40, label: 'Exporter' })
-  assert.deepEqual([p.ink.children, p.legends()], [[], []])
+  assert.deepEqual([p.boxes(), p.legends()], [[], []])
   p.pass(15000)
 })
 
@@ -66,9 +73,9 @@ test('several places: boxes without a name, instead of those before', () => {
   const p = page()
   p.draw('mark', { places: [at(700, 100, 'Exporter')], ...screen })
   p.draw('mark', { places: [at(10, 100), at(10, 200), at(10, 300)], ...screen })
-  assert.deepEqual([p.boxes().length, p.ink.children.length, p.legends()], [3, 6, []])
+  assert.deepEqual([p.boxes().length, p.notes.children.length], [3, 3])
   p.draw('clear_drawings')
-  assert.equal(p.ink.children.length, 0)
+  assert.equal(p.notes.children.length, 0)
 })
 
 test('a place pointed at in a conversation: a box when its size is known, else a ring, for fifteen seconds', () => {

@@ -38,7 +38,7 @@ session into your Hermes history.
   agent and dangerous commands wait for your yes; banking and password apps are off limits.
 - **Asks which one instead of guessing.** Two places with the same name, three apps that can draw: the choices show up numbered in the capsule. Say "the second one", say its name, or click it.
 - **Three ways in.** Call it from any app with the shortcut, ask without leaving your window and read the answer at the top of the screen, or hand it an errand from a Hermes conversation.
-- **Shows where it is.** Ask "Show me where the Export button is" from your window: a frame goes around it, large enough for a room to see, and nothing is clicked.
+- **Shows where it is.** Ask "Show me where the Export button is" from your window: a thin rainbow edge goes around it, and nothing is clicked.
 - **Whole tables in one move.** Pastes a table into a spreadsheet at once, every value in its cell.
 
 ## Quick start

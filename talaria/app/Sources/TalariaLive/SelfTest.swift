@@ -659,6 +659,7 @@ enum SelfTest {
             let kept = view.blank(), whole = view.blank()
             view.add(.box(CGPoint(x: 300, y: 300), CGPoint(x: 700, y: 500), "ici"), seconds: nil)
             view.add(.ring(CGPoint(x: 430, y: 420), "là"), seconds: 1.5)
+            view.add(.mark(CGRect(x: 380, y: 340, width: 96, height: 32), "Exporter"), seconds: nil)
             for step in 0..<240 {
                 now += 1.0 / 60
                 if step < 60 { view.cursor = CGPoint(x: 300 + 3 * CGFloat(step), y: 320 + 2 * CGFloat(step)) }
@@ -671,12 +672,12 @@ enum SelfTest {
                 view.asked = []
                 view.paint(whole, [view.bounds])
                 let (a, b, size) = (kept.bitmapData!, whole.bitmapData!, kept.bytesPerRow * kept.pixelsHigh)
-                // Two levels out of 255 are the drawing's rounding under a clip, not a difference.
-                if memcmp(a, b, size) != 0, (0..<size).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 2 }) { wrong.append(step) }
+                // A few levels out of 255 are the drawing's rounding under a clip (3 measured on a turning edge), not a difference.
+                if memcmp(a, b, size) != 0, (0..<size).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 4 }) { wrong.append(step) }
             }
             return (wrong, times, widest, view.shapes.count)
         }
-        check("Redessinée par morceaux, l'image est la même qu'en entier", wrong.isEmpty && last == 1, "\(wrong.count) image(s) différente(s) sur 240 \(wrong.prefix(5)), \(last) dessin resté")
+        check("Redessinée par morceaux, l'image est la même qu'en entier", wrong.isEmpty && last == 2, "\(wrong.count) image(s) différente(s) sur 240 \(wrong.prefix(5)), \(last) dessin resté")
         check("La marque ne redessine que son coin", whole <= 4 && widest > 0 && widest < 0.1,
               String(format: "%d fois l'écran entier sur 240, sinon %.1f %% au plus", whole, widest * 100))
         let still = DispatchQueue.main.sync { () -> Painted in
@@ -708,7 +709,7 @@ enum SelfTest {
         var bad: [String] = []
         for (x, y) in [(0, 0), (0, 462), (0, 924), (687, 0), (687, 462), (687, 924), (1374, 0), (1374, 462), (1374, 924), (-40, 300), (1420, 940)] as [(CGFloat, CGFloat)] {
             let control = CGRect(origin: CGPoint(x: x, y: y), size: size), (frame, plate) = OverlayView.places(control, long, in: screen)
-            if !screen.contains(frame.insetBy(dx: -4.5, dy: -4.5)) || !screen.contains(plate ?? .null) || plate!.intersects(frame) || !frame.contains(control.intersection(frame)) || plate!.width < 300 { bad.append("\(control.origin) \(frame) \(plate ?? .null)") }
+            if !screen.contains(frame.insetBy(dx: -4.5, dy: -4.5)) || !screen.contains(plate ?? .null) || plate!.intersects(frame) || !frame.contains(control.intersection(frame)) || plate!.width < 200 { bad.append("\(control.origin) \(frame) \(plate ?? .null)") }
         }
         check("Aux quatre bords de l'écran, le cadre et sa légende se voient en entier", bad.isEmpty && long.count == 40 && long.hasSuffix("…"), "\(bad)")
         let tall = OverlayView.places(CGRect(x: 10, y: 0, width: 200, height: 956), "Dossiers", in: screen)
@@ -716,6 +717,27 @@ enum SelfTest {
         let below = OverlayView.places(CGRect(x: 600, y: 462, width: 96, height: 32), "Exporter", in: screen)
         check("La légende est dessous, au milieu ; sans légende, le cadre seul", below.plate!.maxY < below.frame.minY && abs(below.plate!.midX - 648) < 1 && below.frame == CGRect(x: 596, y: 458, width: 104, height: 40)
               && OverlayView.places(CGRect(x: 600, y: 462, width: 96, height: 32), nil, in: screen).plate == nil, "\(below)")
+        // As the edge of the capsule: thin, its colours, turning.
+        let thin = look { () -> (sharp: Int, all: Int, sides: Int, turned: Bool, areas: [NSRect]) in
+            let view = Painted(frame: NSRect(x: 0, y: 0, width: 200, height: 100)), frame = CGRect(x: 46, y: 26, width: 104, height: 40)
+            var now = Date(timeIntervalSinceReferenceDate: 1_000)
+            view.clock = { now }
+            view.add(.mark(frame.insetBy(dx: 4, dy: 4), nil), seconds: nil)
+            func drawn() -> NSBitmapImageRep { let picture = view.blank(); view.paint(picture, [view.bounds]); return picture }
+            func pixel(_ picture: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) -> NSColor { picture.colorAt(x: Int(x), y: Int(100 - y)) ?? .clear }
+            let first = drawn(), across = (0..<98).map { pixel(first, CGFloat($0), frame.midY).alphaComponent }
+            func side(_ picture: NSBitmapImageRep) -> [CGFloat] {
+                [(frame.minX, frame.midY), (frame.midX, frame.minY), (frame.maxX, frame.midY), (frame.midX, frame.maxY)].map { pixel(picture, $0.0, $0.1).hueComponent }
+            }
+            let hues = side(first)
+            view.asked = []
+            now += 3
+            view.tick()
+            let later = side(drawn())
+            return (across.filter { $0 > 0.75 }.count, across.filter { $0 > 0 }.count, Set(hues.map { Int($0 * 20) }).count, zip(hues, later).allSatisfy { abs($0 - $1) > 0.02 }, view.asked)
+        }
+        check("Le cadre est aussi fin que le liseré de la capsule, à ses couleurs, et il tourne", (1...3).contains(thin.sharp) && thin.all <= 14 && thin.sides == 4 && thin.turned
+              && !thin.areas.isEmpty && !thin.areas.contains(NSRect(x: 0, y: 0, width: 200, height: 100)), "\(thin)")
         // A second screen, higher than the main one and on its right.
         let marks = look { Marks() }, here = NSRect(x: 0, y: 0, width: 1470, height: 956), beside = NSRect(x: 1470, y: 200, width: 1920, height: 1080)
         func shown() -> [(CGRect, String?)] { look { marks.testShapes.compactMap { if case .mark(let frame, let label) = $0 { return (frame, label) }; return nil } } }

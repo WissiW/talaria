@@ -8,6 +8,8 @@ final class Behind {
     /// Does what was asked, behind, and gives what there is to say at once. Without it this door is closed: the key is the
     /// short press alone, at once.
     var take: ((String) -> String?)?
+    /// Whether this is about their last words.
+    var answers: (_ id: String) -> Bool = { _ in true }
     /// The square beside their words was pressed: what was just handed over is not to be done.
     var cancel: () -> Void = {}
     /// The key has become a hold: gives the window they have in front, the one they speak of.
@@ -502,7 +504,7 @@ final class Behind {
         withdraw(slip.id, for: slip, first: atOnce)
         if atOnce, own, !key.active, ears.isEmpty {
             tuck()
-        } else if own, theirs == shown, slip.stops == nil, may(slip) {   // the answer they wait for, not a word on work that goes on
+        } else if own, theirs == shown, slip.stops == nil, answers(slip.id), may(slip) {   // the answer they wait for: not another one, nor a word on work that goes on
             later(max(0, readBy.timeIntervalSinceNow) / pace) { [weak self] in self?.tuck() }
         }
     }

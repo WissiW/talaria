@@ -214,7 +214,8 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         case "session.closed":
             let reason = event["reason"] as? String
             if !closing { onClosed?(reason.map { L("Session GPT-Live terminée (%@).", $0) }) }
-            DispatchQueue.main.async { self.tearDown() }
+            let page = view
+            DispatchQueue.main.async { if self.view === page { self.tearDown() } }   // the next call may have its own by then
         case "error":
             let error = event["error"] as? [String: Any]
             let code = error?["code"] as? String ?? ""

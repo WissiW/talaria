@@ -56,3 +56,14 @@ def test_a_ticket_that_cannot_be_had_says_why(monkeypatch):
     monkeypatch.setattr(commands, "token_payload", refused)
     sent = talk(monkeypatch, [{"type": "token", "id": "ticket-1"}], lambda out: "ticket-1" in out)
     assert sent[-1]["ticket"]["ok"] is False and "no network" in sent[-1]["ticket"]["error"]
+
+
+def test_the_ticket_is_made_with_the_key_kept_in_hermes_since(monkeypatch):
+    """On Windows and Linux this process runs for days."""
+    keys = {"now": "old"}
+    config = ModuleType("hermes_cli.config")
+    config.reload_env = lambda: keys.update(now="new")
+    for name, module in (("hermes_cli", ModuleType("hermes_cli")), ("hermes_cli.config", config)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(commands, "token_payload", lambda setting, **given: {"ok": True, "token": keys["now"]})
+    assert talk(monkeypatch, [{"type": "token", "id": "ticket-1"}], lambda out: "ticket-1" in out)[-1]["ticket"]["token"] == "new"

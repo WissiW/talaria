@@ -102,7 +102,8 @@ What gets ready before it is needed:
     app → brain   {"type": "warm", "hears"?}   that connection; "hears": what writes their words down too (Windows, Linux)
     app → brain   {"type": "fresh"}   (Mac) a session ended, and nothing is under way: this process goes on for the next one, with a new
                   mind that keeps nothing of the last. brain → app   "ready" again, with what is protected and chosen by then. "fresh":
-                  true in a "ready" says it can; not once the plugin was updated, nor after half a day: the app then starts another
+                  true in a "ready" says it can; not once the plugin was updated, nor after half a day, nor before an agent that was stopped
+                  has ended: the app then starts another
     app → brain   {"type": "token", "id", "resume"?}   (Windows, Linux) Gemini Live's single-use ticket, when "ready" said "tickets".
                   brain → app   {"type": "token", "id", "ticket"}: what `hermes talaria token` prints. It is never written down
 """
@@ -1376,7 +1377,7 @@ class Brain:
         self.complete = complete
         self.provider = provider    # whose limit it is when the model says there is nothing left
         self.stream = stream if stream is not None else getattr(complete, "stream", None)
-        self.about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
+        self.knows(memory)
         self.off = [SOUND_RULE, AGENDA_RULE]        # the rules of what is not offered here
         self.set_sound: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None
         self.speak(extra_instructions)
@@ -1435,6 +1436,9 @@ class Brain:
                 if tool["function"]["name"] == "read":
                     tool["function"]["parameters"]["properties"]["agenda"] = AGENDA_FIELD
         self.calendar = read
+
+    def knows(self, memory: str) -> None:
+        self.about = f"\n\nWhat you know about the user (their Hermes memory):\n{memory.strip()}" if memory.strip() else ""
 
     def speak(self, manner: str) -> None:
         """How the user wants to be spoken to, from the next request on."""
@@ -3378,7 +3382,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
 
     lock = threading.Lock()
     busy: list[str] = []   # the task under way: one at a time, so a word misheard never starts it twice
-    agent: dict[str, Any] = {"child": None, "stopped": False}
+    agent: dict[str, Any] = {"child": None, "stopped": False, "telling": False}
 
     def end(child: Any) -> None:
         """This child only, never its group: what the agent left running on purpose is the user's."""
@@ -3425,7 +3429,9 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
             if agent["stopped"]:
                 message = {"type": "announce", "failed": True, "task": task[:300], "text": spoken("agent_stopped")}
             busy.clear()
+            agent["telling"] = True
         send(message)
+        agent["telling"] = False
 
     def start(task: str) -> dict[str, Any]:
         task = (task or "").strip()
@@ -3449,8 +3455,22 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
         if child is not None:
             end(child)
 
-    start.stop = stop  # type: ignore[attr-defined]
+    def at_work() -> bool:
+        """Until its last word is said, one that was stopped too."""
+        with lock:
+            return bool(busy) or agent["telling"]
+
+    start.stop, start.busy = stop, at_work  # type: ignore[attr-defined]
     return start
+
+
+def their_keys() -> None:
+    """The keys of now: one may have been kept, changed or removed in Hermes since this process started."""
+    try:
+        from hermes_cli.config import reload_env  # noqa: PLC0415
+        reload_env()
+    except Exception:   # noqa: BLE001 - another Hermes: those it started with
+        pass
 
 
 def thread(setting: Callable[[str, Any], Any]) -> str:
@@ -3605,7 +3625,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         """A mind that knows nothing yet: at the start, and for each session after it on a Mac ("fresh")."""
         known = profile_memory() if dispatch else ""
         made = Brain(answers, extra_instructions=str(setting("live_instructions", "") or ""), hermes_tools=their_tools, run_tool=run_tool,
-                     memory=safety.cover(known + thread(setting)) if dispatch else "", provider=provider)
+                     memory=safety.cover(known) if dispatch else "", provider=provider)
         made.known = known
         return made, Behind(made, known, setting) if dispatch else None, known
     try:
@@ -3623,7 +3643,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 if started.get("ok") and current.get("id") in cancelled:   # stopped at that very moment
                     to_agent.stop()
                 return started
-        their_tools = (hermes_tool_schemas() + [ASK_AGENT]) if dispatch else []
+        their_tools, caught_up = (hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], False
         brain, behind, known = mind(complete or hermes_complete(model, provider, effort=effort))
     except Exception as exc:
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
@@ -3646,9 +3666,9 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
 
-    def ready(about: dict[str, Any]) -> None:
+    def ready(about: dict[str, Any], works: bool = False) -> None:
         send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
-              "tickets": True, "fresh": born == _written() and time.time() - since < LIVES_S, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
+              "tickets": True, "fresh": born == _written() and time.time() - since < LIVES_S and not works, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
     ready(about)
 
     calls.send = send
@@ -3768,6 +3788,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
 
     def ticket_here(message: dict[str, Any]) -> None:
         """Gemini Live's single-use ticket, from this running process: no Hermes to start for it (Windows, Linux)."""
+        their_keys()
         try:
             ticket = commands.token_payload(setting, resume=str(message.get("resume") or ""), hands="brain")
         except Exception as exc:  # noqa: BLE001 - said by the app
@@ -3863,6 +3884,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if task is None or leaving.is_set():
             return 0
         if task.get("type") == "fresh":   # a session ended: the next one starts on a new mind, in this same process
+            their_keys()
+            their_tools, caught_up = (hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], False
             now = chosen()
             if now != used and complete is None:
                 (model, provider, effort), used = now, now
@@ -3873,7 +3896,9 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 direct.last = None
             if behind is not None:
                 behind.cancelled = cancelled
-            ready(commands.choices(setting))
+            about = commands.choices(setting)
+            approvals = about["approvals"]
+            ready(about, works=bool(to_agent and to_agent.busy()))
             continue
         brain.agent_said()
         if task.get("type") == "remember":
@@ -3888,7 +3913,13 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if swap.get("complete") is not None:
             brain.complete, brain.provider = swap.pop("complete"), swap["provider"]
             brain.stream = getattr(brain.complete, "stream", None)
-        if (manner := str(setting("live_instructions", "") or "")) != brain.manner:
+        manner = str(setting("live_instructions", "") or "")
+        if not caught_up and dispatch:   # now, not when the last session ended: the app writes that one down a little later
+            caught_up = True
+            if end := thread(setting):
+                brain.knows(safety.cover(known + end))
+                brain.speak(manner)
+        if manner != brain.manner:
             brain.speak(manner)
         # Hermes's approvals can be turned back on while this process lives (days, on Windows and Linux).
         if (mode := commands.approvals_mode()) != approvals:

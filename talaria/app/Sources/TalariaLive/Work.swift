@@ -79,6 +79,7 @@ final class Work {
         self.top = top
         top.held = { [weak self] in self?.held() }  // the window, and the brain gets ready
         top.cancel = { [weak self] in if let self { self.cancel(self.latest) } }
+        top.answers = { [weak self] in self?.latest == $0 }
         top.status = { [weak self] in self?.status }
         top.takenBack = { [weak self] id in if let self, self.cancel(id) { self.top.note(L("C'est arrêté.")) } }
         top.amended = { [weak self] card, words in self?.count += 1; self?.amend(card, words) }

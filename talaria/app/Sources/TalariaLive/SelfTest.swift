@@ -1654,6 +1654,17 @@ enum SelfTest {
         wait(0.25)
         check("La réponse est déjà là : tes mots une seconde, puis elle", first.lowercased().contains("heure") && text() == "Il est midi.", "\(first) — \(text())")
 
+        // What was asked before is ready now: these words, and the square that stops them, stay three seconds (0.6 s here).
+        fresh()
+        look { behind.answers = { $0 != "avant" } }
+        press(); hold(1); letGo(); look { ear.onEnd?(.words("quelle heure est-il")) }
+        look { behind.show(Behind.Slip(id: "avant", line: .init(mode: .muted, text: "La demande d'avant.", button: .close))) }
+        wait(0.35)
+        let stays = text()
+        wait(0.6)
+        check("… et la réponse à une demande d'avant les laisse trois secondes", stays.lowercased().contains("heure") && text() == "La demande d'avant.", "\(stays) — \(text())")
+        look { behind.answers = { _ in true } }
+
         // Every way a hold ends without its release: the microphone closes, the sound is thrown away.
         let ends: [(String, () -> Void)] = [
             ("la session change", { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil) }),
@@ -6874,7 +6885,8 @@ enum SelfTest {
         check("Pas encore prêt : aucune image, et personne n'attend", none == nil && waited < 0.8 && preparing, String(format: "%.1f s", waited))
         let one = mail("Attente").image!, held = CFGetRetainCount(one)
         for _ in 0..<3 { _ = cold.places(in: one, of: wide) }
-        check("Et aucune photo n'est gardée pour plus tard", !cold.ready && CFGetRetainCount(one) == held, "\(CFGetRetainCount(one)) au lieu de \(held)")
+        let count = CFGetRetainCount(one)   // counted as above, on a line of its own
+        check("Et aucune photo n'est gardée pour plus tard", !cold.ready && count == held, "\(count) au lieu de \(held)")
         guarded.withLock { slow = 0 }
 
         // The held key takes a picture of its own: of the window they had in front.
@@ -9359,7 +9371,7 @@ enum SelfTest {
     /// `--selftest --session <fake_brain.py>`: the real session code (words, start on the words, simple commands,
     /// GPT-Live's delegations, stop, taking the mouse back) fed with timed words and delegations, a stand-in
     /// brain and actions that are only recorded. Checks who speaks what, and how soon the first action starts.
-    @_optimize(none) private static func sessionTrial(fakeBrain: String) {
+    private static func sessionTrial(fakeBrain: String) {
         line("")
         line("Session simulée (paroles et délégations minutées, cerveau factice, actions non exécutées)")
         var session: SessionController!
@@ -11404,6 +11416,14 @@ enum SelfTest {
         check("… un cerveau d'une version d'avant est remplacé, comme hier", old.waited < 4 && old.started == 2 && old.running, String(format: "%.3f s, %d lancé(s)", old.waited, old.started))
         let late = next("late", says: #", "fresh": true"#, fresh: #"echo '{"type": "rtc", "ok": false, "error": "trop tard"}'; sleep 0.5; "# + again)
         check("… ce qui restait à dire de la séance d'avant n'arrête pas la suivante", late.live && late.started == 1 && late.running, "\(late.live), \(late.started) lancé(s)")
+        let past = next("past", says: #", "fresh": true"#, fresh: #"echo '{"type": "ready", "engine": "gpt-live", "approvals": "off", "fresh": false}'"#)
+        check("… un cerveau qui n'est plus à jour est remplacé aussitôt", past.waited < 1.9 && past.started == 2 && past.running, String(format: "%.3f s, %d lancé(s)", past.waited, past.started))
+        let voice = GPTLive()
+        voice.withMicrophone = false
+        DispatchQueue.main.sync { voice.load(); voice.testEvent(#"{"type": "session.closed"}"#); voice.load() }
+        usleep(300_000)
+        check("… et la fin de la voix d'avant ne ferme pas la suivante", DispatchQueue.main.sync { voice.view != nil }, "")
+        voice.close()
         let stuck = next("stuck", says: #", "fresh": true"#, fresh: "sleep 30")
         check("… et un cerveau resté occupé aussi, sans faire attendre plus", stuck.waited < 5 && stuck.started == 2 && stuck.running, String(format: "%.3f s, %d lancé(s)", stuck.waited, stuck.started))
     }

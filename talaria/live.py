@@ -100,8 +100,8 @@ def function_declarations() -> list[dict[str, Any]]:
                "amount": {"type": "INTEGER", "description": "Lines to scroll (default 5)."}}, ["direction"]),
         _decl("drag", "Press at one point, move to another and release.",
               {**_XY, "to_x": {"type": "NUMBER"}, "to_y": {"type": "NUMBER"}}, ["x", "y", "to_x", "to_y"]),
-        _decl("point", "Show the user where something is, without clicking: a ring and a caption on `element` or at x,y.",
-              {"element": _ELEMENT, **_XY, "label": {"type": "STRING", "description": "Short caption next to the ring."}},
+        _decl("point", "Show the user where something is, without clicking: a frame and a caption on `element` or at x,y.",
+              {"element": _ELEMENT, **_XY, "label": {"type": "STRING", "description": "Short caption next to the frame."}},
               ["label"]),
         _decl("draw", "Draw on the screen to explain something: circle, box, arrow (from x,y to to_x,to_y) or "
                       "underline (from x,y to to_x,y). Drawings stay until clear_drawings.",

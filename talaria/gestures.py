@@ -10,6 +10,8 @@ parse() gives one of these, or None:
   {"do": "music", "act": "pause", "play", "next" or "previous", "named": False when no music word was said}
   {"do": "open", "names": ["notes", …], "article": True for « ouvre les photos », "url": "" or a known site's}
   {"do": "open", "settings": "" or a key of PAGES}
+
+place() is apart: « Montre-moi où est le bouton Exporter » is no gesture, it does nothing but show where something is.
 """
 from __future__ import annotations
 
@@ -139,6 +141,41 @@ GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|
 PLEASE = "s il te plait|s il vous plait|stp|svp|please|por favor|porfa|bitte"
 YES = "oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|venga|ja|klar|genau|bien sur"
 JOIN = "et|puis|et puis|ensuite|and|then|and then|y|luego|y luego|und|dann|und dann"
+
+# Where something is, for place(). Folded too, so « où » reads as « ou » (or): it counts only just before or after its verb. What each row is:
+#   verb: asks to show; last: the same, at the end; to: whom, around the verb; where: patterns, what is looked for in the group
+#   sure: says that it is a control; maybe: often does; after: that word comes last (« the Export button »); of: between it and the name
+#   no: what is not to be shown; own: what is no name on a screen (theirs, « comment », « un »); acts: another request inside; end: says nothing more
+PLACE: dict[str, dict[str, Any]] = {
+    "fr": dict(
+        verb="montre|montres|montrez|montrer|entoure|entoures|entourez|entourer|encadre|encadres|encadrez|encadrer|designe|designes|designez|designer|pointe|pointes|pointez|pointer|indique|indiques|indiquez|indiquer",
+        to="moi|me|nous|leur|lui",
+        where=r"ou (?:est ce que? )?(?:est|sont|se trouve|se trouvent) (.+)|(?:c|il|elle|ils|elles) (?:est|sont) ou (.+)|(.+?)(?: (?:c|il|elle|ils|elles))? (?:est|sont|se trouve|se trouvent) ou",
+        sure="bouton|boutons|onglet|onglets|icone|icones", maybe="menu|menus|lien|liens|case a cocher|case|cases|champ|champs|barre|option|section|rubrique", of="de la|de l|de|du|des|d|pour",
+        no="pas|plus|jamais", own="mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs|comment|pourquoi|un|une",
+        acts="clique|cliques|cliquez|appuie|appuies|appuyez|ouvre|ouvres|ouvrez|ferme|fermes|fermez|envoie|envoies|envoyez|supprime|supprimes|supprimez|efface|effaces|tape|tapes|tapez|ecris|ecrivez|coche|coches|cochez|decoche"
+             "|selectionne|selectionnes|copie|copies|colle|colles|lance|lances|lancez|valide|valides|telecharge|telecharges|enregistre|enregistres|remplis|mets|change|va|fais|dis|lis|explique|active|desactive|utilise",
+        end="sans cliquer|sans cliquer dessus|sans le cliquer|sans clic|sans rien toucher|ici|a l ecran|sur l ecran|sur mon ecran|dans cette fenetre|dans la fenetre|sur cette page|dans cette page|sur la page|dans la page"),
+    "en": dict(
+        verb="show|point|circle|indicate", to="me|us|them|everyone|to|at|out", where=r"where (?:is|are|s|re) (.+)|where (.+) (?:is|are)", after=True,
+        sure="button|buttons|tab|tabs|icon|icons", maybe="menu|menus|link|links|checkbox|check box|box|field|fields|bar|option|section", of="of|for",
+        no="not|never", own="my|your|his|her|our|their|how|why|what|which|who|when|where|if|whether|a|an",
+        acts="click|press|tap|hit|open|close|send|delete|remove|type|write|tick|select|copy|paste|launch|run|submit|download|save|fill|put|change|go|do|tell|read|explain|use",
+        end="without clicking|without clicking it|without clicking on it|here|on screen|on the screen|on my screen|in this window|in the window|on this page|on the page"),
+    "es": dict(
+        verb="muestra|muestras|muestrame|muestranos|muestrales|mostrar|mostrarme|mostrarnos|mostrarles|ensena|ensenas|ensename|ensenanos|ensenales|ensenar|ensenarme|ensenarnos|ensenarles|senala|senalame|senalanos|senalar|indica|indicame|indicanos|indicar|rodea|rodear",
+        to="me|nos|les|le", where=r"donde (?:esta|estan|se encuentra|se encuentran) (.+)|(.+) donde (?:esta|estan)",
+        sure="boton|botones|pestana|pestanas|icono|iconos", maybe="menu|menus|enlace|enlaces|casilla|casillas|campo|campos|barra|opcion|seccion", of="de la|del|de|para",
+        no="no|nunca", own="mi|mis|tu|tus|su|sus|nuestro|nuestra|nuestros|nuestras|como|un|una",
+        acts="haz|pulsa|pincha|presiona|toca|abre|cierra|envia|borra|elimina|escribe|marca|selecciona|copia|pega|lanza|descarga|guarda|rellena|pon|cambia|ve|dime|lee|explica|activa|usa",
+        end="sin hacer clic|sin pulsar|sin pinchar|aqui|en pantalla|en la pantalla|en mi pantalla|en esta ventana|en la ventana|en esta pagina|en la pagina"),
+    "de": dict(
+        verb="zeig|zeige|zeigen|zeigst du|umkreise|umrande", last="zeigen", to="mir|uns|ihnen|allen", where=r"wo (?:ist|sind|befindet sich|befinden sich) (.+)|wo (?:sich )?(.+?) (?:sich )?(?:ist|sind|befindet|befinden)", after=True,
+        sure="schaltflache|schaltflachen|button|buttons|knopf|knopfe|symbol|symbole|icon|icons|registerkarte|registerkarten|reiter|tab|tabs", maybe="menu|menus|link|links|kontrollkastchen|kastchen|feld|felder|leiste|option|bereich",
+        of="vom|von|fur|zum|zur", no="nicht|nie", own="mein|meine|meinen|dein|deine|deinen|sein|seine|ihr|ihre|ihren|unser|unsere|unseren|wie|warum|was|welche|wer|wann|wo|ob|ein|eine|einen",
+        acts="klick|klicke|druck|drucke|offne|schliess|schliesse|sende|schick|schicke|losch|losche|tipp|tippe|schreib|schreibe|wahl|wahle|kopiere|starte|speichere|lade|full|fulle|setz|setze|andere|geh|mach|sag|lies|erklar|erklare",
+        end="ohne zu klicken|ohne klicken|ohne klick|hier|auf dem bildschirm|auf meinem bildschirm|in diesem fenster|im fenster|auf dieser seite|auf der seite"),
+}
 
 
 def fold(text: Any) -> str:
@@ -420,6 +457,59 @@ def _read(text: Any, language: str) -> tuple[Optional[Gesture], str]:
 def parse(text: Any, language: str = "fr") -> Optional[Gesture]:
     """The one gesture a sentence asks for, or None: the model."""
     return _read(text, language)[0]
+
+
+def place(text: Any, language: str = "fr") -> Optional[dict[str, Any]]:
+    """« Montre-moi où est le bouton Exporter »: what to look for in the window, or None: these words ask for something else.
+
+    "names": the name without the word that says it is a button, then with it, folded. "how": "sure", they only want to see where it is;
+    "maybe", they may (« où est la gare ? »); "exact", only when something has that very name (« Exporter et clique dessus »)."""
+    raw, own = str(text or ""), str(language or "")[:2].lower()
+    if len(raw) > 300:
+        return None
+    if own in T and (found := _place(fold(raw), own)):
+        return found
+    others = [one for code in T if code != own for one in [_place(fold(raw), code)] if one]
+    return others[0] if others and all(one == others[0] for one in others) else None
+
+
+def _place(text: str, code: str) -> Optional[dict[str, Any]]:
+    t, p = T[code], PLACE[code]
+    close = "|".join([p["end"], *(word for word in _split(t["polite"]) if word not in _split(p["to"])), *(["la"] if code == "fr" else [])])   # « se souvenir de moi » is a name
+    text = _trim(text, "|".join((JOIN, t["before"], t["polite"], t["asks"], "tu me|tu nous|tu leur|tu lui", p["end"])), close)
+    shows = re.fullmatch(rf"(?:(?:{p['to']}) )*(?:{p['verb']})(?: (?:{p['to']}))*(?: (.+))?", text) \
+        or "last" in p and re.fullmatch(rf"(?:(?:{p['to']}) )*(.+) {p['last']}", text)
+    text = _trim(shows[1] or "", t["polite"]) if shows else text
+    where = re.fullmatch(p["where"], text)
+    if where:
+        text = _trim(next(filter(None, where.groups())), "", p["end"])
+    whole = _trim(text, t["art"])
+    if not (shows or where) or not whole or _trim(text, p["no"]) != text or code == "de" and re.search(r"(?<! jetzt) nicht$", text):
+        return None
+    article = whole != text
+    if not article and _trim(whole, p["own"]) != whole:   # « mes mails », « comment exporter »; « l'onglet Mon compte » is one
+        return None
+    name, kind, last = _control(whole, p)
+    if not kind and not where or len(name.split()) > 8:   # « montre-moi la météo »
+        return None
+    if kind and not last and (bare := _trim(name, p["of"])) != name:   # « l'icône de partage »
+        name = _trim(bare, t["art"]) or name
+    plain = shows and where   # « montre-moi où est … »: nothing else can be meant
+    more = any(word in _split(JOIN) for word in name.split()) or any(word in _split(p["acts"]) for word in name.split()[1:])
+    more = more or last and not plain and _has(name, f"{t['art']}|{p['of']}")   # « the contents of the Export tab »
+    how = "exact" if more or not name or not article and not plain else "sure" if plain or kind == "sure" else "maybe"
+    return {"names": list(dict.fromkeys(filter(None, (name, whole)))), "how": how}
+
+
+def _control(said: str, p: dict[str, Any]) -> tuple[str, str, bool]:
+    """The name without the word that says what it is, how much that word says ("" when there is none), and whether it came last."""
+    for kind in ("sure", "maybe"):
+        words = "|".join(sorted(_split(p[kind]), key=len, reverse=True))
+        if p.get("after") and (found := re.fullmatch(rf"(?:(.+) )?(?:{words})", said)):
+            return found[1] or "", kind, True
+        if (found := re.fullmatch(rf"(?:{words})(?: (.+))?", said)):
+            return found[1] or "", kind, False
+    return said, "", False
 
 
 def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr", since: float = 0.0, near: float = NEAR) -> tuple[str, Optional[Gesture]]:

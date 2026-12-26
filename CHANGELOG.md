@@ -2,6 +2,13 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## Unreleased
+
+- Ask from your window where a button is ("Show me where the Export button is") and Talaria draws a frame around it, large enough
+  for a room to see, for up to 15 seconds. No question first, and nothing is clicked, typed or opened. The frame goes as soon as the
+  window moves or changes, or when you press Esc. If it is not in that window, Talaria says so.
+- In a conversation too, what Talaria points at now has a frame around the whole of it.
+
 ## 0.18.1 — 2026-12-26
 
 - Ask from your window for an app, a site Talaria knows or the settings, and it opens right away, without a question first

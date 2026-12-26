@@ -365,3 +365,52 @@ def test_words_with_a_verb_of_their_own_are_another_request():
         assert gestures.has_verb(words, lang), words
     for lang, words in [("fr", "ce soir"), ("fr", "Spotify"), ("fr", "de la vidéo"), ("en", "on my mic"), ("es", "para la reunión"), ("fr", "")]:
         assert not gestures.has_verb(words, lang), words
+
+
+# Where something is: no gesture, a frame around it. The names it may have there, and how sure these words are.
+PLACES = [
+    ("fr", "Montre-moi où est le bouton Exporter", "sure", "exporter|bouton exporter"), ("fr", "Où est le bouton Exporter ?", "sure", "exporter|bouton exporter"),
+    ("fr", "Montre-moi où est le bouton Exporter, sans cliquer.", "sure", "exporter|bouton exporter"),
+    ("fr", "Talaria, tu peux me montrer où se trouve l'onglet Affichage, s'il te plaît ?", "sure", "affichage|onglet affichage"),
+    ("fr", "Entoure le bouton Exporter", "sure", "exporter|bouton exporter"), ("fr", "Montre-moi où est la recherche", "sure", "recherche"),
+    ("fr", "Est-ce que tu peux leur montrer où sont les réglages ?", "sure", "reglages"), ("fr", "Et maintenant, montre-nous l'icône de partage", "sure", "partage|icone de partage"),
+    ("fr", "Montre-moi où est Exporter", "sure", "exporter"), ("fr", "Montre-moi le bouton Envoyer", "sure", "envoyer|bouton envoyer"),
+    ("fr", "Montre-moi le bouton « Ne pas enregistrer »", "sure", "ne pas enregistrer|bouton ne pas enregistrer"), ("fr", "Où est l'onglet Mon compte ?", "sure", "mon compte|onglet mon compte"),
+    ("fr", "Il est où, le bouton Exporter ?", "sure", "exporter|bouton exporter"), ("fr", "Le bouton Exporter, il est où ?", "sure", "exporter|bouton exporter"),
+    ("fr", "Montre-moi où est la case « Se souvenir de moi », là", "sure", "se souvenir de moi|case se souvenir de moi"),
+    ("fr", "Où est le bouton Exporter dans cette fenêtre ?", "sure", "exporter|bouton exporter"),
+    ("en", "Show me where the settings are", "sure", "settings"), ("en", "Show me where the Export button is", "sure", "export|export button"),
+    ("en", "Can you point to the Export button, please?", "sure", "export|export button"), ("en", "Point to the Export button", "sure", "export|export button"),
+    ("en", "Show me where the name of the Export tab is", "sure", "name of the export|name of the export tab"),
+    ("en", "Where's the View tab?", "sure", "view|view tab"), ("en", "Where is the My Account button?", "sure", "my account|my account button"),
+    ("es", "Muéstrame dónde está el botón Exportar", "sure", "exportar|boton exportar"), ("es", "¿Puedes mostrarme dónde están los ajustes?", "sure", "ajustes"),
+    ("de", "Zeig mir, wo die Schaltfläche Exportieren ist", "sure", "exportieren|schaltflache exportieren"), ("de", "Kannst du mir bitte zeigen, wo die Suche ist?", "sure", "suche"),
+    ("de", "Zeig mir, wo sich die Einstellungen befinden", "sure", "einstellungen"),
+    ("de", "Kannst du mir den Exportieren-Button zeigen?", "sure", "exportieren|exportieren button"), ("de", "Zeig uns die Schaltfläche Jetzt nicht", "sure", "jetzt nicht|schaltflache jetzt nicht"),
+    ("fr", "Où est la recherche ?", "maybe", "recherche"), ("fr", "C'est où les réglages ?", "maybe", "reglages"), ("fr", "Montre-moi le menu Fichier", "maybe", "fichier|menu fichier"),
+    ("fr", "Où est la gare ?", "maybe", "gare"), ("fr", "Où est la barre de recherche ?", "maybe", "recherche|barre de recherche"),
+    ("en", "Where are the settings?", "maybe", "settings"), ("en", "Show me the File menu", "maybe", "file|file menu"),
+    ("es", "¿Dónde está la búsqueda?", "maybe", "busqueda"), ("de", "Wo ist die Suche?", "maybe", "suche"),
+    ("fr", "Où est Exporter ?", "exact", "exporter"), ("fr", "Où est Rechercher et remplacer ?", "exact", "rechercher et remplacer"), ("fr", "Où est le menu ?", "exact", "menu"),
+    ("fr", "Montre-moi le bouton Exporter et clique dessus", "exact", "exporter et clique dessus|bouton exporter et clique dessus"),
+    ("fr", "Montre-moi où est le bouton Exporter et clique dessus", "exact", "exporter et clique dessus|bouton exporter et clique dessus"),
+    ("fr", "Où est le bouton Exporter ? Clique dessus.", "exact", "exporter clique dessus|bouton exporter clique dessus"),
+    ("de", "Zeig mir die Schaltfläche Exportieren und klick darauf", "exact", "exportieren und klick darauf|schaltflache exportieren und klick darauf"),
+    ("en", "Show me the contents of the Export tab", "exact", "contents of the export|contents of the export tab"),
+    *[("fr", said, None, "") for said in ("Montre-moi mes mails", "Montre-moi comment exporter", "Montre-moi comment marche le bouton Exporter", "Montre-moi la météo", "Montre-moi où cliquer",
+                                          "Où est mon colis ?", "Où en est le devis ?", "Ne me montre pas le bouton Exporter", "Montre pas le bouton Exporter", "Montre le Mont-Saint-Michel",
+                                          "Montre-moi", "Où est ?", "Clique sur le bouton Exporter", "Le bouton Exporter ou le bouton Envoyer", "Ouvre Notes", "",
+                                          "Montre-moi le bouton qui permet de tout envoyer d'un coup à toute mon équipe", "Montre-moi où est le bouton Exporter. " + "Bla " * 90)],
+    *[("en", said, None, "") for said in ("Show me my emails", "Show me how to export", "Show me how to use the Export button", "Show me where to click the Export button", "Show me a button",
+                                          "Don't show me the Export button", "Where is my parcel?")],
+    *[("es", said, None, "") for said in ("Enséñame mis correos", "No me muestres el botón Exportar", "Muéstrame cómo exportar")],
+    *[("de", said, None, "") for said in ("Zeig mir, wie ich exportiere", "Zeig mir nicht die Schaltfläche Exportieren", "Zeig mir die Schaltfläche Exportieren nicht", "Zeig mir meine Mails")],
+]
+
+
+@pytest.mark.parametrize("lang,said,how,names", PLACES)
+def test_where_something_is(lang, said, how, names):
+    want = how and {"names": names.split("|"), "how": how}
+    assert gestures.place(said, lang) == want
+    assert gestures.place(said, "pt") == want   # a language without a table: that of the words
+    assert said == "Ouvre Notes" or parse(said, lang) is None   # and never a gesture

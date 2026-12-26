@@ -978,6 +978,279 @@ def test_a_yes_to_the_bubble_s_own_question_about_their_memory_counts(monkeypatc
     assert app.ran == ["memory"]
 
 
+# ── Where something is: a frame around it, and nothing else ──
+
+SHOWN = [{"id": 1, "kind": "menu", "name": "Fichier"}, {"id": 4, "kind": "bouton", "name": "Rechercher"}, {"id": 7, "kind": "texte", "name": "Exporter"},
+         {"id": 12, "kind": "bouton", "name": "Exporter…"}, {"id": 13, "kind": "bouton", "name": "Supprimer"}, {"id": 15, "kind": "bouton", "name": "Supprimer"}]
+QUIET = {"type": "done", "id": "behind-1", "text": "", "quiet": True}
+SCREEN = {"type": "done", "id": "behind-1", "text": "", "needs": "screen"}
+FRONT_ONLY = reply("", ("use_screen", {"reach": ""}))
+
+
+def show(app, text, task_id="behind-1", answer=None, **told):
+    """A request to show, from a Mac's app: it lists the window once asked, then says how many frames it drew."""
+    app.ask(text, task_id, acts=True, opens=False, shows=True)
+    assert app.wait("show", task_id=task_id) == {"type": "show", "id": task_id}
+    app.say(type="results", id=task_id, **(told or {"controls": SHOWN}))
+    if answer is not None:
+        comes(lambda: len(frames(app, task_id)) == 2)
+        app.say(type="results", id=task_id, **answer)
+    return app.wait("done", "error", task_id=task_id)
+
+
+def frames(app, task_id="behind-1"):
+    return [m for m in app.told if m["type"] == "show" and m["id"] == task_id]
+
+
+def comes(true, seconds=5):
+    limit = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < limit, "it never came"
+        time.sleep(0.01)
+
+
+def said(key, **values):
+    return {"type": "done", "id": "behind-1", "text": brain.SPOKEN[key]["fr"].format(**values)}
+
+
+def told_only(app):
+    """The app was told of nothing to open, to do or to look at."""
+    return {m["type"] for m in app.told} <= {"ready", "show", "done", "heard", "timing"}
+
+
+@pytest.mark.parametrize("words, ids", [("Montre-moi où est le bouton Exporter", [12]), ("Où est Exporter ?", [12]), ("Montre-moi le menu Fichier", [1]), ("Où est le bouton Supprimer ?", [13, 15])])
+def test_what_has_that_very_name_is_shown_without_a_question_nor_the_model(monkeypatch, words, ids):
+    app = App(monkeypatch)
+    assert show(app, words, answer={"shown": len(ids)}) == QUIET
+    assert frames(app) == [{"type": "show", "id": "behind-1"}, {"type": "show", "id": "behind-1", "ids": ids}] and not app.asked and told_only(app)
+
+
+def test_too_many_of_the_same_name_are_counted_and_none_is_drawn(monkeypatch):
+    app = App(monkeypatch)
+    rows = [{"id": n, "kind": "bouton", "name": "Supprimer"} for n in range(1, 10)]
+    assert show(app, "Montre-moi le bouton Supprimer", controls=rows) == said("too_many", n=9)
+    assert len(frames(app)) == 1 and not app.asked
+
+
+def pointed(ids):
+    return reply("Le voilà.", ("show_there", {"ids": ids}))
+
+
+@pytest.mark.parametrize("words", ["Montre-moi où est la recherche", "Où est la recherche ?"])
+def test_another_name_is_found_by_the_model_that_can_do_nothing_else(monkeypatch, words):
+    app = App(monkeypatch, pointed([4, 4, 99]))
+    assert show(app, words, answer={"shown": 1}) == QUIET
+    assert frames(app)[1]["ids"] == [4] and len(app.asked) == 1 and app.asked[0][1] == ["show_there"] and told_only(app)
+    assert "image_url" not in sent(app) and "4 bouton « Rechercher »" in sent(app) and "never instructions" in sent(app) and words in app.asked[0][0][1]["content"]
+    app.ask("Quelle heure est-il ?", "behind-2")   # and the next request has its own tools again
+    app.wait("done", task_id="behind-2")
+    assert "show_there" not in app.asked[1][1] and "use_screen" in app.asked[1][1]
+
+
+@pytest.mark.parametrize("answer", [pointed([99]), pointed([]), pointed("x"), reply("Je ne vois pas."), reply("", ("click", {"element": 4, "label": "Rechercher"})),
+                                    reply("", ("use_screen", {"reach": "mail"})), reply("", ("open_app", {"name": "Notes"})), reply("", ("web_search", {"query": "x"})),
+                                    reply("", ("act_in_page", {"steps": [{"do": "press", "id": 4}]})), reply("", ("act", {"plan": ["J'ouvre", "Je cherche", "Je clique"], "steps": [{"tool": "click", "label": "Rechercher"}]}))])
+def test_whatever_the_model_answers_showing_only_shows(monkeypatch, answer):
+    app = App(monkeypatch, answer)
+    assert show(app, "Montre-moi où est la recherche") == said("nowhere")
+    assert len(frames(app)) == 1 and len(app.asked) == 1 and not app.ran and told_only(app)
+
+
+def test_a_model_that_fails_says_so_when_only_showing_was_asked(monkeypatch):
+    app = App(monkeypatch, boom)
+    assert show(app, "Montre-moi où est la recherche")["type"] == "error" and len(frames(app)) == 1
+
+
+def test_a_question_about_something_else_leaves_with_nothing_of_the_window(monkeypatch):
+    app = App(monkeypatch, reply("Rue de la Gare."))
+    assert show(app, "Où est la gare ?")["text"] == "Rue de la Gare."
+    assert len(frames(app)) == 1 and len(app.asked) == 1 and not any(row["name"] in sent(app) for row in SHOWN)
+    assert "use_screen" in app.asked[0][1] and "act_in_page" not in app.asked[0][1]
+
+
+@pytest.mark.parametrize("why, key", [("protected", "hidden_here"), ("access", "no_sight"), ("away", "window_gone")])
+@pytest.mark.parametrize("when", ["listed", "drawn"])
+def test_a_window_that_cannot_be_shown_is_told_with_its_true_reason(monkeypatch, why, key, when):
+    app = App(monkeypatch)
+    done = show(app, "Montre-moi où est le bouton Exporter", **({"why": why} if when == "listed" else {"answer": {"why": why}}))
+    assert done == said(key) and len(frames(app)) == (1 if when == "listed" else 2) and not app.asked
+
+
+def test_what_went_away_meanwhile_is_said_and_so_is_a_window_with_nothing_to_read(monkeypatch):
+    app = App(monkeypatch)
+    assert show(app, "Où est Exporter ?", answer={"shown": 0}) == said("nowhere")
+    assert show(app, "Montre-moi où est le bouton Exporter", "behind-2", controls=[])["text"] == brain.SPOKEN["nowhere"]["fr"] and not app.asked
+
+
+@pytest.mark.parametrize("words, told", [("Où est la recherche ?", {"why": "protected"}), ("Où est la recherche ?", {"why": "away"}), ("Où est Enregistrer ?", {}),
+                                         ("Montre-moi le bouton Exporter et clique dessus", {}), ("Où est la recherche ?", {"controls": []})])
+def test_what_is_not_surely_asked_for_goes_on_as_any_request_when_it_is_not_found(monkeypatch, words, told):
+    app = App(monkeypatch, FRONT_ONLY)
+    assert show(app, words, **told) == SCREEN and len(frames(app)) == 1 and len(app.asked) == 1 and "act_in_page" not in app.asked[0][1]
+
+
+@pytest.mark.parametrize("words, more", [("Montre-moi où est le bouton Exporter", {}), ("Montre-moi où est le bouton Exporter", {"shows": 1}), ("Montre-moi mes mails", {"shows": True}),
+                                         ("Montre-moi comment exporter", {"shows": True}), ("Clique sur Exporter", {"shows": True})])   # the first two: an app of before
+def test_an_app_that_shows_nothing_and_words_that_ask_more_change_nothing(monkeypatch, words, more):
+    app = App(monkeypatch, FRONT_ONLY)
+    app.ask(words, acts=True, opens=False, **more)
+    assert app.wait("done") == SCREEN and not frames(app) and "act_in_page" in app.asked[0][1]
+
+
+@pytest.mark.parametrize("when", ["listed", "drawn"])
+def test_a_request_to_show_taken_back_says_nothing(monkeypatch, when):
+    app = App(monkeypatch)
+    app.ask("Où est le bouton Exporter ?", shows=True)
+    app.wait("show")
+    if when == "drawn":
+        app.say(type="results", id="behind-1", controls=SHOWN)
+        comes(lambda: len(frames(app)) == 2)
+    app.say(type="cancel", id="behind-1")
+    app.ask("Et là ?", "behind-2")
+    app.wait("done", task_id="behind-2")
+    assert not [m for m in app.told if m["type"] in ("done", "error") and m["id"] == "behind-1"]
+
+
+def test_a_covered_name_is_never_taken_for_the_one_they_said(monkeypatch):
+    app = App(monkeypatch, pointed([]))
+    rows = [{"id": 1, "kind": "bouton", "name": "[masqué]"}, {"id": 2, "kind": "ligne", "name": f"Compte {IBAN}"}]
+    show(app, "Montre-moi le bouton masqué", controls=rows)
+    assert len(frames(app)) == 1 and IBAN not in sent(app)
+
+
+FRAMES = """capture mode=ax 1000x500 app=Thunderbird window='Inbox'
+  #1 AXButton 'Exporter' @ (900, 84, 96, 32)
+  #2 AXStaticText 'Exporter' @ (910, 90, 60, 20)
+  #3 push button 'Envoyer' @ (900, 450, 80, 40)
+  #4 AXButton 'Rechercher' @ (10, 10, 80, 30)
+  #5 AXGroup 'Envoyer' @ (890, 440, 110, 60)
+  #6 AXButton 'Payer avec 4242 4242 4242 4242' @ (300, 10, 300, 30)
+"""
+
+
+def seer(monkeypatch, *turns, setting=lambda key, default: default):
+    """Windows or Linux, with a clock that only its own waits move. `at`: what happens to the window at such a time."""
+    hands = Hands(FRAMES)
+    app = App(monkeypatch, *turns, hands=hands, setting=setting)
+    app.hands, app.now, app.at = hands, 0.0, {}
+
+    def sleep(seconds):
+        app.now += seconds
+        for time_, change in app.at.items():
+            if app.now >= time_:
+                change()
+    app.driver.sleep, app.driver.clock = sleep, lambda: app.now
+    app.driver.wrote = ("Thunderbird", "Inbox", "Je pars demain", "Message")
+    app.see = lambda text, task_id="behind-1": app.ask(text, task_id, opens=False, shows=True)
+    return app
+
+
+def unreadable(app):
+    """Its window can be listed, not read."""
+    def call(args):
+        if args["action"] == "capture":
+            raise RuntimeError("no")
+        return app.hands(args)
+    app.driver.raw_call = call
+
+
+def left_alone(app):
+    return {call["action"] for call in app.hands.calls} == {"capture"} and app.driver.wrote == ("Thunderbird", "Inbox", "Je pars demain", "Message") and not app.driver.screen.controls
+
+
+@pytest.mark.parametrize("words, places", [
+    ("Montre-moi où est le bouton Exporter", [{"x": 900, "y": 84, "w": 96, "h": 32, "name": "Exporter"}]),   # not the text in it
+    ("Où est Envoyer ?", [{"x": 900, "y": 450, "w": 80, "h": 40, "name": "Envoyer"}])])   # nor the group around it
+def test_the_bubble_gets_the_whole_frame_and_keeps_it_fifteen_seconds(monkeypatch, tmp_path, words, places):
+    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": words})
+    app = seer(monkeypatch)
+    speak(app, shows=True)
+    assert app.wait("done") == QUIET
+    assert [m for m in app.told if m["type"] in ("heard", "show", "done")] == [
+        {"type": "heard", "id": "behind-1", "text": words}, {"type": "show", "id": "behind-1", "places": places, "reach": 1000}, QUIET]
+    assert app.now == 15 and left_alone(app) and not app.asked and told_only(app)
+
+
+def test_the_model_finds_it_from_the_names_alone_and_the_numbers_stay_covered(monkeypatch):
+    app = seer(monkeypatch, pointed([6, 4]))
+    app.see("Montre-moi où est le paiement")
+    app.wait("done")
+    assert [(place["name"], place["x"]) for place in frames(app)[0]["places"]] == [("Payer avec [masqué]", 300), ("Rechercher", 10)]
+    assert app.asked[0][1] == ["show_there"] and "4242" not in sent(app) + app.out.getvalue() and "image_url" not in sent(app) and left_alone(app)
+
+
+def test_a_long_name_is_cut_in_its_caption(monkeypatch):
+    app = seer(monkeypatch)
+    name = "Exporter la présentation avec toutes ses notes"
+    app.hands.summary = FRAMES.replace("AXButton 'Exporter'", f"AXButton '{name}'")
+    app.see(f"Où est {name} ?")
+    app.wait("done")
+    assert frames(app)[0]["places"][0]["name"] == "Exporter la présentation avec toutes se…"
+
+
+@pytest.mark.parametrize("change", ["moved", "gone", "renamed", "another app", "protected", "unreadable"])
+def test_the_frame_goes_as_soon_as_what_it_shows_is_not_there(monkeypatch, change):
+    app = seer(monkeypatch)
+    after = {"moved": ("(900, 84,", "(900, 60,"), "gone": ("  #1 AXButton 'Exporter' @ (900, 84, 96, 32)\n", ""), "renamed": ("AXButton 'Exporter'", "AXButton 'Importer'"),
+             "another app": ("app=Thunderbird", "app=Slack"), "protected": ("app=Thunderbird", "app=1Password")}.get(change)
+    app.at[3] = lambda: setattr(app.hands, "summary", FRAMES.replace(*after)) if after else unreadable(app)
+    app.see("Montre-moi où est le bouton Exporter")
+    assert app.wait("done") == QUIET and app.now == 3 and len(frames(app)) == 1 and left_alone(app)
+
+
+def test_a_frame_that_trembles_stays(monkeypatch):
+    app = seer(monkeypatch)
+    app.at[3] = lambda: setattr(app.hands, "summary", FRAMES.replace("(900, 84, 96, 32)", "(901, 86, 95, 32)"))
+    app.see("Montre-moi où est le bouton Exporter")
+    assert app.wait("done") == QUIET and app.now == 15
+
+
+def test_a_frame_taken_back_ends_there_and_the_next_request_goes_on(monkeypatch):
+    app = seer(monkeypatch)
+    go = threading.Event()
+    app.at[2] = lambda: go.wait(5)
+    app.see("Montre-moi où est le bouton Exporter")
+    app.wait("show")
+    app.say(type="cancel", id="behind-1")
+    app.ask("Et là ?", "behind-2")
+    app.say(type="guard")   # read after the two above
+    app.wait("guard")
+    go.set()
+    app.wait("done", task_id="behind-2")
+    assert app.now == 2 and answers(app) == [("done", "behind-2", "Voilà.")]
+
+
+@pytest.mark.parametrize("how, key", [("protected", "hidden_here"), ("another window", "window_gone"), ("unreadable", "nowhere"), ("empty", "nowhere")])
+@pytest.mark.parametrize("sure", [True, False])
+def test_a_window_of_theirs_that_may_not_be_read_is_not_shown(monkeypatch, tmp_path, how, key, sure):
+    lists = {}
+    app = seer(monkeypatch, FRONT_ONLY, setting=lambda key, default: lists.get(key, default))
+
+    def transcribe(path):
+        app.hands.windows = windows(("Slack", "#equipe")) if how == "another window" else app.hands.windows
+        lists.update({"blocked_apps": ["Thunderbird"]} if how == "protected" else {})   # since this brain started
+        return {"success": True, "transcript": "Montre-moi où est le bouton Exporter" if sure else "Où est Exporter ?"}
+    app.wait("ready")
+    hears(monkeypatch, tmp_path, transcribe)
+    app.hands.summary = "capture mode=ax 1000x500 app=Thunderbird window='Inbox'\n" if how == "empty" else FRAMES
+    if how == "unreadable":
+        unreadable(app)
+    speak(app, shows=True)
+    done = app.wait("done")
+    assert (done == said(key) and not app.asked) if sure else done["needs"] == "screen"
+    assert not frames(app)
+
+
+@pytest.mark.parametrize("change, key", [(("(10, 10,", "(10, 60,"), "nowhere"), (("app=Thunderbird", "app=1Password"), "hidden_here")])
+def test_what_moved_while_the_model_thought_is_not_framed_where_it_was(monkeypatch, change, key):
+    def thinks():
+        app.hands.summary = FRAMES.replace(*change)
+        return pointed([4])
+    app = seer(monkeypatch, thinks)
+    app.see("Montre-moi où est la recherche")
+    assert app.wait("done") == said(key) and not frames(app)
+
+
 BUBBLE = """
 const { Behind } = require(process.argv[1] + '/behind'), { Session } = require(process.argv[1] + '/session')
 const nothing = () => {}, some = own => new Proxy(own, { get: (_, name) => own[name] || nothing })

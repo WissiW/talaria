@@ -354,6 +354,11 @@ class Screen:
             lines.append(f"({missing} autres contrôles ne sont pas dans cette liste : pour l'un d'eux, donne son label et sa place x, y)")
         return "\n".join(lines)
 
+    def places(self) -> dict[int, dict[str, Any]]:
+        """What a frame can be drawn around: its kind, its name as it leaves this computer, and its own frame."""
+        found = {i: {"kind": kind(c.role), "name": _shown(self.sent(c)), "box": c.box} for i, c in self.controls.items() if c.box and c.box[2] > 0 and c.box[3] > 0}
+        return {i: c for i, c in found.items() if c["name"]}
+
     def find(self, label: str) -> Optional[Control]:
         """The control whose name is closest to `label`: same name, then a name that holds it, then the reverse. Never one
         that says the opposite: the brain then gets the list again."""
@@ -1157,6 +1162,14 @@ class Driver:
                 raw = self.call({"action": "capture", "mode": mode, "app": behind})
                 screen = self._seen(raw)
         return screen, raw
+
+    def there(self) -> Screen:
+        """The window in front, only read: what the hands were at, and what the brain was shown, stay as they are."""
+        target, self.target = self.target, ""
+        try:
+            return self._capture("ax")[0]
+        finally:
+            self.target, self._ax_fresh_target = target, None   # computer_use has numbered its controls again
 
     def _controls_now(self) -> Optional[str]:
         self._ax_fresh_target = None
@@ -2550,8 +2563,9 @@ class Driver:
             if name in ("point",) and args.get("element") is not None:
                 control = self.screen.controls.get(int(args["element"])) if str(args["element"]).isdigit() else None
                 centre = self.screen.position(control) if control is not None else None
-                if centre is not None:
-                    shown["x"], shown["y"] = centre
+                if centre is not None:   # a frame around the whole control: x and y are its centre
+                    wide, high = self.screen.area()   # type: ignore[misc]
+                    shown.update(x=centre[0], y=centre[1], w=control.box[2] / wide * 1000, h=control.box[3] / high * 1000)
             self.show({"type": "overlay", "name": name, "args": shown})
             return {"ok": True}
         return {"ok": False, "error": f"Unknown tool: {name}"}

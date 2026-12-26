@@ -261,6 +261,31 @@ def test_drawings_go_to_the_companion():
     d = driver(show=shown.append)
     d.run([{"call_id": "a", "name": "point", "args": {"element": 1, "label": "ici"}}], lambda: False)
     assert shown[-1]["type"] == "overlay" and round(shown[-1]["args"]["x"]) == 50
+    assert [round(shown[-1]["args"][side]) for side in "yxwh"] == [50, 50, 80, 60]   # the whole control: x, y are its centre
+    d.run([{"call_id": "b", "name": "point", "args": {"x": 500, "y": 400, "label": "ici"}}], lambda: False)
+    assert shown[-1]["args"] == {"x": 500, "y": 400, "label": "ici"}
+    d.screen.controls[1].box = None   # a control whose place is not known
+    d.run([{"call_id": "c", "name": "point", "args": {"element": 1, "x": 500, "y": 400, "label": "ici"}}], lambda: False)
+    assert shown[-1]["args"] == {"element": 1, "x": 500, "y": 400, "label": "ici"}
+
+
+def test_what_only_reads_the_window_in_front_leaves_the_hands_as_they_were():
+    hands = Hands()
+    d = driver(hands)
+    d.target, d.wrote, d._ax_fresh_target = "Calculatrice", ("Thunderbird", "Inbox", "Je pars demain", "Message"), "Calculatrice"
+    kept = d.screen, d.shown, d.target, d.wrote, d.typed, d.seen
+    hands.calls.clear()
+    seen = d.there()
+    assert hands.calls == [{"action": "capture", "mode": "ax"}] and len(seen.controls) == 3 and seen is not d.screen
+    assert all(now is before for now, before in zip((d.screen, d.shown, d.target, d.wrote, d.typed, d.seen), kept))
+    assert d._ax_fresh_target is None   # the numbers of that list are not the ones computer_use knows any more
+
+    def fails(args):
+        raise RuntimeError("no")
+    d.raw_call = fails
+    with pytest.raises(RuntimeError):
+        d.there()
+    assert d.target == "Calculatrice"
 
 
 def test_opening_an_app_sets_where_to_look():

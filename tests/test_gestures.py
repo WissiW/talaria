@@ -387,6 +387,29 @@ PLACES = [
     ("de", "Zeig mir, wo die Schaltfläche Exportieren ist", "sure", "exportieren|schaltflache exportieren"), ("de", "Kannst du mir bitte zeigen, wo die Suche ist?", "sure", "suche"),
     ("de", "Zeig mir, wo sich die Einstellungen befinden", "sure", "einstellungen"),
     ("de", "Kannst du mir den Exportieren-Button zeigen?", "sure", "exportieren|exportieren button"), ("de", "Zeig uns die Schaltfläche Jetzt nicht", "sure", "jetzt nicht|schaltflache jetzt nicht"),
+    # Said otherwise, or before a room.
+    *[("fr", said, "sure", "exporter|bouton exporter") for said in (
+        "Dis-moi où est le bouton Exporter", "Tu peux me dire où est le bouton Exporter ?", "Tu sais où est le bouton Exporter ?", "Où je trouve le bouton Exporter ?", "Où trouver le bouton Exporter ?",
+        "Où puis-je trouver le bouton Exporter ?", "Où est-ce qu'on trouve le bouton Exporter ?", "Où est-ce que je trouve le bouton Exporter ?", "Montre aux stagiaires où est le bouton Exporter",
+        "Montre à tout le monde où est le bouton Exporter", "Montre au public le bouton Exporter", "Fais voir le bouton Exporter", "Fais-leur voir où est le bouton Exporter", "Remontre-moi le bouton Exporter",
+        "Remontre-nous encore une fois où est le bouton Exporter", "Surligne le bouton Exporter")],
+    ("fr", "Entoure la recherche", "maybe", "recherche"), ("fr", "Entoure Exporter", "exact", "exporter"), ("fr", "Dis-moi où est la recherche", "maybe", "recherche"),
+    *[("en", said, "sure", "export|export button") for said in (
+        "Tell me where the Export button is", "Do you know where the Export button is?", "Can you tell me where the Export button is?", "Where can I find the Export button?", "Show me where to find the Export button",
+        "Show the class where the Export button is", "Show everybody the Export button", "Highlight the Export button", "Show me where the Export button is on the toolbar", "Show me the Export button again",
+        "Show me where the Export button is located")],
+    ("en", "Circle the search", "maybe", "search"),
+    *[("es", said, "sure", "exportar|boton exportar") for said in (
+        "Dime dónde está el botón Exportar", "¿Sabes dónde está el botón Exportar?", "¿Dónde puedo encontrar el botón Exportar?", "¿Dónde encuentro el botón Exportar?", "Muestra a todos dónde está el botón Exportar",
+        "Muéstreme dónde está el botón Exportar", "Enséñeme el botón Exportar", "Muéstrame otra vez el botón Exportar")],
+    *[("de", said, "sure", "exportieren|schaltflache exportieren") for said in (
+        "Sag mir, wo die Schaltfläche Exportieren ist", "Kannst du mir sagen, wo die Schaltfläche Exportieren ist?", "Weißt du, wo die Schaltfläche Exportieren ist?", "Wo finde ich die Schaltfläche Exportieren?",
+        "Wo kann ich die Schaltfläche Exportieren finden?", "Zeigen Sie mir bitte, wo die Schaltfläche Exportieren ist", "Zeig den Teilnehmern, wo die Schaltfläche Exportieren ist", "Zeig mir noch einmal die Schaltfläche Exportieren")],
+    ("de", "Wo ist hier die Suche?", "maybe", "suche"),
+    *[(lang, said, None, "") for lang, said in (("fr", "Dis-moi où est mon colis"), ("fr", "Tu sais comment exporter ?"), ("fr", "Dis-moi ce que fait le bouton Exporter"), ("fr", "Surligne la première phrase"), ("fr", "Encadre le titre"),
+                                                ("fr", "Entoure mes fautes"), ("fr", "Fais voir mes mails"), ("fr", "Montre-moi où est-ce que tu as cliqué"), ("fr", "Trouve le bouton Exporter"),
+                                                ("en", "Highlight the first sentence"), ("en", "Tell me what the Export button does"), ("en", "Where can I find my emails?"),
+                                                ("es", "Dime qué hace el botón Exportar"), ("es", "No me muestre el botón Exportar"), ("de", "Sag mir, was die Schaltfläche Exportieren macht"))],
     ("fr", "Où est la recherche ?", "maybe", "recherche"), ("fr", "C'est où les réglages ?", "maybe", "reglages"), ("fr", "Montre-moi le menu Fichier", "maybe", "fichier|menu fichier"),
     ("fr", "Où est la gare ?", "maybe", "gare"), ("fr", "Où est la barre de recherche ?", "maybe", "recherche|barre de recherche"),
     ("en", "Where are the settings?", "maybe", "settings"), ("en", "Show me the File menu", "maybe", "file|file menu"),

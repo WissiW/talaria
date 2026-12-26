@@ -2594,7 +2594,7 @@ class Behind(Brain):
         from .driver import still_in_front  # noqa: PLC0415 - Windows, Linux
 
         try:
-            if window and not still_in_front(window, self.driver.call):
+            if window and not still_in_front(window, self.driver.call, counts=True):
                 return None, "window_gone"
             screen = self.driver.there()
         except Exception:  # noqa: BLE001 - what cannot be read is not shown
@@ -2613,10 +2613,12 @@ class Behind(Brain):
         return []
 
     def _picked(self, place: dict[str, Any], there: dict[int, dict[str, Any]], text: str, task_id: str) -> list[int]:
-        """The model's choice among the names, with nothing else in its hands. When they may speak of something else (« où est la gare ? »),
-        only if one of the names begins as a word of theirs."""
+        """The model's choice among the names, with nothing else in its hands, nor what a field holds. When they may speak of something else (« où
+        est la gare ? »), only if a word of one of the names begins as one of theirs; the first word, in a text."""
+        there = {n: {**c, "name": str(c.get("name") or "")[:80]} for n, c in there.items() if not c.get("holds")}
         heads = {word[:4] for word in place["names"][0].split() if len(word) > 3}
-        if place["how"] == "exact" or place["how"] == "maybe" and not any(gestures.fold(c.get("name"))[:4] in heads for c in there.values()):
+        alike = any(word[:4] in heads for c in there.values() for word in gestures.fold(c["name"]).split()[:1 if c.get("kind") == "texte" else None])
+        if not there or place["how"] == "exact" or place["how"] == "maybe" and not alike:
             return []
         listed = safety.cover(_listed(dict(itertools.islice(there.items(), LISTED_MOST))))
         asked = [{"role": "system", "content": SHOW_RULES}, {"role": "user", "content": f"{text}\n\n{_outside('window', 'What is in the window they look at', listed)}"}]
@@ -2644,7 +2646,7 @@ class Behind(Brain):
 
     def _frame(self, framed: list[dict[str, Any]], screen: Any, task_id: str) -> None:
         """Windows and Linux: the frames, for as long as what they show stays there. The app takes them away with the end of the request."""
-        clock, reach = self.driver.clock, max(c.box[0] + c.box[2] for c in screen.controls.values() if c.box)
+        clock, reach = self.driver.clock, max(box[0] + box[2] for box, _ in screen.boxes().values() if box)
         if task_id not in self.cancelled:
             self.app({"type": "show", "id": task_id, "reach": reach,
                       "places": [{**dict(zip("xywh", c["box"])), "name": c["name"] if len(c["name"]) <= 40 else c["name"][:39].rstrip() + "…"} for c in framed]})

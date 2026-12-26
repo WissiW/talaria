@@ -288,6 +288,7 @@ class Screen:
                     at = name.find(MARK, self.cut - len(MARK))
                     name = name[:at + len(MARK) if 0 <= at < self.cut else self.cut]
                 told[i] = control.label if name == whole else name
+            told.update({i: name for i, name in names.items() if i not in told})
             self._sent = told, [box for i, (label, box, _) in known.items() if names[i] != label]
         return self._sent
 
@@ -355,9 +356,19 @@ class Screen:
         return "\n".join(lines)
 
     def places(self) -> dict[int, dict[str, Any]]:
-        """What a frame can be drawn around: its kind, its name as it leaves this computer, and its own frame."""
-        found = {i: {"kind": kind(c.role), "name": _shown(self.sent(c)), "box": c.box} for i, c in self.controls.items() if c.box and c.box[2] > 0 and c.box[3] > 0}
-        return {i: c for i, c in found.items() if c["name"]}
+        """What a frame can be drawn around, those computer_use left out of its answer too: its kind, its name as it leaves this computer, and
+        its own frame. "holds": a field with no name but what is written in it, for all that can be told."""
+        found = {}
+        for i, (box, role) in self.boxes().items():
+            name = _shown(self._cover()[0].get(i, ""))
+            if name and box and box[2] > 0 and box[3] > 0:
+                own = kind(role) != "champ" or _looks_for(name) or set(fold(name).split()) <= BOX | REPLIES | ADDRESSED | COPIED | SUBJECT
+                found[i] = {"kind": kind(role), "name": name, "box": box, **({} if own else {"holds": True})}
+        return found
+
+    def boxes(self) -> dict[int, tuple[Any, str]]:
+        """The frame and the role of every control that was read."""
+        return {**{i: (box, role) for i, (_, box, role) in self.whole.items()}, **{i: (c.box, c.role) for i, c in self.controls.items()}}
 
     def find(self, label: str) -> Optional[Control]:
         """The control whose name is closest to `label`: same name, then a name that holds it, then the reverse. Never one
@@ -770,10 +781,12 @@ def window_in_front(call: Callable[[dict[str, Any]], Any]) -> dict[str, str]:
     return {"app": front[0][1], "title": front[0][2]} if len(front) == 1 else {}
 
 
-def still_in_front(window: Any, call: Callable[[dict[str, Any]], Any]) -> bool:
-    """`window`, as it was told: its title may have gained or lost the mark of a document that was changed."""
+def still_in_front(window: Any, call: Callable[[dict[str, Any]], Any], *, counts: bool = False) -> bool:
+    """`window`, as it was told: its title may have gained or lost the mark of a document that was changed. `counts`: or another number of
+    messages, another time; enough to look at it, not to act there."""
     def bare(w: dict[str, str]) -> tuple[Any, str]:
-        return w.get("app"), re.sub(r"[\s*●•]+", " ", str(w.get("title") or "")).strip()
+        title = str(w.get("title") or "")
+        return w.get("app"), re.sub(r"[\s*●•]+", " ", _still(title) if counts else title).strip()
     now = window_in_front(call)
     return bool(now) and isinstance(window, dict) and bare(window) == bare(now)
 
@@ -1164,12 +1177,17 @@ class Driver:
         return screen, raw
 
     def there(self) -> Screen:
-        """The window in front, only read: what the hands were at, and what the brain was shown, stay as they are."""
-        target, self.target = self.target, ""
-        try:
-            return self._capture("ax")[0]
-        finally:
-            self.target, self._ax_fresh_target = target, None   # computer_use has numbered its controls again
+        """The window in front, only read, and never another one: an empty Screen when it cannot be. What the hands were at, and what the brain
+        was shown, stay as they are."""
+        self._ax_fresh_target = None   # computer_use numbers its controls again
+        front = window_in_front(self.call).get("app")
+        if not front and len(front_windows(self.call) or []) > 1:   # any of them
+            return Screen()
+        for aim in ({}, {"app": front}):   # by itself, computer_use takes the one with the keyboard, or one of ours that is over it
+            screen = self._seen(self.call({"action": "capture", "mode": "ax", **aim}))
+            if not front or screen.app == front:
+                return screen
+        return screen if screen.hidden else Screen()
 
     def _controls_now(self) -> Optional[str]:
         self._ax_fresh_target = None
@@ -2561,7 +2579,10 @@ class Driver:
         if name in ("point", "draw", "show_text", "clear_drawings"):
             shown = dict(args)
             if name in ("point",) and args.get("element") is not None:
-                control = self.screen.controls.get(int(args["element"])) if str(args["element"]).isdigit() else None
+                meant = self.shown.controls.get(_number(args["element"]))   # its number is of that list: the window may have been read again since
+                control = _nearest(_namesakes(self.screen, meant), _centre(meant)) if meant is not None else None
+                if control is None and (meant is not None or args.get("x") is None):
+                    return {"ok": False, "error": "This control is not on the screen any more."}
                 centre = self.screen.position(control) if control is not None else None
                 if centre is not None:   # a frame around the whole control: x and y are its centre
                     wide, high = self.screen.area()   # type: ignore[misc]

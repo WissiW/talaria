@@ -1188,6 +1188,55 @@ def test_a_long_name_is_cut_in_its_caption(monkeypatch):
     assert frames(app)[0]["places"][0]["name"] == "Exporter la présentation avec toutes se…"
 
 
+def test_a_control_that_the_answer_of_computer_use_left_out_is_found_too(monkeypatch, tmp_path):
+    app = seer(monkeypatch)
+    rows = [{"index": n, "role": "AXButton", "label": f"Page {n}", "bounds": [10, 10 * n, 80, 8]} for n in range(1, 131)]
+    rows[119].update(label="Exporter", bounds=[900, 84, 96, 32])
+    rows[121].update(label="Compte FR76 3000 6000 0112 3456 7890 189")
+    kept = tmp_path / "elements.json"
+    kept.write_text(json.dumps({"elements": rows}))
+    app.hands.summary = json.dumps({"app": "Thunderbird", "width": 1000, "height": 500, "elements": rows[:100], "total_elements": 130, "elements_file": str(kept)})
+    app.see("Montre-moi où est le bouton Exporter")
+    assert app.wait("done") == QUIET and app.now == 15 and not app.asked
+    assert frames(app)[0]["places"] == [{"x": 900, "y": 84, "w": 96, "h": 32, "name": "Exporter"}] and frames(app)[0]["reach"] == 996
+    app.see("Montre-moi où est le virement", "behind-2")
+    app.wait("done", task_id="behind-2")
+    assert "130 bouton « Page 130 »" in sent(app) and "Compte [masqué]" in sent(app) and "3000 6000" not in sent(app)
+
+
+def test_what_a_field_holds_does_not_go_to_the_model(monkeypatch):
+    app = seer(monkeypatch, pointed([]))
+    draft, story = "Paul, je te confirme que Julie part lundi", "Il était une fois " + "très " * 30 + "loin"
+    app.hands.summary = FRAMES + f"  #7 AXTextArea '{draft}' @ (10, 200, 600, 200)\n  #8 AXTextField 'Zone de recherche' @ (10, 60, 200, 30)\n  #9 AXTextField 'Objet' @ (10, 100, 200, 30)\n  #10 AXStaticText '{story}' @ (10, 420, 600, 20)\n"
+    app.see("Montre-moi où est la corbeille")
+    assert app.wait("done") == said("nowhere")
+    assert draft not in sent(app) and all(name in sent(app) for name in ("Zone de recherche", "Objet", story[:80])) and story[:90] not in sent(app)
+    app.see(f"Où est {draft} ?", "behind-2")   # found here, it goes nowhere
+    app.wait("done", task_id="behind-2")
+    assert frames(app, "behind-2") and len(app.asked) == 1
+
+
+def test_a_word_of_a_name_is_enough_to_look_for_it(monkeypatch):
+    app = seer(monkeypatch, pointed([1]), reply("Rue de la Gare."))
+    app.hands.summary = "capture mode=ax 1000x500 app=Thunderbird window='Inbox'\n  #1 AXTextField 'Zone de recherche' @ (10, 60, 200, 30)\n  #2 AXStaticText 'Le train part de la gare' @ (10, 100, 200, 30)\n"
+    app.see("Où est la recherche ?")
+    assert app.wait("done") == QUIET and frames(app)[0]["places"][0]["name"] == "Zone de recherche"
+    app.see("Où est la gare ?", "behind-2")   # said in a text: no name of a place to press
+    assert app.wait("done", task_id="behind-2")["text"] == "Rue de la Gare." and not frames(app, "behind-2")
+
+
+def test_a_title_that_counts_is_still_that_window(monkeypatch, tmp_path):
+    app = seer(monkeypatch)
+    app.hands.windows = windows(("Thunderbird", "(2) Inbox"))
+
+    def transcribe(path):
+        app.hands.windows = windows(("Thunderbird", "(3) Inbox"))
+        return {"success": True, "transcript": "Montre-moi où est le bouton Exporter"}
+    hears(monkeypatch, tmp_path, transcribe)
+    speak(app, shows=True)
+    assert app.wait("done") == QUIET and frames(app)
+
+
 @pytest.mark.parametrize("change", ["moved", "gone", "renamed", "another app", "protected", "unreadable"])
 def test_the_frame_goes_as_soon_as_what_it_shows_is_not_there(monkeypatch, change):
     app = seer(monkeypatch)

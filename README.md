@@ -201,8 +201,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   its voice settings; the words go to the model you chose, and Talaria does not keep the recording. On a Mac, if the request
   is about the window in front, its picture goes too, with the names of the empty boxes of the whole page, even those you have
   to scroll to, and of the few buttons Talaria may press there. When you ask from your window where something is, and nothing in
-  it has that very name, the model gets the names of the controls of that window, with no picture. What your agent knows about
-  you goes only if it is needed. Nothing comes to us.
+  it has that very name, the model gets the names of the controls of that window, with no picture and nothing of what is written
+  in its fields. What your agent knows about you goes only if it is needed. Nothing comes to us.
 - **Your numbers and passwords are covered first:** the card numbers, IBANs, keys and passwords Talaria recognises, in what
   it reads on your screen, on a page or in your agent's notes. A number that looks like one of them may be covered too.
   Talaria can neither read a covered number out to you, nor copy it, nor type it.

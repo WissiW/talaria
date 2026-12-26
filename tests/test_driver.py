@@ -269,6 +269,47 @@ def test_drawings_go_to_the_companion():
     assert shown[-1]["args"] == {"element": 1, "x": 500, "y": 400, "label": "ici"}
 
 
+def test_what_is_pointed_at_is_what_its_number_meant_when_the_brain_saw_it():
+    shown, hands = [], Hands("capture mode=ax 1000x500 app=Thunderbird\n  #1 AXButton 'Options' @ (10, 10, 80, 30)\n  #2 AXButton 'Exporter' @ (200, 10, 80, 30)\n")
+    d = driver(hands, show=shown.append)
+    hands.summary = "capture mode=ax 1000x500 app=Thunderbird\n  #1 AXButton 'Retour' @ (10, 10, 80, 30)\n  #2 AXButton 'Supprimer' @ (400, 10, 80, 30)\n  #3 AXButton 'Exporter' @ (200, 40, 80, 30)\n"
+    wait, point = {"call_id": "a", "name": "wait", "args": {"seconds": 1}}, {"call_id": "b", "name": "point", "args": {"element": 2, "label": "ici"}}
+    assert d.run([wait, point], lambda: False)[-1]["result"]["ok"]
+    assert [round(shown[-1]["args"][side]) for side in "xy"] == [240, 110] and d.screen.controls[2].label == "Supprimer"
+    hands.summary = hands.summary.replace("'Exporter'", "'Importer'")   # gone: nothing is framed in its place
+    shown.clear()
+    assert not d.run([wait, point], lambda: False)[-1]["result"]["ok"]
+    assert not d.run([{**point, "args": {"element": 9}}], lambda: False)[-1]["result"]["ok"] and not [m for m in shown if m["type"] == "overlay"]
+
+
+class Seen(Hands):
+    """Hermes's own way: with no name, the first window of the list; with one, the first of that app."""
+
+    def __init__(self, *windows):
+        super().__init__()
+        self.windows = [{"window_id": n, "app_name": app, "title": title, **more} for n, (app, title, more) in enumerate(windows, 1)]
+        self.names = {}
+
+    def __call__(self, args):
+        if args["action"] == "capture":
+            app = args.get("app") or self.windows[0]["app_name"]
+            self.summary = f"capture mode=ax 1000x500 app={app}\n" + "".join(f"  #{n} AXButton '{name}' @ (10, {40 * n}, 80, 30)\n" for n, name in enumerate(self.names.get(app, ()), 1))
+        return super().__call__(args)
+
+
+def test_what_is_read_is_the_window_in_front_or_nothing():
+    ours = [("Talaria.exe", "Talaria overlay", {"z_index": 9}), ("Talaria.exe", "Talaria", {"z_index": 8})]
+    hands = Seen(*ours, ("winword.exe", "Cours", {"z_index": 5}), ("mailer.exe", "Inbox", {"z_index": 4}))
+    d = driver(hands)
+    hands.names = {"Talaria.exe": ["Fermer"], "winword.exe": ["Exporter"], "mailer.exe": ["Salaires"]}
+    assert [c["name"] for c in d.there().places().values()] == ["Exporter"]   # ours are always on top
+    hands.names["winword.exe"] = []
+    assert not d.there().places() and d.screen.controls is not None   # it says nothing: never the window behind it
+    hands.windows = [{**w, "z_index": 0} for w in hands.windows[2:]]   # X11, and nobody knows which one has the keyboard
+    hands.names["winword.exe"] = ["Exporter"]
+    assert not d.there().places()
+
+
 def test_what_only_reads_the_window_in_front_leaves_the_hands_as_they_were():
     hands = Hands()
     d = driver(hands)

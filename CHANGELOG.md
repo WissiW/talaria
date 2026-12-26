@@ -4,10 +4,9 @@ What changes for the person using Talaria, version by version. Dates are when th
 
 ## Unreleased
 
-- Ask from your window where a button is ("Show me where the Export button is") and Talaria draws a frame around it, large enough
-  for a room to see, for up to 15 seconds. No question first, and nothing is clicked, typed or opened. The frame goes as soon as the
-  window moves or changes, or when you press Esc. If it is not in that window, Talaria says so.
-- In a conversation too, what Talaria points at now has a frame around the whole of it.
+- Ask from your window where something is ("Show me where the Export button is") and Talaria draws a frame around it, large enough
+  for a room to see: no question first, and nothing is clicked. It goes after 15 seconds, with Esc, or when the window moves or
+  changes. In a conversation, what Talaria points at has that frame too.
 
 ## 0.18.1 — 2026-12-26
 

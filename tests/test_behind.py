@@ -1252,7 +1252,7 @@ def test_what_moved_while_the_model_thought_is_not_framed_where_it_was(monkeypat
 
 
 BUBBLE = """
-const { Behind } = require(process.argv[1] + '/behind'), { Session } = require(process.argv[1] + '/session')
+const { Behind } = require(process.argv[1] + '/behind'), { Session } = require(process.argv[1] + '/session'), { onScreen } = require(process.argv[1] + '/places')
 const nothing = () => {}, some = own => new Proxy(own, { get: (_, name) => own[name] || nothing })
 const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
 let now = 0
@@ -1260,10 +1260,17 @@ const brain = some({ send, running: () => true })
 const session = new Session({ brain, voice: some({}), hermes: some({}), history: some({}), clock: () => now, later: nothing, ui: some({
   changed: () => { const last = session.items.at(-1); if (last && last.kind === 'talaria') send({ shown: 'capsule', text: last.text }) } }) })
 const behind = new Behind({ brain, clock: () => now, later: nothing, ui: some({ idle: () => 2,
-  changed: ({ phase, said, text }) => send({ shown: phase, said, text }), front: (...asked) => session.front(...asked) }) })
+  changed: ({ phase, said, text }) => send({ shown: phase, said, text }), front: (...asked) => session.front(...asked),
+  mark: (places, reach) => {   // as main.js, on a screen of 500 points whose pixels are half of them
+    const found = onScreen(places, reach, { platform: 'linux', display: { scaleFactor: 2, size: { width: 500 } } })
+    send({ shown: 'frames', text: 'frames', places: found })
+    return found.length > 0
+  },
+  unmark: () => send({ shown: 'none', text: 'none' }) }) })
 const does = {
   speak: () => { now += 1000; behind.press(); now += 1000; behind.press(); behind.onAudio(behind.id, 'd2VibQ==') },
-  yes: () => { now += 1000; behind.yes() }
+  yes: () => { now += 1000; behind.yes() },
+  close: () => behind.close()
 }
 require('readline').createInterface({ input: process.stdin }).on('line', line => {
   const message = JSON.parse(line)
@@ -1280,6 +1287,40 @@ def boom():
     raise RuntimeError("no")
 
 
+class Talk:
+    """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
+
+    def __init__(self, monkeypatch, *turns, hands):
+        self.page = subprocess.Popen(["node", "-e", BUBBLE, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib")],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        self.late = threading.Timer(20, self.page.kill)
+        self.late.start()
+        self.app, self.seen, self.sent = App(monkeypatch, *turns, hands=hands, out=self.page.stdin), [], []
+
+    def __enter__(self):
+        self.until("ready")
+        return self
+
+    def __exit__(self, *_):
+        self.late.cancel()
+        self.page.kill()
+        self.page.wait()
+
+    def until(self, text):
+        for line in self.page.stdout:
+            if "shown" not in (message := json.loads(line)):
+                self.sent.append(message)
+                self.app.lines.put(line)
+                continue
+            self.seen.append(message)
+            if message["text"] == text:
+                return message
+
+    def does(self, what):
+        self.page.stdin.write(json.dumps({"does": what}) + "\n")
+        self.page.stdin.flush()
+
+
 @pytest.mark.parametrize("heard, turns, there, shown, after", [
     ("Quelle heure est-il à Tokyo ?", [reply("Vingt heures.")], INBOX, "Vingt heures.", None),
     ("", [], INBOX, "Je n’ai rien entendu.", None),
@@ -1292,42 +1333,42 @@ def boom():
     ("Clique sur Écrire", [reply("", ("look", {}))], None, OPEN, None)],
     ids=["answered", "nothing said", "their agent", "personal", "personal, failed", "an app", "in front", "another window since", "no window known"])
 def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, heard, turns, there, shown, after):
-    """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
     if not shutil.which("node"):
         pytest.skip("node is missing")
     hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard})
     monkeypatch.setattr(driver, "app_called", lambda name, platform: name if name == "notes" else "")
     hands = Hands()
     hands.windows = windows(tuple(there.values())) if there else []
-    bubble = subprocess.Popen(["node", "-e", BUBBLE, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib")],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
-    late = threading.Timer(20, bubble.kill)
-    late.start()
-    try:
-        app = App(monkeypatch, *turns, hands=hands, out=bubble.stdin)
-        seen = []
-
-        def until(text):
-            for line in bubble.stdout:
-                if "shown" not in (message := json.loads(line)):
-                    app.lines.put(line)
-                    continue
-                seen.append(message)
-                if message["text"] == text:
-                    return message
-
-        def does(what):
-            bubble.stdin.write(json.dumps({"does": what}) + "\n")
-            bubble.stdin.flush()
-        until("ready")
-        does("speak")
-        last = until(shown)
-        assert last and last["said"] == heard and "Lilas" not in json.dumps(seen), seen
+    with Talk(monkeypatch, *turns, hands=hands) as bubble:
+        bubble.does("speak")
+        last = bubble.until(shown)
+        assert last and last["said"] == heard and "Lilas" not in json.dumps(bubble.seen), bubble.seen
         if after:
             hands.windows = windows(("Slack", "#equipe")) if after == GONE else hands.windows
-            does("yes")
-            assert until(after)["shown"] == "capsule" and bool(hands.calls) is (after != GONE)
-    finally:
-        late.cancel()
-        bubble.kill()
-        bubble.wait()
+            bubble.does("yes")
+            assert bubble.until(after)["shown"] == "capsule" and bool(hands.calls) is (after != GONE)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_the_bubble_frames_what_the_brain_found_until_it_is_told_or_closed(monkeypatch, tmp_path, closed):
+    if not shutil.which("node"):
+        pytest.skip("node is missing")
+    heard = ["Montre-moi où est le bouton Envoyer", "Montre-moi où est le bouton Imprimer"]
+    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard.pop(0)})
+    now, go = [0.0], threading.Event()
+    with Talk(monkeypatch, pointed([]), hands=Hands(FRAMES)) as bubble:
+        def sleep(seconds):
+            go.wait(5)
+            now[0] += seconds
+        bubble.app.driver.sleep, bubble.app.driver.clock = sleep, lambda: now[0]
+        bubble.does("speak")
+        assert bubble.until("frames")["places"] == [{"x": 450, "y": 225, "w": 40, "h": 20, "name": "Envoyer"}]   # pixels, that its screen counts by two
+        if closed:
+            bubble.does("close")
+        else:
+            go.set()
+        assert bubble.until("none") and bubble.until("")["shown"] == "idle"
+        go.set()
+        bubble.does("speak")   # and the next one is heard
+        assert bubble.until(brain.SPOKEN["nowhere"]["fr"])["said"] == "Montre-moi où est le bouton Imprimer"
+        assert [m["type"] for m in bubble.sent] == ["task", *(["cancel"] if closed else []), "task"] and not [s for s in bubble.seen if s["shown"] == "asking"]

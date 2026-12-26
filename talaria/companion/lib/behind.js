@@ -1,6 +1,7 @@
 'use strict'
 // A request from any window: a press, the words, a press, then the answer in writing in a bubble at the top (top.html). Their window
-// keeps the keyboard. The brain sees nothing of the screen (class Behind in brain.py). No Electron here, as in session.js.
+// keeps the keyboard. The brain sees nothing of the screen, but to find what they ask to be shown (class Behind in brain.py). No Electron
+// here, as in session.js.
 
 const { L, clean, cleanChoices, isQuestion } = require('./words')
 

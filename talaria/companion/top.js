@@ -55,5 +55,5 @@ window.talaria.on('top:state', state => {
 
 bubble.addEventListener('click', () => send('top:read'))   // a personal answer
 yes.addEventListener('click', event => { if (event.detail) send('top:yes') })   // a real click, as in the capsule
-no.addEventListener('click', () => send('top:close'))
+no.addEventListener('click', () => send('top:no'))
 close.addEventListener('click', () => send('top:close'))

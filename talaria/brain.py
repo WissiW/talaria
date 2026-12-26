@@ -68,6 +68,8 @@ app → brain {"type": "results", "id", "shown"}, how many it drew, or "why". Th
 On Windows and Linux: brain → app {"type": "show", "id", "places": [{"x", "y", "w", "h", "name"}], "reach"}, once, in the driver's coordinates;
 "reach": the right edge of all that was read there, which tells their scale under Wayland. It takes no answer. The frames go with the "done" or the
 "error" of that id: after 15 s, or as soon as what they show has moved or gone. That "done" is "quiet": true, as on the Mac.
+A name no app has, on Windows and Linux: "needs": "app" carries "app", the one that sounds like it, to be asked for by its name; after a yes, the task comes
+back with that "app". The Mac app does this itself: "names" in "ready" are those known here, that it leaves to this side.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -206,6 +208,8 @@ Do what was asked, nothing more:
 what it contains. Never change a setting, a switch or a theme unless the user asked for that very change.
 - Asked to open an app: act steps=[open_app], say="<App> est ouvert." and nothing more. Never type or calculate anything in it, never make up numbers, names \
 or text the user did not give.
+- No app has that name: if it is plainly a site or a folder, open that. Else it was misheard: never open another app in its place, unless its name is \
+plainly the same, written otherwise; finish, say the name you heard and ask which one they mean.
 - « Je ne le vois pas », « c'est pas sur mon écran »: the window is hidden. Bring that app in front again, look at the \
 screenshot, and say honestly what you see.
 - Address the user the way they address you: to someone who says « tu », say « tu », never « vous ».
@@ -2544,11 +2548,11 @@ class Behind(Brain):
                 self._hand(str(task["agent"]))
             if place:
                 self._show(place, text, task_id, window)
-            self._open(text, task_id, task.get("opens"), window)
+            self._open(text, task_id, task.get("opens"), window, str(task.get("app") or ""))
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
-                there = {"window": window} if window and over.args[0].get("needs") == "screen" else {}
+                there = {"window": window} if window and over.args[0].get("needs") in ("screen", "app") else {}
                 send({"type": "done", "id": task_id, "text": "", **over.args[0], **there})
 
     def _show(self, place: dict[str, Any], text: str, task_id: str, window: dict[str, str]) -> None:
@@ -2657,11 +2661,14 @@ class Behind(Brain):
                 break
         raise _Over({"quiet": True})
 
-    def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str]) -> None:
-        """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above."""
+    def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str], agreed: str = "") -> None:
+        """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above.
+        `agreed`: the app they said yes to."""
         gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
         opens = here is not None and gesture.get("do") == "open"
         call = self._opener(gesture, window) if opens and self.driver else None
+        if opens and self.driver and not call and (app := agreed or self._heard(gesture, text)):
+            call = {"name": "open_app", "args": {"name": app}}
         if call:
             self._allowed(str(call["args"].get("url") or ""))
         if call or opens and not self.driver:
@@ -2694,6 +2701,22 @@ class Behind(Brain):
         if app:
             return {"name": "open_app", "args": {"name": app}}
         return {"name": "open_url", "args": {"url": gesture["url"], **wait}} if gesture.get("url") else None
+
+    def _heard(self, gesture: dict[str, Any], text: str) -> str:
+        """The app whose name sounds like the one written down, when it can be no other; else it is asked for by its name. "": there is none."""
+        from .driver import _cached_apps, linux_apps, their_policy  # noqa: PLC0415 - Windows, Linux
+
+        names, every = gesture.get("names") or [], _cached_apps(self.driver.platform)
+        # Linux gives them in all languages: « Karten » is not what « curtain » means in English.
+        apps = every if self.driver.platform == "win32" else linux_apps(language=(os.environ.get("TALARIA_LANG") or "en")[:2])
+        # A name of the table is known, and « la porte » is a thing.
+        app, sure = (len(names) == 1 and not gesture["article"] and not gesture["url"] and gestures.heard(names[0], apps, text)) or ("", True)
+        policy = their_policy(self.setting)
+        if not app or any(policy.app_blocked(one, running=True) for one in (apps[app], *(name for name, its in {**every, **apps}.items() if its == apps[app]))):
+            return ""
+        if not sure:
+            raise _Over({"needs": "app", "app": app.title()})
+        return app
 
     def _allowed(self, order: str) -> None:
         """A protected site is refused before the question, with the reason: their lists of now."""
@@ -3587,7 +3610,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         sound = sound or volume.find()
     direct = Direct(volume.Sound(sound) if sound else None, send, handed=driver is not None,
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
-    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds),
+    send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
           **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
 
     calls.send = send

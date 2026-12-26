@@ -454,6 +454,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("I have your answer. Click to read it.", "Tengo tu respuesta. Haz clic para leerla.", "Ich habe deine Antwort. Klick, um sie zu lesen."),
     "J'ai besoin de l'écran quelques secondes.":
         ("I need the screen for a few seconds.", "Necesito la pantalla unos segundos.", "Ich brauche den Bildschirm ein paar Sekunden."),
+    "Tu veux dire %@ ?":
+        ("Do you mean %@?", "¿Quieres decir %@?", "Meinst du %@?"),
     "D'ici, je n'ai pas accès à tes mails. Je regarde à l'écran ?":
         ("I can't reach your mail from here. Shall I look on the screen?", "Desde aquí no puedo ver tus correos. ¿Miro en la pantalla?", "Von hier komme ich nicht an deine Mails. Soll ich am Bildschirm nachsehen?"),
     "D'ici, je n'ai pas accès à tes messages. Je regarde à l'écran ?":

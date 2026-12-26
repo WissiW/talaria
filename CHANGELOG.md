@@ -8,6 +8,9 @@ What changes for the person using Talaria, version by version. Dates are when th
   its own capsule, with its name: no question first, and nothing is clicked. It goes after 15 seconds, with Esc, or when the window
   moves or changes. In a conversation, what Talaria points at has that edge too; on Windows and Linux, on your main screen only, and on
   Windows those you share your screen with do not see that one.
+- Ask from your window for an app whose name was heard wrong (“Metz” for Hermes): when only one app can be meant it opens,
+  and when in doubt Talaria asks at once, by its name, “Do you mean Hermes?”. Ask to open something else, and that question
+  does not come back.
 
 ## 0.18.1 — 2026-12-26
 

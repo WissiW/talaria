@@ -28,7 +28,7 @@ import webbrowser
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Optional
 
 from .companion_setup import own_environment
@@ -83,6 +83,8 @@ _LAUNCHER_RE = re.compile(r"(?i)^(?:search(?:host|app|ui)|startmenu\w*|krunner|u
 # The box that runs any command, however its keys are written: Win+R, Alt+F2. Not cmd+r, which is ctrl+r here.
 _RUN_BOX = "Talaria never opens the box that runs commands: use open_app to open an application."
 _RUN_BOX_RE = re.compile(r"(?i)^\W*(?:(?:[lr]?win(?:dows)?(?:\W?key)?|super|⊞)\W+r|(?:alt|option|opt)\W+f2)\W*$")
+_ADMIN_WINDOW = ("The window in front runs as administrator, so Windows ignores Talaria's clicks and keys there. "
+                 "Do not retry: tell the user to handle this window themselves or switch to another window.")
 # A search field's name, once folded: its first word, a channel can be called « recherche », and somebody Suchitra or Buscaglia.
 _SEARCH_FIELD_RE = re.compile(r"^(?:(?:champ|zone|barre|campo|barra|cuadro) de )?(?:recherche[rz]?|search(?:es|ing|(?: ?(?:box|bar|field|input|term)))?|busca(?:r|dor)?|busqueda"
                               r"|such(?:en?|feld|leiste|box|begriffe?|eingabe|text|wort|maschine|anfrage))(?![a-z])")
@@ -905,6 +907,92 @@ def _namesakes(screen: Screen, control: Control) -> list[Control]:
     return [c for c in screen.controls.values() if (c.role, c.label) == (control.role, control.label)]
 
 
+def _win_token_elevated(advapi32: Any, kernel32: Any, proc_handle: Any) -> Optional[bool]:
+    """Return True/False for a Win32 process handle's TokenElevation, True on ACCESS_DENIED, else None."""
+    import ctypes  # noqa: PLC0415
+
+    tok = ctypes.c_void_p()
+    if not advapi32.OpenProcessToken(proc_handle, 0x0008, ctypes.byref(tok)):
+        return True if ctypes.get_last_error() == 5 else None
+    try:
+        val, size = ctypes.c_uint32(), ctypes.c_uint32()
+        if not advapi32.GetTokenInformation(tok, 20, ctypes.byref(val), 4, ctypes.byref(size)):
+            return True if ctypes.get_last_error() == 5 else None
+        return bool(val.value)
+    finally:
+        kernel32.CloseHandle(tok)
+
+
+def window_elevated(app: str = "", title: str = "") -> bool:
+    """True on Windows when the active window runs as administrator while Talaria does not (UIPI drops input).
+
+    Uses TokenElevation (covers standard 'Run as administrator' apps; UIAccess high-IL tools are still checked
+    downstream by cua-driver). When `app` or `title` is supplied from the captured screen, requires the foreground
+    HWND to match either the process image stem or the window title to avoid unrelated-window refusals.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes  # noqa: PLC0415
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.restype = ctypes.c_int
+        k32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+        k32.QueryFullProcessImageNameW.restype = ctypes.c_int
+        u32.GetForegroundWindow.restype = ctypes.c_void_p
+        u32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        u32.GetWindowThreadProcessId.restype = ctypes.c_uint32
+        u32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+        u32.GetWindowTextW.restype = ctypes.c_int
+        adv.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+        adv.OpenProcessToken.restype = ctypes.c_int
+        adv.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        adv.GetTokenInformation.restype = ctypes.c_int
+
+        if _win_token_elevated(adv, k32, k32.GetCurrentProcess()) is True:
+            return False
+        hwnd = u32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = ctypes.c_uint32()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value <= 0 or pid.value == os.getpid():
+            return False
+
+        tbuf = ctypes.create_unicode_buffer(512)
+        tlen = u32.GetWindowTextW(hwnd, tbuf, len(tbuf))
+        fg_title = tbuf.value[:tlen].strip().casefold() if tlen > 0 else ""
+        want_app = PureWindowsPath(app).stem.casefold() if app.strip() else ""
+        want_title = title.strip().casefold()
+
+        handle = k32.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            if ctypes.get_last_error() != 5:
+                return False
+            if want_app or want_title:
+                return bool(fg_title and ((want_title and want_title == fg_title) or (want_app and want_app in fg_title)))
+            return True
+        try:
+            if want_app or want_title:
+                ebuf = ctypes.create_unicode_buffer(520)
+                elen = ctypes.c_uint32(len(ebuf))
+                fg_stem = PureWindowsPath(ebuf.value).stem.casefold() if k32.QueryFullProcessImageNameW(handle, 0, ebuf, ctypes.byref(elen)) and ebuf.value else ""
+                if not ((want_app and fg_stem == want_app) or (want_title and fg_title and want_title == fg_title)):
+                    return False
+            return _win_token_elevated(adv, k32, handle) is True
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:
+        return False
+
+
 class Driver:
     """Runs the brain's calls on this computer through `computer_use`, with Talaria's rails."""
 
@@ -912,7 +1000,8 @@ class Driver:
                  show: Optional[Callable[[dict[str, Any]], None]] = None, platform: str = sys.platform,
                  sleep: Callable[[float], None] = time.sleep, browser: Callable[[str], Any] = open_address,
                  launch: Optional[Callable[..., dict[str, Any]]] = None, clock: Callable[[], float] = time.monotonic,
-                 snap: Optional[Callable[[], Optional[dict[str, Any]]]] = None):
+                 snap: Optional[Callable[[], Optional[dict[str, Any]]]] = None,
+                 elevated: Optional[Callable[[str, str], bool]] = None):
         self.raw_call = call
         self.policy = policy
         self.approvals = approvals
@@ -923,6 +1012,7 @@ class Driver:
         self.launch = launch or open_app
         self.clock = clock
         self.snap = snap
+        self.elevated = elevated if elevated is not None else window_elevated
         self.screen = Screen()
         self.target = ""   # the app Talaria opened in this request; "" = the window in front
         self.seen: list[str] = []    # the names on screen at the last look: what a `read` step compares with
@@ -2155,6 +2245,8 @@ class Driver:
                 self._look(with_image=False)
             if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
                 return refused
+            if self.platform == "win32" and self.elevated(self.screen.app, self.screen.title):
+                return {"ok": False, "refused": True, "error": _ADMIN_WINDOW}
         intent = str(args.get("intent") or "").strip().lower() or "none"   # any word but "none" is a reason to wait
         if name == "click":
             control, point = self._target(args)

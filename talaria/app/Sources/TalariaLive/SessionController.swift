@@ -3560,13 +3560,16 @@ final class SessionController {
         return out
     }
 
-    /// The whole of it in a frame, where it is now, until their window changes. Not on the main thread.
-    private func show(_ control: ScreenControl, _ label: String) {
-        let frame = (elements.relocate(control) ?? control).frame, own = control.told == ElementMap.unnamed ? "" : elements.covered(control.told) as? String ?? ""
+    /// The whole of it in a frame, where it is now, until their window changes. False: it is not there any more. Not on the main thread.
+    private func show(_ control: ScreenControl, _ label: String) -> Bool {
+        let now = elements.relocate(control)
+        guard now != nil || Self.heedsMac && Marks.stands(control) else { return false }
+        let frame = (now ?? control).frame, own = control.told == ElementMap.unnamed ? "" : elements.covered(control.told) as? String ?? ""
         let place = Marks.Place(frame: frame, name: label.isEmpty ? own : label)
         var still = { true }   // a trial never depends on what this Mac shows
         if Self.heedsMac, let app = Inspector.frontApp(), let window = Inspector.frontWindow(of: app) { still = Marks.watch([place], in: window, of: app) }
         DispatchQueue.main.async { if !self.stopRequested { self.marks.show([place], adding: true, still: still) } }
+        return true
     }
 
     /// What counts a few seconds, as a question when nobody is there to see them; or keys that delete, in a text or a page.
@@ -3592,8 +3595,7 @@ final class SessionController {
         case "point":
             let label = elements.covered(args["label"] as? String ?? "") as? String ?? ""   // for a room to read: its number stays covered
             if let id = number(args["element"]).map({ Int($0) }), let control = elements.control(id) {
-                show(control, label)
-                return ["ok": true]
+                return show(control, label) ? ["ok": true] : ["ok": false, "error": "This control is not on the screen any more."]
             }
             guard let point else { return ["ok": false, "error": "element, or x and y, are required."] }
             overlay.ring(point, label: label.isEmpty ? nil : label, seconds: 6)

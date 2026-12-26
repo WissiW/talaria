@@ -66,7 +66,7 @@ On a Mac: brain → app {"type": "show", "id"}: what can be read in their window
 in front any more). Then brain → app {"type": "show", "id", "ids"}: a frame around each of these, 8 at most, after all was checked again;
 app → brain {"type": "results", "id", "shown"}, how many it drew, or "why". The life of that drawing is the app's.
 On Windows and Linux: brain → app {"type": "show", "id", "places": [{"x", "y", "w", "h", "name"}], "reach"}, once, in the driver's coordinates;
-"reach": the right edge of all that was read there, which tells their scale on Linux. It takes no answer. The frames go with the "done" or the
+"reach": the right edge of all that was read there, which tells their scale under Wayland. It takes no answer. The frames go with the "done" or the
 "error" of that id: after 15 s, or as soon as what they show has moved or gone. That "done" is "quiet": true, as on the Mac.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model

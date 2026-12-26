@@ -127,6 +127,11 @@ final class Marks {
 
     // MARK: Is it still there
 
+    /// What is at its centre has its name: a heavy window is not always read to its end. Not on the main thread.
+    static func stands(_ control: ScreenControl) -> Bool {
+        Inspector.element(at: control.center).map { key(Snapper.attributes(of: $0).name) == key(control.label) } ?? false
+    }
+
     /// To be asked again and again: their window is in front and has not moved, and each frame still has the same control under it. That last one
     /// has to fail twice in a row: something may pass over it. Not on the main thread. `back`: the self-test's own.
     static func watch(_ places: [Place], in window: AXUIElement, of app: NSRunningApplication, back: (() -> Bool)? = nil) -> () -> Bool {

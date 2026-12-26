@@ -10242,11 +10242,15 @@ enum SelfTest {
         func until(_ seconds: Double, _ done: () -> Bool) -> Bool { let limit = Date().addingTimeInterval(seconds); while Date() < limit { if done() { return true }; usleep(20_000) }; return done() }
         let room = Room(), marks = room.session.testMarks, account = "Compte FR76 3000 6000 0112 3456 7890 189"
         defer { room.close() }
-        var asked = 0, sent = Locked<[String]>([])
+        var asked = 0, sent = Locked<[String]>([]), last = Locked("")
         room.session.testShown = { _, _, _ in asked += 1; return true }
         look { marks.screens = { [NSRect(x: 0, y: 0, width: 1470, height: 956)] } }
-        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: "Exporter", frame: CGRect(x: 600, y: 300, width: 96, height: 32)), ScreenControl(id: 2, role: "AXButton", label: account, frame: CGRect(x: 100, y: 500, width: 400, height: 40))] }
-        room.session.testTask("montre", "Montre-moi le bouton Exporter") { message in sent.withLock { $0.append(message["type"] as? String ?? "") } }
+        let stood = { [ScreenControl(id: 1, role: "AXButton", label: "Exporter", frame: CGRect(x: 600, y: 300, width: 96, height: 32)), ScreenControl(id: 2, role: "AXButton", label: account, frame: CGRect(x: 100, y: 500, width: 400, height: 40))] }
+        ElementMap.testWindow = stood
+        room.session.testTask("montre", "Montre-moi le bouton Exporter") { message in
+            sent.withLock { $0.append(message["type"] as? String ?? "") }
+            last.withLock { $0 = "\(message)" }
+        }
         let told = until(8) { sent.wrappedValue.contains("task") }
         func frames() -> [(CGRect, String?)] { look { marks.testShapes.compactMap { if case .mark(let frame, let label) = $0 { return (frame, label) }; return nil } } }
         func point(_ calls: [[String: Any]]) {
@@ -10257,6 +10261,12 @@ enum SelfTest {
         let both = until(3) { frames().count == 2 }, drawn = frames()
         check("Chaque contrôle montré est entouré en entier, avec son nom, un numéro masqué le reste", told && both && drawn.map(\.0) == [CGRect(x: 600, y: 624, width: 96, height: 32), CGRect(x: 100, y: 416, width: 400, height: 40)]
               && drawn.map(\.1) == ["Exporter", "Compte \(Mask.mark)"] && asked == 0, "\(told), \(drawn), \(asked) question(s)")
+        look { marks.clear() }
+        ElementMap.testWindow = { [ScreenControl(id: 1, role: "AXButton", label: account, frame: CGRect(x: 600, y: 300, width: 96, height: 32))] }
+        point([["element": 1]])
+        let refused = until(3) { last.wrappedValue.contains("not on the screen any more") }
+        check("Un contrôle parti, un autre à sa place : rien n'est entouré, et le modèle le sait", refused && frames().isEmpty, "\(frames()), \(last.wrappedValue.prefix(300))")
+        ElementMap.testWindow = stood
         let ends: [(String, () -> Void)] = [("Échap", { room.session.testEscape() }), ("« Stop », écrit", { room.session.testType("stop") }), ("Un nouvel appui", { room.session.hush(true, shown: false); room.session.hush(false, shown: false) }),
                                             ("La fin de la conversation", { room.session.stop(reason: "") })]
         for (name, end) in ends {

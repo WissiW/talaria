@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .companion_setup import own_environment
+from .gestures import SETTINGS
 from .i18n import short, tr
 from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks, kind,
                      ends_line, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
@@ -1132,15 +1133,15 @@ class Driver:
                     return True if new or own and len(front) == 1 else None if own else False   # among several with no order: nobody knows
             self.sleep(0.15)
 
-    def _address_in_front(self, before: Optional[list[tuple[Any, str, str]]], web: bool) -> Optional[bool]:
+    def _address_in_front(self, before: Optional[list[tuple[Any, str, str]]], web: bool, wait: float) -> Optional[bool]:
         """Waits for the window an address opens in: another one in front, or the same with another title. Whether it was seen;
         None when that cannot be known."""
-        self._page_at = self.clock() + PAGE_WAIT
+        self._page_at, until = self.clock() + PAGE_WAIT, self.clock() + wait
         while True:
             front = front_windows(self.call)
             if before is not None and any(w not in before and (not web or on_web(w[1], w[2])) for w in front or []):
                 return True
-            if (left := self._page_at - self.clock()) <= 0:
+            if (left := until - self.clock()) <= 0:
                 return None if before is None or front is None else False
             self.sleep(min(0.1, left))
 
@@ -2437,14 +2438,16 @@ class Driver:
                     return {"ok": False, "refused": True, "error": off_limits(domain)}
                 if shows:
                     self._open_site(_mark(args), cancelled)
-            before = front_windows(self.call)
+            before, wait = front_windows(self.call), _mark(args).get("wait", PAGE_WAIT)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):
                     return {"ok": False, "error": "ms-settings: links open on Windows only."}
+                if (app := next((name for name in SETTINGS if self.policy.app_blocked(name, running=True)), "")):
+                    return {"ok": False, "refused": True, "error": off_limits(app), "app": app}
                 os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
-                return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, web=False))}
+                return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, False, wait))}
             self.browser(url)
-            return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, web=True))}
+            return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, True, wait))}
         if name == "wait":
             seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
             return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}

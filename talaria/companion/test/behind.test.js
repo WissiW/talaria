@@ -11,11 +11,11 @@ const { L, WORDS, useLanguage } = require('../lib/words')
 function rig () {
   let now = 5000
   const timers = []
-  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, running: true, starts: 0, state: null }
+  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, idle: 9, running: true, starts: 0, state: null }
   r.behind = new Behind({
     brain: { send: m => { r.sent.push(m); return true }, running: () => r.running, start: () => { r.running = true; r.starts++ } },
     ui: { show: () => { r.shown = true }, hide: () => { r.shown = false }, changed: state => { r.state = state }, listen: id => r.mic.push(id), shut: keep => r.mic.push(keep),
-      busy: () => r.busy, locked: () => r.locked, front: (...asked) => r.front.push(asked) },
+      busy: () => r.busy, locked: () => r.locked, idle: () => r.idle, front: (...asked) => r.front.push(asked) },
     clock: () => now,
     later: (fn, ms) => timers.push([now + ms, fn])
   })
@@ -42,7 +42,7 @@ test('a press, the words, a press: they are shown, then the answer', () => {
   assert.deepEqual([r.state.phase, r.state.text, r.mic.at(-1)], ['thinking', L('behindSearch'), true])
   assert.equal(r.sent.length, 0, 'the page has not given the sound yet')
   r.behind.onAudio('behind-1', 'GkXf')
-  assert.deepEqual(r.sent, [{ type: 'task', id: 'behind-1', behind: true, audio: 'GkXf', mime: 'audio/webm' }])
+  assert.deepEqual(r.sent, [{ type: 'task', id: 'behind-1', behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false }])
   assert.equal(r.tell({ type: 'heard', id: 'behind-1', text: 'Quelle heure est-il à Tokyo ?' }), true)
   assert.deepEqual([r.state.said, r.state.text], ['Quelle heure est-il à Tokyo ?', L('behindSearch')])
   r.tell({ type: 'done', id: 'behind-1', text: 'Il est 21 h 04.' })
@@ -146,6 +146,49 @@ test('only something to open, done by the brain: no question, it says so and goe
   r.ask('Ouvre Coffre-fort', { text: 'Coffre-fort est protégé.' })
   r.pass(600000)
   assert.equal(r.shown, true, 'a refusal stays to be read')
+})
+
+test('something to open waits until their hands rest; if they do not, or too late, it is the question', () => {
+  const r = rig()
+  const asked = () => { const id = r.speak(); r.tell({ type: 'heard', id, text: 'Ouvre Notes' }); r.tell({ type: 'open', id }); return id }
+  const told = () => r.sent.filter(m => m.type === 'results')
+  let id = asked()
+  assert.deepEqual(told(), [{ type: 'results', id, opened: true }], 'at once when nothing is touched')
+  r.tell({ type: 'done', id, text: '', quiet: true })
+  r.idle = 0
+  id = asked()
+  r.pass(3000)
+  assert.deepEqual([told().length, r.state.phase], [1, 'thinking'], 'they type: a key would go to what opens')
+  r.idle = 1
+  r.pass(300)
+  assert.deepEqual(told().at(-1), { type: 'results', id, opened: true })
+  r.tell({ type: 'done', id, text: '', quiet: true })
+  r.idle = 0
+  id = asked()
+  r.pass(6000)
+  assert.deepEqual([told().length, told().at(-1)], [3, { type: 'results', id, opened: false }], 'they go on typing')
+  r.tell({ type: 'done', id, text: '' })
+  r.idle = 9
+  id = r.speak()
+  r.pass(31000)
+  r.tell({ type: 'open', id })
+  assert.deepEqual(told().at(-1), { type: 'results', id, opened: false }, 'half a minute after their words (the brain was starting, or slow to hear), they are at something else')
+  r.tell({ type: 'done', id, text: '' })
+  r.idle = 0
+  asked()
+  r.behind.close()
+  r.idle = 9
+  r.pass(1000)
+  assert.deepEqual([told().length, r.sent.at(-1).type], [4, 'cancel'], 'closed: nothing opens')
+})
+
+test('locked since: nothing opens behind the lock', () => {
+  const r = rig()
+  const id = r.speak()
+  r.locked = true
+  r.tell({ type: 'open', id })
+  r.pass(1000)
+  assert.deepEqual([r.shown, r.sent.map(m => m.type)], [false, ['task', 'cancel']])
 })
 
 test('nobody knows which window they spoke of: no question, a yes could do nothing', () => {

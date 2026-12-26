@@ -62,13 +62,13 @@ async function launch (t, { alone = true, platform = process.platform, config = 
   const screen = Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, size: { ...desk }, bounds: { x: 0, y: 0, ...desk }, workArea: { x: 0, y: 0, ...desk } }),
     getCursorScreenPoint: () => ({ ...mouse }), getDisplayNearestPoint: ({ x }) => x < beside.x ? screen.getPrimaryDisplay() : { id: 2, workArea: { ...beside } } })
-  const idle = { state: 'active' }
+  const idle = { state: 'active', seconds: 0 }
   const held = {}   // the keys this program has
   const electron = { app, BrowserWindow, screen, ipcMain: new EventEmitter(),
     // Electron refuses keys this program already has.
     globalShortcut: { register: (keys, press) => !taken(keys) && !held[keys] && Boolean(held[keys] = press), unregister: keys => { delete held[keys] }, unregisterAll () {} },
     desktopCapturer: { getSources: async () => [] },
-    powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => idle.state, getSystemIdleTime: () => 0 }),
+    powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleState: () => idle.state, getSystemIdleTime: () => idle.seconds }),
     session: { defaultSession: { setPermissionRequestHandler () {}, setPermissionCheckHandler () {} } } }
   const link = { started: 0, stopped: 0 }
   const brain = { sent: [], gone: null }   // gone: said when the brain has ended
@@ -453,7 +453,7 @@ test('the bubble: on the screen where the mouse is when it is called, until it c
 test('the bubble: its answers stay out of the conversation, and a yes opens the capsule without a voice', async t => {
   const r = await launch(t, { platform: 'linux' })
   const id = r.speak()
-  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm' }])
+  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false }])
   r.brain.tell({ type: 'heard', id, text: 'Ouvre la météo' })
   r.brain.tell({ type: 'done', id, text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } })
   assert.deepEqual([r.bubble().phase, (await r.state()).items], ['asking', []])
@@ -467,6 +467,16 @@ test('the bubble: its answers stay out of the conversation, and a yes opens the 
   assert.equal(r.capsule.ignored, false, 'Linux: the capsule takes the clicks, there is no voice to answer with')
   r.electron.ipcMain.emit('ui:choice', {}, 1)
   assert.equal(r.capsule.ignored, true)
+})
+
+test('the bubble: something to open waits for the time the system gives since the last key', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const id = r.speak(), told = r.brain.sent.length
+  r.brain.tell({ type: 'open', id })
+  assert.equal(r.brain.sent.length, told)
+  r.idle.seconds = 2
+  r.pass(1)
+  assert.deepEqual(r.brain.sent.at(-1), { type: 'results', id, opened: true })
 })
 
 test('the bubble: after a yes, the question their words were for goes with them', async t => {

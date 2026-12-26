@@ -1770,7 +1770,7 @@ enum SelfTest {
         func tap(_ right: CGFloat) { look { let glass = behind.pill.testLayout().glass; _ = behind.pill.testDrag(from: glass.maxX - right - Pill.size.width / 2, up: glass.height - 29, by: .zero) } }
         func yes() { wait(0.9); look { behind.pill.onYes?(0) } }  // the card has been there a moment
         func no() { look { behind.pill.onCancel?() } }
-        func fresh() { look { for number in 0..<200 { behind.withdraw("behind-\(number)") }; behind.tuck(); idle = 0; away = 0; full = false; presses = 0; spot = FakeSpot() }; wait(0.4) }
+        func fresh() { look { for number in 0..<1000 { behind.withdraw("behind-\(number)") }; behind.tuck(); idle = 0; away = 0; full = false; presses = 0; spot = FakeSpot() }; wait(0.4) }
         let screen = L("J'ai besoin de l'écran quelques secondes."), card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
         func carded(_ words: String) -> String { card + "\n" + words }
 
@@ -1825,6 +1825,13 @@ enum SelfTest {
             ask("Abre Notas luego", reads: false); wait(1); look { away = 31 }
             check("Une réponse tardive ne fait rien surgir : la question", until(6) { text() == screen } && did(before).isEmpty, "\(did(before)), \(text())")
             over()
+            // Another request is under way: it waits its turn, and still asks nothing.
+            before = session.testActions.count
+            ask("Cherche sur le réseau", reads: false); _ = until { text() == "Le réseau a coupé…" }
+            ask("ouvre YouTube", reads: false)
+            let asked = until(1) { text() == screen }
+            check("Une demande est en cours : le site s'ouvre après elle, sans question", !asked && until(6) { did(before) == ["open_url https://www.youtube.com"] }, "\(asked), \(did(before)), \(text())")
+            over()
             // They began to type as soon as the key was up: the monitor of the capsule was not there to see it. The key itself is no typing.
             for (ago, holds) in [(0.2, true), (0.7, false)] {
                 press(1.1); look { clock += 0.6; keyed = ago; ears.last?.onEnd?(.words("ouvre Notes")) }
@@ -1869,6 +1876,15 @@ enum SelfTest {
             wait(0.3); open("Coffre-fort"); wait(0.8)
             let refusal = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
             check("Une app protégée : refusée, avec la raison", names.wrappedValue == ["Notes"] && refusal.contains(L("« %@ » est protégé : Talaria ne l'ouvre pas.", "Coffre-fort")), "\(names.wrappedValue), \(refusal)")
+            let kept = Settings.shared.data.blockedApps
+            look { Settings.shared.applyGuard(["blocked_apps": ["Coffre-fort", "Réglages Système"]]) }
+            for page in ["", "sound"] {
+                look { _ = room.session.inFront("ouvre les réglages", opening: .settings(page)) }; wait(0.8)
+                let why = look { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
+                check("Les réglages protégés, \(page.isEmpty ? "entiers" : "une de leurs pages") : refusés, sous leur nom", names.wrappedValue == ["Notes"] && why.contains(L("« %@ » est protégé : Talaria ne l'ouvre pas.", AppFinder.called("Réglages Système") ?? "?")), "\(names.wrappedValue), \(why)")
+                names.wrappedValue = ["Notes"]
+            }
+            look { Settings.shared.applyGuard(["blocked_apps": kept]) }
             look { room.session.testOwnKey() }; open("Notes"); wait(0.7)
             let waited = names.wrappedValue.count == 1
             check("En train de taper : l'ouverture attend la fin", waited && until(2) { names.wrappedValue.count == 2 }, "\(waited), \(names.wrappedValue)")
@@ -1879,10 +1895,11 @@ enum SelfTest {
         }
 
         // The gate: a gesture asked behind is never made, whichever way it comes. Nor is an opening that is not sure, or not all of it.
-        AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
+        AppFinder.testInstalled = ["Notes", "Portail", "Coffre-fort", "Mail", "Musique"].map { ($0, URL(fileURLWithPath: "/Applications/Verif/\($0).app")) }
+            + [("Réglages Système", URL(fileURLWithPath: "/System/Applications/System Settings.app"))]
         defer { AppFinder.testInstalled = nil }
         for words in ["ferme la fenêtre", "valide", "descends", "clique sur Envoyer", "Trouve le bouton Envoyer", "Fais les gestes qu'il faut",
-                      "ouvre la porte", "ouvre notes de frais", "ouvre les réglages de la batterie", "ouvre Notes et écris bonjour"] {
+                      "ouvre l'onglet Notes", "ouvre un mail", "lance la musique", "ouvre la porte", "ouvre notes de frais", "ouvre les réglages de la batterie", "ouvre Notes et écris bonjour"] {
             let before = session.testActions.count
             ask(words)
             let asked = until { text() == screen }

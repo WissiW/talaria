@@ -109,10 +109,13 @@ T: dict[str, dict[str, Any]] = {
         more="noch|mehr|noch mehr", once_more="nochmal|noch mal|noch einmal|wieder", never="mach\\w*(?: (?!auf )\\w+){0,3} pause|(?<!auf )pause machen|(?:stell|dreh|setz)\\w* .*ein(?! (?:klein|bisschen|wenig|stuck))",
         open="offne|offnen|offnest du|aufmachen", start="starte|starten", goes="geh auf|geh zu|geh in|geh mal auf", settings="einstellungen|systemeinstellungen"),
 }
+# The settings app, under all of its names.
+SETTINGS = [name for words in T.values() for name in words["settings"].split("|")]
 PERCENT = "pour cent|pourcent|percent|per cent|por ciento|prozent"
 # The names one app has from one computer to the next. Common nouns that name no app (« le navigateur ») are left to the model.
 NAMES = """calculatrice|calculette|calculator|calculadora|rechner|taschenrechner;calendrier|calendar|agenda|calendario|kalender;plans|maps|cartes|mapas|karten;musique|music|musica|musik
 contacts|contactos|kontakte;rappels|reminders|recordatorios|erinnerungen;notes|notas|notizen;apercu|preview|vista previa|vorschau;textedit|editeur de texte|editor de texto|texteditor;chrome|google chrome
+edge|microsoft edge;firefox|firefox web browser;vs code|visual studio code
 word|microsoft word;excel|microsoft excel;powerpoint|microsoft powerpoint;outlook|microsoft outlook;teams|microsoft teams;moniteur d activite|activity monitor|monitor de actividad|aktivitatsanzeige
 photos|fotos;messages|mensajes|nachrichten;mail|courrier|correo;app store;terminal;facetime"""
 # The settings pages worth a direct way.

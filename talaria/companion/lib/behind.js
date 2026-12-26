@@ -12,12 +12,14 @@ const CLICK_MS = 500     // a click this soon was meant for what was there befor
 const LOCKED_MS = 1000
 const SLOW_MS = 8000     // to write their words down; a first time can download what does it
 const NOTHING_MS = 5000  // « Je n’ai rien entendu. », « C’est fait. »: not there to be kept
+const OPENS_MS = 30000   // this long after they spoke, they are at something else (as on the Mac)
+const REST_MS = 5000     // to stop typing; some Linux desktops never say it
 const ANSWER_MS = 120000 // words this soon after its own question answer it (as on the Mac)
 
 class Behind {
   constructor ({ brain, ui, clock = Date.now, later = setTimeout }) {
     this.brain = brain       // { send(message), start(), running() }
-    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, front(words, window, before) }
+    this.ui = ui             // { changed(state), show(), hide(), listen(id), shut(keep), busy() -> bool, locked() -> bool, idle() -> seconds, front(words, window, before) }
     this.clock = clock
     this.later = later
     this.phase = 'idle'      // idle | listening | thinking | asking | shown
@@ -56,8 +58,9 @@ class Behind {
     if (!audio) return this.nothing()
     this.say('thinking', L('behindSearch'))
     this.sent = true
+    this.spokeAt = this.clock()
     this.before = this.asked && this.clock() - this.asked.at < ANSWER_MS ? this.asked.before : undefined   // the question these words are for
-    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', ...(this.before ? { before: this.before } : {}) })
+    this.brain.send({ type: 'task', id, behind: true, audio, mime: 'audio/webm', opens: false, ...(this.before ? { before: this.before } : {}) })
     this.still(SLOW_MS, () => this.say('thinking', L('behindSlow')))
   }
 
@@ -79,10 +82,19 @@ class Behind {
     else if (message.type === 'heard') {
       this.asked = null
       this.say('thinking', L('behindSearch'), message.text)
-    } else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
+    } else if (message.type === 'open') this.opens(id)
+    else if (message.type === 'wait') this.say('thinking', message.text || L('behindSearch'))   // no network on this computer
     else if (message.type === 'error') this.reply(L('failed', String(message.error || '').replace(/\.$/, '')), message.personal)
     else if (message.type === 'done') this.answer(message)
     return true
+  }
+
+  /** The brain is about to open what they asked for: not under their typing, that would go there. Without that rest, it is the question. */
+  opens (id, until = this.clock() + REST_MS) {
+    if (this.ui.locked()) return this.close()
+    const now = this.clock(), rests = this.ui.idle() >= 1
+    if (!rests && now < until) return this.still(250, () => this.opens(id, until))
+    this.brain.send({ type: 'results', id, opened: rests && now - this.spokeAt <= OPENS_MS })
   }
 
   answer ({ text, needs, window, personal, choices, quiet }) {

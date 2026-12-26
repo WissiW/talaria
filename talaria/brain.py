@@ -55,10 +55,10 @@ computer or online as it is set there. brain → app {"type": "heard", "id", "te
 "look" is never asked there. "needs": "screen" carries "window": {"app", "title"}, the one in front when they spoke, left out when not known: the app
 then asks nothing. After a yes, its own task takes it along: with another one in front, nothing is done. "before": {"said", "asked", "personal"}, the
 question of its own that these words answer, in both tasks.
-Only something to open needs no question and no model. A Mac's app that can do it says "opens" in its task: brain → app {"type": "open", "id", "gesture"}
-(gestures.parse), app → brain {"type": "results", "id", "opened"}: whether it was found, and is on its way. "opens": true: the app reads these words as
-that alone, and has not found the name itself; not found here either, it is its question, never the model. On Windows and Linux it is opened from
-here. The "done" is then "quiet": true, with no text.
+Only something to open needs no question and no model. An app that can do it says "opens" in its task: brain → app {"type": "open", "id", "gesture"}
+(gestures.parse), app → brain {"type": "results", "id", "opened"}: on a Mac, whether it was found, and is on its way; on Windows and Linux, whether it
+may be opened from here now (they are not typing, nor gone). "opens": true: the app reads these words as that alone, and has not found the name
+itself; not found here either, it is its question, never the model. The "done" is then "quiet": true, with no text.
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -2407,9 +2407,6 @@ def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dic
     return {"language": ours}
 
 
-OPENS_WITHIN = 30.0   # seconds after they spoke: later (their words were long to write down), they are at something else
-
-
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
@@ -2465,7 +2462,7 @@ class Behind(Brain):
 
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
             receive: Callable[[str], Optional[dict[str, Any]]]) -> None:
-        window, self.began = self.in_front() if self.in_front else {}, time.monotonic()
+        window = self.in_front() if self.in_front else {}
         if "audio" in task:
             if not (heard := self._transcribed(str(task.get("id") or ""), task["audio"], send)):
                 return
@@ -2496,51 +2493,50 @@ class Behind(Brain):
                 self.said = text
                 self._allowed(str(task["agent"]))
                 self._hand(str(task["agent"]))
-            self._open(text, task_id, task.get("opens"))
+            self._open(text, task_id, task.get("opens"), window)
             super().run({key: task[key] for key in ("type", "id", "text") if key in task}, tell, receive)
         except _Over as over:
             if task_id not in self.cancelled:
                 there = {"window": window} if window and over.args[0].get("needs") == "screen" else {}
                 send({"type": "done", "id": task_id, "text": "", **over.args[0], **there})
 
-    def _open(self, text: str, task_id: str, here: Optional[bool]) -> None:
+    def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str]) -> None:
         """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above."""
+        gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
+        opens = here is not None and gesture.get("do") == "open"
+        call = self._opener(gesture, window) if opens and self.driver else None
+        if call:
+            self._allowed(str(call["args"].get("url") or ""))
+        if call or opens and not self.driver:
+            self.app({"type": "open", "id": task_id, "gesture": gesture})
+            if (self.receive(task_id) or {}).get("opened"):
+                raise _Over(self._opened(call, task_id) if call else {"quiet": True})
+        if call or here:   # the question, never the model with the hands
+            raise _Over({"needs": "screen"})
+
+    def _opened(self, call: dict[str, Any], task_id: str) -> dict[str, Any]:
+        """Windows and Linux: what became of it."""
         from .driver import their_policy  # noqa: PLC0415 - Windows, Linux
 
-        gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
-        opens = gesture.get("do") == "open"
-        if self.driver is None:
-            if opens and here is not None:
-                self.app({"type": "open", "id": task_id, "gesture": gesture})
-                if (self.receive(task_id) or {}).get("opened"):
-                    raise _Over({"quiet": True})
-            if here:
-                raise _Over({"needs": "screen"})
-            return
-        call = self._opener(gesture) if opens else None
-        if call is None:
-            return
-        self._allowed(str(call["args"].get("url") or ""))
-        if time.monotonic() - self.began > OPENS_WITHIN:
-            raise _Over({"needs": "screen"})
         self.driver.policy = their_policy(self.setting)   # the user's lists of now
         out = self.driver.run([call], lambda: task_id in self.cancelled)[0]["result"]
-        if out.get("refused") and "name" in call["args"]:
-            raise _Over({"text": spoken("protected_app", name=call["args"]["name"].title())})
-        # Not there after all: the question, never the model with the hands.
-        raise _Over({"needs": "screen"} if not out.get("ok") else {"text": spoken("unchecked")} if out.get("seen") is False else {"quiet": True})
+        if (name := out.get("refused") and (call["args"].get("name") or out.get("app"))):
+            return {"text": spoken("protected_app", name=name.title())}
+        return {"needs": "screen"} if not out.get("ok") else {"text": spoken("unchecked")} if out.get("seen") is False else {"quiet": True}
 
-    def _opener(self, gesture: dict[str, Any]) -> Optional[dict[str, Any]]:
+    def _opener(self, gesture: dict[str, Any], window: dict[str, str]) -> Optional[dict[str, Any]]:
         """The step that opens it here. None: no app has that very name, and it is no site of the list."""
-        from .driver import app_called  # noqa: PLC0415 - Windows, Linux
+        from .driver import _cached_apps, app_called, open_names  # noqa: PLC0415 - Windows, Linux
 
-        platform, page = self.driver.platform, gesture.get("settings")
+        platform, page, wait = self.driver.platform, gesture.get("settings"), {"_mark": {"wait": 3.0}}   # as on the Mac: no model looks again
         if page is not None and platform == "win32":
-            return {"name": "open_url", "args": {"url": "ms-settings:" + {"wifi": "network-wifi"}.get(page, page)}}
-        names = gesture["names"] if page is None else [] if page else [name for words in gestures.T.values() for name in words["settings"].split("|")]
-        if (app := next((name for name in names if app_called(name, platform)), "")):
+            return {"name": "open_url", "args": {"url": "ms-settings:" + {"wifi": "network-wifi"}.get(page, page), **wait}}
+        app = next((name for name in (gesture["names"] if page is None else [] if page else gestures.SETTINGS) if app_called(name, platform)), "")
+        if app and gesture.get("article") and gestures.fold(app) in open_names([(window.get("app", ""), window.get("title", ""))], _cached_apps(platform), lambda *_, **__: False):
+            return None   # « les photos » of the app in front
+        if app:
             return {"name": "open_app", "args": {"name": app}}
-        return {"name": "open_url", "args": {"url": gesture["url"]}} if gesture.get("url") else None
+        return {"name": "open_url", "args": {"url": gesture["url"], **wait}} if gesture.get("url") else None
 
     def _allowed(self, order: str) -> None:
         """A protected site is refused before the question, with the reason: their lists of now."""

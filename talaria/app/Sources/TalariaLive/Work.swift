@@ -153,16 +153,19 @@ final class Work {
         if Work.givesScreen(words) { return start(request) }
         let command = FastPath.parse(words)
         if case .open(let name) = command {
-            if let app = AppFinder.exact([name]), opens(request, .open(app.name)) { return }
-            if now == nil { request.more["opens"] = true; return send(request) }  // its brain knows the sites, the settings and other names, without the model
-        }
-        if let command, let hand = SessionController.hand(for: command) {
+            // The very name, right after the verb. « L'onglet Notes », « un mail », « les photos »: its brain reads those, without the model, and knows the sites,
+            // the settings and other names.
+            let said = " \(Snapper.normalize(words)) "
+            if ["ouvre", "ouvrir", "open"].contains(where: { said.contains(" \($0) \(name) ") }), let app = AppFinder.exact([name]), opens(request, .open(app.name)) { return }
+            request.more["opens"] = true
+        } else if let command, let hand = SessionController.hand(for: command) {
             // A simple command skips the brain, not the gate.
             _ = hands(hand.name, hand.args, request.id)
             return askScreen(request)
+        } else {
+            if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
+            asked = nil
         }
-        if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
-        asked = nil
         if now == nil { return send(request) }
         guard next == nil else { return top.show(notice(request, L("J'en ai déjà deux. Redemande-moi dans un instant."))) }
         next = request

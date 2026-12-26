@@ -610,7 +610,7 @@ def hears(monkeypatch, tmp_path, transcribe):
 
 
 def speak(app, task_id="behind-1", **more):
-    app.say(type="task", id=task_id, behind=True, **{"audio": VOICE, "mime": "audio/webm", **more})
+    app.say(type="task", id=task_id, behind=True, **{"audio": VOICE, "mime": "audio/webm", "opens": False, **more})
 
 
 def answers(app):
@@ -796,17 +796,30 @@ def test_anything_more_than_an_opening_is_not_told_as_one(monkeypatch, words, op
     assert not [m for m in app.told if m["type"] == "open"]
 
 
-def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: default, launch=None):
+class Bubble(io.StringIO):
+    """The companion's side: whether something may open, asked when it is about to."""
+    app, free = None, True
+
+    def write(self, line):
+        if (message := json.loads(line))["type"] == "open" and self.free is not None:
+            self.app.say(type="results", id=message["id"], opened=self.free)
+        return super().write(line)
+
+
+def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: default, launch=None, free=True):
     """Windows or Linux, with these apps in its menu, and what is opened there."""
-    menu = {"notes": "org.gnome.Notes", "bloc notes": "Notepad", "portail": "portail", "coffre fort": "coffre", "krunner": "org.kde.krunner", "parametres": "org.gnome.Settings"}
-    monkeypatch.setattr(driver, "app_called", lambda name, on: name if on == platform and name in menu else "")
+    menu = {"notes": "org.gnome.Notes", "bloc notes": "Notepad", "portail": "portail", "coffre fort": "coffre", "krunner": "org.kde.krunner", "parametres": "org.gnome.Settings",
+            "microsoft edge": "MSEdge", "mail": "org.mozilla.Thunderbird"}
+    monkeypatch.setattr(driver, "_cached_apps", lambda on: menu if on == platform else {})
     hands, opened = Hands(), []
 
     def opens(name, **more):
         opened.append(name)
         return launch(name) if launch else {"ok": False, "refused": True, "error": "protected"} if more["refuse"](name) else hands.opens(name)
-    app = App(monkeypatch, *turns, hands=hands, setting=setting)
-    app.hands = hands
+    out = Bubble()
+    app = App(monkeypatch, *turns, hands=hands, setting=setting, out=out)
+    out.app, out.free, app.hands, ask = app, free, hands, app.ask
+    app.ask = lambda *words, **more: ask(*words, **{"opens": False, **more})
 
     def shows(address):
         opened.append(address)
@@ -818,7 +831,7 @@ def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: d
 
 @pytest.mark.parametrize("platform, words, opened", [
     ("linux", "Tu peux ouvrir Notes, s'il te plaît ?", "notes"), ("win32", "Ouvre le Bloc-notes", "bloc notes"), ("win32", "Öffne Notizen", "notes"),
-    ("linux", "Ouvre YouTube", "https://www.youtube.com"), ("win32", "Abre YouTube", "https://www.youtube.com"),
+    ("linux", "Ouvre YouTube", "https://www.youtube.com"), ("win32", "Abre YouTube", "https://www.youtube.com"), ("win32", "Ouvre Edge", "microsoft edge"),
     ("win32", "Ouvre les réglages", "ms-settings:"), ("win32", "Ouvre les paramètres du wifi", "ms-settings:network-wifi"), ("linux", "Ouvre les réglages", "parametres")])
 def test_only_something_to_open_and_it_is_there_opens_at_once(monkeypatch, tmp_path, platform, words, opened):
     """No question, no model: nothing else could be done of it."""
@@ -832,7 +845,8 @@ def test_only_something_to_open_and_it_is_there_opens_at_once(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("platform, words", [("linux", "Ouvre la porte"), ("linux", "Ouvre notes de frais"), ("win32", "Ouvre mon dernier mail"), ("linux", "Ouvre Notes et écris bonjour"),
-                                             ("linux", "Ouvre les réglages du son"), ("linux", "Ferme Notes")])
+                                             ("linux", "Ouvre les réglages du son"), ("linux", "Ferme Notes"),
+                                             ("linux", "Ouvre l'onglet Notes"), ("win32", "Ouvre le lien Notes"), ("linux", "Ouvre un mail"), ("linux", "Ouvre le mail")])   # the last: of the app in front
 def test_what_is_not_surely_there_or_not_only_an_opening_still_asks(monkeypatch, platform, words):
     app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), platform=platform)
     app.ask(words)
@@ -852,18 +866,42 @@ def test_an_opening_nobody_saw_is_not_said_to_be_done(monkeypatch):
     assert app.wait("done")["text"] == brain.spoken("unchecked")
 
 
-def test_an_opening_that_comes_late_asks(monkeypatch):
-    app, out = opener(monkeypatch)
-    monkeypatch.setattr(brain, "OPENS_WITHIN", -1)
+def test_nothing_opens_before_the_bubble_says_that_their_hands_rest(monkeypatch):
+    """They type, the computer is locked, or it is too late: it alone knows."""
+    app, out = opener(monkeypatch, free=None)
     app.ask("Ouvre Notes")
-    assert app.wait("done")["needs"] == "screen" and out == [] and not app.asked
+    assert app.wait("open")["id"] == "behind-1" and not out
+    app.say(type="results", id="behind-1", opened=False)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "needs": "screen", "window": INBOX} and out == [] and not app.asked
 
 
-@pytest.mark.parametrize("words, says", [("Ouvre Coffre-fort", "« Coffre Fort » est protégé : Talaria ne l'ouvre pas."), ("Ouvre YouTube", "youtube.com est un site protégé"),
-                                         ("Ouvre les réglages", "« Parametres » est protégé")])
-def test_what_they_protect_is_refused_at_once_by_the_lists_of_now(monkeypatch, words, says):
+def test_a_bubble_of_before_is_never_asked(monkeypatch):
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": ""})), free=None)
+    app.ask("Ouvre Notes", opens=None)
+    assert app.wait("done")["needs"] == "screen" and out == [] and not [m for m in app.told if m["type"] == "open"]
+
+
+@pytest.mark.parametrize("after, how", [(2.0, {"text": "", "quiet": True}), (9.0, {"text": brain.SPOKEN["unchecked"]["fr"]})])
+def test_a_browser_that_was_closed_has_the_time_to_come(monkeypatch, after, how):
+    """No model looks again, as it does in front."""
+    app, _ = opener(monkeypatch)
+    now, came = [0.0], []
+
+    def sleep(seconds):
+        now[0] += seconds
+        if came and now[0] >= after:
+            app.hands.windows = [{"window_id": 9, "app_name": "firefox", "title": "YouTube — Firefox"}, *app.hands.windows]
+    app.driver.clock, app.driver.sleep, app.driver.browser = lambda: now[0], sleep, came.append
+    app.ask("Ouvre YouTube")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", **how} and came == ["https://www.youtube.com"]
+
+
+@pytest.mark.parametrize("platform, words, says", [
+    ("linux", "Ouvre Coffre-fort", "« Coffre Fort » est protégé : Talaria ne l'ouvre pas."), ("linux", "Ouvre YouTube", "youtube.com est un site protégé"),
+    ("linux", "Ouvre les réglages", "« Parametres » est protégé"), ("win32", "Ouvre les réglages", "« Parametres » est protégé"), ("win32", "Ouvre les réglages du son", "« Parametres » est protégé")])
+def test_what_they_protect_is_refused_at_once_by_the_lists_of_now(monkeypatch, platform, words, says):
     lists = {}
-    app, out = opener(monkeypatch, setting=lambda key, default: lists.get(key, default))
+    app, out = opener(monkeypatch, platform=platform, setting=lambda key, default: lists.get(key, default))
     app.wait("ready")
     lists.update(blocked_apps=["Coffre-fort", "Paramètres"], blocked_domains=["youtube.com"])
     app.ask(words)
@@ -936,7 +974,7 @@ let now = 0
 const brain = some({ send, running: () => true })
 const session = new Session({ brain, voice: some({}), hermes: some({}), history: some({}), clock: () => now, later: nothing, ui: some({
   changed: () => { const last = session.items.at(-1); if (last && last.kind === 'talaria') send({ shown: 'capsule', text: last.text }) } }) })
-const behind = new Behind({ brain, clock: () => now, later: nothing, ui: some({
+const behind = new Behind({ brain, clock: () => now, later: nothing, ui: some({ idle: () => 2,
   changed: ({ phase, said, text }) => send({ shown: phase, said, text }), front: (...asked) => session.front(...asked) }) })
 const does = {
   speak: () => { now += 1000; behind.press(); now += 1000; behind.press(); behind.onAudio(behind.id, 'd2VibQ==') },

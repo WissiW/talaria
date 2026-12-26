@@ -29,6 +29,12 @@ extension AppFinder {
         }
     }
 
+    /// The one the Mac shows for this app, when it is given by its bundle ID.
+    static func name(_ app: String) -> String {
+        let shown = app.contains(".") ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: app).map(shown) ?? "" : ""
+        return shown.isEmpty ? app : shown
+    }
+
     /// The apps there are of exactly these names, installed in the usual places or running from anywhere else.
     private static func named(_ names: [String]) -> [URL] {
         let wanted = Set(names.map(fold))

@@ -243,6 +243,7 @@ function start () {
     shut: keep => toTop('top:shut', keep),
     busy: () => session.phase !== 'idle' || Boolean(session.brainInfo && !session.brainInfo.behind),
     locked: ui.locked,
+    idle: ui.idle,
     front: (words, window, before) => session.front(words, window, before)
   } })
   brain = new Brain(brainCommand, {

@@ -43,11 +43,17 @@ test('capsule exposes ARIA live regions, localizes tool labels, and avoids re-an
   const path = require('node:path')
   const vm = require('node:vm')
   const html = fs.readFileSync(path.join(__dirname, '..', 'capsule.html'), 'utf8')
-  assert.match(html, /id="live-status"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
-  assert.match(html, /id="confirm-text"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/)
+  const css = fs.readFileSync(path.join(__dirname, '..', 'capsule.css'), 'utf8')
+  assert.match(html, /id="live-status"[^>]*class="sr-only"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
+  assert.match(html, /id="live-alert"[^>]*class="sr-only"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/)
+  assert.doesNotMatch(html, /id="confirm-text"[^>]*(?:role="alert"|aria-live=)/)
   assert.match(html, /id="confirm-left"[^>]*aria-hidden="true"/)
   assert.match(html, /id="keyboard"[^>]*aria-pressed="false"/)
+  assert.match(html, /id="mic"[^>]*aria-pressed="false"/)
   assert.doesNotMatch(html, /id="line"[^>]*aria-live=/)
+  assert.match(css, /#mic\[aria-pressed="true"\]/)
+  assert.doesNotMatch(css, /\bbutton\[aria-pressed="true"\]/)
+  assert.match(css, /\.sr-only\s*\{[^}]*position:\s*absolute/)
 
   const htmlIds = new Set([...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]))
 
@@ -106,62 +112,144 @@ test('capsule exposes ARIA live regions, localizes tool labels, and avoids re-an
     return { els, handlers }
   }
 
-  for (const [locale, kb, mic] of [
-    ['en-US', 'Keyboard', 'Mute microphone'],
-    ['fr-FR', 'Clavier', 'Couper le micro'],
-    ['es-ES', 'Teclado', 'Silenciar micrófono'],
-    ['de-DE', 'Tastatur', 'Mikrofon stummschalten'],
-    ['ja-JP', 'Keyboard', 'Mute microphone']
+  for (const [locale, kb, muteLabel, unmuteLabel] of [
+    ['en-US', 'Keyboard', 'Turn the mic off', 'Turn the mic on'],
+    ['fr-FR', 'Clavier', 'Couper le micro', 'Rouvrir le micro'],
+    ['es-ES', 'Teclado', 'Apagar el micrófono', 'Encender el micrófono'],
+    ['de-DE', 'Tastatur', 'Mikrofon ausschalten', 'Mikrofon einschalten'],
+    ['ja-JP', 'Keyboard', 'Turn the mic off', 'Turn the mic on']
   ]) {
-    const { els } = runCapsule(locale)
+    const { els, handlers } = runCapsule(locale)
     assert.equal(els.keyboard.title, kb)
     assert.equal(els.keyboard.getAttribute('aria-label'), kb)
-    assert.equal(els.mic.title, mic)
-    assert.equal(els.mic.getAttribute('aria-label'), mic)
+    assert.equal(els.mic.title, muteLabel)
+    assert.equal(els.mic.getAttribute('aria-label'), muteLabel)
+    assert.equal(els.mic.getAttribute('aria-pressed'), 'false')
+    handlers.state({ phase: 'live', mode: 'muted', mic: false, status: 'Muted' })
+    assert.equal(els.mic.title, unmuteLabel)
+    assert.equal(els.mic.getAttribute('aria-label'), unmuteLabel)
+    assert.equal(els.mic.getAttribute('aria-pressed'), 'true')
+    handlers.state({ phase: 'live', mode: 'listening', mic: true, status: 'Listening' })
+    assert.equal(els.mic.title, muteLabel)
+    assert.equal(els.mic.getAttribute('aria-label'), muteLabel)
+    assert.equal(els.mic.getAttribute('aria-pressed'), 'false')
   }
 
   const { els, handlers } = runCapsule('en-US')
-  // Mic mute toggle exposes WAI-ARIA pressed=true when muted, false when unmuted
+
+  // Status, action, and error lines all announce via #live-status
   handlers.state({ phase: 'live', mode: 'listening', mic: true, status: 'Listening' })
-  assert.equal(els.mic.getAttribute('aria-pressed'), 'false')
-  handlers.state({ phase: 'live', mode: 'muted', mic: false, status: 'Muted' })
-  assert.equal(els.mic.getAttribute('aria-pressed'), 'true')
+  assert.equal(els['live-status'].textContent, 'Listening')
+  handlers.state({ phase: 'live', mode: 'acting', mic: true, action: 'Opening Mail', items: [{ kind: 'action', text: 'Opening Mail' }] })
+  assert.equal(els['live-status'].textContent, 'Opening Mail')
+  handlers.state({ phase: 'idle', mode: 'error', status: 'Connection lost' })
+  assert.equal(els['live-status'].textContent, 'Connection lost')
 
   // Streaming user speech deltas, live speaking deltas, and countdown read-aloud deltas do NOT spam #live-status
   handlers.state({ phase: 'live', mode: 'listening', mic: true, items: [{ kind: 'you', text: 'Open' }] })
   const statusWritesBefore = els['live-status'].textWrites
   handlers.state({ phase: 'live', mode: 'listening', mic: true, items: [{ kind: 'you', text: 'Open the' }] })
   handlers.state({ phase: 'live', mode: 'speaking', mic: true, items: [{ kind: 'talaria', text: 'Sure,' }] })
-  handlers.state({ phase: 'live', mode: 'confirm', mic: true, countdown: { text: 'Delete file?', left: 3, ask: 1, yes: 'Yes', no: 'No' }, items: [{ kind: 'talaria', text: 'Delete' }] })
-  handlers.state({ phase: 'live', mode: 'confirm', mic: true, countdown: { text: 'Delete file?', left: 3, ask: 1, yes: 'Yes', no: 'No' }, items: [{ kind: 'talaria', text: 'Delete file?' }] })
+  handlers.state({ phase: 'live', mode: 'confirm', mic: true, writing: false, quiet: false, countdown: { text: 'Delete OK.txt?', left: 60, ask: 1, yes: 'Yes', no: 'No' }, items: [{ kind: 'talaria', text: 'Look at the screen', raw: 'Look at the screen' }] })
+  handlers.state({ phase: 'live', mode: 'confirm', mic: true, writing: false, quiet: false, countdown: { text: 'Delete OK.txt?', left: 59, ask: 1, yes: 'Yes', no: 'No' }, items: [{ kind: 'talaria', text: 'Look at the screen: shall I?', raw: 'Look at the screen: shall I?' }] })
   assert.equal(els['live-status'].textWrites, statusWritesBefore)
+  // When the voice already handles the question, #confirm-text renders visually while #live-alert stays empty (no double read / mic echo)
+  assert.equal(els['confirm-text'].textContent, 'Delete OK.txt?')
+  assert.equal(els['live-alert'].textContent, '')
+  assert.equal(els['live-alert'].textWrites, 0)
 
-  // Consecutive identical written replies separated by user speech still announce cleanly
-  handlers.state({ phase: 'live', mode: 'listening', mic: true, items: [{ kind: 'talaria', text: 'Done.' }] })
+  // Consecutive identical written replies separated by user speech still announce cleanly, and choice_hint is omitted when choices is empty
+  handlers.state({ phase: 'live', mode: 'listening', mic: true, choices: [], choice_hint: 'Say the number', items: [{ kind: 'talaria', text: 'Done.' }] })
+  assert.equal(els['live-status'].textContent, 'Done.')
   const writesDone1 = els['live-status'].textWrites
-  handlers.state({ phase: 'live', mode: 'listening', mic: true, items: [{ kind: 'you', text: 'again' }] })
-  handlers.state({ phase: 'live', mode: 'listening', mic: true, items: [{ kind: 'talaria', text: 'Done.' }] })
+  handlers.state({ phase: 'live', mode: 'listening', mic: true, choices: [], choice_hint: 'Say the number', items: [{ kind: 'you', text: 'again' }] })
+  handlers.state({ phase: 'live', mode: 'listening', mic: true, choices: [], choice_hint: 'Say the number', items: [{ kind: 'talaria', text: 'Done.' }] })
   assert.ok(els['live-status'].textWrites > writesDone1 && els['live-status'].textContent === 'Done.')
 
   // Settled reply / choice question + hint announces once in #live-status
   handlers.state({ phase: 'live', mode: 'listening', mic: true, question: 'Which one?', choice_hint: 'Say the number', choices: [{ title: 'One' }] })
   assert.equal(els['live-status'].textContent, 'Which one? Say the number')
 
-  // Countdown alert writes once across 3 -> 2 ticks, clears once when dismissed, and stays quiet on idle renders
-  handlers.state({ phase: 'live', mode: 'confirm', countdown: { text: 'Send mail?', left: 3, ask: 1, yes: 'Yes', no: 'No' } })
-  const writesAfterConfirm = els['confirm-text'].textWrites
-  handlers.state({ phase: 'live', mode: 'confirm', countdown: { text: 'Send mail?', left: 2, ask: 1, yes: 'Yes', no: 'No' } })
-  assert.equal(els['confirm-text'].textWrites, writesAfterConfirm)
+  // Silent confirmation in writing mode fills #live-alert once across ticks and clears once when dismissed
+  handlers.state({ phase: 'live', mode: 'confirm', writing: true, quiet: false, countdown: { text: 'Send mail?', left: 3, ask: 1, yes: 'Yes', no: 'No' } })
+  assert.equal(els['confirm-text'].textContent, 'Send mail?')
+  assert.equal(els['live-alert'].textContent, 'Send mail?')
+  const confirmWritesAfterConfirm = els['confirm-text'].textWrites
+  const alertWritesAfterConfirm = els['live-alert'].textWrites
+  handlers.state({ phase: 'live', mode: 'confirm', writing: true, quiet: false, countdown: { text: 'Send mail?', left: 2, ask: 1, yes: 'Yes', no: 'No' } })
+  assert.equal(els['confirm-text'].textWrites, confirmWritesAfterConfirm)
+  assert.equal(els['live-alert'].textWrites, alertWritesAfterConfirm)
   assert.equal(els['confirm-left'].textContent, '2 s')
-  handlers.state({ phase: 'live', mode: 'listening' })
+  handlers.state({ phase: 'live', mode: 'listening', writing: true, quiet: false })
   assert.equal(els['confirm-text'].textContent, '')
-  const writesAfterClear = els['confirm-text'].textWrites
-  handlers.state({ phase: 'live', mode: 'listening' })
-  assert.equal(els['confirm-text'].textWrites, writesAfterClear)
+  assert.equal(els['live-alert'].textContent, '')
+  const alertWritesAfterClear = els['live-alert'].textWrites
+  handlers.state({ phase: 'live', mode: 'listening', writing: true, quiet: false })
+  assert.equal(els['live-alert'].textWrites, alertWritesAfterClear)
+
+  // Quiet session (no voice) also fills #live-alert for ask confirmations
+  handlers.state({ phase: 'live', mode: 'confirm', writing: false, quiet: true, countdown: { text: 'Delete file?', left: 60, ask: 2, yes: 'Yes', no: 'No' } })
+  assert.equal(els['live-alert'].textContent, 'Delete file?')
+
+  // Timed countdown without ask (voice never speaks it) fills #live-alert once, and a spoken ask right after clears #live-alert
+  handlers.state({ phase: 'live', mode: 'confirm', mic: true, writing: false, quiet: false, countdown: { text: 'In terminal: npm test', left: 3 } })
+  assert.equal(els['live-alert'].textContent, 'In terminal: npm test')
+  const timedWrites = els['live-alert'].textWrites
+  handlers.state({ phase: 'live', mode: 'confirm', mic: true, writing: false, quiet: false, countdown: { text: 'In terminal: npm test', left: 2 } })
+  assert.equal(els['live-alert'].textWrites, timedWrites)
+  handlers.state({ phase: 'live', mode: 'confirm', mic: true, writing: false, quiet: false, countdown: { text: 'Send mail?', left: 60, ask: 3, yes: 'Yes', no: 'No' } })
+  assert.equal(els['confirm-text'].textContent, 'Send mail?')
+  assert.equal(els['live-alert'].textContent, '')
 
   // Keyboard toggle updates aria-pressed immediately and resets when session becomes idle
   els.keyboard.listeners.click()
   assert.equal(els.keyboard.getAttribute('aria-pressed'), 'true')
   handlers.state({ phase: 'idle', mode: 'idle' })
   assert.equal(els.keyboard.getAttribute('aria-pressed'), 'false')
+
+  // Real Session + capsule: voice-read confirmation never leaks into #live-status after Yes/done or reconnect,
+  // and losing the voice mid-countdown announces the written notice while filling #live-alert.
+  const { Session } = require('../lib/session')
+  const live = runCapsule('en-US')
+  const statusHistory = []
+  const alertHistory = []
+  let now = 1000
+  const session = new Session({
+    brain: { send () {}, start () {}, stop () {}, running: () => true },
+    voice: { use () {}, start () {}, answer () {}, instruct () {}, close () {}, speak () {}, respond () {}, note () {}, mute () {} },
+    ui: {
+      changed: () => {
+        live.handlers.state(session.snapshot())
+        if (live.els['live-status'].textContent) statusHistory.push(live.els['live-status'].textContent)
+        if (live.els['live-alert'].textContent) alertHistory.push(live.els['live-alert'].textContent)
+      },
+      chime () {}, show () {}, hide () {}, overlay () {}, escape () {}, snap: () => ({}), idle: () => 0, locked: () => false
+    },
+    hermes: { choose: () => ({ ok: true }), journal () {}, token: () => ({ ok: true, token: 't' }) },
+    history: { save () {} }, clock: () => now, later: () => {}
+  })
+  session.onBrain({ type: 'ready', model: 'm', provider: 'p', engine: 'gpt-live' })
+  session.start()
+  session.onVoiceReady()
+  session.voiceFor.d1 = 'd1'
+  session.sendTask('d1', 'Delete report.txt')
+  session.onBrain({ type: 'action', id: 'd1', call: { call_id: 'c1', name: 'click', args: { label: 'Delete' } } })
+  session.onBrain({ type: 'countdown', ask: 1, seconds: 60, text: 'Delete report.txt?' })
+  session.onVoiceText('Delete report.txt?')
+  now += 600
+  session.yes(1)
+  session.onBrain({ type: 'result', id: 'd1', call_id: 'c1', ok: true })
+  session.onBrain({ type: 'done', id: 'd1', text: 'Deleted.' })
+  session.onVoiceReconnecting(true)
+  session.onVoiceReconnecting(false)
+  assert.ok(!statusHistory.some(s => s.includes('Delete report.txt')), `stale spoken question leaked into #live-status: ${statusHistory}`)
+  assert.deepEqual(alertHistory, [])
+
+  // Voice drops during a second question: #live-alert fills and the written voice-lost notice announces in #live-status
+  session.voiceFor.d2 = 'd2'
+  session.sendTask('d2', 'Send mail')
+  session.onBrain({ type: 'countdown', ask: 2, seconds: 60, text: 'Send mail to Paul?' })
+  session.onVoiceClosed('Voice dropped.')
+  assert.equal(live.els['live-alert'].textContent, 'Send mail to Paul?')
+  assert.match(live.els['live-status'].textContent, /Voice dropped\./)
 })

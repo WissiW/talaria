@@ -518,6 +518,34 @@ test('Gemini Live chosen: the voice opens with a Hermes token once the brain say
   assert.deepEqual(r.tokens, [''])
 })
 
+test('Gemini Live: its ticket comes from the brain that runs already, and from Hermes when it says nothing', async () => {
+  const r = rig()
+  const settled = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', engine: 'gemini', tickets: true })
+  const [asked] = r.sent.filter(m => m.type === 'token')
+  assert.deepEqual([asked.resume, r.tokens], ['', []])
+  r.session.onBrain({ type: 'token', id: 'another', ticket: { ok: true, token: 'no' } })
+  await settled()
+  assert.equal(r.voiceUsed.started, undefined)
+  r.session.onBrain({ type: 'token', id: asked.id, ticket: { ok: true, token: 'yes', ws_url: 'wss://x', model: 'm' } })
+  await settled()
+  assert.deepEqual([r.voiceUsed.ticket.token, r.tokens], ['yes', []])
+  r.session.onGeminiRenew('handle')   // no answer this time
+  await settled()
+  assert.equal(r.sent.filter(m => m.type === 'token')[1].resume, 'handle')
+  r.tick(10000)
+  await settled()
+  assert.deepEqual([r.voiceUsed.ticket.token, r.tokens], ['t', ['handle']])
+  assert.ok(!JSON.stringify([r.session.snapshot(), r.saved]).includes('yes'), 'the ticket is written nowhere')
+})
+
+test('a session opens the connection to its model while the voice connects', () => {
+  const r = rig()
+  r.session.start()
+  assert.deepEqual(r.sent.map(m => m.type), ['warm'])
+})
+
 test('Gemini Live hands a request to the brain and gets the outcome as the call\'s answer', async () => {
   const r = rig()
   r.session.start()

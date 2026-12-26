@@ -458,7 +458,7 @@ test('the bubble: on the screen where the mouse is when it is called, until it c
 test('the bubble: its answers stay out of the conversation, and a yes opens the capsule without a voice', async t => {
   const r = await launch(t, { platform: 'linux' })
   const id = r.speak()
-  assert.deepEqual(r.brain.sent, [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false, shows: true }])
+  assert.deepEqual(r.brain.sent.filter(m => m.type !== 'warm'), [{ type: 'task', id, behind: true, audio: 'GkXf', mime: 'audio/webm', opens: false, shows: true }])
   r.brain.tell({ type: 'heard', id, text: 'Ouvre la météo' })
   r.brain.tell({ type: 'done', id, text: '', needs: 'screen', window: { app: 'Writer', title: 'Lettre' } })
   assert.deepEqual([r.bubble().phase, (await r.state()).items], ['asking', []])

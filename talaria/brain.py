@@ -2459,6 +2459,15 @@ def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dic
     return {"language": ours}
 
 
+def warm_hearing() -> None:
+    """What Hermes writes their words down with, when it runs on this computer, loads while they speak. Nothing to do for a service."""
+    try:
+        from speech.transcription.lease import warm_stt_provider  # noqa: PLC0415 - Hermes core, present at run time
+        warm_stt_provider()
+    except Exception:  # noqa: BLE001 - it loads with the words, as before
+        pass
+
+
 class Behind(Brain):
     """The requests of the held key. They start from the words alone; what is asked for on the way (what is known of the user, the
     window when it is a mail or a message, their agent) makes the answer personal: the app then waits for a click before it shows it."""
@@ -3631,7 +3640,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
 
     def ready(about: dict[str, Any]) -> None:
         send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
-              "fresh": born == _written() and time.time() - since < LIVES_S, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
+              "tickets": True, "fresh": born == _written() and time.time() - since < LIVES_S, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
     ready(about)
 
     calls.send = send
@@ -3681,6 +3690,10 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             elif kind == "warm":
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
+                if message.get("hears") is True:
+                    threading.Thread(target=warm_hearing, daemon=True).start()
+            elif kind == "token":
+                threading.Thread(target=ticket_here, args=(message,), daemon=True).start()
             elif kind == "guard":
                 threading.Thread(target=lambda: send({"type": "guard", "guard": commands._guard(setting)}), daemon=True).start()
             elif kind == "rtc":
@@ -3744,6 +3757,14 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             swap["complete"] = hermes_complete(str(result.get("model") or model), swap["provider"],
                                                effort=str(result.get("effort") or ""))
         send({"type": "chosen", "ref": message.get("ref"), **result})
+
+    def ticket_here(message: dict[str, Any]) -> None:
+        """Gemini Live's single-use ticket, from this running process: no Hermes to start for it (Windows, Linux)."""
+        try:
+            ticket = commands.token_payload(setting, resume=str(message.get("resume") or ""), hands="brain")
+        except Exception as exc:  # noqa: BLE001 - said by the app
+            ticket = {"ok": False, "error": live_rtc._scrub(exc)}
+        send({"type": "token", "id": message.get("id"), "ticket": ticket})
     threading.Thread(target=reader, daemon=True).start()
 
     def receive(task_id: str) -> Optional[dict[str, Any]]:

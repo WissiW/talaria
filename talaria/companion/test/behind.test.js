@@ -13,9 +13,9 @@ const PLACES = [{ x: 1210, y: 84, w: 96, h: 32, name: 'Exporter' }]
 function rig () {
   let now = 5000
   const timers = []
-  const r = { sent: [], mic: [], front: [], shown: false, busy: false, locked: false, idle: 9, running: true, starts: 0, state: null, boxes: null, onScreen: true }
+  const r = { sent: [], warmed: [], mic: [], front: [], shown: false, busy: false, locked: false, idle: 9, running: true, starts: 0, state: null, boxes: null, onScreen: true }
   r.behind = new Behind({
-    brain: { send: m => { r.sent.push(m); return true }, running: () => r.running, start: () => { r.running = true; r.starts++ } },
+    brain: { send: m => { (m.type === 'warm' ? r.warmed : r.sent).push(m); return true }, running: () => r.running, start: () => { r.running = true; r.starts++ } },
     ui: { show: () => { r.shown = true }, hide: () => { r.shown = false }, changed: state => { r.state = state }, listen: id => r.mic.push(id), shut: keep => r.mic.push(keep),
       busy: () => r.busy, locked: () => r.locked, idle: () => r.idle, front: (...asked) => r.front.push(asked),
       mark: (...asked) => { if (r.onScreen) r.boxes = asked; return r.onScreen }, unmark: () => { r.boxes = null } },
@@ -38,6 +38,12 @@ function rig () {
   r.show = () => { const id = r.speak(); r.tell({ type: 'heard', id, text: 'Où est le bouton Exporter ?' }); r.tell({ type: 'show', id, places: PLACES, reach: 2496 }); if (r.onScreen) assert.ok(r.boxes); return id }
   return r
 }
+
+test('what writes their words down, and the connection to its model, get ready while they speak', () => {
+  const r = rig()
+  r.press()
+  assert.deepEqual([r.warmed, r.sent], [[{ type: 'warm', hears: true }], []])
+})
 
 test('a press, the words, a press: they are shown, then the answer', () => {
   const r = rig()

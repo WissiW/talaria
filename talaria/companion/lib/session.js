@@ -28,6 +28,7 @@ const PAUSE_MS = 5000
 const FORGOTTEN_MAX_MS = 300000
 const AGENT_MS = 900000      // the longest the Hermes agent works in the background (AGENT_TIMEOUT_S in brain.py)
 const RETRY_MS = 8000        // a computer just woken finds its network again within a few seconds
+const TICKET_MS = 10000      // the brain has not brought the voice's ticket by then: Hermes is asked for it
 const MAX_ITEMS = 400
 // The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
 // the reading time of the Mac app (closeTurn).
@@ -63,6 +64,8 @@ class Session {
     this.turn = 0
     this.taskTurn = {}       // request id → turn
     this.brainInfo = null
+    this.tickets = 0
+    this.ticketAsked = null
     this.about = {}          // what the page shows of the brain's settings
     this.pendingOffer = null
     this.call = ''           // the GPT-Live session: '', 'open' (asked for, maybe billed), 'closing' (the brain is told)
@@ -141,6 +144,7 @@ class Session {
     this.voiceNote = ''
     if (!quiet && this.hello) this.ui.chime()  // heard at once: the connection takes a second or two
     if (!this.brain.running()) this.brain.start()
+    this.brain.send({ type: 'warm' })   // the connection to its model opens while the voice connects, as on the Mac
     if (quiet) {
       this.goLive()
     } else if (this.brainInfo) {
@@ -214,8 +218,24 @@ class Session {
   /** What the session does when nothing runs. */
   rest () { return this.quiet || (this.mic && !this.writing) ? 'listening' : 'muted' }
 
+  /** The voice's single-use ticket: from the brain, that runs already. From Hermes, that takes a second to start, when that brain
+   * does not know how or says nothing. */
+  ticket (handle) {
+    const hermes = () => Promise.resolve(this.hermes.token(handle))
+    if (!this.brainInfo || !this.brainInfo.tickets || !this.brain.running()) return hermes()
+    return new Promise((resolve, reject) => {
+      const mine = this.ticketAsked = { id: `ticket-${++this.tickets}`, resolve }
+      this.brain.send({ type: 'token', id: mine.id, resume: handle || '' })
+      this.later(() => {
+        if (this.ticketAsked !== mine) return
+        this.ticketAsked = null
+        hermes().then(resolve, reject)
+      }, TICKET_MS)
+    })
+  }
+
   openGemini (handle) {
-    Promise.resolve(this.hermes.token(handle)).then(ticket => {
+    this.ticket(handle).then(ticket => {
       if (this.phase === 'idle') return
       if (!ticket || !ticket.ok || !ticket.token) { this.voiceFailed('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
       this.voice.gemini(ticket, this.mic)
@@ -904,6 +924,12 @@ class Session {
     const kind = message.type
     const id = String(message.id || '')
     switch (kind) {
+      case 'token':
+        if (this.ticketAsked && this.ticketAsked.id === id) {
+          this.ticketAsked.resolve(message.ticket)
+          this.ticketAsked = null
+        }
+        break
       case 'ready': {
         this.brainInfo = message
         this.agentRuns = false

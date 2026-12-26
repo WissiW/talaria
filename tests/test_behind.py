@@ -1468,4 +1468,4 @@ def test_the_bubble_frames_what_the_brain_found_until_it_is_told_or_closed(monke
         go.set()
         bubble.does("speak")   # and the next one is heard
         assert bubble.until(brain.SPOKEN["nowhere"]["fr"])["said"] == "Montre-moi où est le bouton Imprimer"
-        assert [m["type"] for m in bubble.sent] == ["task", *(["cancel"] if closed else []), "task"] and not [s for s in bubble.seen if s["shown"] == "asking"]
+        assert [m["type"] for m in bubble.sent if m["type"] != "warm"] == ["task", *(["cancel"] if closed else []), "task"] and not [s for s in bubble.seen if s["shown"] == "asking"]

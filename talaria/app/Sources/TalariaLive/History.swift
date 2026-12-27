@@ -66,26 +66,39 @@ enum History {
 }
 
 
-/// Writes each session into a conversation of the Hermes profile (`hermes talaria journal`), in the background, one
-/// run at a time; a session saved again while a run is going is written once that run ends.
+/// Writes each session into a conversation of the Hermes profile, in the background, one at a time: by the brain already running, else
+/// by a Hermes started for it (`hermes talaria journal`), which finds what is written already. A session saved again meanwhile is
+/// written once that is done.
 enum Journal {
     private static let queue = DispatchQueue(label: "talaria.journal")
-    private static var pending = Set<String>()  // touched on `queue` only
+    @Locked private static var pending = Set<String>()   // saved, not begun
+    @Locked private static var begun = Set<String>()     // the one being written
     /// A session opened by a Hermes conversation (talaria_do) is already written there.
     static var skip = false  // also set for good by the self-tests
 
+    /// What the brain made of it, nil without one that can; the same from a Hermes of its own; and one that goes on when the app has
+    /// quit. The self-test puts its own.
+    static var brain: (String) -> [String: Any]? = { _ in nil }
+    static var hermes: (String) -> [String: Any]? = { id in
+        HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "journal", id], timeout: 30)) }
+    }
+    static var leave: (String) -> Void = { HermesBridge.leave(["talaria", "journal", $0]) }
+
     static func write(_ id: String) {
-        guard !skip else { return }
-        queue.async {
-            guard pending.insert(id).inserted else { return }
-            queue.asyncAfter(deadline: .now() + 0.5) {
-                pending.remove(id)
-                guard let hermes = HermesBridge.hermesPath() else { return }
-                let answer = HermesBridge.lastJSON(HermesBridge.run(hermes, ["talaria", "journal", id], timeout: 30))
-                if (answer?["ok"] as? Bool) != true {
-                    Trace.log("JOURNAL \(id) : \(answer?["error"] as? String ?? "pas de réponse")")
-                }
+        guard !skip, $pending.withLock({ $0.insert(id).inserted }) else { return }
+        queue.asyncAfter(deadline: .now() + 0.5) {
+            begun = [id]
+            pending.remove(id)
+            let start = Date(), quick = brain(id), done = quick?["ok"] as? Bool == true, answer = done ? quick : hermes(id)
+            begun = []
+            if answer?["ok"] as? Bool == true {
+                Trace.log("JOURNAL \(id) : \(answer?["written"] as? Int ?? 0) demande(s) en \(Int(Date().timeIntervalSince(start) * 1000)) ms, \(done ? "par le cerveau" : "par un Hermes lancé pour ça")")
+            } else {
+                Trace.log("JOURNAL \(id) : \(answer?["error"] as? String ?? "pas de réponse")")
             }
         }
     }
+
+    /// The app quits: what is not written yet is left to a Hermes that goes on without it.
+    static func quit() { begun.union(pending).forEach(leave) }
 }

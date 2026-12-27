@@ -94,6 +94,16 @@ enum HermesBridge {
         guard group.wait(timeout: .now() + 2) == .success else { return "" }   // `collected` is the reader's until then
         return String(data: collected, encoding: .utf8) ?? ""
     }
+
+    /// Started, then on its own: nobody waits for it nor hears it, and it goes on when the app has quit.
+    static func leave(_ arguments: [String]) {
+        guard let hermes = hermesPath() else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: hermes)
+        process.arguments = arguments
+        (process.standardInput, process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, FileHandle.nullDevice)
+        try? process.run()
+    }
 }
 
 struct TalariaError: LocalizedError {

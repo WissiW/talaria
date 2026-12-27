@@ -1,12 +1,23 @@
 """journal: a Talaria session becomes a Hermes conversation, each request written once."""
+import errno
 import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace as NS
 
+import pytest
+
+from talaria import brain, journal
 from talaria.journal import sync, turns
 
 
 class Fake:
     def __init__(self):
-        self.sessions, self.titles, self.messages = [], {}, []
+        self.sessions, self.titles, self.messages, self.times = [], {}, [], []
 
     def create(self, sid, model):
         if sid not in self.sessions:
@@ -19,6 +30,10 @@ class Fake:
 
     def append(self, sid, role, content, at):
         self.messages.append((sid, role, content))
+        self.times.append(at)
+
+    def last(self, sid):
+        return [(role, content, at) for (at_sid, role, content), at in zip(self.messages, self.times) if at_sid == sid][-2:]
 
 
 def save(folder, items, sid="1700000000000"):
@@ -86,7 +101,7 @@ def test_one_long_conversation_gathers_every_session(tmp_path, monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "fr")
     fake = Fake()
     first = save(tmp_path, ITEMS, sid="1700000000001")
-    second = save(tmp_path, ITEMS, sid="1700000000002")
+    second = save(tmp_path, [{**item, "at": 2000} for item in ITEMS], sid="1700000000002")   # the same words, later
     assert sync(first, one=True, folder=tmp_path, writer_factory=lambda: fake)["session_id"] == "talaria_main"
     assert sync(second, one=True, folder=tmp_path, writer_factory=lambda: fake)["session_id"] == "talaria_main"
     assert fake.sessions == ["talaria_main"] and fake.titles == {"talaria_main": "Talaria"}
@@ -181,3 +196,176 @@ def test_what_was_written_before_is_covered_when_it_is_read(monkeypatch):
     end = journal.recent(chars=100_000)
     assert "Mon IBAN est [masqué]" in end and "3000" not in end
     assert "4242" not in journal.recent(), "cut in the middle of the number, nothing is left of it"
+
+
+# Another program, as `hermes talaria journal` beside the brain: it writes each message in a file, slowly, then what it answers.
+PROGRAM = """
+import json, os, sys, time
+from pathlib import Path
+from talaria import journal
+folder, sid, dies = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "dies"
+class Slow:
+    def create(self, sid, model): return True
+    def set_title(self, sid, text): pass
+    def append(self, sid, role, content, at):
+        with open(folder / "written", "a", encoding="utf-8") as out: out.write(content + "\\n")
+        if dies: os._exit(9)   # nothing is closed, nothing is let go of
+        time.sleep(0.05)
+print(json.dumps(journal.sync(sid, folder=folder, writer_factory=Slow)))
+"""
+
+
+def program(folder, sid, ends="ends"):
+    root = str(Path(journal.__file__).resolve().parents[1])
+    return subprocess.Popen([sys.executable, "-c", PROGRAM, str(folder), sid, ends], cwd=root, env={**os.environ, "PYTHONPATH": root}, stdout=subprocess.PIPE, text=True)
+
+
+def many(count):
+    return [{"turn": n, "kind": kind, "text": f"{kind} {n}"} for n in range(1, count + 1) for kind in ("you", "talaria")]
+
+
+def test_two_programs_at_once_write_each_request_once(tmp_path):
+    sid = save(tmp_path, many(10))
+    both = [program(tmp_path, sid) for _ in range(2)]
+    told = [json.loads(one.communicate(timeout=30)[0]) for one in both]
+    assert sorted(one["written"] for one in told) == [0, 10]
+    assert (tmp_path / "written").read_text(encoding="utf-8").splitlines() == [f"{kind} {n}" for n in range(1, 11) for kind in ("you", "talaria")]
+
+
+def test_a_program_that_dies_as_it_writes_keeps_nobody_waiting(tmp_path):
+    sid = save(tmp_path, many(3))
+    assert program(tmp_path, sid, "dies").wait(timeout=30) == 9
+    fake, since = Fake(), time.monotonic()
+    assert sync(sid, folder=tmp_path, writer_factory=lambda: fake)["written"] == 3 and len(fake.messages) == 6
+    assert time.monotonic() - since < 5
+
+
+@pytest.mark.parametrize("dies_at", [1, 2, 3, 4])
+def test_a_request_half_written_by_a_program_that_died_is_finished_not_written_twice(tmp_path, dies_at):
+    """The same words asked twice in a row are two requests."""
+    twice = [{"turn": n, "kind": kind, "text": kind, "at": n * 1000} for n in (1, 2) for kind in ("you", "talaria")]
+    fake, sid = Fake(), save(tmp_path, twice)
+    append = fake.append
+
+    def dies(*message):
+        append(*message)
+        if len(fake.messages) == dies_at:
+            raise KeyboardInterrupt   # after the message is there, before the mark says so
+    fake.append = dies
+    with pytest.raises(KeyboardInterrupt):
+        sync(sid, folder=tmp_path, writer_factory=lambda: fake)
+    fake.append = append
+    sync(sid, folder=tmp_path, writer_factory=lambda: fake)
+    assert [(role, words) for _, role, words in fake.messages] == [("user", "you"), ("assistant", "talaria")] * 2
+
+
+def test_nothing_is_written_while_another_program_is_still_at_it(tmp_path, monkeypatch):
+    sid, fake = save(tmp_path, ITEMS), Fake()
+    monkeypatch.setattr(journal, "PATIENCE_S", 0.1)
+    with journal._alone(tmp_path) as mine:
+        assert mine and sync(sid, folder=tmp_path, writer_factory=lambda: fake) == {"ok": False, "error": "busy"}
+    assert fake.messages == [] and sync(sid, folder=tmp_path, writer_factory=lambda: fake)["written"] == 1
+
+
+def test_a_disk_that_knows_no_locks_is_written_as_before(tmp_path, monkeypatch):
+    def refuses(held, on):
+        raise OSError(errno.ENOLCK, "no locks here")
+    monkeypatch.setattr(journal, "_lock", refuses)
+    assert sync(save(tmp_path, ITEMS), folder=tmp_path, writer_factory=Fake)["written"] == 1
+
+
+class App:
+    """The brain that runs, as the Mac app talks to it."""
+
+    def __init__(self, monkeypatch, settings=None, complete=None):
+        monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
+        monkeypatch.setattr(brain, "profile_memory", lambda: "")
+        self.settings, self.told, self.out = {} if settings is None else settings, threading.Condition(), []
+        inside, self.app = os.pipe()
+        self.stdin, self.ended = os.fdopen(inside, encoding="utf-8"), threading.Event()
+        threading.Thread(target=self.serve, args=(complete or (lambda *a, **k: NS(content="Voilà.", tool_calls=[])),), daemon=True).start()
+
+    def serve(self, complete):
+        brain.serve(lambda key, default: self.settings.get(key, default), stdin=self.stdin, stdout=self, complete=complete, dispatch=lambda name, args: "{}")
+        self.ended.set()
+
+    def write(self, text):
+        with self.told:
+            self.out.append(json.loads(text))
+            self.told.notify_all()
+
+    def flush(self):
+        pass
+
+    def says(self, **message):
+        os.write(self.app, (json.dumps(message) + "\n").encode())
+
+    def wait(self, kind, seconds=10):
+        with self.told:
+            assert self.told.wait_for(lambda: any(m["type"] == kind for m in self.out), seconds), (kind, self.out)
+            return next(m for m in self.out if m["type"] == kind)
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    """A session that takes as long to write as the test wants."""
+    go = NS(begun=threading.Event(), may=threading.Event(), done=[])
+
+    def sync(which, *, one=False):
+        go.begun.set()
+        assert go.may.wait(10)
+        go.done.append((which, one))
+        return {"ok": True, "written": 1, "session_id": f"talaria_{which}"}
+    monkeypatch.setattr(journal, "sync", sync)
+    return go
+
+
+def test_the_brain_writes_a_session_while_it_answers_a_request(monkeypatch, slow):
+    app = App(monkeypatch)
+    assert app.wait("ready")["journals"] is True
+    app.says(type="journal", ref=7, session="1700000000000")
+    assert slow.begun.wait(10)
+    app.says(type="task", id="t1", text="Quelle heure est-il à Tokyo ?", image="AAAA")
+    app.wait("done")
+    assert slow.done == [] and all(m["type"] != "journal" for m in app.out), "answered while the session is still being written"
+    slow.may.set()
+    assert app.wait("journal") == {"type": "journal", "ref": 7, "ok": True, "written": 1, "session_id": "talaria_1700000000000"}
+    app.says(type="quit")
+
+
+@pytest.mark.parametrize("end", ["quit", "gone"])
+def test_the_brain_finishes_what_it_writes_before_it_ends(monkeypatch, slow, end):
+    app = App(monkeypatch)
+    app.wait("ready")
+    app.says(type="journal", ref=1, session="1700000000000")
+    if end == "quit":
+        app.says(type="quit")
+    os.close(app.app)
+    assert slow.begun.wait(10) and not app.ended.wait(0.3)
+    slow.may.set()
+    assert app.ended.wait(10) and slow.done == [("1700000000000", False)]
+
+
+def test_whether_to_keep_anything_is_read_each_time(monkeypatch, slow):
+    slow.may.set()
+    settings = {"journal": True, "journal_one": True}
+    setting = lambda key, default: settings.get(key, default)
+    assert journal.keep("1", setting)["written"] == 1
+    settings["journal"] = False   # chosen on the page, or in Hermes, while the brain runs
+    assert journal.keep("2", setting) == {"ok": True, "written": 0, "off": True}
+    settings.update(journal=True, journal_one=False)
+    journal.keep("3", setting)
+    assert slow.done == [("1", True), ("3", False)]
+
+
+def test_a_failure_is_told_and_the_brain_goes_on(monkeypatch):
+    def fails(which, *, one=False):
+        raise ImportError("another Hermes")
+    monkeypatch.setattr(journal, "sync", fails)
+    app = App(monkeypatch)
+    app.wait("ready")
+    app.says(type="journal", ref=1, session="1700000000000")
+    assert app.wait("journal") == {"type": "journal", "ref": 1, "ok": False, "error": "ImportError: another Hermes"}
+    app.says(type="task", id="t1", text="Quelle heure est-il à Tokyo ?", image="AAAA")
+    app.wait("done")
+    app.says(type="quit")

@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Activity.shared.guided = Settings.shared.data.guided
         NotchEdge.shared.update()
+        Journal.brain = { [weak session] in session?.journal($0) }
         // Made now: it is told when the capsule leaves an agent at work, or when the Mac sleeps.
         behind.work?.looks = { [weak self] in if !CGPreflightScreenCaptureAccess() { self?.askOnce() } }
         holdKeys()
@@ -234,6 +235,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         link?.stop()
         behind.work?.end()
         session.stop(reason: L("Arrêté."), waitForRelease: true)
+        Activity.shared.ended()   // otherwise told a moment later: the app is gone by then
+        Journal.quit()
     }
 }
 

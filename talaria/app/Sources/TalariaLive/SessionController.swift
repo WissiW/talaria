@@ -1132,6 +1132,9 @@ final class SessionController {
         if let error = brain.start() { NSLog("Talaria Live: brain warm-up failed: \(error.localizedDescription)") }
     }
 
+    /// A session written into Hermes by the brain, when it runs (Journal).
+    func journal(_ id: String) -> [String: Any]? { brain.journal(id) }
+
     /// Another process takes its place, for a session already open too.
     private func replaceBrain() {
         brain.stop()

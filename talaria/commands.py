@@ -628,10 +628,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         return screen_cli(args, setting=setting, dispatch=dispatch, out=out)
     if command == "journal":
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
-        try:
-            result = journal.sync(str(args.session), one=bool(setting("journal_one", False))) if setting("journal", True) else {"ok": True, "written": 0, "off": True}
-        except Exception as exc:  # the app reads one JSON line, whatever happens
-            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        result = journal.keep(str(args.session), setting)
         out(json.dumps(result, ensure_ascii=False))
         return 0 if result.get("ok") else 1
     if command == "app":

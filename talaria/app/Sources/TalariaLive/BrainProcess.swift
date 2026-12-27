@@ -16,6 +16,9 @@ final class BrainProcess {
     private let lock = NSLock()
     private var pending = Data()
     private var errorTail = ""
+    @Locked private var journals = false                  // as it said when it started: one from before cannot
+    @Locked private var journaled: [String: Any]? = nil   // the last session it wrote into Hermes, or could not
+    @Locked private var journalRef = 0
 
     var isRunning: Bool { process?.isRunning ?? false }
 
@@ -30,6 +33,7 @@ final class BrainProcess {
 
     func start() -> Error? {
         asked = Date()
+        journals = false
         let process = Process()
         if let command = testCommand, let first = command.first {
             process.executableURL = URL(fileURLWithPath: first)
@@ -99,6 +103,20 @@ final class BrainProcess {
         }
     }
 
+    /// A session written into Hermes, which this process has all loaded: what became of it. Nil when it cannot, when it leaves before it
+    /// says, or when it takes too long. It waits, never on the main thread.
+    func journal(_ id: String, within seconds: TimeInterval = 20) -> [String: Any]? {
+        guard journals, let process, process.isRunning else { return nil }
+        journalRef += 1
+        let ref = journalRef, limit = Date().addingTimeInterval(seconds)
+        send(["type": "journal", "ref": ref, "session": id])
+        while self.process === process, process.isRunning, Date() < limit {
+            if let journaled, (journaled["ref"] as? NSNumber)?.intValue == ref { return journaled }
+            usleep(10_000)
+        }
+        return nil
+    }
+
     /// It may first have a voice to close, billed until then: Hermes gives up on that by itself. `waiting`: here, that long at most.
     func stop(waiting seconds: TimeInterval = 0) {
         guard let process, let input else { return }
@@ -125,6 +143,8 @@ final class BrainProcess {
         for line in lines {
             guard line.first == UInt8(ascii: "{"),
                   let message = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+            if message["type"] as? String == "journal" { journaled = message; continue }
+            if message["type"] as? String == "ready" { journals = message["journals"] as? Bool == true }
             onMessage?(message)
         }
     }

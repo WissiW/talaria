@@ -2,7 +2,7 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## 0.18.2 — 2026-12-26
+## 0.18.2 — 2026-12-27
 
 - Ask from your window where something is ("Show me where the Export button is") and Talaria draws a thin rainbow edge around it, as on
   its own capsule, with its name: no question first, and nothing is clicked. It goes after 15 seconds, with Esc, or when the window

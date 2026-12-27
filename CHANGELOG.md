@@ -2,6 +2,18 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.18.3 — 2026-12-27
+
+- Less waiting with many more models. The effort chosen on the Talaria page now reaches OpenAI, xAI, Gemini, DeepSeek, Z.AI, Kimi,
+  Groq, Cerebras, Fireworks, LM Studio and custom providers: many of them ignored it and thought at their usual length. “None” stops
+  the thinking where the service allows it, and asks for the shortest elsewhere. Nothing changes with Nous and OpenRouter.
+- DeepSeek and Kimi: Talaria now sends back what these services ask for between two steps, so a request can go on to its end.
+- Hermes sees at once that what is to be done on the screen goes to Talaria, and how to ask for it.
+- Windows: a text of several lines is pasted without the wait there was before.
+- Mac: in a window with a long list, what comes after the list is found, and made ready sooner while you hold the key.
+- Mac: keeping a conversation in Hermes no longer starts a second Hermes after each request, and the bubble no longer uses your
+  Mac once it is put away.
+
 ## 0.18.2 — 2026-12-27
 
 - Ask from your window where something is ("Show me where the Export button is") and Talaria draws a thin rainbow edge around it, as on

@@ -56,7 +56,7 @@ enum Mask {
     /// What makes the rules by name worth trying.
     private static let labels = re("(?i)pass|mdp|pwd|kennwort|contrase|secret|token|key|cl[ée]|clave|schl")
 
-    private static let ibanSizes: [String: Int] = {
+    static let ibanSizes: [String: Int] = {
         let table = Array("AD24AE23AL28AT20AZ28BA20BE16BG22BH22BR29BY28CH21CR22CY28CZ24DE22DK18DO28EE20EG29ES24FI18FO18FR27GB22GE22GI23GL18GR27GT28HR21HU28IE22IL23IQ23IS26IT27JO30KW30KZ20LB28LC32LI21LT20LU20LV21MC27MD24ME22MK19MR27MT31MU30NL18NO15PK24PL28PS29PT25QA29RO24RS22SA24SE24SI19SK24SM27ST25SV28TL23TN24TR26UA29VA22VG24XK20")
         return Dictionary(uniqueKeysWithValues: stride(from: 0, to: table.count, by: 4).map { (String(table[$0...$0 + 1]), Int(String(table[$0 + 2...$0 + 3]))!) })
     }()

@@ -1604,3 +1604,33 @@ def test_no_picture_without_pillow(monkeypatch):
     monkeypatch.setitem(sys.modules, "PIL", None)
     assert looked(paper((f"Carte {CARD}", at(1))), image)[1]["image"] == ""
     assert looked(paper(("Facture", at(1))), image)[1]["image"] == image
+
+
+def _typed(d, text, **args):
+    return d.run([{"call_id": "t", "name": "type_text", "args": {"text": text, **args}}], lambda: False)[0]["result"]
+
+
+def test_a_card_given_box_after_box_is_never_completed():
+    hands = Hands()
+    d = driver(hands)
+    assert all(_typed(d, "4242")["ok"] for _ in range(3))
+    before = sum(c['action'] == 'type' for c in hands.calls)
+    assert _typed(d, "4242")["refused"] and _typed(d, "4242")["refused"]   # nor when it is tried again
+    assert sum(c['action'] == 'type' for c in hands.calls) == before == 3
+    assert _typed(d, "Bonjour Sarah")["ok"] and _typed(d, "4242")["ok"]     # a word in between: these are other figures
+
+
+def test_a_card_in_one_text_cut_by_tabs():
+    assert _typed(driver(Hands()), "4242\t4242\t4242\t4242")["refused"]
+
+
+def test_the_cells_of_a_sheet_are_not_a_card():
+    d = driver(Hands(SUMMARY.replace("Thunderbird", "LibreOffice Calc")))
+    assert all(_typed(d, "4242")["ok"] for _ in range(5))
+
+
+def test_a_new_session_starts_with_no_piece():
+    d = driver(Hands())
+    assert all(_typed(d, "4242")["ok"] for _ in range(3))
+    d.new_session()
+    assert _typed(d, "4242")["ok"]

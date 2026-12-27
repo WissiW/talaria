@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from talaria import safety
-from talaria.safety import DEFAULT_BLOCKED_DOMAINS, Policy, contains_payment_secret
+from talaria.safety import DEFAULT_BLOCKED_DOMAINS, Policy, contains_payment_secret, payment_in_pieces, pieces_of
 
 POLICY = Policy()
 
@@ -34,6 +34,35 @@ def test_card_numbers(text):
 
 def test_iban():
     assert contains_payment_secret("GB82 WEST 1234 5698 7654 32") == "iban"
+
+
+@pytest.mark.parametrize("name", ["NordPass", "Keeper Password Manager", "Keeper Password Manager.exe", "RoboForm", "Strongbox", "Strongbox Pro", "KeePass", "KeePass.exe"])
+def test_other_password_managers(name):
+    assert POLICY.app_blocked(name) and POLICY.app_blocked(name, running=True)
+
+
+@pytest.mark.parametrize("name", ["Bookkeeper", "Goalkeeper Pro", "Roboflow", "Strong"])
+def test_names_that_look_like_one(name):
+    assert not POLICY.app_blocked(name, running=True)
+    assert POLICY.app_blocked("Keeper")   # opened by the start of its name
+
+
+@pytest.mark.parametrize("boxes, kind", [(["4242"] * 4, "card"), (["4242 4242", "4242-4242"], "card"), (["3782", "822463", "10005"], "card"), (list("4242424242424242"), "card"),
+                                         (["12", "28", "4242", "4242", "4242", "4242"], "card"), (["FR76", "3000", "6000", "0112", "3456", "7890", "189"], "iban")])
+def test_a_number_given_box_after_box(boxes, kind):
+    boxes = [pieces_of(box)[0] for box in boxes]
+    assert payment_in_pieces(boxes) == kind
+    assert all(payment_in_pieces(boxes[:n]) is None for n in range(len(boxes)))   # only the piece that completes it
+
+
+@pytest.mark.parametrize("boxes", [["4242"] * 3, ["4242", "4242", "4242", "4243"], ["06", "39", "98", "56", "78"], ["2024", "2025", "2026", "2027"], ["1111"] * 4, []])
+def test_other_figures_box_after_box(boxes):
+    assert payment_in_pieces(boxes) is None
+
+
+def test_words_are_no_pieces():
+    assert pieces_of("4242\t4242\n4242") == ["4242", "4242", "4242"] and pieces_of("fr76 3000") == ["FR763000"]
+    assert pieces_of("Bonjour Sarah") == [""] and pieces_of("4242\tBonjour Sarah\t4242") == ["4242", "", "4242"]
 
 
 @pytest.mark.parametrize("text", ["", "06 39 98 56 78", "4111 1111 1111 1112", "commande 2026-12-19", "12 × 8 = 96"])

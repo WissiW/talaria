@@ -437,6 +437,20 @@ enum SelfTest {
               refused("Payment card number", "4111 1111 1111 1111") && refused("IBAN du virement", "FR7630006000011234567890189")
                   && refused("Paiement", "https://www.paypal.com/") && !refused("Paiement", "24 euros"),
               "Payment card number, IBAN du virement, Paiement")
+        let boxes = { (texts: [String], app: String) -> Bool in   // the last one is refused, and only that one
+            guardian.forgetPieces()
+            guardian.testHere = SafetyGuard.Here(app: [app])
+            defer { guardian.testHere = nil; guardian.forgetPieces() }
+            for text in texts.dropLast() { if refused("", text) { return false }; guardian.typed(text) }
+            return refused("", texts.last ?? "")
+        }
+        let four = Array(repeating: "4242", count: 4)
+        let stopped = [four, ["3782", "822463", "10005"], ["4242\t4242\t4242\t4242"], ["FR76", "3000", "6000", "0112", "3456", "7890", "189"]].filter { !boxes($0, "Mail") }
+        let free = [["4242", "4242", "Bonjour Sarah", "4242", "4242"], ["2024", "2025", "2026", "2027"]].filter { boxes($0, "Mail") }
+        check("Garde-fous : une carte ou un IBAN donnés case après case ne sont jamais complétés", stopped.isEmpty && free.isEmpty, "passés : \(stopped), arrêtés à tort : \(free)")
+        check("Garde-fous : d'autres gestionnaires de mots de passe",
+              guardian.protects(["NordPass", ""], running: true) && guardian.protects(["Keeper Password Manager"], running: true) && guardian.protects(["RoboForm"], running: true)
+                  && guardian.protects(["Strongbox Pro"], running: true) && !guardian.protects(["Bookkeeper"], running: true), "NordPass, Keeper, RoboForm, Strongbox / Bookkeeper")
         Settings.shared.applyGuard(["confirm_words": SettingsData().confirmWords])  // the app's own list, not the one kept on this Mac
         let asks = ["Senden", "Nachricht senden", "Absenden", "Löschen", "Papierkorb leeren", "Bezahlen", "Zahlungspflichtig bestellen", "Jetzt kaufen",
                     "Überweisung ausführen", "Veröffentlichen", "Enviar", "Eliminar", "Borrar", "Vaciar papelera", "Pagar ahora", "Comprar", "Transferir", "Publicar",
@@ -9529,6 +9543,10 @@ enum SelfTest {
         Settings.shared.applyGuard(lists)
         let rules = Settings.shared.rules.consent, unread = rules.filter { $0.value.unread }.map(\.key)
         check("Les règles d'un accès se lisent toutes sur le Mac", rules.count == (lists["consent"] as? [String: String])?.count && rules.count > 10 && unread.isEmpty, "\(rules.count) règles \(unread)")
+        (0..<3).forEach { _ in guardian.typed("4242") }
+        let last = ["Mail", "Numbers"].map { app in guardian.testHere = .init(app: [app]); return guardian.refuses("type_text", ["text": "4242"]) != nil }
+        (guardian.testHere, _) = (nil, guardian.forgetPieces())
+        check("Quatre cases d'un tableur ne sont pas une carte", last == [true, false], "\(last)")
 
         typealias Named = Consent.Named
         let roles = ["bouton": "AXButton", "lien": "AXLink", "menu": "AXMenuItem", "champ": "AXTextField", "case": "AXCheckBox", "onglet": "AXTab", "ligne": "AXRow", "texte": "AXStaticText", "image": "AXImage"]

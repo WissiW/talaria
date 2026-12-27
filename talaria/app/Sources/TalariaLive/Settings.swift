@@ -26,6 +26,7 @@ struct SettingsData {
         "Passwords", "Mots de passe", "com.apple.Passwords", "1Password", "com.1password.1password",
         "com.agilebits.onepassword7", "Bitwarden", "com.bitwarden.desktop", "Dashlane", "LastPass",
         "Proton Pass", "Enpass", "KeePassXC", "org.keepassxc.keepassxc",
+        "KeePass", "NordPass", "Keeper Password Manager", "RoboForm", "Strongbox",
     ]
     var bankApps: [String] = [  // the list of safety.py, by their exact names: « Wise », not « Wiser »
         "Revolut", "Revolut Business", "PayPal", "N26", "Qonto", "BoursoBank", "Lydia", "Wise", "Monzo",

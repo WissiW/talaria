@@ -34,9 +34,9 @@ from typing import Any, Callable, Optional
 from .companion_setup import own_environment
 from .gestures import SETTINGS
 from .i18n import short, tr
-from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks, kind,
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, MARK, PAY_WORDS, PIECES, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks, kind,
                      ends_line, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
-                     names_a_thing, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, password_title, pays_here, plain_address, presses, program, receives, risky,
+                     names_a_thing, never_typed, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, password_title, payment_in_pieces, pays_here, pieces_of, plain_address, presses, program, receives, risky,
                      says_enough, sends_out, site_in_front, things, titled, typed_keys, writes_to, yes_for)
 
 CONTROLS_HEADER = "[Contrôles de la fenêtre au premier plan : numéro, type, nom, position 0-1000]"
@@ -1179,6 +1179,7 @@ class Driver:
         self.sending = False         # the step under way sends them
         self._to_send = ("", "")     # the app and window where they were said to be a send, or their field was: Return sends there too
         self._tabbed = False         # Tab was pressed since: Return or a space may press the button that sends
+        self._pieces: list[str] = []   # the last short figures typed, one box after the other (safety.pieces_of)
         self._last_shot: Optional[dict[str, Any]] = None
         self._told_unseen = ""       # why no picture is taken for now, as the user was told
         self._ax_fresh_target: Optional[str] = None
@@ -1251,7 +1252,7 @@ class Driver:
 
     def new_session(self) -> None:
         """A new voice session: Hermes's question is asked again, and what it had been granted is taken back."""
-        self._allowed, self._unasked, self._told_unseen = False, set(), ""
+        self._allowed, self._unasked, self._told_unseen, self._pieces = False, set(), "", []
         if self._grants:
             from tools.approval import clear_session  # noqa: PLC0415
 
@@ -1710,6 +1711,17 @@ class Driver:
     def _refused(self, cu: dict[str, Any], policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         verdict = self._verdict(cu, policy or self.policy)
         return {"ok": False, "refused": True, "error": verdict[1]} if verdict is not None and verdict[0] == "block" else None
+
+    def _in_pieces(self, text: str) -> Optional[dict[str, Any]]:
+        """A card number or an IBAN given box after box: the piece that completes it is not typed. The cells of a sheet are other figures."""
+        if is_document(self.screen.app, self.screen.title):
+            return None
+        typed = list(self._pieces)
+        for piece in pieces_of(text):
+            typed.append(piece)
+            if (number := payment_in_pieces(typed[-PIECES:])) is not None:
+                return {"ok": False, "refused": True, "error": never_typed(number)}
+        return None
 
     def _guard(self, cu: dict[str, Any], intent: str, what: str, cancelled: Callable[[], bool],
                called: str = "", policy: Optional[Policy] = None, goes: str = "", said: tuple[str, str, str] = ("", "", "")) -> Optional[dict[str, Any]]:
@@ -2437,7 +2449,7 @@ class Driver:
             shown = MASK if text and self._secret(args, bool(aimed)) else text
             # Judged as text put in at once: its line breaks are never typed as Returns in a chat (below).
             value = {"action": "set_value", "value": text}
-            if (refused := self._refused(value)):
+            if (refused := self._refused(value) or self._in_pieces(text)):
                 return refused
             told = None
             if not aimed and not where and (refused := self._pressed_by(text, cancelled)):
@@ -2540,6 +2552,8 @@ class Driver:
                 out = self._type_lines(text)   # any site, any app may be a chat
             elif out is None:
                 out = self.call(cu)
+            if _ok(out):
+                self._pieces = [*self._pieces, *pieces_of(text)][-PIECES:]
             if submit and _ok(out):
                 if cancelled():  # stopped while it was typed: nothing is sent, nor asked
                     raise Stopped()

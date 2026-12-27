@@ -384,10 +384,11 @@ final class ElementMap {
     }
 
     /// The same as `front`, of the window of an app, wherever they have gone on to; nothing is asked of that app but what it lists already,
-    /// unless `asks`: its page too. `menus`: with its menu bar.
-    static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8, menus: Bool = false, asks: Bool = false) -> Front {
+    /// unless `asks`: its page too. `menus`: with its menu bar. `reading`: the one being made of this window, when there is one.
+    static func front(_ window: AXUIElement, of app: NSRunningApplication, title: String, budget: TimeInterval = 0.8, menus: Bool = false, asks: Bool = false,
+                      reading: Snapper.Reading = .init()) -> Front {
         var left = 0
-        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: Locked(asks ? [] : [app.processIdentifier]), app: app, menus: menus, whole: true, window: window, left: &left)
+        let start = Date(), found = read(budget: budget, limit: 400, webEnabled: Locked(asks ? [] : [app.processIdentifier]), app: app, menus: menus, whole: true, window: window, left: &left, reading: reading)
         return Front(app: app.processIdentifier, title: title, controls: found, cut: left > 0 || Date().timeIntervalSince(start) >= budget)
     }
 
@@ -398,7 +399,7 @@ final class ElementMap {
 
     private static func read(budget: TimeInterval, limit: Int, webEnabled: Locked<Set<pid_t>>,
                              app chosen: NSRunningApplication? = nil, menus: Bool = true, whole: Bool = false, window: AXUIElement? = nil,
-                             left: UnsafeMutablePointer<Int>? = nil) -> [ScreenControl] {
+                             left: UnsafeMutablePointer<Int>? = nil, reading: Snapper.Reading = .init()) -> [ScreenControl] {
         if let testWindow { return testWindow() }
         guard AXIsProcessTrusted(), let app = chosen ?? Inspector.frontApp(),
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier || testRoot != nil,
@@ -431,12 +432,12 @@ final class ElementMap {
         var found: [(Snapper.Values, CGRect, String, typed: Bool)] = []
         var texts: [(Snapper.Values, CGRect, String, typed: Bool)] = []
         var queue: [(AXUIElement, Int, CGRect?, inPage: Bool, inField: Bool)] = starts.map { ($0, 0, nil, false, false) }
-        var visited = 0, asking = false
+        var visited = 0, skipped = 0, asking = false
         var title = "", page = Veil.Page()   // of the window, as this list is read: it may have changed since it was last checked
         while !queue.isEmpty, visited < 2500, Date() < deadline, found.count < limit * 2 {
             let (node, depth, clip, inPage, inField) = queue.removeFirst()
             visited += 1
-            let values = Snapper.attributes(of: node), field = kind(values.role) == "champ"
+            let values = reading.values(node), field = kind(values.role) == "champ"
             if depth == 0, values.role == "AXWindow" { title = values.name }
             if !inPage, page.typed.isEmpty { page.typed = Veil.typed(in: values) }
             if !inPage, values.role == "AXWebArea" { page.meet(node, named: values.name, until: deadline) }
@@ -451,7 +452,7 @@ final class ElementMap {
             }
             if let frame = values.frame, clickable.contains(values.role), frame.width > 2, frame.height > 2 {
                 // A long text has no name, only the start of what it says.
-                let name = !values.name.isEmpty ? values.name : values.role != "AXStaticText" ? Snapper.childText(of: node) : whole ? values.value + (values.value.count == Snapper.longText ? "…" : "") : ""
+                let name = !values.name.isEmpty ? values.name : values.role != "AXStaticText" ? Snapper.childText(of: node, by: reading.values) : whole ? values.value + (values.value.count == Snapper.longText ? "…" : "") : ""
                 let label = String(name.replacingOccurrences(of: "\n", with: " ").prefix(!whole ? 48 : values.role == "AXStaticText" ? Snapper.longText + 1 : 120))
                 if isOwn(label) { continue }
                 if !label.isEmpty || ["AXTextField", "AXTextArea", "AXSearchField"].contains(values.role) {
@@ -467,7 +468,9 @@ final class ElementMap {
                 descend = (selected as? Bool) == true
             }
             if descend {
-                for child in values.children { queue.append((child, depth + 1, visible, inPage || values.role == "AXWebArea", inField || field)) }
+                let away = inPage ? [] : reading.away(node, values.role, values.children)
+                skipped += away.count
+                for child in values.children where !away.contains(child) { queue.append((child, depth + 1, visible, inPage || values.role == "AXWebArea", inField || field)) }
             }
         }
         if Veil.reason(title: title, browser: Veil.browses(app), page: page) != nil { return [] }
@@ -477,7 +480,8 @@ final class ElementMap {
         let chosen = (found + extra).prefix(limit).sorted {
             abs($0.1.minY - $1.1.minY) > 6 ? $0.1.minY < $1.1.minY : $0.1.minX < $1.1.minX
         }
-        left?.pointee = found.count + extra.count - chosen.count + (whole ? queue.count : 0)
+        // More rows than were ever read to their end: the window is still not said to be all read.
+        left?.pointee = found.count + extra.count - chosen.count + (whole ? queue.count + (visited + skipped < 2500 ? 0 : skipped) : 0)
         return chosen.enumerated().map { ScreenControl(id: $0.offset + 1, role: $0.element.0.role, label: $0.element.2,
                                                        frame: $0.element.1,
                                                        value: $0.element.0.value.prefix(80).replacingOccurrences(of: "\n", with: " "),

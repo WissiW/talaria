@@ -3114,8 +3114,10 @@ def _as_it_is(provider: str, url: str) -> bool:
 
 def _wants_thoughts(client: Any, provider: str, model: str) -> bool:
     """Does this service refuse (400) a reply that comes back without the thoughts written before it? DeepSeek, Kimi and MiMo do;
-    others refuse the field itself. Hermes keeps both lists."""
+    others refuse the field itself. Hermes keeps both lists. On Bedrock the same models get none: its documentation takes them out."""
     url = str(getattr(client, "base_url", "") or "")
+    if type(client).__name__ == "BedrockAuxiliaryClient":
+        return False
     try:
         from agent.message_sanitization import reasoning_replay_route  # noqa: PLC0415
         return not _as_it_is(provider, url) and bool(reasoning_replay_route("chat_completions", provider, model, url).pad)

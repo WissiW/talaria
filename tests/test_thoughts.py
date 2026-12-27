@@ -98,6 +98,17 @@ def test_nobody_else_gets_them(monkeypatch, provider, wants):
     assert asked[0] is said
 
 
+def test_bedrock_never_gets_them(monkeypatch):
+    """Its documentation takes the thoughts of DeepSeek out before the reply goes back."""
+    monkeypatch.setitem(sys.modules, "agent", NS())
+    monkeypatch.setitem(sys.modules, "agent.message_sanitization", hermes(lambda provider: True))
+    made, asked = type("BedrockAuxiliaryClient", (), {})(), []
+    made.chat = NS(completions=NS(create=lambda **kw: asked.append(kw["messages"]) or NS(choices=[NS(message=NS(content="ok", tool_calls=[]))])))
+    said = [{"role": "assistant", "content": "ok"}]
+    brain.hermes_complete("us.deepseek.v3-v1:0", "bedrock", resolve=lambda *a, **k: (made, "us.deepseek.v3-v1:0"))(said, [])
+    assert asked[0] is said
+
+
 def test_a_gateway_that_does_not_know_the_field_is_asked_again_without_it(monkeypatch):
     """DeepSeek behind a strict gateway: the name of the model says « thoughts », the gateway says « unknown field »."""
     made, asked = service(monkeypatch, FIRST, LAST, ("", "c3", "act", STEP), ("", "c4", "finish", {"text": "Voilà."}),

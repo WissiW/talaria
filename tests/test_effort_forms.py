@@ -156,12 +156,18 @@ def test_lm_studio_is_asked_without_its_list_of_levels(monkeypatch):
     assert calls == [{"reasoning_effort": "none"}] and asked[0]["lmstudio_reasoning_options"] == []
 
 
-def test_a_model_that_always_thinks_gets_its_lowest_level(monkeypatch):
-    """Kimi K3 knows no « thinking »: an « off » in that field would be lost, and it thinks at its longest."""
+@pytest.mark.parametrize("model, effort, sent", [
+    ("kimi-k3", "none", {"reasoning_effort": "low"}),   # it knows no « thinking »: an « off » there would be lost, and it thinks at its longest
+    ("k3", "none", {"reasoning_effort": "low"}),        # its name on Kimi Code
+    ("kimi-k3", "low", {"reasoning_effort": "low"}),
+    ("kimi-k2.6", "none", {"extra_body": {"thinking": {"type": "disabled"}}}),
+    ("kimi-k2.6", "low", USUAL),                        # a switch, no levels: nothing to write
+])
+def test_kimi_has_levels_or_a_switch_never_both(monkeypatch, model, effort, sent):
     hermes(monkeypatch, toggle)
     made, calls = client(base_url="https://api.moonshot.ai/v1/")
-    ask(made, "kimi-coding", "none", model="kimi-k3")
-    assert calls[0]["reasoning_effort"] == "low"
+    ask(made, "kimi-coding", effort, model=model)
+    assert calls == [sent]
 
 
 @pytest.mark.parametrize("effort, sent", [("low", USUAL), ("none", OFF)])

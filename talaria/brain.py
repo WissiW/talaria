@@ -3103,6 +3103,7 @@ EFFORT_FIELDS = ("reasoning_effort", "think", "thinkingLevel", "thinkingBudget",
 EFFORT_BOXES = ("thinking_config", "thinkingConfig", "extra_body", "google")
 KEPT_THOUGHTS = 200   # calls, the latest: far more than one request makes
 USUAL_HOSTS = ("nousresearch.com", "openrouter.ai")
+KIMI_HOSTS = ("api.moonshot.", "api.kimi.com")
 PLAIN_HOSTS = ("api.openai.com", "api.x.ai")   # `reasoning_effort` in their documentation; Hermes's profiles have no word for it
 
 
@@ -3162,7 +3163,10 @@ def effort_fields(client: Any, provider: str, model: str, effort: str) -> dict[s
         if "reasoning" in body:
             return usual
         body, top = _effort_only(body), _effort_only(top)
-        if "thinking" in body and "kimi-k3" in model.lower():   # it always thinks, and has no such field: its lowest effort
+        kimi = any(host in url for host in KIMI_HOSTS)
+        if kimi and "k2" in model.lower():   # a switch, no levels
+            top = {}
+        elif "thinking" in body and (kimi or "kimi-k3" in model.lower()):   # K3 always thinks, and has no switch: its lowest effort
             body, top = {}, {"reasoning_effort": "low"}
         if not body and not top and any(host in url for host in PLAIN_HOSTS):
             top = {"reasoning_effort": effort}

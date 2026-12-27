@@ -64,6 +64,10 @@ PAGE_WAIT = 1.0           # seconds an address is given to show in a window, and
 GLIDE = 0.35              # seconds the drawn cursor takes to reach where Talaria acts (Windows, Linux)
 GLIDE_SLICES = 7          # splits GLIDE into equal slices so cancellation is noticed within GLIDE / GLIDE_SLICES
 CLIP_HOLD = 1.5           # seconds a slow app is given to read the clipboard before the user's own copy comes back
+CLIP_HOLD_WINDOWS = 2.0   # the same on Windows: what slow apps have always had there
+CLIP_HELD = 1.0           # seconds another app may hold Windows's clipboard before it is left alone
+CLIP_WAIT = 5.0           # seconds a clipboard is given to answer
+APPS_AGAIN = 10.0         # seconds before Windows is asked again for the list of apps it did not give
 _WEB_SHEET_RE = re.compile(r"(?i)google sheets|microsoft excel|\.xlsx\b")   # there shift+return goes up a cell
 _CLIP_KEYS_RE = re.compile(r"\+(?:v|c|x|insert)$")   # paste, copy, cut
 _PASTE_KEYS = frozenset({"ctrl+v", "ctrl+shift+v", "shift+insert", "cmd+v"})
@@ -190,9 +194,100 @@ def _holds(name: str, part: str) -> bool:
     return f" {fold(part)}" in f" {fold(name)}"
 
 
+def _ask_windows(text: Optional[str], late: threading.Event) -> Any:
+    """The calls of _windows_clipboard(). Raises when one of them fails."""
+    import ctypes  # noqa: PLC0415
+
+    user, kernel = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    handle, size, number, yes = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int
+    for call, gives, *takes in (   # undeclared, a 64-bit handle would be cut in half
+            (user.GetClipboardOwner, handle), (user.CountClipboardFormats, yes), (user.IsClipboardFormatAvailable, yes, number),
+            (user.SendMessageTimeoutW, ctypes.c_ssize_t, handle, number, size, ctypes.c_ssize_t, number, number, handle),
+            (user.CreateWindowExW, handle, number, ctypes.c_wchar_p, ctypes.c_wchar_p, number, yes, yes, yes, yes, handle, handle, handle, handle),
+            (user.DestroyWindow, yes, handle), (user.OpenClipboard, yes, handle), (user.CloseClipboard, yes), (user.EmptyClipboard, yes),
+            (user.GetClipboardData, handle, number), (user.SetClipboardData, handle, number, handle),
+            (kernel.GlobalAlloc, handle, number, size), (kernel.GlobalFree, handle, handle), (kernel.GlobalSize, size, handle),
+            (kernel.GlobalLock, handle, handle), (kernel.GlobalUnlock, yes, handle)):
+        call.restype, call.argtypes = gives, takes
+
+    def must(result: Any) -> Any:
+        if not result:
+            raise OSError("Windows clipboard")
+        return result
+    # The app that was copied from may have to answer: one that hangs would keep the clipboard shut for everyone. WM_NULL asks nothing.
+    if owner := user.GetClipboardOwner():
+        must(user.SendMessageTimeoutW(owner, 0, 0, 0, 2, 300, None))   # SMTO_ABORTIFHUNG, milliseconds
+    window = data = None
+    try:
+        if text is not None:   # what is put there needs an owner: a window for messages only, that nobody sees
+            window = must(user.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, -3, None, None, None))
+        if text:
+            raw = text.encode("utf-16-le") + b"\0\0"
+            data = must(kernel.GlobalAlloc(2, len(raw)))   # GMEM_MOVEABLE
+            ctypes.memmove(must(kernel.GlobalLock(data)), raw, len(raw))
+            kernel.GlobalUnlock(data)
+        end = time.monotonic() + CLIP_HELD
+        while not user.OpenClipboard(window):
+            must(ctypes.get_last_error() == 5)   # another app has it open
+            if time.monotonic() > end:
+                return None if text is None else False
+            time.sleep(0.01)
+        try:
+            if text is not None:
+                must(user.EmptyClipboard())
+                if late.is_set():   # it was typed meanwhile
+                    return False
+                if data:
+                    must(user.SetClipboardData(13, data))   # CF_UNICODETEXT
+                    data = None   # Windows's own from now on
+                return True
+            if not user.IsClipboardFormatAvailable(13):   # nor any other text: Windows turns them into this one
+                return None if user.CountClipboardFormats() else ""
+            held = must(user.GetClipboardData(13))   # Windows's own: never freed here
+            place = must(kernel.GlobalLock(held))
+            try:
+                raw = ctypes.string_at(place, must(kernel.GlobalSize(held)))
+            finally:
+                kernel.GlobalUnlock(held)
+            return raw.decode("utf-16-le", "replace").split("\0", 1)[0].replace("\r\n", "\n")
+        finally:
+            user.CloseClipboard()
+    finally:
+        if data:
+            kernel.GlobalFree(data)
+        if window:
+            user.DestroyWindow(window)
+
+
+def _windows_clipboard(text: Optional[str] = None) -> Any:
+    """Windows's clipboard by its own calls: a PowerShell takes seconds to start on a slow computer. With no text, what _clipboard()
+    says; with one, whether it was put there ("" empties it). Raises when it cannot be done this way."""
+    answer: list[Any] = []
+    late = threading.Event()
+
+    def ask() -> None:
+        try:
+            answer.append(_ask_windows(text, late))
+        except Exception:  # noqa: BLE001 - no answer
+            pass
+    asked = threading.Thread(target=ask, daemon=True)   # the app that was copied from may stop answering at that very moment
+    asked.start()
+    asked.join(CLIP_WAIT)
+    if asked.is_alive():
+        late.set()
+        return None if text is None else False
+    if not answer:
+        raise OSError("Windows clipboard")
+    return answer[0]
+
+
 def _copy(text: str) -> bool:
-    """Put text on the clipboard (Windows: PowerShell; Linux: wl-copy or xclip). False when none works."""
+    """Put text on the clipboard (Windows: its own calls, else PowerShell; Linux: wl-copy or xclip). False when none works."""
     if sys.platform == "win32":
+        try:
+            return _windows_clipboard(text)
+        except OSError:
+            pass
         commands = [["powershell", "-NoProfile", "-NonInteractive", "-Command",
                      "$ErrorActionPreference = 'Stop'; "
                      "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); "
@@ -203,7 +298,7 @@ def _copy(text: str) -> bool:
         extra = {"env": own_environment()}   # they stay, for as long as the text can be pasted
     for command in commands:
         try:
-            done = subprocess.run(command, input=text.encode("utf-8"), timeout=5,
+            done = subprocess.run(command, input=text.encode("utf-8"), timeout=CLIP_WAIT,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
             if done.returncode == 0:
                 return True
@@ -216,11 +311,15 @@ def _clipboard() -> Optional[str]:
     """The text the user has copied ("" when nothing is), to give it back after a paste. None for an image or files, or
     when it cannot be read: a paste would lose it."""
     def ask(*command: str, **extra: Any) -> Optional[str]:
-        done = subprocess.run(command, timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        done = subprocess.run(command, timeout=CLIP_WAIT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, **extra)
         return done.stdout.decode("utf-8").replace("\r\n", "\n") if done.returncode == 0 else None
     try:
         if sys.platform == "win32":
+            try:
+                return _windows_clipboard()
+            except OSError:
+                pass
             return ask("powershell", "-NoProfile", "-NonInteractive", "-Command",
                        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $t = Get-Clipboard -Raw; "
                        "if ($null -ne $t) { [Console]::Out.Write($t) } "
@@ -580,16 +679,28 @@ def windows_apps(run: Callable[..., Any] = subprocess.run) -> dict[str, str]:
 
 
 _APP_CACHE: dict[str, dict[str, str]] = {}
+_APPS_FAILED: dict[str, float] = {}   # when Windows last gave no list
+_APPS_ONCE = threading.Lock()         # one listing at a time: whoever asks meanwhile waits for the same answer
 
 
 def _cached_apps(platform: str) -> dict[str, str]:
-    cached = _APP_CACHE.get(platform)
-    if cached:
-        return cached
-    fresh = linux_apps() if platform != "win32" else windows_apps()
-    if fresh:
-        _APP_CACHE[platform] = fresh
-    return fresh
+    return _APP_CACHE.get(platform) or _read_apps(platform)
+
+
+def _read_apps(platform: str, known: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """`known`: the list a name is not in, read again. {} when Windows gives none: the one there is stays."""
+    with _APPS_ONCE:
+        cached = _APP_CACHE.get(platform)
+        if cached and cached is not known:   # read while this one waited
+            return cached
+        if time.monotonic() - _APPS_FAILED.get(platform, float("-inf")) < APPS_AGAIN:
+            return {}
+        fresh = linux_apps() if platform != "win32" else windows_apps()
+        if fresh:
+            _APP_CACHE[platform] = fresh
+        elif platform == "win32":
+            _APPS_FAILED[platform] = time.monotonic()
+        return fresh
 
 
 def app_called(name: str, platform: str) -> str:
@@ -626,6 +737,7 @@ def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platfor
     if platform == "darwin" or not own:
         return policy
     signed = {*own, *map(_of_an_app, own)}
+    _APPS_FAILED.pop(platform, None)   # a protection is worth asking again at once
     programs = {*map(program, signed)}.union(*(_programs(_cached_apps(platform).get(fold(name), "")) for name in own))
     return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 
@@ -656,8 +768,7 @@ def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any]
         names = listing()
         found = best_name(names, name)
         if found is None and apps is None:  # installed since the list was read
-            _APP_CACHE.pop(platform, None)
-            names = listing()
+            names = _read_apps(platform, names)
             found = best_name(names, name)
         if found is None:
             return {"ok": False, "error": f"No application named “{name}” was found. If it is plainly a site or a folder, open that. Else it was misheard: "
@@ -1054,6 +1165,7 @@ class Driver:
         self._answer = ""            # how the question asked inside a call ended
         self._grants = ""            # the session under which Hermes keeps what it was granted
         self._clip = threading.Lock()
+        self._clip_hold = CLIP_HOLD_WINDOWS if platform == "win32" else CLIP_HOLD
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
         self._pastes = 0
         self._pasted = ("", 0.0)     # the text of the last paste, and when
@@ -1523,7 +1635,7 @@ class Driver:
                     self._copied = held
                 _copy(text)
             self._copied, self._pastes = copied, self._pastes + 1
-            later = threading.Timer(CLIP_HOLD, self._give_back, args=(self._pastes,))
+            later = threading.Timer(self._clip_hold, self._give_back, args=(self._pastes,))
             later.daemon = True
             try:
                 return self.call({"action": "key", "keys": "ctrl+v"}, again)
@@ -1543,7 +1655,7 @@ class Driver:
         """Talaria's own paste has just gone: a copy or a paste asked now is about what the user had copied."""
         if self._copied is None:
             return
-        self.sleep(max(0.0, self._pasted[1] + CLIP_HOLD - self.clock()))
+        self.sleep(max(0.0, self._pasted[1] + self._clip_hold - self.clock()))
         self._give_back(self._pastes)
         if cancelled():
             raise Stopped()

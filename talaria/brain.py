@@ -3665,6 +3665,11 @@ class Calls:
         self.work = [t for t in self.work if t.is_alive()] + [thread]
         thread.start()
 
+    def also(self, target: Callable[..., None], *args: Any) -> None:
+        """Something else this process does apart, and finishes before it ends: a session written into Hermes."""
+        with self.lock:
+            self._start(target, *args)
+
     def begin(self, sdp: str, rules: bool) -> None:
         with self.lock:
             self._leave()
@@ -3800,7 +3805,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
 
     def ready(about: dict[str, Any], works: bool = False) -> None:
         send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
-              "tickets": True, "fresh": born == _written() and time.time() - since < LIVES_S and not works, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
+              "tickets": True, "journals": True, "fresh": born == _written() and time.time() - since < LIVES_S and not works, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
     ready(about)
 
     calls.send = send
@@ -3847,6 +3852,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     brain.abort()
             elif kind == "choose":  # the app's settings, kept by this running process: no Hermes to start
                 threading.Thread(target=choose_here, args=(message,), daemon=True).start()
+            elif kind == "journal":  # a session to write into Hermes, all loaded here: apart, no request waits for it
+                calls.also(journal_here, message)
             elif kind == "warm":
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
@@ -3917,6 +3924,10 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             swap["complete"] = hermes_complete(str(result.get("model") or model), swap["provider"],
                                                effort=str(result.get("effort") or ""))
         send({"type": "chosen", "ref": message.get("ref"), **result})
+
+    def journal_here(message: dict[str, Any]) -> None:
+        from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
+        send({"type": "journal", "ref": message.get("ref"), **journal.keep(str(message.get("session") or ""), setting)})
 
     def ticket_here(message: dict[str, Any]) -> None:
         """Gemini Live's single-use ticket, from this running process: no Hermes to start for it (Windows, Linux)."""

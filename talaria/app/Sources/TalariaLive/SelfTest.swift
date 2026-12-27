@@ -44,6 +44,7 @@ enum SelfTest {
                 openingTrial(fakeBrain: arguments[index + 1])
             } else if arguments.contains("--brain") {
                 freshBrainTrial()
+                journalTrial()
                 voiceSessionTrial()
                 firstCallTrial()
             } else if arguments.contains("--behind") {
@@ -10422,6 +10423,7 @@ enum SelfTest {
         report["session"] = timings
         pointTrial()
         freshBrainTrial()
+        journalTrial()
         firstCallTrial()
         yesTrial(fakeBrain: fakeBrain)
         soundTrial(fakeBrain: fakeBrain)
@@ -11426,6 +11428,103 @@ enum SelfTest {
         voice.close()
         let stuck = next("stuck", says: #", "fresh": true"#, fresh: "sleep 30")
         check("… et un cerveau resté occupé aussi, sans faire attendre plus", stuck.waited < 5 && stuck.started == 2 && stuck.running, String(format: "%.3f s, %d lancé(s)", stuck.waited, stuck.started))
+    }
+
+    /// What was said and done goes into Hermes by the brain already there; whatever becomes of it, a Hermes started for that takes over.
+    @_optimize(none) private static func journalTrial() {
+        line("")
+        line("La conversation rangée dans Hermes (cerveau et Hermes simulés)")
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent("talaria-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let stood = (Journal.skip, Journal.brain, Journal.hermes, Journal.leave, Trace.testSink, Trace.enabled)
+        let traces = Locked<[String]>([]), started = Locked<[String]>([]), left = Locked<[String]>([])
+        defer {
+            (Journal.skip, Journal.brain, Journal.hermes, Journal.leave, Trace.testSink, Trace.enabled) = stood
+            try? FileManager.default.removeItem(at: place)
+        }
+        Trace.testSink = { said in traces.withLock { $0.append(said) } }
+        Journal.skip = false
+        Journal.hermes = { id in started.withLock { $0.append(id) }; return ["ok": true, "written": 1] }
+        Journal.leave = { id in left.withLock { $0.append(id) } }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(5_000) }
+            return true
+        }
+        /// `journals`: what its "ready" says of it; `does`: what it does with a session to write, whose number is $ref.
+        func brain(_ name: String, journals: String = #", "journals": true"#, does: String) -> (BrainProcess, asked: () -> Int) {
+            let heard = place.appendingPathComponent(name), ready = Locked(false), brain = BrainProcess()
+            brain.testCommand = ["/bin/sh", "-c", """
+                echo '{"type": "ready"\(journals)}'
+                while read -r line; do
+                    case "$line" in
+                        *'"quit"'*) exit 0;;
+                        *'"journal"'*) echo "$line" >> '\(heard.path)'; ref=$(echo "$line" | sed 's/.*"ref":\\([0-9]*\\).*/\\1/'); \(does);;
+                    esac
+                done
+                """]
+            brain.onMessage = { if $0["type"] as? String == "ready" { ready.wrappedValue = true } }
+            _ = brain.start()
+            _ = until(5) { ready.wrappedValue }
+            Journal.brain = { [weak brain] in brain?.journal($0) }
+            return (brain, { ((try? String(contentsOf: heard, encoding: .utf8)) ?? "").split(separator: "\n").count })
+        }
+        /// Saved, then written by one or the other: how long until the trace says so, what it says, and the Hermes started for it.
+        func write(_ id: String, during: () -> Void = {}) -> (took: Double, said: String, started: [String]) {
+            traces.wrappedValue = []; started.wrappedValue = []
+            let since = Date()
+            Journal.write(id)
+            during()
+            _ = until(8) { !traces.wrappedValue.isEmpty }
+            return (Date().timeIntervalSince(since), traces.wrappedValue.first ?? "rien", started.wrappedValue)
+        }
+        let answers = #"echo "{\"type\": \"journal\", \"ref\": $ref, \"ok\": true, \"written\": 2, \"session_id\": \"talaria_1\"}""#
+        let (kept, asked) = brain("kept", does: answers)
+        let quick = write("1001")
+        check("Le cerveau déjà là s'en charge, aucun Hermes n'est lancé", asked() == 1 && quick.started.isEmpty && quick.took < 1.2, String(format: "%.2f s, %d lancé(s)", quick.took, quick.started.count))
+        check("… le journal dit combien de demandes, en combien de temps, et rien d'autre", quick.said.range(of: "^JOURNAL 1001 : 2 demande\\(s\\) en \\d+ ms, par le cerveau$", options: .regularExpression) != nil, quick.said)
+        _ = write("1002") { Journal.write("1002"); Journal.write("1002") }
+        usleep(800_000)
+        check("… enregistrée trois fois de suite, elle est rangée une fois", asked() == 2 && started.wrappedValue.isEmpty, "\(asked())")
+        kept.stop()
+
+        let (past, before) = brain("old", journals: "", does: answers)
+        let old = write("1003")
+        past.stop()
+        check("Un cerveau d'une version d'avant : rien ne lui est demandé, Hermes est lancé aussitôt", before() == 0 && old.started == ["1003"] && old.took < 1.2 && old.said.hasSuffix("par un Hermes lancé pour ça"), old.said)
+
+        for (name, what, does) in [("dies", "Le cerveau tombe juste après", "exit 1"), ("fails", "Le cerveau n'y arrive pas", #"echo "{\"type\": \"journal\", \"ref\": $ref, \"ok\": false, \"error\": \"ImportError\"}""#)] {
+            let (gone, asked) = brain(name, does: does)
+            let after = write("1004")
+            check("\(what) : Hermes est lancé, rien n'est perdu", asked() == 1 && after.started == ["1004"] && after.took < 2, String(format: "%.2f s, %d lancé(s)", after.took, after.started.count))
+            gone.stop()
+        }
+        let (replaced, told) = brain("replaced", does: ":")   // it says nothing of it
+        let after = write("1005") { _ = until(5) { told() == 1 }; replaced.stop() }
+        check("Un autre cerveau prend sa place avant qu'il réponde : pareil", told() == 1 && after.started == ["1005"] && after.took < 2, String(format: "%.2f s, %d lancé(s)", after.took, after.started.count))
+        let (slow, _) = brain("slow", does: ":")
+        check("… et resté muet, il n'est pas attendu sans fin", { let since = Date(); return slow.journal("1006", within: 0.3) == nil && Date().timeIntervalSince(since) < 1 }(), "")
+        slow.stop()
+
+        // Quitting: one being written, and one not begun.
+        let (busy, on) = brain("busy", does: ":")
+        Journal.write("1007")
+        _ = until(5) { on() == 1 }
+        Journal.write("1008")
+        Journal.quit()
+        check("L'app se ferme : ce qui n'est pas encore rangé est laissé à un Hermes qui continue sans elle", left.wrappedValue.sorted() == ["1007", "1008"], "\(left.wrappedValue)")
+        busy.stop()
+        left.wrappedValue = []
+        let (titles, id) = DispatchQueue.main.sync { () -> ([String], String) in   // the app itself, in the middle of a conversation
+            let app = AppDelegate(), kept = Settings.shared.testFolder
+            (Settings.shared.testFolder, History.enabled) = (place, true)
+            defer { (Settings.shared.testFolder, History.enabled) = (kept, false) }
+            Activity.shared.begin(); Activity.shared.heard("Ouvre Notes")
+            app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            return (History.list().compactMap { $0["title"] as? String }, String(Activity.shared.sessionID))
+        }
+        check("… au milieu d'une conversation, ses derniers mots compris", titles == ["Ouvre Notes"] && left.wrappedValue.contains(id), "\(titles), \(left.wrappedValue.count) laissée(s)")
+        check("… et rien quand tout est rangé", until(5) { left.wrappedValue = []; Journal.quit(); return left.wrappedValue.isEmpty }, "")
     }
 
     /// The first call since the app opened: its brain starts then, while Hermes prepares the session.

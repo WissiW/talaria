@@ -3265,6 +3265,9 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 state["parallel"] = False  # this provider refuses it: never send it again
                 kwargs.pop("parallel_tool_calls", None)
                 return create(made, name, **kwargs)
+            if refused and state["wants"].get(name) and "reasoning_content" in text and "must be passed" not in text:
+                state["wants"][name] = False  # a strict gateway in front of such a model does not know the field: never send it again
+                return create(made, name, **kwargs)
             if refused and state["effort"] and any(word in text for word in ("reason", "effort", "think")):
                 # Not a level of this model: its lowest one, for without any it takes its own, often its slowest. Then none. OpenAI
                 # asks for « none » by name, where some models run tools at that level only. Never the same words twice.

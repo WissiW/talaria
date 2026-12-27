@@ -81,6 +81,24 @@ def test_nobody_else_gets_them(monkeypatch, provider, wants):
     assert asked[0] is said
 
 
+def test_a_gateway_that_does_not_know_the_field_is_asked_again_without_it(monkeypatch):
+    """DeepSeek behind a strict gateway: the name of the model says « thoughts », the gateway says « unknown field »."""
+    made, asked = service(monkeypatch, FIRST, LAST, ("", "c3", "act", STEP), ("", "c4", "finish", {"text": "Voilà."}),
+                          wants=lambda *a: False)
+    answer, tried = made.chat.completions.create, []
+
+    def create(**kw):
+        tried.append(kw["extra_body"])
+        if any("reasoning_content" in m for m in kw["messages"]):
+            raise Refused("messages.2.assistant.reasoning_content: Extra inputs are not permitted")
+        return answer(**kw)
+    made.chat.completions.create = create
+    monkeypatch.setitem(sys.modules, "agent.message_sanitization", hermes(lambda provider: True))
+    sent = run(made, "custom:gateway", times=2)
+    assert [m["type"] for m in sent if m["type"] in ("done", "error")] == ["done", "done"]
+    assert len(tried) == 5 and all(t == {"reasoning": {"effort": "low"}} for t in tried)   # one refusal in all, and the effort stays
+
+
 @pytest.mark.parametrize("module", [None, NS()])
 def test_a_hermes_that_does_not_say_leaves_the_messages_alone(monkeypatch, module):
     made, asked = service(monkeypatch, FIRST, wants=lambda *a: False)

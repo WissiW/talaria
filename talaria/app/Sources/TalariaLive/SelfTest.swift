@@ -1975,8 +1975,9 @@ enum SelfTest {
     }
 
     /// An invented window with a long list, as its app would describe it: the box and the buttons come after the list, or a box before it too.
+    /// `aside`: rows of a second list, twenty on the screen, that comes first; the box and its button are then between the two.
     private final class LongList {
-        let rows: Int, shown: Range<Int>, boxFirst: Bool
+        let rows: Int, shown: Range<Int>, boxFirst: Bool, aside: Int
         var says: ([AXUIElement], [AXUIElement]) -> [AnyObject]? = { [$0 as NSArray, $1 as NSArray] }   // which rows are on the screen, and which there are
         var held: [Int: String] = [:]   // a box in this row, and what it holds
         var message = "", slow = 0.0    // what the box after the list holds; and the time a row off the screen takes
@@ -1984,8 +1985,8 @@ enum SelfTest {
         private var numbers: [AXUIElement: Int] = [:]
         private let lock = NSLock()
 
-        init(_ rows: Int, _ shown: Range<Int>, boxFirst: Bool = false) {
-            (self.rows, self.shown, self.boxFirst) = (rows, shown, boxFirst)
+        init(_ rows: Int, _ shown: Range<Int>, boxFirst: Bool = false, aside: Int = 0) {
+            (self.rows, self.shown, self.boxFirst, self.aside) = (rows, shown, boxFirst, aside)
             Snapper.testAsk = { [unowned self] element, what in lock.withLock { self.answer(element, what) } }
             ElementMap.testRoot = window
         }
@@ -2003,11 +2004,12 @@ enum SelfTest {
 
         private func answer(_ element: AXUIElement, _ what: [String]) -> [AnyObject]? {
             guard let number = numbers[element] else { return nil }
+            if what.count == 2, number == 9 { return [(0..<20).map { node(50_000 + $0) } as NSArray, (0..<aside).map { node(50_000 + $0) } as NSArray] }
             if what.count == 2 { return says(shown.map { node(100 + $0 * 3) }, (0..<rows).map { node(100 + $0 * 3) }) }
             asked[number, default: 0] += 1
             var one: (role: String, title: String, value: String, frame: CGRect, lit: Bool, children: [Int]) = ("AXGroup", "", "", CGRect(x: 100, y: 100, width: 800, height: 600), true, [])
             switch number {
-            case 1: (one.role, one.title, one.children) = ("AXWindow", "Factures", boxFirst ? [8, 2, 3, 4, 5] : [2, 3, 4, 5])
+            case 1: (one.role, one.title, one.children) = ("AXWindow", "Factures", aside > 0 ? [9, 3, 4, 2, 5] : boxFirst ? [8, 2, 3, 4, 5] : [2, 3, 4, 5])
             case 2: (one.role, one.frame, one.children) = ("AXScrollArea", CGRect(x: 100, y: 130, width: 800, height: 485), [6])
             case 3: (one.role, one.title, one.value, one.frame) = ("AXTextField", "Message", message, CGRect(x: 100, y: 620, width: 500, height: 24))
             case 4: (one.role, one.title, one.lit, one.frame) = ("AXButton", "Envoyer", false, CGRect(x: 610, y: 620, width: 90, height: 24))
@@ -2015,6 +2017,8 @@ enum SelfTest {
             case 6: (one.role, one.children) = ("AXTable", (0..<rows).map { 100 + $0 * 3 } + [7])
             case 7: (one.role, one.title, one.frame) = ("AXButton", "Trier", CGRect(x: 100, y: 130, width: 800, height: 20))
             case 8: (one.role, one.title, one.frame) = ("AXTextField", "Recherche libre", CGRect(x: 100, y: 105, width: 500, height: 20))
+            case 9: (one.role, one.children) = ("AXOutline", (0..<aside).map { 50_000 + $0 })
+            case 50_000...: (one.role, one.title, one.frame) = ("AXRow", "Dossier \(number - 50_000)", CGRect(x: 100, y: 150 + (number - 50_000) * 30, width: 90, height: 20))
             default:
                 let row = (number - 100) / 3, part = (number - 100) % 3
                 if !shown.contains(row), slow > 0 { Thread.sleep(forTimeInterval: slow) }
@@ -2094,6 +2098,13 @@ enum SelfTest {
         let late = made(list), begun = list.far
         list.close()
         check("Des lignes trop lentes à lire toutes ne sont pas commencées", late?.board.offered.isEmpty == false && begun <= 30, "\(begun) questions hors de l'écran")
+
+        // A box and its button between two lists: they are each other's once the first list is read, however long the second one is.
+        list = LongList(1000, 400..<424, aside: 60)
+        let between = made(list)?.board, write = between?.offered.first { $0.name == "Message" }, send = between?.offered.first { $0.name == "Envoyer" }
+        let both = write.flatMap { write in send.flatMap { between?.steps([["do": "write", "id": write.id, "text": "Bonjour"], ["do": "press", "id": $0.id]]) } }
+        list.close()
+        check("Une case et son bouton entre deux listes restent l'un à l'autre", both?.count == 2 && send?.box == write?.id, "\(both?.count ?? -1) pas, \(between?.offered.map(\.name) ?? [])")
 
         // One moment, one reading; what is asked later is asked again.
         list = LongList(200, 100..<124)

@@ -667,20 +667,20 @@ class WindowPaper: Paper {
     // MARK: Accessibility
 
     /// In their order, and whether that is all of them. `after`: from this box on; `boxes`: the others may be left out. The rows of a long list
-    /// that are not on the screen come last: its app makes each for the answer.
+    /// that are not on the screen come last, one list after the other: its app makes each for the answer.
     fileprivate func controls(after box: AXUIElement? = nil, boxes: Bool = false, reading: Snapper.Reading? = nil) -> (list: [Control], whole: Bool) {
         var found: [(control: Control, at: [Int])] = []   // at: its place in the tree
-        var left = [(node: window, at: [Int]())], later: [(node: AXUIElement, at: [Int])] = []
+        var left = [(node: window, at: [Int]())], later: [[(node: AXUIElement, at: [Int])]] = []   // of each list, the first list last
         var seen = 0, whole = true, rows = 0, since = Date()
         let reading = reading ?? Snapper.Reading(), limit = Date().addingTimeInterval(0.5)
         while seen < 3000, Date() < limit {
-            if left.isEmpty, let row = later.last {
+            if left.isEmpty, let count = later.last?.count {
                 if rows == 0 { since = Date() }
-                // After ten, how long the others take is known: not when that is twice the time there is.
-                if rows == 10, Date().timeIntervalSince(since) / 10 * Double(later.count) > 1 { break }
+                // After ten, how long the others of its list take is known: not when that is twice the time there is.
+                if rows == 10, Date().timeIntervalSince(since) / 10 * Double(count) > 1 { break }
                 rows += 1
-                left = [row]
-                later.removeLast()
+                left = [later[later.count - 1].removeLast()]
+                if count == 1 { later.removeLast(); rows = 0 }
             }
             guard let (node, at) = left.popLast() else { break }
             seen += 1
@@ -695,12 +695,12 @@ class WindowPaper: Paper {
                 continue
             }
             if let control = Self.control(node, values.map { [$0[0], $0[7], $0[1], $0[2], $0[8], $0[3], $0[9]] }, late: late) { found.append((control, at)) }
-            let away = reading.away(node, role, children)
-            for (place, child) in children.enumerated().reversed() {
-                if away.contains(child) { later.append((child, at + [place])) } else { left.append((child, at + [place])) }
-            }
+            let away = reading.away(node, role, children), all = children.enumerated().reversed().map { (node: $1, at: at + [$0]) }
+            left += all.filter { !away.contains($0.node) }
+            let hidden = all.filter { away.contains($0.node) }
+            if !hidden.isEmpty { later.insert(hidden, at: 0) }
         }
-        if let next = (left + later).min(by: { $0.at.lexicographicallyPrecedes($1.at) }) {
+        if let next = (left + later.joined()).min(by: { $0.at.lexicographicallyPrecedes($1.at) }) {
             whole = false
             found.append((Control(node: next.node, kind: .box, name: "", lit: false, text: nil, unread: true), next.at))
         }

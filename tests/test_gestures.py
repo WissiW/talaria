@@ -180,6 +180,9 @@ Baja la página|Más tarde baja el volumen|El volumen baja solo|No bajes el volu
 pon música|la música|abre una nota nueva|no abras Notas|abre el enlace|si baja el volumen|sube el archivo|¿Más volumen?
 Mach das Fenster leiser|Der Ton ist aus|Mach die Tür auf|Mach weiter|Mach das Video leiser als die Musik|Stell den Wecker auf 30|Mach Pause|Mach mal Pause|Mach eine Pause|Sprich leiser|Leiser bitte sprechen|weiter|mach auf
 Mach jetzt Pause|Mach bitte Pause|Mach schnell Pause|Mach bitte mal Pause|Machst du jetzt Pause?|Kannst du mal Pause machen?|Kannst du Pause machen?|Pause machen
+le plus fort|la plus forte|Le moins fort.|le son le plus fort|La musique la plus forte|mets le son le plus fort|the louder|the quieter|der lauter|den leiser|lauter Musik|leiser Ton|Ein hoher Ton|louder music
+le volume maximum|the maximum volume|the full volume|el volumen máximo|die volle Lautstärke|die halbe Lautstärke|le volume 30|The volume 30|el volumen 30|die Lautstärke 30
+on the sound|off the sound|on the volume|ein Ton|an dem Ton|aus dem Ton|an der Lautstärke|désactive couper le son|Désactiver le coupe-son|turn off the sound system|the sound system is too loud|coupe le système son
 turn the volume down at eleven|crank the volume to eleven|Baja el volumen a las once|Baja el volumen a las doce|baja el volumen a las 20|sube el volumen a las doce|baja el volumen en 30
 dreh um elf den Ton leiser|Kannst du um zwölf die Lautstärke runterdrehen?|Tu coupes le son|Turn that song off|coupe cette vidéo
 Mach Musik an|anhalten|stell den Ton ein|stell den Ton um|Das ist zu laut|Musik aus dem Film|Ton aus dem Video|Öffne Notizen nicht|öffne die Notizen vom Meeting|letztes Lied|Nächste Seite|Schalte das Mikrofon stumm|nicht so laut|mach die Musik nicht aus|Lautstärke 5
@@ -292,6 +295,13 @@ def test_an_opening_with_one_more_word_is_nobodys(lang):
     wrong = [(said, own, got) for how in MORE[lang].split("|") for name in names for said in [how.replace("{}", name)] for own in ("fr", "en", "es", "de")
              for got in [parse(said, own)] if got and got["do"] == "open" and (got.get("url") or "settings" in got or any(one.replace(" ", "") in here for one in got["names"]))]
     assert not wrong, wrong[:20]
+
+
+def test_what_is_in_front_of_them_is_not_the_app_of_that_name():
+    for lang, said in (("fr", "ouvre le mail"), ("fr", "ouvre l'aperçu"), ("en", "open the preview"), ("es", "abre la vista previa"), ("de", "öffne die Mail"), ("de", "öffne die Vorschau")):
+        assert parse(said, lang) is None, said
+    assert same(parse("ouvre Mail", "fr"), app("mail")) and same(parse("open the mail app", "en"), app("mail"))
+    assert parse("ouvre les cartes", "fr")["names"] == ["cartes"]   # playing cards, bank cards: never Plans
 
 
 def test_a_settings_page_by_the_name_macos_gives_it():

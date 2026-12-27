@@ -35,6 +35,7 @@ NEAR, AGAIN = 2.5, 10.0                  # seconds during which later words, or 
 #   here: the computer's own sound, said in full; more: « encore »
 #   state: « le son est trop fort »; with it_is, « c'est trop fort », it says something only beside an order
 #   never: patterns of what looks like a gesture and is not (« stell den Ton ein »: adjust it)
+#   shown: with an article, what is in front of them, not the app of that name (« ouvre le mail », « open the preview »)
 T: dict[str, dict[str, Any]] = {
     "fr": dict(
         before="salut|bonjour|bonsoir|coucou|hello|hey|he|eh|oh|ah|oups|allo|ok|okay|d accord|mais|bon|bien|ben|bah|alors|allez|vas y|voila|du coup|super|parfait|nickel|top|genial|tiens",
@@ -56,9 +57,9 @@ T: dict[str, dict[str, Any]] = {
         full="a fond|au maximum|au max|maximum|max", half="a la moitie|a moitie", to="a|sur|jusqu a", by="de",
         state=dict(be="est", it_is="c est|il est|elle est", down="trop fort|trop forte|vraiment trop fort|super fort|trop haut|trop eleve", down_small="un peu fort|un peu forte|un peu trop fort|un peu trop forte",
                    down_big="beaucoup trop fort|beaucoup trop forte", up="trop bas|trop basse|trop faible|pas assez fort", up_small="un peu bas|un peu basse|un peu faible|un peu trop bas"),
-        more="encore|encore plus|davantage", once_more="de nouveau|encore une fois",
+        more="encore|encore plus|davantage", once_more="de nouveau|encore une fois", never="desactive[rsz]? (?:le )?coupe[rsz]?|systeme son",
         open="ouvre|ouvres|ouvrez|ouvrir|rouvre|rouvrir", start="lance|lances|lancez|lancer|demarre|demarres|demarrer", goes="va sur|vas sur|aller sur|va dans|vas dans|aller dans|emmene moi sur|emmene moi dans",
-        settings="reglages|parametres|reglages systeme|parametres systeme|preferences systeme"),
+        shown="mail|courrier|apercu", settings="reglages|parametres|reglages systeme|parametres systeme|preferences systeme"),
     "en": dict(
         before="hi|hello|hey|hey there|good morning|oh|oops|ok|okay|alright|all right|but|so|well|great|cool|nice|perfect",
         polite="talaria|thanks|thanks a lot|thanks so much|thank you|thank you so much|thank you very much|please|um|uh|er|just|now|right now|for me|real quick",
@@ -73,8 +74,8 @@ T: dict[str, dict[str, Any]] = {
         full="all the way up|to max|to the max|to maximum|at maximum|full|max|maximum", half="to half|at half|halfway|half way", none="all the way down", to="to|at|up to|down to", by="by",
         state=dict(be="is|s", it_is="it is|it s|that s", down="too loud|really too loud|so loud|really loud|too high", down_small="a bit loud|a bit too loud|a little loud|a little too loud", down_big="way too loud|much too loud",
                    up="too low|too quiet|not loud enough", up_small="a bit low|a bit too low|a bit quiet|a bit too quiet|a little low|a little quiet"),
-        more="more|even|even more", once_more="again|once more", never="(?:set|make) (?:.* )?up|(?:put|bring) up|up to (?:eleven|11)",
-        open="open|open up|launch|fire up|pull up", start="start", goes="go to|go into|take me to", settings="settings|system settings|system preferences"),
+        more="more|even|even more", once_more="again|once more", never="(?:set|make) (?:.* )?up|(?:put|bring) up|up to (?:eleven|11)|sound system",
+        open="open|open up|launch|fire up|pull up", start="start", goes="go to|go into|take me to", shown="preview", settings="settings|system settings|system preferences"),
     "es": dict(
         before="hola|buenas|buenos dias|buenas tardes|oye|ay|ok|okay|vale|pero|bueno|pues|genial|perfecto|venga",
         polite="talaria|por favor|porfa|gracias|muchas gracias|eh|em|ahora|ahora mismo|me|para mi",
@@ -91,7 +92,7 @@ T: dict[str, dict[str, Any]] = {
         state=dict(be="esta", it_is="", down="muy alto|muy alta|demasiado alto|demasiado alta|muy fuerte|demasiado fuerte", down_small="un poco alto|un poco alta|un poco fuerte",
                    up="muy bajo|muy baja|demasiado bajo|demasiado baja", up_small="un poco bajo|un poco baja"),
         more="mas|aun mas|todavia mas", once_more="otra vez|de nuevo", never="a las",
-        open="abre|abres|abras|abreme|abrir|abrirme|lanza|lanzar", start="inicia|iniciar", goes="ve a|entra en|ir a|llevame a", settings="ajustes|configuracion|ajustes del sistema|preferencias del sistema"),
+        open="abre|abres|abras|abreme|abrir|abrirme|lanza|lanzar", start="inicia|iniciar", goes="ve a|entra en|ir a|llevame a", shown="vista previa", settings="ajustes|configuracion|ajustes del sistema|preferencias del sistema"),
     "de": dict(
         before="hallo|hi|hey|ey|ach|oh|guten morgen|guten tag|ok|okay|aber|gut|also|super|perfekt|so",
         polite="talaria|danke|vielen dank|danke schon|danke sehr|doch|ah|ahm|bitte|mal|jetzt|sofort|schnell|mir|fur mich",
@@ -109,13 +110,13 @@ T: dict[str, dict[str, Any]] = {
         state=dict(be="ist", it_is="es ist|das ist", down="zu laut|mir zu laut|sehr laut", down_small="etwas zu laut|ein bisschen zu laut|ein bisschen laut|etwas laut", down_big="viel zu laut",
                    up="zu leise|nicht laut genug", up_small="etwas zu leise|ein bisschen zu leise|ein bisschen leise|etwas leise"),
         more="noch|mehr|noch mehr", once_more="nochmal|noch mal|noch einmal|wieder", never="mach\\w*(?: (?!auf )\\w+){0,3} pause|(?<!auf )pause machen|(?:stell|dreh|setz)\\w* .*ein(?! (?:klein|bisschen|wenig|stuck))",
-        open="offne|offnen|offnest du|aufmachen", start="starte|starten", goes="geh auf|geh zu|geh in|geh mal auf", settings="einstellungen|systemeinstellungen"),
+        open="offne|offnen|offnest du|aufmachen", start="starte|starten", goes="geh auf|geh zu|geh in|geh mal auf", shown="mail|vorschau", settings="einstellungen|systemeinstellungen"),
 }
 # The settings app, under all of its names.
 SETTINGS = [name for words in T.values() for name in words["settings"].split("|")]
 PERCENT = "pour cent|pourcent|percent|per cent|por ciento|prozent"
 # The names one app has from one computer to the next. Common nouns that name no app (« le navigateur ») are left to the model.
-NAMES = """calculatrice|calculette|calculator|calculadora|rechner|taschenrechner;calendrier|calendar|agenda|calendario|kalender;plans|maps|cartes|mapas|karten;musique|music|musica|musik
+NAMES = """calculatrice|calculette|calculator|calculadora|rechner|taschenrechner;calendrier|calendar|agenda|calendario|kalender;plans|maps|mapas|karten;musique|music|musica|musik
 contacts|contactos|kontakte;rappels|reminders|recordatorios|erinnerungen;notes|notas|notizen;apercu|preview|vista previa|vorschau;textedit|editeur de texte|editor de texto|texteditor;chrome|google chrome
 edge|microsoft edge;firefox|firefox web browser;vs code|visual studio code
 word|microsoft word;excel|microsoft excel;powerpoint|microsoft powerpoint;outlook|microsoft outlook;teams|microsoft teams;moniteur d activite|activity monitor|monitor de actividad|aktivitatsanzeige
@@ -254,6 +255,7 @@ KNOWN = {code: _known(code, numbers) for code, numbers in _numbers().items()}
 _LATE = {code: {w: v for v, items in T[code]["late"].items() for w in _split(items)} for code in T}
 _LONGEST = max(len(phrase.split()) for words in KNOWN.values() for phrase in words)
 _NOTHING = {"before", "polite", "asks", "hears", "art"}   # kinds that change no meaning
+_HOW_LOUD, _WHOLE = {"quiet", "loud", "low", "high"}, set("maximum max maximo full volle halbe".split())
 
 
 def _tags(text: str, code: str) -> Optional[list[Tag]]:
@@ -308,7 +310,28 @@ def _in(raw: str, code: str, about: str = "", foreign: bool = False) -> Optional
     return _meaning(tags, code, about)
 
 
+def _only_named(tags: list[Tag]) -> bool:
+    """« Le plus fort », « le volume maximum », « on the sound », « lauter Musik » (nothing but music): something is named, nothing is asked."""
+    said = [tag for tag in tags if tag[0] not in ("before", "polite")]
+    ordered = any(kind in ("verb", "asks", "hears") or value == "set" for kind, value, _ in said)
+    article, percent = any(kind == "art" for kind, _, _ in said), any(kind == "percent" for kind, _, _ in said)
+    before: Tag = ("", "", "")
+    thing = turned = False
+    for tag in said:
+        kind, value, phrase = tag
+        loud = kind == "free" and value in _HOW_LOUD
+        if loud and before[0] == "art" and (thing or not ordered):   # « mets-le plus fort » asks for it
+            return True
+        if not ordered and (kind == "things" and (turned or before[0] == "free" and before[1] in _HOW_LOUD)
+                            or article and (phrase in _WHOLE or kind == "number" and before[0] not in ("to", "by") and not percent)):
+            return True
+        thing, turned, before = thing or kind == "things", turned or kind == "free" and value in ("on", "off", "back"), tag
+    return False
+
+
 def _meaning(tags: list[Tag], code: str, about: str = "") -> Optional[Gesture]:
+    if _only_named(tags):
+        return None
     acts: set[str] = set()
     things: set[str] = set()
     kinds: set[str] = set()
@@ -443,7 +466,7 @@ def _opening(text: str, code: str) -> Optional[Gesture]:
         alone = _trim(bare, "appli|app|application|logiciel|programme|programa|aplicacion|programm|anwendung", "app|application|anwendung")
         if alone != bare:   # « l'appli Notes » says that it is one
             bare, article = _trim(alone, "de|d|of|von"), False
-    if goes or not bare or len(bare.split()) > 5:   # « va sur X » is often a click in a page
+    if goes or not bare or len(bare.split()) > 5 or article and bare in _split(t["shown"]):   # « va sur X » is often a click in a page
         return None
     return {"do": "open", "names": _names(bare, known), "article": article, "url": ""}
 

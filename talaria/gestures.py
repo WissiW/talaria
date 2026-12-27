@@ -132,8 +132,9 @@ SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com
 
 # Later words, in any language: a no that corrects, a no that puts back, what is one just after a no, what approves, a please, a yes (it
 # answers something else), a link.
-NO = "non|nan|no|nope|nah|nein|nee|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
-UNDO = ("non|nan|no|nope|nah|nein|nee|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
+_BARE_NO = "non|nan|no|nope|nah|nein|nee"
+NO = _BARE_NO + "|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
+UNDO = (_BARE_NO + "|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
 STOP = "arrete|arrete ca|stoppe|stop|stop it|stop that|stopp|halt|para"
 GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|bien mieux|beaucoup mieux|c est parfait|ca va|ca suffit|comme ca"
         "|that s good|that s fine|that s better|that s much better|that s perfect|that s enough|much better|better"
@@ -603,8 +604,11 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     "nothing": politeness, or they approve; "again", "change" and "new" come with the gesture to do now ("change": from the value before);
     "undo": put back what it changed; "rest": they change its meaning, or they are another request; "": they have nothing to do
     with it (a yes to a question, too late): as if there had been no gesture."""
+    new = new.replace("？", "?")
+    question = "?" in new
+    one_q = new.count("?") == 1 and new.rstrip().endswith("?")
     if fold(new).startswith(fold(first) + " "):   # the sentence again from its start: only its end is new
-        new = " ".join(fold(new).split()[len(fold(first).split()):]) + "?" * ("?" in new)
+        new = " ".join(fold(new).split()[len(fold(first).split()):]) + "?" * question
     own, _ = _read(re.sub(rf"^\W*(?:{JOIN})\b", "", new, flags=re.I), language)
     other = ("new", own) if own else ("", None)
     if not gesture or since > max(AGAIN, near):
@@ -614,16 +618,18 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     t, close = T[code], since <= near
     around = "|".join((t["before"], t["polite"]))
     left = _trim(fold(new), "|".join((JOIN.replace("|y|", "|"), around, YES)), t["polite"])
-    if not left or "?" not in new and not _trim(fold(new), "|".join((GOOD, around, YES))):   # « merci », « c'est mieux »
+    if not left or not question and not _trim(fold(new), "|".join((GOOD, around, YES))):   # « merci », « c'est mieux »
         return ("" if _has(fold(new), YES) or not close else "nothing"), None
-    if "?" not in new:
-        again = _once_more(gesture, left, code, close and not own)
+    if not question or one_q:
+        again = _once_more(gesture, left, code, close and not own, question)
         if again:
             return "again", again
-    if own or not close:
+    if own:
         return other
-    if not _trim(left, UNDO):   # « non, annule »
+    if not _trim(left, UNDO) and (close or bool(_trim(left, _BARE_NO))):   # « non, annule »; explicit undo waits for AGAIN
         return "undo", None
+    if not close:
+        return other
     said = _trim(left, "|".join((NO, around)), "|".join((NO, t["polite"])))
     corrected, encore = said != left, _has(said, t["more"] + "|" + t["once_more"])
     if corrected and said and not _trim(said, STOP):   # « non, arrête ! » wants the sound back, not silence
@@ -670,8 +676,8 @@ def has_verb(words: Any, language: str = "fr") -> bool:
     return any(f"{text} ".startswith(f"{verb} ") for kind, items in t["verb"].items() if kind != "halt" for verb in _split(items))   # « para la reunión »
 
 
-def _once_more(gesture: Gesture, words: str, code: str, bare: bool) -> Optional[Gesture]:
-    """« Encore », « encore plus bas », « baisse encore un peu »: one more step. `bare`: « plus bas » is enough."""
+def _once_more(gesture: Gesture, words: str, code: str, bare: bool, asked: bool = False) -> Optional[Gesture]:
+    """« Encore », « encore plus bas », « baisse encore un peu »: one more step. `bare`: « plus bas » is enough; `asked`: pure repeats only."""
     tags = [tag for tag in _tags(words, code) or [] if tag[0] not in _NOTHING]
     kinds, size = {kind for kind, _, _ in tags}, next((value for kind, value, _ in tags if kind == "size"), "")
     more = bool(kinds & {"more", "once_more"}) or size == "small_more"
@@ -683,6 +689,8 @@ def _once_more(gesture: Gesture, words: str, code: str, bare: bool) -> Optional[
     if not kinds - {"more", "once_more", "size"}:
         step = STEP.get(size.partition("_")[0])
         return {"do": "sound", "by": way * step} if more and step and "by" in gesture else None
+    if asked:
+        return None
     again = _meaning(tags, code, about="sound")
     return again if again and "by" in again and ("to" in gesture or again["by"] * way > 0) else None
 

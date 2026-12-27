@@ -325,6 +325,22 @@ LATER = [
     ("es", "silencia el sonido", "del micrófono", "rest", None),
     ("de", "mach leiser", "noch leiser", "again", DOWN), ("de", "mach leiser", "noch ein bisschen", "again", A_BIT_DOWN), ("de", "mach die Musik leiser", "nein", "undo", None), ("de", "mach die Musik leiser", "im Wohnzimmer", "rest", None),
     ("de", "mach den Ton aus", "vom Mikro", "rest", None), ("de", "stell den Ton auf 30", "nein, 40", "change", to(40)),
+    # Dictation often adds « ? » to a pure repeat (« Encore? »); directional or state questions still go to the model.
+    ("fr", "baisse le son", "Encore?", "again", DOWN), ("fr", "baisse le son", "Encore ? ", "again", DOWN),
+    ("fr", "baisse le son", "Encore？", "again", DOWN), ("fr", "baisse le son un peu", "Encore?", "again", A_BIT_DOWN),
+    ("fr", "baisse le son", "Encore un peu ?", "again", A_BIT_DOWN),
+    ("fr", "baisse le son", "Encore, s'il te plaît ?", "again", DOWN), ("fr", "chanson suivante", "Encore?", "again", NEXT),
+    ("en", "turn the volume down", "Again?", "again", DOWN), ("en", "turn the volume down", "A bit more?", "again", A_BIT_DOWN),
+    ("es", "baja el volumen", "¿Otra vez?", "again", DOWN), ("es", "baja el volumen", "¿Un poco más?", "again", A_BIT_DOWN),
+    ("de", "mach leiser", "Noch einmal?", "again", DOWN), ("de", "mach leiser", "Nochmal?", "again", DOWN),
+    ("de", "mach leiser", "Noch ein bisschen?", "again", A_BIT_DOWN),
+    ("fr", "baisse le son", "plus bas ?", "rest", None), ("fr", "baisse le son", "encore plus bas ?", "rest", None),
+    ("fr", "baisse le son", "encore plus bas？", "rest", None), ("fr", "baisse le son", "le son est encore trop fort ?", "rest", None),
+    ("fr", "baisse le son", "encore ? merci", "rest", None), ("fr", "baisse le son", "encore ? ?", "rest", None),
+    ("fr", "baisse le son", "Baisse le son. Encore??", "rest", None), ("fr", "baisse le son", "Baisse le son. Encore ? merci", "rest", None),
+    ("fr", "mets le son à 30", "Encore?", "rest", None), ("fr", "coupe le son", "Encore?", "rest", None),
+    ("en", "turn the volume up", "Is it louder?", "rest", None), ("es", "sube el volumen", "¿Está más alto?", "rest", None),
+    ("de", "mach lauter", "Noch lauter?", "rest", None),
 ]
 
 
@@ -337,10 +353,23 @@ def test_how_long_the_later_words_count():
     down = parse("baisse le son", "fr")
     assert later("baisse le son", down, "non", "fr", since=2.4) == ("undo", None)
     assert later("baisse le son", down, "non", "fr", since=2.6) == ("", None)   # a no to something else
+    assert later("baisse le son", down, "non, non", "fr", since=2.6) == ("", None)
+    assert later("baisse le son", down, "non, arrête !", "fr", since=2.6) == ("", None)
+    for lang, first, bare in (("fr", "baisse le son", "nan"), ("en", "turn the volume down", "no"),
+                              ("es", "baja el volumen", "no"), ("de", "mach leiser", "nein")):
+        assert later(first, parse(first, lang), bare, lang, since=2.6) == ("", None), (lang, bare)
     assert later("baisse le son", down, "un peu", "fr", since=2.6) == ("", None)
     assert later("baisse le son", down, "plus bas", "fr", since=2.6) == ("", None)   # the page, now
     assert later("baisse le son", down, "encore plus bas", "fr", since=9) == ("again", DOWN)
+    assert later("baisse le son", down, "Encore?", "fr", since=9) == ("again", DOWN)
     assert later("baisse le son", down, "encore", "fr", since=11) == ("", None)
+    for lang, first, undo in (("fr", "coupe le son", "annule"), ("fr", "coupe le son", "non, annule"),
+                              ("fr", "baisse le son", "remets comme avant"), ("en", "mute the sound", "cancel"),
+                              ("en", "mute the sound", "undo that"), ("es", "silencia el sonido", "cancela"),
+                              ("de", "mach den Ton aus", "abbrechen")):
+        done = parse(first, lang)
+        assert later(first, done, undo, lang, since=9) == ("undo", None), undo
+        assert later(first, done, undo, lang, since=11) == ("", None), undo
     assert later("baisse le son", down, "coupe le son", "fr", since=60) == ("new", MUTE)
     assert later("baisse le son", down, "non", "fr", since=9, near=10) == ("undo", None)   # Windows and Linux: each sentence waits for its hand-over
     assert later("", None, "baisse le son", "fr") == ("new", DOWN) and later("", None, "merci", "fr") == ("", None)

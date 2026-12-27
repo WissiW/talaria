@@ -311,6 +311,7 @@ class Session {
     this.ui.overlay('clear_drawings', {})
     this.keep(!wasQuiet)
     this.quiet = false
+    this.quietAt = -Infinity
     if (reason) {
       this.changed()  // the error stays, with its cross, until it is closed or a new session starts
       // On Linux the capsule cannot count on the mouse reaching its cross: the error closes by itself, as before 0.16.

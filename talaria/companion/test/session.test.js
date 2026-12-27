@@ -2888,3 +2888,36 @@ test('snapshot exposes quiet flag so the capsule knows when the voice is absent'
   fromBubble.session.stop()
   assert.equal(fromBubble.session.snapshot().quiet, false)
 })
+
+test('a question or refusal from one session does not follow into the next', () => {
+  // 1. Stale question (lastSaid) must not turn an opening "oui" in the next session into an answer to it.
+  const q = rig(); live(q)
+  const t1 = working(q, 'Envoie le mail')
+  q.session.onBrain({ type: 'done', id: t1.id, text: 'Tu veux que je l’envoie ?' })
+  q.session.stop()
+  q.tick(500)
+  q.session.start()
+  q.session.onVoiceReady()
+  assert.deepEqual(q.session.lastSaid, { text: '', at: 0 })
+  q.session.onUserText('Oui')
+  q.session.onDelegation('dlg-next-oui')
+  q.tick(700)
+  // Without a current question, a bare "Oui" is a reaction and must NOT be sent as a task answering the previous session.
+  assert.equal(q.sent.filter(m => m.type === 'task').length, 1)
+
+  // 2. Stale refusal (refusedAt) must not carry into a reopened session within REFUSED_MS.
+  const r = rig(); live(r)
+  const t2 = working(r, 'Envoie le mail')
+  r.session.onBrain({ type: 'countdown', id: t2.id, seconds: 3, text: 'J’envoie le mail.' })
+  r.session.onUserText('Non')
+  assert.ok(r.session.refusedAt > 0)
+  r.session.stop()
+  r.tick(500)
+  r.session.start()
+  r.session.onVoiceReady()
+  assert.equal(r.session.refusedAt, -Infinity)
+  r.session.onUserText('Non')
+  r.session.onDelegation('dlg-next-non')
+  r.tick(700)
+  assert.equal(r.spoken.filter(s => s[0] === L('okay')).length, 0)
+})

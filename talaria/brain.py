@@ -3207,8 +3207,10 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         return [{**first, "content": [{"type": "text", "text": first["content"], "cache_control": {"type": "ephemeral"}}]}, *messages[1:]]
 
     def keep(message: Any, before: str = "") -> str:
-        """What the model has thought so far, kept under each call this message (or this piece of one) holds."""
-        thought = before + (getattr(message, "reasoning_content", None) or "")
+        """What the model has thought so far, kept under each call this message (or this piece of one) holds. Hermes's own translators
+        and Ollama call it `reasoning`."""
+        said = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None)
+        thought = before + (said if isinstance(said, str) else "")
         for call in getattr(message, "tool_calls", None) or []:
             if getattr(call, "id", None):
                 thoughts[call.id] = thought

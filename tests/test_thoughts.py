@@ -61,6 +61,23 @@ def test_the_thoughts_go_back_with_the_reply_they_led_to(monkeypatch, streamed):
     assert [m["reasoning_content"] for m in asked[1] if m["role"] == "assistant"] == ["I open Notes first."]
 
 
+def test_the_thoughts_go_back_under_the_other_name_too(monkeypatch):
+    """Kimi Code speaks Claude's form: Hermes's translator hands its thoughts over as `reasoning`, and reads them as `reasoning_content`."""
+    asked = []
+
+    def create(**kw):
+        asked.append(kw["messages"])
+        call = NS(id="c1", function=NS(name="act", arguments=json.dumps(STEP)))
+        return NS(choices=[NS(message=NS(content=None, reasoning="I open Notes first.", tool_calls=[call]), finish_reason="tool_calls")], usage=None)
+    monkeypatch.setitem(sys.modules, "agent", NS())
+    monkeypatch.setitem(sys.modules, "agent.message_sanitization", hermes(lambda provider: True))
+    complete = brain.hermes_complete("k3", "kimi-coding", resolve=lambda *a, **k: (NS(chat=NS(completions=NS(create=create))), "k3"))
+    said = [{"role": "assistant", "tool_calls": [{"id": "c1"}]}]
+    list(complete.stream([], []))
+    list(complete.stream(said, []))
+    assert asked[1][0]["reasoning_content"] == "I open Notes first."
+
+
 def test_an_earlier_request_has_none_left_and_still_passes(monkeypatch):
     made, asked = service(monkeypatch, FIRST, LAST, ("Again.", "c3", "act", STEP), ("Done.", "c4", "finish", {"text": "Voilà."}))
     sent = run(made, "deepseek", times=2)

@@ -4,6 +4,8 @@ import io
 import json
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -778,6 +780,7 @@ def test_open_app_caches_listing_and_refetches_only_on_miss_or_empty(monkeypatch
 
     monkeypatch.setattr(drv, "windows_apps", fake_win_apps)
     monkeypatch.setattr(drv, "_APP_CACHE", {})
+    monkeypatch.setattr(drv, "_APPS_FAILED", {})
 
     r1 = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
     r2 = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
@@ -795,6 +798,86 @@ def test_open_app_caches_listing_and_refetches_only_on_miss_or_empty(monkeypatch
     drv._APP_CACHE.clear()
     empty = open_app("Notepad", platform="win32", run=lambda *a, **k: None, sleep=lambda _: None, refuse=POLICY.app_blocked)
     assert not empty["ok"] and "win32" not in drv._APP_CACHE
+
+
+@pytest.fixture
+def start_menu(monkeypatch):
+    """The apps of a stand-in Windows, and how many times it was asked for them."""
+    from talaria import driver as drv
+    menu = NS(apps={"notepad": "Microsoft.WindowsNotepad!App"}, asked=0, now=1000.0, wait=lambda: None)
+
+    def listing():
+        menu.asked += 1
+        menu.wait()
+        return dict(menu.apps)
+    monkeypatch.setattr(drv, "windows_apps", listing)
+    monkeypatch.setattr(drv, "_APP_CACHE", {})
+    monkeypatch.setattr(drv, "_APPS_FAILED", {})
+    monkeypatch.setattr(drv, "time", NS(monotonic=lambda: menu.now, sleep=time.sleep))
+    menu.open = lambda name: open_app(name, platform="win32", run=lambda *a, **k: None, sleep=lambda _: None)["ok"]
+    return menu
+
+
+def test_two_who_ask_for_the_apps_at_once_wait_for_one_listing(start_menu):
+    from talaria import driver as drv
+    begun, given, got = threading.Event(), threading.Event(), []
+    start_menu.wait = lambda: (begun.set(), given.wait(5))
+    asking = [threading.Thread(target=lambda: got.append(drv._cached_apps("win32"))) for _ in range(3)]
+    for one in asking:
+        one.start()
+    assert begun.wait(5)
+    time.sleep(0.05)   # the others are there too
+    given.set()
+    for one in asking:
+        one.join(5)
+    assert got == [start_menu.apps] * 3 and start_menu.asked == 1
+
+
+def test_a_listing_that_failed_is_not_asked_for_again_at_once(start_menu):
+    from talaria import driver as drv
+    apps, start_menu.apps = start_menu.apps, {}
+    assert not start_menu.open("Notepad") and not start_menu.open("Paint") and not drv.app_called("Notepad", "win32")
+    assert start_menu.asked == 1   # 20 seconds each, at worst
+    start_menu.apps, start_menu.now = apps, start_menu.now + drv.APPS_AGAIN
+    assert start_menu.open("Notepad") and start_menu.asked == 2
+
+
+def test_an_app_just_installed_is_found_and_a_failed_listing_loses_none(start_menu):
+    assert start_menu.open("Notepad")
+    start_menu.apps = {}
+    assert not start_menu.open("Paint") and start_menu.asked == 2
+    assert start_menu.open("Notepad") and start_menu.asked == 2   # still known
+    start_menu.now += 60
+    start_menu.apps = {"notepad": "Microsoft.WindowsNotepad!App", "paint": "Microsoft.Paint!App"}
+    assert start_menu.open("Paint") and start_menu.asked == 3
+    start_menu.apps["krita"] = "KDE.Krita"   # right after another one
+    assert start_menu.open("Krita") and start_menu.asked == 4
+
+
+def test_a_protected_app_is_looked_for_again_even_after_a_failed_listing(start_menu):
+    from talaria import driver as drv
+    start_menu.apps, apps = {}, {"photos": "Contoso.Darkroom!App"}
+    mine = lambda: drv.their_policy(lambda key, default: ["Photos", "Notes"] if key == "blocked_apps" else default, "win32")  # noqa: E731
+    assert not mine().app_blocked("darkroom", running=True) and start_menu.asked == 1
+    start_menu.apps = apps
+    assert mine().app_blocked("darkroom", running=True) and start_menu.asked == 2
+
+
+def test_a_protection_added_during_a_listing_that_fails_asks_for_another(start_menu):
+    from talaria import driver as drv
+    begun, given, got = threading.Event(), threading.Event(), []
+    start_menu.apps, apps = {}, {"photos": "Contoso.Darkroom!App"}
+    start_menu.wait = lambda: (begun.set(), given.wait(5)) if start_menu.asked == 1 else start_menu.apps.update(apps)
+    mine = lambda: got.append(drv.their_policy(lambda key, default: ["Photos"] if key == "blocked_apps" else default, "win32"))  # noqa: E731
+    asking = [threading.Thread(target=one) for one in (lambda: drv._cached_apps("win32"), mine)]
+    asking[0].start()
+    assert begun.wait(5)
+    asking[1].start()
+    time.sleep(0.05)   # it waits for that listing too
+    given.set()
+    for one in asking:
+        one.join(5)
+    assert got[0].app_blocked("darkroom", running=True) and start_menu.asked == 2
 
 
 def test_control_polling_skips_snaps_and_preserves_display_extent():

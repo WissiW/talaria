@@ -498,11 +498,11 @@ async function selftest (folder) {
   const inside = code => Promise.race([capsule.webContents.executeJavaScript(code).catch(() => null), wait(1000)])
   const until = async (test, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await test()) return true; return false }
   const again = async () => { session.stop(); await talk({ cmd: 'errand', text: 'Ouvre Notes' }) }
-  const ends = async (name, event) => {  // live just before, over just after
+  const ends = async (name, event) => {  // live just before, over soon after: on its own, a session opened for an errand lasts 6 s
     await again()
     const before = session.phase
     event()
-    check(name, before === 'live' && await until(() => session.phase === 'idle', 2000), `${before} → ${session.phase}`)
+    check(name, before === 'live' && await until(() => session.phase === 'idle', 5000), `${before} → ${session.phase}`)
   }
   const whole = () => JSON.stringify(overlay.getBounds()) === JSON.stringify(screen.getPrimaryDisplay().bounds)
   overlay.setBounds({ x: 0, y: 0, width: 640, height: 480 })

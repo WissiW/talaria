@@ -1,4 +1,5 @@
 """journal: a Talaria session becomes a Hermes conversation, each request written once."""
+import contextlib
 import errno
 import json
 import os
@@ -356,6 +357,19 @@ def test_whether_to_keep_anything_is_read_each_time(monkeypatch, slow):
     settings.update(journal=True, journal_one=False)
     journal.keep("3", setting)
     assert slow.done == [("1", True), ("3", False)]
+
+
+@pytest.mark.parametrize("used", [False, True])
+def test_hermes_s_storage_is_let_go_of_once_written(monkeypatch, used):
+    """Hermes repairs and tidies it only when no other program has it open, and the brain runs for hours."""
+    did, home = [], Path("profile")
+    hermes = NS(profile_scope=lambda: NS(profile_dir=home), open_persistence=lambda scope: NS(scope=scope, close=lambda: did.append("closed")),
+                live_stores=lambda: contextlib.nullcontext(["a tool of the brain"] if used else []), close_stores_under=did.append)
+    monkeypatch.setitem(sys.modules, "persistence_assembly", hermes)
+    journal.HermesWriter().close()
+    assert did == (["closed"] if used else ["closed", home])
+    del hermes.live_stores   # another Hermes: written all the same
+    journal.HermesWriter().close()
 
 
 def test_a_failure_is_told_and_the_brain_goes_on(monkeypatch):

@@ -127,7 +127,15 @@ class HermesWriter(Writer):
             return []
 
     def close(self) -> None:
+        """Hermes keeps the file open once it has read it, and repairs or tidies its storage only when no other program has it
+        open: the brain, which runs for hours, lets go of it. Not while something else in it is using that storage."""
         self._store.close()
+        with contextlib.suppress(Exception):   # another Hermes: written all the same
+            from persistence_assembly import close_stores_under, live_stores  # noqa: PLC0415
+            with live_stores() as others:
+                used = bool(others)
+            if not used:
+                close_stores_under(self._store.scope.profile_dir)
 
 
 MAIN = "talaria_main"   # "one long conversation": every session goes on in it, and the agent can be talked to there

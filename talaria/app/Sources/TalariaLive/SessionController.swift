@@ -460,6 +460,7 @@ final class SessionController {
         if resume == nil {
             startedAt = pressed
             live.forget()
+            safety.forgetPieces()
             pill.show()
             overlay.show()
             pill.setState(L("Connexion…"))
@@ -4114,6 +4115,7 @@ final class SessionController {
                                           pasted: (args["paste"] as? Bool) == true) {  // a table lands in its cells at once
                 return ["ok": false, "error": error]
             }
+            safety.typed(text)
             // Read back from the field: the text is there, so no new look is needed to check it landed.
             usleep(80_000)
             // A paste shows a little later than keys.

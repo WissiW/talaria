@@ -24,6 +24,7 @@ DEFAULT_BLOCKED_APPS: tuple[str, ...] = (
     "1Password", "1Password 7", "1Password 8", "com.1password.1password", "com.agilebits.onepassword7",
     "Bitwarden", "com.bitwarden.desktop",
     "Dashlane", "LastPass", "Proton Pass", "Enpass", "KeePassXC", "org.keepassxc.keepassxc",
+    "KeePass", "NordPass", "Keeper Password Manager", "RoboForm", "Strongbox",
 )
 
 # The banks' and payment services' own apps: these very names, « Cap » is not Capital One.
@@ -560,6 +561,33 @@ def contains_payment_secret(text: str) -> Optional[str]:
         # The pattern may run on into the next word ("FR76… MERCI"): every length from the country code is tried.
         raw = re.sub(r"[^A-Z0-9]", "", match.group(0))
         if any(_iban_ok(raw[:n]) for n in range(min(len(raw), 34), 14, -1)):
+            return "iban"
+    return None
+
+
+# How a card's number begins, and how long it is then: other figures typed one after the other seldom look like one.
+_CARD_RE = re.compile(r"4\d{15}(?:\d{3})?|5\d{15}|2[2-7]\d{14}|6\d{15}(?:\d{3})?|35\d{14}|3[47]\d{13}|3[0689]\d{12}")
+_PIECE_RE = re.compile(r"(?=.*\d|.{1,4}$)[A-Z0-9]{1,34}")
+PIECES = 34   # an IBAN given sign by sign
+
+
+def never_typed(kind: str) -> str:
+    return f"Talaria: typing {'a card number' if kind == 'card' else 'an IBAN'} is never done by the agent. The user types it."
+
+
+def pieces_of(text: str) -> list[str]:
+    """What a typed text puts in each box, when it may be a part of a number; "" for anything else, which ends the number."""
+    boxes = [re.sub(r"[\s.\-/]", "", box).upper() for box in re.split(r"[\t\r\n]+", text)]
+    return [box if _PIECE_RE.fullmatch(box) else "" for box in boxes]
+
+
+def payment_in_pieces(pieces: list[str]) -> Optional[str]:
+    """'card' or 'iban' when the last of these pieces completes one, typed box after box."""
+    for start in range(len(pieces)):
+        whole = "".join(pieces[start:]) if all(pieces[start:]) else ""
+        if _CARD_RE.fullmatch(whole) and _luhn_ok(whole):
+            return "card"
+        if whole and _IBAN_SIZE.get(whole[:2]) == len(whole) and _iban_ok(whole):
             return "iban"
     return None
 
@@ -1811,8 +1839,7 @@ class Policy:
             if marked(text):
                 return ("block", STANDS_FOR)
             if (kind := contains_payment_secret(text)) is not None:
-                what = "a card number" if kind == "card" else "an IBAN"
-                return ("block", f"Talaria: typing {what} is never done by the agent. The user types it.")
+                return ("block", never_typed(kind))
             if (domain := self.blocked_domain_in(text)) is not None:
                 return ("block", off_limits(domain))
         # Typed key by key, a line break is a Return too.

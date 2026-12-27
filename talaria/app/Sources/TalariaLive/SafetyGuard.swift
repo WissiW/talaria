@@ -659,6 +659,40 @@ final class SafetyGuard {
         return nil
     }
 
+    /// What a typed text puts in each box, when it may be a part of a number; "" for anything else, which ends the number
+    /// (pieces_of, payment_in_pieces in safety.py).
+    static func pieces(of text: String) -> [String] {
+        text.components(separatedBy: CharacterSet(charactersIn: "\t\r\n")).map { box in
+            let box = box.replacingOccurrences(of: "[\\s.\\-/]", with: "", options: .regularExpression).uppercased()
+            return box.range(of: "^(?=.*[0-9]|.{1,4}$)[A-Z0-9]{1,34}$", options: .regularExpression) == nil ? "" : box
+        }
+    }
+
+    /// The last of these pieces completes a card number or an IBAN, given box after box.
+    static func completes(_ pieces: [String]) -> String? {
+        for start in pieces.indices where !pieces[start...].contains("") {
+            let whole = pieces[start...].joined()
+            if whole.range(of: Board.numbers, options: .regularExpression) != nil, luhn(whole) { return L("un numéro de carte") }
+            if whole.range(of: "^[A-Z]{2}[0-9]{2}", options: .regularExpression) != nil, Mask.ibanSizes[String(whole.prefix(2))] == whole.count, ibanValid(whole) { return L("un IBAN") }
+        }
+        return nil
+    }
+
+    /// The last short figures typed in front, box after box.
+    @Locked private var typedPieces: [String] = []
+    func typed(_ text: String) { typedPieces = Array((typedPieces + Self.pieces(of: text)).suffix(34)) }
+    func forgetPieces() { typedPieces = [] }
+
+    /// The cells of a sheet are other figures.
+    private func secretInPieces(_ text: String) -> String? {
+        var all = typedPieces
+        for piece in Self.pieces(of: text) {
+            all = Array((all + [piece]).suffix(34))
+            if let secret = Self.completes(all) { return frontIsDocument ? nil : secret }
+        }
+        return nil
+    }
+
     private static func luhn(_ digits: String) -> Bool {
         var sum = 0
         for (index, character) in digits.reversed().enumerated() {
@@ -1018,7 +1052,7 @@ final class SafetyGuard {
         switch tool {
         case "type_text":
             if Mask.isIn(text) { return L("« [masqué] » remplace un numéro que tu ne vois pas : Talaria ne l'écrit jamais. L'utilisateur le saisit lui-même.") }
-            if let secret = SafetyGuard.paymentSecret(in: text) { return L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret) }
+            if let secret = SafetyGuard.paymentSecret(in: text) ?? secretInPieces(text) { return L("Talaria ne tape jamais %@. L'utilisateur le saisit lui-même.", secret) }
             return blockedDomain(in: text).map { L("%@ est protégé : Talaria n'y va pas.", $0) }
         case "open_url":
             let url = (args["url"] as? String) ?? ""

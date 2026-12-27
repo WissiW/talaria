@@ -177,8 +177,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   off). The capsule asks you once a session and gives Hermes your answer; a yes lasts until the session ends, and no answer is a no.
   On the Mac, Talaria uses its own hands.
 - **Three things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
-  site of its list (you can add yours to both), and to type a card number or an IBAN. One you copied yourself can still be pasted,
-  and one given in pieces, box after box, is not recognised. On Windows and Linux, a page already open is recognised only by its
+  site of its list (you can add yours to both), and to type a card number or an IBAN. A number given box
+  after box is not completed either, except in a spreadsheet; one you copied yourself can still be pasted. On Windows and Linux, a page already open is recognised only by its
   window's title: if that title does not name the bank, Talaria can act there and the picture can leave. Close such a page before
   you call Talaria.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files

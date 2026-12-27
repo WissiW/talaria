@@ -87,7 +87,7 @@ struct Board {
     }
 
     /// How a card's number begins, and how long it is then.
-    private static let numbers = "^(?:4\\d{15}(?:\\d{3})?|5\\d{15}|2[2-7]\\d{14}|6\\d{15}(?:\\d{3})?|35\\d{14}|3[47]\\d{13}|3[0689]\\d{12})$"
+    static let numbers = "^(?:4\\d{15}(?:\\d{3})?|5\\d{15}|2[2-7]\\d{14}|6\\d{15}(?:\\d{3})?|35\\d{14}|3[47]\\d{13}|3[0689]\\d{12})$"
 
     /// For the model, with the picture.
     var listed: [[String: Any]] {

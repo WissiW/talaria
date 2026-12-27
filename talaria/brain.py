@@ -81,8 +81,9 @@ sound it is not begun, but "done" with "needs": "turn".
 Everyday gestures, done without the model (gestures.py: the words; sound.py: the volume). The Mac app asks as the words come, and decides
 when; a task that runs goes on. "n" is the app's own number for the words it asks about:
     app → brain   {"type": "gesture", "n", "text"}             what these words ask for; nothing is done yet
-    brain → app   {"type": "gesture", "n", "gesture", "then"}  at once. "gesture": gestures.parse, or null; "then": what they
-                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since)
+    brain → app   {"type": "gesture", "n", "gesture", "then", "bare"?}  at once. "gesture": gestures.parse, or null; "then": what they
+                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since);
+                  "bare": true when no word names the sound (« moins fort », « turn it down »): just after a question, they may answer it
     app → brain   {"type": "gesture_do", "n", "free"?}         do it. Not "free", a raise stops 25 points higher; the same again with
                   "free", once the voice has handed over that sentence, finishes it. With "undo": put the last one back
     brain → app   {"type": "gesture_said", "n", "kind", "show", "say", "from"?, "to"?, "cut"?}  "kind": done, same, cannot, failed;
@@ -2990,7 +2991,8 @@ class Direct:
         self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
-        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
+        bare = (then in ("again", "change", "undo") or gesture and gesture["do"] == "sound") and not gestures.names_sound(text, os.environ.get("TALARIA_LANG") or "en")
+        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then, **({"bare": True} if bare else {})})
 
     def order(self, message: dict[str, Any]) -> None:
         """Do it, finish it, or put the last one back. Answered once the sound was read again."""
@@ -3049,7 +3051,10 @@ class Direct:
         text, last = str(task.get("text") or ""), self.last
         if "sound" not in self.kinds or task.get("opens") is True or "agent" in task:   # only something to open; their yes to a question
             return False
-        then, gesture = "", gestures.parse(text, os.environ.get("TALARIA_LANG") or "en")
+        language = os.environ.get("TALARIA_LANG") or "en"
+        if "before" in task and task.get("after") is not True and not gestures.names_sound(text, language):   # « turn it down »: the invitation it asked about
+            return False
+        then, gesture = "", gestures.parse(text, language)
         if gesture is None and last and task.get("after") is True:
             then, gesture = self._read(text)
         if then not in ("", "new", "again", "undo") or then != "undo" and (gesture is None or gesture["do"] != "sound"):

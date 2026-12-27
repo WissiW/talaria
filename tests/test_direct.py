@@ -131,9 +131,9 @@ def test_the_words_said_just_after(app):
     mac.ask(1, "baisse le son")
     mac.do(1)
     assert mac.ask(2, "s'il te plaît") == {"type": "gesture", "n": 2, "gesture": None, "then": "nothing"}
-    assert mac.ask(3, "un peu") == {"type": "gesture", "n": 3, "gesture": BIT, "then": "change"}
+    assert mac.ask(3, "un peu") == {"type": "gesture", "n": 3, "gesture": BIT, "then": "change", "bare": True}
     assert mac.do(3) == told(3, "Son : 44 %", 50, 44)           # from the 50 of before
-    assert mac.ask(4, "encore") == {"type": "gesture", "n": 4, "gesture": BIT, "then": "again"}
+    assert mac.ask(4, "encore") == {"type": "gesture", "n": 4, "gesture": BIT, "then": "again", "bare": True}
     assert mac.do(4) == told(4, "Son : 38 %", 44, 38)           # from now
     assert mac.ask(5, "ouvre Notes") == {"type": "gesture", "n": 5, "gesture": None, "then": ""}   # another request, as today
     assert mac.ask(6, "coupe le son") == {"type": "gesture", "n": 6, "gesture": {"do": "sound", "act": "mute"}, "then": "new"}
@@ -142,6 +142,15 @@ def test_the_words_said_just_after(app):
     assert mac.do(7, undo=True) == told(7, "Son : 38 %", 0, 38)
     assert mac.ask(8, "non")["then"] == ""                      # nothing left to put back
     assert mac.do(8, undo=True)["kind"] == "same" and device.points == 38
+
+
+def test_the_app_is_told_when_no_word_names_the_sound(app):
+    """Just after a question of Talaria's, « moins fort » or « encore » may be the answer: the app then leaves them to the model."""
+    mac = app(Device(50))
+    assert [mac.ask(n, words).get("bare") for n, words in enumerate(["moins fort", "un peu plus fort", "baisse le son", "moins fort la musique", "la météo"])] == [True] * 2 + [None] * 3
+    mac.ask(10, "baisse le son")
+    mac.do(10)
+    assert [mac.ask(n, words).get("bare") for n, words in ((11, "encore"), (12, "annule"), (13, "un peu"), (14, "baisse encore le son"), (15, "merci"))] == [True] * 3 + [None] * 2
 
 
 def test_no_puts_it_back(app):
@@ -308,7 +317,7 @@ def test_the_reader_never_waits_for_the_sound(app):
     mac.ask(1, "baisse le son")
     mac.send("gesture_do", n=1, free=False)
     assert device.ordered.wait(2)
-    assert mac.ask(2, "un peu") == {"type": "gesture", "n": 2, "gesture": BIT, "then": "change"}   # it already speaks of the first
+    assert mac.ask(2, "un peu") == {"type": "gesture", "n": 2, "gesture": BIT, "then": "change", "bare": True}   # it already speaks of the first
     mac.send("gesture_do", n=2, free=False)
     assert not any(m["type"] == "gesture_said" for m in mac.told)
     device.open.set()
@@ -620,6 +629,16 @@ def test_with_the_key_held_encore_and_annule_speak_of_the_sound_only_right_after
     mac.hold("baisse le son")
     late[0] += gestures.AGAIN + 1
     assert mac.hold("annule", after=True, beside=True) == TURN and device.points == 26
+
+
+@pytest.mark.parametrize("words", ["moins fort", "Turn it down.", "plus fort", "leiser"])
+def test_with_the_key_held_words_that_may_answer_its_question_are_not_the_sound(held, monkeypatch, words):
+    monkeypatch.setenv("TALARIA_LANG", {"T": "en", "l": "de"}.get(words[0], "fr"))
+    device, question = Device(50), {"said": "lis mes invitations", "asked": "Paul t'invite. J'accepte ?", "personal": False}
+    mac = held(device, lambda messages: reply("C'est noté."))
+    assert mac.hold(words, before=question) == {"text": "C'est noté."} and device.points == 50
+    assert mac.hold("baisse le son", before=question)["gesture"] == "done"   # that is no answer
+    assert mac.hold(words, before=question, after=True)["gesture"] == "done"   # nor these, right after it
 
 
 def test_with_the_key_held_the_sound_waits_for_nobody_and_the_rest_for_its_turn(held):

@@ -11156,6 +11156,13 @@ enum SelfTest {
         session.testHear("baisser le son")
         pause(0.8)
         check("La fin d'une demande coupée en deux n'est pas un geste", moves().isEmpty && asks() == ["Écris le long mot à Paul de", "baisser le son"], state())
+        pause(4.5)
+        level(50)
+        session.testHear("Écris à Paul")
+        pause(1.4)
+        session.testHear("baisse le son")
+        pause(0.8)
+        check("« Écris à Paul », puis « baisse le son » : c'est peut-être le texte, au modèle", moves().isEmpty && asks() == ["Écris à Paul", "baisse le son"], state())
 
         // 5. What waits on screen comes first.
         pause(4.5)
@@ -11196,6 +11203,20 @@ enum SelfTest {
         session.testHear("Oui")
         pause(1)
         check("« Je l'envoie ? », « baisse le son », « oui » : le oui répond à la question", moves().count == 1 && asks().last == "Oui", state())
+        // Words that may answer it: nothing moves. Those that name the sound do.
+        for (words, moved) in [("Moins fort", 0), ("Encore", 0), ("En haut", 0), ("Baisse un peu le son", 1)] {
+            pause(4.5)
+            level(50)
+            pause(2.6)
+            session.testHear("Pose-moi une question")
+            pause(0.9)
+            hands()
+            pause(0.5)
+            let before = did().count
+            session.testHear(words)
+            pause(1)
+            check("« Je l'envoie ? », « \(words) » : \(moved == 0 ? "peut-être la réponse, au modèle" : "le son")", moves().count == moved && did().count == before && (asks().last == words) == (moved == 0), "\(did()), " + state())
+        }
         pause(4.5)
         level(50)
         pause(2.6)
@@ -11504,6 +11525,17 @@ enum SelfTest {
         for (words, opened) in [("OK, est-ce que tu peux ouvrir Spotify, par exemple", "open_app Spotify"), ("Ouvre obsidienne", "open_app Obsidian")] {
             write(words)
             check("« \(words) » : ouvert sans modèle hier, et encore", did() == [opened] && asks().isEmpty, state())
+        }
+        do {
+            let apps = AppFinder.testInstalled
+            AppFinder.testInstalled = (apps ?? []) + ["Musique", "Mail"].map { ($0, place($0)) }
+            for words in ["Lance la musique", "Ouvre le mail"] {
+                write(words, 0.4)
+                check("« \(words) » : la jouer, celui qui est devant ; pas l'app de ce nom, au modèle", !did().contains { $0.hasPrefix("open_") } && asks() == [words], state())
+            }
+            write("Ouvre Mail")
+            check("« Ouvre Mail » : l'app", did() == ["open_app Mail"] && asks().isEmpty, state())
+            AppFinder.testInstalled = apps
         }
         for words in ["Ouvre Pass", "Ouvre le navigateur", "Abre obsidiana"] {
             write(words, 0.4)

@@ -111,7 +111,7 @@ final class Work {
 
     private func take(_ words: String) -> String? {
         count += 1
-        let after = sounds && clock().timeIntervalSince(sounded) < 10
+        let after = sounds && clock().timeIntervalSince(sounded) < 10 && (asked?.at ?? .distantPast) <= sounded   // nor has it asked anything since
         sounded = .distantPast
         if picks(words) { return nil }
         let halt = FastPath.stopsAgent(words), stops = FastPath.parse(words) == .stop, no = FastPath.isBareRefusal(words)
@@ -186,7 +186,8 @@ final class Work {
         var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock(), others: top.others)
         latest = request.id
         if Work.givesScreen(words) { return start(request) }
-        let command = FastPath.parse(words)
+        let pending = asked.map { clock().timeIntervalSince($0.at) < 120 } ?? false
+        let command = (before != nil || pending) && FastPath.mayAnswer(words) ? nil : FastPath.parse(words)   // « en haut »: where it asked to put it
         if after, case .keys("cmd+z", _)? = command {   // « undo »: the sound, before what they were writing
             return ask(request, after: true) { [weak self] in self?.begin(words, spot: spot); return nil }
         }
@@ -203,7 +204,7 @@ final class Work {
             _ = hands(hand.name, hand.args, request.id)
             return askScreen(request)
         } else {
-            if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
+            if let before = before ?? (pending ? asked?.what : nil) { request.more["before"] = before }
             asked = nil
         }
         enter(request, after: after)

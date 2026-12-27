@@ -693,6 +693,12 @@ def only_please(said: Any, after: tuple[str, ...], language: str = "fr") -> bool
     return not left or _ends(left, _read(said, language)[1])
 
 
+def names_sound(words: Any, language: str = "fr") -> bool:
+    """« Baisse le son », not « turn it down » nor « moins fort »: just after a question, those may answer it."""
+    text, own = fold(words), str(language or "")[:2].lower()
+    return any(kind == "things" for code in dict.fromkeys((own if own in T else "en", *T)) for kind, _, _ in _tags(text, code) or [])
+
+
 def has_verb(words: Any, language: str = "fr") -> bool:
     """« Coupe la vidéo », just after a gesture: the words begin with a verb of their own. They are another request, not its end."""
     code = str(language or "")[:2].lower()

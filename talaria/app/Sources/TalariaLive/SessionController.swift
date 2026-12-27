@@ -1623,7 +1623,7 @@ final class SessionController {
             var words = FastPath.cleaned(self.utterance)
             let own = self.ownWords
             self.utterance = ""
-            let step = current == id && !self.stopRequested ? self.everyday(own, delegation: id) : nil
+            let step = current == id && !self.stopRequested && firstHalf.map(FastPath.takesText) != true ? self.everyday(own, delegation: id) : nil
             if case .done(let after)? = step {   // nothing to start
                 self.activeTask = nil
                 if self.utteranceOwner == id { self.utteranceOwner = nil }
@@ -1661,7 +1661,7 @@ final class SessionController {
                 return
             }
             let (request, picked) = self.answering(words)  // the voice handed over the answer to choices on screen
-            self.talk.lock(); let start = self.simple(words); self.talk.unlock()
+            self.talk.lock(); let start = self.simple(words, beside: id); self.talk.unlock()
             if !picked, Settings.shared.data.fastPath, let start {
                 if start.command == .stop {
                     self.finish(id, text: L("D'accord."))
@@ -1686,6 +1686,7 @@ final class SessionController {
         let over: Bool                    // said while a countdown or a question was up: they are for it
         var then: String?                 // what they do to the gesture before them; nil until the brain has answered
         var gesture: [String: Any]?
+        var bare = false                  // no word of them names the sound (« moins fort », « turn it down »)
         var opening: Opening?
     }
     /// What the words open on this Mac: an app of that very name, a known site, the settings.
@@ -1756,7 +1757,8 @@ final class SessionController {
             if article, AppFinder.same(Inspector.frontApp(), found.url) { return nil }   // « les photos » of the app in front
             return Opening(command: .open(found.name), called: names)
         }
-        if let direct, let found = AppFinder.exact([direct], among: apps) { return Opening(command: .open(found.name), called: [direct], before: true) }
+        // « Lance la musique » is to play it, « ouvre le mail » the one in front: the brain has read those.
+        if let direct, let words, !FastPath.saysArticle(before: direct, in: words), let found = AppFinder.exact([direct], among: apps) { return Opening(command: .open(found.name), called: [direct], before: true) }
         guard let said = names.first else { return nil }
         if let address = gesture["url"] as? String, !address.isEmpty {
             let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
@@ -1782,11 +1784,11 @@ final class SessionController {
     /// The simple command in these words, with the number of the gesture when it is an opening the brain understood. A brain that offers
     /// them is the only one to: a loose match of the name would open what the exact one refused. Under talk. `typed`: the window was not read
     /// while they spoke; `unseen` is then for runFast, that reads it first.
-    private func simple(_ words: String, typed: Bool = false) -> (command: FastCommand, n: Int?, unseen: Opening?)? {
+    private func simple(_ words: String, typed: Bool = false, beside delegation: String? = nil) -> (command: FastCommand, n: Int?, unseen: Opening?)? {
         let asked = offers("open")
         if asked, let heard = meaning, heard.text == words, !heard.over, !waitsForWords, let opening = heard.opening,
            typed || !elements.controls.contains(where: { opening.means($0.label) }) { return (opening.command, opening.before ? nil : heard.n, typed ? opening : nil) }
-        guard let command = FastPath.parse(words) else { return nil }
+        guard let command = FastPath.parse(words), !FastPath.mayAnswer(words) || !justAsked(beside: delegation) else { return nil }
         if asked, case .open = command { return nil }
         return (command, nil, nil)
     }
@@ -1810,6 +1812,8 @@ final class SessionController {
             guard let last = gesture, !justAsked(beside: delegation), !FastPath.isImperative(words), !FastPath.isQuestion(words), !FastPath.isFiller(words) else { return nil }
             return .whole(last.words + " " + words)
         }
+        // Their answer, maybe, to what Talaria has asked since the last gesture: « turn it down » is for the invitation.
+        if heard.bare, justAsked(beside: delegation), lastOutcome.at > gesture?.at ?? .distantPast { return nil }
         let undo = then == "undo"
         guard undo || heard.opening != nil || heard.gesture?["do"] as? String == "sound" else { return nil }
         if locked() { return .done {} }
@@ -2754,7 +2758,7 @@ final class SessionController {
         guard ticket == lateFlush, !lateWords.isEmpty else { talk.unlock(); return }
         var words = FastPath.cleaned(lateWords)
         lateWords = ""
-        let unfinished = activeTask.map { FastPath.looksUnfinished(specWords[$0] ?? taskWords) } ?? false   // « Écris à Paul de… baisser le son »
+        let unfinished = activeTask.map { let start = specWords[$0] ?? taskWords; return FastPath.looksUnfinished(start) || FastPath.takesText(start) } ?? false   // « Écris à Paul… baisse le son »
         let step = unfinished ? nil : everyday(words)
         if case .done(let after)? = step { talk.unlock(); after(); return }
         if case .whole(let all)? = step { putBack(); words = all }
@@ -2888,6 +2892,7 @@ final class SessionController {
             if meaning?.n == n {
                 meaning!.gesture = message["gesture"] as? [String: Any]
                 meaning!.then = message["then"] as? String ?? ""
+                meaning!.bare = message["bare"] as? Bool == true
                 meaning!.opening = opens
             }
             talk.unlock()

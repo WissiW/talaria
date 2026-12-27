@@ -8,12 +8,22 @@ final class ControlServer {
     private let handle: (String, [String: Any]) -> [String: Any]
     private let queue = DispatchQueue(label: "talaria.control")
     private var listener: DispatchSourceRead?
-    private var watchers: [Int32: DispatchSourceRead] = [:]
-    private var last = Data()
+    /// The pages that listen, and the state each was told last.
+    private var watchers: [Int32: (source: DispatchSourceRead, told: Data)] = [:]
+    private let changed: DispatchSourceUserDataAdd  // however many changes meanwhile, they are told once
+    /// What a page is told; the self-test puts its own. The main thread draws the capsule: macOS, which takes a frame or two to say
+    /// its permissions, is asked away from it.
+    var state: () -> [String: Any] = {
+        let permissions = Permissions.state()
+        return DispatchQueue.main.sync { Activity.shared.snapshot(permissions: permissions) }
+    }
 
     init(handle: @escaping (String, [String: Any]) -> [String: Any]) {
         self.handle = handle
         path = Settings.shared.folder.appendingPathComponent("link/control.sock").path
+        changed = DispatchSource.makeUserDataAddSource(queue: queue)
+        changed.setEventHandler { [weak self] in self?.tell() }
+        changed.resume()
     }
 
     private func address() -> sockaddr_un? {
@@ -74,9 +84,9 @@ final class ControlServer {
                 guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
                       let command = request["cmd"] as? String else { source.cancel(); return }
                 if command == "watch" {
-                    self.watchers[client] = source
-                    let state = DispatchQueue.main.sync { Self.encode(Activity.shared.snapshot()) }
-                    if !self.send(state, to: client) { source.cancel(); return }
+                    self.watchers[client] = (source, Data())
+                    self.tell()
+                    if source.isCancelled { return }
                 } else {
                     let answer = DispatchQueue.main.sync { Self.encode(self.handle(command, request)) }
                     if !self.send(answer, to: client) { source.cancel(); return }
@@ -90,13 +100,16 @@ final class ControlServer {
         source.resume()
     }
 
-    /// Main thread: the state changed.
-    func publish() {
-        let state = Self.encode(Activity.shared.snapshot())
-        queue.async {
-            guard state != self.last else { return }
-            self.last = state
-            for (client, source) in self.watchers where !self.send(state, to: client) { source.cancel() }
+    /// The state changed.
+    func publish() { changed.add(data: 1) }
+
+    /// The state of now, to each page that was told another. With no page, nothing is worked out: one that comes is told it all.
+    private func tell() {
+        guard !watchers.isEmpty else { return }
+        let state = Self.encode(state())
+        for (client, page) in watchers where page.told != state {
+            watchers[client]?.told = state
+            if !send(state, to: client) { page.source.cancel() }
         }
     }
 

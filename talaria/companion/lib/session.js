@@ -341,6 +341,11 @@ class Session {
     return Boolean(last && last.kind === 'talaria' && isQuestion(last.text))
   }
 
+  /** Any confirmation, choice list or unanswered question where local STT hints must stay off. */
+  promptSuppressed () {
+    return Boolean(this.asking() || this.countdown || this.choices.length || (this.awaits() && !this.active))
+  }
+
   stop (reason = '') {
     if (this.phase === 'idle') return
     const wasQuiet = this.quiet
@@ -471,7 +476,7 @@ class Session {
       if (next) {
         this.localDiscardPending = false
         this.localSpeakRef = ''
-        this.localTake = { ask: this.countdown ? (this.countdown.ask || null) : null, at: this.clock() }
+        this.localTake = { ask: this.countdown ? (this.countdown.ask || null) : null, at: this.clock(), promptOff: this.promptSuppressed() }
         this.holdLocalCountdown()
       }
       this.voice.localRecord(next)
@@ -540,7 +545,7 @@ class Session {
       this.localDiscardPending = false
       this.localSpeakRef = ''
       const ask = this.countdown && this.countdown.ask && onset >= (this.countdown.from || 0) ? this.countdown.ask : null
-      this.localTake = { ask, at: onset }
+      this.localTake = { ask, at: onset, promptOff: this.promptSuppressed() }
       this.holdLocalCountdown()
     }
     this.changed()
@@ -570,13 +575,14 @@ class Session {
     const onset = Number.isFinite(Number(payload.startedAt)) ? Math.min(now, Number(payload.startedAt)) : now
     if (!this.localTake) {
       const ask = this.countdown && this.countdown.ask && onset >= (this.countdown.from || 0) ? this.countdown.ask : null
-      this.localTake = { ask, at: onset }
+      this.localTake = { ask, at: onset, promptOff: this.promptSuppressed() }
     } else if (Number.isFinite(Number(payload.startedAt))) {
       this.localTake.at = Math.min(this.localTake.at, onset)
       if (this.countdown && this.countdown.ask && this.localTake.at < (this.countdown.from || 0)) this.localTake.ask = null
     }
     this.holdLocalCountdown()
-    this.brain.send({ type: 'transcribe', ref, audio, lang: String(payload.lang || '') })
+    const asking = Boolean(this.promptSuppressed() || (this.localTake && (this.localTake.ask || this.localTake.promptOff)))
+    this.brain.send({ type: 'transcribe', ref, audio, lang: String(payload.lang || ''), asking, ...(this.id ? { session: this.id } : {}) })
     const mineGen = this.localGen
     this.later(() => {
       if (this.localGen === mineGen && this.localRef === ref) {
@@ -1316,6 +1322,7 @@ class Session {
         if (this.engine === 'local' && (this.localState === 'recording' || this.localState === 'transcribing')) {
           this.holdLocalCountdown()
         }
+        if (this.localTake) this.localTake.promptOff = true
         const tick = () => {
           if (this.countdown !== c) return
           if (c.ask && this.speakingUntil === Infinity) { this.brain.send({ type: 'hold' }); this.later(tick, 1000); return }   // still being read

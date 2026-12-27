@@ -4176,6 +4176,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     latest_stt: list[str] = [""]
     latest_tts: list[str] = [""]
     swept_stt: list[bool] = [False]
+    hint_state: dict[str, Any] = {"session": "", "at": 0.0}
     voice_threads: list[threading.Thread] = []
 
     def _voice_stale(my_epoch: int) -> bool:
@@ -4186,6 +4187,18 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         ref = str(message.get("ref") or "")
         audio_b64 = str(message.get("audio") or "")
         language = str(message.get("lang") or "")
+        has_asking = "asking" in message
+        raw_asking = message.get("asking")
+        if not has_asking:
+            asking = False
+            allow_hints = False
+        elif isinstance(raw_asking, bool):
+            asking = raw_asking
+            allow_hints = not raw_asking
+        else:
+            asking = local_voice.as_bool(raw_asking, True)
+            allow_hints = False
+        msg_session = str(message.get("session") or "")
         with stt_lock:
             if not swept_stt[0]:
                 swept_stt[0] = True
@@ -4193,8 +4206,26 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             with voice_state_lock:
                 if leaving.is_set() or voice_epoch[0] != my_epoch or (ref and latest_stt[0] != ref):
                     return
+                fresh_session = (
+                    not msg_session
+                    or (hint_state["session"] == msg_session and (time.monotonic() - hint_state["at"]) <= 300.0)
+                )
+            extra: dict[str, Any] = {}
+            if asking:
+                extra["asking"] = True
+            elif allow_hints and driver is not None and fresh_session:
+                def _lazy_hints() -> list[str]:
+                    try:
+                        from .driver import _APP_CACHE, open_names  # noqa: PLC0415
+                        wins = list(driver._windows or ())
+                        if driver.screen.app:
+                            wins = [(driver.screen.app, "")] + wins
+                        return open_names(wins, _APP_CACHE.get(driver.platform) or {}, driver.policy.app_blocked)
+                    except Exception:  # noqa: BLE001 - hints are strictly optional
+                        return []
+                extra["app_names"] = _lazy_hints
             try:
-                res = local_voice.transcribe_b64(audio_b64, setting, language=language, cancelled=lambda: _voice_stale(my_epoch))
+                res = local_voice.transcribe_b64(audio_b64, setting, language=language, cancelled=lambda: _voice_stale(my_epoch), **extra)
             except Exception as exc:  # noqa: BLE001 - reported back to companion
                 res = {"ok": False, "error": live_rtc._scrub(exc)}
             if not res.get("ok") and res.get("error"):
@@ -4439,6 +4470,9 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             elif driver is not None:
                 if not task.get("image"):
                     task = {**task, **driver.look()}
+                    with voice_state_lock:
+                        hint_state["session"] = str(task.get("session") or "")
+                        hint_state["at"] = time.monotonic()
                 brain.front = (driver.screen.app, driver.screen.title)
                 brain.run({**task, "marks": True}, tell, run_here)
                 pending.pop(task_id, None)

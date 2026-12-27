@@ -519,3 +519,72 @@ test('parity guards: quiet bubble clears PTT, Escape epoch blocks queued audio, 
   })
   assert.equal(els['live-alert'].textContent, '')
 })
+
+test('local audio tags transcribe with explicit asking boolean across confirmations, choices, questions, retries and onset latch', () => {
+  const { s, sentBrain, advance } = makeSession()
+  try {
+    s.start()
+    advance(100)
+    const gen = s.localGen
+    const lastTr = () => sentBrain.filter(m => m.type === 'transcribe').at(-1)
+
+    // 1. Ordinary take: explicit asking: false + session id
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 1, startedAt: 10050 })
+    assert.equal(lastTr().asking, false)
+    assert.equal(lastTr().session, s.id)
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: true, text: 'envoie le mail' })
+
+    // 2. Confirmation countdown active (ask: 7): asking: true
+    const tid = s.active
+    advance(100)
+    s.onBrain({ type: 'countdown', id: tid, ask: 7, seconds: 60, text: 'Send to Alice?', kind: 'send', to: 'Alice', about: 'Send' })
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 2, startedAt: 10200 })
+    assert.equal(lastTr().asking, true)
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: true, text: 'non' })
+
+    // 3. After confirmation clears via done statement: returns to asking: false
+    advance(100)
+    s.onBrain({ type: 'done', id: tid, text: 'Cancelled.' })
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 3, startedAt: 10300 })
+    assert.equal(lastTr().ref, `loc-${gen}-3`)
+    assert.equal(lastTr().asking, false)
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: true, text: 'ouvre un fichier' })
+
+    // 4. Structured choices with period-ending text ('Pick one.'): asking: true
+    const tid2 = s.active
+    advance(100)
+    s.onBrain({ type: 'done', id: tid2, text: 'Pick one.', choices: [{ title: 'Alpha' }, { title: 'Beta' }] })
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 4, startedAt: 10400 })
+    assert.equal(lastTr().ref, `loc-${gen}-4`)
+    assert.equal(lastTr().asking, true)
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: true, text: '1' })
+
+    // 5. Plain Talaria question (this.asking() === true) + failed transcription retry still waiting on question
+    const tid3 = s.active
+    advance(100)
+    s.onBrain({ type: 'done', id: tid3, text: 'Send to whom?' })
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 5, startedAt: 10500 })
+    assert.equal(lastTr().ref, `loc-${gen}-5`)
+    assert.equal(lastTr().asking, true)
+    // Simulate failed transcription replacing last item with an error; retry must STILL send asking: true
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: false, error: 'too noisy' })
+    advance(100)
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 6, startedAt: 10600 })
+    assert.equal(lastTr().ref, `loc-${gen}-6`)
+    assert.equal(lastTr().asking, true)
+    s.onBrain({ type: 'transcribed', ref: lastTr().ref, ok: true, text: 'Alice' })
+
+    // 6. Onset latch: recording starts during a countdown, countdown ends before flush -> STILL asking: true
+    const tid4 = s.active
+    advance(100)
+    s.onBrain({ type: 'countdown', id: tid4, ask: 9, seconds: 60, text: 'Send to Alice?', kind: 'send', to: 'Alice', about: 'Send' })
+    s.toggleMic() // starts recording while countdown is active -> latches promptOff
+    advance(100)
+    s.onBrain({ type: 'done', id: tid4, text: 'Timed out.' }) // countdown ends before flush
+    s.onLocalAudio({ audio: 'UklGRg==', lang: 'fr', gen, epoch: s.localEpoch, take: 7, startedAt: 10700 })
+    assert.equal(lastTr().ref, `loc-${gen}-7`)
+    assert.equal(lastTr().asking, true)
+  } finally {
+    s.stop()
+  }
+})

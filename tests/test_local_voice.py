@@ -650,3 +650,174 @@ def test_serve_fresh_isolates_in_flight_and_queued_local_voice(monkeypatch):
     assert ("r1", True) in stt_calls
     assert all(tag != "UjI=" for tag, _ in stt_calls), f"queued pre-fresh r2 must never run: {stt_calls}"
     assert [m["ref"] for m in transcribed] == ["r3"], f"stale pre-fresh transcripts leaked: {transcribed}"
+
+
+def test_whisper_trusted_app_hints_skip_confirmations_and_leave_parakeet_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from talaria import driver as driver_mod
+    from talaria.safety import Policy
+
+    wav = _make_wav(400)
+    w_bin = tmp_path / "whisper-cli"
+    w_bin.write_bytes(b"bin")
+    p_bin = tmp_path / "parakeet-cli"
+    p_bin.write_bytes(b"bin")
+    (tmp_path / "ggml-base.bin").write_bytes(b"m")
+    (tmp_path / "ggml-silero-v6.2.0.bin").write_bytes(b"v")
+    (tmp_path / "ggml-parakeet-tdt-0.6b-v3.bin").write_bytes(b"pm")
+
+    def _find(name: str):
+        return w_bin if name == "whisper-cli" else p_bin if name == "parakeet-cli" else None
+
+    seen: list[list[str]] = []
+    out_text = ["ouvre Obsidian"]
+
+    def _run(argv, **_kw):
+        seen.append(list(argv))
+        Path(argv[argv.index("-of") + 1] + ".txt").write_text(out_text[0], encoding="utf-8")
+        return NS(returncode=0, stdout="", stderr="")
+
+    # 1. Whisper with VAD + trusted app names appends sanitized ASCII app names, strips .exe / folded " exe",
+    #    transliterates ß, excludes FR/ES/DE consent words, strips leading dashes, drops >32-char names, caps at 12.
+    apps = [
+        "Obsidian.exe", "notepad exe", "Hermes", "Yes", "Oui", "Confirme", "Claro", "Bestätige",
+        "Stop", "Send", "Café", "Größe", "hermes", "--weird",
+        "SuperLongApplicationNameThatExceedsTheThirtyTwoCharLimit",
+        "AppOne", "AppTwo", "AppThree", "AppFour", "AppFive", "AppSix",
+        "AppSeven", "AppEight", "AppNine", "AppTen", "AppEleven", "AppTwelve",
+    ]
+    res = local_voice.transcribe_wav(
+        wav, engine="whisper", language="fr", app_names=apps,
+        runner=_run, find_binary=_find, models_dir=lambda: tmp_path,
+    )
+    assert res["ok"] is True and res["text"] == "ouvre Obsidian"
+    assert "--prompt" in seen[-1]
+    prompt_val = seen[-1][seen[-1].index("--prompt") + 1]
+    assert prompt_val.isascii() and len(prompt_val) <= local_voice.MAX_PROMPT_CHARS
+    assert "Obsidian" in prompt_val and "notepad" in prompt_val and "Hermes" in prompt_val
+    assert "Cafe" in prompt_val and "Grosse" in prompt_val and "weird" in prompt_val
+    assert ".exe" not in prompt_val and "notepad exe" not in prompt_val
+    assert "--weird" not in prompt_val and "SuperLong" not in prompt_val and "AppNine" not in prompt_val
+    for forbidden in ("Yes", "Oui", "Confirme", "Claro", "Bestatige", "Stop", "Send"):
+        assert f" {forbidden}" not in f" {prompt_val}" and f",{forbidden}" not in prompt_val
+    assert prompt_val.lower().count("hermes") == 1
+
+    # Independent MAX_PROMPT_CHARS cap test (fewer than 12 long ~25-char names) + bare str guard
+    long_names = [f"LongAppNameNumber{i:02d}XYZ" for i in range(10)]
+    capped = local_voice.initial_prompt("en", long_names)
+    assert len(capped) <= local_voice.MAX_PROMPT_CHARS and "LongAppNameNumber00XYZ" in capped and "LongAppNameNumber09XYZ" not in capped
+    assert local_voice.initial_prompt("en", "Obsidian") == local_voice.initial_prompt("en")
+
+    # 2. Prompt-echo rejection on appended app names (including accented echo of ASCII-folded hints)
+    echo_apps = ["Obsidian", "Hermes", "Paramètres", "Bloc-notes", "Visual Studio Code"]
+    out_text[0] = "Obsidian, Hermes, Paramètres, Bloc-notes, Visual Studio Code."
+    res_echo = local_voice.transcribe_wav(
+        wav, engine="whisper", language="fr", app_names=echo_apps,
+        runner=_run, find_binary=_find, models_dir=lambda: tmp_path,
+    )
+    assert res_echo["ok"] is True and res_echo["text"] == "" and res_echo.get("dropped") == "hallucination"
+    out_text[0] = "ouvre Obsidian"
+
+    # 3. Confirmation guard: asking=True omits --prompt completely even with explicit prompt + VAD + app_names
+    res_ask = local_voice.transcribe_wav(
+        wav, engine="whisper", language="fr", prompt="custom prompt", app_names=["Obsidian", "Hermes"], asking=True,
+        runner=_run, find_binary=_find, models_dir=lambda: tmp_path,
+    )
+    assert res_ask["ok"] is True and res_ask["text"] == "ouvre Obsidian"
+    assert "--prompt" not in seen[-1]
+
+    # 4. Parakeet guard: parakeet-cli never receives --prompt and never evaluates lazy app_names
+    lazy_ran = [0]
+
+    def _fail_if_called():
+        lazy_ran[0] += 1
+        return ["Obsidian"]
+
+    res_pk = local_voice.transcribe_wav(
+        wav, engine="parakeet", language="fr", app_names=_fail_if_called,
+        runner=_run, find_binary=_find, models_dir=lambda: tmp_path,
+    )
+    assert res_pk["ok"] is True and res_pk["text"] == "ouvre Obsidian"
+    assert "--prompt" not in seen[-1] and lazy_ran[0] == 0
+
+    # 5. brain.serve() end-to-end with stub Driver: allowed apps flow on asking=False, blocked apps & window titles
+    #    excluded, asking=True & malformed asking fail closed, legacy omitted asking disables dynamic hints, and
+    #    stale session IDs never receive hints from an earlier session.
+    got_calls: list[dict] = []
+
+    def _spy(audio_b64, _setting, language="", cancelled=None, **kw):
+        app_src = kw.get("app_names")
+        resolved = app_src() if callable(app_src) else app_src
+        got_calls.append({"lang": language, "asking": kw.get("asking"), "resolved": resolved})
+        return {"ok": True, "text": "oui"}
+
+    monkeypatch.setattr(local_voice, "transcribe_b64", _spy)
+    monkeypatch.setattr(local_voice, "sweep_stale_temp", lambda: None)
+    monkeypatch.setattr(local_voice, "cancel_active", lambda: None)
+    monkeypatch.setitem(driver_mod._APP_CACHE, "win32", {
+        "obsidian": "obsidian.exe",
+        "chrome": "chrome.exe",
+        "1password": "1password.exe",
+    })
+    stub_driver = NS(
+        platform="win32",
+        screen=NS(app="Obsidian", title="Private Note"),
+        _windows=[("Chrome", "Secret Bank Balance 9999"), ("1Password", "Vault")],
+        policy=Policy(blocked_apps=("1password",)),
+        call=lambda *a, **k: {},
+    )
+    lines: queue.Queue = queue.Queue()
+    emitted: list[dict] = []
+
+    def _stdin():
+        while True:
+            item = lines.get()
+            if item is None:
+                return
+            yield item
+
+    class _Out:
+        def write(self, s):
+            emitted.append(json.loads(s))
+            return len(s)
+        def flush(self):
+            pass
+
+    def _wait_ref(ref: str):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(m.get("type") == "transcribed" and m.get("ref") == ref for m in emitted):
+            time.sleep(0.02)
+
+    th = threading.Thread(
+        target=brain.serve,
+        args=(lambda k, d=None: {"live_engine": "local", "local_tts": "off"}.get(k, d),),
+        kwargs=dict(stdin=_stdin(), stdout=_Out(), complete=lambda *a, **k: {"content": "ok", "tool_calls": []}, driver=stub_driver),
+        daemon=True,
+    )
+    th.start()
+    try:
+        # 5a. Ordinary take with explicit asking=False -> allowed apps only, blocked app & secret title excluded
+        lines.put(json.dumps({"type": "transcribe", "ref": "ord1", "audio": "UjE=", "lang": "fr", "asking": False}))
+        _wait_ref("ord1")
+        # 5b. Confirmation take (asking=True) -> suppressed even with populated driver
+        lines.put(json.dumps({"type": "transcribe", "ref": "ask1", "audio": "UjE=", "lang": "fr", "asking": True}))
+        _wait_ref("ask1")
+        # 5c. Legacy companion (omitted asking) -> no dynamic hints
+        lines.put(json.dumps({"type": "transcribe", "ref": "leg1", "audio": "UjE=", "lang": "fr"}))
+        _wait_ref("leg1")
+        # 5d. Malformed asking="maybe" -> fails closed to asking=True
+        lines.put(json.dumps({"type": "transcribe", "ref": "bad1", "audio": "UjE=", "lang": "fr", "asking": "maybe"}))
+        _wait_ref("bad1")
+        # 5e. New session before any look in that session -> no stale hints from earlier session
+        lines.put(json.dumps({"type": "transcribe", "ref": "ses2", "audio": "UjE=", "lang": "fr", "asking": False, "session": "s2"}))
+        _wait_ref("ses2")
+        lines.put(json.dumps({"type": "quit"}))
+        lines.put(None)
+    finally:
+        th.join(timeout=5)
+    by_idx = got_calls
+    assert len(by_idx) == 5
+    assert by_idx[0]["asking"] is None and by_idx[0]["resolved"] == ["obsidian", "chrome"]
+    assert by_idx[1]["asking"] is True and by_idx[1]["resolved"] is None
+    assert by_idx[2]["asking"] is None and by_idx[2]["resolved"] is None
+    assert by_idx[3]["asking"] is True and by_idx[3]["resolved"] is None
+    assert by_idx[4]["asking"] is None and by_idx[4]["resolved"] is None

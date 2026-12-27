@@ -246,10 +246,61 @@ def _sanitize_prompt(text: str) -> str:
     return cleaned[:MAX_PROMPT_CHARS].strip()
 
 
-def initial_prompt(language: str) -> str:
-    """Return a short ASCII desktop-command prompt for supported languages, or '' when unsafe/unknown."""
+_HINT_FORBIDDEN = frozenset({
+    "yes", "oui", "si", "ja", "ok", "okay", "sure", "confirm", "go",
+    "confirme", "valide", "accord", "daccord", "claro", "vale",
+    "bestatige", "klar", "genau",
+    "no", "non", "nein",
+    "stop", "stopp", "cancel", "annule", "annuler", "undo",
+    "send", "envoyer", "enviar", "senden",
+    "pay", "payer", "pagar", "zahlen", "bezahlen",
+    "delete", "supprimer", "borrar", "loschen",
+})
+
+
+def _clean_app_hint(raw: Any) -> str:
+    text = re.sub(r"(?i)(?:\.exe|\sexe)$", "", str(raw or "").strip())
+    text = text.replace("ß", "ss").replace("ẞ", "SS")
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[\x00-\x1f\x7f,;|]+", " ", folded)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -.")
+    if not cleaned or len(cleaned) > 32:
+        return ""
+    words = {w.lower() for w in re.findall(r"[A-Za-z0-9]+", cleaned)}
+    if not words or (words & _HINT_FORBIDDEN):
+        return ""
+    return cleaned
+
+
+def initial_prompt(language: str, app_names: Any = ()) -> str:
+    """Return a short ASCII desktop-command prompt with optional trusted app names, or '' when unsafe/unknown."""
     code = (language or "").strip().lower().replace("_", "-").split("-", 1)[0]
-    return _INITIAL_PROMPTS.get(code, "")
+    base = _INITIAL_PROMPTS.get(code, "")
+    if not base or not app_names or isinstance(app_names, (str, bytes)):
+        return base
+    resolved = app_names() if callable(app_names) else app_names
+    if not resolved or isinstance(resolved, (str, bytes)):
+        return base
+    out = base
+    seen: set[str] = set()
+    added = 0
+    for raw in resolved:
+        name = _clean_app_hint(raw)
+        if not name:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        sep = " " if out.endswith(".") else ", "
+        cand = f"{out}{sep}{name}"
+        if len(cand) > MAX_PROMPT_CHARS:
+            break
+        seen.add(key)
+        out = cand
+        added += 1
+        if added >= 12:
+            break
+    return out
 
 
 def _strip_non_speech_tags(text: str) -> str:
@@ -272,9 +323,16 @@ def _word_tokens(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"\w+(?:'\w+)*", (text or "").replace("_", " ")))
 
 
+def _fold_echo_token(token: str) -> str:
+    t = token.replace("ß", "ss")
+    return unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode("ascii") or token
+
+
 def _is_prompt_echo_tokens(tokens: tuple[str, ...], prompt_tokens: tuple[str, ...]) -> bool:
     if len(prompt_tokens) < 4 or not tokens:
         return False
+    tokens = tuple(_fold_echo_token(t) for t in tokens)
+    prompt_tokens = tuple(_fold_echo_token(t) for t in prompt_tokens)
     if tokens == prompt_tokens:
         return True
     if len(tokens) < 5:
@@ -485,6 +543,8 @@ def transcribe_wav(
     model_path: str = "",
     language: str = "",
     prompt: Optional[str] = None,
+    app_names: Any = (),
+    asking: bool = False,
     strip_fillers_on: bool = True,
     threads: int = DEFAULT_THREADS,
     runner: Optional[Callable[..., Any]] = None,
@@ -566,7 +626,10 @@ def transcribe_wav(
             use_vad = vad_path is not None and vad_path.exists()
             if use_vad:
                 argv += ["--vad", "-vm", str(vad_path), "-vsd", "500"]
-            used_prompt = (initial_prompt(lang_code) if use_vad else "") if prompt is None else _sanitize_prompt(prompt)
+            if asking:
+                used_prompt = ""
+            else:
+                used_prompt = (initial_prompt(lang_code, app_names) if use_vad else "") if prompt is None else _sanitize_prompt(prompt)
             if used_prompt:
                 argv += ["--prompt", used_prompt]
 

@@ -1438,6 +1438,7 @@ final class SessionController {
         latestFrame = nil
         specWords = [:]; claims = []; claimStarted = [:]; voiceFor = [:]; heldResult = [:]; fastLate = [:]; utteranceOwner = nil
         offered = []; offeredBy = ""
+        (meaning, gesture) = (nil, nil)   // « encore », in the next one, is not for the sound of this one
         let open = Array(gates.values)
         gates = [:]
         talk.unlock()
@@ -1806,6 +1807,7 @@ final class SessionController {
         // As for any request: what was said before and never handed over was small talk.
         let chat = typed ? [] : claims.filter { gates[$0]?.isWaiting == true }
         let stops = undo && activeTask.map { $0 != delegation && !chat.contains($0) } ?? false
+        if stops, gesture.map({ Date().timeIntervalSince($0.at) > 2.5 }) ?? true { return nil }   // « annule », by then, is for what runs
         let sentence = ["again", "change"].contains(then) ? (gesture.map { $0.words + " " } ?? "") + words : words
         carryOut(heard, undo ? nil : heard.gesture, words: sentence, delegation: delegation, typed: typed)
         if stops { gesture!.say = L("D'accord, j'arrête.") }
@@ -1862,6 +1864,7 @@ final class SessionController {
         pill.note(show, seconds: 3)
         Activity.main { $0.actedAt = Date() }
         if written { pill.appendTalaria(words + " ") }
+        if given { closeQuietSoon(after: show) }   // as after any request there
         told()
     }
 

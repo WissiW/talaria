@@ -341,6 +341,12 @@ def test_how_long_the_later_words_count():
     assert later("baisse le son", down, "plus bas", "fr", since=2.6) == ("", None)   # the page, now
     assert later("baisse le son", down, "encore plus bas", "fr", since=9) == ("again", DOWN)
     assert later("baisse le son", down, "encore", "fr", since=11) == ("", None)
+    for words in ("annule", "non, annule", "remets comme avant"):   # these name nothing else
+        assert later("baisse le son", down, words, "fr", since=9) == ("undo", None)
+        assert later("baisse le son", down, words, "fr", since=11) == ("", None)
+    for lang, words in (("en", "undo that"), ("es", "deshazlo"), ("de", "abbrechen")):
+        assert later("mute", parse("mute the sound", "en"), words, lang, since=9) == ("undo", None)
+    assert later("baisse le son", down, "annule la réunion", "fr", since=5) == later("baisse le son", down, "annule ?", "fr", since=5) == ("", None)
     assert later("baisse le son", down, "coupe le son", "fr", since=60) == ("new", MUTE)
     assert later("baisse le son", down, "non", "fr", since=9, near=10) == ("undo", None)   # Windows and Linux: each sentence waits for its hand-over
     assert later("", None, "baisse le son", "fr") == ("new", DOWN) and later("", None, "merci", "fr") == ("", None)

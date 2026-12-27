@@ -315,6 +315,8 @@ for raw in sys.stdin:
     except ValueError:
         continue
     kind = message.get("type")
+    if direct and kind in ("task", "remember", "fresh"):
+        direct.meet(message)
     if kind == "task":
         start(message)
     elif kind == "results":
@@ -343,7 +345,7 @@ for raw in sys.stdin:
         for kept in (remembered, notes, plans, handed):
             kept.clear()
         if direct:
-            direct.last = None
+            direct.renewed()
         send(ready)
     elif kind == "quit":
         break

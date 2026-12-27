@@ -72,6 +72,10 @@ final class Work {
     private var jobs: [Job] = [] { didSet { tell() } }
     private var loose = Date.distantPast  // an agent stopped, or lost, may still be at it until then
     private var asked: (what: [String: Any], at: Date)?  // the last answer, when it was a question
+    private var sounds = false            // its brain sets the sound without the model, beside what runs
+    private var sounded = Date.distantPast   // when it last did, if nothing else was asked since: « encore », « annule » speak of it
+    /// Words that may be the sound: its brain says so at once. `otherwise`, they are what they always were; gives what is said then.
+    private var beside: [String: (request: Request, otherwise: () -> String?)] = [:]
     private var slept = Date.distantPast
     private var uses = 0
 
@@ -107,6 +111,8 @@ final class Work {
 
     private func take(_ words: String) -> String? {
         count += 1
+        let after = sounds && clock().timeIntervalSince(sounded) < 10
+        sounded = .distantPast
         if picks(words) { return nil }
         let halt = FastPath.stopsAgent(words), stops = FastPath.parse(words) == .stop, no = FastPath.isBareRefusal(words)
         if !halt, let open = top.handed, let said = answers(open, words) { return said.isEmpty ? nil : said }
@@ -117,9 +123,9 @@ final class Work {
         } else {  // « non », « annule »: the question, not all that runs
             if asksInFront(), no { refuseInFront(); return L("C'est arrêté.") }
             if let card = top.card, card.read || !stops, let taken = answers(card.slip, card.read, words) { return taken ? nil : L("C'est arrêté.") }
-            if stops { return stopLast() }
+            if stops { return stopLast(after ? words : nil) }
         }
-        begin((top.handed ?? top.card?.slip).flatMap { instead($0, words) } ?? words, spot: top.spot)
+        begin((top.handed ?? top.card?.slip).flatMap { instead($0, words) } ?? words, spot: top.spot, after: after)
         return nil
     }
 
@@ -175,11 +181,15 @@ final class Work {
         begin(words, spot: card.spot ?? top.spot, answering: ["said": card.about, "asked": card.line.text, "personal": false])
     }
 
-    private func begin(_ words: String, spot: Spot?, answering before: [String: Any]? = nil) {
+    /// `after`: the sound was the last thing asked, and it was just now.
+    private func begin(_ words: String, spot: Spot?, answering before: [String: Any]? = nil, after: Bool = false) {
         var request = Request(id: "\(Work.mark)\(count)", words: words, spot: spot, began: clock(), others: top.others)
         latest = request.id
         if Work.givesScreen(words) { return start(request) }
         let command = FastPath.parse(words)
+        if after, case .keys("cmd+z", _)? = command {   // « undo »: the sound, before what they were writing
+            return ask(request, after: true) { [weak self] in self?.begin(words, spot: spot); return nil }
+        }
         if case .open = command {
             replace(request)
             // The very name, right after the verb. « L'onglet Notes », « un mail », « les photos »: its brain reads those, without the model, and knows the sites,
@@ -196,11 +206,23 @@ final class Work {
             if let before = before ?? (asked.map { clock().timeIntervalSince($0.at) < 120 } == true ? asked?.what : nil) { request.more["before"] = before }
             asked = nil
         }
-        enter(request)
+        enter(request, after: after)
     }
 
-    private func enter(_ request: Request) {
-        if now == nil { return send(request) }
+    private func enter(_ request: Request, after: Bool = false) {
+        if now == nil { return send(request, after: after) }
+        guard sounds, request.more["opens"] == nil else { return wait(request) }
+        ask(request, after: after) { [weak self] in self?.wait(request); return nil }
+    }
+
+    /// The sound waits for no turn, and « annule » just after it is for it: its brain tells whether these words are that.
+    private func ask(_ request: Request, after: Bool, otherwise: @escaping () -> String?) {
+        beside[request.id] = (request, otherwise)
+        post(request, ["beside": true, "after": after])
+    }
+
+    private func wait(_ request: Request) {
+        if now == nil { return send(request) }   // the one before ended meanwhile
         guard next == nil else { return top.show(notice(request, L("J'en ai déjà deux. Redemande-moi dans un instant."))) }
         next = request
         top.show(doing(request, L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")))
@@ -265,16 +287,16 @@ final class Work {
         .init(id: request.id, line: .init(mode: .behind, text: text, button: .stop), stops: { [weak self] in self?.cancel(request.id); return L("C'est arrêté.") })
     }
 
-    private func send(_ request: Request) {
+    private func send(_ request: Request, after: Bool = false) {
         now = request
-        post(request)
+        post(request, after ? ["after": true] : [:])
         top.works()
     }
 
-    private func post(_ request: Request) {
+    private func post(_ request: Request, _ about: [String: Any] = [:]) {
         var task: [String: Any] = ["type": "task", "id": request.id, "text": request.words, "behind": true, "acts": true, "opens": false, "shows": true]
         if !jobs.isEmpty || agentInFront() { task["agent_busy"] = true }
-        task.merge(request.more) { $1 }
+        task.merge(request.more.merging(about) { $1 }) { $1 }
         outbox.append(task)
         warm()
         flush()
@@ -303,6 +325,7 @@ final class Work {
     /// False: nothing of it was left to stop.
     @discardableResult private func cancel(_ id: String) -> Bool {
         marks.clear()
+        beside[id] = nil
         let found = id == given || next?.id == id || now?.id == id || starting[id] != nil || acting.contains { $0.request.id == id } || jobs.contains { $0.id == id }
         if id == given { given = ""; _ = stopFront() }
         if next?.id == id { next = nil }
@@ -319,6 +342,7 @@ final class Work {
     private func stopAll() -> String? {
         marks.clear()
         given = ""
+        beside = [:]
         top.forget()  // put off, a question would only come back
         asked = nil
         ([next, now].compactMap { $0 } + acting.map(\.request)).forEach { cancel($0.id) }  // first the one that would begin
@@ -326,11 +350,18 @@ final class Work {
     }
 
     /// « Annule », « laisse tomber »: the last thing asked, or what waits for a yes. The agent only when there is nothing else.
-    private func stopLast() -> String {
+    /// `after`: these words came right after the sound, which is then that last thing. Nil: its brain puts it back.
+    private func stopLast(_ after: String? = nil) -> String? {
         marks.clear()
         let front = stopFront(), request = next ?? now ?? inPage
         acting.forEach { $0.stop.withLock { $0 = true } }  // what is being written or pressed stops too, whatever else is asked
         if let request { cancel(request.id); return L("C'est arrêté.") }
+        if let after, !front {
+            let request = Request(id: "\(Work.mark)\(count)", words: after, spot: nil, began: clock())
+            latest = request.id
+            ask(request, after: true) { [weak self] in self?.stopLast() }
+            return nil
+        }
         let agent = starting[latest] != nil || jobs.contains { $0.id == latest }  // the last thing they said yes to
         if !agent && top.forget() || front { return L("C'est arrêté.") }
         asked = nil
@@ -385,7 +416,7 @@ final class Work {
         let brain = makeBrain()
         self.brain = brain
         made = wanted
-        ready = false
+        (ready, sounds, sounded, beside) = (false, false, .distantPast, [:])
         listen(to: brain)
         DispatchQueue.global(qos: .userInitiated).async {  // the microphone is opening: finding Hermes may take a moment
             if let error = brain.start() { DispatchQueue.main.async { self.died(brain, error.localizedDescription) } }
@@ -433,7 +464,7 @@ final class Work {
             // A plugin from before the held key would take the request for one of the capsule's.
             guard message["behind"] as? Bool == true else { brain.stop(); return died(brain, L("mets le plugin Talaria à jour")) }
             Settings.shared.applyGuard(message["guard"] as? [String: Any])  // before it can ask for a window
-            (ready, guardKnown) = (true, true)
+            (ready, guardKnown, sounds) = (true, true, (message["gestures"] as? [String])?.contains("sound") == true)
             Work.keep(message["names"])
             Trace.log(String(format: "PRÊT : cerveau de l'arrière-plan, %.2f s", Date().timeIntervalSince(brain.asked)))
             if outbox.isEmpty { brain.send(["type": "warm"]) }  // the connection to its model opens before they have asked
@@ -479,6 +510,10 @@ final class Work {
         case "done", "error":
             if let detail = message["detail"] as? String { Trace.log("ERREUR MODÈLE \(id) : \(Trace.covered(detail).prefix(300))") }
             if let request = starting.removeValue(forKey: id) { return ended(request, message) }
+            if let (request, otherwise) = beside.removeValue(forKey: id) {
+                guard message["needs"] as? String == "turn" else { return ended(request, message) }
+                return otherwise().map(top.note) ?? ()
+            }
             guard let request = now, request.id == id else { return }
             now = nil
             ended(request, message)
@@ -512,10 +547,10 @@ final class Work {
         if brain === self.brain {
             self.brain = nil
             outbox = []
-            var lost = [now].compactMap { $0 } + starting.values
+            var lost = [now].compactMap { $0 } + starting.values + beside.values.map(\.request)
             if lost.isEmpty, top.isHeld { lost = [Request(id: "\(Work.mark)held", words: "", spot: nil, began: clock())] }  // they were speaking
             top.drop()
-            starting = [:]
+            (starting, beside) = ([:], [:])
             if now != nil { over() }
             lost.forEach { top.show(.init(id: $0.id, line: .init(mode: .error, text: SessionController.refusal(why), button: .close), late: late($0.began))) }
         }
@@ -548,6 +583,12 @@ final class Work {
         case "busy": return top.show(notice(request, L("Ton agent travaille encore. Redemande-moi quand il a fini.")))
         default: break
         }
+        let heard = ["done", "same"].contains(message["gesture"] as? String)
+        if heard {
+            sounded = clock()
+            // A question of its own still waits: the sound was no answer to it.
+            if asked == nil, let before = request.more["before"] as? [String: Any] { asked = (before, request.began) }
+        }
         let failed = message["type"] as? String == "error", personal = message["personal"] as? Bool == true
         let text = failed ? SessionController.refusal(message["error"] as? String ?? L("erreur")) : Activity.clean(message["text"] as? String ?? "")
         let choices = failed ? [] : Choices.make(message["choices"] as? [[String: Any]] ?? [])
@@ -555,6 +596,7 @@ final class Work {
         if !failed, Activity.isQuestion(text) || !choices.isEmpty { asked = (before, clock()) }
         Trace.log(String(format: "DERRIÈRE \(request.id) : \(failed ? "échec" : personal ? "réponse prête, à ouvrir d'un clic" : "réponse montrée"), \(text.count) signes, %.1f s", clock().timeIntervalSince(request.began)))
         var slip = Behind.Slip(id: request.id, line: .init(mode: failed ? .error : .muted, text: text, button: choices.isEmpty ? .close : .stop), choices: choices, personal: personal, plain: !failed && !personal && choices.isEmpty, late: late(request.began))
+        slip.passing = heard
         if !choices.isEmpty {
             slip.answer = { [weak self] reply in
                 if let self, case .pick(let number) = reply, let choice = choices.first(where: { $0.id == number }) {

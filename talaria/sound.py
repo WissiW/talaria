@@ -154,6 +154,9 @@ class Mac:
         audio.AudioObjectIsPropertySettable.argtypes = [thing, where, ctypes.POINTER(ctypes.c_ubyte)]
         audio.AudioObjectGetPropertyData.argtypes = [thing, where, size, data, ctypes.POINTER(size), data]
         audio.AudioObjectSetPropertyData.argtypes = [thing, where, size, data, size, data]
+        # What changes meanwhile (another output, the keyboard's keys) is told on the main run loop, and the brain has none, for hours. Without a
+        # loop named here, Core Audio keeps a thread of its own for it (AudioHardwareDeprecated.h, kAudioHardwarePropertyRunLoop).
+        audio.AudioObjectSetPropertyData(1, self._at("rnlp", "glob"), 0, None, ctypes.sizeof(data), ctypes.byref(data()))
 
     @staticmethod
     def _at(name: str, scope: str = "outp") -> _Address:

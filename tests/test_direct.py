@@ -23,7 +23,7 @@ def reply(content="", *calls):
 class App:
     """The app at the other end of the brain. `model`: its replies, one after the other, or a function."""
 
-    def __init__(self, device=None, model=(), driver=None):
+    def __init__(self, device=None, model=(), driver=None, **more):
         self.lines, self.out, self.seen, self.tools = queue.Queue(), queue.Queue(), [], []
         self.told, self.brains, left = [], [], iter(model if not callable(model) else ())
 
@@ -43,7 +43,7 @@ class App:
         real, brain.Brain = brain.Brain, Kept
         try:
             self.thread = threading.Thread(target=brain.serve, args=(lambda key, default: default,), daemon=True, kwargs=dict(
-                stdin=iter(self.lines.get, None), stdout=Out(), complete=complete, sound=device, driver=driver, drive=driver is not None))
+                stdin=iter(self.lines.get, None), stdout=Out(), complete=complete, sound=device, driver=driver, drive=driver is not None, **more))
             self.thread.start()
             self.ready = self.wait("ready")
         finally:
@@ -475,6 +475,199 @@ def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
     mac = app(Device(50))
     assert mac.ask(1, "ouvre Google")["more"] is True   # Google Maps, Google Drive
     assert all("more" not in mac.ask(n, words) for n, words in enumerate(("ouvre YouTube", "ouvre Google Maps", "ouvre les réglages", "baisse le son"), 2))
+
+
+def test_annule_still_puts_it_back_as_late_as_encore_would_repeat_it(app, monkeypatch):
+    real, late = time.monotonic, [0.0]
+    monkeypatch.setattr(brain.time, "monotonic", lambda: real() + late[0])
+    mac = app(Device(50))
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    late[0] += 6
+    assert mac.ask(2, "non")["then"] == ""   # to something else, by now
+    assert mac.ask(3, "annule")["then"] == "undo" and mac.do(3, undo=True) == told(3, "Son : 50 %", 38, 50)
+    mac.ask(4, "baisse le son")
+    mac.do(4)
+    late[0] += gestures.AGAIN + 1
+    assert mac.ask(5, "annule")["then"] == mac.ask(6, "encore")["then"] == ""
+
+
+@pytest.mark.parametrize("message", [dict(type="remember", text="descends", outcome="C'est fait."), dict(type="task", id="t1", text="Range la facture")], ids=["by the app", "by the model"])
+def test_once_something_else_was_asked_encore_and_annule_are_for_that(app, message):
+    device = Device(50)
+    mac = app(device, [reply("Voilà.")])
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    mac.send(**message)
+    assert [mac.ask(n, words)["then"] for n, words in enumerate(("encore", "annule", "un peu plus"), 2)] == ["", "", ""]
+    assert mac.do(2)["kind"] == mac.do(3, undo=True)["kind"] == "same" and device.points == 38
+
+
+# ── From one session to the next, on a Mac: the same process goes on ─────────
+
+def test_the_next_session_does_not_speak_of_the_sound_of_the_last_one(app):
+    """Its words may come while the last request of the one before still runs: « fresh » waits for its turn, they do not."""
+    go, device = threading.Event(), Device(50)
+    mac = app(device, lambda messages: go.wait(5) and reply("Voilà."))
+    mac.ask(1, "baisse le son")
+    mac.do(1)
+    mac.send("task", id="t1", text="Range la facture")
+    mac.ask(2, "baisse le son")
+    mac.do(2)
+    mac.send("fresh")
+    try:
+        assert [mac.ask(n, words)["then"] for n, words in enumerate(("encore", "annule", "non", "un peu"), 3)] == [""] * 4
+        assert mac.do(2, free=True)["kind"] == mac.do(3, undo=True)["kind"] == "same" and device.points == 26   # nor does an order of that one
+        assert mac.ask(7, "baisse le son")["gesture"] == DOWN and mac.do(7)["to"] == 14
+    finally:
+        go.set()
+    mac.wait("ready")
+    assert mac.ask(8, "encore")["then"] == "again"   # its own is still the last
+
+
+def test_a_sound_still_moving_when_a_session_ends_is_not_in_the_next_one(app):
+    device = Slow(50)
+    mac = app(device, [reply("Voilà.")])
+    mac.ask(1, "baisse le son")
+    mac.send("gesture_do", n=1, free=False)
+    assert device.ordered.wait(2)
+    mac.send("fresh")
+    mac.wait("ready")
+    device.open.set()
+    assert mac.ask(2, "encore")["then"] == "" and mac.do(2, free=False)["kind"] == "same"
+    mac.task("t1", "et maintenant ?")
+    assert device.points == 38 and "baisse le son" not in json.dumps(mac.seen, ensure_ascii=False)
+    assert [m["n"] for m in mac.told if m["type"] == "gesture_said"] == [2]
+
+
+def test_a_sound_the_model_sets_as_a_session_ends_is_not_the_last_one_of_the_next(app):
+    go, device = threading.Event(), Device(50)
+    mac = app(device, lambda messages: go.wait(5) and reply("", call("set_sound", by=-12)))
+    mac.ask(1, "bonjour")   # an app that knows gestures
+    mac.send("task", id="t1", text="moins fort, comme hier")
+    mac.send("fresh")
+    mac.ask(2, "bonjour")   # « fresh » was read
+    go.set()
+    mac.wait("done")
+    mac.wait("ready")
+    assert device.points == 38 and mac.ask(3, "encore")["then"] == mac.ask(4, "annule")["then"] == ""
+
+
+# ── The key held down, on a Mac: neither the model nor a question ────────────
+
+@pytest.fixture
+def held(app, monkeypatch):
+    """The brain of the held key. `hold`: what one hold says, and how it is answered."""
+    monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
+    monkeypatch.setattr(brain, "profile_memory", lambda: "")
+    count = iter(range(1, 100))
+
+    def start(device, model=()):
+        mac = app(device, model, dispatch=lambda name, args: "{}")
+        assert mac.ready["behind"] and mac.ready["gestures"] == ["sound"]
+
+        def hold(text, **more):
+            task_id = f"behind-{next(count)}"
+            done = mac.task(task_id, text, **{"behind": True, "acts": True, "opens": False, "shows": True, **more})
+            assert done.pop("id") == task_id and done.pop("type") == "done"
+            return done
+        mac.hold = hold
+        return mac
+    return start
+
+
+def shows(text, kind="done"):
+    return {"text": text, "gesture": kind}
+
+
+TURN = {"text": "", "needs": "turn"}
+
+
+def test_with_the_key_held_the_sound_is_set_at_once_and_said_in_writing(held):
+    device = Device(50)
+    mac = held(device)
+    assert mac.hold("Baisse le son") == shows("Son : 38 %")
+    assert mac.hold("Encore.", after=True) == shows("Son : 26 %")
+    assert mac.hold("un peu plus", after=True) == shows("Son : 20 %")
+    assert mac.hold("annule", after=True) == shows("Son : 26 %")
+    assert mac.hold("mets le son à 80") == shows("Son : 80 %")   # the whole sentence is there: no stop on the way
+    assert mac.hold("coupe le son") == shows("Son de l'ordinateur coupé")
+    assert mac.hold("non", after=True) == shows("Son : 80 %")
+    assert mac.hold("mets le son à 80") == shows("Son : 80 %", "same")
+    assert mac.hold("Tu peux baisser un peu le son s'il te plaît ?") == shows("Son : 74 %")
+    assert mac.seen == [] and device.points == 74
+
+
+@pytest.mark.parametrize("words", ["baisse le son de la vidéo", "coupe le son ce soir", "baisse le son de Spotify", "coupe le son dans dix minutes", "baisse le son puis ouvre Notes", "ne coupe pas le son",
+                                   "pourquoi tu baisses le son", "la météo à Paris", "ce soir", "un peu", "merci", "à 20", "cinq", "encore une question", "annule la réunion"])
+def test_with_the_key_held_any_other_word_leaves_it_to_the_model(held, words):
+    device = Device(50)
+    mac = held(device, [reply("Je regarde.")])
+    mac.hold("mets le son à 40")
+    assert mac.hold(words, after=True) == {"text": "Je regarde."} and len(mac.seen) == 1 and device.points == 40   # a whole sentence: never the end of that one
+    said = json.dumps(mac.seen, ensure_ascii=False)
+    assert f'"{words}"' in said and "mets le son" not in said
+
+
+def test_with_the_key_held_encore_and_annule_speak_of_the_sound_only_right_after_it(held, monkeypatch):
+    real, late = time.monotonic, [0.0]
+    monkeypatch.setattr(brain.time, "monotonic", lambda: real() + late[0])
+    device = Device(50)
+    mac = held(device, lambda messages: reply("Je regarde."))
+    mac.hold("baisse le son")
+    assert mac.hold("encore") == mac.hold("encore", after=True) == {"text": "Je regarde."}   # the app did something else meanwhile; then the model did
+    mac.hold("baisse le son")
+    late[0] += gestures.AGAIN + 1
+    assert mac.hold("annule", after=True, beside=True) == TURN and device.points == 26
+
+
+def test_with_the_key_held_the_sound_waits_for_nobody_and_the_rest_for_its_turn(held):
+    go, device = threading.Event(), Device(50)
+    mac = held(device, lambda messages: go.wait(5) and reply("À 10 h."))
+    mac.send("task", id="behind-90", text="à quelle heure ouvre le musée", behind=True)
+    try:
+        assert mac.hold("baisse le son", beside=True) == shows("Son : 38 %")
+        assert mac.hold("encore", beside=True, after=True) == shows("Son : 26 %")
+        assert mac.hold("la météo à Paris", beside=True, after=True) == TURN
+        assert mac.hold("encore", beside=True, after=True) == TURN   # of the weather
+    finally:
+        go.set()
+    assert mac.wait("done") == {"type": "done", "id": "behind-90", "text": "À 10 h."} and len(mac.seen) == 1
+
+
+def test_with_the_key_held_a_volume_out_of_reach_is_told_and_asks_nothing(held, monkeypatch):
+    monkeypatch.setattr(brain, "SOUND_WAIT", 0.3)
+    device = Device(None)
+    mac = held(device)
+    assert mac.hold("baisse le son") == shows("Je ne peux pas régler le son ici. Utilise les boutons de l'écran ou du casque.", "cannot")
+    assert mac.hold("annule", after=True, beside=True) == TURN   # nothing was done
+    stuck = Device(50, stuck=True)
+    assert held(stuck).hold("baisse le son") == shows("Le son n'a pas bougé.", "failed")
+    slow = Slow(50)
+    began = time.monotonic()
+    assert held(slow).hold("baisse le son") == shows("Le son n'a pas bougé.", "failed") and time.monotonic() - began < 2
+    slow.open.set()
+
+
+def test_with_the_key_held_their_yes_and_what_is_only_to_open_are_not_the_sound(held):
+    device = Device(50)
+    mac = held(device, [reply("Voilà.")])
+    assert "gesture" not in mac.hold("baisse le son", agent="baisse le son") and "gesture" not in mac.hold("baisse le son", opens=True)
+    assert device.points == 50
+
+
+def test_with_the_key_held_nothing_changes_where_it_was_not_seen_to_work(app, monkeypatch):
+    monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
+    monkeypatch.setattr(brain, "profile_memory", lambda: "")
+    monkeypatch.setitem(gestures.PROVEN, sys.platform, ())
+    device = Device(50)
+    mac = app(device, [reply("Je regarde.")], dispatch=lambda name, args: "{}")
+    assert mac.ready["behind"] and mac.ready["gestures"] == [] and mac.task("behind-1", "baisse le son", behind=True)["text"] == "Je regarde." and device.orders == []
+
+
+def test_where_the_sound_was_seen_to_work():
+    """A name comes here once a tester has tried it on a real machine (`python -m talaria.sound --try`)."""
+    assert gestures.PROVEN == {"darwin": ("sound",), "win32": (), "linux": ()}
 
 
 # ── An app from before, and the model's own tool ─────────────────────────────

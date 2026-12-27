@@ -1901,13 +1901,27 @@ enum SelfTest {
         time.sleep(2)
         if select.select([sys.stdin], [], [], 0)[0]: log.write('{"type": "early"}\\n'); log.flush()
     if "mute" in sys.argv: time.sleep(30)
-    page, place, rails = "", "", {}
-    ready = {"type": "ready", **({} if "old" in sys.argv else {"fresh": True}), "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {}), **({"names": ["gmail", "google"]} if "names" in sys.argv else {})}
+    page, place, rails, direct = "", "", {}, None
+    if "sound" in sys.argv:   # the plugin's own code, on a volume that is not the Mac's
+        import os; os.environ["TALARIA_LANG"] = "fr"; sys.path.insert(0, sys.argv[sys.argv.index("sound") + 1])
+        from talaria import brain, gestures, sound
+        class Speakers:
+            points, muted = 50.0, False
+            def read(self): return sound.Level(self.points, self.muted, "test")
+            def set(self, points): self.points = points; log.write(json.dumps({"type": "moved", "to": round(points)}) + "\\n"); log.flush()
+            def mute(self, on): self.muted = on; log.write(json.dumps({"type": "moved", "to": -1 if on else round(self.points)}) + "\\n"); log.flush()
+        speakers = Speakers(); gestures.PROVEN[sys.platform] = ("sound",)
+        direct = brain.Direct(sound.Sound(speakers), say, keep=lambda text, show: None)
+    ready = {**({"gestures": list(direct.kinds)} if direct else {}), "type": "ready", **({} if "old" in sys.argv else {"fresh": True}), "engine": "gpt-live", **({} if "old" in sys.argv else {"behind": True}), **({"guard": {"blocked_apps": ["Coffre-fort"]}} if "guard" in sys.argv else {}), **({"names": ["gmail", "google"]} if "names" in sys.argv else {})}
     say(ready)
     for line in sys.stdin:
         log.write(line); log.flush()
         m = json.loads(line); kind, i, text = m["type"], m.get("id", ""), m.get("text", "")
         done = {"type": "done", "id": i, "text": "Fait."}
+        if direct and kind == "task":
+            if direct.meet(m): continue
+            log.write(json.dumps({"type": "model", "text": text}) + "\\n"); log.flush()
+            if "branche" in text: speakers.points = None; say(done); continue
         if kind == "quit": break
         if kind == "fresh": say(ready)
         if kind == "rails": rails = m["guard"]   # changed in Hermes since it started; none: it does not know that question
@@ -2203,6 +2217,82 @@ enum SelfTest {
         func fresh() { look { for number in 0..<1000 { behind.withdraw("behind-\(number)") }; behind.tuck(); idle = 0; away = 0; full = false; presses = 0; spot = FakeSpot() }; wait(0.4) }
         let screen = L("J'ai besoin de l'écran quelques secondes."), card = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.")
         func carded(_ words: String) -> String { card + "\n" + words }
+
+        /// The sound, with the plugin's own code in the stand-in brain: neither the model nor a question, and the rest as before.
+        func theSound() {
+            func swap(_ with: [String]) { look { brains.last?.send(["type": "task", "id": "x", "text": "meurs"]); old = with }; wait(0.5); fresh() }
+            func moved() -> [Int] { sent("moved").compactMap { $0["to"] as? Int } }
+            func asked() -> [String] { sent("model").compactMap { $0["text"] as? String } }
+            swap(["sound", trial("../../../../talaria/brain.py").deletingLastPathComponent().deletingLastPathComponent().path])
+            ask("À quelle heure ouvre le musée demain ?")   // it is ready from then on
+            _ = until { !text().isEmpty }
+            fresh()
+            var known = asked().count, volume = moved().count
+            func state() -> String { "\(moved().dropFirst(volume)), au modèle : \(asked().dropFirst(known)), « \(text()) »" }
+            func start(_ level: Bool = true) { fresh(); if level { ask("Mets le son à 50"); fresh() }; (known, volume) = (asked().count, moved().count) }
+            let stopped = L("C'est arrêté."), wrote = L("Je finis la demande d'avant, puis je m'occupe de celle-ci.")
+            start()
+            ask("Baisse le son")
+            check("Touche tenue, « baisse le son » : fait sans modèle ni question, et la bulle dit le niveau", text() == "Son : 38 %" && mode() == .muted && Array(moved().dropFirst(volume)) == [38] && asked().count == known, state())
+            check("… et elle s'en va, sans rien laisser à cliquer", until(4) { gone() }, "\(mode())")
+            for (words, shown) in [("Encore", "Son : 26 %"), ("Un peu plus.", "Son : 20 %"), ("Annule", "Son : 26 %"), ("Annule", stopped), ("Coupe le son", "Son de l'ordinateur coupé"), ("Annule ça", "Son : 26 %"), ("Baisse le son de 20", "Son : 6 %"), ("Undo", "Son : 26 %")] {
+                ask(words)
+                check("… « \(words) » : \(shown)", text() == shown, state())
+            }
+            check("… jamais par le modèle, et une seule réponse à la fois", Array(moved().dropFirst(volume)) == [38, 26, 20, 26, -1, 26, 6, 26] && asked().count == known && until(4) { gone() }, state())
+            start()
+            ask("Baisse le son", reads: false); ask("Encore")
+            let last = text()
+            check("Deux fois de suite : le dernier niveau seulement", last == "Son : 26 %" && until(4) { gone() }, last)
+            // Something else was asked: they are for that.
+            start()
+            ask("Baisse le son")
+            ask("Baisse le son de la vidéo"); _ = until { asked().count > known }
+            let whole = Array(asked().dropFirst(known))
+            ask("Annule")
+            check("« Baisse le son de la vidéo » va au modèle, et « annule » n'est plus pour le son", whole == ["Baisse le son de la vidéo"] && moved().count == volume + 1 && text() == stopped, state())
+            start()
+            ask("Baisse le son"); wait(0.6); look { away = 11 }
+            ask("Annule")
+            check("« Annule », dix secondes après : le son reste", moved().count == volume + 1 && text() == stopped, state())
+            start(false)
+            ask("Undo"); _ = until { text() == screen }
+            check("« Undo », sans rien du son : demande l'écran, comme avant", text() == screen && moved().count == volume, state())
+            // Beside a request that runs.
+            start()
+            ask("Une demande lente")
+            ask("Baisse le son")
+            let during = text()
+            ask("Encore")
+            let twice = text()
+            ask("À quelle heure ouvre le musée demain ?")
+            let queued = text()
+            ask("Annule")
+            check("Pendant une demande, le son se fait tout de suite ; une autre attend son tour", during == "Son : 38 %" && twice == "Son : 26 %" && queued == wrote && asked().dropFirst(known).first == "Une demande lente", "\(during), \(twice), \(queued), " + state())
+            check("… et « annule » est pour ce qui attend ou se fait, pas pour le son", text() == stopped && Array(moved().dropFirst(volume)) == [38, 26], state())
+            ask("stop"); wait(0.3)
+            // A question of its own still waits for its answer.
+            start()
+            ask("À quel musée aller, parmi les musées ?"); _ = until { text().contains("Lequel") }
+            ask("Mets le son à 40")
+            let level = text()
+            ask("Celui du port")
+            let before = (sent("task").last?["before"] as? [String: Any])?["asked"] as? String
+            ask("stop")
+            check("Sa question attend toujours : la réponse d'après est pour elle", level == "Son : 40 %" && before?.contains("Lequel") == true, "\(before ?? "rien"), " + state())
+            start()
+            ask("ferme la fenêtre"); _ = until { text() == screen }
+            ask("Baisse le son")
+            let aside = text()
+            check("Une question à l'écran attend toujours son oui après le son", aside == "Son : 38 %" && until(6) { sphere() && mode() == .confirm }, "\(aside), " + state())
+            // No way to it.
+            start()
+            ask("débranche"); _ = until { !text().isEmpty }
+            ask("Baisse le son")
+            let cannot = "Je ne peux pas régler le son ici. Utilise les boutons de l'écran ou du casque."
+            check("Un écran sans volume : elle le dit, sans question ni modèle", text() == cannot && mode() == .muted && moved().count == volume && asked().count == known + 1, state())
+            swap([])
+        }
 
         /// Only something to open, and it was found: at once, in front, without a question.
         func openings() {
@@ -2585,6 +2675,7 @@ enum SelfTest {
             look { session.stop(reason: "") }; wait(0.4); fresh()
         }
         check("Une commande faite d'un coup veut la page dont ils parlaient", strict, "")
+        theSound()
         openings()
         showings()
         before = session.testActions.count
@@ -10827,6 +10918,44 @@ enum SelfTest {
         check("Un autre ordre juste après laisse le son où il est", moves().count == 1 && asks() == ["Cherche les factures"] && said().count == 1, state())
         pause(4)
 
+        // Something else was asked since: « encore » is for that. « Annule » still puts the sound back a few seconds later, unless a task runs.
+        level(50)
+        session.testHear("Baisse le son")
+        pause(3)   // sooner, « descends » would be for the sound too
+        hands()
+        session.testHear("Descends")
+        pause(0.9)
+        hands()
+        pause(0.6)
+        session.testHear("Encore")
+        pause(1.2)
+        check("« Baisse le son », « descends », « encore » : le son ne baisse pas une deuxième fois", moves().count == 1 && asks().last == "Encore", state())
+        pause(5)
+        level(50)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(4)
+        session.testHear("Annule")
+        pause(0.7)
+        check("« Annule », quatre secondes après : le son revient, sans un mot", moves() == ["sound by=-12 50->38 done", "undo 38->50 done"] && asks().isEmpty && said().isEmpty, state())
+        pause(4.5)
+        level(50)
+        session.testHear("Cherche en silence")   // a task with no end
+        pause(0.9)
+        hands()
+        pause(2.7)
+        session.testHear("Baisse le son")
+        pause(0.6)
+        hands()
+        pause(4)
+        session.testHear("Annule")
+        pause(0.7)
+        hands()
+        pause(0.5)
+        check("… mais pendant une tâche, il est pour elle, et le son reste", moves() == ["sound by=-12 50->38 done"] && said() == [L("D'accord, j'arrête.")], state())
+        pause(4.5)
+
         // 3. A raise stops 25 points higher, until the voice hands over that very sentence.
         level(10)
         session.testHear("Mets le son à 80")
@@ -11134,6 +11263,25 @@ enum SelfTest {
         let told = DispatchQueue.main.sync { Activity.shared.items.last { $0.kind == "talaria" }?.text ?? "rien" }
         check("Un cerveau d'avant n'est jamais interrogé, et reçoit la demande comme hier", moves().isEmpty && asks().first == "Baisse le son" && told.contains("gestes=0"), "\(told), " + state())
         session.testEnd()
+
+        // 9. In the capsule that opened for one request, it closes after the sound as after any other.
+        pause(1)
+        main {
+            session = SessionController()
+            (session.locked, session.dryRun) = ({ false }, true)
+            session.testBrain(["/usr/bin/python3", fakeBrain, "--gestures"])
+            session.prewarm()
+        }
+        ElementMap.testWindow = { [] }
+        pause(1.5)
+        fresh()
+        main { _ = session.inFront("Baisse le son") }
+        let done = until(4) { !moves().isEmpty }, open = DispatchQueue.main.sync { session.phase != .idle }
+        let closed = until(14) { DispatchQueue.main.sync { session.phase == .idle } }
+        check("Ouverte pour une seule demande, la capsule se ferme après le son", done && open && closed && asks().isEmpty, "\(done), \(open), \(closed), " + state())
+        ElementMap.testWindow = nil
+        if !closed { main { session.stop(reason: "") } }
+        session.testStopBrain()
     }
 
     /// `--selftest --openings <fake_brain.py>`: an app, the settings or a known site opened without the model. An invented Mac, and nothing really opens.

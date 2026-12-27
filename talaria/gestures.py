@@ -24,7 +24,7 @@ Tag = tuple[str, Any, str]   # what a phrase is, what it says, the phrase
 
 # The kinds a tester has seen work on a real machine, by sys.platform. One that is not here is never offered.
 # The sound: after one `python -m talaria.sound --try`. "open": what the Mac app opens itself, by its exact name.
-PROVEN: dict[str, tuple[str, ...]] = {"darwin": (), "win32": (), "linux": ()}
+PROVEN: dict[str, tuple[str, ...]] = {"darwin": ("sound",), "win32": (), "linux": ()}
 STEP = {"small": 6, "": 12, "big": 25}   # points out of 100
 NEAR, AGAIN = 2.5, 10.0                  # seconds during which later words, or « encore », still speak of the last gesture
 
@@ -130,10 +130,11 @@ SITES = {"youtube": "https://www.youtube.com", "gmail": "https://mail.google.com
          "deezer": "https://www.deezer.com", "spotify": "https://open.spotify.com", "whatsapp": "https://web.whatsapp.com", "twitch": "https://www.twitch.tv",
          "x": "https://x.com", "twitter": "https://x.com"}
 
-# Later words, in any language: a no that corrects, a no that puts back, what is one just after a no, what approves, a please, a yes (it
-# answers something else), a link.
+# Later words, in any language: a no that corrects, what puts back and says so, a no that puts back too, what is one just after a no, what
+# approves, a please, a yes (it answers something else), a link.
 NO = "non|nan|no|nope|nah|nein|nee|plutot|enfin|pardon|je veux dire|i mean|sorry|rather|actually|make that|wait|mejor|perdon|digo|lieber|besser|ich meine"
-UNDO = ("non|nan|no|nope|nah|nein|nee|annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig")
+BACK = "annule|annule ca|annuler|remets comme avant|comme avant|cancel|cancel that|undo|undo that|cancela|anula|deshaz|deshazlo|abbrechen|ruckgangig|mach das ruckgangig"
+UNDO = "non|nan|no|nope|nah|nein|nee|" + BACK
 STOP = "arrete|arrete ca|stoppe|stop|stop it|stop that|stopp|halt|para"
 GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|bien mieux|beaucoup mieux|c est parfait|ca va|ca suffit|comme ca"
         "|that s good|that s fine|that s better|that s much better|that s perfect|that s enough|much better|better"
@@ -620,6 +621,8 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
         again = _once_more(gesture, left, code, close and not own)
         if again:
             return "again", again
+        if not own and not _trim(left, UNDO) and _has(left, BACK):   # « annule » is for it, as late as « encore »; « non » may be for anything by then
+            return "undo", None
     if own or not close:
         return other
     if not _trim(left, UNDO):   # « non, annule »

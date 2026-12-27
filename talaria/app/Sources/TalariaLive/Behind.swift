@@ -444,6 +444,8 @@ final class Behind {
         var personal = false
         /// An answer shown as it is, that asks nothing: only the last one waits for a click.
         var plain = false
+        /// What it says was heard too (« Son : 38 % »): the next one takes its place, and nothing of it waits for a click.
+        var passing = false
         var shown = false  // its text has been at the top
         /// It has been a while since they asked: it does not come over a whole screen, where others may be watching.
         var late = false
@@ -500,6 +502,7 @@ final class Behind {
 
     /// In the place of what its request said before. `atOnce`: before what waits, and without the time to read their own words.
     func show(_ slip: Slip, atOnce: Bool = false) {
+        if slip.passing { waiting.removeAll(where: \.passing) }
         withdraw(slip.id, for: slip, first: atOnce)
         if atOnce, own, !key.active, ears.isEmpty {
             tuck()
@@ -640,6 +643,7 @@ final class Behind {
         var slip = slip
         slip.folded = true
         out = nil
+        if slip.passing { return }
         if slip.plain, slip.shown { waiting.removeAll { $0.plain && $0.shown } }
         waiting.append(slip)
     }

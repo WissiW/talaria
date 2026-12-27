@@ -70,6 +70,10 @@ On Windows and Linux: brain → app {"type": "show", "id", "places": [{"x", "y",
 "error" of that id: after 15 s, or as soon as what they show has moved or gone. That "done" is "quiet": true, as on the Mac.
 A name no app has, on Windows and Linux: "needs": "app" carries "app", the one that sounds like it, to be asked for by its name; after a yes, the task comes
 back with that "app". The Mac app does this itself: "names" in "ready" are those known here, that it leaves to this side.
+The sound, with the key held on a Mac ("gestures" has "sound"): that task is done as it comes, beside the one that runs, with neither the model nor a
+question. Its "done" has "gesture": "done", or "same" when it was so already, and "text" is what is shown (« Son : 38 % »); "cannot" or "failed", and "text"
+says it. In the task, "after": true: nothing else was asked since the sound, « encore » and « annule » may speak of it. "beside": true: if it is not the
+sound it is not begun, but "done" with "needs": "turn".
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
     brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
 
@@ -2837,6 +2841,7 @@ class Direct:
         self.heard: Optional[float] = None
         self.set: Optional[_Done] = None   # what it did there
         self.gave_up = 0.0             # when an order was last left without an answer
+        self.session = self.reached = 0   # the one the app is in, on a Mac, and the one its requests have come to
         self.jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
         if sound:
             threading.Thread(target=self._work, daemon=True).start()
@@ -2940,6 +2945,13 @@ class Direct:
             last, self.last = self.last, None
         return last
 
+    def renewed(self) -> None:
+        """« fresh », on the thread of the requests: another session. On Windows and Linux its words come there too, in their turn."""
+        if self.handed:
+            self._forget()
+        else:
+            self.reached += 1
+
     @staticmethod
     def _words(moved: Optional[volume.Moved]) -> tuple[str, str]:
         """What is shown, and what is said: nothing when it worked, or was so already."""
@@ -2949,6 +2961,21 @@ class Direct:
         return spoken("sound_off") if moved.now.muted else spoken("sound", n=str(round(moved.now.points or 0))), ""
 
     # ── The Mac app's messages, on the thread that reads them ──
+
+    def meet(self, message: dict[str, Any]) -> bool:
+        """What is for the thread of the requests, as it comes: the next words to the sound may be right behind it. True: it is over."""
+        if message["type"] == "fresh":   # another session: nothing is left of this one to speak of, to order, nor to remember
+            with self.lock:
+                self.last, self.session = None, self.session + 1
+            self.asked.clear()
+            return False
+        if message.get("behind") and self.held(message):
+            return True
+        self._forget()   # they ask for something else: « encore », « annule » are for that
+        if message.get("beside"):
+            self.send({"type": "done", "id": message.get("id"), "text": "", "needs": "turn"})
+            return True
+        return False
 
     def hear(self, message: dict[str, Any]) -> None:
         """The words said so far: what they ask for. Nothing is done."""
@@ -2972,14 +2999,18 @@ class Direct:
             return
         n, free, last = str(message.get("n")), bool(message.get("free")), self.last
         text, then, gesture = self.asked.get(n, ("", "", None))
+        session = self.session
 
         def tell(moved: Optional[volume.Moved], asked: bool = False) -> None:
             show, say = self._words(moved)
+            with self.lock:
+                if self.session != session:   # it ended while the sound moved: the next one knows nothing of it
+                    return
+                if text and (asked or moved and moved.kind == "done"):
+                    self.keep(text, show)
             heard = {"from": round(moved.before.heard), "to": round(moved.now.heard)} if moved and moved.now.points is not None else {}
             self.send({"type": "gesture_said", "n": message.get("n"), "kind": moved.kind if moved else "failed", "show": show, "say": say, **heard,
                        **({"cut": True} if moved and moved.goal is not None else {})})
-            if text and (asked or moved and moved.kind == "done"):
-                self.keep(text, show)
         if message.get("undo"):
             last = self._forget()
             self._soon(lambda: self._back(last), tell)
@@ -3012,6 +3043,32 @@ class Direct:
                 self.asked[n] = (text, "begun", gesture)
             if kind != "begun":
                 self.keep(text, str(message.get("show") or kind))
+
+    def held(self, task: dict[str, Any]) -> bool:
+        """The held key: done at once, beside whatever runs, and told as any answer there. False: these words are for the model. A hold is a
+        whole sentence, never the end of the one before; right `after` the sound, « encore » and « annule » speak of it."""
+        text, last = str(task.get("text") or ""), self.last
+        if "sound" not in self.kinds or task.get("opens") is True or "agent" in task:   # only something to open; their yes to a question
+            return False
+        then, gesture = "", gestures.parse(text, os.environ.get("TALARIA_LANG") or "en")
+        if gesture is None and last and task.get("after") is True:
+            then, gesture = self._read(text)
+        if then not in ("", "new", "again", "undo") or then != "undo" and (gesture is None or gesture["do"] != "sound"):
+            return False
+
+        def tell(moved: Optional[volume.Moved]) -> None:
+            self.send({"type": "done", "id": task.get("id"), "text": self._words(moved)[0], "gesture": moved.kind if moved else "failed"})
+        if gesture is None:
+            self._forget()
+            self._soon(lambda: self._back(last), tell)
+            return True
+        done, before = self._begin("", text, then, gesture)
+
+        def end(moved: Optional[volume.Moved]) -> None:
+            self._end(done, moved)
+            tell(moved)
+        self._soon(lambda: self._do(done, before, then, True), end)
+        return True
 
     # ── On the thread of the requests ──
 
@@ -3068,7 +3125,7 @@ class Direct:
     def alone(self) -> None:
         """The request ended on `set_sound`: « non », « encore » speak of it as of any other gesture."""
         with self.lock:
-            if self.set:
+            if self.set and self.reached == self.session:   # else that session is over
                 self.last, self.set.at = self.set, time.monotonic()
 
 
@@ -3839,7 +3896,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 continue
             kind = message.get("type")
             if kind in ("task", "remember", "fresh"):
-                tasks.put(message)
+                if driver is not None or not direct.meet(message):
+                    tasks.put(message)
             elif kind == "snap":
                 snaps.put(message)
             elif kind in ("results", "agenda"):
@@ -4035,8 +4093,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 swap["complete"], swap["provider"] = hermes_complete(model, provider, effort=effort), provider
             brain, behind, known = mind(swap.pop("complete", None) or brain.complete)
             brain.cancelled = cancelled
-            with direct.lock:
-                direct.last = None
+            direct.renewed()
             if behind is not None:
                 behind.cancelled = cancelled
             about = commands.choices(setting)

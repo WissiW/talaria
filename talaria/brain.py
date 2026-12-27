@@ -899,8 +899,16 @@ def _quick_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
 def _aim(call: dict[str, Any]) -> str:
     """What a gesture aims at, the same from one turn to the next (control numbers change with each list)."""
     args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    name = call.get("name")
+    if name == "open_url" and args.get("url"):
+        raw = str(args["url"]).strip()
+        parts = urlsplit(raw)
+        if parts.scheme and parts.netloc:
+            norm = parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower()).geturl()
+            return f"open_url:{norm}"
+        return f"open_url:{raw}"
     target = next((str(args[k]) for k in ("label", "name", "keys", "url", "text") if args.get(k)), "")
-    return f"{call.get('name')}:{target.strip().lower()}" if target else ""
+    return f"{name}:{target.strip().lower()}" if target else ""
 
 
 def _deed(call: dict[str, Any]) -> str:
@@ -911,14 +919,34 @@ def _deed(call: dict[str, Any]) -> str:
 
 
 def _stuck_on(failed: dict[str, int], results: dict[str, Any], calls: list[dict[str, Any]]) -> str:
-    """Counts the gestures of this turn that failed or were refused; returns what one aimed at when it has now
-    failed twice (the model is going round in circles), else an empty string. Skipped steps do not count: they
-    never ran."""
-    for c in calls:
+    """Counts the gestures of this turn that failed, were refused, stayed unconfirmed or did not bring their window
+    in front; returns what one aimed at when it has now failed twice across attempts (the model is going round in
+    circles), else an empty string. Skipped steps do not count: they never ran. Unconfirmed or unseen steps do not
+    count when a later step in the same reply plainly succeeded, and count at most once per reply."""
+    last_clean = -1
+    for i, c in enumerate(calls):
         r = results.get(c["call_id"])
-        if not isinstance(r, dict) or r.get("ok") is not False or r.get("skipped") or r.get("cancelled"):
+        if isinstance(r, dict) and r.get("ok") is True and not r.get("skipped") and not r.get("cancelled") \
+                and not r.get("unchanged") and r.get("seen") is not False:
+            last_clean = i
+    soft_seen: set[str] = set()
+    for i, c in enumerate(calls):
+        r = results.get(c["call_id"])
+        if not isinstance(r, dict) or r.get("skipped") or r.get("cancelled"):
             continue
         aim = _aim(c)
+        if not aim and c.get("name") == "click" and isinstance(r.get("clicked"), str) and r["clicked"].strip():
+            aim = f"click:{r['clicked'].strip().lower()}"
+        hard = r.get("ok") is False
+        soft = not hard and (bool(r.get("unchanged")) or r.get("seen") is False)
+        if not hard and not soft:
+            if aim and r.get("ok") is True:
+                failed.pop(aim, None)
+            continue
+        if soft:
+            if i < last_clean or not aim or aim in soft_seen:
+                continue
+            soft_seen.add(aim)
         if not aim:
             continue
         failed[aim] = failed.get(aim, 0) + 1

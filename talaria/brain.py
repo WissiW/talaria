@@ -3861,6 +3861,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
                 if message.get("hears") is True:
                     threading.Thread(target=warm_hearing, daemon=True).start()
+                if callable(getattr(driver, "warm", None)):
+                    threading.Thread(target=driver.warm, daemon=True).start()
             elif kind == "token":
                 threading.Thread(target=ticket_here, args=(message,), daemon=True).start()
             elif kind == "guard":

@@ -2,6 +2,16 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.18.4 — 2026-12-28
+
+- Mac and Windows: "turn the sound down", "mute", "a bit more", "again" and "undo" are done at once, without waiting for the model.
+  Any other word in the sentence, and the model decides as before. Not on Linux yet: nobody has tried it on a real one.
+- On a Mac, in a conversation, so are "go to YouTube" and "open the sound settings", and "open Notes" in Spanish and German too.
+- Closing Talaria and opening it again no longer lets "again" or "undo" speak of the sound of the session before, and "Again?", with the
+  question mark dictation often adds, is understood. Found on a real Windows 11 and fixed by @WissiW (#26).
+- A card number or an IBAN given box after box is not completed any more, except in a spreadsheet.
+- NordPass, Keeper, RoboForm, Strongbox and KeePass join the password managers Talaria never opens.
+
 ## 0.18.3 — 2026-12-27
 
 - Less waiting with many more models. The effort chosen on the Talaria page now reaches OpenAI, xAI, Gemini, DeepSeek, Z.AI, Kimi,

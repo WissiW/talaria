@@ -2455,6 +2455,28 @@ test('« Annule » after another request is for that request, never for the gest
   assert.equal(r.spoken.at(-1)[0], L('okay'))
 })
 
+test('closing and reopening a session forgets the previous gesture window', () => {
+  const r = rig(); live(r)
+  const first = gesture(r, 'Baisse le son')
+  assert.equal(r.session.afterGesture(), true)
+  r.session.stop()
+  assert.equal(r.session.afterGesture(), false)
+  r.tick(1500)
+  r.session.start()
+  r.session.onVoiceReady()
+  assert.equal(r.session.afterGesture(), false)
+  assert.equal(r.session.undoes('Annule'), false)
+  r.session.onUserText('Annule')
+  r.session.onDelegation('dlg-new-annule')
+  r.tick(700)
+  assert.deepEqual(r.sent.filter(m => m.type === 'task').map(m => m.text), ['Baisse le son'])
+  assert.equal(r.spoken.at(-1)[0], L('okay'))
+  const next = working(r, 'Bonjour')
+  assert.deepEqual(r.sent.filter(m => m.type === 'task').map(m => m.text), ['Baisse le son', 'Bonjour'])
+  assert.ok(next.session > first.session)
+  assert.equal('own' in next, false)
+})
+
 test('just after a gesture, the brain is told when the words are clearly another request', () => {
   const r = rig(); live(r)
   assert.equal('own' in gesture(r, 'Coupe le son'), false)

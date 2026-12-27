@@ -8,7 +8,7 @@
 Say what you need, in any app, and watch it happen.
 
 <a href="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/otsoa-dubief/talaria/actions/workflows/ci.yml/badge.svg"></a>
-<img alt="Version 0.18.3" src="https://img.shields.io/badge/version-0.18.3-3b6fe0">
+<img alt="Version 0.18.4" src="https://img.shields.io/badge/version-0.18.4-3b6fe0">
 <img alt="Hermes plugin" src="https://img.shields.io/badge/Hermes-plugin-3b6fe0">
 <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-222">
 <img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-222">
@@ -177,10 +177,10 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   off). The capsule asks you once a session and gives Hermes your answer; a yes lasts until the session ends, and no answer is a no.
   On the Mac, Talaria uses its own hands.
 - **Three things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
-  site of its list (you can add yours to both), and to type a card number or an IBAN. A number given box
-  after box is not completed either, except in a spreadsheet; one you copied yourself can still be pasted. On Windows and Linux, a page already open is recognised only by its
-  window's title: if that title does not name the bank, Talaria can act there and the picture can leave. Close such a page before
-  you call Talaria.
+  site of its list (you can add yours to both), and to type a card number or an IBAN. A number given box after
+  box is not completed either, except in a spreadsheet; one you copied yourself can still be pasted. On Windows and Linux, a page
+  already open is recognised only by its window's title: if that title does not name the bank, Talaria can act there and the
+  picture can leave. Close such a page before you call Talaria.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
   from a Hermes conversation, with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live
   conversation first shows every value on Hermes's approval card, and "Always" covers that exact call only. Read the card itself: a

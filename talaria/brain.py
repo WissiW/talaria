@@ -2973,6 +2973,8 @@ class Direct:
             return False
         if message.get("behind") and self.held(message):
             return True
+        if message.get("gesture"):   # what was kept of the gesture itself
+            return False
         self._forget()   # they ask for something else: « encore », « annule » are for that
         if message.get("beside"):
             self.send({"type": "done", "id": message.get("id"), "text": "", "needs": "turn"})
@@ -4135,6 +4137,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:
                     driver.new_session()
+                    direct._forget()
                 voice["session"] = task["session"]
             driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))
